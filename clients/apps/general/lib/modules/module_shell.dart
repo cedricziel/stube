@@ -982,6 +982,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           FilesLink.parse(url, origin).$1?.id == item.id) {
         return 'Files';
       }
+      if (_hostsTasks && _tasksPath(item) != null) {
+        return item.type_ == 'tasks/list' ? 'Tasks · List' : 'Tasks';
+      }
       if (item.type_ == 'photos/asset' &&
           _photosPath(url) == '/asset/${item.id}') {
         return 'Photos';
@@ -1023,6 +1026,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           bool active() => current() && fresh();
           if (!active() || source(item) == null) return false;
           switch (item.type_.split('/').first) {
+            case 'tasks':
+              navigator.pop();
+              _showTasks(_tasksPath(item)!);
+              return true;
             case 'photos':
               navigator.pop();
               _showPhotos(_photosPath(address(item))!);
@@ -1332,6 +1339,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       "Hub can't open that link. Files isn't available here.";
 
   static const _photosId = 'photos';
+  static const _tasksId = 'tasks';
 
   bool get _hostsPhotos =>
       widget.nativeModules.containsKey(_photosId) &&
@@ -1357,6 +1365,29 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (await _showWebRoute('music', path)) return null;
     }
     return 'Music is unavailable in this household.';
+  }
+
+  bool get _hostsTasks =>
+      widget.nativeModules.containsKey(_tasksId) &&
+      moduleDestinations(_modules.value ?? const <ModuleItem>[])
+          .any((m) => m.id == _tasksId);
+
+  /// The path inside Tasks that a task hit opens: one of its lists.
+  String? _tasksPath(SearchItem item) =>
+      const {'tasks/list', 'tasks/item', 'tasks/chore'}.contains(item.type_)
+      ? _taskLink.firstMatch(item.deepLink)?.group(1)
+      : null;
+
+  static final _taskLink = RegExp(
+    r'^/tasks(/shopping|/chores|/lists/stube:tasks:list:[A-Za-z0-9-]+)$',
+  );
+
+  /// Selects Tasks and shows the list [path] names.
+  void _showTasks(String path) {
+    if (!mounted || _signingOut || _switching != null || !_hostsTasks) return;
+    _closeModules();
+    setState(() => _open = _tasksId);
+    _nativeMountFor(_tasksId).openRoute(path);
   }
 
   bool get _hostsMusic =>
@@ -1838,6 +1869,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final modules = moduleDestinations(items);
     final enabled = items.where((module) => module.enabled).length;
     final hostsFiles = _hostsFiles;
+    final searchable = [
+      if (hostsFiles) 'Files',
+      if (_hostsPhotos) 'Photos',
+      if (_hostsTasks) 'Tasks',
+    ];
     final hasAppAddress = modules.any(
       (m) => moduleAppUrl(widget.session.server.origin, m.id) != null,
     );
@@ -1881,15 +1917,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             value: enabled == 1 ? '1 turned on' : '$enabled turned on',
             onTap: _openModules,
           ),
-          if (hostsFiles || _hostsPhotos)
+          if (searchable.isNotEmpty)
             StubeValueTile(
               icon: 'search',
               title: 'Search household',
-              value: hostsFiles && _hostsPhotos
-                  ? 'Files and Photos'
-                  : hostsFiles
-                  ? 'Files'
-                  : 'Photos',
+              value: searchable.length == 1
+                  ? searchable.single
+                  : '${searchable.take(searchable.length - 1).join(', ')} '
+                        'and ${searchable.last}',
               onTap: _searchHousehold,
             ),
           StubeValueTile(

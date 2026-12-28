@@ -28,7 +28,7 @@ Undo is offered until your next change. The server keeps deleted tasks for 30 da
 
 ## Find a task
 
-Household search finds list names, item names and chore names. On the web, select a result to open its list. Only members who can use Tasks get results, and deleted tasks do not appear.
+Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results, and deleted tasks do not appear.
 
 ## Browser checks
 

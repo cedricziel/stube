@@ -29,6 +29,12 @@ class _Server extends NativeServer {
   int status = 200;
   String problem = 'conflict';
 
+  /// What household search answers.
+  var hits = <_Row>[];
+
+  /// Task reads are refused, as after the member lost access.
+  bool forbidden = false;
+
   final items = <_Row>[
     {'id': 'milk', 'label': 'Mlik', 'checked': false, 'revision': 1},
   ];
@@ -119,8 +125,18 @@ class _Server extends NativeServer {
         ],
       });
     }
+    if (path == '/api/v1/search') {
+      return _json({'facets': <Object>[], 'facets_exact': true, 'items': hits});
+    }
     if (!path.startsWith('/api/tasks/v1/')) return super.send(request);
     final parts = request.url.pathSegments.sublist(3);
+    if (forbidden) {
+      return _json({
+        'type': 'urn:stube:problem:forbidden',
+        'title': 'Forbidden',
+        'status': 403,
+      }, 403);
+    }
     if (request.method == 'GET') {
       final home = request.url.queryParameters['list_id'] == 'home';
       return _json({
@@ -165,6 +181,19 @@ class _Server extends NativeServer {
   }
 }
 
+_Row _hit(String type, String title, String link) => {
+  'id': 'stube:tasks:$type:$title',
+  'title': title,
+  'type': 'tasks/$type',
+  'deep_link': link,
+  'icon': 'list',
+  'score': 1.0,
+  'snippet': '',
+  'updated_at': '2026-01-01T00:00:00Z',
+};
+
+const _trip = '/tasks/lists/stube:tasks:list:trip';
+
 void main() {
   late Phone phone;
   late _Server server;
@@ -194,7 +223,7 @@ void main() {
   });
   tearDown(() => phone.dispose());
 
-  Future<void> open(WidgetTester t) async {
+  Future<void> open(WidgetTester t, {bool visit = true}) async {
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -217,6 +246,10 @@ void main() {
       done: () => find.text('Tasks').evaluate().isNotEmpty,
       what: 'Tasks destination',
     );
+    if (!visit) {
+      await t.pumpAndSettle();
+      return;
+    }
     await t.tap(find.text('Tasks').last);
     await t.pumpAndSettle();
   }
@@ -377,5 +410,75 @@ void main() {
     expect(find.text('Clear completed'), findsNothing);
     expect(find.text('Edit list'), findsNothing);
     expect(find.text('Rename'), findsOneWidget);
+  });
+
+  /// Searches the household from Settings and taps the hit called [title].
+  Future<void> searchFor(WidgetTester t, String title) async {
+    await press(t, find.text('Settings').last);
+    await tap(t, 'Search household');
+    await t.enterText(find.byType(TextField).last, 'x');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    await press(t, find.widgetWithText(StubeValueTile, title));
+  }
+
+  String? shown(WidgetTester t) => t
+      .widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first)
+      .value;
+
+  testWidgets('a task result opens its list', (t) async {
+    server.hits = [
+      _hit('list', 'Trip', _trip),
+      _hit('chore', 'Bins', '/tasks/chores'),
+    ];
+    // Another app is in front, so the result also builds the Tasks tab.
+    server.households.modules[homeId]!.insert(
+      0,
+      navModule('notes', 'Notes', icon: 'file'),
+    );
+    await open(t, visit: false);
+    await searchFor(t, 'Trip');
+    expect(shown(t), 'trip');
+    expect(find.text('Mlik'), findsNothing);
+
+    // Access ends between the search and the tap.
+    server.forbidden = true;
+    await searchFor(t, 'Bins');
+    expect(find.text('Tasks unavailable'), findsOneWidget);
+    expect(find.text('Mlik'), findsNothing);
+  });
+
+  testWidgets('a shown list is replaced by the searched one', (t) async {
+    server.hits = [
+      _hit('item', 'Mlik', '/tasks/shopping'),
+      _hit('list', 'Trip', _trip),
+      _hit('item', 'Tent', '/tasks/lists/stube:tasks:list:gone'),
+    ];
+    await open(t);
+    await select(t, 'Trip');
+    await t.enterText(find.widgetWithText(TextField, 'Task'), 'Map');
+    await searchFor(t, 'Mlik');
+    expect(shown(t), 'home');
+    expect(find.text('Map'), findsNothing);
+
+    await searchFor(t, 'Trip');
+    expect(shown(t), 'trip');
+    // The same result again, after choosing another list by hand.
+    await select(t, 'Shopping');
+    await searchFor(t, 'Trip');
+    expect(shown(t), 'trip');
+
+    await searchFor(t, 'Tent');
+    expect(shown(t), 'trip');
+    expect(find.text('That list was removed.'), findsOneWidget);
+
+    // An unconfirmed change keeps its list in front.
+    await select(t, 'Shopping');
+    await edit(t, 'Mlik');
+    server.lose = true;
+    await tap(t, 'Save');
+    await searchFor(t, 'Trip');
+    expect(shown(t), 'home');
+    expect(find.text('Retry the unconfirmed change first.'), findsOneWidget);
   });
 }

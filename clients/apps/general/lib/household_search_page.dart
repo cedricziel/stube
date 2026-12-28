@@ -150,6 +150,7 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
             icon: switch (source.split(' ').first) {
               'Files' => 'file',
               'Music' => 'music',
+              'Tasks' => 'list',
               _ => 'photos',
             },
             onTap: _opening ? null : () => unawaited(_open(item)),

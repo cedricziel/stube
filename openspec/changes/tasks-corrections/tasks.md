@@ -45,5 +45,5 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 
 ## 9. Search results in Hub
 
-- [ ] 9.1 `a task result opens its list` and `a shown list is replaced by the searched one` cover Hub search routing and revoked access.
+- [x] 9.1 `a task result opens its list` and `a shown list is replaced by the searched one` cover Hub search routing and revoked access.
 - [ ] 9.2 Run the focused checks, the verify skill and every applicable required CI check.
