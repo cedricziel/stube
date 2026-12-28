@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
@@ -204,6 +207,107 @@ void main() {
     expect(find.textContaining('needs an extra app'), findsOneWidget);
   });
 
+  testWidgets('names_the_other_apps_a_disconnect_cuts_off', (tester) async {
+    server.appPasswords
+      ..clear()
+      ..add(appPassword('1', 'Old phone', 'calendar', others: ['music']));
+    await connect(tester);
+    expect(find.textContaining('Also opens Music'), findsOneWidget);
+    await tap(tester, find.bySemanticsLabel('Disconnect Old phone'));
+    expect(find.textContaining('It also stops opening Music.'), findsOneWidget);
+  });
+
+  testWidgets(
+    'shows_the_steps_for_this_device_first',
+    (tester) async {
+      await connect(tester);
+      final first = switch (debugDefaultTargetPlatformOverride) {
+        TargetPlatform.macOS => ('Mac', 'Internet Accounts'),
+        TargetPlatform.android => ('Android', 'needs an extra app'),
+        _ => ('iPhone', 'then Add Other Account, then Add CalDAV Account'),
+      };
+      final choice = tester.widget<SegmentedButton<Object?>>(
+        find.byWidgetPredicate((widget) => widget is SegmentedButton),
+      );
+      expect(choice.segments, hasLength(3));
+      expect((choice.segments.first.label! as Text).data, first.$1);
+      expect(find.textContaining(first.$2), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+      TargetPlatform.macOS,
+    }),
+  );
+
+  testWidgets('names_the_contacts_steps_as_apple_does', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: ConnectPhonePage(
+          appName: 'Contacts',
+          client: AppPasswordsClient(
+            session: session,
+            household: homeId,
+            app: 'contacts',
+            httpClient: server.client,
+            isCurrent: () => true,
+            onAuthenticationFailure: (_) async {},
+          ),
+        ),
+      ),
+    );
+    await settleOrFail(
+      tester,
+      done: () => find.text('Username').evaluate().isNotEmpty,
+      what: 'the phone setup',
+    );
+    await tap(tester, find.text('iPhone'));
+    expect(
+      find.textContaining('Contacts and Contact Accounts'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('then Other, then Add CardDAV Account'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('says_whether_a_phone_can_reach_the_address', (tester) async {
+    await connect(tester);
+    expect(find.textContaining('also away from home'), findsOneWidget);
+    for (final address in [
+      'http://home.example',
+      'https://localhost:8443',
+      'https://127.0.0.2',
+      'https://[::1]',
+    ]) {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      server.publicUrl = address;
+      await ask(tester, 'system:settings', '/app-passwords?connect=calendar');
+      await settleOrFail(
+        tester,
+        done: () => find.text('Username').evaluate().isNotEmpty,
+        what: 'the phone setup',
+      );
+      expect(
+        find.textContaining('cannot use this address'),
+        findsOneWidget,
+        reason: address,
+      );
+      expect(find.textContaining('runs this server'), findsOneWidget);
+    }
+  });
+
+  testWidgets('hub_reports_a_setup_it_did_not_open', (tester) async {
+    await connect(tester);
+    platform.page.scripts.clear();
+    // The setup is already open, so a second request opens nothing.
+    await ask(tester, 'system:settings', '/app-passwords?connect=calendar');
+    expect(platform.page.scripts.single, contains('unavailable'));
+  });
+
   testWidgets('hub_opens_only_the_setup_of_the_asking_module', (tester) async {
     await openCalendar(tester);
     for (final (module, path) in [
@@ -280,11 +384,88 @@ void main() {
       ..lostPasswords = 2;
     await connect(tester);
     await create(tester);
-    expect(find.textContaining('did not confirm'), findsOneWidget);
+    expect(find.textContaining('Try again'), findsOneWidget);
     await tap(tester, find.text('Create'));
     expect(find.text(secret), findsOneWidget);
     expect(server.passwordRequests, hasLength(3));
     expect(server.passwordRequests.map((r) => r.key).toSet(), hasLength(1));
+    await tester.pump(const Duration(seconds: 10));
+    await tap(tester, find.text('Done'));
+    expect(find.text('New phone'), findsOneWidget);
+    expect(find.textContaining('unused'), findsNothing);
+  });
+
+  testWidgets('a_lost_reply_after_a_fresh_sign_in_leaves_one_password', (
+    tester,
+  ) async {
+    server.lostPasswords = 2;
+    await connect(tester);
+    await create(tester);
+    await tap(tester, find.text('Create'));
+    expect(find.text(secret), findsOneWidget);
+    expect(server.appPasswords, hasLength(5));
+    expect(browser.opened, hasLength(1));
+  });
+
+  testWidgets('cancel_after_a_lost_reply_shows_the_current_list', (
+    tester,
+  ) async {
+    server
+      ..recentSignIn = true
+      ..lostPasswords = 2;
+    await connect(tester);
+    await create(tester);
+    await tap(tester, find.text('Cancel'));
+    expect(find.text('New phone'), findsOneWidget);
+    expect(find.textContaining('unused'), findsOneWidget);
+    await tap(tester, find.bySemanticsLabel('Disconnect New phone'));
+    await tap(tester, find.text('Disconnect phone'));
+    expect(find.textContaining('unused'), findsNothing);
+
+    // The value of the disconnected password must not come back.
+    await create(tester);
+    expect(find.text(secret), findsOneWidget);
+    expect(server.passwordRequests.map((r) => r.key).toSet(), hasLength(2));
+  });
+
+  testWidgets('leaving_waits_for_the_answer_but_not_forever', (tester) async {
+    server
+      ..recentSignIn = true
+      ..holdPassword = Completer();
+    await connect(tester);
+    await tap(tester, find.text('Create app password'));
+    await tester.enterText(find.byType(TextField), 'New phone');
+    await tester.pump();
+    await tester.tap(find.text('Create'));
+    await settleOrFail(
+      tester,
+      done: () => server.passwordRequests.isNotEmpty,
+      what: 'the creation',
+    );
+    await tester.pageBack();
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.byType(ConnectPhonePage), findsOneWidget);
+    expect(find.text('Stop waiting'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 30));
+    expect(find.textContaining('no answer yet'), findsOneWidget);
+    // A pending answer keeps a spinner turning, so nothing settles here.
+    await tester.ensureVisible(find.text('Stop waiting'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Stop waiting'));
+    await tester.pumpAndSettle();
+    expect(find.text('New phone'), findsOneWidget);
+    expect(find.textContaining('unused'), findsOneWidget);
+
+    // An answer nobody waits for shows no value.
+    server.holdPassword!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text(secret), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(ConnectPhonePage), findsNothing);
   });
 
   testWidgets('disconnects_one_phone_after_a_confirmation', (tester) async {

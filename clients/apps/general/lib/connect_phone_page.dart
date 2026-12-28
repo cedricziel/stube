@@ -31,7 +31,27 @@ class ConnectPhonePage extends StatefulWidget {
   State<ConnectPhonePage> createState() => _ConnectPhonePageState();
 }
 
+enum _Device {
+  iphone('iPhone'),
+  android('Android'),
+  mac('Mac');
+
+  const _Device(this.label);
+
+  final String label;
+
+  /// The device Hub runs on, or the likeliest phone when it is none of them.
+  static _Device get current => switch (defaultTargetPlatform) {
+    TargetPlatform.android => android,
+    TargetPlatform.macOS => mac,
+    _ => iphone,
+  };
+}
+
 class _ConnectPhonePageState extends State<ConnectPhonePage> {
+  /// How long a creation without an answer keeps the page open.
+  static const _answerTime = Duration(seconds: 30);
+
   final _name = TextEditingController();
   PhoneSetup? _setup;
   String? _error;
@@ -46,11 +66,23 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
   /// Kept while a creation got no answer, so a retry cannot make a second password.
   ({String name, String key})? _attempt;
 
+  /// Runs while the server has a creation to answer.
+  Timer? _waiting;
+
+  /// The answer took too long, so the person may leave.
+  bool _slow = false;
+
+  /// Changes when a creation starts or the person stops waiting for one.
+  int _creation = 0;
+
+  /// The name of a password that may exist although nobody saw its value.
+  String? _unseen;
+
   ConnectedPhone? _chosen;
   bool _disconnecting = false;
   String? _disconnectFailure;
   String? _notice;
-  bool _android = defaultTargetPlatform == TargetPlatform.android;
+  _Device _device = _Device.current;
 
   @override
   void initState() {
@@ -60,6 +92,8 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
 
   @override
   void dispose() {
+    _waiting?.cancel();
+    _password = null;
     _name.dispose();
     super.dispose();
   }
@@ -85,10 +119,47 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     });
   }
 
+  void _awaitAnswer() {
+    _waiting?.cancel();
+    _waiting = Timer(_answerTime, () => setState(() => _slow = true));
+  }
+
+  /// Says that [name] may have a password nobody saw, and lists it if the server has it.
+  Future<void> _lost(String name) async {
+    setState(() => _unseen = name);
+    final setup = _setup;
+    try {
+      final phones = await widget.client.list();
+      if (!mounted || setup == null || !identical(_setup, setup)) return;
+      setState(
+        () => setup.phones
+          ..clear()
+          ..addAll(phones),
+      );
+    } on Object {
+      // The notice stays; the list is as old as before.
+    }
+  }
+
+  void _stopWaiting() {
+    final name = _attempt?.name ?? _name.text.trim();
+    setState(() {
+      _creation++;
+      _creating = false;
+      _naming = false;
+      _slow = false;
+    });
+    unawaited(_lost(name));
+  }
+
   Future<String> _createFresh(String name) {
     final stepUp = widget.stepUp;
     if (stepUp == null) throw const StepUpStopped(StepUpProblem.failed);
-    setState(() => _signingIn = true);
+    _waiting?.cancel();
+    setState(() {
+      _signingIn = true;
+      _slow = false;
+    });
     // The refusal is stored under the first key.
     final key = newIdempotencyKey();
     return stepUp.run(
@@ -97,6 +168,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
       action: (token) {
         _attempt = (name: name, key: key);
         setState(() => _signingIn = false);
+        _awaitAnswer();
         return widget.client.steppedUp(token).create(name, key: key);
       },
     );
@@ -105,40 +177,59 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
   Future<void> _create() async {
     final name = _name.text.trim();
     if (_creating || name.isEmpty) return;
+    final creation = ++_creation;
     setState(() {
       _creating = true;
       _failure = null;
+      _slow = false;
     });
+    _awaitAnswer();
     if (_attempt?.name != name) {
       _attempt = (name: name, key: newIdempotencyKey());
     }
     String? password;
     String? failure;
+    var unsure = false;
     try {
       try {
         password = await widget.client.create(name, key: _attempt!.key);
       } on StubeProblem catch (problem) {
-        if (problem.type != stepUpRequired || !mounted) rethrow;
+        if (problem.type != stepUpRequired ||
+            !mounted ||
+            creation != _creation) {
+          rethrow;
+        }
         _attempt = null;
         password = await _createFresh(name);
       }
-      _attempt = null;
+      if (creation == _creation) _attempt = null;
     } on StepUpStopped catch (stop) {
       failure = stepUpMessage(stop.problem, household: 'this household');
     } on StubeProblem catch (problem) {
       failure = problem.detail ?? problem.title;
-      if (problem.status < 500 && problem.status != 409) _attempt = null;
+      unsure = problem.status >= 500 || problem.status == 409;
+      if (!unsure && creation == _creation) _attempt = null;
     } on Object {
-      failure = 'The server did not confirm this. Try again.';
+      failure = 'There was no answer. Try again.';
+      unsure = true;
     }
     if (!mounted) return;
+    if (creation != _creation) {
+      // The person stopped waiting, so nobody sees this value.
+      if (password != null) unawaited(_lost(name));
+      return;
+    }
+    _waiting?.cancel();
+    if (unsure) unawaited(_lost(name));
     setState(() {
       _creating = false;
+      _slow = false;
       _signingIn = false;
       _failure = failure;
       if (password != null) {
         _password = password;
         _naming = false;
+        if (_unseen == name) _unseen = null;
         _notice = null;
         _chosen = null;
         _name.clear();
@@ -178,6 +269,9 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
         _chosen = null;
         _setup!.phones.removeWhere((other) => other.id == phone.id);
         _notice = '${phone.name} can no longer sign in.';
+        // A repeated creation would show the value of the password that is gone.
+        _attempt = null;
+        if (_unseen == phone.name) _unseen = null;
       }
     });
   }
@@ -188,6 +282,24 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     final dates = MaterialLocalizations.of(context);
     return 'Last used ${dates.formatShortDate(used)} '
         '${dates.formatTimeOfDay(TimeOfDay.fromDateTime(used))}';
+  }
+
+  /// Named by id, as on the web: `music` is Music.
+  String _others(ConnectedPhone phone) => [
+    for (final id in phone.otherApps)
+      '${id.substring(0, 1).toUpperCase()}${id.substring(1)}',
+  ].join(', ');
+
+  String _reach(PhoneSetup setup) {
+    final reason = setup.isLoopback
+        ? 'it only works on the server itself'
+        : setup.isSecure
+        ? null
+        : 'it does not start with https';
+    return reason == null
+        ? 'The phone must be able to reach this address, also away from home.'
+        : 'A phone cannot use this address, because $reason. The person who '
+              'runs this server can change it.';
   }
 
   Widget _heading(String text) => Semantics(
@@ -214,34 +326,48 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     final app = widget.appName;
     final account = setup.account;
     final stacked = MediaQuery.textScalerOf(context).scale(1) > 1.3;
-    final steps = _android
-        ? [
-            'Install an app that syncs $account from your app store.',
-            'In that app, add an account with the server address, username and '
-                'app password.',
-            'Select Household and let the app sync. It then appears in your '
-                'phone’s ${app.toLowerCase()} app.',
-          ]
-        : [
-            'Open the iPhone’s Settings, then Apps, $app and $app Accounts.',
-            'Tap Add Account, then Add Other Account, then Add $account '
-                'Account.',
-            'Enter the server address, username and app password, then save.',
-            'In $app, use Household. Decline any offer to merge or upload.',
-          ];
+    // Apple names these steps differently in its two apps.
+    final (accounts, other) = account == 'CardDAV'
+        ? ('Contact Accounts', 'Other')
+        : ('Calendar Accounts', 'Add Other Account');
+    final steps = switch (_device) {
+      _Device.android => [
+        'Install an app that syncs $account from your app store.',
+        'In that app, add an account with the server address, username and '
+            'app password.',
+        'Select Household and let the app sync. It then appears in your '
+            'phone’s ${app.toLowerCase()} app.',
+      ],
+      _Device.mac => [
+        'Open System Settings on the Mac, then Internet Accounts.',
+        'Click Add Account, then Add Other Account, then $account account.',
+        'Enter the username, app password and server address. If the Mac '
+            'asks for an account type, choose Manual.',
+        'In $app, use Household. Decline any offer to merge or upload.',
+      ],
+      _Device.iphone => [
+        'Open the iPhone’s Settings, then Apps, $app and $accounts.',
+        'Tap Add Account, then $other, then Add $account Account.',
+        'Enter the server address, username and app password, then save.',
+        'In $app, use Household. Decline any offer to merge or upload.',
+      ],
+    };
+    final first = _Device.current;
     return [
-      SegmentedButton<bool>(
+      SegmentedButton<_Device>(
         direction: stacked ? Axis.vertical : Axis.horizontal,
         showSelectedIcon: false,
-        segments: const [
-          ButtonSegment(value: false, label: Text('iPhone')),
-          ButtonSegment(value: true, label: Text('Android')),
+        segments: [
+          for (final device in [
+            first,
+            ..._Device.values.where((device) => device != first),
+          ])
+            ButtonSegment(value: device, label: Text(device.label)),
         ],
-        selected: {_android},
-        onSelectionChanged: (choice) =>
-            setState(() => _android = choice.single),
+        selected: {_device},
+        onSelectionChanged: (choice) => setState(() => _device = choice.single),
       ),
-      if (_android)
+      if (_device == _Device.android)
         Text(
           'Android has no $account account of its own, so it needs an extra '
           'app.',
@@ -251,7 +377,13 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
   }
 
   List<Widget> _phone(ConnectedPhone phone) => [
-    StubeValueTile(title: phone.name, value: _use(phone)),
+    StubeValueTile(
+      title: phone.name,
+      value: [
+        if (phone.otherApps.isNotEmpty) 'Also opens ${_others(phone)}',
+        _use(phone),
+      ].join(' · '),
+    ),
     if (_chosen?.id != phone.id)
       TextButton(
         onPressed: _disconnecting ? null : () => _choose(phone),
@@ -261,7 +393,8 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     else ...[
       Text(
         'Disconnect ${phone.name}? It stops syncing. What it already '
-        'downloaded can stay on it.',
+        'downloaded can stay on it.'
+        '${phone.otherApps.isEmpty ? '' : ' It also stops opening ${_others(phone)}.'}',
       ),
       if (_disconnectFailure case final message?)
         StubeMessageBlock.error(message: message),
@@ -294,6 +427,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
         'other values.',
       ),
     _value('Server address', setup.address),
+    Text(_reach(setup)),
     _value('Username', setup.username),
     if (_password case final password?) _value('App password', password),
     ..._steps(setup),
@@ -301,6 +435,15 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
       _heading('Connected phones'),
       if (_notice case final notice?)
         Semantics(liveRegion: true, child: Text(notice)),
+      if (_unseen case final name?)
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            'The server did not confirm the app password for $name. An unused '
+            'one may exist. If it is in this list, choose Disconnect and '
+            'create a new one.',
+          ),
+        ),
       if (setup.phones.isEmpty) const Text('No phone connected yet.'),
       for (final phone in setup.phones) ..._phone(phone),
     ],
@@ -326,6 +469,19 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
               ? 'Waiting for your sign-in'
               : 'Creating app password',
         ),
+        if (_slow) ...[
+          Semantics(
+            liveRegion: true,
+            child: const Text(
+              'There is no answer yet. You can wait or stop. If you stop, an '
+              'unused app password may exist. You can disconnect it here.',
+            ),
+          ),
+          TextButton(
+            onPressed: _stopWaiting,
+            child: const Text('Stop waiting'),
+          ),
+        ],
       ];
     }
     if (!_naming) {
@@ -372,22 +528,26 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
   @override
   Widget build(BuildContext context) {
     final space = Theme.of(context).extension<StubeTokens>()!.space3;
-    return Scaffold(
-      appBar: AppBar(title: Text('Connect a phone to ${widget.appName}')),
-      body: _setup == null && _error == null
-          ? const StubeLoading(label: 'Loading')
-          : StubeActionPage(
-              body: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: space,
-                children: [
-                  if (_error case final message?)
-                    StubeMessageBlock.error(message: message),
-                  if (_setup case final setup?) ..._body(setup),
-                ],
+    // Leaving during a creation would hide a password that works.
+    return PopScope(
+      canPop: !_creating || _signingIn || _slow,
+      child: Scaffold(
+        appBar: AppBar(title: Text('Connect a phone to ${widget.appName}')),
+        body: _setup == null && _error == null
+            ? const StubeLoading(label: 'Loading')
+            : StubeActionPage(
+                body: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: space,
+                  children: [
+                    if (_error case final message?)
+                      StubeMessageBlock.error(message: message),
+                    if (_setup case final setup?) ..._body(setup),
+                  ],
+                ),
+                actions: _actions(),
               ),
-              actions: _actions(),
-            ),
+      ),
     );
   }
 }

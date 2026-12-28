@@ -88,7 +88,13 @@ final class AppPasswordsClient {
         .toList();
     return [
       for (final (phone, home, scopes) in rows)
-        if (home == household && scopes.contains('$app:read')) phone,
+        if (home == household && scopes.contains('$app:read'))
+          ConnectedPhone._(phone.id, phone.name, phone.lastUsedAt, [
+            for (final other in {
+              for (final scope in scopes) '$scope'.split(':').first,
+            })
+              if (other != app) other,
+          ]),
     ];
   }
 
@@ -158,11 +164,29 @@ final class PhoneSetup {
 
   /// The phones connected so far.
   final List<ConnectedPhone> phones;
+
+  /// Whether [address] only works on the server itself.
+  bool get isLoopback {
+    final host = Uri.parse(address).host;
+    return host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.startsWith('127.') ||
+        host == '::1' ||
+        host == '0.0.0.0';
+  }
+
+  /// Whether [address] starts with https.
+  bool get isSecure => Uri.parse(address).isScheme('https');
 }
 
 /// An app password without its value.
 final class ConnectedPhone {
-  const ConnectedPhone._(this.id, this.name, this.lastUsedAt);
+  const ConnectedPhone._(
+    this.id,
+    this.name,
+    this.lastUsedAt, [
+    this.otherApps = const [],
+  ]);
 
   static (ConnectedPhone, String, List<Object?>) _parse(Object? row) {
     if (row case {
@@ -189,4 +213,7 @@ final class ConnectedPhone {
 
   /// When it last signed in, or null for never.
   final DateTime? lastUsedAt;
+
+  /// The ids of the other modules its password opens, which revoking it cuts off too.
+  final List<String> otherApps;
 }
