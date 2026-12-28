@@ -1,0 +1,107 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { chromium } from "playwright";
+import { expect, test } from "vitest";
+import { SHELL_DIST, startBackend } from "./backend.ts";
+import { openFilesHost } from "./files-host.ts";
+import { hostScript, renderHostPage } from "./render-host-page.ts";
+
+// CALENDAR_SHOTS=<dir> renders the pictures in docs/calendar with synthetic events.
+const shots = process.env["CALENDAR_SHOTS"];
+const root = new URL("../../../../../", import.meta.url).pathname;
+const dist = process.env["CALENDAR_DIST"] ?? join(root, "server/crates/stube-calendar/web/dist");
+const zone = "Europe/Berlin";
+
+/** Title, day in March 2027, start and end, or none for an all-day event with its number of days. */
+const EVENTS: [string, number, string?, string?, number?][] = [
+  ["Bin collection", 2],
+  ["Parents' evening", 4, "19:00", "20:30"],
+  ["Dentist", 9, "08:15", "09:00"],
+  ["Piano lesson", 10, "16:00", "16:45"],
+  ["Bin collection", 16],
+  ["Piano lesson", 17, "16:00", "16:45"],
+  ["Football practice", 17, "17:30", "19:00"],
+  ["Order birthday cake", 17, "12:00", "12:15"],
+  ["Collect parcel from next door", 17, "18:00", "18:15"],
+  ["Mika's birthday", 20],
+  ["Practice pickup", 21, "09:00", "09:30"],
+  ["Weekend at the lake", 26, undefined, undefined, 3],
+  ["Practice pickup", 28, "09:00", "09:30"],
+  ["Bin collection", 30],
+];
+
+test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the month for the guide", async () => {
+  const bundle = JSON.parse(readFileSync(join(dist, "stube-bundle.json"), "utf8")) as {
+    entry: string;
+    css: string[];
+    contract: string;
+  };
+  const at = (name: string) => "/ui/modules/calendar/" + name;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const items = EVENTS.map(([title, day, start, end, days = 1], n) => {
+    const on = `2027-03-${pad(day)}`;
+    const time = (clock?: string) => `${on}T${clock ?? ""}:00${day >= 28 ? "+02:00" : "+01:00"}`;
+    const repeats = !/evening|Dentist|cake|parcel|lake/.test(title);
+    return {
+      id: `stube:calendar:event:0190aa00-0000-7000-8000-0000000000${pad(n)}`,
+      etag: '"tag"',
+      title,
+      place: title === "Football practice" ? "Sports ground" : null,
+      start: start ? time(start) : on,
+      end: end ? time(end) : `2027-03-${pad(day + days)}`,
+      all_day: !start,
+      repeats,
+      changed: false,
+      recurrence_id: repeats ? on : null,
+      too_often: false,
+    };
+  }).sort((a, b) => a.start.localeCompare(b.start));
+  for (const [scheme, width, height] of [
+    ["light", 1180, 860],
+    ["dark", 1180, 860],
+    ["light", 360, 740],
+    ["dark", 360, 740],
+  ] as const) {
+    const hostPage = renderHostPage({
+      bridge: hostScript(),
+      importMap: JSON.parse(readFileSync(join(SHELL_DIST, "importmap.json"), "utf8")).imports,
+      config: {
+        contractVersion: "1.3.0",
+        module: { id: "calendar", version: "0.1.0" },
+        bundle: { entry: at(bundle.entry), css: bundle.css.map(at), contract: bundle.contract },
+        route: "/",
+        theme: { scheme, contrast: "normal", reducedMotion: true },
+      },
+    }).html;
+    const backend = await startBackend({
+      hostPage,
+      api: ({ path }) => {
+        for (const asset of [bundle.entry, ...bundle.css])
+          if (path === at(asset))
+            return { body: readFileSync(join(dist, asset)), type: asset.endsWith(".js") ? "text/javascript" : "text/css" };
+        const query = new URL(path, "http://stube.test").searchParams;
+        if (path.startsWith("/api/calendar/v1/occurrences"))
+          return {
+            body: {
+              items: items.filter((item) => item.start >= (query.get("from") ?? "") && item.start < (query.get("to") ?? "")),
+              next_cursor: null,
+              incomplete: false,
+            },
+          };
+        return undefined;
+      },
+    });
+    const browser = await chromium.launch();
+    try {
+      const { page, errors } = await openFilesHost(browser, backend, { width, height, timezoneId: zone });
+      await page.clock.setFixedTime("2027-03-17T10:00:00+01:00");
+      await page.reload();
+      await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).waitFor();
+      await page.screenshot({ path: `${shots}/month-${width > 600 ? "wide" : "phone"}-${scheme}.png`, animations: "disabled" });
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+      await backend.close();
+    }
+  }
+});

@@ -4,17 +4,20 @@
   import type { Pickup } from "./agenda.ts";
   import { move, create, options } from "./write.ts";
   let {
+    day,
     selected,
     submit: save,
     cancel,
   }: {
+    /** The day that a new event starts on. */
+    day: string;
     selected: Pickup | undefined;
-    submit: (value: ReturnType<typeof create>) => void;
+    submit: (value: ReturnType<typeof create> & { date: string }) => void;
     cancel: () => void;
   } = $props();
   const edit = untrack(() => selected?.edit);
   let title = $state("");
-  let date = $state(edit?.date ?? "");
+  let date = $state(untrack(() => edit?.date ?? day));
   let start = $state(edit?.start ?? "09:00");
   let end = $state(edit?.end ?? "09:30");
   let count = $state("3");
@@ -24,7 +27,7 @@
   let reversed = $state(false);
   function submit(change: ReturnType<typeof create>) {
     reversed = !change.positiveDuration;
-    if (!reversed) save(change);
+    if (!reversed) save({ ...change, date });
   }
 </script>
 

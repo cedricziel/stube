@@ -216,9 +216,11 @@ The desktop window in `clients/apps/desktop/lib/main.dart` uses `StubeActionPage
 ## Household calendar
 
 Calendar runs the same bundle in the shell and Hub. Keep the module opt-in,
-use the host session, and clear the agenda on failed refresh or session end.
-Use each resource's VTIMEZONE for expansion before formatting device-local
-times. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
+use the host session, and clear the month on denial, failed refresh or session end.
+The server works out the days: ask `GET /occurrences` for the weeks in view and never
+expand a rule in the browser to show it. `Month.svelte` is a grid with one tab stop whose
+button names say the full date, today and the number of events. It stays local until a
+second screen needs a month. Take week start and names from the session's locale. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
 
 ## Household shopping
 

@@ -1,0 +1,103 @@
+import "../../../../../web/packages/tokens/dist/tokens.css";
+import { createTestContext } from "@stube/sdk/testing";
+import { render } from "@testing-library/svelte";
+import type { Occurrence } from "../src/month.ts";
+import Root from "../src/Root.svelte";
+
+export const id = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10";
+export const events = "/api/calendar/v1/events";
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** A time in the browser's zone, with its offset, as the server answers it. */
+export function local(text: string) {
+  const at = new Date(text);
+  const minutes = -at.getTimezoneOffset();
+  const pad = (n: number) => String(Math.floor(n)).padStart(2, "0");
+  const wall = new Date(at.getTime() + minutes * 60_000).toISOString();
+  const ahead = Math.abs(minutes);
+  return `${wall.slice(0, 19)}${minutes < 0 ? "-" : "+"}${pad(ahead / 60)}:${pad(ahead % 60)}`;
+}
+
+export function occurrence(
+  title: string,
+  start: string,
+  end: string,
+  more: Partial<Occurrence> = {},
+): Occurrence {
+  const all_day = start.length === 10;
+  return {
+    id: "stube:calendar:event:" + id,
+    etag: '"tag"',
+    title,
+    place: null,
+    start: all_day ? start : local(start),
+    end: all_day ? end : local(end),
+    all_day,
+    repeats: false,
+    changed: false,
+    recurrence_id: null,
+    too_often: false,
+    ...more,
+  };
+}
+
+/** The household's calendar behind a page. */
+export class Fake {
+  days: Occurrence[] = [];
+  incomplete = false;
+  /** A status for every request, once set. */
+  denied = 0;
+  pageSize = 200;
+  readonly asked: URLSearchParams[] = [];
+  readonly sent: { path: string; init: RequestInit }[] = [];
+  /** Answers an event itself, and every change. `undefined` answers 404. */
+  event: (path: string, init?: RequestInit) => Response | undefined = () =>
+    undefined;
+
+  static problem(status: number, title: string) {
+    return Response.json(
+      { title },
+      { status, headers: { "Content-Type": "application/problem+json" } },
+    );
+  }
+
+  private answer(path: string, init?: RequestInit) {
+    if (init?.method && init.method !== "GET") this.sent.push({ path, init });
+    if (this.denied) return Fake.problem(this.denied, "Access revoked");
+    const url = new URL(path, "https://stube.example");
+    if (url.pathname !== "/api/calendar/v1/occurrences")
+      return this.event(path, init) ?? Fake.problem(404, "Not found");
+    this.asked.push(url.searchParams);
+    const from = url.searchParams.get("from") ?? "";
+    const to = url.searchParams.get("to") ?? "";
+    const found = this.days
+      .filter((day) => day.start.slice(0, 10) < to && day.end >= from)
+      .sort((a, b) => a.start.localeCompare(b.start));
+    const first = Number(url.searchParams.get("cursor") ?? 0);
+    const next = first + this.pageSize;
+    return Response.json({
+      items: found.slice(first, next),
+      next_cursor: next < found.length ? String(next) : null,
+      incomplete: this.incomplete,
+    });
+  }
+
+  /** What the page asks of its host, once opened. */
+  ctx = createTestContext();
+
+  open(locale = "en-GB") {
+    const base = createTestContext({ session: { locale, timeZone: zone } });
+    this.ctx = {
+      ...base,
+      api: {
+        ...base.api,
+        // A lost connection throws, like the real one.
+        fetch: async (path: string, init?: RequestInit) => {
+          await Promise.resolve();
+          return this.answer(path, init);
+        },
+      },
+    };
+    return render(Root, { ctx: this.ctx });
+  }
+}

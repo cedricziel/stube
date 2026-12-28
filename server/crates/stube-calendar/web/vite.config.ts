@@ -6,7 +6,7 @@ export default defineConfig({
     stube({
       id: "calendar",
       contract: "^1.3",
-      windows: { multi: false, default_size: [480, 600], min_size: [300, 280] },
+      windows: { multi: false, default_size: [960, 720], min_size: [300, 280] },
     }),
   ],
 });
