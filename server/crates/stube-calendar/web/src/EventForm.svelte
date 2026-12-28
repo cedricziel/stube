@@ -22,6 +22,7 @@
     signedOut,
     type Calendar,
     type Opened,
+    type Outcome,
   } from "./api.ts";
   import Delete from "./Delete.svelte";
   import {
@@ -39,6 +40,7 @@
     type Result,
   } from "./form.ts";
   import { dateFormat } from "./month.ts";
+  import Move from "./Move.svelte";
   import RepeatFields from "./RepeatFields.svelte";
 
   let {
@@ -86,7 +88,8 @@
   /** So many days that were changed one by one would be lost. */
   let losing = $state(0);
   let deleting = $state(false);
-  /** The deletion was sent and is not answered yet. */
+  let moving = $state(false);
+  /** The deletion or move was sent and is not answered yet. */
   let removing = $state(false);
   /** Someone else was faster. What this person had typed, in words. */
   let newer = $state.raw<{
@@ -104,6 +107,12 @@
   /** Where the event is, or where a new one goes. */
   let chosen = $state(untrack(() => first?.calendar ?? places[0]?.id ?? ""));
   const kind = $derived(places.find(({ id }) => id === chosen)?.kind);
+  /** The calendar that the whole event can move to. */
+  const other = $derived(
+    opened?.recurrence === null
+      ? places.find(({ id }) => id !== chosen)
+      : undefined,
+  );
   let form = $state<HTMLFormElement>();
   let heading = $state<HTMLElement>();
 
@@ -158,7 +167,8 @@
       // On a phone, and in Hub, Back goes to the route before the form.
       ctx.onRouteChange(({ path }) => {
         if (path === FORM) return;
-        const asking = deleting || losing > 0 || leaving !== undefined;
+        const asking =
+          deleting || moving || losing > 0 || leaving !== undefined;
         if (!typed && !sending && !asking) {
           done("closed");
           return;
@@ -168,6 +178,7 @@
         if (asking) {
           // Back closes the question first, as Escape does.
           deleting = false;
+          moving = false;
           losing = 0;
           leaving?.(false);
         } else
@@ -266,7 +277,7 @@
   }
 
   /** Shows the event as it is now, and what the person has to enter again. */
-  async function reload(asked: "saved" | "deleted") {
+  async function reload(asked: "saved" | "moved" | "deleted") {
     if (!opened) return;
     const typed = words();
     opened = await read(ctx, opened);
@@ -370,20 +381,30 @@
     }
   }
 
-  async function deleted(
-    result: "cancelled" | "deleted" | "changed" | "denied",
+  async function confirmed(
+    what: "moved" | "deleted",
+    result: Outcome,
     denied?: ProblemError,
   ) {
+    const target = other;
     deleting = false;
+    moving = false;
     if (ctx.signal.aborted || result === "cancelled") return;
-    if (denied) await answer(denied);
-    else if (result === "deleted") done("deleted");
-    else
-      try {
-        await reload("deleted");
-      } catch (error) {
-        await answer(error);
-      }
+    if (result === "done") {
+      done(what);
+      return;
+    }
+    try {
+      if (denied && !(what === "moved" && denied.status === 404)) throw denied;
+      await reload(what);
+      if (!denied || !target) return;
+      // The event is still there, so the other calendar is not.
+      newer = undefined;
+      refused = `You cannot use ${names[target.kind]} any more, so nothing was moved.`;
+      await focusAlert();
+    } catch (error) {
+      await answer(error);
+    }
   }
 </script>
 
@@ -606,6 +627,20 @@
         {#if opened}<b>{names[kind ?? "shared"]}.</b>{/if}
         {audience[kind ?? "shared"]}
       </p>
+      {#if other}
+        <div class="move">
+          <Button
+            size="sm"
+            disabled={locked || typed}
+            onclick={() => (moving = true)}
+          >
+            Move to {names[other.kind]}
+          </Button>
+          {#if typed}
+            <span class="audience">Save your changes before you move it.</span>
+          {/if}
+        </div>
+      {/if}
     {/if}
     <div class="actions">
       {#if !gone && (!opened || opened.event)}
@@ -704,7 +739,18 @@
     kind={kind ?? "shared"}
     day={inFull(opened.day)}
     bind:busy={removing}
-    done={deleted}
+    done={(result: Outcome, denied?: ProblemError) =>
+      confirmed("deleted", result, denied)}
+  />
+{/if}
+{#if moving && opened && other}
+  <Move
+    {ctx}
+    {opened}
+    to={other}
+    bind:busy={removing}
+    done={(result: Outcome, denied?: ProblemError) =>
+      confirmed("moved", result, denied)}
   />
 {/if}
 
@@ -790,6 +836,7 @@
   .failed {
     color: var(--danger);
   }
+  .move,
   .actions {
     display: flex;
     flex-wrap: wrap;

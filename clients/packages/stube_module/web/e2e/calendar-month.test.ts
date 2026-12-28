@@ -138,6 +138,10 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await page.getByRole("form").waitFor();
       await page.setViewportSize({ width: Math.min(width, 640), height: 1240 });
       await shoot("event");
+      await page.getByRole("button", { name: "Move to Private" }).click();
+      await page.getByRole("dialog").waitFor();
+      await shoot("move");
+      await page.getByRole("button", { name: "Cancel" }).last().click();
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.getByRole("button", { name: "New event" }).click();
       await page.getByRole("radio", { name: "Private" }).waitFor();

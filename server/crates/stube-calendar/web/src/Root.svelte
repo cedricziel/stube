@@ -268,7 +268,7 @@
     }
     if (about) selected = about;
     // What a person just put somewhere is never hidden from them.
-    if (result === "saved") hidden = [];
+    if (result === "saved" || result === "moved") hidden = [];
     await leaveForm();
     const loading = refresh();
     await tick();

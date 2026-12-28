@@ -102,7 +102,7 @@ About 320 lines. A private appointment made on the phone stays private.
 About 490 lines. A person decides who sees an event, and can change their mind.
 
 - [x] 13.1 Start with `move_event_parity`, `moved_event_has_no_old_id`, `move_into_a_foreign_calendar_is_not_found` and `retried_move_makes_one_event`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
-- [ ] 13.2 Start with "starts in Private and names the audience", "shows or hides each calendar" and "says who gains and who loses sight on a move". Add the choice to the form and the month view, with the sentence about who runs the server.
+- [x] 13.2 Start with "starts in Private and names the audience", "shows or hides each calendar" and "says who gains and who loses sight on a move". Add the choice to the form and the month view, with the sentence about who runs the server.
 
 ## 14. Read a complete export file
 
