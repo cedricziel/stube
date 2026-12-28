@@ -26,7 +26,7 @@ use stube_vcard::{ContactAddress, ContactEntry, ContactExtra, ContactFields};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-const PATH: &str = "/cards/{name}";
+pub(crate) const PATH: &str = "/cards/{name}";
 
 /// A whole contact in one revision.
 #[derive(Debug, Serialize, ToSchema)]
@@ -39,7 +39,7 @@ struct ContactCard {
     contact: ContactFields,
 }
 
-type Named = (&'static str, RefOr<Schema>);
+pub(crate) type Named = (&'static str, RefOr<Schema>);
 
 fn schemas() -> Vec<Named> {
     vec![
@@ -51,8 +51,13 @@ fn schemas() -> Vec<Named> {
     ]
 }
 
+/// The schema of a whole contact for a tool.
+pub(crate) fn card_schema() -> Value {
+    inline("ContactCard", &schemas())
+}
+
 /// One of these schemas with the others in place, because a tool has no shared schemas.
-fn inline(name: &str, schemas: &[Named]) -> Value {
+pub(crate) fn inline(name: &str, schemas: &[Named]) -> Value {
     fn resolve(value: &mut Value, schemas: &[Named]) {
         let named = value["$ref"]
             .as_str()
@@ -79,6 +84,23 @@ async fn read(ctx: &ModuleCtx, p: &Principal, name: &str) -> Result<ContactCard,
     let card = Card::parse(&source).ok_or_else(|| Problem::core(CoreProblem::Internal))?;
     Ok(ContactCard {
         href: name.to_owned(),
+        revision,
+        contact: card.fields(),
+    })
+}
+
+/// The name that lists show, for a caller who may read it.
+pub(crate) async fn name_of(ctx: &ModuleCtx, p: &Principal, href: &str) -> Option<String> {
+    let mut book = Book::open(ctx, p, false).await.ok()?;
+    let (_, source) = book.get(href).await.ok()??;
+    let name = Card::parse(&source)?.summary().name;
+    Some(name).filter(|name| name.contains(char::is_alphanumeric))
+}
+
+/// The answer to a change, in the same form.
+pub(crate) fn shown(href: &str, revision: Uuid, card: &Card<'_>) -> Value {
+    json!(ContactCard {
+        href: href.to_owned(),
         revision,
         contact: card.fields(),
     })
@@ -140,7 +162,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     )
     .input_schema(json!({"type":"object","additionalProperties":false,"required":["card"],"properties":{
         "card":{"type":"string","description":"The contact's href from contacts_list_cards"}}}))
-    .output_schema(inline("ContactCard", &schemas()))
+    .output_schema(card_schema())
     .output_trust(OutputTrust::UserControlled)
     .annotations(ToolAnnotations::new(true, false, true, false))
     .rest_counterpart("GET", PATH)

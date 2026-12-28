@@ -1,276 +1,356 @@
-use super::{PATH, item};
-use crate::summaries;
-use crate::{Book, Card};
+//! Creating, changing and deleting a contact, the same for a request and a tool call.
+use super::{contribute, item, missing};
+use crate::{Book, Card, details, summaries};
 use axum::{
     Extension,
-    body::Body,
-    extract::State,
+    body::{Body, Bytes},
+    extract::{Path, State},
     response::Response,
-    routing::{post, put},
 };
-use http::Method;
-use serde::Deserialize;
+use http::{
+    HeaderMap,
+    header::{IF_MATCH, IF_NONE_MATCH},
+};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use stube_sdk::{
-    Contributions, CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, ModuleError, Problem,
-    RouteMeta, RouteSpec, StoredResponse,
-    http::{HouseholdPrincipal, Json},
-    mcp::{OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec},
-    route::IdempotencyMode,
+    CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, Principal, Problem, StoredResponse,
+    http::HouseholdPrincipal,
+    mcp::{ToolCallCtx, ToolReplay},
+    time::{OffsetDateTime, format_description::well_known::Rfc3339},
 };
+use stube_vcard::{ContactChange, ContactEntryChange, Refused, create};
 use uuid::Uuid;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Create {
-    name: String,
-    phone: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Edit {
+/// One revision of one contact.
+struct Target {
     href: String,
     revision: Uuid,
-    phone: String,
 }
 
-fn invalid() -> Problem {
-    Problem::validation([FieldError::new(
-        "",
-        "Check the contact name, number and revision.",
-    )])
+/// What a caller asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Action {
+    Create,
+    Update,
+    Delete,
+    /// The older way to correct only the first number.
+    Phone,
 }
 
-fn number(raw: &str) -> Result<&str, Problem> {
-    let s = raw.trim();
-    if s.len() > 64
-        || !s.bytes().any(|b| b.is_ascii_digit())
-        || !s
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b"+ ()-.*#".contains(&b))
-    {
-        return Err(invalid());
+fn field(pointer: &str, detail: impl Into<String>) -> Problem {
+    Problem::validation([FieldError::new(pointer, detail)])
+}
+
+fn stale() -> Problem {
+    Problem::core(CoreProblem::PreconditionFailed)
+}
+
+fn input<T: DeserializeOwned>(value: Value) -> Result<T, Problem> {
+    serde_json::from_value(value).map_err(|e| field("", e.to_string()))
+}
+
+fn refused(refused: Refused) -> Problem {
+    match refused {
+        Refused::TooLarge => Problem::core(CoreProblem::PayloadTooLarge),
+        Refused::Fields(faults) => Problem::validation(
+            faults
+                .into_iter()
+                .map(|fault| FieldError::new(fault.pointer, fault.detail)),
+        ),
     }
-    Ok(s)
 }
 
-fn new_card(uid: Uuid, input: &Create) -> Result<String, Problem> {
-    let name = input.name.trim();
-    if name.is_empty() || name.chars().any(char::is_control) || name.chars().count() > 128 {
-        return Err(invalid());
-    }
-    let name = name
-        .replace('\\', "\\\\")
-        .replace(',', "\\,")
-        .replace(';', "\\;");
-    let phone = number(&input.phone)?;
-    Ok(format!(
-        "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nFN:{name}\r\nN:{name};;;;\r\nTEL:{phone}\r\nEND:VCARD\r\n"
-    ))
+/// Only the exact text of a revision names one.
+fn revision(text: &str) -> Result<Uuid, Problem> {
+    text.parse::<Uuid>()
+        .ok()
+        .filter(|id| id.to_string() == text)
+        .ok_or_else(stale)
 }
 
-fn corrected(card: &Card<'_>, phone: &str) -> Result<String, Problem> {
-    let phone = number(phone)?;
-    let mut source = card.source().to_owned();
-    if let Some(line) = card.first_phone() {
-        if line.params().any(|(key, value)| {
-            key.eq_ignore_ascii_case("encoding")
-                || (key.eq_ignore_ascii_case("value")
-                    && !value.eq_ignore_ascii_case("phone-number"))
-        }) {
-            return Err(invalid());
-        }
-        let header = line.text.len() - line.value().ok_or_else(invalid)?.len();
-        let end = source[line.range.clone()].trim_end().len();
-        let span = line.range.start..line.range.start + end;
-        source.replace_range(span, &format!("{}{phone}", &line.text[..header]));
-    } else {
-        let at = source.trim_end().len() - "END:VCARD".len();
-        source.insert_str(at, &format!("TEL:{phone}\r\n"));
+/// The revision in `If-Match`. A change without one could undo someone else's.
+fn if_match(headers: &HeaderMap) -> Result<Uuid, Problem> {
+    let needed = || field("", "Send the contact's revision in one If-Match header.");
+    let mut all = headers.get_all(IF_MATCH).iter();
+    let (Some(tag), None, false) = (all.next(), all.next(), headers.contains_key(IF_NONE_MATCH))
+    else {
+        return Err(needed());
+    };
+    let tag = tag.to_str().map_err(|_| needed())?;
+    let tag = tag.strip_prefix('"').and_then(|tag| tag.strip_suffix('"'));
+    revision(tag.ok_or_else(stale)?)
+}
+
+/// Takes the contact and its revision out of a tool's arguments.
+fn target(args: &mut Value, name: &str) -> Result<Target, Problem> {
+    let mut text = |key: &str| {
+        let value = args.as_object_mut().and_then(|args| args.remove(key));
+        value
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .ok_or_else(|| field(&format!("/{key}"), "Name the contact and its revision."))
+    };
+    Ok(Target {
+        href: text(name)?,
+        revision: revision(&text("revision")?)?,
+    })
+}
+
+/// The stored text of the revision that the caller has seen. The statement that changes it
+/// compares the revision again.
+async fn seen(book: &mut Book, target: &Target) -> Result<String, Problem> {
+    let (revision, source) = book.get(&target.href).await?.ok_or_else(missing)?;
+    if revision != target.revision {
+        return Err(stale());
     }
     Ok(source)
 }
 
-async fn save(book: &mut Book, create: bool, input: Value) -> Result<Value, Problem> {
-    let (href, revision, source) = if create {
-        let input: Create = serde_json::from_value(input).map_err(|_| invalid())?;
-        let uid = Uuid::now_v7();
-        (format!("{uid}.vcf"), None, new_card(uid, &input)?)
+fn parsed(source: &str) -> Result<Card<'_>, Problem> {
+    Card::parse(source).ok_or_else(|| Problem::core(CoreProblem::Internal))
+}
+
+async fn add(book: &mut Book, mut args: Value) -> Result<Value, Problem> {
+    let phone = args.as_object_mut().and_then(|args| args.remove("phone"));
+    let mut wanted: ContactChange = input(args)?;
+    if let Some(phone) = phone {
+        if wanted.phones.is_some() {
+            return Err(field("/phone", "Send either phone or phones."));
+        }
+        wanted.phones = Some(vec![ContactEntryChange {
+            value: Some(input(phone)?),
+            ..ContactEntryChange::default()
+        }]);
+    }
+    let uid = Uuid::now_v7();
+    let source = create(&uid.to_string(), &wanted).map_err(refused)?;
+    let card = parsed(&source)?;
+    let href = format!("{uid}.vcf");
+    let revision = book.create(&href, &card).await?;
+    Ok(item(&href, revision, &summaries::of(&card)))
+}
+
+async fn change(
+    book: &mut Book,
+    target: Target,
+    wanted: impl FnOnce(&Card<'_>) -> ContactChange,
+) -> Result<(Target, String), Problem> {
+    let source = seen(book, &target).await?;
+    let old = parsed(&source)?;
+    let now = OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .map_err(|e| Problem::internal(&e))?
+        .format(&Rfc3339)
+        .map_err(|e| Problem::internal(&e))?;
+    let text = old.changed(&wanted(&old), &now).map_err(refused)?;
+    let revision = if text == source {
+        // Nobody has to load it again.
+        target.revision
     } else {
-        let edit: Edit = serde_json::from_value(input).map_err(|_| invalid())?;
-        let (_, original) = book
-            .get(&edit.href)
-            .await?
-            .filter(|(tag, _)| *tag == edit.revision)
-            .ok_or_else(|| Problem::core(CoreProblem::PreconditionFailed))?;
-        let card = Card::parse(&original).ok_or_else(invalid)?;
-        (
-            edit.href,
-            Some(edit.revision),
-            corrected(&card, &edit.phone)?,
-        )
+        let card = parsed(&text)?;
+        book.replace(&target.href, target.revision, &card).await?
     };
-    let card = Card::parse(&source).ok_or_else(invalid)?;
-    let tag = match revision {
-        None => book.create(&href, &card).await?,
-        Some(expected) => book.replace(&href, expected, &card).await?,
-    };
-    Ok(item(&href, tag, &summaries::of(&card)))
+    let href = target.href;
+    Ok((Target { href, revision }, text))
+}
+
+/// Replaces the first number and keeps the others.
+fn first_number(card: &Card<'_>, number: String) -> ContactChange {
+    let mut phones: Vec<_> = card
+        .fields()
+        .phones
+        .iter()
+        .map(|phone| ContactEntryChange {
+            id: Some(phone.id),
+            ..ContactEntryChange::default()
+        })
+        .collect();
+    if phones.is_empty() {
+        phones.push(ContactEntryChange::default());
+    }
+    phones[0].value = Some(number);
+    ContactChange {
+        phones: Some(phones),
+        ..ContactChange::default()
+    }
+}
+
+/// Opens the book for an action. An answer that shows the contact, also one that was given
+/// earlier, needs the right to read it.
+async fn open(ctx: &ModuleCtx, p: &Principal, action: Action) -> Result<Book, Problem> {
+    let book = Book::open(ctx, p, true).await?;
+    if matches!(action, Action::Update | Action::Phone) {
+        book.readable()?;
+    }
+    Ok(book)
+}
+
+async fn remove(book: &mut Book, target: &Target) -> Result<Value, Problem> {
+    // Only a reader learns that there is no such contact.
+    if book.readable().is_ok() {
+        seen(book, target).await?;
+    }
+    book.delete(&target.href, target.revision).await?;
+    Ok(json!({"deleted": true}))
 }
 
 pub(super) async fn tool(
     ctx: &ModuleCtx,
     call: &dyn ToolCallCtx,
     action: &str,
-    args: Value,
+    mut args: Value,
 ) -> Result<Value, Problem> {
-    let create = match action {
-        "create_card" => true,
-        "update_phone" => false,
-        _ => return Err(Problem::core(CoreProblem::NotFound)),
+    let action = contribute::action(action).ok_or_else(missing)?;
+    let mut book = open(ctx, call.principal(), action).await?;
+    let value = if let Some(ToolReplay::Stored(value)) = call.replay() {
+        value.clone()
+    } else {
+        let value = match action {
+            Action::Create => add(&mut book, args).await?,
+            Action::Update => {
+                let target = target(&mut args, "card")?;
+                let wanted = input(args)?;
+                let (now, text) = change(&mut book, target, |_| wanted).await?;
+                details::shown(&now.href, now.revision, &parsed(&text)?)
+            }
+            Action::Delete => remove(&mut book, &target(&mut args, "card")?).await?,
+            Action::Phone => correct_phone(&mut book, args).await?,
+        };
+        if let Some(ticket) = call.replay() {
+            ticket.complete(&mut book.tx, &value).await?;
+        }
+        value
     };
-    let mut book = Book::open(ctx, call.principal(), true).await?;
-    if let Some(ToolReplay::Stored(value)) = call.replay() {
-        book.commit().await?;
-        return Ok(value.clone());
-    }
-    let value = save(&mut book, create, args).await?;
-    if let Some(ticket) = call.replay() {
-        ticket.complete(&mut book.tx, &value).await?;
-    }
     book.commit().await?;
     Ok(value)
 }
 
-async fn write(
-    State(ctx): State<ModuleCtx>,
-    p: HouseholdPrincipal,
-    method: Method,
+async fn correct_phone(book: &mut Book, mut args: Value) -> Result<Value, Problem> {
+    let target = target(&mut args, "href")?;
+    let number: String = input(args["phone"].take())?;
+    let (now, text) = change(book, target, |card| first_number(card, number)).await?;
+    Ok(item(
+        &now.href,
+        now.revision,
+        &summaries::of(&parsed(&text)?),
+    ))
+}
+
+/// What the gateway passes along so that a repeated request gets the first answer.
+type Repeat = (
+    Option<Extension<IdempotencyCompletion>>,
+    Option<Extension<StoredResponse>>,
+);
+
+/// Keeps the answer for a repeated request and ends the transaction.
+async fn answer(
+    mut book: Book,
     completion: Option<Extension<IdempotencyCompletion>>,
-    replay: Option<Extension<StoredResponse>>,
-    Json(input): Json<Value>,
+    status: u16,
+    value: &Value,
 ) -> Result<Response, Problem> {
-    let mut book = Book::open(&ctx, &p, true).await?;
-    let stored = if let Some(Extension(stored)) = replay {
-        stored
-    } else {
-        let create = method == Method::POST;
-        let result = save(&mut book, create, input).await?;
-        let stored = StoredResponse {
-            status: if create { 201 } else { 200 },
-            headers: vec![("content-type".into(), "application/json".into())],
-            body: serde_json::to_vec(&result)
-                .map_err(|e| Problem::internal(&e))?
-                .into(),
-        };
-        if let Some(Extension(ticket)) = completion {
-            ticket.complete(book.tx.conn(), &stored).await?;
-        }
-        stored
+    let mut stored = StoredResponse {
+        status,
+        headers: Vec::new(),
+        body: Bytes::new(),
     };
+    if status != 204 {
+        let revision = value["revision"].as_str().unwrap_or_default();
+        stored.headers = vec![
+            ("content-type".into(), "application/json".into()),
+            ("etag".into(), format!("\"{revision}\"")),
+        ];
+        stored.body = serde_json::to_vec(value)
+            .map_err(|e| Problem::internal(&e))?
+            .into();
+    }
+    if status == 201 {
+        let href = value["href"].as_str().unwrap_or_default();
+        let place = format!("/api/contacts/v1/cards/{href}");
+        stored.headers.push(("location".into(), place));
+    }
+    if let Some(Extension(ticket)) = completion {
+        ticket.complete(book.tx.conn(), &stored).await?;
+    }
+    respond(book, stored).await
+}
+
+async fn respond(book: Book, stored: StoredResponse) -> Result<Response, Problem> {
     book.commit().await?;
-    let mut response = Response::builder()
-        .status(stored.status)
-        .header("content-type", "application/json")
+    let mut response = Response::builder().status(stored.status);
+    for (key, value) in &stored.headers {
+        response = response.header(key, value);
+    }
+    let mut response = response
         .body(Body::from(stored.body.clone()))
         .map_err(|e| Problem::internal(&e))?;
     response.extensions_mut().insert(stored);
     Ok(response)
 }
 
-pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), ModuleError> {
-    let phone = json!({"type":"string","maxLength":64});
-    let create = json!({"type":"object","additionalProperties":false,"required":["name","phone"],"properties":{
-        "name":{"type":"string","maxLength":128},"phone":phone}});
-    let edit = json!({"type":"object","additionalProperties":false,"required":["href","revision","phone"],"properties":{
-        "href":{"type":"string"},"revision":{"type":"string","format":"uuid"},"phone":phone}});
-    for (action, title, id, method, path, schema, status, handler) in [
-        (
-            "create_card",
-            "Create shared contact",
-            "createSharedContact",
-            Method::POST,
-            PATH,
-            create,
-            "201",
-            post(write),
-        ),
-        (
-            "update_phone",
-            "Change first shared phone number",
-            "updateSharedPhone",
-            Method::PUT,
-            "/cards/phone",
-            edit,
-            "200",
-            put(write),
-        ),
-    ] {
-        let op=serde_json::from_value(json!({"operationId":id,"tags":["contacts"],
-            "requestBody":{"required":true,"content":{"application/json":{"schema":schema}}},
-            "responses":{(status):{"description":title,"content":{"application/json":{"schema":item}}}}}))
-            .map_err(|e|ModuleError(e.to_string()))?;
-        let meta = RouteMeta::rest(&method).with_idempotency(IdempotencyMode::ReplayAuthorized);
-        out.add(
-            ToolSpec::builder(
-                action,
-                title,
-                "Save a contact number visible to all household members except guests.",
-            )
-            .input_schema(schema)
-            .output_schema(item.clone())
-            .output_trust(OutputTrust::UserControlled)
-            .transactional_replay()
-            .annotations(ToolAnnotations::new(
-                false,
-                method == Method::PUT,
-                false,
-                false,
-            ))
-            .rest_counterpart(method.as_str(), path)
-            .build()
-            .map_err(|e| ModuleError(e.to_string()))?,
-        );
-        out.add(RouteSpec::new(1, method, path, handler, op).with_meta(meta));
-    }
-    Ok(())
+fn body(bytes: &[u8]) -> Result<Value, Problem> {
+    serde_json::from_slice(bytes).map_err(|e| field("", e.to_string()))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn corrects_only_the_first_number() {
-        let source = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:1\r\nFN:Shop\r\nN:Shop;;;;\r\nitem.TEL;X-LABEL=\"a:b\":123\r\n 45\r\nTEL:456\r\nX-KEEP:abc\r\n def\r\nEND:VCARD\r\n";
-        let card = Card::parse(source).unwrap();
-        assert_eq!(
-            corrected(&card, "789").unwrap(),
-            source.replace("123\r\n 45", "789")
-        );
-        assert!(corrected(&card, "123\r\nNOTE:injected").is_err());
-        let uri = source.replace("item.TEL;", "item.TEL;VALUE=uri;");
-        let imported = Card::parse(&uri).unwrap();
-        assert!(corrected(&imported, "789").is_err());
-        assert_eq!(imported.source(), uri);
-        let missing = source.replace("TEL", "X-TEL");
-        let card = Card::parse(&missing).unwrap();
-        assert_eq!(
-            corrected(&card, "789").unwrap(),
-            missing.replace("END:VCARD", "TEL:789\r\nEND:VCARD")
-        );
+pub(super) async fn post_card(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    (completion, replay): Repeat,
+    bytes: Bytes,
+) -> Result<Response, Problem> {
+    let mut book = open(&ctx, &p, Action::Create).await?;
+    if let Some(Extension(stored)) = replay {
+        return respond(book, stored).await;
     }
+    let value = add(&mut book, body(&bytes)?).await?;
+    answer(book, completion, 201, &value).await
+}
 
-    #[test]
-    fn create_escapes_text_and_rejects_an_extra_field() {
-        let mut input = Create {
-            name: "Shop; West, \\ Main".into(),
-            phone: "123".into(),
-        };
-        let source = new_card(Uuid::nil(), &input).unwrap();
-        let card = Card::parse(&source).unwrap();
-        assert_eq!(card.summary().name, input.name);
-        input.name = "Shop\nNOTE:injected".into();
-        assert!(new_card(Uuid::nil(), &input).is_err());
+pub(super) async fn patch_card(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    Path(href): Path<String>,
+    headers: HeaderMap,
+    (completion, replay): Repeat,
+    bytes: Bytes,
+) -> Result<Response, Problem> {
+    let mut book = open(&ctx, &p, Action::Update).await?;
+    if let Some(Extension(stored)) = replay {
+        return respond(book, stored).await;
     }
+    let revision = if_match(&headers)?;
+    let wanted = input(body(&bytes)?)?;
+    let (now, text) = change(&mut book, Target { href, revision }, |_| wanted).await?;
+    let value = details::shown(&now.href, now.revision, &parsed(&text)?);
+    answer(book, completion, 200, &value).await
+}
+
+pub(super) async fn delete_card(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    Path(href): Path<String>,
+    headers: HeaderMap,
+    (completion, replay): Repeat,
+) -> Result<Response, Problem> {
+    let mut book = open(&ctx, &p, Action::Delete).await?;
+    if let Some(Extension(stored)) = replay {
+        return respond(book, stored).await;
+    }
+    let revision = if_match(&headers)?;
+    let value = remove(&mut book, &Target { href, revision }).await?;
+    answer(book, completion, 204, &value).await
+}
+
+pub(super) async fn put_phone(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    (completion, replay): Repeat,
+    bytes: Bytes,
+) -> Result<Response, Problem> {
+    let mut book = open(&ctx, &p, Action::Phone).await?;
+    if let Some(Extension(stored)) = replay {
+        return respond(book, stored).await;
+    }
+    let value = correct_phone(&mut book, body(&bytes)?).await?;
+    answer(book, completion, 200, &value).await
 }

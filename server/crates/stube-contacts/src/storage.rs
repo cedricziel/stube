@@ -16,6 +16,7 @@ pub(crate) const MOST_CARDS: i64 = 10_000;
 #[derive(Debug)]
 pub struct Book {
     pub(crate) tx: HouseholdTx,
+    read: bool,
 }
 
 fn failed() -> Problem {
@@ -58,7 +59,19 @@ impl Book {
         {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
-        Ok(Self { tx })
+        let read = principal.scopes().has("contacts:read");
+        Ok(Self { tx, read })
+    }
+
+    /// Refuse a caller who may write but not read, before an answer tells what is saved.
+    ///
+    /// # Errors
+    /// Denies a caller without `contacts:read`.
+    pub fn readable(&self) -> Result<(), Problem> {
+        if self.read {
+            return Ok(());
+        }
+        Err(Problem::core(CoreProblem::Forbidden))
     }
 
     /// Fetch the current validator and unchanged vCard.
