@@ -112,6 +112,21 @@ export async function deleteUpload(
 }
 
 export const INSUFFICIENT_STORAGE = "urn:stube:problem:insufficient-storage";
+
+/** What an `insufficient-storage` problem means to the person, by the level its `scope` names. */
+export function noSpaceMessage(problem: ProblemError): string {
+  switch (problem.extensions["scope"]) {
+    case "account":
+      return "Your storage is full. Delete files for good or ask a household admin for more space.";
+    // Deleting frees a household's space only once the server cleans up, so it is not offered.
+    case "household":
+      return "This household's storage is full. Ask a household admin for more space.";
+    case "instance":
+      return "The server is out of space. Ask whoever runs it to make room.";
+    default:
+      return "There is no space left for this upload. Ask a household admin.";
+  }
+}
 const MISMATCHING_OFFSET =
   "https://iana.org/assignments/http-problem-types#mismatching-upload-offset";
 

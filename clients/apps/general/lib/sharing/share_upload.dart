@@ -119,12 +119,16 @@ final class ShareUploadCancelled extends ShareUploadResult {
 String shareProblemMessage(ShareProblem problem, {String? scope}) =>
     switch (problem) {
       ShareProblem.quota => switch (scope) {
-        'account' => "Your storage is full, so the file can't be uploaded.",
+        'account' =>
+          'Your storage is full. Delete files for good or ask a household '
+              'admin for more space.',
+        // Deleting frees a household's space only once the server cleans up.
         'household' =>
-          "This household's storage is full, so the file can't be uploaded.",
+          "This household's storage is full. Ask a household admin for more "
+              'space.',
         'instance' =>
-          "The server's storage is full, so the file can't be uploaded.",
-        _ => "There isn't enough storage left to upload the file.",
+          'The server is out of space. Ask whoever runs it to make room.',
+        _ => 'There is no space left for this upload. Ask a household admin.',
       },
       ShareProblem.forbidden => "You can't upload files to this household.",
       ShareProblem.tooLarge => 'That file is larger than this server accepts.',

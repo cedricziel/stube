@@ -157,16 +157,29 @@ void main() {
     expect(rig.copiesLeft, 0);
   });
 
-  test('a_quota_names_the_level_it_is_at', () {
+  test('a_quota_says_what_is_full_and_whom_to_ask', () {
+    String words(String? scope) =>
+        shareProblemMessage(ShareProblem.quota, scope: scope);
+
     expect(
-      shareProblemMessage(ShareProblem.quota, scope: 'account'),
-      contains('Your storage'),
+      words('account'),
+      'Your storage is full. Delete files for good or ask a household admin '
+      'for more space.',
     );
     expect(
-      shareProblemMessage(ShareProblem.quota, scope: 'instance'),
-      contains('server'),
+      words('household'),
+      "This household's storage is full. Ask a household admin for more space.",
     );
-    expect(shareProblemMessage(ShareProblem.quota), isNotEmpty);
+    expect(
+      words('instance'),
+      'The server is out of space. Ask whoever runs it to make room.',
+    );
+    for (final scope in ['new-level', null]) {
+      expect(
+        words(scope),
+        'There is no space left for this upload. Ask a household admin.',
+      );
+    }
   });
 
   test('cancel_stops_the_upload_and_deletes_the_copies', () async {

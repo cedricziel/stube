@@ -10,7 +10,12 @@ import {
   type UploadClaim,
   ProblemError,
 } from "@stube/sdk";
-import { appendAll, INSUFFICIENT_STORAGE, transient } from "@stube/upload";
+import {
+  appendAll,
+  INSUFFICIENT_STORAGE,
+  noSpaceMessage,
+  transient,
+} from "@stube/upload";
 import {
   createFile,
   createUpload,
@@ -444,6 +449,7 @@ export class UploadQueue {
         item.final = true;
       }
       item.full = problem?.type === INSUFFICIENT_STORAGE;
+      if (problem && item.full) item.error = noSpaceMessage(problem);
       if (item.full) this.#pause(`Uploads paused: ${item.error}`);
     } finally {
       item.controller = null;
