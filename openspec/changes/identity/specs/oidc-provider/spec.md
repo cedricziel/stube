@@ -55,7 +55,7 @@ The server SHALL sign access tokens with Ed25519 keys (`EdDSA`) and ID tokens wi
 
 ### Requirement: Preregistered first-party clients
 
-The server SHALL preregister the public client `stube-app` (Flutter apps) with the claimed redirects `https://stube.58lab.org/oauth/app-callback`, `…/photos` and `…/general`, and the private-use redirect `dev.stube.app:/oauth/callback` for desktop builds (no loopback). It SHALL preregister `stube-cli` with no redirects and no grants. `stube-app` SHALL never get a code without the person signing in or confirming a "Continue as <name>" page (RFC 8252 §8.6). First-party clients cannot be deleted.
+The server SHALL preregister the public client `stube-app` (Flutter apps) with one private-use redirect per app, the claimed `https` redirects of installed builds and the scheme of early desktop builds (no loopback). It SHALL preregister `stube-cli` with no redirects and no grants. `stube-app` SHALL never get a code without the person signing in or confirming a "Continue as <name>" page (RFC 8252 §8.6). First-party clients cannot be deleted.
 
 #### Scenario: First-party login
 
@@ -77,10 +77,10 @@ The server SHALL preregister the public client `stube-app` (Flutter apps) with t
 - **WHEN** an authorization request for `stube-app` uses `http://127.0.0.1:5000/callback`
 - **THEN** the server renders an error page and does not redirect
 
-#### Scenario: Per-app claimed redirects
+#### Scenario: Per-app redirects
 
 - **WHEN** the registry is read after seeding
-- **THEN** `stube-app` has the claimed `https` redirects `/oauth/app-callback`, `/oauth/app-callback/photos` and `/oauth/app-callback/general` on the app-link host, no per-app private-use redirect, and a trailing slash never matches
+- **THEN** `stube-app` has the claimed `https` redirects `/oauth/app-callback`, `/oauth/app-callback/photos` and `/oauth/app-callback/general` on `stube.58lab.org`, the private-use redirects `dev.stube.photos.auth:/oauth/callback`, `dev.stube.general.auth:/oauth/callback` and `dev.stube.app:/oauth/callback`, and no other; `dev.stube.general:` is not a redirect, and a trailing slash never matches
 
 ### Requirement: Instance administration only on the instance's own origin
 

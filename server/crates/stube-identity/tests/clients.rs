@@ -8,8 +8,9 @@ use common::Fixture;
 use common::oauth::{Browser, app_client, codes, make_instance_admin, member, params};
 use http::StatusCode;
 use stube_identity::oauth::clients::{
-    APP_CLAIMED_REDIRECT, APP_CLIENT_ID, APP_GENERAL_CLAIMED_REDIRECT, APP_PHOTOS_CLAIMED_REDIRECT,
-    APP_PRIVATE_USE_REDIRECT, CLI_CLIENT_ID, ClientError, ClientKind, Clients,
+    APP_CLAIMED_REDIRECT, APP_CLIENT_ID, APP_GENERAL_CLAIMED_REDIRECT, APP_GENERAL_SCHEME_REDIRECT,
+    APP_PHOTOS_CLAIMED_REDIRECT, APP_PHOTOS_SCHEME_REDIRECT, APP_PRIVATE_USE_REDIRECT,
+    CLI_CLIENT_ID, ClientError, ClientKind, Clients,
 };
 use stube_identity::oauth::redirect;
 
@@ -92,14 +93,15 @@ async fn stube_app_registers_per_app_claimed_redirects() {
     let clients = seeded(&fx).await;
     let app = clients.get(APP_CLIENT_ID).await.unwrap().unwrap();
 
-    // Exactly the seeded set: a fifth redirect, or a per-app private-use
-    // scheme, would change what the server accepts.
+    // Exactly the seeded set: another redirect would change what the server accepts.
     assert_eq!(
         app.redirect_uris,
         [
             APP_CLAIMED_REDIRECT,
             APP_PHOTOS_CLAIMED_REDIRECT,
             APP_GENERAL_CLAIMED_REDIRECT,
+            APP_PHOTOS_SCHEME_REDIRECT,
+            APP_GENERAL_SCHEME_REDIRECT,
             APP_PRIVATE_USE_REDIRECT,
         ]
     );
@@ -130,22 +132,31 @@ async fn stube_app_registers_per_app_claimed_redirects() {
 }
 
 #[tokio::test]
-async fn stube_app_has_no_per_app_private_use_redirect() {
+async fn stube_app_registers_per_app_scheme_redirects() {
     let fx = Fixture::new().await;
     let clients = seeded(&fx).await;
     let app = clients.get(APP_CLIENT_ID).await.unwrap().unwrap();
 
-    for scheme in ["dev.stube.photos:", "dev.stube.general:"] {
+    assert_eq!(
+        [APP_PHOTOS_SCHEME_REDIRECT, APP_GENERAL_SCHEME_REDIRECT],
+        [
+            "dev.stube.photos.auth:/oauth/callback",
+            "dev.stube.general.auth:/oauth/callback",
+        ]
+    );
+    for redirect in [APP_PHOTOS_SCHEME_REDIRECT, APP_GENERAL_SCHEME_REDIRECT] {
+        assert!(app.redirect_matches(redirect), "{redirect}");
         assert!(
-            !app.redirect_uris.iter().any(|uri| uri.starts_with(scheme)),
-            "{scheme} is not registered: {:?}",
-            app.redirect_uris
+            !app.is_claimed_redirect(redirect),
+            "any app can register a scheme: {redirect}"
         );
-        assert!(!app.redirect_matches(&format!("{scheme}/oauth/callback")));
+        assert!(
+            !app.redirect_matches(&format!("{redirect}/")),
+            "{redirect}/"
+        );
     }
-    // The one private-use redirect from before the apps claimed paths stays
-    // for desktop builds; it is not a store app's.
-    assert!(app.redirect_matches(APP_PRIVATE_USE_REDIRECT));
+    // Hub's link scheme takes links from other apps, never a sign-in.
+    assert!(!app.redirect_matches("dev.stube.general:/oauth/callback"));
 }
 
 #[tokio::test]
@@ -159,7 +170,12 @@ async fn stube_app_admin_scope_refused_on_per_app_redirect() {
     let mut app_link_host = Browser::at(&fx, "https://stube.58lab.org");
     app_link_host.cookie.clone_from(&browser.cookie);
 
-    for redirect in [APP_PHOTOS_CLAIMED_REDIRECT, APP_GENERAL_CLAIMED_REDIRECT] {
+    for redirect in [
+        APP_PHOTOS_CLAIMED_REDIRECT,
+        APP_GENERAL_CLAIMED_REDIRECT,
+        APP_PHOTOS_SCHEME_REDIRECT,
+        APP_GENERAL_SCHEME_REDIRECT,
+    ] {
         let answer = app_link_host
             .authorize(&params(APP_CLIENT_ID, redirect, "openid instance:admin"))
             .await;

@@ -45,8 +45,8 @@ When a backup fails for lack of room, the command SHALL say that the destination
 
 #### Scenario: A public client ID alone is insufficient
 
-- **WHEN** an instance admin uses a desktop private-use callback or a web handoff from that session
-- **THEN** REST and MCP refuse with 403 `urn:stube:problem:forbidden` because an app grant must originate at Hub’s claimed HTTPS callback
+- **WHEN** an instance admin signs in through Photos’ callback or the early desktop callback, or uses a web handoff from that session
+- **THEN** REST and MCP refuse with 403 `urn:stube:problem:forbidden` because an app grant must originate at one of Hub’s callbacks. Hub’s private-use callback does not prove that the app is Hub, so this read-only status never includes a secret or a change
 
 #### Scenario: Another credential
 

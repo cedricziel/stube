@@ -10,7 +10,9 @@ use axum::http::Method;
 use axum::routing::get;
 use serde::{Deserialize, Serialize};
 use stube_db::backups;
-use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_GENERAL_CLAIMED_REDIRECT, WEB_CLIENT_ID};
+use stube_identity::oauth::clients::{
+    APP_CLIENT_ID, APP_GENERAL_CLAIMED_REDIRECT, APP_GENERAL_SCHEME_REDIRECT, WEB_CLIENT_ID,
+};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::{Components, Content, Ref};
@@ -169,7 +171,7 @@ pub(crate) async fn report(
         .instance_tx()
         .await
         .map_err(|error| Problem::internal(&error))?;
-    // A public client id alone also covers desktop redirects. Identity keeps the
+    // A public client id alone also covers Photos, so ask for Hub's callback. Identity keeps the
     // consumed code through the family's lifetime, including for a web handoff.
     let allowed: bool = stube_sdk::db::sqlx::query_scalar(
         "SELECT EXISTS (
@@ -185,7 +187,7 @@ pub(crate) async fn report(
                    AND app.account_id = a.id AND app.client_id = $5
                    AND app.revoked_at IS NULL AND app.absolute_expires_at > now()
                    AND c.account_id = a.id AND c.client_id = $5
-                   AND c.used_at IS NOT NULL AND c.redirect_uri = $6
+                   AND c.used_at IS NOT NULL AND c.redirect_uri = ANY($6)
                ))
          )",
     )
@@ -194,7 +196,7 @@ pub(crate) async fn report(
     .bind(client.as_str())
     .bind(WEB_CLIENT_ID)
     .bind(APP_CLIENT_ID)
-    .bind(APP_GENERAL_CLAIMED_REDIRECT)
+    .bind([APP_GENERAL_CLAIMED_REDIRECT, APP_GENERAL_SCHEME_REDIRECT].as_slice())
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;

@@ -28,7 +28,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-HUB = "https://stube.58lab.org/oauth/app-callback/general"
+HUB = "dev.stube.general.auth:/oauth/callback"
 SCOPES = "openid offline_access core:read core:write files:read files:write"
 
 

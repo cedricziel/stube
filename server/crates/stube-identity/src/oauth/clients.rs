@@ -2,9 +2,9 @@
 //! clients every instance preregisters.
 //!
 //! `stube-app` is the public client of the Flutter apps. Its redirects are
-//! the claimed `https` app links (RFC 8252 §7.2), one path per app, and a
-//! private-use scheme for desktop builds that cannot claim links (§7.1); it
-//! has no loopback redirect. `stube-web` is the web desktop's backend-for-frontend
+//! one private-use scheme per app (RFC 8252 §7.1), the claimed `https` app
+//! links of builds from before those (§7.2), and the scheme of early desktop
+//! builds; it has no loopback redirect. `stube-web` is the web desktop's backend-for-frontend
 //! (client-architecture amendment I1): confidential, with the single
 //! redirect `<public_url>/bff/callback`, and with no secret anyone could
 //! present, because it obtains tokens only in process through
@@ -42,12 +42,19 @@ pub const APP_GENERAL_CALLBACK_PATH: &str = "/oauth/app-callback/general";
 /// `stube-app`'s claimed `https` redirect (RFC 8252 §7.2), for builds from
 /// before the apps claimed one path each.
 pub const APP_CLAIMED_REDIRECT: &str = "https://stube.58lab.org/oauth/app-callback";
-/// The Photos app's claimed redirect.
+/// The Photos app's claimed redirect, for builds from before the apps used a
+/// scheme each.
 pub const APP_PHOTOS_CLAIMED_REDIRECT: &str = "https://stube.58lab.org/oauth/app-callback/photos";
-/// The General app's claimed redirect.
+/// The General app's claimed redirect, for builds from before the apps used a
+/// scheme each.
 pub const APP_GENERAL_CLAIMED_REDIRECT: &str = "https://stube.58lab.org/oauth/app-callback/general";
-/// `stube-app`'s private-use redirect (RFC 8252 §7.1), for desktop builds
-/// only: the store apps claim one `https` path each and register no scheme.
+/// The Photos app's private-use redirect (RFC 8252 §7.1). Any app can register
+/// a scheme, so it proves nothing about which app gets the code.
+pub const APP_PHOTOS_SCHEME_REDIRECT: &str = "dev.stube.photos.auth:/oauth/callback";
+/// The General app's private-use redirect, apart from `dev.stube.general:`,
+/// which takes links from other apps.
+pub const APP_GENERAL_SCHEME_REDIRECT: &str = "dev.stube.general.auth:/oauth/callback";
+/// The private-use redirect of early desktop builds.
 pub const APP_PRIVATE_USE_REDIRECT: &str = "dev.stube.app:/oauth/callback";
 
 /// The `authorization_code` grant.
@@ -219,6 +226,8 @@ const FIRST_PARTY: [Seed; 3] = [
             APP_CLAIMED_REDIRECT,
             APP_PHOTOS_CLAIMED_REDIRECT,
             APP_GENERAL_CLAIMED_REDIRECT,
+            APP_PHOTOS_SCHEME_REDIRECT,
+            APP_GENERAL_SCHEME_REDIRECT,
             APP_PRIVATE_USE_REDIRECT,
         ],
         claimed: &[
