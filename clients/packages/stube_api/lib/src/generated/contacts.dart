@@ -12,10 +12,10 @@ class ContactsApi {
   final StubeClient _client;
 
   /// createSharedContact
-  Future<Object> createSharedContact({required Map<String, dynamic> body}) =>
+  Future<Object> createSharedContact({required ContactCreate body}) =>
       _client.post<Object>(
         '/api/contacts/v1/cards',
-        body: body,
+        body: body.toJson(),
         decode: (json) => json as Object,
       );
 
@@ -41,6 +41,18 @@ class ContactsApi {
         },
         decode: (json) => json as Object,
       );
+
+  /// updateContact
+  Future<ContactCard> updateContact({
+    required String name,
+    String? ifMatch,
+    required ContactChange body,
+  }) => _client.patch<ContactCard>(
+    '/api/contacts/v1/cards/${name}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => ContactCard.fromJson(json as Map<String, dynamic>),
+  );
 
   /// updateSharedPhone
   Future<Object> updateSharedPhone({required Map<String, dynamic> body}) =>

@@ -1720,27 +1720,342 @@ class ContactAddress {
   };
 }
 
+/// A postal address in a change. A part that is left out stays as it is, and an empty one
+/// is cleared.
+class ContactAddressChange {
+  const ContactAddressChange({
+    this.city,
+    this.country,
+    this.extended,
+    this.id,
+    this.label,
+    this.poBox,
+    this.postalCode,
+    this.region,
+    this.street,
+  });
+
+  factory ContactAddressChange.fromJson(Map<String, dynamic> json) =>
+      ContactAddressChange(
+        city: json['city'] == null ? null : json['city'] as String,
+        country: json['country'] == null ? null : json['country'] as String,
+        extended: json['extended'] == null ? null : json['extended'] as String,
+        id: json['id'] == null ? null : json['id'] as int,
+        label: json['label'] == null ? null : json['label'] as String,
+        poBox: json['po_box'] == null ? null : json['po_box'] as String,
+        postalCode: json['postal_code'] == null
+            ? null
+            : json['postal_code'] as String,
+        region: json['region'] == null ? null : json['region'] as String,
+        street: json['street'] == null ? null : json['street'] as String,
+      );
+
+  final String? city;
+  final String? country;
+  final String? extended;
+  final int? id;
+  final String? label;
+  final String? poBox;
+  final String? postalCode;
+  final String? region;
+  final String? street;
+  Map<String, dynamic> toJson() => {
+    if (city != null) 'city': city!,
+    if (country != null) 'country': country!,
+    if (extended != null) 'extended': extended!,
+    if (id != null) 'id': id!,
+    if (label != null) 'label': label!,
+    if (poBox != null) 'po_box': poBox!,
+    if (postalCode != null) 'postal_code': postalCode!,
+    if (region != null) 'region': region!,
+    if (street != null) 'street': street!,
+  };
+}
+
 /// A whole contact in one revision.
 class ContactCard {
   const ContactCard({
     required this.contact,
     required this.href,
     required this.revision,
+    this.etag,
   });
 
   factory ContactCard.fromJson(Map<String, dynamic> json) => ContactCard(
     contact: ContactFields.fromJson(json['contact'] as Map<String, dynamic>),
     href: json['href'] as String,
     revision: json['revision'] as String,
+    etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
   final ContactFields contact;
   final String href;
   final String revision;
+  final String? etag;
   Map<String, dynamic> toJson() => {
     'contact': contact.toJson(),
     'href': href,
     'revision': revision,
+  };
+}
+
+/// The fields to change. A field that is left out stays exactly as it is saved, and an empty
+/// or null one is cleared. A list replaces the whole list: an entry with its `id` stays, one
+/// without is added, and one that is not listed is removed.
+class ContactChange {
+  const ContactChange({
+    this.addresses,
+    this.birthday,
+    this.company,
+    this.emails,
+    this.firstName,
+    this.jobTitle,
+    this.lastName,
+    this.middleName,
+    this.name,
+    this.notes,
+    this.phones,
+    this.prefix,
+    this.suffix,
+  });
+
+  factory ContactChange.fromJson(Map<String, dynamic> json) => ContactChange(
+    addresses: json['addresses'] == null
+        ? null
+        : (json['addresses'] as List<dynamic>)
+              .map(
+                (item) =>
+                    ContactAddressChange.fromJson(item as Map<String, dynamic>),
+              )
+              .toList(),
+    birthday: json.containsKey('birthday')
+        ? (json['birthday'] == null
+              ? const Patch.clear()
+              : Patch.set(json['birthday'] as String))
+        : null,
+    company: json.containsKey('company')
+        ? (json['company'] == null
+              ? const Patch.clear()
+              : Patch.set(json['company'] as String))
+        : null,
+    emails: json['emails'] == null
+        ? null
+        : (json['emails'] as List<dynamic>)
+              .map(
+                (item) =>
+                    ContactEntryChange.fromJson(item as Map<String, dynamic>),
+              )
+              .toList(),
+    firstName: json.containsKey('first_name')
+        ? (json['first_name'] == null
+              ? const Patch.clear()
+              : Patch.set(json['first_name'] as String))
+        : null,
+    jobTitle: json.containsKey('job_title')
+        ? (json['job_title'] == null
+              ? const Patch.clear()
+              : Patch.set(json['job_title'] as String))
+        : null,
+    lastName: json.containsKey('last_name')
+        ? (json['last_name'] == null
+              ? const Patch.clear()
+              : Patch.set(json['last_name'] as String))
+        : null,
+    middleName: json.containsKey('middle_name')
+        ? (json['middle_name'] == null
+              ? const Patch.clear()
+              : Patch.set(json['middle_name'] as String))
+        : null,
+    name: json.containsKey('name')
+        ? (json['name'] == null
+              ? const Patch.clear()
+              : Patch.set(json['name'] as String))
+        : null,
+    notes: json.containsKey('notes')
+        ? (json['notes'] == null
+              ? const Patch.clear()
+              : Patch.set(json['notes'] as String))
+        : null,
+    phones: json['phones'] == null
+        ? null
+        : (json['phones'] as List<dynamic>)
+              .map(
+                (item) =>
+                    ContactEntryChange.fromJson(item as Map<String, dynamic>),
+              )
+              .toList(),
+    prefix: json.containsKey('prefix')
+        ? (json['prefix'] == null
+              ? const Patch.clear()
+              : Patch.set(json['prefix'] as String))
+        : null,
+    suffix: json.containsKey('suffix')
+        ? (json['suffix'] == null
+              ? const Patch.clear()
+              : Patch.set(json['suffix'] as String))
+        : null,
+  );
+
+  final List<ContactAddressChange>? addresses;
+  final Patch<String>? birthday;
+  final Patch<String>? company;
+  final List<ContactEntryChange>? emails;
+  final Patch<String>? firstName;
+  final Patch<String>? jobTitle;
+  final Patch<String>? lastName;
+  final Patch<String>? middleName;
+  final Patch<String>? name;
+  final Patch<String>? notes;
+  final List<ContactEntryChange>? phones;
+  final Patch<String>? prefix;
+  final Patch<String>? suffix;
+  Map<String, dynamic> toJson() => {
+    if (addresses != null)
+      'addresses': addresses!.map((item) => item.toJson()).toList(),
+    if (birthday != null)
+      'birthday': switch (birthday!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (company != null)
+      'company': switch (company!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (emails != null) 'emails': emails!.map((item) => item.toJson()).toList(),
+    if (firstName != null)
+      'first_name': switch (firstName!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (jobTitle != null)
+      'job_title': switch (jobTitle!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (lastName != null)
+      'last_name': switch (lastName!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (middleName != null)
+      'middle_name': switch (middleName!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (name != null)
+      'name': switch (name!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (notes != null)
+      'notes': switch (notes!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (phones != null) 'phones': phones!.map((item) => item.toJson()).toList(),
+    if (prefix != null)
+      'prefix': switch (prefix!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (suffix != null)
+      'suffix': switch (suffix!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+  };
+}
+
+/// A new contact with at least a name, a company, an email address or a number. No entry has an id.
+class ContactCreate {
+  const ContactCreate({
+    this.addresses,
+    this.birthday,
+    this.company,
+    this.emails,
+    this.firstName,
+    this.jobTitle,
+    this.lastName,
+    this.middleName,
+    this.name,
+    this.notes,
+    this.phone,
+    this.phones,
+    this.prefix,
+    this.suffix,
+  });
+
+  factory ContactCreate.fromJson(Map<String, dynamic> json) => ContactCreate(
+    addresses: json['addresses'] == null
+        ? null
+        : (json['addresses'] as List<dynamic>)
+              .map(
+                (item) =>
+                    ContactAddressChange.fromJson(item as Map<String, dynamic>),
+              )
+              .toList(),
+    birthday: json['birthday'] == null ? null : json['birthday'] as String,
+    company: json['company'] == null ? null : json['company'] as String,
+    emails: json['emails'] == null
+        ? null
+        : (json['emails'] as List<dynamic>)
+              .map(
+                (item) =>
+                    ContactEntryChange.fromJson(item as Map<String, dynamic>),
+              )
+              .toList(),
+    firstName: json['first_name'] == null ? null : json['first_name'] as String,
+    jobTitle: json['job_title'] == null ? null : json['job_title'] as String,
+    lastName: json['last_name'] == null ? null : json['last_name'] as String,
+    middleName: json['middle_name'] == null
+        ? null
+        : json['middle_name'] as String,
+    name: json['name'] == null ? null : json['name'] as String,
+    notes: json['notes'] == null ? null : json['notes'] as String,
+    phone: json['phone'] == null ? null : json['phone'] as String,
+    phones: json['phones'] == null
+        ? null
+        : (json['phones'] as List<dynamic>)
+              .map(
+                (item) =>
+                    ContactEntryChange.fromJson(item as Map<String, dynamic>),
+              )
+              .toList(),
+    prefix: json['prefix'] == null ? null : json['prefix'] as String,
+    suffix: json['suffix'] == null ? null : json['suffix'] as String,
+  );
+
+  final List<ContactAddressChange>? addresses;
+  final String? birthday;
+  final String? company;
+  final List<ContactEntryChange>? emails;
+  final String? firstName;
+  final String? jobTitle;
+  final String? lastName;
+  final String? middleName;
+  final String? name;
+  final String? notes;
+  final String? phone;
+  final List<ContactEntryChange>? phones;
+  final String? prefix;
+  final String? suffix;
+  Map<String, dynamic> toJson() => {
+    if (addresses != null)
+      'addresses': addresses!.map((item) => item.toJson()).toList(),
+    if (birthday != null) 'birthday': birthday!,
+    if (company != null) 'company': company!,
+    if (emails != null) 'emails': emails!.map((item) => item.toJson()).toList(),
+    if (firstName != null) 'first_name': firstName!,
+    if (jobTitle != null) 'job_title': jobTitle!,
+    if (lastName != null) 'last_name': lastName!,
+    if (middleName != null) 'middle_name': middleName!,
+    if (name != null) 'name': name!,
+    if (notes != null) 'notes': notes!,
+    if (phone != null) 'phone': phone!,
+    if (phones != null) 'phones': phones!.map((item) => item.toJson()).toList(),
+    if (prefix != null) 'prefix': prefix!,
+    if (suffix != null) 'suffix': suffix!,
   };
 }
 
@@ -1769,6 +2084,27 @@ class ContactEntry {
     if (label != null) 'label': label!,
     'readable': readable,
     'value': value,
+  };
+}
+
+/// A phone number or an email address in a change.
+class ContactEntryChange {
+  const ContactEntryChange({this.id, this.label, this.value});
+
+  factory ContactEntryChange.fromJson(Map<String, dynamic> json) =>
+      ContactEntryChange(
+        id: json['id'] == null ? null : json['id'] as int,
+        label: json['label'] == null ? null : json['label'] as String,
+        value: json['value'] == null ? null : json['value'] as String,
+      );
+
+  final int? id;
+  final String? label;
+  final String? value;
+  Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id!,
+    if (label != null) 'label': label!,
+    if (value != null) 'value': value!,
   };
 }
 

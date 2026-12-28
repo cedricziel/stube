@@ -101,6 +101,11 @@ const Map<String, GeneratorException> generatorExceptions = {
     'The client sends If-Match only where a response has an ETag, and a deletion has none. The server refuses a deletion without it. The Calendar page sends both itself.',
     omitMethod: true,
   ),
+  'deleteContact': GeneratorException(
+    {GeneratorGap.unsupportedHeader},
+    'The client sends If-Match only where a response has an ETag, and a deletion has none. The server refuses a deletion without it. The Contacts page sends both itself.',
+    omitMethod: true,
+  ),
   'updateNode': GeneratorException(
     {GeneratorGap.unsupportedHeader},
     '2026-12-13: Files declares If-Match without returning an ETag, so the client has no validator to send; remove this when updateNode documents an ETag.',
