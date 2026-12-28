@@ -118,6 +118,15 @@ The sign-in screen in Evening uses teal for the passkey action. Password and rec
 
 **Imagery.** People's own photos and album art are the imagery. There are no stock photos or illustrations. Empty states use one icon in a soft tile. The mockups use gradient stand-ins for photos.
 
+### Web sign-in pages
+
+No board exists for the pages the server renders, so the project decided their look. They are what a family member sees first, mostly on a phone.
+
+- The house mark sits over one centred card with one title and one short sentence.
+- A page has at most one main button. Other ways to sign in are quieter, below it.
+- Only the existing tokens and typeface, light and dark, with text sized in rem.
+- No inline script or style and nothing from another origin.
+
 ## Boards
 
 **Round 4 is Stube-Journey.html: an interactive journey plus 10 boards.** The boards are titled, with their sizes: "Photos album" (1440×900), "Files and search" (1280×800), "Library", "Backup", "Backup · interrupted", "Viewer · set cover" (each 390×844), "Album · compact" (320×640), "Albums · tablet" (834×1194), and "Home" and "Music playlist" (each 390×844). Boards are the reference for screens built after them. They do not say a screen exists.
@@ -161,7 +170,7 @@ The rules and the privacy invariants are in the [design-process spec](../../open
 | Shell: search palette and quick search | Not built: command-palette 4 (0 of 3), 5 (0 of 5), client-architecture 34 (0 of 2) | "Files and search" | |
 | Shell: status bar, notifications, quick settings, lock, window overview | Not built: desktop-shell groups 1 to 12, none ticked | None | |
 | Settings and Admin web | Partly built: `web/system/src/settings`, `admin`; client-architecture 42.3 ticked, 30 to 32 not | None; retrofit once a board exists | |
-| Web sign-in pages | Shipped: identity 6 (3 of 3), `server/crates/stube-identity/templates/login.html` | None | Retrofit once a board exists |
+| Web sign-in pages | Shipped: identity 6 (3 of 3), `server/crates/stube-identity/templates/login.html` | None: decided under Web sign-in pages | design-refresh 10.2 |
 | Public share page | Not built: client-architecture 38 (0 of 5) | None | Redemption is authorization 12 (3 of 3) |
 | Music web | Not built: music 26 (0 of 2), music 27 (0 of 2); no web source in `stube-music` | None | |
 | Files web | Partly built: `server/crates/stube-files/web/src` (`App.svelte`, `Sidebar.svelte`, `Items.svelte`, `LinkView.svelte`, `SharePanel.svelte`, `UploadPanel.svelte`); ticked are 28.1 to 28.3, 28.5, 29.1 to 29.3, 29.5, 29.6 and 30.1 to 30.5 (14 of 16); bundle embedding (28.4) and clipboard keys (29.4) are not | "Files and search"; retrofit planned in `files-web-frame` | Not mobile-apps 31 (iPad Files) |

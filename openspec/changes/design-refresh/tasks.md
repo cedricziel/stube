@@ -73,6 +73,7 @@ References: mobile-apps group 25 ("General app: shell, module index and househol
 References: client-architecture group 30 ("Settings app"); client-architecture group 31 ("Admin app: household"); client-architecture group 32 ("Instance storage overview and Admin app: instance"); client-architecture group 40 ("Admin app: system, mail and external storage"); client-architecture group 41 ("Household Apps admin: content access"); identity group 6 ("Sessions and login pages")
 
 - [ ] 10.1 Commission boards for Settings, Admin, the login pages and Music web, then retrofit each; check: each is named in the README before its screen changes.
+- [ ] 10.2 Web sign-in pages, decided without a board: one shared frame for sign-in, password and recovery; then invitation, setup and codes; then app approval and the rest; prove with failing tests `stube-identity/tests/pages.rs::the_sign_in_pages_share_one_frame` and one per later group.
 
 ## 11. Files visual retrofit
 

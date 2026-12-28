@@ -303,3 +303,13 @@ The server SHALL render these pages without a client-side framework: `/login`, `
 
 - **WHEN** a browser with JavaScript disabled opens `/login`
 - **THEN** it can reach `/login/password` and federated provider buttons
+
+### Requirement: Sign-in pages share one frame
+
+The server-rendered pages SHALL show the Stube house mark over one card with one title and one short sentence. A sign-in page SHALL have at most one main button, with other ways quieter below it. Text SHALL follow the reader's text size. Routes, form fields, autocomplete hints, CSRF values and the content security policy SHALL NOT change.
+
+#### Scenario: Sign-in page with passkeys
+
+- **WHEN** a person opens `/login` where passkeys are available
+- **THEN** the passkey button is the only main button
+

@@ -57,11 +57,20 @@ const FAILED: &str = "Those details did not sign you in. Check them and try agai
 /// The tokens, their typeface and the pages' own rules. The typeface's files are served
 /// beside it, so its addresses lose the `../` they have in the token package.
 static STYLESHEET: LazyLock<String> = LazyLock::new(|| {
+    // A data address, which the policy allows for images, so the mark needs no route.
+    let mark = format!(
+        ".mark {{ background-image: url(data:image/svg+xml;base64,{}); }}",
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            include_str!("../../../../../docs/design/stube-mark-candidate.svg")
+        )
+    );
     [
         include_str!("../../../../../web/packages/tokens/dist/tokens.css"),
         &include_str!("../../../../../web/packages/tokens/dist/fonts.css")
             .replace("url(\"../fonts/", "url(\"fonts/"),
         include_str!("../../static/pages.css"),
+        &mark,
     ]
     .join("\n")
 });

@@ -1162,3 +1162,31 @@ async fn the_recovery_code_page_says_what_to_do_without_a_code() {
             .contains("No code? The person who runs this server can make you a recovery link.")
     );
 }
+
+#[tokio::test]
+async fn the_sign_in_pages_share_one_frame() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let get = |uri: &str| {
+        pages
+            .clone()
+            .oneshot(request(Method::GET, uri).body(Body::empty()).unwrap())
+    };
+
+    for uri in ["/login", "/login/password", "/login/recovery"] {
+        let html = body(get(uri).await.unwrap()).await;
+        assert!(
+            html.contains(r#"<span class="mark" aria-hidden="true"></span>"#),
+            "{uri}"
+        );
+        assert_eq!(html.matches("<h1>").count(), 1, "{uri}");
+        assert_eq!(html.matches(r#"<p class="intro">"#).count(), 1, "{uri}");
+        assert_eq!(html.matches(r#"class="primary""#).count(), 1, "{uri}");
+    }
+
+    let css = body(get("/static/stube.css").await.unwrap()).await;
+    // The house mark travels in the stylesheet: no new route, nothing from outside.
+    assert!(css.contains("url(data:image/svg+xml;base64,"));
+    // A size in px would ignore the reader's text size.
+    assert!(!css.contains("font-size: 16px"));
+}
