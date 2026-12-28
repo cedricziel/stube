@@ -130,8 +130,9 @@ describe("Photos video playback in a real browser", () => {
 
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
+      // Escape hides the dialog at once. Its close event, which removes the player, comes later.
+      expect(player.isConnected).toBe(false);
     });
-    expect(player.isConnected).toBe(false);
     expect(player.paused).toBe(true);
     expect(player.hasAttribute("src")).toBe(false);
     expect(document.querySelector("video")).toBeNull();
