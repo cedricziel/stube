@@ -24,13 +24,13 @@ Calendar SHALL list only the current household's shared event IDs in stable orde
 
 ### Requirement: Shared agenda
 
-Web and Hub SHALL show one month of the caller's calendars with today marked, controls
+Web and Hub SHALL have a view of one month of the caller's calendars with today marked, controls
 for the previous and next month and Today, and a list of the chosen day, in device
 local time. They SHALL name who can see an event before it is saved.
 
 #### Scenario: Look at a month
 
-- **WHEN** a member opens Calendar on web or in Hub
+- **WHEN** a member opens the month in Calendar on web or in Hub
 - **THEN** the current month is shown with today marked and today's events listed, and the title or a number of events appears on each day that has any
 
 #### Scenario: Phone width and keyboard

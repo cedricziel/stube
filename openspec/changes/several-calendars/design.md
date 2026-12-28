@@ -1,0 +1,497 @@
+# Design
+
+## Context
+
+[`member-calendars`](../member-calendars/design.md) gives each household one shared and
+each member one private calendar. Its decisions 1 to 5 stay the base: a calendar decides
+who reads, an event has no rule of its own, and a foreign calendar looks like an unknown
+one. `stube_sdk::collections` makes the two and opens them. `Store::open` is the one way
+to a calendar, for REST, MCP, CalDAV, import and export. It returns at most two places
+today, and the screens tell them apart by `kind`.
+
+Sharing exists in the core: `/api/v1/shares`, share events, and `SharePanel` in
+`@stube/ui`, which Files and albums use. The four sharing tools accept Files only.
+
+"Default calendar" below means Private or Household. "Added calendar" is any other.
+
+## Goals / Non-Goals
+
+Goals: a person keeps apart what belongs apart, decides who sees each part, and sees a
+day, a week or a month of it. The promise that nobody else ever sees Private stays
+whole. Non-goals are in the proposal.
+
+## Decisions: added calendars
+
+### 1. An added calendar has a type of its own
+
+```rust
+AuthzTypeDef::new("added")
+    .relation("owner", [S::ACCOUNT])
+    .relation("viewer", [S::ACCOUNT, S::HOUSEHOLD_EDIT])
+    .relation("editor", [S::ACCOUNT, S::HOUSEHOLD_EDIT])
+    .members_only_relation("owner")   // also viewer and editor
+    .permission("edit", ["owner", "editor"])
+    .permission("view", ["viewer", "edit"])
+    .permission("share", ["owner"])
+    .permission("delete", ["owner"])
+    .visibility("view")
+    .share_role("viewer", "view")
+    .share_role("editor", "edit")
+```
+
+The type of the default calendars, `calendar/calendar`, is not touched. It has no share
+role and no `share` permission, so no route, tool or later mistake in a screen can share
+Private or change who sees Household. One type for both would rest that promise on a
+check in the module. The type names no household permission, so owners and admins have
+no path to an added calendar that is not shared with them.
+
+An added calendar is named `stube:calendar:added:<id>`. Its ID in a path is the UUID, as
+for the others. Clients treat a global ID as opaque; Hub's file saver learns the type.
+
+Guests are left out by the engine: the three relations grant nothing to an account while
+it is a guest. Links and groups are not accepted.
+
+### 2. One table, and the SDK sees only its part
+
+An event keeps naming its calendar in `calendar_id`, and null stays the Household
+calendar. So a query that forgets about added calendars finds too little and never shows
+an event to the wrong people. A second column for added calendars would turn the same
+mistake into an event that the whole household sees.
+
+The rows are in `calendars` with `added = true`, and the owner in `account_id`.
+`stube_sdk::collections` expects at most one row for each account. It gets the view
+`default_calendars`, which holds only the rows with `added = false`, by its table name:
+
+```rust
+Collections::new("calendar", "calendar", "default_calendars")
+```
+
+PostgreSQL can insert, update and delete through such a simple view. With
+`security_invoker` the row-level security of the table applies to the caller. A trial on
+PostgreSQL 17 on December 28, 2026 ran the statements of `collections.rs` against it:
+two inserts with `ON CONFLICT DO NOTHING` made one row each, added rows with a null owner
+were neither found nor changed, and another household saw nothing. The first task of
+group 1 repeats this as a test.
+
+Alternatives: a condition in `Collections` is a change to the SDK for one module. A table
+of its own for added calendars loses the foreign key that deletes the events.
+
+`added.rs` makes, opens, deletes and gives up added collections. It names the table and
+the type through parameters and uses no calendar term, so moving it into the SDK for
+Contacts is a move and not a rewrite.
+
+`Store::open` asks the engine once for `view` and once for `edit`, for all calendars that
+the household has and that are not deleted. It takes them in groups of at most 1,000
+(`MAX_BATCH`). A place then knows whether the caller can change it. A calendar that the
+caller cannot see is 404. One that they can see and not change is 403 for a write. The
+scopes are checked first, as today.
+
+### 3. Names and colours
+
+A name has 1 to 60 characters after trimming. Control characters and characters that
+hide or reorder text are refused, because names appear in questions before an
+assistant's change. "Private" and "Household" in any case are refused too: a shared
+calendar with the name "Private" would lie. Two calendars may have one name, since
+refusing would tell what others have. The list then shows the owner's name.
+
+Private and Household keep their names. Their names say who sees them, on phones, in
+questions and in the guide, where nothing else says it. A Private that is called
+"Family" would invite the mistake that the form tries to prevent.
+
+There are eight colours, by name: `teal`, `blue`, `purple`, `pink`, `red`, `orange`,
+`green` and `grey`. Each has an edge and a soft ground in `design/tokens`, for light and
+dark:
+
+| Colour | Light edge | Light ground | Dark edge | Dark ground |
+| --- | --- | --- | --- | --- |
+| teal | `#1b6b62` | `#d8eae5` | `#72c6b8` | `#1d3632` |
+| blue | `#3767b5` | `#dfe8f7` | `#8fb4f2` | `#1d2c47` |
+| purple | `#7a4fa3` | `#ece2f5` | `#c3a0e6` | `#33264a` |
+| pink | `#a83f73` | `#f8e0eb` | `#ee9cc2` | `#44202f` |
+| red | `#b0361c` | `#f9e2db` | `#ff9f80` | `#3d1d15` |
+| orange | `#9c5800` | `#f9e6cd` | `#eeb05c` | `#3a2912` |
+| green | `#3f7029` | `#e2eed9` | `#9acb7d` | `#23341a` |
+| grey | `#5e564c` | `#e9e3da` | `#b8ada0` | `#38312b` |
+
+Computed on these values: `ink` on each ground has at least 10.9:1, `ink-muted` at least
+5.7:1, and each edge at least 4.4:1 on its ground and on every surface. The pairs go into
+`contrast-pairs.json`, so `make tokens-check` keeps them. The server stores the name of a
+colour and never a value.
+
+Colour is never the only sign. The list, the form, the day list and the spoken name of an
+event say the calendar's name, and Private keeps its lock.
+
+The colour that a person sees is their own choice, else the calendar's. The owner sets
+the calendar's colour. For the default calendars there is only the own choice: teal for
+Private and blue for Household until then. Nobody then decides a colour for everyone in
+a calendar that belongs to all. A new calendar starts with the first colour that the
+person does not see yet.
+
+### 4. What a person sees is their own
+
+`calendar_display` keeps for each account and calendar whether it is hidden and the own
+colour. No row means shown, in the calendar's colour. So a calendar that is newly shared
+appears at once. It is on the server, so the choice is the same on every device. Nobody
+else can read it, and it changes no access.
+
+Hiding is for the screens. The phone app has its own switches, so it still gets hidden
+calendars. The answers of an assistant contain them too, unless it asks with `shown`.
+The screens ask `GET /occurrences?shown=true`, so events that nobody looks at do not use
+up the work that one answer may cost.
+
+What a person has just saved or moved is never hidden from them: that one calendar is
+shown again. Today all are.
+
+The last view is kept in the browser, because a phone and a wide window need different
+ones. The key names household and account. It holds one word and no content. When it is
+missing, the default counts. It has no route or tool, since it is not data of a person.
+
+### 5. Sharing through the core
+
+A calendar is shared with the routes and the panel that Files and albums use. Calendar's
+`ObjectResolver` answers for `calendar/added` to those who can view it.
+
+- Subjects are accounts, or the household's members without guests. The panel offers no
+  guests. A share that names a guest grants nothing, as for albums.
+- "Can see" is `viewer`, "Can change" is `editor`. Both by name and through the household
+  add up, and the panel says so.
+- Only the owner shares. Someone who can change a calendar cannot.
+- The core moves the ACL epoch with each share, change and removal, so clients resync.
+- After a removal the next request of that person gets the answer for an unknown
+  calendar on REST, MCP and CalDAV. Copies on their phone go away at the next refresh.
+
+Every change that lets someone see more is a confirmed step. `SharePanel` gets
+`confirmShare`, the counterpart of `confirmRemove`: a question from the module before a
+share is added or a role is raised. Calendar asks: "Everyone in your household except
+guests will see all 212 events in “Club”, also those marked private, and people who join
+later too." or "Anna will see and can change all 212 events in “Club”." The number comes
+from `GET /calendars`. The form for a new calendar makes it for its owner only and leads
+to sharing afterwards. So making and sharing are never one careless step.
+
+A person who can change a calendar puts events there under the audience it has then. The
+owner can widen it later. The form tells everyone but the owner: "Anna can share this
+calendar with more people."
+
+`GET /calendars` says `seen_by`: `you`, `household` or `people`. Someone who can change
+it also gets the accounts, since they publish to them. Someone who can only see it gets
+the owner and `people` without a list, as in albums.
+
+The MCP tools `core_share`, `core_update_share`, `core_unshare` and `core_list_shares`
+accept `stube:calendar:added:…` and, for it, the household as subject. They need
+`calendar:write` or `calendar:read` in the current approval, as they need Files' today,
+and ask each time, also under a standing approval.
+
+For Files and every other object their question stays as it is, byte for byte: IDs and
+roles. For a calendar the server adds what the screen says, in this order:
+
+1. The consequences, as fixed text: how many events become visible or can be changed, and
+   that events marked private are among them. For the household also that people who join
+   later see them. When the number cannot be read, it says "all its events". A smaller
+   role or the end of a share needs none of this, and its question stays as for Files.
+2. Who gains it. For the household that is the fixed sentence "everyone in the household
+   except guests". For a person it is the ID, which the server has checked, then the name
+   that belongs to it, in quotes and with the words "a name that this person chose".
+
+Everything that a person wrote stands after the fixed text, so an app that cuts a question
+still shows the consequences. The name is cleaned and cut as other names in questions are.
+The title of the calendar is not in the question.
+
+A display name can read like an instruction. It is therefore shown as somebody's words and
+never as part of the question.
+
+Alternative: sharing routes and tools in Calendar. They would be a second way to change
+access, without the core's events, version check and panel.
+
+### 6. Deleting and restoring
+
+Only the owner deletes. The question names the calendar, the number of events and who
+loses sight, and says that it can be restored for 30 days. The tool uses
+`always_confirm` with the same words.
+
+Deleting sets `deleted_at` and takes all shares away in the same transaction. The owner
+relation stays. Every surface then treats the calendar as unknown, except the list with
+`deleted=true`, `restore` and nothing else. Events, IDs, names and ETags stay.
+
+Restoring brings it back **for its owner only**. The question says so. The owner shares
+again if they want to. Bringing the old audience back would publish events to people
+whom nobody has named for 30 days, and who may have changed role meanwhile.
+
+The daily job deletes it for good after 30 days. A calendar that is deleted counts for
+the limit of 20 until then, so that nobody fills the disk by adding and deleting. The
+answer above the limit is 507 and says that deleted ones count.
+
+### 7. When the owner leaves
+
+Others must not lose shared events by surprise, and private ones keep the 30 days.
+"Shared" means that someone else can see the calendar at that moment.
+
+| What happens | Seen by only the owner | Shared |
+| --- | --- | --- |
+| Owner leaves or is removed | Nobody can read it. Kept 30 days | The others keep what they had. Nobody can share, rename or delete it |
+| Owner returns within 30 days as a member | It is theirs again | It is theirs again, with the audience of that day |
+| 30 days have passed, or the account is deleted | Deleted | Stays, without an owner |
+| Owner becomes a guest | Waits. Not deleted, and nobody can read it | The others keep it. It waits for the owner |
+| Owner becomes a member again | Theirs again | Theirs again |
+| Owner had deleted it before | Deleted for good 30 days after the deletion | |
+| A chosen person leaves | | Their share ends. It does not come back with them |
+
+A guest keeps Private, as today, and none of the added ones. The engine enforces that, as
+for albums. The alternative, letting a guest keep what they own, would show a guest
+every event that the others add to it. Two owner relations could separate the cases, at
+the cost of a second rule beside the engine. A guest's account export still contains the
+added calendars that nobody else can view, so nothing of theirs is locked away. One that
+others can view is left out as a whole, see decision 10.
+
+A calendar without an owner can be taken over: "Take over this calendar" makes the
+caller its owner. Anyone who can change it can do that. When nobody can change it,
+anyone who can see it can. It changes no audience. The tool asks each time. Without this
+such a calendar could never be renamed, shared or deleted. Household owners get no right
+of their own here, because it would show them the names of calendars they cannot see.
+
+When 30 days have passed, the job takes the owner relation that the core keeps for a
+return away before it clears `account_id`, so a later return never makes two owners. If
+nobody can see a calendar without an owner any more, the job deletes it.
+
+**What the dialogs say.** Three dialogs come before these cases. They speak of kinds of
+calendars only, never of a name or a number, and they say the same to everyone, also when
+there is no added calendar. The dialog for removing a member is read by somebody else, who
+would otherwise learn what exists.
+
+| Dialog | Seen by only the owner, from group 3 | Shared, from group 11 |
+| --- | --- | --- |
+| Leave the household (web and Hub) | "Unless you join again, your private calendar, calendars that only you can see and your private contacts are deleted after 30 days." | "Calendars that you share stay for the people who can see them." |
+| Remove a member (web and Hub) | "Unless they join again, their private calendar, any calendars that only they can see and their private contacts are deleted after 30 days." | "Any calendars that they share stay for the people who can see them." |
+| Delete your account (web) | "Your private calendar, calendars that only you can see and your private contacts are deleted at once, in every household." | "Calendars that you share stay for the people who can see them." |
+
+### 8. What the authorization audit shows
+
+Household owners and admins can read the audit. Private is made for everyone at once so
+that the audit does not say who uses Calendar. An added calendar cannot hide that: it
+exists because one person made it.
+
+They learn: that a person added a calendar and when, from which app, its ID, with whom it
+was shared or no longer shared and in which role, that it was deleted, restored or taken
+over, and that a leaver had one. The number of entries tells how many calendars someone
+has. They never learn its name, its colour, how many events it has, what is in it, when
+it is read, or who hides it. The ID opens nothing for them.
+
+The guide says: "Household owners and admins can see in the record of permissions that
+you added a calendar, when, and with whom you share it. They cannot see its name or what
+is in it."
+
+Names are not in logs, the audit, CloudEvents, activity or search. The core's share
+events carry IDs and roles only. Calendar still emits none and writes no activity.
+
+### 9. On the phone
+
+`/dav/calendar/household/` and `/dav/calendar/private/` keep their names and ETags. An
+added calendar is `/dav/calendar/<uuid>/`, the same for everyone who sees it, and stable
+when it is renamed, shared or restored. An unknown, deleted or foreign one is 404.
+
+Every calendar has these properties (RFC 4791, section 5.2 and RFC 3744, section 5.4):
+
+- `displayname`: its name.
+- `calendar-color`: the light edge of the colour that this person sees, as `#RRGGBBFF`.
+- `current-user-privilege-set`: `read` and `read-current-user-privilege-set`. Someone who
+  can change the calendar also has `write-content`, `write-properties`, `bind` and
+  `unbind`. Privileges say the same as what the server allows. Some clients take
+  `write-properties` alone for the right to change events, so "can see" does not have it.
+
+| The phone | Stube answers |
+| --- | --- |
+| Saves or deletes an event in a "can see" calendar | 403 with `DAV:need-privileges` (RFC 3744, section 7.1.1). Nothing changes |
+| Changes the colour of a calendar that the person can change | The nearest of the eight becomes this person's own colour. Nobody else's changes. The phone gets the value from the palette at the next refresh |
+| Changes the colour of a "can see" calendar | 403 for that property. The person picks it in Stube |
+| Changes the name, the order or any other property | 403 with `cannot-modify-protected-property` (RFC 4918, section 9.2.1), 424 for the rest of the request |
+| Creates a calendar with `MKCALENDAR` or `MKCOL` | 403. RFC 4791 section 5.3.1 recommends the method and does not require it |
+| Deletes a calendar | 403, as today |
+
+Nearest means the smallest distance in OKLab to the light edges; the last two digits, the
+opacity, are ignored. An unreadable value is 409. A name is refused because others see
+it, and deletion because the phone asks without naming the others.
+
+RFC 6578 `sync-collection` from group 17 of `member-calendars` covers added calendars
+too. Its token holds the ACL epoch, so a share that changes makes the phone list again.
+Whichever of the two changes comes second adds the test for it.
+
+Client behaviour is known here from standards, public documentation and bug reports, not
+from a trial with phones. Group 15 tries it.
+
+### 10. Files, moves and exports
+
+The form, the import and **Move to …** offer every calendar that the person can change.
+A new event still starts in Private. The sentence beside Save names the audience of the
+chosen one. An import leaves out events marked private when anyone else can see the
+target, not only for Household.
+
+An event in a "can see" calendar opens with its fields as text, without Save, Delete and
+Move. **Save as a file** stays: who can read can take a copy.
+
+| Export | Contains |
+| --- | --- |
+| One calendar, `GET /calendars/{id}/export` | Any calendar that the caller can see |
+| Account | Private, and the added calendars that the account owns and has not deleted. For a member they are in it shared or not. For a guest only those that nobody else can view |
+| Household | Household, and added calendars that the whole household can see |
+
+While an owner is a guest, others can go on adding events to a calendar that they share.
+Its archive would show the guest what the guest cannot read in Stube. So for a guest such a
+calendar is left out with its events and its `calendar.json`, and nothing names it. The job
+decides this from the role and the relations at the moment when it reads the calendar, not
+when the export was asked for. This rule is there before the first share is possible.
+
+Added ones are in `calendar/added/<uuid>/`, one file for each event as stored, and
+`calendar.json` with name and colour. The fixed note of the household export now says
+that calendars which not everyone can see are left out. It is the same in every
+household.
+
+## Decisions: screens
+
+### 11. One layout, wide and narrow
+
+From 860 pixels on, a column at the left has **New event**, the calendars as checkboxes
+in their colour, in the groups "Only you", "Shared with the household" and "Shared with
+chosen people", and **New calendar**. A calendar that someone else owns shows that
+person's name. Its menu has what this person may do: colour, rename, share, save as a
+file, delete. At the right are the title, Today, previous and next, and the choice
+between Day, Work week, Week and Month.
+
+Below 860 pixels the list is a `Dialog` behind a **Calendars** button that says how many
+are hidden. Below 560 pixels the first view is Day, else Week. Week at that width scrolls
+no page sideways: it shows the days as columns without titles on the blocks, and choosing
+a day opens it. Month stays as it is.
+
+Shared components do most of it: `Checkbox` gets `swatch`, `RadioGroup` with
+`variant="chips"` is the choice of the view, `Dialog`, `MenuButton`, `TextField`,
+`SharePanel`. The hour grid and the list stay local to Calendar, as first uses.
+
+### 12. The hour grid
+
+Day, Work week and Week are one component with one or more columns.
+
+- **The week** starts on the day that the locale says, as in the month. The **work week**
+  is its days without the locale's weekend, by the same browser data, with a fallback for
+  browsers that have none: Friday and Saturday where that is the weekend, else Saturday
+  and Sunday. It belongs to the week of the chosen day, also when that is on a weekend.
+- **Overlapping events** share the width. Events that overlap in a chain form a group;
+  each takes the first free lane. At most four lanes are drawn in Day and three in the
+  others. The rest is one button, "+3", which opens the list of that day.
+- **Over midnight:** an event shorter than 24 hours is drawn in both columns, and its cut
+  end says that it goes on. All-day events and those of 24 hours and more are bars in the
+  row above, over all their days. The row shows three lines and then "+n".
+- **Clock changes:** a column always has 24 hours by the clock. The server's answer has
+  local time and offset. In spring the missing hour stays empty. In autumn two events in
+  the repeated hour lie beside each other, and both say their offset. An event whose end
+  is by the clock not after its start gets the smallest height.
+- A block has at least the height of one line of text. The grid opens at 7:00, or at the
+  first event of the days when that is earlier. A line marks the present time.
+
+**An empty hour.** A click or a tap on an empty place in the grid opens the form with that
+day and the full hour that was hit, one hour long, in Private. 23:00 ends at midnight. In the night when an hour is missing, that hour opens the next one,
+because the time does not exist. There is no dragging and no keyboard stop for each hour.
+With the keyboard **New event** starts on the chosen day, as it does today. The empty places
+have no role and no name, so a screen reader does not meet 24 silent targets for each day.
+
+**Keyboard and screen reader.** The column heads are one tab stop. Left and Right move by
+a day and Page Up and Page Down by the length of the view, as arrow keys do in the month.
+Enter opens Day. Below each head is a list with the day's name, and events in it are
+buttons in order of start, all-day first. Their place on the hours is only visual. A
+button says title, time, calendar, place and "continues". The grid itself scrolls with
+the keyboard and has a name. Targets are at least 24 pixels high, 44 for touch in Day.
+
+### 13. Much data
+
+A view asks only for its days, with the same `GET /occurrences`. The limits of
+`member-calendars` stay: 2 seconds, 64 MiB and 20,000 days for one answer. They now cover
+all calendars that are shown together. When the answer is `incomplete`, or more than 20
+pages of 200 are there, every view says that events are missing, and that hiding a
+calendar can help. A count or "No events" is then not shown as a fact.
+
+## Data
+
+Schema `m_calendar`, schema-only migrations:
+
+```sql
+ALTER TABLE calendars
+    ADD COLUMN added boolean NOT NULL DEFAULT false,
+    ADD COLUMN name text,
+    ADD COLUMN colour text,
+    ADD COLUMN deleted_at timestamptz,
+    ADD CHECK (added = (name IS NOT NULL) AND added = (colour IS NOT NULL)),
+    DROP CONSTRAINT calendars_household_id_account_id_key;
+CREATE UNIQUE INDEX calendars_default ON calendars (household_id, account_id)
+    NULLS NOT DISTINCT WHERE NOT added;
+CREATE VIEW default_calendars WITH (security_invoker = true) AS
+    SELECT household_id, id, account_id, left_at FROM calendars WHERE NOT added;
+CREATE TABLE calendar_display (
+    household_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    calendar_id uuid NOT NULL,
+    colour text,
+    hidden boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (household_id, account_id, calendar_id),
+    FOREIGN KEY (household_id, calendar_id) REFERENCES calendars (household_id, id)
+        ON DELETE CASCADE
+);
+```
+
+For an added calendar, `account_id` null means without an owner. `calendar_display` has
+forced row-level security. Its rows go when the account is deleted, or 30 days after the
+membership ended, by the daily job. No existing row is rewritten: `calendar_id IS NULL`
+stays Household.
+
+**Rollback.** Restore the pre-upgrade backup and start the previous binary, as in
+`member-calendars`. The previous binary refuses the newer schema. It would not find added
+calendars, so export what was added since the backup first.
+
+**Events.** Emits none. Consumes the membership and account events it already does.
+
+**On disk.** Exports hold RFC 5545 files and one `calendar.json` for each added calendar.
+
+**Limits.** 20 added calendars for each owner, deleted ones included. 20,000 events in
+each calendar, as today.
+
+## Problems
+
+| Type | Status | When |
+| --- | --- | --- |
+| `urn:stube:problem:validation` | 400 | Bad name or colour, or a default calendar where an added one is needed |
+| `urn:stube:problem:forbidden` | 403 | Missing scope, a guest who adds a calendar, a change where the caller can only see, or by someone who is not the owner |
+| `urn:stube:problem:not-found` | 404 | Unknown, foreign or deleted calendar, or one whose sharing ended |
+| `urn:stube:problem:conflict` | 409 | Take-over of a calendar that has an owner |
+| `urn:stube:problem:insufficient-storage` | 507 | 20 added calendars, or 20,000 events |
+
+A default calendar that the caller can see answers 400 to renaming, deletion, take-over
+and sharing. The core already refuses a share role that a type does not declare.
+
+## Spec amendments
+
+`member-calendars` changes in place, without changing what groups 1 to 16 built:
+
+- Proposal: several calendars, colours, sharing with chosen people and week and day views
+  leave its non-goals and point here.
+- Design decision 1: "one private collection" is the default one; its type stays without
+  a share role.
+- Design decision 3: the audit does show added calendars, see decision 8.
+- Design decision 4: what a person hides is kept, and only the saved calendar is shown
+  again.
+- Design decisions 5 and 11: added calendars follow decisions 7 and 10 here.
+- Spec `member-calendars`: the list, the phone's collections, the audit and the household
+  export speak of the default calendars. The list may hold more.
+- Spec `calendar-agenda`: the month is one of the views.
+
+Group 8 amends the sharing spec of the unarchived change `authorization` where it says
+that the sharing tools serve Files only, in the pull request that changes them.
+
+## Risks / Trade-offs
+
+- **A person shares the wrong calendar.** Only the owner can, one share at a time, after
+  a question with the number of events. Private cannot be shared at all.
+- **Many calendars in one range.** A person can see up to 20 for each member of the
+  household. The limits of one answer hold, and hidden ones are not read. Group 15
+  measures a week over 12 calendars with 20,000 events in all.
+- **Phones find a new calendar late**, some only when the account is added again. The
+  guide already says so.
+- **A phone may nag when a change of name is refused.** Group 15 tries it. If one does,
+  that goes to #1829 with the client's version before anything is built for it.
+- **A calendar without an owner that nobody takes over** stays readable for those who
+  could read it. That is the safe side.
