@@ -5493,7 +5493,20 @@
             "type": "string"
           },
           "expires_at": {
-            "description": "When it expires, RFC 3339.",
+            "description": "When the token expires, RFC 3339.",
+            "type": "string"
+          },
+          "expires_in": {
+            "description": "The seconds the token still lasts.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "object": {
+            "description": "The linked object's global ID, which names the module that shows it.",
+            "type": "string"
+          },
+          "role": {
+            "description": "The share role the link grants.",
             "type": "string"
           },
           "submission_url": {
@@ -5502,10 +5515,18 @@
               "string",
               "null"
             ]
+          },
+          "token_type": {
+            "description": "Always `Bearer`.",
+            "type": "string"
           }
         },
         "required": [
           "access_token",
+          "token_type",
+          "expires_in",
+          "object",
+          "role",
           "expires_at"
         ],
         "type": "object"

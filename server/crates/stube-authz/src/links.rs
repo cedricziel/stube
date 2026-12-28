@@ -871,7 +871,15 @@ pub struct RedeemedToken {
     pub submission_url: Option<String>,
     /// The bearer token, valid for at most ten minutes.
     pub access_token: String,
-    /// When it expires, RFC 3339.
+    /// Always `Bearer`.
+    pub token_type: &'static str,
+    /// The seconds the token still lasts.
+    pub expires_in: i64,
+    /// The linked object's global ID, which names the module that shows it.
+    pub object: String,
+    /// The share role the link grants.
+    pub role: String,
+    /// When the token expires, RFC 3339.
     pub expires_at: String,
 }
 
@@ -1019,9 +1027,21 @@ pub async fn redeem(
                 .has(&format!("{module}:submit"))
                 .then(|| format!("/api/{module}/v1/submissions/{}", reservation.object_id))
         });
+    let (module, kind) = reservation
+        .object_type
+        .split_once('/')
+        .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+    let object = GlobalId::from_parts(module, kind, reservation.object_id)
+        .map_err(|error| Problem::internal(&error))?;
     Ok(RedeemedToken {
         submission_url,
         access_token: token.access_token,
+        token_type: "Bearer",
+        expires_in: (token.expires_at - OffsetDateTime::now_utc())
+            .whole_seconds()
+            .max(0),
+        object: object.to_string(),
+        role: reservation.relation,
         expires_at: crate::shares::format_time(token.expires_at)?,
     })
 }
@@ -2153,6 +2173,38 @@ mod tests {
             "a link reaches only its own object"
         );
         tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn redeem_response_names_object_and_role() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let api = redeem_handle(
+            &fx,
+            catalog(&[&f]),
+            engine(),
+            Arc::new(FakeIssuer::default()),
+        );
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+
+        let redeemed = redeem(&ctx, api.get().unwrap(), &redeem_request(&created.token))
+            .await
+            .unwrap();
+
+        assert_eq!(redeemed.token_type, "Bearer");
+        assert!((590..=600).contains(&redeemed.expires_in));
+        assert_eq!(redeemed.object, created.object.id);
+        assert_eq!(redeemed.role, "viewer");
     }
 
     #[tokio::test]
