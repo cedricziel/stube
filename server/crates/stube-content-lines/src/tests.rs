@@ -28,6 +28,12 @@ fn reads_lines_without_a_value_and_other_line_ends() {
     assert_eq!(read, [("A", None), ("B", None), ("D", None)]);
     assert_eq!(all[1].params().collect::<Vec<_>>(), [("C", "")]);
     assert_eq!(lines("").count(), 0);
+    let quoted = lines("\"x:y\".NOTE;Z=1:hi").next().unwrap();
+    assert_eq!(
+        (quoted.name(), quoted.value()),
+        ("\"x:y\".NOTE", Some("hi"))
+    );
+    assert_eq!(quoted.params().collect::<Vec<_>>(), [("Z", "1")]);
 }
 
 #[test]
@@ -49,6 +55,7 @@ fn escapes_text_and_reads_it_back() {
     assert_eq!(escape(text), written);
     assert_eq!(unescape(written), text);
     assert_eq!(escape("one\r\ntwo"), r"one\ntwo");
+    assert_eq!(unescape(r"http\://a.test"), "http://a.test");
     // Others write a capital N, and leave commas and unknown pairs as they are.
     assert_eq!(unescape(r"a\Nb, c\x\"), "a\nb, c\\x\\");
 }

@@ -20,7 +20,9 @@ impl Line<'_> {
     /// The property name as written, before any parameter.
     #[must_use]
     pub fn name(&self) -> &str {
-        let end = self.text.find([';', ':']).unwrap_or(self.text.len());
+        // Quotes hide a colon here too, or the value would begin somewhere else.
+        let ends = [self.text.find(';'), unquoted(&self.text, ':')];
+        let end = ends.into_iter().flatten().min().unwrap_or(self.text.len());
         &self.text[..end]
     }
 
@@ -134,7 +136,8 @@ pub fn unescape(value: &str) -> String {
         }
         match rest.next() {
             Some('n' | 'N') => text.push('\n'),
-            Some(c @ ('\\' | ';' | ',')) => text.push(c),
+            // Some programs escape the colon as well (RFC 2426 lets them).
+            Some(c @ ('\\' | ';' | ',' | ':')) => text.push(c),
             other => {
                 text.push('\\');
                 text.extend(other);
