@@ -229,16 +229,19 @@ fn properties(tag: Uuid) -> Vec<Property> {
 
 impl Store {
     async fn lookup(&mut self, href: &str) -> Result<Option<(Uuid, Uuid, String)>, Status> {
-        sqlx::query_as("SELECT id,etag,payload FROM events WHERE household_id=$1 AND href=$2")
-            .bind(self.tx.household().uuid())
-            .bind(href)
-            .fetch_optional(self.tx.conn())
-            .await
-            .map_err(|_| Status::INTERNAL_SERVER_ERROR)
+        sqlx::query_as(
+            "SELECT id,etag,payload FROM events
+             WHERE household_id=$1 AND calendar_id IS NULL AND href=$2",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(href)
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)
     }
     async fn listing(&mut self) -> Result<Vec<(String, Uuid)>, Status> {
         let rows = sqlx::query_as(
-            "SELECT href,etag FROM events WHERE household_id=$1 ORDER BY href LIMIT 2001",
+            "SELECT href,etag FROM events WHERE household_id=$1 AND calendar_id IS NULL ORDER BY href LIMIT 2001",
         )
         .bind(self.tx.household().uuid())
         .fetch_all(self.tx.conn())
@@ -315,7 +318,10 @@ async fn upload(
         _ => return Err(Status::PRECONDITION_REQUIRED),
     };
     let source = std::str::from_utf8(bytes).map_err(|_| Status::BAD_REQUEST)?;
-    match store.put_named(id, href, expected, source).await {
+    match store
+        .put_named(store.shared, id, href, expected, source)
+        .await
+    {
         Ok(tag) => {
             let tag = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
             Ok((status, tag, ()).into_response())
@@ -334,7 +340,7 @@ async fn upload(
             } else {
                 let event =
                     stube_ical::Resource::parse(source).ok_or(Status::INTERNAL_SERVER_ERROR)?;
-                sqlx::query_scalar("SELECT href FROM events WHERE household_id=$1 AND uid=$2")
+                sqlx::query_scalar("SELECT href FROM events WHERE household_id=$1 AND calendar_id IS NULL AND uid=$2")
                     .bind(store.tx.household().uuid())
                     .bind(event.uid())
                     .fetch_one(store.tx.conn())

@@ -31,7 +31,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
         stube_authz::builtins::builtins()
             .iter()
             .map(|def| ("core", def))
-            .chain([("calendar", &crate::calendars::authz_type())]),
+            .chain([("calendar", &crate::COLLECTIONS.authz_type())]),
     )
     .unwrap();
     let ctx = ModuleCtxBuilder::new(
@@ -48,6 +48,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
     )
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<()>(Capability::Jobs, Arc::new(()))
+    .service::<()>(Capability::Events, Arc::new(()))
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(NoCursors))
@@ -88,7 +89,7 @@ async fn calendar_is_private_to_current_members() {
         );
         let mut store = Store::open(&ctx, &member, true).await.unwrap();
         assert!(store.get(id).await.unwrap().is_none());
-        store.put(id, None, PICKUP).await.unwrap();
+        store.put(store.shared, id, None, PICKUP).await.unwrap();
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
             .fetch_one(store.tx.conn())
             .await
@@ -98,7 +99,14 @@ async fn calendar_is_private_to_current_members() {
         let other = user(h, Role::Member);
         let mut reader = Store::open(&ctx, &other, false).await.unwrap();
         assert_eq!(reader.get(id).await.unwrap().unwrap().1, PICKUP);
-        assert_eq!(reader.put(id, None, MOVED).await.unwrap_err().status(), 403);
+        assert_eq!(
+            reader
+                .put(reader.shared, id, None, MOVED)
+                .await
+                .unwrap_err()
+                .status(),
+            403
+        );
         assert!(
             Store::open(&ctx, &user(h, Role::Guest), true)
                 .await
@@ -125,7 +133,7 @@ async fn keeps_ordinary_events_byte_for_byte() {
         }
         let source = std::fs::read_to_string(&path).unwrap();
         let id = Uuid::now_v7();
-        let tag = store.put(id, None, &source).await.unwrap();
+        let tag = store.put(store.shared, id, None, &source).await.unwrap();
         assert_eq!(
             store.get(id).await.unwrap().unwrap(),
             (tag, source),
@@ -147,22 +155,31 @@ async fn stale_edit_keeps_newer_bytes() {
     let p = user(h, Role::Member);
     let id = Uuid::now_v7();
     let mut s = Store::open(&ctx, &p, true).await.unwrap();
-    let first = s.put(id, None, PICKUP).await.unwrap();
-    assert_eq!(s.put(id, None, PICKUP).await.unwrap_err().status(), 412);
+    let first = s.put(s.shared, id, None, PICKUP).await.unwrap();
     assert_eq!(
-        s.put(Uuid::now_v7(), None, PICKUP)
+        s.put(s.shared, id, None, PICKUP)
+            .await
+            .unwrap_err()
+            .status(),
+        412
+    );
+    assert_eq!(
+        s.put(s.shared, Uuid::now_v7(), None, PICKUP)
             .await
             .unwrap_err()
             .status(),
         409
     );
-    let second = s.put(id, Some(first), MOVED).await.unwrap();
+    let second = s.put(s.shared, id, Some(first), MOVED).await.unwrap();
     assert_eq!(
-        s.put(id, Some(first), PICKUP).await.unwrap_err().status(),
+        s.put(s.shared, id, Some(first), PICKUP)
+            .await
+            .unwrap_err()
+            .status(),
         412
     );
     assert_eq!(
-        s.put(id, Some(second), "invalid")
+        s.put(s.shared, id, Some(second), "invalid")
             .await
             .unwrap_err()
             .status(),
@@ -186,7 +203,7 @@ async fn only_members_of_the_household_delete_an_event() {
     let mut store = Store::open(&ctx, &user(home, Role::Member), true)
         .await
         .unwrap();
-    let tag = store.put(id, None, PICKUP).await.unwrap();
+    let tag = store.put(store.shared, id, None, PICKUP).await.unwrap();
     store.commit().await.unwrap();
     let args = json!({"id":format!("stube:calendar:event:{id}"),"if_match":format!("\"{tag}\"")});
     for (who, status) in [
@@ -377,7 +394,7 @@ async fn full_calendar_keeps_retries_and_edits_available() {
         .await
         .unwrap();
     let id = Uuid::now_v7();
-    let tag = store.put(id, None, PICKUP).await.unwrap();
+    let tag = store.put(store.shared, id, None, PICKUP).await.unwrap();
     sqlx::query(
         "INSERT INTO events(household_id,id,href,uid,etag,payload)
         SELECT $1,gen_random_uuid(),n||'.ics',n::text,gen_random_uuid(),'fixture'
@@ -390,20 +407,27 @@ async fn full_calendar_keeps_retries_and_edits_available() {
     let extra = PICKUP.replace("pickup@example", "extra@example");
     assert_eq!(
         store
-            .put(Uuid::now_v7(), None, &extra)
+            .put(store.shared, Uuid::now_v7(), None, &extra)
             .await
             .unwrap_err()
             .status(),
         507
     );
-    assert_eq!(store.put(id, None, PICKUP).await.unwrap_err().status(), 412);
+    assert_eq!(
+        store
+            .put(store.shared, id, None, PICKUP)
+            .await
+            .unwrap_err()
+            .status(),
+        412
+    );
     // Nothing is stored either way, so a caller who may not read learns nothing from it.
     store.read = false;
     for (id, source) in [(id, PICKUP), (Uuid::now_v7(), PICKUP), (id, &extra)] {
-        let refused = store.put(id, None, source).await.unwrap_err();
+        let refused = store.put(store.shared, id, None, source).await.unwrap_err();
         assert_eq!(refused.status(), 507);
     }
-    store.put(id, Some(tag), MOVED).await.unwrap();
+    store.put(store.shared, id, Some(tag), MOVED).await.unwrap();
 }
 
 #[tokio::test]
@@ -483,7 +507,7 @@ async fn household_export_keeps_its_own_series_and_an_account_export_none() {
         let member = user(homes.create(name).await.unwrap().id, Role::Member);
         let id = Uuid::now_v7();
         let mut store = Store::open(&ctx, &member, true).await.unwrap();
-        store.put(id, None, PICKUP).await.unwrap();
+        store.put(store.shared, id, None, PICKUP).await.unwrap();
         store.commit().await.unwrap();
         members.push((member, id));
     }
@@ -515,7 +539,10 @@ async fn existing_events_are_found_before_they_are_indexed() {
     let away = homes.create("Away").await.unwrap().id;
     let member = user(home, Role::Member);
     let mut store = Store::open(&ctx, &member, true).await.unwrap();
-    store.put(Uuid::now_v7(), None, PICKUP).await.unwrap();
+    store
+        .put(store.shared, Uuid::now_v7(), None, PICKUP)
+        .await
+        .unwrap();
     // As a server without the columns left it.
     sqlx::query("UPDATE events SET indexed=false,first_start=NULL,last_end=NULL")
         .execute(store.tx.conn())
@@ -529,7 +556,10 @@ async fn existing_events_are_found_before_they_are_indexed() {
             .await
             .unwrap();
         let budget = crate::occurrences::budget();
-        let scan = store.scan(&window, budget, |event, _, _| vec![event.payload.clone()]);
+        let places = [store.shared];
+        let scan = store.scan(&places, &window, budget, |event, _, _| {
+            vec![event.payload.clone()]
+        });
         scan.await.unwrap().found.len()
     };
     let march = ("2027-03-01", "2027-04-01");
@@ -555,12 +585,14 @@ async fn an_answer_that_costs_too_much_says_where_it_stopped() {
     let ids = [Uuid::now_v7(), Uuid::now_v7()];
     for (n, id) in ids.iter().enumerate() {
         let source = PICKUP.replace("pickup@", &format!("pickup-{n}@"));
-        store.put(*id, None, &source).await.unwrap();
+        store.put(store.shared, *id, None, &source).await.unwrap();
     }
     let window = stube_ical::Window::days("2027-03-01", "2027-04-01", "UTC").unwrap();
     let budget = stube_ical::Budget::new(std::time::Duration::from_secs(60), PICKUP.len() + 100);
     let scan = store
-        .scan(&window, budget, |event, _, _| vec![event.id])
+        .scan(&[store.shared], &window, budget, |event, _, _| {
+            vec![event.id]
+        })
         .await
         .unwrap();
     assert_eq!(scan.found, [ids[0]]);

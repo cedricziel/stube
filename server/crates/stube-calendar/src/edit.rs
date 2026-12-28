@@ -1,11 +1,10 @@
 //! An event as the fields of a form: reading, creating, changing and deleting it.
 use crate::{
-    Store,
+    Place, Store,
     api::{
         PATH, components, event_id, if_match, inline, invalid, json_body, missing, named,
         operation, parameter, respond, revision, revision_answer,
     },
-    calendars,
     fields::{self, CalendarEventChange, CalendarEventFields, faults, refusal},
 };
 use axum::{
@@ -95,8 +94,10 @@ async fn read(
     day: Option<String>,
 ) -> Result<CalendarEvent, Problem> {
     let mut store = Store::open(ctx, principal, false).await?;
-    let (tag, ical) = store.get(id).await?.ok_or_else(missing)?;
-    let calendar = calendars::global(store.shared_calendar(ctx, principal).await?);
+    store.readable()?;
+    let event = store.stored(id).await?.ok_or_else(missing)?;
+    let calendar = store.place(event.calendar_id).global();
+    let (tag, ical) = (event.etag, event.payload);
     store.commit().await?;
     let source = ical.clone();
     let found = match work(move || details(&source, day.as_deref())).await? {
@@ -114,26 +115,24 @@ async fn read(
 
 /// The stored text of the revision that the caller has seen. The statement that changes
 /// it compares the revision again.
-async fn seen(store: &mut Store, id: Uuid, expected: Uuid) -> Result<String, Problem> {
-    let (tag, source) = store
+async fn seen(store: &mut Store, id: Uuid, expected: Uuid) -> Result<(Place, String), Problem> {
+    let event = store
         .stored(id)
         .await?
         .ok_or_else(|| store.refusal(missing()))?;
-    if tag != expected {
+    if event.etag != expected {
         return Err(Problem::core(CoreProblem::PreconditionFailed));
     }
-    Ok(source)
+    Ok((store.place(event.calendar_id), event.payload))
 }
 
 async fn update(
     store: &mut Store,
-    ctx: &ModuleCtx,
-    principal: &Principal,
     (id, expected): (Uuid, Uuid),
     wanted: CalendarEventChange,
 ) -> Result<CalendarSavedEvent, Problem> {
     let edit = wanted.read()?;
-    let source = seen(store, id, expected).await?;
+    let (place, source) = seen(store, id, expected).await?;
     let (source, found) = work(move || {
         let day = wanted.recurrence_id.as_deref();
         let changed = change(&source, day, Timestamp::now(), &edit)?;
@@ -142,12 +141,11 @@ async fn update(
     })
     .await?
     .map_err(refusal)?;
-    let tag = store.put(id, Some(expected), &source).await?;
-    let calendar = store.shared_calendar(ctx, principal).await?;
+    let tag = store.put(place, id, Some(expected), &source).await?;
     Ok(CalendarSavedEvent {
         id: format!("stube:calendar:event:{id}"),
         etag: format!("\"{tag}\""),
-        event: CalendarEventFields::of(calendars::global(calendar), &found.fields),
+        event: CalendarEventFields::of(place.global(), &found.fields),
     })
 }
 
@@ -158,12 +156,12 @@ async fn delete_event(
     day: Option<String>,
 ) -> Result<Option<String>, Problem> {
     if let Some(day) = day {
-        let source = seen(store, id, expected).await?;
+        let (place, source) = seen(store, id, expected).await?;
         let left = work(move || delete_day(&source, &day, Timestamp::now()))
             .await?
             .map_err(|refused| store.refusal(refusal(refused)))?;
         if let Some(left) = left {
-            let tag = store.put(id, Some(expected), &left).await?;
+            let tag = store.put(place, id, Some(expected), &left).await?;
             return Ok(Some(format!("\"{tag}\"")));
         }
     }
@@ -173,19 +171,17 @@ async fn delete_event(
 
 async fn add(
     store: &mut Store,
-    ctx: &ModuleCtx,
-    principal: &Principal,
+    place: Place,
     input: &CalendarEventFields,
 ) -> Result<CalendarSavedEvent, Problem> {
-    let shared = store.shared_calendar(ctx, principal).await?;
     let id = Uuid::now_v7();
     let fields = input.read()?;
     let source = create(&id.to_string(), Timestamp::now(), &fields).map_err(faults)?;
-    let tag = store.put(id, None, &source).await?;
+    let tag = store.put(place, id, None, &source).await?;
     Ok(CalendarSavedEvent {
         id: format!("stube:calendar:event:{id}"),
         etag: format!("\"{tag}\""),
-        event: CalendarEventFields::of(calendars::global(shared), &fields),
+        event: CalendarEventFields::of(place.global(), &fields),
     })
 }
 
@@ -199,11 +195,11 @@ async fn create_event(
     let mut store = Store::open(&ctx, &p, true).await?;
     let event: CalendarEventFields = input(serde_json::from_slice(&body))?;
     // Also before an answer that was given earlier: access can have ended since.
-    store.calendar(&ctx, &p, "edit", &event.calendar).await?;
+    let place = store.named(&event.calendar)?;
     let stored = if let Some(Extension(stored)) = replay {
         stored
     } else {
-        let saved = add(&mut store, &ctx, &p, &event).await?;
+        let saved = add(&mut store, place, &event).await?;
         let mut response = revision_answer(201, &saved.etag, &saved)?;
         let path = saved.id.rsplit(':').next().unwrap_or_default();
         response
@@ -226,11 +222,11 @@ pub(super) async fn call_create(
     let p = call.principal();
     let mut store = Store::open(ctx, p, true).await?;
     let event: CalendarEventFields = input(serde_json::from_value(args))?;
-    store.calendar(ctx, p, "edit", &event.calendar).await?;
+    let place = store.named(&event.calendar)?;
     let value = if let Some(ToolReplay::Stored(value)) = call.replay() {
         value.clone()
     } else {
-        let value = json!(add(&mut store, ctx, p, &event).await?);
+        let value = json!(add(&mut store, place, &event).await?);
         if let Some(ticket) = call.replay() {
             ticket.complete(&mut store.tx, &value).await?;
         }
@@ -286,7 +282,7 @@ async fn patch_event(
     } else {
         let expected = revision(if_match(&headers)?.ok_or_else(invalid)?)?;
         let wanted = input(serde_json::from_slice(&body))?;
-        let saved = update(&mut store, &ctx, &p, (id, expected), wanted).await?;
+        let saved = update(&mut store, (id, expected), wanted).await?;
         let response = revision_answer(200, &saved.etag, &saved)?;
         if let Some(Extension(ticket)) = completion {
             ticket.complete(store.tx.conn(), &response).await?;
@@ -359,7 +355,7 @@ pub(super) async fn call_update(
             args.retain(|name, _| name != "id" && name != "if_match");
         }
         let wanted = input(serde_json::from_value(args))?;
-        let value = json!(update(&mut store, ctx, p, target, wanted).await?);
+        let value = json!(update(&mut store, target, wanted).await?);
         if let Some(ticket) = call.replay() {
             ticket.complete(&mut store.tx, &value).await?;
         }
@@ -490,7 +486,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "create_event",
             "Add a calendar event",
-            "Add an event to a calendar from its title, start, end, repeat, place and notes. Name the calendar by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar.",
+            "Add an event to a calendar from its title, start, end, repeat, place and notes. Name the calendar by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar.",
         )
         .input_schema(inline("CalendarEventFields", &schemas))
         .output_schema(inline("CalendarSavedEvent", &schemas))
@@ -513,7 +509,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "update_event",
             "Change a calendar event",
-            "Change the named fields of an event, or of one day when recurrence_id is given, for all household members and on their phones. Everything else stays as it is. When a new start or repeat would lose days that were changed one by one, the answer says how many: ask the person before you send discard_changed_days true.",
+            "Change the named fields of an event, or of one day when recurrence_id is given, for everyone who can see it and on their phones. Everything else stays as it is. When a new start or repeat would lose days that were changed one by one, the answer says how many: ask the person before you send discard_changed_days true.",
         )
         .input_schema(change)
         .output_schema(inline("CalendarSavedEvent", &schemas))
@@ -525,7 +521,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "delete_event",
             "Delete a calendar event",
-            "Delete an event with all its days, or one day when recurrence_id is given, for all household members, also on their phones. This cannot be undone. The etag in the answer is the new revision when other days are left.",
+            "Delete an event with all its days, or one day when recurrence_id is given, for everyone who can see it, also on their phones. This cannot be undone. The etag in the answer is the new revision when other days are left.",
         )
         .input_schema(json!({"type":"object","properties":{"id":id,"if_match":if_match,"recurrence_id":day},"required":["id","if_match"],"additionalProperties":false}))
         .output_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean"},"etag":{"type":"string"}},"required":["deleted"]}))

@@ -68,6 +68,13 @@ guide says so.
   `404 urn:stube:problem:not-found`.
 - Uniqueness of UID and resource name is for each collection. Today's
   household-wide rule would tell one member that another already has that UID.
+- An event ID stays unique in the household, because links, paths and tools name an event
+  without its calendar. A `PUT` that creates an event under an ID that somebody else's
+  private calendar has taken answers the same 404, and changes nothing. An unused ID would
+  have been accepted, so this one answer does differ. It is accepted: only the owner ever
+  sees the ID, its 74 random bits cannot be guessed, and a moved event gets a new one. With
+  IDs for each calendar, someone who knew an ID could instead make the owner's link
+  ambiguous.
 - Limits and their `507` count one collection.
 - `GET /calendars` lists only what the caller can read and reports no other number.
 - Calendar emits no CloudEvents and writes no activity, notification or search
@@ -359,7 +366,8 @@ ALTER TABLE events
     ADD COLUMN last_end timestamptz,
     ADD COLUMN indexed boolean NOT NULL DEFAULT false;
 -- UNIQUE (household_id, href) and (household_id, uid) become
--- UNIQUE NULLS NOT DISTINCT (household_id, calendar_id, href) and (…, uid)
+-- UNIQUE NULLS NOT DISTINCT (household_id, calendar_id, href) and (…, uid).
+-- (household_id, calendar_id) references calendars and deletes the events with it.
 CREATE TABLE removed_events (household_id uuid, calendar_id uuid, id uuid, href text, removed_at timestamptz, …);
 ```
 
