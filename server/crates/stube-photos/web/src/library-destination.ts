@@ -31,12 +31,12 @@ export const nameKey = (name: string): string => name.normalize().toLowerCase();
 const withoutExtension = (name: string): string => name.replace(/(?<=.)\.[^.]*$/, "");
 
 /**
- * The hash of the XMP file that Photos may read for the picture `name`, under either of its names;
- * null when Files knows none, undefined when there is no such file.
+ * The hashes of the XMP files that Photos may read for the picture `name`, under either of its
+ * names; null for one that Files knows no hash of.
  */
-export function xmpBeside(folder: Folder, name: string): string | null | undefined {
-  const full = nameKey(`${name}.xmp`);
-  return folder.names.get(folder.names.has(full) ? full : nameKey(`${withoutExtension(name)}.xmp`));
+export function xmpBeside(folder: Folder, name: string): readonly (string | null)[] {
+  const keys = new Set([nameKey(`${name}.xmp`), nameKey(`${withoutExtension(name)}.xmp`)]);
+  return [...keys].flatMap((key) => folder.names.get(key) ?? (folder.names.has(key) ? [null] : []));
 }
 
 /** `name` as Files takes it, with room for a piece of the hash and `.xmp`. */
@@ -75,7 +75,7 @@ export async function listNames(
   const names = new Map<string, string | null>();
   let cursor: string | null = null;
   do {
-    const query = new URLSearchParams({ sort: "name", order: "asc" });
+    const query = new URLSearchParams({ sort: "name", order: "asc", limit: "200" });
     if (cursor) query.set("cursor", cursor);
     const page = (await (
       await send(api, `/api/files/v1/folders/${uuid(folder)}/children?${query.toString()}`, { signal })

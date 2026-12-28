@@ -37,6 +37,10 @@ export function libraryServer() {
     clips: new Map<string, string>(),
     /** The capture time Photos shows, by content hash. */
     taken: new Map<string, string>(),
+    /** Where that time comes from; a picture has its own unless said otherwise. */
+    dated: new Map<string, string>(),
+    /** Content that others see through a share of the file, an album or a link. */
+    seen: new Set<string>(),
     /** Makes Live Photos of new files, as Photos does. */
     pairs: false,
     calls: [] as { route: string; body: unknown; key: string | null }[],
@@ -112,6 +116,8 @@ export function libraryServer() {
         ? Response.json({
             kind: /\.mp4$/i.test(file.name) ? "video" : "photo",
             taken_at: state.taken.get(hash) ?? "2009-07-01T12:06:40Z",
+            sources: { taken: state.dated.get(hash) ?? "exif" },
+            seen_by_others: state.seen.has(hash),
             source: { file: file.id },
           })
         : problem(404);
@@ -121,10 +127,12 @@ export function libraryServer() {
       return folder && !seen(folder.id)
         ? Response.json(folder, { headers: { "stube-private-home": "true" } })
         : problem(403);
-    if (path.endsWith("/children"))
-      return Response.json({
-        items: nodes.filter((n) => n.parent === folder?.id),
-      });
+    if (path.endsWith("/children")) {
+      const at = Number(url.searchParams.get("cursor") ?? 0);
+      const end = at + Math.min(200, Number(url.searchParams.get("limit") ?? 50));
+      const held = nodes.filter((n) => n.parent === folder?.id);
+      return Response.json({ items: held.slice(at, end), next_cursor: end < held.length ? String(end) : null });
+    }
     if (path === "/api/photos/v1/assets/lookup") {
       const asked = body["blake3"] as string[];
       const map = (of: (hash: string) => string | undefined): Record<string, string> =>

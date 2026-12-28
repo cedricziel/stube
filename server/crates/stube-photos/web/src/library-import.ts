@@ -18,17 +18,18 @@ import {
   xmpBeside,
 } from "./library-destination.ts";
 import {
-  type Details,
   type ExportAlbum,
   type ExportItem,
   type Line,
   NO_PICTURE,
   readExport,
   speaks,
+  UNREAD,
+  UNSURE,
   xmpFor,
 } from "./library-export.ts";
 import { readSelection, TooManyEntries } from "./library-source.ts";
-import { type Copy, findCopies, type NoCopy } from "./library-stored.ts";
+import { type Copy, findCopies, isSeen, type NoCopy } from "./library-stored.ts";
 import { granted, homeRoot, inSessionHousehold, NAME_CONFLICT } from "./upload-destination.ts";
 
 export type Phase = "choose" | "reading" | "checking" | "ready" | "running" | "stopped" | "finished";
@@ -76,6 +77,8 @@ export interface Summary {
   readonly refused: number;
   /** Details whose picture is not in the selection. */
   readonly orphans: number;
+  /** Files with details or an album title that could not be read. */
+  readonly broken: number;
   readonly albums: readonly AlbumView[];
   readonly attention: readonly {
     readonly path: string;
@@ -95,6 +98,8 @@ export interface ImportView {
   readonly summary: Summary | null;
   /** Something is left that another try may finish. */
   readonly unfinished: boolean;
+  /** The export is read, and `again` can look up the rest. */
+  readonly again: boolean;
 }
 
 export interface ImportHost {
@@ -162,15 +167,18 @@ const QUIET = 3 * 60_000;
 const SWITCHED = "You switched to another account or household. Reload this page, then choose the export again.";
 const SHARED =
   "Other people can see your home space or the import folder, so nothing more was imported. Stop sharing it in Files, then try again.";
-const SIGNED_OUT = 
-  "Your session ended. Reload this page, sign in, then choose the same export again.";
+const SIGNED_OUT = "Your session ended. Reload this page, sign in, then choose the same export again.";
 const LATE = "Imported, but not in Photos yet";
 const OTHER_XMP = "Another XMP file is beside it in Stube, so the details from the export are not added";
 const NO_DETAILS: Readonly<Record<NoCopy, string>> = {
   gone: "Its file was not found in Stube, so the details from the export are not added",
   clip: "Photos shows this video as part of a Live Photo, so its details from the export are not added",
-  seen: "Other people can see its folder in Files, so the details from the export are not added",
+  changed: "Its file in Stube has changed since, so the details are not added. Choose the export again.",
+  seen: "Other people can see it in Stube, so the details from the export are not added",
+  unanswered: "Stube could not say where it is, so the details from the export are not added",
 };
+const OWN_DATE =
+  "Photos keeps the date it has for this picture, which is not the one in the export. The export’s date is kept beside it.";
 const VIDEO_DATE = "Photos shows another date for this video than the export. The export’s details are kept beside it.";
 const DAY = 86_400_000;
 
@@ -223,6 +231,7 @@ export class LibraryImport {
   #host: ImportHost | null = null;
   #phase: Phase = "choose";
   #reason: string | null = null;
+  #again = false;
   #controller = new AbortController();
   #home: string | null = null;
   #rows: Row[] = [];
@@ -282,6 +291,7 @@ export class LibraryImport {
         this.#late().length > 0 ||
         this.#open().length > 0 ||
         this.#albums.some((album) => !album.filled),
+      again: this.#again,
     };
     return this.#view;
   }
@@ -291,6 +301,7 @@ export class LibraryImport {
     const count = (test: (row: Row) => boolean): number => rows.filter(test).length;
     const fresh = this.#groups.filter((group) => !group.stored);
     const lines = (outcome: Line["outcome"]): number => this.#lines.filter((l) => l.outcome === outcome).length;
+    const first = (line: Line): boolean => line.outcome === "refused" || line.note === UNREAD;
     const noted = (line: Line): { path: string; note: string }[] =>
       line.note && line.listed ? [{ path: line.path, note: line.note }] : [];
     const told = (row: Row): { path: string; note: string }[] => {
@@ -318,6 +329,7 @@ export class LibraryImport {
       missing: this.#missing,
       refused: lines("refused") - this.#unreadable.length + count((row) => row.outcome === "failed"),
       orphans: this.#lines.filter((line) => line.note === NO_PICTURE).length,
+      broken: this.#lines.filter((line) => line.note === UNREAD).length,
       albums: this.#albums.map((album) => ({
         title: album.plan.title,
         count: new Set(album.rows.map((row) => row.hash ?? row)).size,
@@ -326,10 +338,10 @@ export class LibraryImport {
       })),
       attention: [
         // What is missing comes first: the dialog shows only the start of a long list.
-        ...this.#lines.filter((line) => line.outcome === "refused").flatMap(noted),
+        ...this.#lines.filter(first).flatMap(noted),
         ...rows.filter((row) => row.failure).flatMap(told),
         ...rows.filter((row) => !row.failure).flatMap(told),
-        ...this.#lines.filter((line) => line.outcome !== "refused").flatMap(noted),
+        ...this.#lines.filter((line) => !first(line)).flatMap(noted),
       ],
     };
   }
@@ -368,6 +380,7 @@ export class LibraryImport {
     this.#theirs.clear();
     this.#folders.clear();
     this.#keys.clear();
+    this.#again = false;
     this.#to("choose");
   }
 
@@ -415,10 +428,31 @@ export class LibraryImport {
             ? `${this.#unreadable.join(", ")} could not be read. Download it again as a ZIP file, then choose all parts together.`
             : "There are no photos or videos in this selection.",
         );
-      this.#to("checking");
+      await this.#look(api, signal);
+    } catch (error) {
+      this.#to("choose", signal.aborted ? null : why(error));
+    }
+  }
+
+  /** Looks up again what Stube has, without reading the pictures again. */
+  async again(): Promise<void> {
+    if (!this.#host || this.busy || !this.#again) return;
+    this.#groups = [];
+    this.#assets.clear();
+    this.#theirs.clear();
+    for (const row of this.#rows) Object.assign(row, { outcome: "waiting", note: row.item.note, failure: null });
+    const { signal } = (this.#controller = new AbortController());
+    await this.#look(this.#host.api, signal);
+  }
+
+  async #look(api: ApiAccess, signal: AbortSignal): Promise<void> {
+    this.#again = false;
+    this.#to("checking");
+    try {
       await this.#check(api, signal);
       this.#to("ready");
     } catch (error) {
+      this.#again = !(error instanceof Halt || isSignedOut(error)) && this.#rows.some((row) => row.hash);
       this.#to("choose", signal.aborted ? null : why(error));
     }
   }
@@ -427,11 +461,12 @@ export class LibraryImport {
     const total = this.#rows.reduce((sum, row) => sum + row.item.source.size, 0);
     let [done, read] = [0, 0];
     await this.#each(this.#rows, async (row) => {
-      await this.#hash(row, signal).catch((error: unknown) => {
-        signal.throwIfAborted();
-        row.outcome = "failed";
-        row.failure = why(error);
-      });
+      if (!row.hash)
+        await this.#hash(row, signal).catch((error: unknown) => {
+          signal.throwIfAborted();
+          row.outcome = "failed";
+          row.failure = why(error);
+        });
       done += 1;
       read += row.item.source.size;
       this.#progress(done, this.#rows.length, total === 0 ? 1 : read / total);
@@ -580,9 +615,9 @@ export class LibraryImport {
     if (reason instanceof Halt || isSignedOut(reason)) throw reason;
   }
 
-  /** The details of `group`, from the first of its rows that has some. */
+  /** The details of `group`, from the first of its rows that has some, best certain ones. */
   async #notes(group: Group): Promise<Notes | null> {
-    for (const row of group.rows) {
+    for (const row of [...group.rows].sort((a, b) => Number(a.item.unsure) - Number(b.item.unsure))) {
       const text = row.item.details && xmpFor(row.item.details);
       if (!text) continue;
       const xmp = new Blob([text]);
@@ -606,7 +641,9 @@ export class LibraryImport {
 
   /** Finds where the details of stored pictures go. An XMP file that is there already stays. */
   async #findPlaces(api: ApiAccess, signal: AbortSignal): Promise<void> {
+    // Until Photos has a picture, nobody can say who sees it.
     const open = this.#open().filter((group) => this.#assets.has(group.hash));
+    const videos = open.filter((group) => group.rows.some((row) => row.item.kind === "video"));
     const copies = await findCopies(
       {
         api,
@@ -618,6 +655,7 @@ export class LibraryImport {
         },
       },
       new Map(open.map(({ hash }) => [hash, this.#assets.get(hash) ?? ""])),
+      new Set(videos.map(({ hash }) => hash)),
     );
     const told = new Set(open.filter(({ hash }) => copies.get(hash) !== "clip").map((g) => this.#assets.get(g.hash)));
     for (const group of open) {
@@ -628,28 +666,31 @@ export class LibraryImport {
         // The details of a Live Photo go to its photo.
         if (copy === "clip" && told.has(this.#assets.get(group.hash))) group.details = "there";
         else this.#without(group, notes, NO_DETAILS[copy]);
+        if (copy === "unanswered" && this.#phase === "running") group.details = "open";
         continue;
       }
       group.copy = copy;
       const { row } = notes;
       const taken = row.item.details?.taken ?? null;
-      if (row.item.kind === "video" && taken !== null && !(Math.abs(copy.taken - taken) < DAY)) row.note = VIDEO_DATE;
-      await this.#judge(group, notes, copy);
+      const differs = taken !== null && !(Math.abs(copy.taken - taken) < DAY);
+      if (differs && (row.item.kind === "video" || copy.dated))
+        row.note = row.item.kind === "video" ? VIDEO_DATE : OWN_DATE;
+      if ((await this.#judge(group, notes, copy)) && row.item.unsure) this.#without(group, notes, UNSURE);
     }
   }
 
   /** Whether there is still room for the details beside `copy`; says so when other ones are there. */
   async #judge(group: Group, notes: Notes, { folder, name }: Pick<Copy, "folder" | "name">): Promise<boolean> {
     const beside = xmpBeside(folder, name);
-    if (beside === undefined) return true;
+    if (beside.length === 0) return true;
+    const ours = new Set<string | null>();
     for (const { item } of group.rows) {
       const text = speaks(item.details) && xmpFor(item.details);
-      if (text && (await blake3Hex(new Blob([text]))) === beside) {
-        group.details = "there";
-        return false;
-      }
+      if (text) ours.add(await blake3Hex(new Blob([text])));
     }
-    this.#without(group, notes, OTHER_XMP);
+    // Photos prefers another one to ours.
+    if (beside.every((hash) => ours.has(hash))) group.details = "there";
+    else this.#without(group, notes, OTHER_XMP);
     return false;
   }
 
@@ -664,9 +705,14 @@ export class LibraryImport {
       if (!notes || !group.copy || !(await this.#judge(group, notes, group.copy))) return;
       try {
         await this.#sameHome(api, signal);
-        await this.#writeXmp(api, group.copy.folder, group.copy.name, notes, signal);
-        group.details = "there";
-        if (notes.row.item.kind !== "other") notes.row.outcome = "detailed";
+        // It may have been shared while the others were written.
+        const asset = this.#assets.get(group.hash) ?? "";
+        if (await this.#persist(() => isSeen(api, asset, signal), signal)) this.#without(group, notes, NO_DETAILS.seen);
+        else {
+          await this.#writeXmp(api, group.copy.folder, group.copy.name, notes, signal);
+          group.details = "there";
+          if (notes.row.item.kind !== "other") notes.row.outcome = "detailed";
+        }
       } catch (error) {
         await this.#endOn(api, error, signal);
         if (error instanceof ProblemError && error.type === NAME_CONFLICT) {
@@ -675,8 +721,7 @@ export class LibraryImport {
           const names = await this.#persist(() => listNames(api, folder.id, signal), signal);
           if (await this.#judge(group, notes, { folder: { id: folder.id, names }, name }))
             this.#without(group, notes, OTHER_XMP);
-        } else if (error instanceof ProblemError && error.status === 403)
-          this.#without(group, notes, NO_DETAILS.seen);
+        } else if (error instanceof ProblemError && error.status === 403) this.#without(group, notes, NO_DETAILS.seen);
         else {
           this.#without(group, notes, why(error));
           group.details = "open";
@@ -710,16 +755,13 @@ export class LibraryImport {
     report: () => void,
     signal: AbortSignal,
   ): Promise<void> {
-    const details: Details | null = item.details ?? group.rows.find((row) => row.item.details)?.item.details ?? null;
     const notes = await this.#notes(group);
+    const details = notes?.row.item.details;
     const place = await this.#folder(api, item.folder, signal);
     for (let tries = 1; ; tries += 1) {
       const { name, held } = freeName(place, fileName(item.name), group.hash, notes?.hash ?? null);
-      if (held) {
-        // An earlier run may not have had the details.
-        group.copy = { folder: place, name, taken: Number.NaN };
-        return;
-      }
+      // An earlier run may not have had the details; they follow once Photos has the picture.
+      if (held) return;
       // Taken at once, so that a transfer beside this one looks for another.
       place.names.set(nameKey(name), group.hash);
       try {

@@ -74,6 +74,16 @@ Found in a third review. Unblocks 4g: details could reach people who see a pictu
 - [x] 4f.5 Store who wrote the content of a file (scope `files`, migration 17, after migration 16 of `files-note-versions`); prove with `stube-files` `events::file_data_says_who_wrote_the_content`, `copy::a_copy_keeps_who_wrote_its_content` and `uploads::note_versions::an_earlier_save_comes_back_with_its_writer`, and in Photos `ingest::tests::a_sidecar_whose_writer_becomes_known_is_read_again`.
 - [x] 4f.4 Count no link that opens nothing (scope `core`); prove with `stube-authz` `list::tests::a_link_that_opens_nothing_is_not_listed`.
 
+## 4g. Say no more than is true, and show nothing to somebody new (scope `photos`)
+
+Found in the third review. A person deletes their old copy because of these sentences.
+
+- [x] 4g.1 Count unreadable JSON files and withhold both "everything" sentences; prove with `library-import-dialog.test.ts` and `library-export.test.ts`.
+- [x] 4g.2 Give no details on a cut-off name that could mean another picture, and none to a stored picture; prove with `library-export.test.ts` and `library-details.test.ts`.
+- [x] 4g.3 Write nothing for a picture that others can see, also when it is shared after the preview; prove with `library-details.test.ts` and `library-stored.test.ts`.
+- [x] 4g.4 Go on when one stored picture has no answer, and keep the hashes when the connection fails; prove with `library-stored.test.ts` (`one_that_keeps_failing_does_not_end_the_others`) and `library-details.test.ts`.
+- [x] 4g.5 Name kept dates and changed files, and list folders 200 at a time; prove with `library-details.test.ts` and `library-stored.test.ts` (`changed_content_is_not_called_a_live_photo`).
+
 ## 5. Import an exported library on the web (scope `photos`)
 
 A person can import their library.

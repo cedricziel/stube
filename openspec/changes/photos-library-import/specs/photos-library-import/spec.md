@@ -37,7 +37,12 @@ An entry that is encrypted, is a link, has an unsafe path, or claims to unpack o
 #### Scenario: Malformed details
 
 - **WHEN** a JSON file is broken or larger than 1 MiB
-- **THEN** its picture is imported without details and listed as needing attention
+- **THEN** its picture is imported without details, and both are listed as needing attention
+
+#### Scenario: A JSON file that nobody can read
+
+- **WHEN** a JSON file is broken, whether its picture is new, already in Stube or not in the selection
+- **THEN** the preview and the end say in an alert how many could not be read, and nowhere that everything is done or already in Stube
 
 ### Requirement: Pictures find their details
 
@@ -72,6 +77,20 @@ The client SHALL match a picture and its JSON file across cut-off names, counter
 
 - **WHEN** a folder holds `IMG_1.HEIC`, `IMG_1.JPG` and `IMG_1-edited.JPG`
 - **THEN** the edited copy gets the details of `IMG_1.JPG`
+
+### Requirement: A cut-off name is not certain
+
+Details that rest on a cut-off name SHALL NOT be used when they could belong to another picture of the export, and SHALL NOT be added to a picture that is already in Stube. The picture SHALL be named with that reason.
+
+#### Scenario: A cut-off name and a stored picture
+
+- **WHEN** the person has the picture in Stube, and only a cut-off title connects it with a JSON file
+- **THEN** no XMP file is created, and the picture is named because the details may belong to another picture
+
+#### Scenario: Two pictures begin alike
+
+- **WHEN** the export cuts a title, and two pictures begin with what is left of it
+- **THEN** neither gets the details, and both are named
 
 ### Requirement: Parts are one export
 
@@ -151,7 +170,7 @@ The stored bytes SHALL equal the export's. Capture time, place and caption SHALL
 
 ### Requirement: Stored pictures get their details
 
-A picture of the export that the person has in their own home space, and that has details in the export but no XMP file, SHALL get the same XMP file beside it. The file SHALL be created only when only the person can see its folder and only when none is there. The preview SHALL say how many pictures get one. A picture whose details could not be added SHALL be named with the reason, and the client SHALL NOT then say that everything is done or already in Stube.
+A picture of the export that the person has in their own home space without an XMP file SHALL get the same XMP file beside it. The file SHALL be created only when nobody else can see the picture, through its folder, a share, an album or a link. The preview SHALL say how many pictures get one. A picture whose details could not be added SHALL be named with the reason, and the client SHALL NOT then say that everything is done or already in Stube.
 
 #### Scenario: The details were in a damaged part
 
@@ -168,10 +187,34 @@ A picture of the export that the person has in their own home space, and that ha
 - **WHEN** another XMP file is already beside the stored picture
 - **THEN** it stays as it is, no other is created, and the preview and the end say that this picture does not have its details from the export
 
-#### Scenario: Denied where others can see the folder
+#### Scenario: Denied where others can see the picture
 
-- **WHEN** the stored picture lies in a folder that another person can see
+- **WHEN** another person can see the stored picture through its folder, a share of the file, an album or a link
 - **THEN** no XMP file is created, the picture is named with that reason, and the other pictures are imported
+
+#### Scenario: Shared after the preview
+
+- **WHEN** the person shares the picture between the preview and the write
+- **THEN** no XMP file is created for it
+
+### Requirement: Say what stays as it is
+
+When a stored picture keeps a date of its own that differs from the export's by a day or more, the client SHALL say so. A stored picture that the server gives no answer for SHALL be named, and the others SHALL go on.
+
+#### Scenario: Another date
+
+- **WHEN** a stored picture has a date of its own, and the export says another day
+- **THEN** its date stays, and the picture is named because Photos keeps it
+
+#### Scenario: One picture without an answer
+
+- **WHEN** the server keeps failing for one stored picture
+- **THEN** that picture is named as without its details, and the others go on
+
+#### Scenario: The connection fails during the look-up
+
+- **WHEN** the connection breaks after the pictures were read
+- **THEN** the person can try again, and the pictures are not read a second time
 
 ### Requirement: Stored once, in every album
 

@@ -35,9 +35,11 @@ Within one folder, after NFC normalization, the first rule that gives exactly on
 2. The same after removing `.supplemental-metadata` or a cut-off part of it, and moving a counter: `IMG_1.JPG(2).json` and `IMG_1.JPG.supplemental-metadata(2).json` belong to `IMG_1(2).JPG`.
 3. Names in exports are cut at about 46 characters. Some count bytes, or characters before accents are joined, so a name counts as long when its decomposed form reaches the limit in bytes. Below 40 characters the JSON name must then begin the picture's name: when it goes on where the picture's name ends, that name was not cut. A JSON name of at least 40 characters that begins the picture's name, or the other way round, matches when the counters agree and the `title` inside, the picture's name before the export, agrees with the picture. That holds for a single candidate too: its own JSON file may be in a missing part, and a wrong match would give it another picture's date or drop it as trashed. A title agrees when type and name are equal, or when the picture's name was cut (46 characters or more) and begins the title. A `_` in the picture's name stands for any character that is not a letter or digit in ASCII. Only a JSON file without a title may match by name alone. When several pictures agree, nothing matches.
 
+A match that rests on a cut-off name or title is not certain: the rest of the name is lost. It is used only when no other picture without details fits the JSON file and no other JSON file fits the picture, whatever their counters. Otherwise the picture gets no details and the note says why. Such a match is good enough for a new picture, which the person sees in the preview, but not for one in Stube (D12). An edited copy or a Live Photo's video takes the doubt along with the details.
+
 A picture left without JSON takes that of its original when its name is the original's plus a known edited suffix, such as `-edited` or `-bearbeitet`. When several originals share the stem, the one of the same kind and type counts. A video takes that of the photo with the same stem, because the two are a Live Photo. When several still fit and their details differ, or one has none, nothing is taken. Identical bytes in another folder lend their details as well.
 
-A picture still without details is imported and listed as needing attention. A JSON file without a picture is listed too: a part of the export may be missing, or a cut-off name fits no picture for certain.
+A picture still without details is imported and listed as needing attention. A JSON file that cannot be read is listed, with or without a picture. A JSON file without a picture is listed too: a part of the export may be missing, or a cut-off name fits no picture for certain.
 
 ### D4: What becomes an album
 
@@ -59,7 +61,7 @@ The lookup therefore answers a second map, `own`: the hash and the asset of the 
 
 A picture that is only shared with the person is imported as their own copy. The preview says how many. Photos shows identical copies once.
 
-A person deletes their old copy because of what this dialog says, so it claims nothing it does not know. The preview and the end carry an alert when a part could not be read or its number is missing, when a file was refused or could not be imported, when the export holds descriptions that fit no picture in the selection, or when a stored picture does not have its details from the export (D12). Then neither "Everything is done" nor "Everything in this selection is already in Stube" appears, and the receipt no longer claims to account for the whole selection when a part was unreadable. Refused and failed files come first under Needs attention, because the dialog shows only the start of a long list.
+A person deletes their old copy because of what this dialog says, so it claims nothing it does not know. The preview and the end carry an alert when a part could not be read or its number is missing, when a file was refused or could not be imported, when a JSON file could not be read, when the export holds descriptions that fit no picture in the selection, or when a stored picture does not have its details from the export (D12). Then neither "Everything is done" nor "Everything in this selection is already in Stube" appears, and the receipt no longer claims to account for the whole selection when a part was unreadable. Refused, unreadable and failed files come first under Needs attention, because the dialog shows only the start of a long list.
 
 Screen readers hear each phase once, not every count. The summary counts every file, so it is made when a phase ends and not on each progress event.
 
@@ -101,6 +103,8 @@ A Live Photo's video is in the album through its photo, so it never counts as mi
 
 Stopping, a lost connection or a full disk ends the run and keeps the rows. **Continue** goes on with what is left, with the same idempotency keys. After a reload the person picks the export again. The preview then shows the finished part as already in Stube, and only the rest is sent. No progress is stored in the browser, because the server knows what it has.
 
+Hashing takes longest. When the connection fails in the look-up after it, **Try again** keeps the hashes and asks the server again. The end of the session or a switch of the account needs a reload as before.
+
 A stored file that Photos does not show yet leaves the import unfinished, with or without an album, and can be tried again.
 
 The import lives in module scope, so closing the Photos window does not end it. Leaving the page warns.
@@ -113,10 +117,14 @@ Every entry of the selection has exactly one line: imported, already in Stube, i
 
 A picture can be in Stube without its details: it came from a phone backup, or an earlier run lacked the part with its JSON file. Saying "Everything is already in Stube" would then lose the date, place and caption with the old copy.
 
-For each picture that `own` names and that has details in the export, the client finds the file: `GET /assets/{id}` gives it, `POST /nodes/stat` its folder and name, and the folder listing the files beside it. When no XMP file is there, it creates `<file name>.xmp` with the D7 content, `on_conflict: fail` and `private_home_only`. Photos already reads a photo again when an XMP file appears beside it. The preview counts these pictures, and the places are looked up again just before the write.
+For each picture that `own` names and that has details in the export, the client finds the file: `GET /assets/{id}` gives it, `POST /nodes/stat` its folder and name, and the folder listing the files beside it, 200 at a time. When no XMP file is there, it creates `<file name>.xmp` with the D7 content, `on_conflict: fail` and `private_home_only`. Photos already reads a photo again when an XMP file appears beside it. The preview counts these pictures, and the places are looked up again just before the write.
 
-- An XMP file under either name Photos reads (`IMG_1.JPG.xmp`, `IMG_1.xmp`) stays, and none is added beside it: Photos reads one only. When it holds exactly what the client would write, the details are there. Otherwise the picture is reported.
-- Nothing is written into a folder that others can see. The place and caption would be shown to them. The picture is reported.
+- An XMP file under either name Photos reads (`IMG_1.JPG.xmp`, `IMG_1.xmp`) stays, and none is added beside it: Photos reads one only. When each of them holds exactly what the client would write, the details are there. Otherwise the picture is reported.
+- Nothing is written for a picture that others can see, because they would see its place and caption. `private_home_only` covers the folder only. A share of the file, an album or a link shows the picture as well, so `GET /assets/{id}` answers `seen_by_others` to the owner. It does not say who. The client asks before the preview and again right before each write. An answer without the field counts as seen.
+- Details that rest on a cut-off name (D3) are not written: the XMP file would stay with the wrong picture. The picture is reported.
+- When the picture keeps its own date and the export's differs by a day or more, the note says so. The file beside it holds the export's date.
+- When the server keeps failing for one picture, that one is reported and the others go on. After ten failures each further question is asked once only. A lost connection or session still stops everything.
+- A file whose bytes changed since the look-up is reported as changed.
 - With several own copies, the one the lookup answers is used: the oldest that did not fail.
 - The video of a Live Photo counts as done when its photo is in the export with details. Otherwise it is reported.
 - The details of another stored video go beside it. Photos does not read them, so a date that differs from the one Photos shows by a day or more is listed under Needs attention.
@@ -135,7 +143,8 @@ An independent review of the first five parts found claims that were not true. T
 - D6 and D11: an incomplete import is said to be incomplete.
 - D2, D3, D5 and D8, after a second review: unread and missing parts are named, names cut by bytes match, everything left out has a reason, and the name Photos can show is stored.
 - D12, after the second review: stored pictures get their details. Before, they were called complete without them, and the proposal ruled the change out.
-- D7, after a third review: an editor's file comes before a supplement only when an account wrote it. Files stores `written_by` for that and says it in its file events. `authorization` D8 changed too: `list_subjects` no longer returns a link that is revoked or expired.
+- D3, D6 and D12, after a third review: unreadable JSON files are counted, cut-off names do not decide for stored pictures, a picture others can see gets no details, and one failing picture does not stop the rest.
+- D7, after the third review: an editor's file comes before a supplement only when an account wrote it. Files stores `written_by` for that and says it in its file events, and `GET /assets/{id}` gained `seen_by_others`. `authorization` D8 changed too: `list_subjects` no longer returns a link that is revoked or expired.
 - D8 to D10: the end of the session stops the import, and files that Photos does not show yet keep it unfinished.
 
 ## Portability
@@ -148,6 +157,8 @@ Originals keep their bytes. Details are standard XMP files next to them. Both ar
 - Pictures in a household space that is nobody's home are stored once more in the person's home, because others can delete them there.
 - Times in the export are UTC. A picture without its own time shows that time without a local offset.
 - Adding to an album has no condition that the album is still private, as Files has for creates. Another tab that shares the album between the check and the add would show the added pictures to those people. A condition on the server was left out of this change.
+- The same holds for the details of a stored picture. Someone who gets access between the last check and the write, or later, sees the place and caption. The gap is one request long.
+- The client compares dates only for pictures in Stube. For a new picture it does not know the date inside the file.
 - When another member shares an older identical copy, Photos may list that copy, without the details added beside the person's own.
 - A missing last part is not noticed when the names do not say how many parts there are. The guide says to compare the list.
 - When only one half of a Live Photo is in Stube already, the other is imported to another folder, and Photos shows the two separately.
