@@ -30,8 +30,8 @@ use crate::oauth::clients::ClientKind;
 /// The CSRF form ID of the authorization page.
 const FORM: &str = "authorize";
 
-/// Where sign-in may return to: a resumed authorization request or an
-/// invitation page.
+/// Where sign-in may return to: a resumed authorization request, an
+/// invitation page or the account's own sign-in methods.
 #[must_use]
 pub(super) fn valid_next(next: &str) -> Option<&str> {
     let authorize = next.starts_with("/oauth/authorize?")
@@ -43,7 +43,7 @@ pub(super) fn valid_next(next: &str) -> Option<&str> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     });
-    (authorize || invite).then_some(next)
+    (authorize || invite || next == "/account/security").then_some(next)
 }
 
 fn error_page(detail: &str) -> Response {
@@ -70,6 +70,27 @@ fn rejected(rejection: Rejection) -> Response {
             unavailable()
         }
     }
+}
+
+/// The sign-in page, returning to the authorization request in `query` afterwards.
+fn sign_in_then_resume(authorizer: &Authorizer, query: &str) -> String {
+    let next = format!("/oauth/authorize?{}", authorizer.mark_sign_in(query));
+    let next: String = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("next", &next)
+        .finish();
+    format!("/login?{next}")
+}
+
+/// The answer to a request whose sign-in is missing or too old.
+fn sign_in_first(authorizer: &Authorizer, req: &AuthorizeRequest, query: &str) -> Response {
+    if req.prompt.none {
+        return oauth_error(&req.error(
+            authorizer.issuer(),
+            "login_required",
+            "the person must sign in",
+        ));
+    }
+    Redirect::to(&sign_in_then_resume(authorizer, query)).into_response()
 }
 
 /// `GET /oauth/authorize`.
@@ -106,18 +127,7 @@ pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> R
         None => None,
     };
     let Some((session, resumed)) = session else {
-        if req.prompt.none {
-            return oauth_error(&req.error(
-                authorizer.issuer(),
-                "login_required",
-                "the person must sign in",
-            ));
-        }
-        let next = format!("/oauth/authorize?{}", authorizer.mark_sign_in(&query));
-        let next: String = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("next", &next)
-            .finish();
-        return Redirect::to(&format!("/login?{next}")).into_response();
+        return sign_in_first(&authorizer, &req, &query);
     };
     proceed(&pages, &authorizer, &req, &session, (&query, resumed)).await
 }
@@ -178,6 +188,10 @@ async fn proceed(
         Ok(subject) => subject,
         Err(refused) => return refused,
     };
+    // Every household on offer signed the person out since this sign-in.
+    if !req.instance_admin() && !memberships.iter().any(|m| m.accepts(session.auth_time)) {
+        return sign_in_first(authorizer, req, query);
+    }
     let first_party = req.client.kind == ClientKind::FirstParty;
     // A third-party client within an existing grant needs no page. Grants
     // say nothing about `/mcp`, whose approval the MCP consent extension
@@ -398,7 +412,7 @@ struct AuthorizePage {
     unverified: bool,
     display_name: String,
     username: String,
-    scopes: Vec<String>,
+    scopes: Vec<ScopeGroup>,
     admin_notes: Vec<&'static str>,
     households: Vec<HouseholdChoice>,
     csrf: String,
@@ -406,23 +420,78 @@ struct AuthorizePage {
     consent: Vec<ConsentBlock>,
 }
 
-/// What the person is told a scope grants.
-fn describe(scope: &str) -> String {
+/// Lines of the page under the heading that says what they allow.
+struct ScopeGroup {
+    title: &'static str,
+    lines: Vec<String>,
+}
+
+/// The headings, most far-reaching first. Writing also deletes, so the first says both.
+const GROUPS: [&str; 3] = [
+    "Can view, change and delete",
+    "Can view only",
+    "Your sign-in",
+];
+
+/// The index in [`GROUPS`] of `scope`. An unknown one counts as the most.
+fn group_of(scope: &str) -> usize {
     match scope {
-        "openid" => "Confirm who you are".into(),
-        "profile" => "See your name and username".into(),
-        "email" => "See your email address".into(),
-        "offline_access" => "Stay signed in when you are not using it".into(),
-        "core:read" => "See your household and its members".into(),
-        "core:write" => "Change your household's settings".into(),
-        CORE_ADMIN => "Administer your household (core:admin)".into(),
-        INSTANCE_ADMIN => "Administer this Stube (instance:admin)".into(),
-        other => match other.rsplit_once(':') {
-            Some((module, "read")) => format!("See your {module}"),
-            Some((module, "write")) => format!("Change your {module}"),
-            _ => other.into(),
-        },
+        "openid" | "offline_access" => 2,
+        "profile" | "email" => 1,
+        _ => usize::from(scope.ends_with(":read")),
     }
+}
+
+/// What the person is told `scopes` grant: one line per scope, but one per area for
+/// `<area>:read` and `<area>:write`. A write scope is said to see as well, because `/mcp`
+/// lets it read.
+fn describe(scopes: &[String]) -> Vec<ScopeGroup> {
+    let mut lines: Vec<(usize, String)> = Vec::new();
+    for scope in scopes {
+        let line = match (scope.as_str(), scope.rsplit_once(':')) {
+            ("openid", _) => "Confirm who you are".to_owned(),
+            ("profile", _) => "See your name and username".to_owned(),
+            ("email", _) => "See your email address".to_owned(),
+            ("offline_access", _) => "Stay signed in when you are not using it".to_owned(),
+            (CORE_ADMIN, _) => "Administer your household (core:admin)".to_owned(),
+            (INSTANCE_ADMIN, _) => "Administer this Stube (instance:admin)".to_owned(),
+            (_, Some((area, "read" | "write"))) => {
+                let writes = scopes.iter().any(|s| {
+                    s.strip_suffix(":write")
+                        .is_some_and(|written| written == area)
+                });
+                let verb = if writes { "See and change" } else { "See" };
+                let what = if area == stube_sdk::CORE_ID {
+                    "account and household, such as members, activity and sharing"
+                } else {
+                    area
+                };
+                // A read scope beside its write scope is the write line again.
+                let group = usize::from(!writes);
+                let line = format!("{verb} your {what}");
+                if !lines.iter().any(|(_, said)| *said == line) {
+                    lines.push((group, line));
+                }
+                continue;
+            }
+            (other, _) => other.to_owned(),
+        };
+        if !lines.iter().any(|(_, said)| *said == line) {
+            lines.push((group_of(scope), line));
+        }
+    }
+    GROUPS
+        .into_iter()
+        .enumerate()
+        .filter_map(|(group, title)| {
+            let lines: Vec<String> = lines
+                .iter()
+                .filter(|(of, _)| *of == group)
+                .map(|(_, line)| line.clone())
+                .collect();
+            (!lines.is_empty()).then_some(ScopeGroup { title, lines })
+        })
+        .collect()
 }
 
 fn is_admin(role: Role) -> bool {
@@ -495,10 +564,7 @@ fn authorization_page(
         unverified: matches!(req.client.kind, ClientKind::Dynamic | ClientKind::Cimd),
         display_name: account.display_name.clone(),
         username: account.username.clone(),
-        scopes: shown_scopes(req, memberships)
-            .iter()
-            .map(|s| describe(s))
-            .collect(),
+        scopes: describe(&shown_scopes(req, memberships)),
         admin_notes,
         households: memberships
             .iter()
@@ -563,6 +629,7 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
         Ok(session) => session,
         Err(refused) => return refused,
     };
+    let headers = request.headers().clone();
     let Ok(Form(form)) = Form::<DecisionForm>::from_request(request, &()).await else {
         return error_page("The form was incomplete.");
     };
@@ -608,6 +675,12 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
             return rejected(rejection);
         }
     };
+    // Signs out and asks for a sign-in that resumes this very request, built from what the
+    // server kept of it, never from the form.
+    if form.decision == "switch" {
+        let location = sign_in_then_resume(&authorizer, &query);
+        return super::end_session(&pages, &headers, &location).await;
+    }
     if form.decision != "allow" {
         return oauth_error(&req.error(
             authorizer.issuer(),
@@ -708,6 +781,9 @@ async fn approve(
         );
         return (oauth_error(&error), false);
     };
+    if !membership.accepts(session.auth_time) {
+        return (sign_in_first(authorizer, req, answer.query), false);
+    }
     let scopes = req.scopes_for(Some(membership.role));
     // A role gained since the page was shown would issue a scope the page
     // did not name: show it again.
@@ -843,6 +919,8 @@ mod tests {
     #[test]
     fn next_is_an_authorization_or_invitation() {
         assert!(valid_next("/oauth/authorize?client_id=x").is_some());
+        assert!(valid_next("/account/security").is_some());
+        assert!(valid_next("/account/security/x").is_none());
         assert!(valid_next("/").is_none());
         assert!(valid_next("//evil.example/oauth/authorize?").is_none());
         assert!(valid_next("https://evil.example/oauth/authorize?").is_none());

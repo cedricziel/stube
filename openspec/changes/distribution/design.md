@@ -105,7 +105,7 @@ Scanning covers the database image too (release-pipeline), and its digest appear
 | `config`    | sections `[ops]`, `[backup]`, `[upgrade]`                                                              |
 | `provision` | roles, extension, generated credentials (D4)                                                           |
 | `state`     | `core.instance_state` store, key fingerprints                                                          |
-| `upgrade`   | plan, digests, preflight, guard (D6)                                                                   |
+| `upgrade`   | plan, preflight, the copy before an update (D6)                                                        |
 | `backup`    | snapshot export, `pg_dump` driver, blob copy, manifest, retention, scheduler, verify (D7)              |
 | `restore`   | preconditions, `pg_restore` driver, blob copy back, verification (D7)                                  |
 | `pg`        | child process runner: `PGPASSFILE`, scrubbed output, timeouts                                          |
@@ -182,30 +182,31 @@ No `household_id` (instance-wide; core-foundation's invariant check allows `core
 
 CloudEvents emitted or consumed: none. The acknowledgement is an admin action visible in the status endpoint; it is not a domain event.
 
-### D6. Upgrade flow and the guard
+### D6. Upgrade flow: a copy before the server migrates
 
-Inputs: the binary's embedded migration set (core crates and enabled modules, from the registry), `core.schema_migrations` rows, `core.instance_state.deployed`.
+The server owns migrations (core-foundation D11). The copy needs the cross-household backup login, which Compose keeps away from the server, so a one-shot that holds it runs first.
 
 ```
 stube upgrade
- 1 provision                      (D4)
- 2 preflight    ─ db major ≥ 16, tools ≥ db major, MIN_UPGRADE_FROM ≤ deployed, db not newer than binary
- 3 plan         ─ pending = embedded − applied;  from_digest, to_digest
- 4 if applied ≠ ∅ and pending ≠ ∅:
-     lock <backups>/.lock (flock)
-     reuse: a complete pre-upgrade set with to_digest == to_digest and from_digest a prefix of applied
-     else:  free-space check; backup create --kind pre-upgrade; verify shallow
- 5 migrate      ─ stube-db runner with the app role (advisory lock inside the runner)
- 6 record       ─ instance_state.deployed = {version, now}; prune pre-upgrade sets beyond keep_pre_upgrade
+ 1 plan     ─ applied (source, version) from core.schema_migrations via the backup login;
+              embedded newest per source from the binary;  pending = embedded − applied
+ 2 refuse   ─ the database has a migration the binary lacks → exit 2, no copy
+ 3 decide   ─ no applied rows, or nothing pending → no copy, exit 0
+ 4 copy     ─ destination configured (STUBE_BACKUP__DIR): marker present; wait for the
+              destination lock (30 min), write a database-only set, read it back, keep the
+              newest set of each state (applied-set digest) and only the newest two states
+ 5 exit     ─ 0; the server then migrates
 ```
 
-Digest: SHA-256 over the lines `source:version:hex(checksum)\n` sorted by source then version. A set is a prefix of another if its lines are a prefix of the other's per source.
+No destination configured: one log line, exit 0. Destination configured but marker missing, full or unreachable: exit 2 before anything changes, so `depends_on: service_completed_successfully` keeps the new server from starting. The data is untouched, but the running server is not necessarily left alone: when the image changes, Compose replaces the server's container before the one-shot has failed (seen with real images), so the server is down until the update is retried or the older image is started again. The documented update therefore runs the step on its own first (`docker compose run --rm --no-deps upgrade`, then `up -d`): the step does not touch the server's container, a failed copy stops there and the old server keeps running (seen with real images, the old server answered throughout); the step then runs a second time inside `up -d`, replacing the first copy of the same state. With a changed image Compose has stopped the old server before it starts that second run (seen in a real update), so the second copy is the one that counts: it holds what was added since the first. No reuse of the first copy; `STUBE_UPGRADE__WITHOUT_COPY=true` turns the stop into a warning. There is no guard in `stube serve`: a home server is never blocked for lack of a copy, and what happened is shown to the administrator instead (the `last_update` member of the backup overview).
 
-`MIN_UPGRADE_FROM` is a constant in `stube-ops` set by the release author. The expand/contract rule from core-foundation ("destructive changes across two releases") makes it necessary: a database that skipped the expand release would meet the contract step without the data move. CI proves it (D13): the smoke test upgrades from `deploy/upgrade-from.txt` (the oldest supported release) and from the previous release.
+`stube upgrade` runs before the server migrates, so it cannot write a database row: it leaves a small JSON record in `update.json` next to the master key file (Compose: `/keys/update.json`, on the `keys` volume both mount) and the server reads it when asked. There is no setting for the path: an older server refuses a configuration key it does not know, so a new key in a newer `compose.yaml` would stop an older image from starting exactly when someone goes back. Both sides already know the master key file, so the record lies beside it. A file needs no schema change, is not carried into a restore as another instance's past, and a record that cannot be read is simply no record. It is not a value of `alert`: shipped apps decode that enum strictly and would fail on a new member, so clients learn `last_update` as an additional member and may promote it to an alert once they all tolerate unknown values. A new `outcome` value is just as strict for a client that decodes it as an enum, so `no_step` is added before the first release, when only this repository's own clients read `last_update`.
 
-The guard in `stube serve`: when pending migrations exist and the database has applied ones, look in `<backups>/pre-upgrade/` for a complete set matching `to_digest` with a `from_digest` prefix of the applied rows. None: exit 1 with "run `stube upgrade` first (the Compose and TrueNAS stacks do it for you)". `upgrade.require_backup = false` skips and warns. The guard sits between "wait for the database" and "migrate" (core-foundation D11 step 6). This amends core-foundation's startup sequence and needs `stube-db` to expose `plan()` (read-only list of pending migrations and the applied rows); see "Amends".
+Installs that update without the step (the old Compose files with a new image, a single container, a hand-run `docker run`) would otherwise show nothing. The server therefore reads the newest `applied_at` of `core.schema_migrations` before it migrates; if the ledger was not empty and this start applied at least one migration, the step ran for this update only when the record's `at` is later than that earlier `applied_at` (the step runs before the server migrates, so its `at` is later than every earlier migration and earlier than this start's). Otherwise the server writes `no_step`, with `at` the database's own time before it migrated, so the next update, which starts after those migrations, again finds the record older than the newest `applied_at` and does not take it for its step. Both times come from the host's clock (the step's) and the database's, which agree on a Compose host. No backup login and no stop: the server only says so. Migrations commit one by one (each in its own transaction, recorded in it), so a start can apply some and die; the container then restarts without the step, and the newest `applied_at` would be later than the record. The server therefore decides before it migrates, using `require_current` to know that something is pending: it marks a fresh record (a member `in_progress`, which the API does not return), or writes `no_step` with the mark when the step did not run. A marked record is the decision of the start before and is kept; the mark is cleared after a start whose migrations all succeeded, so a later update without the step is not taken for one with it. If the mark cannot be written or cleared, only a log line remains.
 
-Why a file marker and not a database row: the marker must exist before the first migration, and the table that would hold it is created by a migration. Why the server enforces rather than only the one-shot: someone running `docker run … stube` or `cargo run` against an old database is exactly who needs the guard.
+The set is database-only (`blobs.mode: "none"`). Going back restores it into an empty database with `stube restore --keep-files`, which leaves the file store alone and lists files whose content is gone. Every run writes a new set, so a retry never stands on an earlier one; sets are kept by state of the applied migrations, because an update that stops half way leaves a new state and the set made before it is the only way back to the old one. Blob clean-up is not changed: it deletes nothing unless `blobs.gc_delete` is set, and the documentation says that setting limits how far back a database-only set can go.
+
+`MIN_UPGRADE_FROM` (skipped-release refusal) is not part of this step and stays in the spec as a later task.
 
 ### D7. Backup sets and restore
 
@@ -303,20 +304,11 @@ Routes contributed by `stube-ops` through `CoreModule`, registered with api-gate
       "fingerprint": "v1:3fa9c2d10b7e44a1"
     }
   },
-  "backups": {
-    "directory_readable": true,
-    "last_pre_upgrade": {
-      "created_at": "…",
-      "status": "complete",
-      "from_version": "0.2.1"
-    },
-    "last_scheduled": { "created_at": "…", "status": "complete" }
-  },
   "rollback_window_ends_at": "2026-12-13T03:15:00Z"
 }
 ```
 
-Fields come from `core.schema_migrations`, `core.instance_state`, `core.sealing_keys` and the manifests in `/backups` (mounted read-only). `POST` body `{"fingerprint": "v1:…"}`; the handler reads the current highest-version fingerprint, compares in constant time, upserts the `key_backup` row in an `InstanceTx`, answers the stored state. Same fingerprint twice is a no-op with the original `acknowledged_at`. Principals: instance admin tokens carry no household, so the handlers never ask for one (the gateway's `household-required` rule is waived for `instance:admin` routes, as identity's admin routes already need).
+Fields come from `core.schema_migrations`, `core.instance_state` and `core.sealing_keys`. How the backups went is `GET /api/v1/system/backup` instead, outside `/admin/` so that an instance admin reads it in an ordinary web session, without an admin sign-in; the account's flag decides, and only first-party web and app sessions are admitted (web or Hub user for REST, approved Hub agent for MCP `core_backup_status`, with the transport enforcing the audience). Both use the same live account check and report. Check the live token family. An app family, including a web handoff parent, needs the consumed authorization code for Hub’s claimed HTTPS redirect. Identity retains used codes for the lifetime of their family. This grants no admin scope or host operations. The server has no access to the destination, which may be off the host: `stube backup` records each attempt through `core.record_backup_outcome`, the one thing its read-only login may change, and a restore clears the row. The server also decides the `alert` member, so that every client follows the same rules: the web shell words it, keeps the closed alert, and no other, away for a day in the browser, and asks again every 15 minutes until a 403 says the account is no instance admin. The `backup` member of that answer holds `last_attempt_at`, `last_success_at` and `last_outcome` (`ok`, `full`, `failed`); it is `null` before the first attempt. `POST` body `{"fingerprint": "v1:…"}`; the handler reads the current highest-version fingerprint, compares in constant time, upserts the `key_backup` row in an `InstanceTx`, answers the stored state. Same fingerprint twice is a no-op with the original `acknowledged_at`. Principals: instance admin tokens carry no household, so the handlers never ask for one (the gateway's `household-required` rule is waived for `instance:admin` routes, as identity's admin routes already need).
 
 Problem types (all core registry; no new slug): `validation` 400 (malformed fingerprint, pointer `/fingerprint`), `unauthenticated` 401, `step-up-required` 401, `forbidden` 403 (household admin, member, link principal, MCP-style client without `instance:admin`), `conflict` 409 (stale fingerprint), `not-ready` 503 during startup, `internal` 500.
 
@@ -560,14 +552,14 @@ From core changes (also see "Amends"):
 
 | from              | need                                                                                                                                                                                                                                                                                                                                       |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `core-foundation` | `stube-db` exposes a read-only `plan()`; the binary parses subcommands with `serve` as the default; the startup sequence has the guard hook (see Amends); `TestDb` pulls its image tag from `deploy/image/versions.toml`. Nothing else: `stube-ops` registers its config sections and routes through the existing mechanisms. |
+| `core-foundation` | `stube-db` exposes a read-only `plan()`; the binary parses subcommands with `serve` as the default; `TestDb` pulls its image tag from `deploy/image/versions.toml`. Nothing else: `stube-ops` registers its config sections and routes through the existing mechanisms. |
 | `identity`        | `[identity] setup_token` (Amends); the `/setup` form field names and a first-party client that allows the authorization-code flow with PKCE and the password credential from a script, for the smoke test; the admin guard (`instance:admin` flag, step-up) reused by the two routes.                                                      |
 | `api-gateway`     | Route registration for a core crate with `RouteMeta.idempotency = Replay`; `instance:admin` routes without a household.                                                                                                                                                                                                                    |
 | `blob-storage`    | Stable layout and README under `blobs.path/v1`; read access for `stube_backup` to `core.blobs(household_id, hash, size, state)`; `gc_grace` readable from configuration.                                                                                                                                                                   |
 
 ## Amends
 
-- **core-foundation D6/D11 (startup sequence).** Adds the pre-migration guard described in D6 above (step 6 between "wait for the database" and "migrate") and requires `stube-db` to expose `plan()`. It also makes subcommands explicit (`serve` default); today's only CLI surface is `--config`. Core-foundation's tasks 7.x and 11.1 are the groups affected; this change's `Requires:` lines cite them.
+- **core-foundation D6/D11 (startup sequence).** Unchanged: the server still migrates at start. The copy is made by the one-shot `stube upgrade` before it (D6 above); no guard is added. Requires `stube-db` to expose a read-only list of applied migrations only if the backup login cannot read it (it can).
 - **identity, first-run bootstrap.** Adds the optional `[identity] setup_token` (first-run-setup spec). The default behaviour (generated token, logged URL, `setup-token` file) is unchanged.
 
 No change edits another change's folder; these are statements for the owners to fold in.
@@ -660,3 +652,55 @@ TrueNAS and its catalog: `github.com/truenas/apps` README and `CONTRIBUTIONS.md`
 Containers and release: Compose Specification (`healthcheck`, `depends_on` conditions, `read_only`, `cap_drop`, `security_opt`, volumes long syntax with `create_host_path`); Docker docs "Multi-platform image with GitHub Actions" and "Build attestations"; GitHub docs "Use artifact attestations" and "Working with the Container registry"; `sigstore/cosign` releases (3.1.x bundle default); `googleapis/release-please-action` README (outputs; `GITHUB_TOKEN` events do not trigger workflows); `aquasecurity/trivy-action`; `rust-secure-code/cargo-auditable`; `docker/metadata-action`.
 
 Database: `pgvector/pgvector` README and `vector.control` (no `trusted`; `CREATE EXTENSION` per database, `ALTER EXTENSION UPDATE`); Docker Hub tags `pgvector/pgvector` (`pg17`, `pg18`, trixie variants, amd64 and arm64); docker-library `postgres` README (init scripts only on an empty data directory; version-specific `PGDATA` from 18); PostgreSQL documentation "File System Level Backup" (snapshot looks like a crash; data and WAL in one snapshot) and `pg_dump` (`--snapshot`, `--exclude-extension`).
+
+### Compose recovery staging for #1593 and #1594
+
+Until group 3 replaces provision.sh, provision the D4 reader there. A separate
+volume mounted at /backups on upgrade and /keys on backup uses directories
+already owned by the image user. Sharing the server keys volume would give
+the scheduler the master key and a writable database login, and the server
+the BYPASSRLS credential. This volume contains only regenerable credentials.
+
+The Compose recovery slice uses the D3 command names and environment
+settings before the general configuration and upgrade commands land.
+On PostgreSQL 16 as well as newer clients select core and m_* schemas
+explicitly instead of --exclude-extension (vector lives in public). Provision btree_gin on the replacement too, since Search and Music index household UUIDs with GIN.
+Use the exporting transaction itself for the object list. Record each
+household UUID, hash and size alongside row counts in the manifest for
+offline verification. The portable workflow requires --with-blobs and
+a separately saved key. Database-only exports and opt-in key inclusion
+remain separate group 4 work. Only local filesystem blobs are supported.
+
+For clean replacement run pg_restore directly as the provisioned stube login
+with no administrator credentials in the child. This is the same owner as
+D7's SET ROLE but cannot reset to a privileged session. Deep verification
+uses the administrator only to create, provision and remove a uniquely
+named scratch database and disposable login. Only that login executes the
+archive. After checking forced RLS, compare inventory as the restored owner
+inside a rolled-back transaction. Keep the application credential out of
+the verification subprocess. Do not execute
+archive statements as an administrator. Only restore trusted sets. Checksums
+detect damage, not malicious replacements of both dump and manifest.
+
+For the first clean replacement, provision a blank Compose database with
+the upgrade one-shot before running restore. Refuse all replacement flags.
+Stage verified blobs on the destination filesystem, restore the dump in a
+single transaction and check its inventory against the manifest before
+publishing the blob tree and installing the separately saved key. If a
+post-commit check fails, keep the replacement offline and retry on new
+empty storage. Never delete or overwrite an existing instance.
+
+The backup profile is opt-in. The separate-storage overlay replaces only
+the scheduler's /backups mount with a pre-existing operator path. Check
+its .stube-backup marker every minute, including between due times.
+A one-shot schedule --once runs the same due check and returns; restarting
+the service resets failure backoff. Each daily set contains its own object
+paths. Reuse an immutable object from the previous complete set by hard
+link when supported, after checking the hash. Fall back to copying on
+filesystems without hard links. The manifest is the final publication step.
+
+Run the same synthetic household assertions in the image workflow and on
+local throwaway clusters. On a hosted Linux runner isolate the Compose
+project and database volume with random names and keep the destination
+on /dev/shm (tmpfs). Tear down the source before provisioning replacement
+volumes. The image job never contacts a home server.

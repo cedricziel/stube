@@ -255,6 +255,26 @@ pub enum Grant<'a> {
     Receipt(&'a PutReceipt),
 }
 
+/// What a household's storage holds for a caller and can still take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StorageSpace {
+    /// The bytes the caller's account holds.
+    pub used: u64,
+    /// The bytes that can still be written: what the disk has free after the reserve,
+    /// or what is left of a quota where that is less. A caller who does not manage the
+    /// household is told the disk in whole GiB and only their own account's quota.
+    pub available: u64,
+}
+
+impl StorageSpace {
+    /// `used` bytes held and `available` bytes left.
+    #[must_use]
+    pub const fn new(used: u64, available: u64) -> Self {
+        Self { used, available }
+    }
+}
+
 /// The quota a write would exceed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -364,6 +384,26 @@ impl From<BlobError> for Problem {
 
 /// The blob store, bound to the calling module; from [`crate::ModuleCtx::blobs`].
 pub trait Blobs: Send + Sync {
+    /// How long an upload has to finish: `blobs.upload_expiry`. A module that reads an
+    /// upload off a connection itself ends it then.
+    fn upload_expiry(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(24 * 60 * 60)
+    }
+
+    /// The storage used and left in `scope`'s household for its principal; `None`
+    /// where the store cannot tell or nobody is acting.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database fails.
+    fn space<'a>(
+        &'a self,
+        scope: &'a TxScope,
+    ) -> BoxFuture<'a, Result<Option<StorageSpace>, BlobError>> {
+        let _ = scope;
+        Box::pin(async { Ok(None) })
+    }
+
     /// Stores `body` in `scope`'s household through the same staged, hashed commit as
     /// uploads (for jobs, derivatives and exports). The receipt lets this handle
     /// [`reference`](Self::reference) the blob without another grant.
@@ -456,6 +496,51 @@ pub trait Blobs: Send + Sync {
         Box::pin(async { Err(BlobError::NotFound) })
     }
 
+    /// Retains a private copy under `owner` charged to `account`, returning
+    /// authoritative metadata. Both objects must belong to this module.
+    ///
+    /// # Errors
+    ///
+    /// Fails closed unless the actor can view the referencing source and
+    /// the account has both `own` and `view` on it. Normal quota checks apply.
+    fn retain<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+        account: crate::AccountId,
+    ) -> BoxFuture<'a, Result<BlobMeta, BlobError>> {
+        let _ = (tx, p, hash, source, owner, account);
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
+    /// Attaches `hash`, held by `source`, to `owner` and charges the acting account,
+    /// which gets no claim on the bytes by paying. For keeping what an object held
+    /// before, when the actor's write displaces it. The charge stays with the account
+    /// until the reference is released, also after it leaves the household; a principal
+    /// without an account charges only the household. Both objects must belong to this
+    /// module. Returns authoritative metadata.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::NotFound`] when the actor cannot view `source`, `source` does not
+    /// reference `hash`, or the blob is unavailable; [`BlobError::InsufficientStorage`]
+    /// when the actor's quota has no room; [`BlobError::ForeignOwner`] when either
+    /// object belongs to another module. The default refuses every call.
+    fn keep<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<BlobMeta, BlobError>> {
+        let _ = (tx, p, hash, source, owner);
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
     /// Removes `owner`'s reference to `hash`, or all of its references with `None`, in
     /// the caller's transaction; returns how many were removed.
     ///
@@ -489,6 +574,7 @@ mod tests {
             "reference: func(hash: blob-hash, owner: string, grant: grant, hint: option<string>)",
             "reference-scoped: func(hash: blob-hash, owner: string, receipt: borrow<put-receipt>,",
             "reference-from-scoped: func(hash: blob-hash, source: string, owner: string,",
+            "retain: func(hash: blob-hash, source: string, owner: string, account: string)",
             "release: func(owner: string, hash: option<blob-hash>) -> result<u64, blob-error>;",
         ] {
             assert!(BLOBS_WIT.contains(item), "blobs.wit lacks `{item}`");

@@ -59,7 +59,9 @@ it back. `appRoute` refuses paths with empty or dot segments.
 ## Saving a file
 
 `ObjectSaver` backs `ctx.objects.save` (web contract 1.2.0). The page gives a
-global id; the saver looks it up (`files/file` only), reads the content with the
+global id. The saver looks up the file or folder. Web contract 1.4.0 adds
+`ctx.objects.folderArchives` for hosts that accept folder IDs and save ZIPs.
+The saver reads the file content or folder archive with the
 account session into a scratch directory the `SaveDialog` provides, checks the
 mount is still current, shows the dialog and deletes the directory after every
 outcome. Cancel answers `saved: false`. `ModuleWebViewHost(saveObject:)` takes
@@ -225,6 +227,16 @@ mounted, `invalid-argument` for something that is not a global id, and
 `failed`, without the lookup's detail, for anything else. A lookup that answers
 after the session ended, the household changed or the host was disposed opens
 nothing.
+
+A link in the page with `target="_blank"` opens like any other link to that address,
+because the page never gets a second window: the bridge drops the target, and the
+navigation policy sends other sites to the platform browser.
+
+A `tel:` link with one number or a `mailto:` link with one address opens the phone's
+own app, but only after a real tap or key press on it. A navigation does not say who
+asked for it, so the policy refuses both there, also for scripts, frames and redirects.
+Instead `host.js` posts `links.open` with a key that it takes out of the page before the
+bundle loads.
 
 `ctx.progress` shows a running task, such as a Files upload, in the app, so the
 person sees it while using any other destination. Three parts, none of which

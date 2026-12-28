@@ -94,6 +94,49 @@ void main() {
     expect(models, isNot(contains("'etag':")));
   });
 
+  test('only a GET is paged through', () {
+    // A change may answer with the first page; asking for the next one is the
+    // list's job, at another method and often another path.
+    final paths = pagedWithoutParametersDocument['paths']! as Map;
+    final list = (paths['/api/notes/v1/notes'] as Map)['get'] as Map;
+    final source = emitOperations({
+      ...pagedWithoutParametersDocument,
+      'paths': {
+        ...paths,
+        '/api/notes/v1/notes/restore': {
+          'post': {...list, 'operationId': 'restoreNote'},
+        },
+      },
+    })['notes.dart']!;
+
+    expect(source, contains('restoreNote('));
+    expect(source, isNot(contains('restoreNoteAll')));
+  });
+
+  test('a body with its own etag gets no second one from the header', () {
+    final components = operationsDocument['components']! as Map;
+    final document = {
+      ...operationsDocument,
+      'components': {
+        'schemas': {
+          ...components['schemas'] as Map,
+          'Folder': {
+            'type': 'object',
+            'properties': {
+              'etag': {'type': 'string'},
+            },
+          },
+        },
+      },
+    };
+
+    final models = _format(emitModels(document));
+    final start = models.indexOf('class Folder {');
+    final folder = models.substring(start, models.indexOf('\n}\n', start));
+    expect('final String? etag;'.allMatches(folder), hasLength(1));
+    expect(folder, contains("etag: json['etag']"));
+  });
+
   test('a paged operation without query parameters declares no arguments', () {
     final source = emitOperations(
       pagedWithoutParametersDocument,
@@ -101,6 +144,134 @@ void main() {
 
     expect(source, contains('Stream<Note> listNotesAll() =>'));
     expect(source, isNot(contains('All({})')));
+  });
+
+  test('a required query parameter is sent without a null check', () {
+    Map<String, Object?> query(String name, {required bool required}) => {
+      'in': 'query',
+      'name': name,
+      'required': required,
+      'schema': {'type': 'integer'},
+    };
+    final source = emitOperations({
+      'openapi': '3.1.0',
+      'info': {'title': 'test', 'version': '0.0.0'},
+      'paths': {
+        '/api/v1/notes': {
+          'delete': {
+            'operationId': 'clearNotes',
+            'tags': ['notes'],
+            'parameters': [
+              query('revision', required: true),
+              query('limit', required: false),
+            ],
+            'responses': {
+              '204': {'description': 'Cleared'},
+            },
+          },
+        },
+      },
+    })['notes.dart']!;
+
+    expect(source, contains("'revision': revision.toString()"));
+    expect(source, contains("'limit': limit?.toString()"));
+  });
+
+  test('a parameter family named with <key> takes a map', () {
+    final source = emitOperations({
+      'openapi': '3.1.0',
+      'info': {'title': 'test', 'version': '0.0.0'},
+      'paths': {
+        '/api/v1/notes': {
+          'delete': {
+            'operationId': 'clearNotes',
+            'tags': ['notes'],
+            'parameters': [
+              {
+                'in': 'query',
+                'name': 'facet.<key>',
+                'required': false,
+                'schema': {'type': 'string'},
+              },
+            ],
+            'responses': {
+              '204': {'description': 'Cleared'},
+            },
+          },
+        },
+      },
+    })['notes.dart']!;
+
+    expect(source, contains('Map<String, List<String>>? facet'));
+    expect(source, contains(r"'facet.${entry.key}': entry.value"));
+    expect(source, isNot(contains('<key>')));
+  });
+
+  test('a nullable value is encoded without a promotion', () {
+    final source = emitModels({
+      'openapi': '3.1.0',
+      'paths': <String, Object?>{},
+      'components': {
+        'schemas': {
+          'Repeat': {
+            'type': 'object',
+            'required': ['count'],
+            'properties': {
+              'count': {'type': 'integer'},
+            },
+          },
+          'Event': {
+            'type': 'object',
+            'required': ['repeat', 'days'],
+            'properties': {
+              'repeat': {
+                'oneOf': [
+                  {'type': 'null'},
+                  {r'$ref': '#/components/schemas/Repeat'},
+                ],
+              },
+              'days': {
+                'type': ['array', 'null'],
+                'items': {r'$ref': '#/components/schemas/Repeat'},
+              },
+            },
+          },
+        },
+      },
+    });
+
+    // Dart does not promote a public field after a null check.
+    expect(source, contains("'repeat': repeat?.toJson()"));
+    expect(source, contains("'days': days?.map((item) => item.toJson())"));
+  });
+
+  test('a required query parameter is never null', () {
+    final source = emitOperations({
+      ...pagedWithoutParametersDocument,
+      'paths': {
+        '/api/notes/v1/notes': {
+          'get': {
+            'operationId': 'listNotes',
+            'tags': ['notes'],
+            'parameters': [
+              for (final (name, required) in [('from', true), ('to', false)])
+                {
+                  'name': name,
+                  'in': 'query',
+                  'required': required,
+                  'schema': {'type': 'string'},
+                },
+            ],
+            'responses': {
+              '204': {'description': 'Nothing'},
+            },
+          },
+        },
+      },
+    })['notes.dart']!;
+
+    expect(source, contains("'from': from.toString()"));
+    expect(source, contains("'to': to?.toString()"));
   });
 
   test('activity streams response media type generates its response model', () {

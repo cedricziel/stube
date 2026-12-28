@@ -105,8 +105,11 @@
   <p class="type-meta" role="status">
     {#if running(current)}
       Preparing the export…
-    {:else if current?.status === "complete" && current.download_url}
-      <a href={current.download_url} download>Download the export</a>
+    {:else if current?.status === "complete" && current.download}
+      <!-- The blob route names no file, so without this the archive saves as its hash. -->
+      <a href={current.download} download="stube-export.zip">
+        Download the export
+      </a>
     {:else if current?.status === "failed"}
       The export failed. Try again later.
     {/if}

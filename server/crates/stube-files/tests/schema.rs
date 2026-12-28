@@ -7,6 +7,7 @@
 pub mod common;
 
 use common::{begin, household, migrated, space};
+use stube_db::migrate::{MigrationSource, migrate};
 use stube_db::testing::TestDb;
 use stube_db::{Db, invariants};
 use stube_sdk::HouseholdId;
@@ -409,4 +410,63 @@ async fn write_with_another_households_id_is_rejected() {
     .unwrap_err();
 
     assert!(error.to_string().contains("row-level security"), "{error}");
+}
+
+/// The upgrade adds history to a database in use without touching its rows.
+#[tokio::test]
+async fn note_versions_migrate_a_database_in_use() {
+    let db = TestDb::new().await.unwrap();
+    let sources = |files| {
+        [
+            stube_db::core_migrations(),
+            stube_identity::migrations(),
+            stube_authz::migrations(),
+            stube_gateway::migrations(),
+            MigrationSource::module(stube_files::MODULE_ID, files),
+        ]
+    };
+    // By name, so that renumbering the migration changes nothing here.
+    let new = stube_files::MIGRATIONS
+        .iter()
+        .position(|m| m.name == "note_versions")
+        .unwrap();
+    migrate(db.db(), &sources(&stube_files::MIGRATIONS[..new]))
+        .await
+        .unwrap();
+    let h = household(db.db(), "A").await;
+    let mut tx = begin(db.db(), h).await;
+    let (space, root) = space(&mut tx).await;
+    let id = insert(&mut tx, space, root, Node::file("plan.md"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO m_files.scan_text (household_id, blob_hash, status, reader_version, text)
+         VALUES ($1, $2, 'read', 1, 'Zaunpfosten')",
+    )
+    .bind(h.uuid())
+    .bind(vec![7_u8; 32])
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    migrate(db.db(), &sources(stube_files::MIGRATIONS))
+        .await
+        .unwrap();
+
+    let mut tx = begin(db.db(), h).await;
+    let row: (Option<Uuid>, i64) = sqlx::query_as(
+        "SELECT content_modified_by, (SELECT count(*) FROM m_files.note_versions)
+         FROM m_files.nodes WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(row, (None, 0));
+    let scan: String = sqlx::query_scalar("SELECT text FROM m_files.scan_text")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(scan, "Zaunpfosten");
 }

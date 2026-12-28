@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { screen, waitFor } from "@testing-library/svelte";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
@@ -32,6 +32,13 @@ function start(items: ReturnType<typeof tile>[], route: string) {
   const element = document.createElement("div");
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  // The test server has no media. A failed thumbnail is replaced by the unavailable tile.
+  const mediaUrl = ctx.api.mediaUrl.bind(ctx.api);
+  ctx.api.mediaUrl = (path) =>
+    new URL(path, location.origin).pathname.endsWith("/thumbnail/thumb")
+      ? "data:image/svg+xml," +
+        encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2"/></svg>')
+      : mediaUrl(path);
   let version = 0;
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
@@ -87,27 +94,29 @@ const options = () => document.querySelectorAll('[role="option"]');
 
 describe("Photos Favourites view in a real browser", () => {
   it("favourites_view_switch_by_keyboard", async () => {
+    await page.viewport(1280, 800);
     start([tile(1, true), tile(2, false), tile(3, true)], "/");
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
-    const all = screen.getByRole("radio", { name: "All photos" });
+    const favourites = screen.getByRole("button", { name: "Favourites" });
     let tabs = 0;
-    while (document.activeElement !== all && tabs < 10) {
+    while (document.activeElement !== favourites && tabs < 10) {
       await userEvent.tab();
       tabs++;
     }
-    expect(document.activeElement).toBe(all);
+    expect(document.activeElement).toBe(favourites);
 
-    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard("{Enter}");
 
     await waitFor(() => {
-      expect(screen.getByRole<HTMLInputElement>("radio", { name: "Favourites" }).checked).toBe(true);
+      expect(favourites.getAttribute("aria-current")).toBe("page");
       expect(options()).toHaveLength(2);
     });
   });
 
   it("favourites_after_deep_scroll_shows_first_tile", async () => {
+    await page.viewport(1280, 800);
     // Thirty months, only the newest holds a favourite.
     const months = Array.from(
       { length: 30 },
@@ -125,7 +134,7 @@ describe("Photos Favourites view in a real browser", () => {
     await waitFor(() => {
       expect(listbox.scrollTop).toBeGreaterThan(1000);
     });
-    const all = screen.getByRole("radio", { name: "All photos" });
+    const all = screen.getByRole("button", { name: "Favourites" });
     let tabs = 0;
     while (document.activeElement !== all && tabs < 10) {
       await userEvent.tab();
@@ -133,21 +142,28 @@ describe("Photos Favourites view in a real browser", () => {
     }
     expect(document.activeElement).toBe(all);
 
-    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard("{Enter}");
 
     await waitFor(() => {
       expect(options()).toHaveLength(1);
+      const first = options()[0];
+      expect(first?.id).toBe("asset-00000000-0000-7000-8000-000000000001");
+      const image = first?.querySelector<HTMLImageElement>("img.thumbnail");
+      if (!first || !image) throw new Error("Missing favourite thumbnail");
+      expect(image.complete).toBe(true);
+      expect(image.naturalWidth).toBeGreaterThan(0);
+      expect(image).toBeVisible();
+      expect(image.clientWidth).toBeGreaterThan(0);
+      expect(image.clientHeight).toBeGreaterThan(0);
+      const rect = first.getBoundingClientRect();
+      const frame = screen.getByRole("listbox", { name: "Photo timeline" }).getBoundingClientRect();
+      expect(rect.top).toBeGreaterThanOrEqual(frame.top);
+      expect(rect.bottom).toBeLessThanOrEqual(frame.bottom);
     });
-    const first = options()[0];
-    const fresh = screen.getByRole("listbox", { name: "Photo timeline" });
-    expect(first?.id).toBe("asset-00000000-0000-7000-8000-000000000001");
-    expect(first?.querySelector("img")).not.toBeNull();
-    const rect = first?.getBoundingClientRect();
-    const frame = fresh.getBoundingClientRect();
-    expect(rect && rect.top >= frame.top && rect.bottom <= frame.bottom).toBe(true);
   });
 
   it("unfavourite_last_item_by_keyboard_focuses_view_radio", async () => {
+    await page.viewport(1280, 800);
     start([tile(1, true), tile(2, false)], "/?view=favourites");
     await waitFor(() => {
       expect(options()).toHaveLength(1);
@@ -170,7 +186,7 @@ describe("Photos Favourites view in a real browser", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-    const checked = screen.getByRole("radio", { name: "Favourites" });
+    const checked = screen.getByRole("button", { name: "Favourites" });
     await waitFor(() => {
       expect(document.activeElement).toBe(checked);
     });

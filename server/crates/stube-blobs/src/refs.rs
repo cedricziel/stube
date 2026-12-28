@@ -128,6 +128,92 @@ pub(crate) async fn reference_from_scoped(
     attach(blobs, tx, hash, owner, None, hint, unreferenced).await
 }
 
+/// Keeps what `source` holds at the actor's cost (see [`stube_sdk::Blobs::keep`]).
+pub(crate) async fn keep(
+    blobs: &ModuleBlobs,
+    tx: &mut HouseholdTx,
+    p: &Principal,
+    hash: &BlobHash,
+    source: &GlobalId,
+    owner: &GlobalId,
+) -> Result<stube_sdk::BlobMeta, BlobError> {
+    let unreferenced = lock_blob(tx, hash).await?;
+    let view = match blobs
+        .authz()
+        .check(tx, p, "view", &ObjectRef::from(source))
+        .await
+    {
+        Ok(view) => view,
+        Err(AuthzError::Undeclared { .. }) => false,
+        Err(error) => return Err(BlobError::Backend(error.to_string())),
+    };
+    if p.household_id() != Some(tx.household()) || !view || !references(tx, hash, source).await? {
+        return Err(BlobError::NotFound);
+    }
+    let unreferenced = unreferenced.ok_or(BlobError::NotFound)?;
+    let payer = p.account_id();
+    write_ref(blobs, tx, hash, owner, payer, false, None, unreferenced).await?;
+    Ok(crate::store::BlobStore::metadata_in(tx, hash).await?.0)
+}
+
+/// Retention must not let an editor renew a claim from someone else's private copy.
+pub(crate) async fn retain(
+    blobs: &ModuleBlobs,
+    tx: &mut HouseholdTx,
+    p: &Principal,
+    hash: &BlobHash,
+    source: &GlobalId,
+    owner: &GlobalId,
+    account: AccountId,
+) -> Result<stube_sdk::BlobMeta, BlobError> {
+    let source_object = ObjectRef::from(source);
+    let authz = blobs.authz();
+    let denied = |error| match error {
+        AuthzError::Undeclared { .. } => BlobError::NotFound,
+        other => BlobError::Backend(other.to_string()),
+    };
+    let unreferenced = lock_blob(tx, hash).await?;
+    if p.household_id() != Some(tx.household())
+        || !authz
+            .check(tx, p, "view", &source_object)
+            .await
+            .map_err(denied)?
+    {
+        return Err(BlobError::NotFound);
+    }
+    for permission in ["own", "view"] {
+        if authz
+            .check_batch_as(
+                tx,
+                account,
+                permission,
+                std::slice::from_ref(&source_object),
+            )
+            .await
+            .map_err(denied)?
+            != [true]
+        {
+            return Err(BlobError::NotFound);
+        }
+    }
+    // Ordinary attach preserves an existing reference's payer. A private
+    // target must be fresh so no prior account can retain claim rights.
+    if !references(tx, hash, source).await? || references(tx, hash, owner).await? {
+        return Err(BlobError::NotFound);
+    }
+    attach(
+        blobs,
+        tx,
+        hash,
+        owner,
+        Some(account),
+        None,
+        unreferenced.ok_or(BlobError::NotFound)?,
+    )
+    .await?;
+    Ok(crate::store::BlobStore::metadata_in(tx, hash).await?.0)
+}
+
 /// Locks the blob row first, so neither GC nor a release can pull it away while the
 /// grant is checked. `NO KEY UPDATE` rather than `SHARE`: two attaches that both
 /// un-mark the row would otherwise deadlock upgrading their shared locks. `None` when
@@ -144,13 +230,29 @@ async fn lock_blob(tx: &mut HouseholdTx, hash: &BlobHash) -> Result<Option<bool>
     .map_err(backend)
 }
 
-/// Writes the reference, and the charge when an account pays for it.
+/// [`write_ref`] for the usual reference, which its account also holds.
 async fn attach(
     blobs: &ModuleBlobs,
     tx: &mut HouseholdTx,
     hash: &BlobHash,
     owner: &GlobalId,
     account: Option<AccountId>,
+    hint: Option<&str>,
+    unreferenced: bool,
+) -> Result<(), BlobError> {
+    write_ref(blobs, tx, hash, owner, account, true, hint, unreferenced).await
+}
+
+/// Writes the reference, and the charge when an account pays for it. Without
+/// `holds`, paying gives the account no claim on the bytes.
+#[expect(clippy::too_many_arguments, reason = "the columns of one row")]
+async fn write_ref(
+    blobs: &ModuleBlobs,
+    tx: &mut HouseholdTx,
+    hash: &BlobHash,
+    owner: &GlobalId,
+    account: Option<AccountId>,
+    holds: bool,
     hint: Option<&str>,
     unreferenced: bool,
 ) -> Result<(), BlobError> {
@@ -163,8 +265,9 @@ async fn attach(
     // (the transaction's start): a module purge releases the references up to its cutoff.
     let inserted: bool = sqlx::query_scalar(
         "INSERT INTO core.blob_refs \
-         (household_id, hash, owner_module, owner_type, owner_id, account_id, hint, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp()) \
+         (household_id, hash, owner_module, owner_type, owner_id, account_id, hint, holds, \
+          updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp()) \
          ON CONFLICT (household_id, hash, owner_module, owner_type, owner_id) \
          DO UPDATE SET hint = excluded.hint, updated_at = clock_timestamp() \
          RETURNING xmax = 0",
@@ -176,6 +279,7 @@ async fn attach(
     .bind(owner.uuid())
     .bind(account.map(|a| a.uuid()))
     .bind(hint.map(clean_hint))
+    .bind(holds)
     .fetch_one(&mut *savepoint)
     .await
     .map_err(backend)?;
@@ -352,11 +456,55 @@ async fn settle(
     .await
     .map_err(backend)?;
 
-    let (charged_hashes, accounts): (Vec<Vec<u8>>, Vec<Uuid>) = removed
+    let (hashes, accounts) = removed
         .into_iter()
         .filter_map(|(hash, account)| account.map(|a| (hash, a)))
         .unzip();
-    if charged_hashes.is_empty() {
+    uncharge(tx, hashes, accounts).await
+}
+
+/// Deletes up to `limit` expired claims and ends the charges only they held up; how many
+/// it deleted. The blob and claim rows it takes are the free ones: a blob that is being
+/// referenced, released or committed right now is left for the next run.
+pub(crate) async fn expire_claims(tx: &mut HouseholdTx, limit: usize) -> Result<u64, BlobError> {
+    let household = tx.household().uuid();
+    let expired: Vec<(Vec<u8>, Uuid)> = sqlx::query_as(
+        "SELECT c.hash, c.account_id FROM core.blob_claims c \
+           JOIN core.blobs b ON b.household_id = c.household_id AND b.hash = c.hash \
+          WHERE c.household_id = $1 AND c.expires_at <= now() \
+          ORDER BY c.expires_at LIMIT $2 FOR UPDATE OF b, c SKIP LOCKED",
+    )
+    .bind(household)
+    .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+    .fetch_all(tx.conn())
+    .await
+    .map_err(backend)?;
+    let count = expired.len() as u64;
+    let (hashes, accounts): (Vec<Vec<u8>>, Vec<Uuid>) = expired.into_iter().unzip();
+    sqlx::query(
+        "DELETE FROM core.blob_claims c \
+          USING unnest($2::bytea[], $3::uuid[]) AS x(hash, account_id) \
+          WHERE c.household_id = $1 AND c.hash = x.hash AND c.account_id = x.account_id",
+    )
+    .bind(household)
+    .bind(&hashes)
+    .bind(&accounts)
+    .execute(tx.conn())
+    .await
+    .map_err(backend)?;
+    uncharge(tx, hashes, accounts).await?;
+    Ok(count)
+}
+
+/// Ends the charge of each (blob, account) pair that no reference by the account and no
+/// unexpired claim holds up. The caller has locked the blobs' rows, and runs this after
+/// its deletions, in a new statement that sees every commit it waited for.
+async fn uncharge(
+    tx: &mut HouseholdTx,
+    hashes: Vec<Vec<u8>>,
+    accounts: Vec<Uuid>,
+) -> Result<(), BlobError> {
+    if hashes.is_empty() {
         return Ok(());
     }
     sqlx::query(
@@ -383,9 +531,9 @@ async fn settle(
            FROM freed f JOIN locked l USING (account_id) \
           WHERE u.household_id = $1 AND u.account_id = f.account_id",
     )
-    .bind(household)
-    .bind(&charged_hashes)
-    .bind(&accounts)
+    .bind(tx.household().uuid())
+    .bind(hashes)
+    .bind(accounts)
     .execute(tx.conn())
     .await
     .map_err(backend)?;

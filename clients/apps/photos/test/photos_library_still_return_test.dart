@@ -14,6 +14,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 const _april = '2026-04';
 const _forbidden = 'urn:stube:problem:forbidden';
@@ -99,7 +100,7 @@ class _Rig {
   Finder get scrollable => find
       .descendant(
         of: find.byType(CustomScrollView, skipOffstage: false),
-        matching: find.byType(Scrollable),
+        matching: verticalScrollable,
         skipOffstage: false,
       )
       .first;
@@ -347,7 +348,8 @@ class _Rig {
   Future<void> openStill(int n) async {
     final rect = tester.getRect(tile(n));
     final inView =
-        viewport.contains(rect.topLeft) && viewport.contains(rect.bottomRight);
+        viewport.contains(rect.topLeft) &&
+        viewport.contains(rect.bottomRight - const Offset(1, 0));
     if (!inView) await reveal(n);
     await tester.tap(tile(n));
     final before = client.requests.length;
@@ -419,6 +421,13 @@ class _Rig {
     return -1;
   }
 
+  Future<void> scrollToAClippedTile() async {
+    for (var i = 0; i < 4 && clippedTile < 0; i++) {
+      await tester.drag(scrollable, const Offset(0, -37));
+      await settle(tester, done: () => true);
+    }
+  }
+
   /// Opens [n] by tapping its visible part, without moving the grid.
   Future<void> tapOpen(int n) async {
     final rect = tester.getRect(tile(n));
@@ -435,14 +444,14 @@ class _Rig {
   /// Demands [n]'s thumbnail through the screen's own loader, under the
   /// accepted month and generation its tiles use.
   Future<void> demandOnGrid(int n) async {
-    final grid = tester.widget<PhotosLibraryMonthThumbnails>(
-      find.byType(PhotosLibraryMonthThumbnails, skipOffstage: false),
+    final grid = tester.widget<PhotosLibraryTimelineThumbnails>(
+      find.byType(PhotosLibraryTimelineThumbnails, skipOffstage: false),
     );
     final item = PhotosTimelineBucketItem.fromJson(_item(n));
     final loader = thumbnails.last;
     loader.demand(
       item,
-      scope: grid.acceptedMonth,
+      scope: grid.scopeOf!(item),
       ownerGeneration: grid.ownerGeneration,
     );
     await settle(tester, done: () => loader.inFlight == 0);
@@ -883,10 +892,11 @@ void main() {
     await tester.drag(rig.scrollable, const Offset(0, -250));
     await settle(tester, done: () => true);
     await rig.openStill(12);
-    final offset = rig.pixels;
-    expect(offset, greaterThan(0));
+    expect(rig.pixels, greaterThan(0));
     tester.view.physicalSize = const Size(430, 800);
     await tester.pump();
+    // The list keeps its top photo through the resize; Back adds nothing.
+    final offset = rig.pixels;
     await rig.back();
     expect(rig.pixels, offset);
     expect(rig.focusedIn(rig.tile(12)), isTrue);
@@ -968,7 +978,10 @@ void main() {
       final offset = rig.pixels;
       final row = tester.getRect(rig.tile(5));
       expect(row.top, greaterThan(rig.viewport.top + 40), reason: 'mid-view');
-      expect(rig.viewport.contains(row.bottomRight), isTrue);
+      expect(
+        rig.viewport.contains(row.bottomRight - const Offset(1, 0)),
+        isTrue,
+      );
       await rig.openStill(4);
       await rig.move(PhotosLibraryStillDirection.next, 1);
       await rig.back();
@@ -1087,7 +1100,7 @@ void main() {
       await rig.openStill(4);
       await rig.move(PhotosLibraryStillDirection.next, 40);
       rig.holdThumbnails = true;
-      (unauthenticated ? rig.unauthorized : rig.retryLater).add(_local(44));
+      (unauthenticated ? rig.unauthorized : rig.retryLater).add(_local(38));
       await rig.back();
       await tester.pump(const Duration(milliseconds: 100));
       final eligible = [
@@ -1099,7 +1112,7 @@ void main() {
       ];
       expect(rig.peakHeld, lessThanOrEqualTo(6), reason: 'six in flight');
       final signIn = find.text('Sign in again to view your library.');
-      final target = _local(44);
+      final target = _local(38);
       bool happened(String event) => rig.events.contains(event);
       // Releasing the held answers one at a time lets the queue reach the
       // tile that is answered with a 401.
@@ -1177,16 +1190,17 @@ void main() {
       expect(rig.fetched.toSet(), hasLength(rig.fetched.length));
 
       final retry = find.widgetWithText(FilledButton, 'Retry');
-      int tries() => rig.fetched.where((id) => id == _local(44)).length;
+      int tries() => rig.fetched.where((id) => id == _local(38)).length;
       expect(retry, findsOneWidget, reason: 'the throttled tile only');
       expect(tester.widget<FilledButton>(retry).onPressed, isNull);
       final t0 = rig.retryDeliveredAt!;
-      final grid = tester.widget<PhotosLibraryMonthThumbnails>(
-        find.byType(PhotosLibraryMonthThumbnails, skipOffstage: false),
+      final grid = tester.widget<PhotosLibraryTimelineThumbnails>(
+        find.byType(PhotosLibraryTimelineThumbnails, skipOffstage: false),
       );
+      final throttled = PhotosTimelineBucketItem.fromJson(_item(38));
       final failure = rig.thumbnails.single.failureFor(
-        PhotosTimelineBucketItem.fromJson(_item(44)),
-        scope: grid.acceptedMonth,
+        throttled,
+        scope: grid.scopeOf!(throttled),
         ownerGeneration: grid.ownerGeneration,
       );
       expect(
@@ -1223,7 +1237,7 @@ void main() {
       expect(retry, findsNothing);
       expect(
         find.descendant(
-          of: rig.tile(44),
+          of: rig.tile(38),
           matching: find.byType(Image),
           skipOffstage: false,
         ),
@@ -1388,10 +1402,15 @@ void main() {
             builder: (_, value, _) => Scaffold(
               body: value < 0
                   ? const SizedBox.shrink()
-                  : PhotosLibraryMonthGrid(
-                      bucketKey: _april,
-                      items: items,
-                      scrollIdentity: value,
+                  : PhotosLibraryTimelineGrid(
+                      key: ValueKey(value),
+                      months: [
+                        PhotosLibraryTimelineMonth(
+                          _april,
+                          count: items.length,
+                          items: items,
+                        ),
+                      ],
                       tileReturn: tileReturn,
                     ),
             ),
@@ -1449,12 +1468,8 @@ void main() {
     'photos_library_still_back_without_navigation_keeps_a_partly_clipped_source_where_it_is',
     (tester) async {
       final rig = await _Rig.open(tester);
-      var n = rig.clippedTile;
-      if (n < 0) {
-        await tester.drag(rig.scrollable, const Offset(0, -37));
-        await settle(tester, done: () => true);
-        n = rig.clippedTile;
-      }
+      await rig.scrollToAClippedTile();
+      final n = rig.clippedTile;
       expect(n, isNonNegative, reason: 'a tile is cut off at the bottom');
       final rect = tester.getRect(rig.tile(n));
       expect(rect.bottom, greaterThan(rig.viewport.bottom + 20));
@@ -1473,10 +1488,7 @@ void main() {
     'photos_library_still_back_after_navigation_moves_a_clipped_last_viewed_tile_only_by_the_clipped_amount',
     (tester) async {
       final rig = await _Rig.open(tester);
-      if (rig.clippedTile < 0) {
-        await tester.drag(rig.scrollable, const Offset(0, -37));
-        await settle(tester, done: () => true);
-      }
+      await rig.scrollToAClippedTile();
       final x = rig.clippedTile;
       expect(x, greaterThan(0));
       expect(x % 3, 0, reason: 'the first tile of the cut-off row');
@@ -1507,7 +1519,9 @@ void main() {
       position.jumpTo(position.pixels - (room - 2));
       await settle(tester, done: () => true);
       expect(
-        rig.viewport.contains(tester.getRect(rig.tile(29)).bottomRight),
+        rig.viewport.contains(
+          tester.getRect(rig.tile(29)).bottomRight - const Offset(1, 0),
+        ),
         isTrue,
       );
       if (rig.tile(30).evaluate().isNotEmpty) {

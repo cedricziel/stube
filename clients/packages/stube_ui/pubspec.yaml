@@ -19,6 +19,18 @@ dependencies:
   stube_tokens: ^0.1.0
 
 dev_dependencies:
+  crypto: ^3.0.6
   flutter_test:
     sdk: flutter
   lints: ^6.0.0
+
+flutter:
+  assets:
+    - fonts/OFL.txt
+  fonts:
+    - family: Atkinson Hyperlegible Next
+      fonts:
+        - asset: fonts/atkinson-hyperlegible-next.ttf
+    - family: Atkinson Hyperlegible Mono
+      fonts:
+        - asset: fonts/atkinson-hyperlegible-mono.ttf

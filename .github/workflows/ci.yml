@@ -37,8 +37,20 @@ jobs:
   rust:
     needs: changes
     if: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'rust') && !((github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--branches--main')) || (github.event_name == 'workflow_dispatch' && inputs.release_validation)) }}
-    name: rust (PostgreSQL 19)
+    name: rust ${{ matrix.shard }} (PostgreSQL 19)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: lint-and-latency
+            targets: rust-lint rust-test-latency
+          - shard: server
+            targets: rust-test-server
+          - shard: media
+            targets: rust-test-media
+          - shard: rest
+            targets: rust-test-rest
     services:
       postgres:
         image: pgvector/pgvector:0.8.7-pg19-trixie@sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08
@@ -50,16 +62,25 @@ jobs:
     env:
       # Admin URL: each test creates and drops its own database and role.
       STUBE_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      # `ort-sys` downloads ONNX Runtime here; the cached build output points to it.
+      ORT_CACHE_DIR: /home/runner/.cache/ort.pyke.io
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
           components: rustfmt, clippy
+      # One cache for all shards. One shard on main writes it, so shards and pull
+      # requests do not fill the repository's cache quota with copies.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: make rust-check
+        with:
+          shared-key: rust-ci-ort
+          cache-directories: ${{ env.ORT_CACHE_DIR }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'lint-and-latency' }}
+      - run: make ${{ matrix.targets }}
       # Every test above used the service; these start their own containers.
-      - run: env -u STUBE_TEST_DATABASE_URL cargo test --locked -p stube-db --test testing --test pool --test rls
+      - if: matrix.shard == 'rest'
+        run: env -u STUBE_TEST_DATABASE_URL cargo test --locked -p stube-db --test testing --test pool --test rls
 
   # release-please maintains this PR branch until its version bump is merged.
   # Exercise every supported server major and a real older-to-current dump/restore there.
@@ -160,6 +181,26 @@ jobs:
           fi
           cat "$compat_output"
           grep -Fq 'postgres compatibility cleanup: ok' "$compat_output"
+
+  # A real backup set, restored onto a new cluster (distribution group 26 on). Builds its own
+  # server: the rust job does not run for a change to deploy/ alone.
+  restore-drill:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'restore-drill')
+    # An older glibc than the container's, so that the binary runs in it.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked -p stube -p stube-photos-sandbox
+      - run: >-
+          docker run --rm -v "$PWD:/src:ro" -w /src
+          pgvector/pgvector:0.8.7-pg19-trixie@sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08
+          bash deploy/tests/recovery_ci.sh
 
   architecture:
     needs: changes
@@ -263,7 +304,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-machete
       - run: make machete
@@ -281,7 +322,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-semver-checks@0.51.0
       - run: make semver
@@ -295,11 +336,27 @@ jobs:
       packages: read
     uses: ./.github/workflows/images.yml
 
+  # The decoder tests that need Linux, the real media programs and the sandbox launcher: only for
+  # a change to what they cover (scripts/pr_jobs.py `decodes`), and daily on main by
+  # decoder-tests.yml itself. Never part of a push to main.
+  decoder-tests:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'decoder-tests')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/decoder-tests.yml
+
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [changes, rust, release-db, release-restore, postgres-restore, architecture, deny, machete, dart, api, web, specs, semver, image]
+    needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, api, web, specs, semver, image, decoder-tests]
     runs-on: ubuntu-latest
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      # always(): cancelling a run skips a step without it, and this check would pass.
+      - if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+        run: exit 1
+      # A selected Rust run must have passed in every shard, not merely not failed.
+      - if: >-
+          always() && contains(fromJSON(needs.changes.outputs.jobs || '[]'), 'rust') && needs.rust.result != 'success' &&
+          !((github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--branches--main')) || (github.event_name == 'workflow_dispatch' && inputs.release_validation))
         run: exit 1

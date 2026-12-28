@@ -218,6 +218,35 @@ void main() {
     expect(dir.listSync(), isEmpty);
   });
 
+  test('a_choice_turned_on_before_the_stop_is_not_stopped', () async {
+    await chunkOf(photo, NativeTransferPolicy.wifiOnly);
+
+    await NativeReconcile(uploads: uploads, accountKey: _account).run(
+      automatic: false,
+      policy: const BackupPolicy(),
+      wanted: (_) async => true,
+      stillWanted: () async => false,
+    );
+
+    expect(uploads.stopped, isEmpty);
+    expect(uploads.chunks, hasLength(1));
+  });
+
+  test('a_choice_turned_on_after_the_stop_keeps_what_was_stopped', () async {
+    await chunkOf(photo, NativeTransferPolicy.wifiOnly);
+    var asks = 0;
+
+    await NativeReconcile(uploads: uploads, accountKey: _account).run(
+      automatic: false,
+      policy: const BackupPolicy(),
+      wanted: (_) async => true,
+      stillWanted: () async => ++asks < 2,
+    );
+
+    expect(uploads.stopped, [(_account, false)]);
+    expect(uploads.chunks, hasLength(1), reason: 'not dropped');
+  });
+
   test('a_task_that_does_not_stop_when_automatic_backup_goes_off_is_counted_and_not_dropped', () async {
     await chunkOf(photo, NativeTransferPolicy.wifiOnly);
     uploads.quiet = false;

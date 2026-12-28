@@ -19,7 +19,7 @@ use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
 use stube_gateway::SealedCursors;
 use stube_sdk::authz::{AuthzTypeDef, ObjectRef, SubjectRef, TupleKey, TupleWrite};
-use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
+use stube_sdk::blobs::ByteRange;
 use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::events::{EventError, EventId, Events, NewEvent};
@@ -313,13 +313,9 @@ impl ContentSource for Source {
                 }
             };
             let size = bytes.len() as u64;
-            let selected = range.resolve(size).ok_or_else(|| {
-                Problem::standard(
-                    RANGE_NOT_SATISFIABLE,
-                    http::StatusCode::RANGE_NOT_SATISFIABLE,
-                    "Range",
-                )
-            })?;
+            let selected = range
+                .resolve(size)
+                .ok_or_else(|| Problem::from(stube_sdk::BlobError::RangeNotSatisfiable { size }))?;
             let body = Bytes::from(bytes).slice(
                 usize::try_from(selected.start).unwrap()..usize::try_from(selected.end).unwrap(),
             );
@@ -401,7 +397,7 @@ pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) ->
 }
 
 /// The capabilities the test server provides.
-const WORLD_CAPABILITIES: [Capability; 8] = [
+const WORLD_CAPABILITIES: [Capability; 10] = [
     Capability::Db,
     Capability::Blobs,
     Capability::Authz,
@@ -410,7 +406,23 @@ const WORLD_CAPABILITIES: [Capability; 8] = [
     Capability::Mcp,
     Capability::Scratch,
     Capability::Search,
+    Capability::Thumbnails,
+    Capability::Notify,
 ];
+
+fn world_validators() -> stube_sdk::contributions::Validators {
+    let mut validators = stube_sdk::contributions::Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
+    validators
+}
 
 fn world_with_file_module(
     db: &Db,
@@ -422,17 +434,14 @@ fn world_with_file_module(
     let mut registry = Registry::default();
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(files).unwrap();
-    registry.register(Box::new(stube_music::Music)).unwrap();
+    registry
+        .register(Box::new(stube_music::Music::default()))
+        .unwrap();
     for capability in WORLD_CAPABILITIES {
         registry.provide(capability);
     }
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
-    let mut validators = stube_sdk::contributions::Validators::new();
-    stube_gateway::register_validators(&mut validators);
-    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
-    if production_files {
-        stube_web::WebBundleValidator::register(&mut validators).unwrap();
-    }
+    let validators = world_validators();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let household_modules = Arc::new(HouseholdModulesStore::new(
         db.clone(),
@@ -556,6 +565,42 @@ fn register_files_content(
     content.register(&ctx);
 }
 
+/// No music test sends a notice.
+struct NoNotify;
+
+impl stube_sdk::notify::Notify for NoNotify {
+    fn send<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::notify::NewNotification,
+    ) -> BoxFuture<'a, Result<stube_sdk::notify::SendOutcome, stube_sdk::notify::NotifyError>> {
+        Box::pin(async { Ok(stube_sdk::notify::SendOutcome::Suppressed) })
+    }
+
+    fn mark_subject_read<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::notify::SubjectRead,
+    ) -> BoxFuture<'a, Result<u64, stube_sdk::notify::NotifyError>> {
+        Box::pin(async { Ok(0) })
+    }
+}
+
+/// No music test reads a preview.
+struct NoThumbnails;
+
+impl stube_sdk::thumbnails::Thumbnails for NoThumbnails {
+    fn request<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: &'a stube_sdk::BlobHash,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<stube_sdk::thumbnails::Thumbnail, stube_sdk::BlobError>> {
+        Box::pin(async { Ok(stube_sdk::thumbnails::Thumbnail::Unavailable) })
+    }
+}
+
 fn register_production_files_content(
     content: &ContentService,
     db: &Db,
@@ -584,9 +629,19 @@ fn register_production_files_content(
     .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
     .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
+    .service::<dyn stube_sdk::thumbnails::Thumbnails>(
+        Capability::Thumbnails,
+        Arc::new(NoThumbnails),
+    )
+    .notify(Arc::new(NoNotify))
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn stube_sdk::search::Search>(
         Capability::Search,
         Arc::new(RecordedSearch::default()),
+    )
+    .service::<dyn stube_sdk::scratch::Scratch>(
+        Capability::Scratch,
+        Arc::new(stube_testkit::fakes::TempScratch::new()),
     )
     .sealer(Arc::clone(sealer))
     .household_modules(household_modules)
@@ -828,24 +883,61 @@ pub async fn body(read: ContentRead) -> Vec<u8> {
         .collect()
 }
 
-/// A blob store that accepts release of absent references but rejects blob writes.
+/// A blob store that takes every write and keeps none, so a read of one fails.
 #[derive(Debug)]
 pub struct NoBlobs;
 
-fn no_writes() -> stube_sdk::BlobError {
-    stube_sdk::BlobError::Backend("the content tests never write blobs".into())
+fn not_kept() -> stube_sdk::BlobError {
+    stube_sdk::BlobError::Backend("the tests keep no blobs".into())
 }
 
 impl stube_sdk::Blobs for NoBlobs {
     fn put<'a>(
         &'a self,
-        _: &'a TxScope,
-        _: stube_sdk::ByteStream,
+        scope: &'a TxScope,
+        body: stube_sdk::ByteStream,
         _: Option<stube_sdk::BlobHash>,
-        _: Option<&'a str>,
+        media_type: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(stube_sdk::BlobMeta, stube_sdk::PutReceipt), stube_sdk::BlobError>>
     {
-        Box::pin(async { Err(no_writes()) })
+        Box::pin(async move {
+            let bytes = body
+                .map(|chunk| {
+                    chunk.map_err(|error| stube_sdk::BlobError::Backend(error.to_string()))
+                })
+                .collect::<Vec<_>>()
+                .await
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()?
+                .concat();
+            let hash = stube_sdk::BlobHash::from_bytes(*blake3::hash(&bytes).as_bytes());
+            let size = u64::try_from(bytes.len()).unwrap();
+            let media_type = media_type.map(str::to_owned);
+            let meta = stube_sdk::BlobMeta::new(
+                hash,
+                size,
+                [0; 32],
+                media_type,
+                OffsetDateTime::UNIX_EPOCH,
+            );
+            let module = stube_music::MODULE_ID;
+            Ok((
+                meta,
+                stube_sdk::PutReceipt::mint(hash, scope.household(), module),
+            ))
+        })
+    }
+
+    fn reference_scoped<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a TxScope,
+        _: &'a stube_sdk::BlobHash,
+        _: &'a GlobalId,
+        _: &'a stube_sdk::PutReceipt,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::BlobError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn read<'a>(
@@ -855,7 +947,7 @@ impl stube_sdk::Blobs for NoBlobs {
         _: &'a stube_sdk::BlobHash,
         _: ByteRange,
     ) -> BoxFuture<'a, Result<stube_sdk::BlobRead, stube_sdk::BlobError>> {
-        Box::pin(async { Err(no_writes()) })
+        Box::pin(async { Err(not_kept()) })
     }
 
     fn reference<'a>(
@@ -867,7 +959,7 @@ impl stube_sdk::Blobs for NoBlobs {
         _: stube_sdk::Grant<'a>,
         _: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), stube_sdk::BlobError>> {
-        Box::pin(async { Err(no_writes()) })
+        Box::pin(async { Err(not_kept()) })
     }
 
     fn release<'a>(

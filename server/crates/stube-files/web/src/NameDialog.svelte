@@ -9,6 +9,7 @@
     action,
     initial,
     submit: apply,
+    onclose,
   }: {
     open?: boolean;
     title: string;
@@ -18,6 +19,8 @@
     initial: string;
     /** Applies the name; a rejection with a problem shows its detail on the field. */
     submit: (name: string) => Promise<void>;
+    /** Called once the dialog is closed and focus is back on its opener. */
+    onclose?: (() => void) | undefined;
   } = $props();
 
   const id = $props.id();
@@ -61,7 +64,7 @@
   }
 </script>
 
-<Dialog bind:open {title}>
+<Dialog bind:open {title} {onclose}>
   <form id="{id}-form" onsubmit={submit}>
     <TextField
       label="Name"

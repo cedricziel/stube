@@ -59,6 +59,13 @@ impl MigrationSource {
         }
     }
 
+    /// The source's tracking key and its newest version.
+    #[must_use]
+    pub fn latest(&self) -> (&str, u32) {
+        let version = self.migrations.last().map_or(0, |last| last.version);
+        (&self.key, version)
+    }
+
     /// The embedded migration with the recorded `version`; versions are
     /// positions after [`Self::validate`].
     fn embedded(&self, version: i32) -> Option<&'static Migration> {
@@ -89,10 +96,12 @@ impl MigrationSource {
                     found: migration.version,
                 });
             }
-            // `core/db` migration 1 defines the helpers and policies; it is
-            // trusted by source, version and exact text, so an edited copy
-            // or another source with the same SQL is still checked.
-            let trusted = self.key == crate::CORE_DB_KEY && *migration == crate::CORE_DB_0001;
+            // `core/db` migration 1 defines the helpers and policies, and migration 10
+            // the one `SECURITY DEFINER` function. Each is trusted by source, version
+            // and exact text, so an edited copy or another source with the same SQL is
+            // still checked.
+            let trusted = self.key == crate::CORE_DB_KEY
+                && [crate::CORE_DB_0001, crate::CORE_DB_0010].contains(migration);
             if !trusted {
                 schema_only::check(&self.schema, migration.sql).map_err(|reason| {
                     MigrateError::NotSchemaOnly {

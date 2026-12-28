@@ -154,6 +154,24 @@ impl RecoveryCodes {
         Ok(codes)
     }
 
+    /// Whether `account` has a code it can still use.
+    ///
+    /// # Errors
+    ///
+    /// [`RecoveryError::Db`] when the database fails.
+    pub async fn has_unused(&self, account: AccountId) -> Result<bool, RecoveryError> {
+        let mut tx = self.db.instance_tx().await?;
+        let unused = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.recovery_codes \
+                            WHERE account_id = $1 AND used_at IS NULL)",
+        )
+        .bind(account)
+        .fetch_one(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(unused)
+    }
+
     /// Spends `code` if it is one of `account`'s unused codes and the
     /// account is an active person; `false` otherwise. Each code works once, also under concurrent use.
     ///

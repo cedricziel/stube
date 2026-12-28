@@ -245,6 +245,25 @@ Every member of the current household, including guests, SHALL be able to list i
 - **WHEN** a token bound to a household the account no longer belongs to calls `GET /api/v1/household/members`
 - **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
 
+### Requirement: List former members
+
+A household's owners SHALL be able to name those who left it or were removed, through `GET /api/v1/household/former-members`: the global ID and display name of each account that left or was removed, is not a member now and still exists. The list SHALL NOT carry a username, an email address or a date, and SHALL NOT include an account whose invitation or join was declined. Nobody but an owner reads it. It is REST only.
+
+#### Scenario: Owner lists former members
+
+- **WHEN** an owner calls `GET /api/v1/household/former-members` after one person left and another was removed
+- **THEN** the response is 200 with the global ID and display name of both, and `next_cursor` null
+
+#### Scenario: Not listed
+
+- **WHEN** an account that left has since joined again or has been deleted, or a join was declined
+- **THEN** that account is not in the list
+
+#### Scenario: Only owners
+
+- **WHEN** an `admin`, `member` or `guest` calls `GET /api/v1/household/former-members`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
 ### Requirement: Leaving and removing members
 
 A member SHALL be able to leave the current household (`DELETE /api/v1/household/members/{own id}`); owners and admins SHALL be able to remove members they may manage. Leaving or removal deletes the membership, emits `dev.stube.core.membership.removed`, and immediately invalidates the account's tokens bound to that household.
@@ -295,7 +314,27 @@ Owners and admins SHALL be able to create invitation links for the current house
 
 ### Requirement: Invitation acceptance
 
-An invitation SHALL be accepted at `/invite/<token>` or through `POST /api/v1/invitations/accept`. A signed-in account gains a membership with the invited role; a visitor without an account creates one by enrolling a passkey, password plus TOTP, or an allowed federated login. Expired, revoked, exhausted or unknown tokens behave identically.
+An invitation SHALL be accepted at `/invite/<token>` or through `POST /api/v1/invitations/accept`. A signed-in account gains a membership with the invited role; a visitor without an account creates one by enrolling a passkey, password plus TOTP, or an allowed federated login. On the page, the account, its membership, the use of the invitation and that first method SHALL be saved in one transaction, or none of them. Expired, revoked, exhausted or unknown tokens behave identically.
+
+#### Scenario: Closing the page leaves nothing behind
+
+- **WHEN** a visitor opens an invitation page, or enters only a name, and saves no passkey or password
+- **THEN** no account exists, the username stays free and the invitation can still be used
+
+#### Scenario: A visitor joins with their first sign-in method
+
+- **WHEN** a visitor saves a passkey, or a password with a matching authenticator code, on the invitation page
+- **THEN** they are a member with the invited role, are signed in with a full session and are offered recovery codes
+
+#### Scenario: The username is taken at the last moment
+
+- **WHEN** the username was taken between opening the page and saving the method
+- **THEN** nothing is saved, the invitation can still be used and the visitor is asked for another username
+
+#### Scenario: A way into Stube
+
+- **WHEN** a signed-in account has joined through an invitation, or opens the account security page with a full session
+- **THEN** the page links to Stube
 
 #### Scenario: Existing account accepts
 
@@ -359,6 +398,64 @@ Owners and admins SHALL be able to create service accounts in the current househ
 
 - **WHEN** the creation is retried with the same `Idempotency-Key`
 - **THEN** one service account exists and the stored response, kept sealed under the master key, returns the same secret
+
+### Requirement: Recent sign-in for lasting access
+
+An owner or admin invitation and a service account's secret outlive the sign-in that made them. Creating such an invitation, creating a service account and rotating its secret SHALL require step-up, as creating an app password does: a first-party Stube app and a sign-in at most 10 minutes old. Invitations as `member` or `guest` SHALL NOT. No MCP tool does any of this; one added later SHALL require the same.
+
+#### Scenario: Owner invitation without a recent sign-in
+
+- **WHEN** an owner whose sign-in is more than 10 minutes old creates an invitation with role `owner` or `admin`
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required` and no invitation exists
+
+#### Scenario: Owner invitation after signing in again
+
+- **WHEN** the owner confirms the sign-in inside the app and the app repeats the request
+- **THEN** the response is 201 with the one-time URL
+
+#### Scenario: Service account secret without a recent sign-in
+
+- **WHEN** an owner or admin whose sign-in is more than 10 minutes old creates a service account or rotates its secret
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required` and no secret was made
+
+#### Scenario: Member invitation with an older sign-in
+
+- **WHEN** an owner or admin whose sign-in is more than 10 minutes old creates an invitation with role `member` or `guest`
+- **THEN** the response is 201
+
+#### Scenario: Step-up in another client
+
+- **WHEN** a third-party client or a personal access token asks for an owner or admin invitation or a service account
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+### Requirement: Recent sign-in for promotions
+
+A promotion outlives the sign-in that made it. Changing a guest or member to `admin` or `owner`, or an admin to `owner`, SHALL require the same step-up. The role the member has when the change is saved decides. Every other role change SHALL NOT. No MCP tool changes roles; one added later SHALL require the same.
+
+#### Scenario: Promotion without a recent sign-in
+
+- **WHEN** an owner whose sign-in is more than 10 minutes old changes a guest or member to `admin` or `owner`, or an admin to `owner`
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required` and the role is unchanged
+
+#### Scenario: Promotion after signing in again
+
+- **WHEN** the owner confirms the sign-in inside the app and the app repeats the request
+- **THEN** the response is 200 with the new role
+
+#### Scenario: Promotion by someone who may not grant the role
+
+- **WHEN** an admin whose sign-in is more than 10 minutes old changes a member to `admin`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`, and nobody is asked to sign in
+
+#### Scenario: Promotion in another client
+
+- **WHEN** a third-party client or a personal access token of an owner changes a member to `admin` or `owner`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and the role is unchanged
+
+#### Scenario: Other role changes with an older sign-in
+
+- **WHEN** an owner whose sign-in is more than 10 minutes old changes an owner to `admin`, or anyone to `member` or `guest`
+- **THEN** the response is 200, unless the household would lose its last owner
 
 ### Requirement: Instance administrators
 
@@ -427,34 +524,172 @@ Being an instance admin SHALL NOT grant membership, tokens, or visibility into a
 - **WHEN** the same admin sends an authorization request with `household` = H
 - **THEN** the client is redirected with OAuth error `access_denied`
 
+### Requirement: Recovery codes offered after the first sign-in method
+
+When a person who had to add a sign-in method has added it and has no unused recovery code, the pages SHALL offer to show a set, with "Later" next to it. Nothing is generated until they ask. The codes can be copied or downloaded, and are never required. While an account has no unused code, `/account/security` SHALL say so.
+
+#### Scenario: Save after set-up or an invitation
+
+- **WHEN** a new account adds its passkey or password
+- **THEN** the next page offers the codes; showing them offers copy, download and "I saved them"
+
+#### Scenario: Later
+
+- **WHEN** the person chooses "Later", or leaves before asking for the codes
+- **THEN** no code exists and `/account/security` reminds them
+
+#### Scenario: Sign-in started by an app
+
+- **WHEN** an app's authorization request sent the person to sign in, they used a recovery code within 10 minutes, and they add a method
+- **THEN** the request resumes afterwards, also after "Later"
+
+#### Scenario: Nothing else chooses where to return
+
+- **WHEN** the browser visits a page while enrolment is pending, or the recovery sign-in carries an authorization request without a valid sign-in marker
+- **THEN** that request is not remembered
+
+#### Scenario: Another sign-in
+
+- **WHEN** the person signs out, or the browser signs in again another way
+- **THEN** the remembered request is forgotten
+
+#### Scenario: Codes already saved
+
+- **WHEN** a person who has unused codes adds a method
+- **THEN** there is no offer
+
+#### Scenario: Web settings
+
+- **WHEN** an account with no unused code opens security settings in the web client
+- **THEN** it is told so, and creating a set asks for no confirmation
+
+#### Scenario: Old codes
+
+- **WHEN** a new set replaces no unused code
+- **THEN** neither the pages nor the web client say that old codes stop working
+
+#### Scenario: No code at hand
+
+- **WHEN** a person opens the recovery-code sign-in page
+- **THEN** it says the person who runs the server can make a recovery link
+
 ### Requirement: Admin-issued account recovery
 
-An instance admin SHALL be able to issue a one-time recovery link for another account, valid 24 hours. This lets the admin take over that account, and the spec accepts it as the price of family-run recovery. Using the link revokes all sessions, refresh families, PATs, app passwords, passkeys, password, TOTP, recovery codes and federated links of the account, then requires a new credential. An audit entry is visible to the account and to the owners and admins of its households.
+An instance admin SHALL be able to make a one-time recovery link for another active person with `POST /api/v1/admin/accounts/{id}/recovery-link`, and revoke an unused one with `DELETE`. Each request needs a first-party `instance:admin` token, the account's flag and authentication within 10 minutes. The link follows the rules of `stube admin recovery-link`: once, one hour, replacing an unused one. An owner's or admin's household role SHALL NOT be enough.
+
+#### Scenario: Used, expired, replaced or revoked link
+
+- **WHEN** a link is opened after it was used, after an hour, after a newer one was made or after it was revoked
+- **THEN** the response is 404 with the generic invalid-link page and nothing changes
+
+#### Scenario: Not an instance admin
+
+- **WHEN** a member, a household owner or admin, a third-party client, or an account whose flag was cleared calls either route
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and no link is made or revoked
+
+#### Scenario: Without step-up
+
+- **WHEN** the admin's authentication is older than 10 minutes
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required` and no link is made or revoked
+
+#### Scenario: Unknown or disabled account
+
+- **WHEN** the ID names no active person
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Nothing to revoke
+
+- **WHEN** an admin revokes a link that was used or revoked, has expired or never existed
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+### Requirement: Power of a recovery link
+
+A recovery link SHALL let whoever opens it take over the account. Continuing ends the account's browser sessions and refresh families and starts a restricted session, which becomes a full one once it adds a passkey or sets a new password and authenticator. Passkeys, an unreplaced password, recovery codes, app passwords, access tokens and linked identities stay, so clients that use them stay connected. The spec accepts this for family-run recovery; the ended sign-ins tell the owner.
 
 #### Scenario: Recovery link used
 
-- **WHEN** the account holder opens a valid recovery link and enrolls a new passkey
-- **THEN** all previous credentials, recovery codes, federated links and tokens are invalid and the new passkey signs in
+- **WHEN** an instance admin makes a link and the person continues from it
+- **THEN** every earlier sign-in of the account has ended, the new session can only add a sign-in method, and the audit entry has `used_at`
+
+### Requirement: No web recovery link for administrators
+
+Both routes SHALL refuse an account that administers the instance, the caller's own included, so no admin can make or cancel another's link; its link comes only from the server host. A link made on the web SHALL stop working when its account becomes an instance admin, or when its maker is disabled, deleted or loses the flag.
+
+#### Scenario: Another administrator or oneself
+
+- **WHEN** either route names an instance admin, also one with an unused link from the server host
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict`, its detail points to the server host, and that link still works
+
+#### Scenario: Rights change while a link waits
+
+- **WHEN** the person becomes an instance admin, or the admin who made the link loses the flag
+- **THEN** opening the link answers 404 and nothing changes
+
+### Requirement: Recovery link secrecy
+
+The server SHALL store only the link's hash and send the link once, with `Cache-Control: no-store`. It ignores `Idempotency-Key` and writes no replay record. No log, listing, audit entry or problem contains the link. No MCP tool exists: `/mcp` tokens never carry `instance:admin`, and credentials stay away from models.
+
+#### Scenario: Retried request
+
+- **WHEN** the request is repeated with the same `Idempotency-Key`
+- **THEN** a new link is made, the first one no longer works, and nothing was stored under the key
+
+#### Scenario: Model asks for a link
+
+- **WHEN** an MCP client lists the tools, or calls `/mcp` with an `instance:admin` token
+- **THEN** there is no recovery tool, and the token is refused with 401
+
+### Requirement: Recovery audit
+
+Each link made SHALL leave its own audit entry with who made it, for whom, when, and when that link was used, which the owners and admins of the person's households read, and a server-log warning naming both accounts by ID.
 
 #### Scenario: Recovery is visible to household owners
 
-- **WHEN** an admin issues a recovery link for a member of household H
-- **THEN** H's owners and admins see an audit entry naming the admin, the account and the time in `GET /api/v1/household/audit/recoveries`
+- **WHEN** an admin makes a recovery link for a member of household H
+- **THEN** H's owners and admins see an audit entry naming the admin, the account and the time, without the link, in `GET /api/v1/household/audit/recoveries`
 
 #### Scenario: Member cannot read recovery audit
 
 - **WHEN** a `member` of H calls `GET /api/v1/household/audit/recoveries`
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
-#### Scenario: Recovery link reused
+### Requirement: Account list for recovery
 
-- **WHEN** a recovery link that was already used is opened
-- **THEN** the page shows the generic invalid-link message and nothing changes
+`GET /api/v1/admin/accounts` SHALL list the people with an account to an instance admin: `id`, `username`, `display_name`, `status`, `instance_admin`, and `recovery_link_expires_at` while an unused link still works. It SHALL NOT contain households, memberships, credentials or the link.
 
-#### Scenario: Non-admin issues a recovery link
+#### Scenario: A waiting link is visible
 
-- **WHEN** an account without the flag calls `POST /api/v1/admin/accounts/{id}/recovery-link`
+- **WHEN** a link was made for a person and not used
+- **THEN** the person's entry has `recovery_link_expires_at`, and it is null once the link was used, expired or was revoked
+
+#### Scenario: Household owner lists accounts
+
+- **WHEN** a household owner without the instance-admin flag calls it
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+### Requirement: Host-issued recovery link
+
+`stube admin recovery-link <username>`, run on the server host, SHALL print a `/recover/<token>` URL for an active person, and nothing SHALL log it. The link works once, for one hour, and replaces an unused one. Continuing from it ends the account's browser sessions and refresh families and starts a restricted session that can only add a sign-in method. Existing credentials stay.
+
+#### Scenario: Locked out owner gets back in
+
+- **WHEN** the operator runs the command and the owner opens the link and continues
+- **THEN** opening alone changed nothing, continuing lets them add a passkey or a password with an authenticator, and every earlier session has ended
+
+#### Scenario: Old, used or replaced link
+
+- **WHEN** a link is opened after an hour, after it was used, or after a newer one was made
+- **THEN** the response is 404 with the generic invalid-link page and nothing changes
+
+#### Scenario: Unknown username
+
+- **WHEN** the command names no active person
+- **THEN** it prints no link and exits with status 1
+
+#### Scenario: Owners see it
+
+- **WHEN** an owner of the account's household reads `GET /api/v1/household/audit/recoveries`
+- **THEN** the entry appears with no `issued_by`, with `used_at` set once the link was used, which the server also logs as a warning
 
 ### Requirement: First-run bootstrap
 

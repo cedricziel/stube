@@ -11,3 +11,6 @@ libjpeg62-turbo  # photos: JPEG decoding and preview encoding
 libraw23  # photos: RAW decoding through libvips
 libvips-tools  # photos: sandboxed image resize, orientation and format conversion
 libwebp7  # photos: WebP thumbnail encoding and decoding
+poppler-utils  # files: sandboxed PDF text extraction (pdftotext) and page rendering (pdftoppm) for search
+tesseract-ocr  # files: sandboxed reading of scanned PDFs for search
+tesseract-ocr-deu  # files: German language data, which also reads English print

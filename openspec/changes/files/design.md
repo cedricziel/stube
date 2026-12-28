@@ -13,7 +13,7 @@ The eight core changes are specified; Files is the first module built on them an
 - External storage that can never expose anything outside its configured root, never writes, and never mass-deletes derived libraries because a disk was unmounted.
 - Data stays readable without Stube: managed bytes are blobs with path hints in blob storage's manifest, and the export writes plain files.
 
-**Non-Goals:** see proposal.md (versions, writable mounts, editable links, WebDAV sync, compatibility dialects, thumbnails).
+**Non-Goals:** see proposal.md (longer histories, writable mounts, editable links, WebDAV sync, compatibility dialects, thumbnails).
 
 ## Decisions
 
@@ -195,7 +195,7 @@ c.add(AuthzTypeDef::new("mount")
 
 **Create from an upload (REST).** The client uploads with blob-storage's resumable upload API (`/api/v1/uploads`, scope `core:write`) and then calls `POST /files {parent, name, blob: <blake3>, media_type?, on_conflict?, modified_at?}` (scopes `files:write` + `core:write`). In one `HouseholdTx`: check `edit` on the parent, validate the name, lock the parent, insert the node, write the `parent` tuple, call `Blobs::reference(tx, principal, hash, file_gid, Grant::Claim, hint)`, record the change, publish `file.created`, record the activity and enqueue indexing. The change and the event are written in the settlement transaction that stores the size and media type, so the event carries both; a settlement that fails leaves the file unrecorded until the retry settles it, which is the recoverable `500` below. `Grant::Claim` fails with `NotFound` unless the caller's account holds a claim on that blob, so a client cannot attach a hash it never uploaded (blob-storage review finding 4). The blob's `media_type` is used when the request has none; otherwise `mime_guess` from the name; otherwise `application/octet-stream`. The reference hint is `<space name or "home-<account uuid>">/<path>`; it is refreshed by a debounced job after renames and moves (D10).
 
-**Replace.** `PUT /files/{id}/content {blob}` with optional `If-Match`; references the new blob, releases the old one (`Blobs::release(tx, file_gid, Some(old))` unless equal), bumps `content_version`, publishes `file.updated` with `changed: ["content"]`.
+**Replace.** `PUT /files/{id}/content {blob}` with optional `If-Match`; references the new blob, releases the old one (`Blobs::release(tx, file_gid, Some(old))` unless equal), bumps `content_version`, publishes `file.updated` with `changed: ["content"]`. On a distinct Home overwrite, Files first references the displaced bytes on a separate private history object (files-version-history).
 
 **Server-side writes** (MCP `files_write`, WebDAV `PUT`, copy from external) stream into `Blobs::put(scope, body, None, media_type)` outside any transaction and attach with `Grant::Receipt`. Quotas apply through `put`'s reservation (507 `insufficient-storage`).
 
@@ -205,7 +205,7 @@ c.add(AuthzTypeDef::new("mount")
 - `Content-Disposition`: `attachment; filename="<ascii fallback>"; filename*=UTF-8''<pct-encoded>` (RFC 6266). `?disposition=inline` is honoured only for an allow list (`image/png|jpeg|gif|webp|avif`, `audio/*`, `video/*`, `application/pdf`, `text/plain`); `text/html`, `image/svg+xml`, XML and anything else are always `attachment`.
 - Always `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; img-src 'self'; media-src 'self'`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private, no-cache`. The shell shares the origin, so a stored file must never run script there.
 
-**Archive.** `GET /folders/{id}/archive` streams a ZIP (stored entries, ZIP64, UTF-8 names, data descriptors) built while walking the subtree in batches of 500 with `check_batch(view)`; entries the caller cannot view are left out silently, external entries that fail to open are left out and listed in a trailing `_stube-skipped.txt` (with the first free numeric suffix when that name already exists). Managed names retain their validated UTF-8 spelling. Group 9.3 streams managed blobs; Files task 24.3 later routes external entries through the safe opener. Until that task lands, all external entries are listed as skipped. OpenAPI describes the successful body as `application/zip` binary, and the generated Dart client exposes it as a byte stream. Disposition `attachment; filename="<folder>.zip"`. No `Content-Length`, no ranges.
+**Archive.** `GET /folders/{id}/archive` streams a ZIP (stored entries, UTF-8 names, data descriptors, ZIP64 only where a field needs it as change `zip-unpack-compat` specifies) built while walking the subtree in batches of 500 with `check_batch(view)`; entries the caller cannot view are left out silently, external entries that fail to open are left out and listed in a trailing `_stube-skipped.txt` (with the first free numeric suffix when that name already exists). Managed names retain their validated UTF-8 spelling. Group 9.3 streams managed blobs; Files task 24.3 later routes external entries through the safe opener. Until that task lands, all external entries are listed as skipped. OpenAPI describes the successful body as `application/zip` binary, and the generated Dart client exposes it as a byte stream. Disposition `attachment; filename="<folder>.zip"`. No `Content-Length`, no ranges.
 
 ### D8. Copy
 
@@ -247,10 +247,13 @@ Declared `EventType`s, all `client_visible: false` and therefore without a `read
   "name": "IMG_0042.HEIC", "path": "Photos/Pixel 9/IMG_0042.HEIC",
   "media_type": "image/heic", "size": 2345678, "modified_at": "2026-12-05T10:00:00Z",
   "origin": "managed", "blake3": "3fa9…", "mount": null,
-  "content_version": 3, "live": true, "changed": ["content"], "account": null }
+  "content_version": 3, "live": true, "changed": ["content"], "account": null,
+  "written_by": "stube:core:account:0190…" }
 ```
 
 `account` (additive, `photos-family-albums` 2.3) is `stube:core:account:<uuid>` for a node in a home space and `null` otherwise, in file and folder data alike, so a module can tell whose home a file is in without asking.
+
+`written_by` (additive, `photos-library-import` D7) is in file data only: the global ID of the account or the upload link that wrote the content, or `null` where that is unknown (files from before the column, and on mounts). It is `nodes.written_by` (migration 17), set when content is stored. A copy, a move and a restore keep it, and so does an earlier save (`previous_versions`, `note_versions`).
 
 - `origin: "external"` rows have `blake3: null` and `mount` set. Other modules read the bytes of every file, managed or external, through `ctx.content()` (D15) and key derived data on `content_version` or `ContentRead.meta.etag`; they never reference Files' blobs themselves.
 - `path` is informative at event time; an ancestor's rename or move emits no per-file event. Subscribers key on `id`, and keep folder-derived data (such as a stored folder path) current from folder events.
@@ -442,7 +445,7 @@ Format `{name: "files", standard: "plain files", ext: "*"}`. Household export wr
 Behaviour is specified in `files-web-ui`; implementation follows client-architecture's module UI contract (ES module `mount(el, ctx) -> { unmount() }`, served at `/ui/modules/files/<hash>.js`, framework-neutral; Files uses Svelte 5 through the import map). Key choices:
 
 - **Views:** sidebar (Home, shared spaces, Shared with me, Trash per space, Mounts for admins), main pane (list or grid, sortable columns name/modified/size/kind, virtualised for 10 000+ rows, paging with the sealed cursor), breadcrumb bar, details panel (metadata, sharing, activity for the node), upload queue.
-- **Live updates:** subscribes to `StateChange` through the shell and calls `/changes` for the displayed space.
+- **Live updates:** subscribes to `StateChange` through the shell and calls `/changes` for the displayed space. Until the shell delivers the shared event stream (client-architecture group 22), the same follower checks the displayed space ten seconds after a successful catch-up in a visible tab and on return to the tab. It uses the same opaque state, single in-flight request and retry backoff. An empty delta never triggers a listing. A denied space check rechecks the folder itself, which may have a separate grant. This covers folders under a visible space root. Per-share collections remain an open question.
 - **Upload:** drag-and-drop of files and folders from the OS (DataTransfer items, `webkitGetAsEntry` directory traversal, created as `POST /folders` ensure-path then uploads), the picker, and paste; resumable through the shell SDK's upload client (or a Files-local client implementing blob-storage's protocol if the SDK has none); 3 parallel uploads, BLAKE3 computed in a worker for `Stube-Blake3`. The queue lives in module scope, which the shell keeps because it imports each bundle once per page, so it keeps running when every Files window is closed; it reports through `ctx.progress(taskId, {label, done, total})`, which the shell renders in the tray (F7). It does not use a background surface, so it never displaces the music mini-player.
 - **Drag between windows:** dragging nodes sets `application/x-stube-object` with global IDs; dropping onto a folder moves (copy with Ctrl/Option); dropping `stube:files:file:*` IDs from other windows works the same; other object types are refused with a visible hint.
 - **Move without dragging:** a "Move to…" button (shown while items are selected) and an action-sheet row open `MoveDialog`, a folder browser built from the listing, path and spaces calls the window already makes, with a "Move here" button for the folder shown. It reuses `moveNode` and gives each item one `Idempotency-Key` for the attempt, kept for "Try again" and dropped when the destination or the items change; a retry sends only the items not yet moved. It checks `delete` on the items when it opens and `edit` on the destination it shows through `POST /api/v1/authz/check`, only to disable the button early; the server's answer to the `PATCH` stays authoritative. No endpoint, SDK member or contract version changes (A8 in `mobile-apps`).
@@ -540,7 +543,7 @@ Client-architecture's instance Admin app renders an "External storage" section f
 
 ### D26. Notifications (Part C)
 
-Files declares the `notify` capability and contributes one `NotificationKind`. Share notifications are not Files' job: the core's `core.share-received` already notifies on every share, including files and folders, so Files contributes no "shared with you" kind (verification pass, Part C).
+Files declares the `notify` capability and contributes the `NotificationKind` `files.mount-unavailable` here. The second kind, `files.folder-shared`, is specified and built by notifications-and-outbound (D13 and group 33); the core derives no share notice.
 
 | kind                        | category (title)          | defaults (in-app / push / email) | urgency | sent when                                                                                       | recipients                                                                     |
 | --------------------------- | ------------------------- | -------------------------------- | ------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -580,7 +583,7 @@ Server-side event data and snapshot records keep the full path and parent for tr
 - **mobile-apps:** the Photos app's backup uses `POST /api/files/v1/folders {space: "home", path: "Photos/<device name>", ensure: true}` (one flat device folder, F31), then uploads and `POST /files` with `on_conflict: "fail"`, treating a 409 whose `existing` file has the same `blake3` as already backed up (`skip_if_same` does the same in one call); listings carry `blake3`; it needs `files:write` and `core:write` scopes.
 - **client-architecture:** the module UI contract members Files relies on (window title and badge setters, open other objects by global ID with open-with dispatch by MIME type, `application/x-stube-object` drag and drop, `ctx.progress` for the upload queue, `StateChange` subscription), the public share page `/s/#<token>` that mounts the Files bundle in link mode, the household Apps admin showing `content_reads`, and an "External storage" section in the instance Admin app on the D25 routes.
 - **distribution:** the TrueNAS app maps each external mount's host dataset read-only into the container at the configured `path`, may map an optional `households` list, uses the id rule `^[a-z0-9][a-z0-9-]{0,23}$`, and documents raising `fs.inotify.max_user_watches`.
-- **notifications-and-outbound:** the `files.mount-unavailable` kind (category `storage`); share notifications for files and folders stay with the core's `core.share-received`.
+- **notifications-and-outbound:** the `files.mount-unavailable` kind (category `storage`); the `files.folder-shared` kind (category `sharing`) is its group 33.
 - **core-foundation:** a module needs read access to `server.data_dir`, `blobs.path`, `blobs.staging_dir` and `server.master_key_file` to refuse overlapping mount paths (D14); either `validate_config` receives them or the core performs this check for any module-declared host path.
 
 ## Risks / Trade-offs

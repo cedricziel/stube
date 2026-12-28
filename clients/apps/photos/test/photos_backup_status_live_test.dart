@@ -24,6 +24,7 @@ import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/run_card.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/upload_pipeline.dart';
@@ -55,6 +56,9 @@ RunProgress _p({
   int? bytesTotal,
   String? stop,
   String? holding,
+  int? left,
+  int over = 0,
+  int? already,
 }) => RunProgress(
   runId: run,
   phase: phase,
@@ -65,7 +69,9 @@ RunProgress _p({
   itemsFailed: failed,
   itemsWaiting: waiting,
   itemsActive: active,
-  alreadyBackedUp: null,
+  alreadyBackedUp: already,
+  itemsLeft: left,
+  itemsOver: over,
   bytesDone: bytes,
   bytesTotal: bytesTotal,
   stopReason: stop,
@@ -226,6 +232,33 @@ void main() {
     tearDown(() async {
       controller.dispose();
       await ledger.close();
+    });
+
+    test('what_is_left_is_the_number_the_phone_shows', () async {
+      await controller.refresh();
+      final report = _p(
+        found: 9,
+        done: 5,
+        failed: 1,
+        already: 2,
+        left: 288,
+        over: 12,
+      );
+
+      controller.runObserver(report);
+
+      final progress = now().progress!;
+      expect((progress.leftItems, progress.totalItems), (288, 300));
+      expect(progress.doneItems, 7, reason: 'what the server had is done too');
+      expect(runCardWords(report), '${progress.leftItems} left');
+    });
+
+    test('a_run_with_nothing_to_do_only_looks_through_the_library', () async {
+      await controller.refresh();
+
+      controller.runObserver(_p(left: 0));
+
+      expect(now().progress!.totalItems, isNull);
     });
 
     test('a_report_before_the_library_is_read_has_no_total', () async {
@@ -542,6 +575,22 @@ void main() {
           },
         );
       }
+
+      test(
+        'a_run_that_ended_system_full_says_more_goes_out_next_time',
+        () async {
+          await cleanScan();
+          controller.runObserver(_p(found: 1, total: 1, active: 1));
+
+          controller.runObserver(_end(1, stop: 'system-full', total: 1));
+          await pumpEventQueue();
+
+          expect(now().hold, PhotosBackupHold.systemFull);
+          expect(now().phase, PhotosBackupPhase.waiting);
+          expect(now().holdEnded, isTrue);
+          expect(now().isClean, isFalse, reason: 'never up to date');
+        },
+      );
 
       test('a_known_hold_is_shown_at_once', () async {
         await cleanScan();
@@ -1054,7 +1103,7 @@ void main() {
         running = start();
       });
       await until(tester, (s) => s.progress?.doneItems == 2);
-      expect(find.text('Backing up 2 of 3'), findsOneWidget);
+      expect(find.text('1 left'), findsOneWidget);
       expect(find.text('20 B of 30 B'), findsOneWidget);
       await tester.runAsync(() async {
         linker.holdFor['IMG_1.jpg']!.complete();
@@ -1066,7 +1115,7 @@ void main() {
       expect(end.phase, PhotosBackupPhase.idle);
       expect(end.isClean, isTrue);
       expect(end.lastRun, isNotNull);
-      expect(find.text('Backup is up to date'), findsOneWidget);
+      expect(find.text('All backed up'), findsOneWidget);
       final first = seen.firstWhere((s) => s.progress != null).progress!;
       expect(
         (first.doneItems, first.totalItems),
@@ -1119,7 +1168,7 @@ void main() {
           await controller.refresh();
         });
         await show(tester);
-        expect(find.text('Backup is up to date'), findsOneWidget);
+        expect(find.text('All backed up'), findsOneWidget);
         final read = reads.holdRead(reads.reads);
 
         controller.runObserver(_p(found: 1, total: 1, active: 1));
@@ -1165,7 +1214,7 @@ void main() {
         _p(found: 3, total: 3, done: 1, bytes: 10, bytesTotal: 30),
       );
       await tester.pump();
-      expect(find.text('Backing up 1 of 3'), findsOneWidget);
+      expect(find.text('2 left'), findsOneWidget);
       expect(find.text('10 B of 30 B'), findsOneWidget);
       await leave(tester);
     });
@@ -1236,7 +1285,7 @@ void main() {
 
       controller.runObserver(_p(found: 2, total: 2, done: 1, active: 1));
       await until(tester, (s) => s.phase == PhotosBackupPhase.backingUp);
-      expect(find.text('Backing up 1 of 2'), findsOneWidget);
+      expect(find.text('1 left'), findsOneWidget);
       await leave(tester);
     });
 

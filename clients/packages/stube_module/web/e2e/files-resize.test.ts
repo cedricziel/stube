@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterEach, beforeAll, afterAll, describe, expect, it } from "vitest";
 import { type Api, type Backend, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
-import { filesHostPage, openFilesHost, type Posted } from "./files-host.ts";
+import { filesHostPage, openFilesHost, type Posted, toolbar } from "./files-host.ts";
 
 const WIDE = { width: 1024, height: 768 };
 const COMPACT = { width: 390, height: 844 };
@@ -135,7 +135,7 @@ describe("the real Files bundle across a resize in the host page", () => {
     const loads = listRequests(REPORTS);
     const scrolled = await scrollList();
     await row(PICKED.name).click();
-    await page.getByRole("button", { name: "Details" }).click();
+    await toolbar(page, "Details");
     await detailsPane().waitFor();
     expect(await row(PICKED.name).isVisible()).toBe(false);
 
@@ -149,8 +149,8 @@ describe("the real Files bundle across a resize in the host page", () => {
     expect(posted.filter((m) => m.method === "navigate")).toHaveLength(navigations);
     expect(listRequests(REPORTS)).toBe(loads);
 
-    // Only the next Back leaves for the parent.
-    await page.getByRole("button", { name: "Back" }).click();
+    // Only the next step leaves for the parent; in the app's page it reads as going up.
+    await page.getByRole("button", { name: "Up a folder" }).click();
     await expect
       .poll(() => posted.filter((m) => m.method === "navigate").at(-1)?.args["path"])
       .toBe(`/folder/${HOME}`);

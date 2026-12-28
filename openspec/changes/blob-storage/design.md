@@ -160,6 +160,7 @@ max_upload_size = "64GiB"
 upload_expiry = "24h"
 claim_ttl = "24h"
 gc_grace = "7d"
+gc_delete = false                 # false: collection only reports what it would free
 scrub_interval = "30d"            # "0" disables, with a warning
 scrub_rate = "50MiB/s"
 default_household_quota = "unlimited"
@@ -292,7 +293,7 @@ Counters change in the same transaction as the rows they summarize. Every decrem
 
 Instance scope may select, update and delete these rows but not insert them. Instance jobs that create rows (`expire-uploads` resuming a `committing` upload, scrub recreating a missing usage row) do those writes in a `HouseholdTx` for the row's household, as the commit path does.
 
-Rollback follows R23: restore the pre-upgrade backup and run the previous binary. Blob objects are never rewritten in place, so a restored database finds its objects. Objects written after the backup become orphans, and scrub removes them (decision 6).
+Rollback follows R23: restore the pre-upgrade backup and run the previous binary. Blob objects are never rewritten in place, so a restored database finds its objects. Objects written after the backup become orphans, and orphan cleanup removes them (decision 6).
 
 ### 5. Write path: publish outside the lock
 
@@ -311,7 +312,7 @@ The upload path and `put` share one commit sequence. The bytes go to the backend
 
    For every "→ publish" case, set the upload to `committing` with `result_hash`, commit, and release the advisory lock.
 
-4. **Publish.** Without any lock, copy the staged file to the final key, then `head` it to confirm the size. Content-addressed writes are idempotent, so two concurrent publishers write the same bytes. If publishing fails, the commit gives up under the lock: it deletes the `pending` row it inserted, and the bytes it added to household usage, unless a reference, claim, charge or `committing` upload holds the blob. A held blob goes back to `missing` for the next upload to heal. A failed multipart publish is aborted.
+4. **Publish.** Without any lock, copy the staged file to the final key, then `head` it to confirm the size. Content-addressed writes are idempotent, so two concurrent publishers write the same bytes. If publishing fails, the commit gives up under the lock: it deletes the `pending` row it inserted, and the bytes it added to household usage, unless a reference, claim, charge or another `committing` upload holds the blob. A held blob goes back to `missing` for the next upload to heal. A failed multipart publish is aborted.
 5. **Finish.** In one `HouseholdTx`:
    - `UPDATE blobs SET state='present', last_verified_at=now(), pending_since=NULL WHERE state IN ('pending','present')`.
    - Upsert the claim, and insert the `blob_charges` row (adding to account usage only if the row is new).
@@ -319,7 +320,15 @@ The upload path and `put` share one commit sequence. The bytes go to the backend
    - Write the `upload.completed` outbox row, then commit.
    - Delete the staging file.
 
+   If this transaction fails, the upload is still `committing`, with its reservation and its staging file, and nothing is claimed or charged.
+
+Every transaction on this path takes its locks in one order: the advisory lock, the blob row, the upload row, the household's usage row, then the account's usage row. Cancel and expiry follow it from the upload row on. Creation reserves first and then inserts its upload row, which no other transaction can hold yet.
+
 GC (decision 6) never selects a `pending` row, so no object can be deleted between steps 3 and 5. Orphan cleanup skips any key that has a row. If the server crashes in step 4, the upload stays `committing`. The expiry job resumes the commit from the staging file if it still exists. If it does not, the job deletes the `pending` row, under the lock, when no other upload is `committing` with that hash, and fails the upload.
+
+The job resumes only a file that holds the whole upload. A single-request upload is `committing` while its body arrives, so a crash can leave its file cut short, and that must never be stored as if it were complete. The file must hash to `result_hash`. If the crash came before that was recorded, the file must be exactly as long as the recorded `offset`, which must be above 0. In both cases it must also match a declared length and the digests the client sent. Any other file is deleted and the upload fails. A resume that fails is repeated by the next run until the upload is past `upload_expiry`; then the job gives the upload up and releases what it holds.
+
+**The upload row holds what the upload has reserved.** An upload of unknown length, or a single-request upload, reserves up to 8 MiB more at a time as the bytes arrive, and each step adds to `uploads.reserved` in the transaction that adds to the counters. Whoever ends the upload (completion, failure, cancel or expiry) releases exactly that. A crash between reserving and recording the offset therefore leaves nothing that no row accounts for. A `put` has no upload row; scrub reconciles what a crash leaves there.
 
 **Quota reservation** is atomic (review finding 8). One statement per level, household first and then account, in one transaction:
 
@@ -362,28 +371,51 @@ Any grant failure returns `NotFound`.
 
 Two concurrent releases of the last two references now serialize on the row lock, so the second one sees no references and sets the hint. As a second line of defense, scrub sets `unreferenced_since` on any row that has neither references nor the hint.
 
-**GC** (`core.blobs.gc`, hourly instance job, `InstanceTx`):
+**Claim expiry** (part of `core.blobs.expire-uploads`): in batches of 500 per household, each in its own `HouseholdTx`:
+
+- Take expired claims with their blob rows, `FOR UPDATE SKIP LOCKED`. A blob that is being referenced, released or committed is left for the next run.
+- Delete those claims.
+- Then, in a new statement, drop the charges as `release` does. An account that still references the blob keeps paying, and other accounts' claims and charges stay.
+
+Blob rows, references and objects are not touched: GC decides about them. The job waits for an account's usage row for at most 500 ms, less than PostgreSQL's deadlock check. If a request holds that row and waits for one of the batch's blobs, the job gives up and tries again, not the request.
+
+A client that uploaded content but attaches it only after its claim has gone gets `NotFound`, and check reports the hash as absent, so it sends the bytes again.
+
+**GC** (`core.blobs.gc`, hourly job on the server's upload queue). Unless `gc_delete` is set it only counts what the condition below matches, logs it and sets the gauges `stube_blobs_gc_reclaimable_objects` and `_bytes`. With it, one run takes at most 500 candidates and stops after two minutes, on cancellation or at the first object it cannot delete:
 
 ```
-for hash in SELECT … WHERE unreferenced_since < now() - gc_grace AND state <> 'pending' LIMIT 500:
-  pg_advisory_lock(k)
-  BEGIN
-    SELECT … FOR UPDATE SKIP LOCKED                      -- skip rows a reference holds locked
-    if state = 'pending' or EXISTS refs: (clear hint if refs) COMMIT; continue
-    if EXISTS claims WHERE expires_at > now(): COMMIT; continue
-    DELETE claims, charges (subtract account usage), blob row (subtract household usage)
-  COMMIT
-  object_store.delete(key)                               -- still under the advisory lock
-  pg_advisory_unlock(k)
+for hash in SELECT … WHERE collectable ORDER BY unreferenced_since LIMIT 500:
+  BEGIN guard                                            -- instance transaction
+    pg_try_advisory_xact_lock(k)                         -- busy: keep
+    BEGIN                                                -- household transaction
+      SELECT … FOR UPDATE SKIP LOCKED                    -- skip rows a reference holds locked
+      SELECT … WHERE collectable                         -- again, under both locks; else keep
+      DELETE claims, charges (subtract account usage), blob row (subtract household usage)
+    COMMIT
+    object_store.delete(key)                             -- still under the advisory lock
+  END guard
+
+collectable = state <> 'pending' AND unreferenced_since < now() - gc_grace AND no reference
+              AND no unexpired claim AND no committing upload of this hash
 ```
+
+The advisory lock is held by a second transaction rather than the session, so a crash, an error or a dropped request releases it and no pooled connection keeps it. A commit starts an unreferenced blob's grace again, also when the content was already stored, so that it cannot be collected between the upload and the reference to it.
+
+A database backup older than `gc_grace` can refer to objects that are gone.
 
 A blob is therefore collected only when it has had no reference for `gc_grace` and has no unexpired claim. That matches the spec (review finding 6). Claims are never extended on an unreferenced blob: check (decision 10) grants or extends a claim only for a blob the account already references, and only an upload completion creates a claim on an unreferenced blob. A client therefore cannot keep a blob alive by calling check repeatedly.
 
 **Scrub** (`core.blobs.scrub`, continuous instance job):
 
 - **Re-hash.** Read the object and hash it without holding a lock, remembering the `last_verified_at` value seen at the start. Then `UPDATE … SET state='corrupt' WHERE state='present' AND last_verified_at IS NOT DISTINCT FROM $seen`. A heal that finished during the read has set `last_verified_at = now()`, so the stale update matches nothing (review finding 10).
-- **Orphan objects** (review finding 2). List the household prefix. For each key with no row, take the advisory lock, re-check that there is still no row, `head` the object, and delete it only if its `last_modified` is older than `gc_grace`. A concurrent upload inserts its `pending` row (under the same lock) before it publishes, so scrub either sees the row or deletes before the upload's publish rewrites the object.
 - **Counters.** Reconcile usage counters and `unreferenced_since`.
+
+**Orphan cleanup** (`core.blobs.gc-orphans`, hourly instance job; a finished pass is followed by the next a day later). It shares `gc_delete` (report only by default) and `gc_grace` with GC, and does not wait for the re-hash scrub.
+
+- **Objects** (review finding 2). List `v1/`, continuing after the last key a bounded run handled. For each `v1/<household>/<aa>/<bb>/<hash>` of a known household with no row: try the advisory lock (busy keeps it), re-check that there is no row and no `committing` upload, and delete only if its `last_modified` is older than `gc_grace`. A concurrent upload inserts its `pending` row under the same lock before it publishes, so cleanup either sees the row or deletes before the publish writes the object.
+- **Count first, and a limit.** Removal needs a finished whole pass since the server started (the count is in memory), and that pass and the current one must each have seen at most 100 objects without a row. Objects of every age count, because the uploads a restored database lost would otherwise pass the grace a few at a time. A batch is counted before any of it is removed. Over the limit nothing is removed, a warning names a restored or copied database, and `stube_blobs_gc_orphan_removal_blocked` is 1. No setting overrides it.
+- **Staging files.** `<staging_dir>/<household>/<upload>.part` of a known household, older than `gc_grace`, with no upload in state `open` or `committing`. A module put has no upload row. It locks its staging file before polling the stream and through publication. Cleanup tries a conflicting file lock without waiting and holds it through removal. A process exit releases the lock so abandoned files remain collectible.
+- **Containment.** The local backend and the staging directory are walked without following links (the `object_store` local listing follows them). Anything that does not parse, or belongs to an unknown household, is counted and kept, so an empty or unrelated database removes nothing.
 
 The race cases:
 
@@ -392,7 +424,7 @@ The race cases:
 - **Upload against orphan cleanup.** Covered above.
 - **Release against release.** Serialized by `FOR UPDATE`.
 - **Scrub against heal.** Guarded by `last_verified_at`.
-- **Crash between GC's commit and its object delete.** Leaves an orphan, which scrub removes.
+- **Crash between GC's commit and its object delete.** Leaves an orphan, which orphan cleanup removes.
 
 ### 7. Upload state machine
 
@@ -408,7 +440,13 @@ The race cases:
 
 `committing` is internal. HEAD reports `Upload-Complete: ?0` with the final offset, and appends get 409 `conflict` until `complete`. A request to an upload that is `cancelled`, `expired` or `failed`, or that does not exist, gets 404 `not-found`, so other accounts cannot tell these states apart.
 
-Only one append runs per upload at a time. An in-process registry of per-upload `tokio::sync::Mutex` is acquired with `try_lock`, and a concurrent append gets 409 `conflict`. The body streams outside any transaction. The upload row is locked only for the short offset update after `fsync`.
+Only one append runs per upload at a time. An in-process registry of per-upload `tokio::sync::Mutex` is acquired with `try_lock`, and a concurrent append gets 409 `conflict`. The body streams outside any transaction. The upload row is locked only for the short offset update after `fsync` and, while the length is unknown, for each reservation step. A single-request upload is `committing` while its body arrives, so it holds the same mutex until its request ends. The mutex holds no database connection. When the connection drops, the request ends and with it any chance that it completes the upload later.
+
+The expiry job takes the same lock before it expires an upload and skips one that is in use: a body can take longer than `upload_expiry` to arrive, which `last_activity_at` does not show. It then re-checks the state and the idle time under the row lock, so a cancel and the job never both release a reservation. It deletes the staging file before it releases the reservation. If the file cannot be deleted, the upload stays `open`, its bytes stay accounted for, and the next run tries again.
+
+The same job purges finished uploads. "At once" for a cancelled upload means the next run, at most 15 minutes later; it answers 404 either way. The 24 hours of the others count from the moment they finished. The purge first deletes a staging file that was left behind, and keeps the row if that fails. It skips an upload whose lock is held, because an append can still be writing when its upload is cancelled.
+
+The job runs only in the server, on the queue `core-uploads`. `stube worker` is another process: it doesn't see the mutexes, so it could expire an upload that is still arriving, and its staging directory may be a different one. The server refuses `run_in = "worker"` for this queue, and a worker refuses to start with it.
 
 The 104 interim response is not sent in v1, because hyper 1.x has no server API for arbitrary 1xx responses. The draft makes 104 a SHOULD (§6.2). Without 104, a single-request upload (`POST` with `Upload-Complete: ?1`) cannot be resumed: if it breaks off, the client starts over. The Dart client therefore always creates the upload with an empty body and then appends.
 
@@ -486,6 +524,7 @@ Jobs (`RecurringJob`, instance scope):
 | Job                         | Schedule                                                                                                                                          |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `core.blobs.gc`             | hourly                                                                                                                                            |
+| `core.blobs.gc-orphans`     | hourly; a new pass at most daily                                                                                                                  |
 | `core.blobs.expire-uploads` | every 15 min. Also resumes or fails `committing` uploads, purges terminal uploads older than 24 h, and deletes expired claims (adjusting charges) |
 | `core.blobs.scrub`          | continuous, token bucket `scrub_rate`                                                                                                             |
 | `core.blobs.manifest`       | daily, plus a debounced enqueue (dedup key per household, 10 min delay) after reference changes                                                   |

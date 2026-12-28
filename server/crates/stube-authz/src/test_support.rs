@@ -105,6 +105,9 @@ pub(crate) fn test_schema() -> crate::CompiledSchema {
             .structural_relation("parent")
             .relation("owner", [S::ACCOUNT])
             .relation("editor", S::SHAREES)
+            .relation("uploader", [S::LINK])
+            .permission("submit", ["edit", "uploader"])
+            .share_role("uploader", "submit")
             .relation("viewer", S::SHAREES_AND_LINK)
             .permission("edit", ["owner", "editor", "parent->edit"])
             .permission("view", ["viewer", "edit", "parent->view"])
@@ -112,13 +115,26 @@ pub(crate) fn test_schema() -> crate::CompiledSchema {
             .permission("share", ["owner", "parent->share", "household:manage"])
             .visibility("view")
             .share_role("viewer", "view")
-            .share_role("editor", "edit"),
+            .share_role("editor", "edit")
+            .leavable(),
         AuthzTypeDef::new("note")
             .relation("folder", [S::type_("files/folder")])
             .relation("commenter", [S::ACCOUNT])
             .permission("view", ["folder->view"])
             .permission("comment", ["commenter", "folder->edit"])
             .permission("manage", ["folder->share"])
+            .visibility("view"),
+        AuthzTypeDef::new("shelf")
+            .relation("owner", [S::ACCOUNT])
+            .relation("viewer", [S::ACCOUNT, S::HOUSEHOLD_EDIT])
+            .members_only_relation("viewer")
+            .permission("view", ["viewer", "owner"])
+            .permission("share", ["owner"])
+            .visibility("view")
+            .share_role("viewer", "view"),
+        AuthzTypeDef::new("book")
+            .relation("shelf", [S::type_("files/shelf")])
+            .permission("view", ["shelf->view"])
             .visibility("view"),
     ];
     let core = crate::builtins::builtins();

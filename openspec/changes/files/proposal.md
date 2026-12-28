@@ -21,7 +21,7 @@ Files is the first MVP must-have and the source of truth for bytes (MVP brief, d
 - **SDK addition (core).** A new contribution kind `ContentSource` and a `ctx.content()` service so a module can read the bytes of another module's object by global ID without calling it. Files contributes the source for `files/file`; Photos and Music need it to read every file, including external files, which have no blob. Reads require an explicit `content_reads` manifest declaration shown to household admins, and `read_for` serves a principal through a related object of the reading module (Photos' album viewers). Amends core-foundation and blob-storage; additive, next contract minor.
 - **Writes from job and event scopes (core).** `Authz::write_scoped`, `Authz::remove_object_scoped` and `Blobs::reference_scoped` (receipt only) let module jobs and subscribers write tuples for their own types and attach blobs they stored; Files, Photos and Music need them (amends authorization and blob-storage).
 - **Instance-admin routes and instance settings (core).** Modules can serve `instance:admin` routes under `/api/v1/admin/<module>/` and keep one instance-wide settings document; Files uses them so an instance admin can allow households to use a mount from the Admin app (amends api-gateway and core-foundation).
-- **Notifications.** Kind `files.mount-unavailable` (to household owners and admins); share notifications come from the core's `core.share-received`.
+- **Notifications.** Kind `files.mount-unavailable` (to household owners and admins); a notice for a shared folder is Files' `files.folder-shared` (notifications-and-outbound D13 and group 33).
 - **Web UI bundle** (`/ui/modules/files/<hash>.js`) behind client-architecture's module UI contract: space sidebar, list and grid views, breadcrumbs, details panel, trash, shared with me, mount administration; drag-and-drop upload of files and folders with a resumable upload queue that outlives the window; drag between windows with `application/x-stube-object`; a complete keyboard model; open-with by MIME type.
 
 ## Capabilities
@@ -100,7 +100,7 @@ Sharing and share links use authorization's existing `/api/v1/shares` and `/api/
 
 ## Non-goals
 
-- File versions (a replaced blob is released; blob-storage's GC grace is the only recovery window).
+- Longer version histories. The files-version-history change keeps one displaced save in Home.
 - Writable external mounts, external mounts over SMB/NFS/S3 clients inside Stube (the host mounts them), and indexing external file content hashes.
 - Editable share links (upload into a shared folder by link), link passwords beyond what authorization provides, and per-link download limits.
 - WebDAV sync (RFC 6578), quota properties (RFC 4331), ACL (RFC 3744) and depth-infinity PROPFIND; "shared with me" is not exposed over WebDAV.

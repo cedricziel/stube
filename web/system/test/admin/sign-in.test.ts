@@ -258,7 +258,7 @@ describe("Admin: sign-in", () => {
     expect(entry?.textContent).toContain("Used");
   });
 
-  it("recovery_by_deleted_account_still_listed", async () => {
+  it("recovery_without_a_known_issuer_still_listed", async () => {
     openAdmin({
       route: "/sign-in",
       api: {
@@ -271,9 +271,7 @@ describe("Admin: sign-in", () => {
     const audit = within(
       await screen.findByRole("list", { name: "Recovery links" }),
     );
-    expect(
-      audit.getByText(/A deleted account issued a recovery link for Ada/),
-    ).toBeTruthy();
+    expect(audit.getByText(/A recovery link was made for Ada/)).toBeTruthy();
     expect(audit.getByText(/Not used/)).toBeTruthy();
   });
 

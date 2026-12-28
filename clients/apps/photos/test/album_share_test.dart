@@ -158,7 +158,7 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> openAlbum(WidgetTester tester, {bool canShare = false}) async {
+  Future<void> openAlbum(WidgetTester tester) async {
     final session = await albumSession(
       tester,
       accountId: _alex,
@@ -166,7 +166,6 @@ void main() {
       household: _household,
     );
     OwnerAlbumsSection section() => OwnerAlbumsSection(
-      canShare: canShare,
       session: session,
       httpClient: home.client,
       isSessionActive: (_) => true,
@@ -185,7 +184,7 @@ void main() {
   }
 
   Future<void> openSharing(WidgetTester tester) async {
-    await openAlbum(tester, canShare: true);
+    await openAlbum(tester);
     await tap(tester, find.byTooltip('Share album Hillside'));
   }
 
@@ -194,10 +193,9 @@ void main() {
     matching: find.text(action),
   );
 
-  testWidgets('sharing_is_offered_only_when_switched_on', (tester) async {
+  testWidgets('an_owner_is_offered_sharing', (tester) async {
     await openAlbum(tester);
-    expect(find.byTooltip('Refresh album contents'), findsOneWidget);
-    expect(find.byTooltip('Share album Hillside'), findsNothing);
+    expect(find.byTooltip('Share album Hillside'), findsOneWidget);
   });
 
   testWidgets('people_are_offered_before_the_whole_household', (tester) async {
@@ -229,6 +227,7 @@ void main() {
 
     home.notShown = 0;
     await tap(tester, action('Remove', 'Bea'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
     expect(find.text('Others see every photo in this album.'), findsOneWidget);
   });
 
@@ -243,7 +242,7 @@ void main() {
 
   testWidgets('a_member_gets_and_loses_access', (tester) async {
     await openSharing(tester);
-    expect(find.text('Only you'), findsOneWidget);
+    expect(find.text('Not shared with anyone at home'), findsOneWidget);
     expect(find.text('Alex'), findsNothing);
     expect(find.textContaining('not shown to others'), findsNothing);
     expect(find.text('Gil'), findsNothing);
@@ -259,11 +258,12 @@ void main() {
       find.textContaining('1 photo is not shown to others'),
       findsOneWidget,
     );
-    expect(find.text('Only you'), findsNothing);
+    expect(find.text('Not shared with anyone at home'), findsNothing);
 
     await tap(tester, action('Remove', 'Bea'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
     expect(home.sent.last, '/api/v1/shares/stube:core:share:${_id(_bea)}');
-    expect(find.text('Only you'), findsOneWidget);
+    expect(find.text('Not shared with anyone at home'), findsOneWidget);
     expect(action('Share', 'Bea'), findsOneWidget);
   });
 
@@ -292,7 +292,7 @@ void main() {
     await openSharing(tester);
     await tap(tester, action('Share', 'Bea'));
     expect(find.text('That did not work'), findsOneWidget);
-    expect(find.text('Only you'), findsOneWidget);
+    expect(find.text('Not shared with anyone at home'), findsOneWidget);
     expect(action('Share', 'Bea'), findsOneWidget);
   });
 
@@ -302,15 +302,15 @@ void main() {
     home.readingFails = true;
     await openSharing(tester);
     expect(find.text('Not now'), findsOneWidget);
-    expect(find.text('Only you'), findsNothing);
+    expect(find.text('Not shared with anyone at home'), findsNothing);
 
     home.readingFails = false;
     await tap(tester, find.text('Retry'));
-    expect(find.text('Only you'), findsOneWidget);
+    expect(find.text('Not shared with anyone at home'), findsOneWidget);
 
-    await tap(tester, find.text('Back to album'));
-    expect(find.text('Back to Albums'), findsOneWidget);
-    expect(find.text('Only you'), findsNothing);
+    await tap(tester, find.byTooltip('Back to album'));
+    expect(find.byTooltip('Back to Albums'), findsOneWidget);
+    expect(find.text('Not shared with anyone at home'), findsNothing);
   });
 }
 

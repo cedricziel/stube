@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +10,7 @@ import 'package:jose_plus/jose.dart';
 import 'jwt_claims.dart';
 import 'openid_metadata.dart';
 import 'server.dart';
+import 'server_info.dart';
 
 /// The app-link host the store apps claim their sign-in redirect on.
 ///
@@ -30,6 +33,9 @@ const oauthBaseScopes = [
 /// The scope the apps never request, whatever a caller passes.
 const _instanceAdmin = 'instance:admin';
 
+/// How long sign-in waits for the server's current module list.
+const _discoveryTimeout = Duration(seconds: 5);
+
 int _effectivePort(Uri uri) {
   if (uri.hasPort) {
     return uri.port;
@@ -50,6 +56,7 @@ class OAuthApp {
     required this.modules,
     this.appLinkDomain = defaultAppLinkDomain,
     this.clientId = appClientId,
+    this.refreshesModules = false,
   });
 
   /// The path the app claims on the app-link host, such as
@@ -66,6 +73,10 @@ class OAuthApp {
   /// The public client the apps sign in as; never confidential, never
   /// `instance:admin`.
   final String clientId;
+
+  /// Whether sign-in reads which modules the server has now, for an app that
+  /// shows whatever the server serves. Otherwise the saved document answers.
+  final bool refreshesModules;
 
   /// The claimed `https` redirect the browser returns to.
   ///
@@ -280,6 +291,7 @@ class OAuthClient {
     http.Client? httpClient,
     Random? random,
     DateTime Function()? clock,
+    this.freshReplyTimeout = const Duration(seconds: 20),
   }) : _http = httpClient ?? http.Client(),
        _random = random ?? Random.secure(),
        _clock = clock ?? DateTime.now;
@@ -293,15 +305,34 @@ class OAuthClient {
   /// The platform browser.
   final BrowserAuthenticator browser;
 
+  /// How long a sign-in with `freshFor` waits for each reply after the browser came back. An
+  /// ordinary sign-in has no limit.
+  final Duration freshReplyTimeout;
+
   final http.Client _http;
   final Random _random;
   final DateTime Function() _clock;
 
   /// Runs the whole flow and returns what happened.
   ///
+  /// [freshFor] asks for a new sign-in (`max_age=0`) for that household, to
+  /// confirm one action. A sign-in abandoned while the browser was open is then
+  /// not redeemed, and a token request without a usable reply (none in time, or
+  /// a 5xx) is sent once more: the server
+  /// answers, or revokes the grant that the first request began. [onIssued] gets
+  /// the refresh token before anything in the reply is checked, so the caller
+  /// can end a sign-in that is refused.
+  ///
+  /// The browser is not opened when [isCurrent] says the person left while the server's
+  /// modules were being read; the result is then [SignInCancelled].
+  ///
   /// The token request is only made after `state` and `iss` are accepted, and
   /// the ID token is only used after its signature and claims are validated.
-  Future<SignInResult> signIn() async {
+  Future<SignInResult> signIn({
+    bool Function()? isCurrent,
+    String? freshFor,
+    Future<void> Function(String refreshToken)? onIssued,
+  }) async {
     final metadata = server.metadata;
     if (metadata == null) {
       return const SignInFailed(
@@ -312,6 +343,10 @@ class OAuthClient {
     final state = _randomToken(16);
     final nonce = _randomToken(16);
     final verifier = _randomToken(32);
+    final scopes = _scope(
+      app.refreshesModules ? await _servedModules() : server.info,
+    );
+    if (isCurrent != null && !isCurrent()) return const SignInCancelled();
     final request = metadata.authorizationEndpoint.replace(
       queryParameters: {
         ...metadata.authorizationEndpoint.queryParameters,
@@ -320,10 +355,11 @@ class OAuthClient {
         'redirect_uri': app.redirectUri.toString(),
         'code_challenge': _challenge(verifier),
         'code_challenge_method': 'S256',
-        'scope': _scope().join(' '),
+        'scope': scopes.join(' '),
         'state': state,
         'nonce': nonce,
         'resource': '${server.origin}/api',
+        if (freshFor != null) ...{'max_age': '0', 'household': freshFor},
       },
     );
 
@@ -399,15 +435,64 @@ class OAuthClient {
       );
     }
 
-    return _exchange(metadata, code: code, verifier: verifier, nonce: nonce);
+    if (freshFor != null && isCurrent != null && !isCurrent()) {
+      return const SignInCancelled();
+    }
+    return _exchange(
+      metadata,
+      fresh: freshFor != null,
+      onIssued: onIssued,
+      code: code,
+      verifier: verifier,
+      nonce: nonce,
+      requested: scopes,
+    );
+  }
+
+  /// The modules the server serves now, so a sign-in after an upgrade asks for the new
+  /// ones. The saved document answers when the current one cannot be read.
+  Future<ServerInfo> _servedModules() async {
+    final abort = Completer<void>();
+    try {
+      return await _currentInfo(abort.future).timeout(_discoveryTimeout) ??
+          server.info;
+    } on Object {
+      // Sign-in still works with the modules already known.
+      return server.info;
+    } finally {
+      // Stops a transfer that timed out or grew too large.
+      abort.complete();
+    }
+  }
+
+  /// The server's discovery document as it is now, or null when it does not answer with one.
+  Future<ServerInfo?> _currentInfo(Future<void> abort) async {
+    final request =
+        http.AbortableRequest(
+            'GET',
+            server.origin.resolve('/.well-known/stube'),
+            abortTrigger: abort,
+          )
+          ..followRedirects = false
+          ..headers['accept'] = 'application/json';
+    final response = await _http.send(request);
+    if (response.statusCode != 200) return null;
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.stream) {
+      bytes.add(chunk);
+      if (bytes.length > maxDiscoveryBytes) return null;
+    }
+    return ServerInfo.fromJson(
+      jsonDecode(utf8.decode(bytes.takeBytes())) as Map<String, dynamic>,
+    );
   }
 
   /// The scopes this app asks for: the base set plus the module scopes the
   /// server enables.
-  List<String> _scope() => [
+  List<String> _scope(ServerInfo served) => [
     ...oauthBaseScopes,
     for (final module in app.modules)
-      if (server.info.hasModule(module)) ...['$module:read', '$module:write'],
+      if (served.hasModule(module)) ...['$module:read', '$module:write'],
   ].where((scope) => scope != _instanceAdmin).toList();
 
   Future<SignInResult> _exchange(
@@ -415,23 +500,27 @@ class OAuthClient {
     required String code,
     required String verifier,
     required String nonce,
+    required List<String> requested,
+    required bool fresh,
+    required Future<void> Function(String refreshToken)? onIssued,
   }) async {
+    Future<http.Response> redeem() => _http.post(
+      metadata.tokenEndpoint,
+      headers: const {
+        'accept': 'application/json',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: {
+        'grant_type': 'authorization_code',
+        'code': code,
+        'redirect_uri': app.redirectUri.toString(),
+        'client_id': app.clientId,
+        'code_verifier': verifier,
+      },
+    );
     final http.Response response;
     try {
-      response = await _http.post(
-        metadata.tokenEndpoint,
-        headers: const {
-          'accept': 'application/json',
-          'content-type': 'application/x-www-form-urlencoded',
-        },
-        body: {
-          'grant_type': 'authorization_code',
-          'code': code,
-          'redirect_uri': app.redirectUri.toString(),
-          'client_id': app.clientId,
-          'code_verifier': verifier,
-        },
-      );
+      response = fresh ? await _redeemFresh(redeem) : await redeem();
     } on http.ClientException {
       return const SignInFailed(
         SignInProblem.tokenRequestFailed,
@@ -460,6 +549,8 @@ class OAuthClient {
       );
     }
 
+    final refreshToken = decoded['refresh_token'];
+    if (refreshToken is String) await onIssued?.call(refreshToken);
     final accessToken = decoded['access_token'];
     final idToken = decoded['id_token'];
     if (accessToken is! String || idToken is! String) {
@@ -469,7 +560,10 @@ class OAuthClient {
       );
     }
 
-    final claims = await _verifyIdToken(metadata, idToken, nonce: nonce);
+    final verifying = _verifyIdToken(metadata, idToken, nonce: nonce);
+    final claims = fresh
+        ? await verifying.timeout(freshReplyTimeout, onTimeout: () => null)
+        : await verifying;
     if (claims == null) {
       return const SignInFailed(
         SignInProblem.invalidIdToken,
@@ -484,7 +578,6 @@ class OAuthClient {
         'Sign-in failed, try again',
       );
     }
-    final refreshToken = decoded['refresh_token'];
     final scope = decoded['scope'];
     final name = claims['name'];
     final email = claims['email'];
@@ -493,7 +586,7 @@ class OAuthClient {
         accessToken: accessToken,
         refreshToken: refreshToken is String ? refreshToken : null,
         expiresAt: _clock().add(Duration(seconds: expiresIn)),
-        scopes: scope is String ? scope.split(' ') : _scope(),
+        scopes: scope is String ? scope.split(' ') : requested,
       ),
       account: SignedInAccount(
         subject: claims.subject ?? '',
@@ -503,6 +596,24 @@ class OAuthClient {
         household: unverifiedClaim(accessToken, 'hh'),
       ),
     );
+  }
+
+  /// Sends the code again when the first reply was lost: the grant it may have begun is unknown
+  /// here, and the server revokes it when it sees the code twice.
+  Future<http.Response> _redeemFresh(
+    Future<http.Response> Function() redeem,
+  ) async {
+    Future<http.Response> once() => redeem().timeout(
+      freshReplyTimeout,
+      onTimeout: () => throw http.ClientException('No reply in time'),
+    );
+    try {
+      final response = await once();
+      if (response.statusCode < 500) return response;
+    } on http.ClientException {
+      // Sent again below.
+    }
+    return once();
   }
 
   /// Validates the ID token's signature and claims, or null when it fails.

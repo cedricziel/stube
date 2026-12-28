@@ -457,7 +457,7 @@ fn reindex_route_specs(handles: &Handles) -> Vec<RouteSpec> {
     let mut id = Parameter::new("id");
     id.parameter_in = ParameterIn::Path;
     id.required = Required::True;
-    id.description = Some("The reindex run id".to_owned());
+    id.description = Some("The reindex run's UUID".to_owned());
     id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
     let status = OperationBuilder::new()
         .operation_id(Some("getSearchReindex"))

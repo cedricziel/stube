@@ -35,17 +35,25 @@ final class ObjectSharing {
 /// How an object someone else shared reaches the account that asks.
 final class SharedWithMe {
   /// What was found for one object.
-  const SharedWithMe({required this.own, required this.others});
+  const SharedWithMe({required this.own, required this.household});
 
   /// The ids of the shares that name the account itself. It may end these.
   final List<String> own;
 
-  /// Whether a share with a group or the household reaches the account too.
-  final bool others;
+  /// The ids of the other shares that reach the account, such as one with the whole household.
+  /// It may at most [SharingClient.leave] these.
+  final List<String> household;
 }
 
 /// One share of an object, as its owner sees it.
-typedef ObjectShare = ({String id, String subject});
+typedef ObjectShare = ({
+  String id,
+  String subject,
+  String role,
+  String? expiresAt,
+  Audience? audience,
+  String? etag,
+});
 
 /// Reads the direct shares and public links of one object: the two questions that decide
 /// whether what is put below a folder stays private to its owner. Both calls need the `share`
@@ -114,40 +122,76 @@ final class SharingClient {
   /// shared with it. It needs no permission on the object beyond seeing it.
   Future<SharedWithMe> withMe(String object) async {
     final own = <String>[];
-    var others = false;
+    final household = <String>[];
     final shares = CoreApi(_client).listSharesAll(subject: 'me', limit: 100);
     await for (final share in shares) {
       if (share.object.id != object) continue;
       if (share.subject.startsWith('stube:core:account:')) {
         own.add(share.id);
       } else {
-        others = true;
+        household.add(share.id);
       }
     }
-    return SharedWithMe(own: own, others: others);
+    return SharedWithMe(own: own, household: household);
   }
+
+  /// Makes the household share [id] grant the account itself nothing from now on. Everyone
+  /// else keeps what it gives. A 404 [StubeProblem] says the share does not reach the account,
+  /// or that the server is too old to leave one.
+  Future<void> leave(String id) => CoreApi(_client).leaveShare(id: id);
 
   /// Every share of the object with the global id [object]. Only who may share it can read them.
   Future<List<ObjectShare>> shares(String object) async => [
     await for (final share in CoreApi(
       _client,
     ).listSharesAll(object: object, limit: 100))
-      (id: share.id, subject: share.subject),
+      (
+        id: share.id,
+        subject: share.subject,
+        role: share.role,
+        expiresAt: share.expiresAt,
+        audience: share.audience,
+        etag: share.etag,
+      ),
   ];
 
-  /// Lets [subject] look at [object]: the global id of an account, or of the household, which
-  /// means everyone in it except guests, whoever joins later included.
-  Future<void> shareToView(String object, {required String subject}) =>
-      CoreApi(_client).createShare(
-        body: ShareRequest(
-          object: object,
-          subject: subject,
-          role: 'viewer',
-          audience: subject.startsWith('stube:core:household:')
+  /// Shares [object] with [subject] as [role]: the global id of an account, or of the
+  /// household, which without an [audience] means everyone in it except guests, whoever joins
+  /// later included.
+  ///
+  /// The same call for a subject that has a share changes it and keeps its id, so a role change
+  /// passes that share's [expiresAt] and [audience] again.
+  Future<void> share(
+    String object, {
+    required String subject,
+    required String role,
+    String? expiresAt,
+    Audience? audience,
+  }) => CoreApi(_client).createShare(
+    body: ShareRequest(
+      object: object,
+      subject: subject,
+      role: role,
+      expiresAt: expiresAt,
+      audience:
+          audience ??
+          (subject.startsWith('stube:core:household:')
               ? Audience.members
-              : null,
-        ),
-      );
+              : null),
+    ),
+  );
+
+  /// Gives the share [id] another [role], if it is still at the version [etag]. It never
+  /// makes a share: a 404 [StubeProblem] says it is gone, a 412 one that it was changed.
+  Future<void> changeRole(
+    String id, {
+    required String etag,
+    required String role,
+  }) => CoreApi(_client).updateShare(
+    id: id,
+    ifMatch: etag,
+    body: ShareUpdate(role: Patch.set(role)),
+  );
 
   /// Ends the share [id]. One that is gone already counts as ended.
   Future<void> end(String id) async {

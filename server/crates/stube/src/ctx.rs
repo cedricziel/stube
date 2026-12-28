@@ -15,6 +15,7 @@ use stube_gateway::{AuthzEpoch, PgChanges, SealedCursors};
 use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::Activity;
+use stube_sdk::Thumbnails;
 use stube_sdk::authz::Authz;
 use stube_sdk::blobs::Blobs;
 use stube_sdk::contributions::{AllContributions, ContributionError};
@@ -63,6 +64,8 @@ pub(crate) struct SharedServices {
     pub(crate) objects: crate::objects::Api,
     /// The search index service behind `ctx.search()` and the drain job.
     pub(crate) search: Arc<stube_search::SearchService>,
+    /// The inbox behind `ctx.notify()`.
+    pub(crate) notify: Arc<stube_notify::NotifyService>,
     /// Every job kind, for modules declaring `jobs` and the export jobs.
     pub(crate) kind_registry: Arc<KindRegistry>,
     /// The export service behind `/exports` and its jobs, once the core built it.
@@ -166,6 +169,7 @@ pub(crate) fn shared_services(
         Arc::clone(&authz),
         db.clone(),
     );
+    blobs.register_metrics(&metrics);
     let content = ContentService::new(
         Arc::clone(&contributions),
         &registry.manifests(),
@@ -177,6 +181,10 @@ pub(crate) fn shared_services(
     let jobs: Arc<dyn Jobs> = Arc::new(ModuleJobs::new(
         stube_sdk::CORE_ID,
         Arc::clone(&kind_registry),
+    ));
+    let notify = Arc::new(stube_notify::NotifyService::new(
+        stube_notify::Catalog::from_contributions(&contributions),
+        Arc::clone(&household_modules),
     ));
     let search = Arc::new(
         stube_search::SearchService::new(
@@ -231,6 +239,7 @@ pub(crate) fn shared_services(
         content,
         objects,
         search,
+        notify,
         kind_registry,
         exports: Some(exports),
         export_contexts,
@@ -267,6 +276,8 @@ pub(crate) fn module_ctx(
     let search: Arc<dyn stube_sdk::Search> = concrete;
     let concrete: Arc<stube_search::SearchService> = Arc::clone(&services.search);
     let activity: Arc<dyn Activity> = concrete;
+    let concrete: Arc<stube_notify::NotifyService> = Arc::clone(&services.notify);
+    let notify: Arc<dyn stube_sdk::notify::Notify> = concrete;
     let mut builder = ModuleCtxBuilder::new(
         manifest,
         section,
@@ -279,16 +290,20 @@ pub(crate) fn module_ctx(
         services.db.clone(),
         Arc::clone(&services.settings),
     )))
-    .instance_settings(Arc::new(crate::instance_settings::ModuleInstanceSettings::new(
-        manifest.id,
-        services.db.clone(),
-        Arc::clone(&services.instance_settings),
-    )))
+    .instance_settings(Arc::new(
+        crate::instance_settings::ModuleInstanceSettings::new(
+            manifest.id,
+            services.db.clone(),
+            Arc::clone(&services.instance_settings),
+        ),
+    ))
     .cursors(Arc::clone(&services.cursors))
     // Kept only when the manifest declares `search`.
     .search(search)
     // Kept only when the manifest declares `activity`.
     .activity(activity)
+    // Kept only when the manifest declares `notify`.
+    .notify(notify)
     // Kept only when the manifest declares `db`.
     .changes(Arc::clone(&services.changes))
     // Kept only when the manifest declares `blobs`.
@@ -311,6 +326,15 @@ pub(crate) fn module_ctx(
                 .blobs
                 .for_module(manifest.id, Arc::clone(&services.authz)),
         ),
+    )
+    // Registered only when the manifest declares `thumbnails`; bound to this module.
+    .service::<dyn Thumbnails>(
+        Capability::Thumbnails,
+        Arc::new(stube_thumbnails::ModuleThumbnails::new(
+            services.blobs.clone(),
+            manifest.id,
+            Arc::clone(&services.authz),
+        )),
     )
     // The catalog's own service; `mcp` names no trait the context hands out.
     .service::<()>(Capability::Mcp, Arc::new(()))
@@ -403,7 +427,12 @@ mod tests {
         fn manifest(&self) -> Manifest {
             Manifest::new("notes", "0.1.0")
                 .contract("^1")
-                .capabilities(&[Capability::Db, Capability::Authz, Capability::Activity])
+                .capabilities(&[
+                    Capability::Db,
+                    Capability::Authz,
+                    Capability::Activity,
+                    Capability::Notify,
+                ])
         }
     }
 
@@ -420,6 +449,7 @@ mod tests {
                 &stube_identity::api::ApiHandle::default(),
                 &stube_web::manifest::ManifestHandle::default(),
                 &stube_blobs::api::BlobsApiHandle::default(),
+                &stube_thumbnails::ThumbnailsHandle::default(),
                 &crate::household_modules::ApiHandle::default(),
                 &crate::household_jobs::InstanceApiHandle::default(),
                 &crate::module_purge::ApiHandle::default(),
@@ -428,6 +458,7 @@ mod tests {
                 &stube_authz::http::ApiHandle::default(),
                 &crate::objects::ApiHandle::default(),
                 &stube_search::ApiHandle::default(),
+                &stube_notify::http::ApiHandle::default(),
                 stube_blobs::BlobsConfig::default().max_upload_size.0,
                 None,
             )))
@@ -443,6 +474,8 @@ mod tests {
             Capability::Jobs,
             Capability::Mcp,
             Capability::Search,
+            Capability::Scratch,
+            Capability::Notify,
         ] {
             registry.provide(capability);
         }
@@ -506,7 +539,7 @@ mod tests {
             &shared_metrics,
         );
         let services = super::SharedServices {
-            household_modules,
+            household_modules: Arc::clone(&household_modules),
             household_modules_store: store,
             settings: Arc::new(SettingsStore::new(std::iter::empty())),
             instance_settings: Arc::new(InstanceSettingsStore::new(std::iter::empty())),
@@ -523,6 +556,10 @@ mod tests {
             content,
             objects,
             search,
+            notify: Arc::new(stube_notify::NotifyService::new(
+                stube_notify::Catalog::default(),
+                Arc::clone(&household_modules),
+            )),
             kind_registry: Arc::new(stube_jobs::KindRegistry::default()),
             exports: None,
             export_contexts: crate::exports::Contexts::default(),
@@ -598,6 +635,12 @@ mod tests {
             matches!(error, stube_sdk::AuthzError::Forbidden),
             "a notes job cannot write a files tuple: {error:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn declared_notify_has_a_provider() {
+        let (_db, _household, ctx) = notes_ctx().await;
+        assert!(ctx.notify().is_ok());
     }
 
     #[tokio::test]
@@ -820,7 +863,7 @@ mod tests {
             &shared_metrics,
         );
         let services = super::SharedServices {
-            household_modules,
+            household_modules: Arc::clone(&household_modules),
             household_modules_store: store,
             settings: Arc::new(SettingsStore::new(std::iter::empty())),
             instance_settings: Arc::new(InstanceSettingsStore::new(std::iter::empty())),
@@ -838,6 +881,10 @@ mod tests {
             content,
             objects,
             search,
+            notify: Arc::new(stube_notify::NotifyService::new(
+                stube_notify::Catalog::default(),
+                Arc::clone(&household_modules),
+            )),
             kind_registry: Arc::new(stube_jobs::KindRegistry::default()),
             exports: None,
             export_contexts: crate::exports::Contexts::default(),

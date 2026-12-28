@@ -227,6 +227,24 @@ fn response_types(grant_types: &[String]) -> Vec<&'static str> {
     }
 }
 
+/// The grants a client may register.
+const REGISTRABLE_GRANTS: [&str; 3] = [
+    GRANT_AUTHORIZATION_CODE,
+    GRANT_REFRESH_TOKEN,
+    GRANT_DEVICE_CODE,
+];
+
+impl Request {
+    /// Drops the grants this server does not offer. For metadata written for
+    /// every server at once, which lists all a client can use; RFC 7591 §2
+    /// lets the server register fewer.
+    pub(crate) fn drop_unsupported_grants(&mut self) {
+        if let Some(grants) = &mut self.grant_types {
+            grants.retain(|grant| REGISTRABLE_GRANTS.contains(&grant.as_str()));
+        }
+    }
+}
+
 /// Applies the registration rules to a parsed request.
 pub(crate) fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
     if request.jwks_uri.is_some() || request.jwks.is_some() {
@@ -251,13 +269,7 @@ pub(crate) fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
         .grant_types
         .unwrap_or_else(|| vec![GRANT_AUTHORIZATION_CODE.to_owned()])
     {
-        if ![
-            GRANT_AUTHORIZATION_CODE,
-            GRANT_REFRESH_TOKEN,
-            GRANT_DEVICE_CODE,
-        ]
-        .contains(&grant.as_str())
-        {
+        if !REGISTRABLE_GRANTS.contains(&grant.as_str()) {
             return Err(metadata(format!("grant type {grant} is not supported")));
         }
         if !grant_types.contains(&grant) {

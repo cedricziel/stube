@@ -1,57 +1,72 @@
 //! [`Engine::check_batch_as`] and [`Engine::check_removed_batch_as`]: one permission for one account on many objects (change
-//! `photos-identical-once`). It reads the tuples of all the objects at once, a few queries
-//! per level of the schema, where [`Engine::check`] walks object by object. The rewrites,
+//! `photos-identical-once`). `list_objects` re-verifies its pages the same way. It
+//! reads the tuples of all the objects at once, a few queries per level of the schema, where [`Engine::check`] walks object by object. The rewrites,
 //! subjects and depth limit are the check's; permissions are unions, so no cycle cut is
 //! needed.
 
+use crate::declines::not_left;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use stube_sdk::authz::{AuthzError, MAX_BATCH, ObjectRef, Term};
 use stube_sdk::{AccountId, BoxFuture, HouseholdId, HouseholdTx};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::engine::{Engine, MAX_DEPTH, SubjectSet, role_relation};
+use crate::consistency::{Snapshot, TxAuthz};
+use crate::engine::{Engine, MAX_DEPTH, MAX_NODES, SubjectSet, earliest, role_relation};
 use crate::schema::{CompiledSchema, HOUSEHOLD};
 use crate::write::internal;
 
 /// The objects among `$3` with an unexpired tuple of a relation in `$4` naming a subject
 /// in the set.
-const DIRECT: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
+const DIRECT: &str = concat!(
+    "SELECT object_id, min(expires_at) FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = ANY($4) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp())";
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+    not_left!("$6"),
+    " GROUP BY object_id"
+);
 
 /// [`DIRECT`], also over removed objects' tuples valid when they were removed.
-const DIRECT_WITH_REMOVED: &str = "SELECT object_id FROM core.authz_tuples \
+const DIRECT_WITH_REMOVED: &str = concat!(
+    "SELECT object_id, NULL::timestamptz FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = ANY($4) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
-    UNION SELECT object_id FROM core.authz_removed_tuples \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+    not_left!("$6"),
+    "UNION SELECT object_id, NULL::timestamptz FROM core.authz_removed_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = ANY($4) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > removed_at)";
+      AND (expires_at IS NULL OR expires_at > removed_at)"
+);
 
 /// What the unexpired direct tupleset tuples of the objects point at.
-const TUPLESET: &str = "SELECT object_id, subject_type, subject_id FROM core.authz_tuples \
+const TUPLESET: &str = "SELECT object_id, subject_type, subject_id, expires_at \
+    FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = $4 \
       AND subject_relation IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())";
 
 /// [`TUPLESET`], also over removed objects' tuples valid when they were removed.
-const TUPLESET_WITH_REMOVED: &str = "SELECT object_id, subject_type, subject_id \
+const TUPLESET_WITH_REMOVED: &str = "SELECT object_id, subject_type, subject_id, NULL::timestamptz \
     FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = $4 \
       AND subject_relation IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
-    UNION SELECT object_id, subject_type, subject_id FROM core.authz_removed_tuples \
+    UNION SELECT object_id, subject_type, subject_id, NULL::timestamptz FROM core.authz_removed_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = $4 \
       AND subject_relation IS NULL AND (expires_at IS NULL OR expires_at > removed_at)";
 
 impl Engine {
     /// Of up to [`MAX_BATCH`] objects, in order, whether `account` holds `permission` on
     /// each as a member of the transaction's household: [`Engine::check`] for its
-    /// principal. An account that is no member holds nothing.
+    /// principal, limits included. An account that is no member holds nothing.
     ///
     /// # Errors
     ///
@@ -84,6 +99,85 @@ impl Engine {
         self.batch_as(tx, account, permission, objects, true).await
     }
 
+    /// Of up to [`MAX_BATCH`] objects of `type_name`, in order, whether `subjects` holds
+    /// `permission` on each: what [`Engine::check_at`] answers, read for all at once.
+    /// It shares that check's cache. An object whose walk could be cut, by a cycle, the
+    /// depth limit or the node limit, is walked on its own, so a limit never grants.
+    pub(crate) async fn check_page(
+        &self,
+        tx: &mut HouseholdTx,
+        subjects: &Arc<SubjectSet>,
+        permission: &str,
+        type_name: &str,
+        ids: &[Uuid],
+        snapshot: Snapshot,
+    ) -> Result<Vec<bool>, AuthzError> {
+        let household = tx.household();
+        // As in `check_at`: a dirty transaction stays out of the shared cache.
+        let shared = self.cache.as_ref().filter(|_| !tx.state::<TxAuthz>().dirty);
+        let key = |id: Uuid| {
+            (
+                household,
+                snapshot.revision,
+                Arc::clone(subjects),
+                ObjectRef::new(type_name, id),
+                permission.to_owned(),
+            )
+        };
+        let mut answers: Vec<Option<bool>> = ids
+            .iter()
+            .map(|id| shared.and_then(|cache| cache.get(&key(*id))))
+            .collect();
+        let asked: Vec<Uuid> = ids
+            .iter()
+            .zip(&answers)
+            .filter(|(_, answer)| answer.is_none())
+            .map(|(id, _)| *id)
+            .collect();
+        // A cut subject set caches nothing and warns per object: leave it to the walk.
+        if !asked.is_empty() && !subjects.truncated() {
+            let mut batch = Batch {
+                schema: self.schema(),
+                household,
+                subjects,
+                with_removed: false,
+                columns: subjects.columns(),
+                memo: HashMap::new(),
+                reach: Reach::default(),
+            };
+            let granted = batch
+                .holding(tx, type_name.to_owned(), permission.to_owned(), asked, 0)
+                .await?;
+            let expires = earliest(batch.reach.expires, subjects.expires());
+            let mut heights = HashMap::new();
+            let node = (type_name.to_owned(), permission.to_owned());
+            for (id, answer) in ids.iter().zip(&mut answers) {
+                if answer.is_some() {
+                    continue;
+                }
+                let root = (node.clone(), *id);
+                if batch.reach.walk_fits(&root, &mut heights) {
+                    let holds = granted.contains(id);
+                    if let Some(cache) = shared {
+                        cache.insert(key(*id), holds, expires, snapshot.now);
+                    }
+                    *answer = Some(holds);
+                }
+            }
+        }
+        let mut held = Vec::with_capacity(ids.len());
+        for (id, answer) in ids.iter().zip(answers) {
+            held.push(if let Some(holds) = answer {
+                holds
+            } else {
+                let object = ObjectRef::new(type_name, *id);
+                self.check_at(tx, subjects, permission, &object, snapshot)
+                    .await?
+            });
+        }
+        Ok(held)
+    }
+
     async fn batch_as(
         &self,
         tx: &mut HouseholdTx,
@@ -104,23 +198,35 @@ impl Engine {
         }
         let snapshot = self.sync(tx).await?;
         let subjects = self.subjects(tx, &principal, snapshot).await?;
-        let mut batch = Batch {
-            schema: self.schema(),
-            household,
-            subjects: &subjects,
-            with_removed,
-            columns: subjects.columns(),
-            memo: HashMap::new(),
-        };
         let mut types: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
         for object in objects {
             types.entry(&object.type_name).or_default().push(object.id);
         }
-        let mut granted = HashMap::new();
+        let mut granted: HashMap<&str, HashSet<Uuid>> = HashMap::new();
         for (type_name, ids) in types {
-            let holding = batch
-                .holding(tx, type_name.to_owned(), permission.to_owned(), ids, 0)
-                .await?;
+            let holding = if with_removed {
+                // Retained tuples have no walk to fall back on here.
+                let mut batch = Batch {
+                    schema: self.schema(),
+                    household,
+                    subjects: &subjects,
+                    with_removed,
+                    columns: subjects.columns(),
+                    memo: HashMap::new(),
+                    reach: Reach::default(),
+                };
+                batch
+                    .holding(tx, type_name.to_owned(), permission.to_owned(), ids, 0)
+                    .await?
+            } else {
+                let held = self
+                    .check_page(tx, &subjects, permission, type_name, &ids, snapshot)
+                    .await?;
+                ids.into_iter()
+                    .zip(held)
+                    .filter_map(|(id, holds)| holds.then_some(id))
+                    .collect()
+            };
             granted.insert(type_name, holding);
         }
         Ok(objects
@@ -141,6 +247,82 @@ struct Batch<'s> {
     /// Per node, each answered object with the depth it was answered at. A grant holds at
     /// any depth, a denial at that depth or deeper, where less of the limit is left.
     memo: HashMap<(String, String), HashMap<Uuid, (bool, usize)>>,
+    reach: Reach,
+}
+
+/// A relation or permission on one object.
+type Node = ((String, String), Uuid);
+
+/// What the evaluation read: the steps a walk could take from each node, and the earliest
+/// expiry among the tuples.
+#[derive(Default)]
+struct Reach {
+    /// Per node, each node a walk evaluates from it, with the term that leads there.
+    steps: HashMap<Node, HashSet<(usize, Node)>>,
+    expires: Option<OffsetDateTime>,
+}
+
+impl Reach {
+    fn step(&mut self, from: &(String, String), id: Uuid, term: usize, to: Node) {
+        self.steps
+            .entry((from.clone(), id))
+            .or_default()
+            .insert((term, to));
+    }
+
+    /// Whether no walk from `root` can be cut: no cycle, no path past [`MAX_DEPTH`], and
+    /// no more than [`MAX_NODES`] evaluations.
+    fn walk_fits<'r>(
+        &'r self,
+        root: &Node,
+        heights: &mut HashMap<&'r Node, Option<usize>>,
+    ) -> bool {
+        let Some((root, _)) = self.steps.get_key_value(root) else {
+            return true;
+        };
+        if self.height(root, heights, 0).is_none_or(|h| h > MAX_DEPTH) {
+            return false;
+        }
+        // A walk memoises, so it evaluates the root and then each step once.
+        let mut seen = HashSet::from([root]);
+        let mut open = vec![root];
+        let mut evaluations = 1;
+        while let Some(node) = open.pop() {
+            for (_, to) in self.steps.get(node).into_iter().flatten() {
+                evaluations += 1;
+                if seen.insert(to) {
+                    open.push(to);
+                }
+            }
+            if evaluations > MAX_NODES {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The longest path below `node`; `None` on a cycle or past [`MAX_DEPTH`].
+    fn height<'r>(
+        &'r self,
+        node: &'r Node,
+        heights: &mut HashMap<&'r Node, Option<usize>>,
+        depth: usize,
+    ) -> Option<usize> {
+        if let Some(height) = heights.get(node) {
+            return *height;
+        }
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        // Still `None` when met again below: a cycle.
+        heights.insert(node, None);
+        let mut height = 0;
+        for (_, to) in self.steps.get(node).into_iter().flatten() {
+            height = height.max(self.height(to, heights, depth + 1)? + 1);
+        }
+        heights.insert(node, Some(height));
+        Some(height)
+    }
 }
 
 impl Batch<'_> {
@@ -190,10 +372,11 @@ impl Batch<'_> {
     async fn evaluate(
         &mut self,
         tx: &mut HouseholdTx,
-        (type_name, name): &(String, String),
+        node: &(String, String),
         ids: &HashSet<Uuid>,
         depth: usize,
     ) -> Result<HashSet<Uuid>, AuthzError> {
+        let (type_name, name) = node;
         let schema = self.schema;
         let undeclared = |name: Option<&str>| AuthzError::Undeclared {
             type_name: type_name.clone(),
@@ -213,10 +396,14 @@ impl Batch<'_> {
         let mut relations = Vec::new();
         let mut computed = Vec::new();
         let mut arrows = Vec::new();
-        for term in &permission.union {
+        for (index, term) in permission.union.iter().enumerate() {
             match term {
                 Term::Household(p) => {
                     let household = self.household.uuid();
+                    let to = ((HOUSEHOLD.to_owned(), p.clone()), household);
+                    for id in ids {
+                        self.reach.step(node, *id, index, to.clone());
+                    }
                     let holds = self
                         .holding(
                             tx,
@@ -234,8 +421,8 @@ impl Batch<'_> {
                     self.own_role(type_name, role, &mut pending, &mut granted);
                 }
                 Term::Ref(r) if ty.relation(r).is_some() => relations.push(r.as_str()),
-                Term::Ref(p) => computed.push(p),
-                Term::Arrow { tupleset, computed } => arrows.push((tupleset, computed)),
+                Term::Ref(p) => computed.push((index, p)),
+                Term::Arrow { tupleset, computed } => arrows.push((index, tupleset, computed)),
                 // Unknown term kinds grant nothing.
                 _ => {}
             }
@@ -244,9 +431,13 @@ impl Batch<'_> {
             let direct = self.direct(tx, type_name, &relations, &pending).await?;
             settle(&mut pending, &mut granted, direct);
         }
-        for p in computed {
+        for (index, p) in computed {
             if pending.is_empty() {
                 break;
+            }
+            for id in &pending {
+                let to = ((type_name.clone(), p.clone()), *id);
+                self.reach.step(node, *id, index, to);
             }
             let asked = pending.iter().copied().collect();
             let holds = self
@@ -254,12 +445,12 @@ impl Batch<'_> {
                 .await?;
             settle(&mut pending, &mut granted, holds);
         }
-        for (tupleset, computed) in arrows {
+        for (index, tupleset, computed) in arrows {
             if pending.is_empty() {
                 break;
             }
             let below = self
-                .arrow(tx, type_name, tupleset, computed, &pending, depth)
+                .arrow(tx, node, (index, tupleset, computed), &pending, depth)
                 .await?;
             settle(&mut pending, &mut granted, below);
         }
@@ -270,9 +461,8 @@ impl Batch<'_> {
     async fn arrow(
         &mut self,
         tx: &mut HouseholdTx,
-        type_name: &str,
-        tupleset: &str,
-        computed: &str,
+        node: &(String, String),
+        (index, tupleset, computed): (usize, &str, &str),
         ids: &HashSet<Uuid>,
         depth: usize,
     ) -> Result<HashSet<Uuid>, AuthzError> {
@@ -281,7 +471,10 @@ impl Batch<'_> {
         } else {
             TUPLESET
         };
-        let rows: Vec<(Uuid, String, Uuid)> = sqlx::query_as(query)
+        #[cfg(test)]
+        crate::engine::record_tuple_read(self.household);
+        let type_name = node.0.as_str();
+        let rows: Vec<(Uuid, String, Uuid, Option<OffsetDateTime>)> = sqlx::query_as(query)
             .bind(self.household)
             .bind(type_name)
             .bind(ids.iter().copied().collect::<Vec<_>>())
@@ -290,7 +483,10 @@ impl Batch<'_> {
             .await
             .map_err(internal)?;
         let mut parents: BTreeMap<String, HashMap<Uuid, Vec<Uuid>>> = BTreeMap::new();
-        for (child, parent_type, parent) in rows {
+        for (child, parent_type, parent, expires) in rows {
+            self.reach.expires = earliest(self.reach.expires, expires);
+            let to = ((parent_type.clone(), computed.to_owned()), parent);
+            self.reach.step(node, child, index, to);
             parents
                 .entry(parent_type)
                 .or_default()
@@ -334,7 +530,7 @@ impl Batch<'_> {
     }
 
     async fn direct(
-        &self,
+        &mut self,
         tx: &mut HouseholdTx,
         type_name: &str,
         relations: &[&str],
@@ -350,7 +546,9 @@ impl Batch<'_> {
         } else {
             DIRECT
         };
-        let rows: Vec<Uuid> = sqlx::query_scalar(query)
+        #[cfg(test)]
+        crate::engine::record_tuple_read(self.household);
+        let rows: Vec<(Uuid, Option<OffsetDateTime>)> = sqlx::query_as(query)
             .bind(self.household)
             .bind(type_name)
             .bind(ids)
@@ -358,10 +556,17 @@ impl Batch<'_> {
             .bind(types)
             .bind(subjects)
             .bind(subject_relations)
+            .bind(self.subjects.barred(self.schema, type_name))
             .fetch_all(tx.conn())
             .await
             .map_err(internal)?;
-        Ok(rows.into_iter().collect())
+        Ok(rows
+            .into_iter()
+            .map(|(id, expires)| {
+                self.reach.expires = earliest(self.reach.expires, expires);
+                id
+            })
+            .collect())
     }
 }
 

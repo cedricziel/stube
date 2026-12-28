@@ -7,11 +7,15 @@
 //! reference has committed: the row is written with size zero and completed in a second
 //! transaction within the same request. An SDK `Blobs::meta` would make it one write.
 
-use axum::Json;
+mod budget;
+mod guarded;
+mod submissions;
+
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
+use axum::{Extension, Json};
 use http::{Method, StatusCode};
 use serde::Deserialize;
 use stube_sdk::authz::ObjectRef;
@@ -38,6 +42,9 @@ const OCTET_STREAM: &str = "application/octet-stream";
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewFile {
+    /// Require a fresh creation in the caller's private Home.
+    #[serde(default)]
+    pub private_home_only: bool,
     /// The parent folder's global ID.
     pub parent: String,
     /// The new file's name.
@@ -79,18 +86,31 @@ pub async fn create(
     principal: &Principal,
     request: NewFile,
 ) -> Result<(StatusCode, NodeItem), Problem> {
+    create_with_ticket(ctx, principal, request, None).await
+}
+
+async fn create_with_ticket(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    request: NewFile,
+    ticket: Option<&stube_sdk::IdempotencyCompletion>,
+) -> Result<(StatusCode, NodeItem), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let hash = blob_hash(&request.blob)?;
-    let parent = crate::nodes::node_id(&request.parent)?;
+    let parent = crate::nodes::creation_parent(&request.parent, request.private_home_only)?;
     let name = Name::parse(&request.name, "/name")?;
 
     let mut tx = ctx.begin(&scope).await?;
+    if request.private_home_only {
+        private_parent(ctx, &mut tx, principal, parent, request.on_conflict).await?;
+    }
     let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
     // A create that committed its row and reference but failed before settling leaves a
     // file with no size or media type. The same request retried completes it instead of
     // reporting a name conflict, so a `500` here is recoverable (design D7's settle step).
-    if let Some(existing) = pending(&mut tx, parent, name.key(), &hash).await? {
-        let version = content_version(&mut tx, existing).await?;
+    if !request.private_home_only
+        && let Some((existing, version)) = pending(&mut tx, parent, name.key(), &hash).await?
+    {
         tx.rollback().await?;
         let item = settle(
             ctx,
@@ -132,6 +152,7 @@ pub async fn create(
                     None,
                 )
                 .await?;
+                remember_media_type(&mut tx, id, request.media_type.as_deref()).await?;
                 (StatusCode::CREATED, id, Verb::Created)
             }
             Resolved::Replace(existing) => {
@@ -149,13 +170,20 @@ pub async fn create(
                     Grant::Claim,
                     &file.hint,
                     request.modified_at,
-                    file.previous.as_ref(),
+                    file.previous
+                        .as_ref()
+                        .map(|hash| (hash, request.media_type.as_deref())),
                 )
                 .await?;
                 (StatusCode::OK, existing, Verb::Updated)
             }
         };
     let version = content_version(&mut tx, id).await?;
+    if request.private_home_only {
+        let marker = PrivateFile::record(&mut tx, id, version, ticket).await?;
+        tx.commit().await?;
+        return Ok((status, marker.finish(ctx, principal, &request).await?));
+    }
     tx.commit().await?;
     let item = settle(
         ctx,
@@ -171,8 +199,111 @@ pub async fn create(
     Ok((status, item))
 }
 
+/// The key names only this committed reference. Never infer ownership of an
+/// unfinished upload from a matching sibling or identical bytes.
+#[derive(serde::Serialize, Deserialize)]
+struct PrivateFile {
+    id: String,
+    // Earlier hosts saved the whole settled item.
+    version: Option<i64>,
+    content_version: i64,
+}
+
+impl PrivateFile {
+    async fn record(
+        tx: &mut HouseholdTx,
+        id: Uuid,
+        version: i64,
+        ticket: Option<&stube_sdk::IdempotencyCompletion>,
+    ) -> Result<Self, Problem> {
+        sqlx::query(
+            "UPDATE m_files.nodes SET guarded_version=0 \
+             WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        let marker = PrivateFile {
+            id: global_id(Kind::File, id),
+            content_version: version,
+            version: None,
+        };
+        if let Some(ticket) = ticket {
+            crate::nodes::save_creation(tx, ticket, &marker).await?;
+        }
+        Ok(marker)
+    }
+
+    async fn finish(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        request: &NewFile,
+    ) -> Result<NodeItem, Problem> {
+        let scope = TxScope::from_principal(principal)?;
+        let id = crate::nodes::node_id(&self.id)?;
+        let hash = blob_hash(&request.blob)?;
+        let mut metadata = None;
+        loop {
+            let mut tx = ctx.begin(&scope).await?;
+            crate::nodes::require_private(ctx, &mut tx, principal, id).await?;
+            let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+            if item.parent.as_ref() != Some(&request.parent)
+                || item.name != Name::parse(&request.name, "/name")?.as_str()
+                || item.content_version != self.content_version
+                || item.blake3.as_ref() != Some(&request.blob)
+            {
+                return Err(Problem::core(CoreProblem::Conflict));
+            }
+            let publication: Option<i64> = sqlx::query_scalar(
+                "SELECT guarded_version FROM m_files.nodes \
+                 WHERE household_id=core.current_household() AND id=$1",
+            )
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            if publication != Some(0) {
+                if publication.or(self.version) != Some(item.version) {
+                    return Err(Problem::core(CoreProblem::Conflict));
+                }
+                tx.commit().await?;
+                return Ok(item);
+            }
+            if let Some(meta) = metadata {
+                crate::dav::locks::check_rest_lock(&mut tx, principal, id).await?;
+                store_meta(
+                    &mut tx,
+                    id,
+                    &meta,
+                    self.content_version,
+                    request.media_type.as_deref(),
+                )
+                .await?;
+                sqlx::query(
+                    "UPDATE m_files.nodes SET guarded_version=version \
+                     WHERE household_id=core.current_household() AND id=$1 AND guarded_version=0",
+                )
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
+                published(ctx, &mut tx, principal, id, Verb::Created).await?;
+                let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+                tx.commit().await?;
+                return Ok(item);
+            }
+            // Read outside the path lock and recheck before publication.
+            tx.rollback().await?;
+            metadata = Some(blob_meta(ctx, &scope, id, &hash).await?);
+        }
+    }
+}
+
 /// `PUT /files/{id}/content`: replaces a managed file's content in place, releasing the
-/// previous blob and bumping the content version (files design D7).
+/// previous blob and bumping the content version (files design D7). Answers the file and
+/// the content version this call left it at; identical bytes bump nothing.
 ///
 /// # Errors
 ///
@@ -185,19 +316,121 @@ pub async fn replace(
     id: Uuid,
     request: ReplaceContent,
     if_match: &IfMatch,
-) -> Result<NodeItem, Problem> {
+) -> Result<(NodeItem, i64), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let hash = blob_hash(&request.blob)?;
     let mut tx = ctx.begin(&scope).await?;
-    let file = writable_file(ctx, &mut tx, principal, id).await?;
-    if file.origin != "managed" {
-        return Err(read_only());
-    }
-    crate::dav::locks::check_rest_lock(&mut tx, principal, id).await?;
+    let file = replaceable(ctx, &mut tx, principal, id).await?;
     // The condition is checked after the permission check, so an invisible file is `404`.
     if_match.check(&ETag::strong(
         u64::try_from(file.content_version).unwrap_or_default(),
     ))?;
+    if request.modified_at.is_none() && file.holds(&hash, request.media_type.as_deref()) {
+        let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+        tx.commit().await?;
+        return Ok((item, file.content_version));
+    }
+    publish(ctx, principal, id, tx, file, request, hash).await
+}
+
+/// The file `id` whose content `principal` may replace, the check REST and MCP share.
+async fn replaceable(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<Writable, Problem> {
+    let file = writable_file(ctx, tx, principal, id).await?;
+    if file.origin != "managed" {
+        return Err(read_only());
+    }
+    crate::dav::locks::check_rest_lock(tx, principal, id).await?;
+    Ok(file)
+}
+
+/// MCP `files_replace`: [`replace`] with the bytes given inline and the replay record
+/// committing with them. Answers the file with its new `content_etag`. `if_match` must be
+/// the current one exactly, never `*`.
+pub(crate) async fn replace_inline(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    if_match: &str,
+    bytes: Bytes,
+    media_type: Option<&str>,
+    replay: Option<&stube_sdk::mcp::ToolReplay>,
+) -> Result<serde_json::Value, Problem> {
+    let current = |file: &Writable| {
+        if if_match == format!("\"{}\"", file.content_version) {
+            Ok(())
+        } else {
+            Err(Problem::core(CoreProblem::PreconditionFailed))
+        }
+    };
+    let scope = TxScope::from_principal(principal)?;
+    // Refuse before storing any bytes, and recheck when they are attached.
+    let mut tx = ctx.begin(&scope).await?;
+    let file = replaceable(ctx, &mut tx, principal, id).await?;
+    if let Some(stube_sdk::mcp::ToolReplay::Stored(value)) = replay {
+        tx.commit().await?;
+        return Ok(value.clone());
+    }
+    current(&file)?;
+    tx.rollback().await?;
+    let body = Box::pin(futures_util::stream::iter([Ok(bytes)]));
+    let (meta, receipt) = ctx
+        .blobs()
+        .map_err(|e| Problem::internal(&e))?
+        .put(&scope, body, None, media_type)
+        .await
+        .map_err(Problem::from)?;
+
+    let mut tx = ctx.begin(&scope).await?;
+    let file = replaceable(ctx, &mut tx, principal, id).await?;
+    current(&file)?;
+    let kept = media_type
+        .map(str::to_owned)
+        .or_else(|| file.media_type.clone());
+    let version = if file.holds(&meta.hash, kept.as_deref()) {
+        file.content_version
+    } else {
+        attach(
+            ctx,
+            &mut tx,
+            principal,
+            id,
+            &meta.hash,
+            Grant::Receipt(&receipt),
+            &file.hint,
+            None,
+            file.previous.as_ref().map(|hash| (hash, kept.as_deref())),
+        )
+        .await?;
+        let version = content_version(&mut tx, id).await?;
+        store_meta(&mut tx, id, &meta, version, kept.as_deref()).await?;
+        published(ctx, &mut tx, principal, id, Verb::Updated).await?;
+        version
+    };
+    let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+    let mut value = serde_json::to_value(item).map_err(|e| Problem::internal(&e))?;
+    value["content_etag"] = format!("\"{version}\"").into();
+    if let Some(replay) = replay {
+        replay.complete(&mut tx, &value).await?;
+    }
+    tx.commit().await?;
+    Ok(value)
+}
+
+async fn publish(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    mut tx: HouseholdTx,
+    file: Writable,
+    request: ReplaceContent,
+    hash: BlobHash,
+) -> Result<(NodeItem, i64), Problem> {
+    let scope = TxScope::from_principal(principal)?;
     attach(
         ctx,
         &mut tx,
@@ -207,12 +440,14 @@ pub async fn replace(
         Grant::Claim,
         &file.hint,
         request.modified_at,
-        file.previous.as_ref(),
+        file.previous
+            .as_ref()
+            .map(|hash| (hash, request.media_type.as_deref())),
     )
     .await?;
     let version = content_version(&mut tx, id).await?;
     tx.commit().await?;
-    settle(
+    let item = settle(
         ctx,
         &scope,
         principal,
@@ -222,7 +457,8 @@ pub async fn replace(
         request.media_type.as_deref(),
         Verb::Updated,
     )
-    .await
+    .await?;
+    Ok((item, version))
 }
 
 /// Creates `name` below `parent` from `body`, streaming the bytes into blob storage first
@@ -251,9 +487,11 @@ pub async fn write(
             media_type,
             on_conflict,
             if_match: None,
+            private_home_only: false,
             if_none_match: None,
         },
         body,
+        None,
         None,
         None,
     )
@@ -263,6 +501,8 @@ pub async fn write(
 /// The request settings for streaming file creation or replacement.
 #[derive(Debug)]
 pub struct WriteOptions<'a> {
+    /// Require a fresh private destination.
+    pub private_home_only: bool,
     /// The destination folder.
     pub parent: Uuid,
     /// The new file's name.
@@ -289,7 +529,7 @@ pub async fn write_with_conditions(
     options: WriteOptions<'_>,
     body: ByteStream,
 ) -> Result<(StatusCode, NodeItem), Problem> {
-    write_inner(ctx, principal, options, body, None, None).await
+    write_inner(ctx, principal, options, body, None, None, None).await
 }
 
 pub(crate) async fn write_dav(
@@ -300,7 +540,17 @@ pub(crate) async fn write_dav(
     conditions: &crate::dav::conditions::DavIf,
     grant: Option<&crate::dav::locks::Grant>,
 ) -> Result<(StatusCode, NodeItem), Problem> {
-    write_inner(ctx, principal, options, body, Some(conditions), grant).await
+    write_inner(ctx, principal, options, body, Some(conditions), grant, None).await
+}
+
+pub(crate) async fn write_mcp(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    options: WriteOptions<'_>,
+    body: ByteStream,
+    replay: Option<&stube_sdk::mcp::ToolReplay>,
+) -> Result<(StatusCode, NodeItem), Problem> {
+    write_inner(ctx, principal, options, body, None, None, replay).await
 }
 
 async fn write_inner(
@@ -310,6 +560,7 @@ async fn write_inner(
     body: ByteStream,
     dav: Option<&crate::dav::conditions::DavIf>,
     grant: Option<&crate::dav::locks::Grant>,
+    replay: Option<&stube_sdk::mcp::ToolReplay>,
 ) -> Result<(StatusCode, NodeItem), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let name = Name::parse(options.name, "/name")?;
@@ -322,19 +573,12 @@ async fn write_inner(
         .map_err(Problem::from)?;
 
     let mut tx = ctx.begin(&scope).await?;
-    crate::dav::locks::lock_node(&mut tx, options.parent).await?;
+    lock_write_parent(ctx, &mut tx, principal, &options).await?;
     let chain = editable_parent(ctx, &mut tx, principal, options.parent).await?;
     let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
-    let (status, id, verb) = match resolve_name(
-        &mut tx,
-        options.parent,
-        name,
-        None,
-        options.on_conflict,
-        true,
-    )
-    .await?
-    {
+    let parent = options.parent;
+    let resolved = resolve_name(&mut tx, parent, name, None, options.on_conflict, true).await?;
+    let (status, id, verb) = match resolved {
         Resolved::Free(name) => {
             crate::dav::locks::check_write_access(
                 &mut tx,
@@ -396,7 +640,9 @@ async fn write_inner(
                 Grant::Receipt(&receipt),
                 &file.hint,
                 None,
-                file.previous.as_ref(),
+                file.previous
+                    .as_ref()
+                    .map(|hash| (hash, options.media_type)),
             )
             .await?;
             (StatusCode::OK, existing, Verb::Updated)
@@ -407,6 +653,10 @@ async fn write_inner(
     store_meta(&mut tx, id, &meta, version, options.media_type).await?;
     published(ctx, &mut tx, principal, id, verb).await?;
     let item = NodeItem::from_row(crate::nodes::row(&mut tx, id).await?)?;
+    if let Some(replay) = replay {
+        let value = serde_json::to_value(&item).map_err(|e| Problem::internal(&e))?;
+        replay.complete(&mut tx, &value).await?;
+    }
     tx.commit().await?;
     Ok((status, item))
 }
@@ -423,6 +673,33 @@ async fn evaluate_dav_if(
     }
 }
 
+async fn private_parent(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    parent: Uuid,
+    conflict: OnConflict,
+) -> Result<(), Problem> {
+    if conflict != OnConflict::Fail {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    crate::nodes::require_private(ctx, tx, principal, parent).await
+}
+
+async fn lock_write_parent(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    options: &WriteOptions<'_>,
+) -> Result<(), Problem> {
+    if options.private_home_only {
+        private_parent(ctx, tx, principal, options.parent, options.on_conflict).await?;
+    } else {
+        crate::dav::locks::lock_node(tx, options.parent).await?;
+    }
+    Ok(())
+}
+
 async fn preflight_write(
     ctx: &ModuleCtx,
     principal: &Principal,
@@ -432,7 +709,7 @@ async fn preflight_write(
     dav: Option<&crate::dav::conditions::DavIf>,
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
-    crate::dav::locks::lock_node(&mut tx, options.parent).await?;
+    lock_write_parent(ctx, &mut tx, principal, options).await?;
     editable_parent(ctx, &mut tx, principal, options.parent).await?;
     let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
     if options.on_conflict == OnConflict::Replace {
@@ -519,19 +796,35 @@ async fn check_write_lock(
 }
 
 /// An existing file a content write replaces.
-struct Writable {
+pub(crate) struct Writable {
     /// `managed` or `external`.
     origin: String,
     /// The content version the `If-Match` is checked against.
     content_version: i64,
     /// The blob the file holds now.
-    previous: Option<BlobHash>,
+    pub(crate) previous: Option<BlobHash>,
+    /// The media type, `None` until a write has settled.
+    media_type: Option<String>,
     /// The reference hint of the file's current location.
-    hint: String,
+    pub(crate) hint: String,
 }
 
+impl Writable {
+    /// Whether the file already is `hash` with the requested type, settled.
+    fn holds(&self, hash: &BlobHash, requested: Option<&str>) -> bool {
+        self.previous.as_ref() == Some(hash)
+            && self
+                .media_type
+                .as_deref()
+                .is_some_and(|current| requested.is_none_or(|wanted| wanted == current))
+    }
+}
+
+/// `origin`, `blob_hash`, `content_version` and `media_type` of a file row.
+type WritableRow = (String, Option<Vec<u8>>, i64, Option<String>);
+
 /// The file `id` a content write may replace, checked for liveness and `edit`.
-async fn writable_file(
+pub(crate) async fn writable_file(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
@@ -548,21 +841,24 @@ async fn writable_file(
         .await?
         .require()?;
     // The lock makes a concurrent replace wait here and re-read the version, so two
-    // requests cannot both pass the same `If-Match`.
-    let row: Option<(String, Option<Vec<u8>>, i64)> = sqlx::query_as(
-        "SELECT origin, blob_hash, content_version FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
+    // requests cannot both pass the same `If-Match`. Only the private retry can
+    // publish a guarded reference, including when a new editor has gained access.
+    let row: Option<WritableRow> = sqlx::query_as(
+        "SELECT origin, blob_hash, content_version, media_type FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND guarded_version IS DISTINCT FROM 0 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    let Some((origin, previous, content_version)) = row else {
+    let Some((origin, previous, content_version, media_type)) = row else {
         return Err(not_found());
     };
     Ok(Writable {
         origin,
         content_version,
+        media_type,
         previous: previous.as_deref().and_then(blake3_of),
         hint: file_hint(tx, &chain).await?,
     })
@@ -603,6 +899,14 @@ async fn editable_parent(
     Ok(chain)
 }
 
+/// Who writes content as `principal`, the way `nodes.written_by` names it.
+fn writer(principal: &Principal) -> Option<String> {
+    let account = principal
+        .account_id()
+        .map(|account| format!("stube:core:account:{}", account.uuid()));
+    account.or_else(|| principal.link_id().map(ToString::to_string))
+}
+
 /// Inserts a managed file `name` below `parent` that will reference `hash`, and writes its
 /// `parent` tuple.
 async fn insert_file(
@@ -628,9 +932,9 @@ async fn insert_file(
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
-         origin, blob_hash, modified_at, created_by) \
+         origin, blob_hash, modified_at, created_by, written_by, unsettled) \
          VALUES (core.current_household(), $1, 'file', $2, $3, $4, $5, 'managed', $6, \
-         coalesce($7, now()), $8)",
+         coalesce($7, now()), $8, $9, true)",
     )
     .bind(id)
     .bind(space)
@@ -640,6 +944,7 @@ async fn insert_file(
     .bind(hash.as_bytes().as_slice())
     .bind(modified_at)
     .bind(principal.account_id().map(|a| a.uuid()))
+    .bind(writer(principal))
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
@@ -666,7 +971,7 @@ async fn insert_file(
     clippy::too_many_arguments,
     reason = "one call site each for create, replace, write and the replace-on-create path"
 )]
-async fn attach(
+pub(crate) async fn attach(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
@@ -675,7 +980,7 @@ async fn attach(
     grant: Grant<'_>,
     hint: &str,
     modified_at: Option<OffsetDateTime>,
-    previous: Option<&BlobHash>,
+    previous: Option<(&BlobHash, Option<&str>)>,
 ) -> Result<(), Problem> {
     let owner = owner_of(id)?;
     ctx.blobs()
@@ -683,24 +988,28 @@ async fn attach(
         .reference(tx, principal, hash, &owner, grant, Some(hint))
         .await
         .map_err(Problem::from)?;
-    if let Some(previous) = previous.filter(|previous| *previous != hash) {
+    if let Some((previous, _)) = previous.filter(|(previous, _)| *previous != hash) {
+        crate::history::retain(ctx, tx, principal, &owner, previous).await?;
         ctx.blobs()
             .map_err(|e| Problem::internal(&e))?
             .release(tx, &owner, Some(previous))
             .await
             .map_err(Problem::from)?;
     }
-    if previous.is_some() {
+    if let Some((_, requested)) = previous {
         sqlx::query(
-            "UPDATE m_files.nodes SET blob_hash = $2, size = 0, \
-             content_version = content_version + 1, version = version + 1, \
-             modified_at = coalesce($3, now()), modified_by = $4 \
+            "UPDATE m_files.nodes SET blob_hash = $2, size = 0, media_type = $5, pending_media_type = NULL, \
+             unsettled = false, content_version = core.next_version(content_version), \
+             version = core.next_version(version), \
+             modified_at = coalesce($3, now()), modified_by = $4, written_by = $6 \
              WHERE household_id = core.current_household() AND id = $1",
         )
         .bind(id)
         .bind(hash.as_bytes().as_slice())
         .bind(modified_at)
         .bind(principal.account_id().map(|a| a.uuid()))
+        .bind(requested)
+        .bind(writer(principal))
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
@@ -749,7 +1058,7 @@ pub async fn settle(
 
 /// Publishes a file's event for `verb` and records it in its space's changes: content that
 /// committed in the same transaction as its change and event (files design D7, D10).
-async fn published(
+pub(crate) async fn published(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
@@ -772,6 +1081,23 @@ async fn published(
     .await
 }
 
+/// Preserve an explicit type if a replacement arrives before settlement.
+async fn remember_media_type(
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    requested: Option<&str>,
+) -> Result<(), Problem> {
+    if let Some(media_type) = requested {
+        sqlx::query("UPDATE m_files.nodes SET pending_media_type=$2 WHERE id=$1")
+            .bind(id)
+            .bind(media_type)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+    }
+    Ok(())
+}
+
 /// The file a create left in the pre-settlement state: same parent and name, same blob, no
 /// size or media type yet. `settle` always writes both, so this state only exists between
 /// the insert and the settlement of one create.
@@ -780,12 +1106,12 @@ async fn pending(
     parent: Uuid,
     key: &str,
     hash: &BlobHash,
-) -> Result<Option<Uuid>, Problem> {
-    sqlx::query_scalar(
-        "SELECT id FROM m_files.nodes \
+) -> Result<Option<(Uuid, i64)>, Problem> {
+    sqlx::query_as(
+        "SELECT id, content_version FROM m_files.nodes \
          WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
            AND trashed_at IS NULL AND origin = 'managed' AND blob_hash = $3 \
-           AND size = 0 AND media_type IS NULL",
+           AND (unsettled OR content_version = 1) AND size = 0 AND media_type IS NULL AND guarded_version IS NULL",
     )
     .bind(parent)
     .bind(key)
@@ -833,7 +1159,9 @@ async fn store_meta(
     // between moved the content version (a same-hash replace may only change the media
     // type) and must keep its own metadata.
     sqlx::query(
-        "UPDATE m_files.nodes SET size = $2, media_type = $3, version = version + 1 \
+        "UPDATE m_files.nodes SET size = $2, media_type = $3, pending_media_type = NULL, \
+             unsettled = false, \
+             version = core.next_version(version) \
          WHERE household_id = core.current_household() AND id = $1 \
            AND blob_hash = $4 AND content_version = $5",
     )
@@ -869,7 +1197,7 @@ async fn blob_meta(
 
 /// The media type of a new file (files design D7): the upload's, else the name's guess,
 /// else `application/octet-stream`.
-fn media_type(uploaded: Option<&str>, name: &str) -> String {
+pub(crate) fn media_type(uploaded: Option<&str>, name: &str) -> String {
     uploaded
         .map(str::to_owned)
         .or_else(|| mime_guess::from_path(name).first_raw().map(str::to_owned))
@@ -917,7 +1245,7 @@ async fn hint(tx: &mut HouseholdTx, chain: &Chain, name: &str) -> Result<String,
 }
 
 /// The 32 bytes of a stored `blob_hash` column.
-fn blake3_of(bytes: &[u8]) -> Option<BlobHash> {
+pub(crate) fn blake3_of(bytes: &[u8]) -> Option<BlobHash> {
     <[u8; 32]>::try_from(bytes).ok().map(BlobHash::from_bytes)
 }
 
@@ -963,56 +1291,58 @@ fn read_only() -> Problem {
 async fn create_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
+    completion: Option<Extension<stube_sdk::IdempotencyCompletion>>,
+    replay: Option<Extension<stube_sdk::StoredResponse>>,
     body: Bytes,
 ) -> Result<Response, Problem> {
     let request: NewFile = serde_json::from_slice(&body)
         .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
-    let (status, item) = create(&ctx, &principal, request).await?;
+    if let Some(Extension(stored)) = replay {
+        if !request.private_home_only || stored.status != 201 {
+            return crate::nodes::original(stored);
+        }
+        let marker: PrivateFile =
+            serde_json::from_slice(&stored.body).map_err(|e| Problem::internal(&e))?;
+        let item = marker.finish(&ctx, &principal, &request).await?;
+        let mut response = (StatusCode::CREATED, Json(item)).into_response();
+        response.extensions_mut().insert(stored);
+        return Ok(response);
+    }
+    let (status, item) =
+        create_with_ticket(&ctx, &principal, request, completion.as_deref()).await?;
     Ok((status, Json(item)).into_response())
-}
-
-/// `PUT /files/{id}/content`.
-async fn replace_route(
-    State(ctx): State<ModuleCtx>,
-    principal: HouseholdPrincipal,
-    Path(id): Path<Uuid>,
-    if_match: IfMatch,
-    body: Bytes,
-) -> Result<Json<NodeItem>, Problem> {
-    let request: ReplaceContent = serde_json::from_slice(&body)
-        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
-    Ok(Json(
-        replace(&ctx, &principal, id, request, &if_match).await?,
-    ))
 }
 
 /// The content-write routes of `/api/files/v1`.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
-    let op = |id: &str| {
-        OperationBuilder::new()
-            .operation_id(Some(id))
-            .tag("files")
-            .build()
-    };
     // Both attach a blob the caller uploaded, so both need the upload scope too.
-    let create_meta = RouteMeta::rest(&Method::POST).with_extra_scope("core:write");
-    let replace_meta = RouteMeta::rest(&Method::PUT).with_extra_scope("core:write");
+    let create_meta = RouteMeta::rest(&Method::POST)
+        .with_extra_scope("core:write")
+        .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized);
+    let replace_meta = RouteMeta::rest(&Method::PUT)
+        .with_extra_scope("core:write")
+        .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized);
     vec![
+        submissions::route(),
         RouteSpec::new(
             1,
             Method::POST,
             "/files",
             post(create_route),
-            op("createFile"),
+            OperationBuilder::new()
+                .operation_id(Some("createFile"))
+                .description(Some("Set private_home_only to true to require a fresh file under the caller’s private Home with on_conflict fail."))
+                .tag("files")
+                .build(),
         )
         .with_meta(create_meta),
         RouteSpec::new(
             1,
             Method::PUT,
             "/files/{id}/content",
-            put(replace_route),
-            op("replaceFileContent"),
+            put(guarded::replace_route),
+            guarded::operation(),
         )
         .with_meta(replace_meta),
     ]

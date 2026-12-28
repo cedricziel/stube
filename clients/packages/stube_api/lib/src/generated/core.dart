@@ -194,6 +194,10 @@ class CoreApi {
   Future<void> deleteServiceAccount({required String id}) =>
       _client.delete<void>('/api/v1/household/service-accounts/${id}');
 
+  /// dismissNotification
+  Future<void> dismissNotification({required String id}) =>
+      _client.delete<void>('/api/v1/notifications/${id}');
+
   /// endMySession
   Future<void> endMySession({required String id}) =>
       _client.delete<void>('/api/v1/me/sessions/${id}');
@@ -208,6 +212,12 @@ class CoreApi {
   /// generateRecoveryCodes
   Future<void> generateRecoveryCodes() =>
       _client.post<void>('/api/v1/me/recovery-codes');
+
+  /// getBackupStatus
+  Future<BackupReport> getBackupStatus() => _client.get<BackupReport>(
+    '/api/v1/system/backup',
+    decode: (json) => BackupReport.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getBlob
   Future<void> getBlob({required String blake3}) =>
@@ -234,6 +244,20 @@ class CoreApi {
 
   /// getMySession
   Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
+
+  /// getNotificationPreferences
+  Future<Preferences> getNotificationPreferences() => _client.get<Preferences>(
+    '/api/v1/notifications/preferences',
+    decode: (json) => Preferences.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// getRecoveryCodeStatus
+  Future<RecoveryCodeStatus> getRecoveryCodeStatus() =>
+      _client.get<RecoveryCodeStatus>(
+        '/api/v1/me/recovery-codes',
+        decode: (json) =>
+            RecoveryCodeStatus.fromJson(json as Map<String, dynamic>),
+      );
 
   /// getSearchReindex
   Future<ReindexRun> getSearchReindex({required String id}) =>
@@ -264,6 +288,10 @@ class CoreApi {
 
   /// getUiManifest
   Future<void> getUiManifest() => _client.get<void>('/api/v1/ui/manifest');
+
+  /// leaveShare
+  Future<void> leaveShare({required String id}) =>
+      _client.post<void>('/api/v1/shares/${id}/leave');
 
   /// listAppPasswords
   Future<void> listAppPasswords() =>
@@ -299,6 +327,23 @@ class CoreApi {
     item: (json) => AuditItem.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listFormerHouseholdMembers
+  Future<FormerHouseholdMembers> listFormerHouseholdMembers() =>
+      _client.get<FormerHouseholdMembers>(
+        '/api/v1/household/former-members',
+        decode: (json) =>
+            FormerHouseholdMembers.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listFormerHouseholdMembers, all pages.
+  Stream<FormerHouseholdMember> listFormerHouseholdMembersAll() =>
+      _client.pages(
+        '/api/v1/household/former-members',
+
+        item: (json) =>
+            FormerHouseholdMember.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listHouseholdMembers
   Future<HouseholdMembers> listHouseholdMembers() =>
       _client.get<HouseholdMembers>(
@@ -330,6 +375,10 @@ class CoreApi {
     decode: (json) => JoinRules.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listMyFederatedIdentities
+  Future<void> listMyFederatedIdentities() =>
+      _client.get<void>('/api/v1/me/federated-identities');
+
   /// listMyHouseholds
   Future<MyHouseholds> listMyHouseholds() => _client.get<MyHouseholds>(
     '/api/v1/me/households',
@@ -348,6 +397,40 @@ class CoreApi {
 
   /// listMySessions
   Future<void> listMySessions() => _client.get<void>('/api/v1/me/sessions');
+
+  /// listNotifications
+  Future<NotificationList> listNotifications({
+    bool? unread,
+    String? category,
+    int? limit,
+    String? cursor,
+  }) => _client.get<NotificationList>(
+    '/api/v1/notifications',
+    query: {
+      'unread': unread?.toString(),
+      'category': category?.toString(),
+      'limit': limit?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    decode: (json) => NotificationList.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listNotifications, all pages.
+  Stream<NotificationItem> listNotificationsAll({
+    bool? unread,
+    String? category,
+    int? limit,
+    String? cursor,
+  }) => _client.pages(
+    '/api/v1/notifications',
+    query: {
+      'unread': unread?.toString(),
+      'category': category?.toString(),
+      'limit': limit?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    item: (json) => NotificationItem.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listPersonalAccessTokens
   Future<void> listPersonalAccessTokens() =>
@@ -368,13 +451,17 @@ class CoreApi {
 
   /// listShareLinks
   Future<LinksPage> listShareLinks({
+    bool? mine,
     String? object,
+    String? objects,
     String? cursor,
     int? limit,
   }) => _client.get<LinksPage>(
     '/api/v1/share-links',
     query: {
+      'mine': mine?.toString(),
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
     },
@@ -383,13 +470,17 @@ class CoreApi {
 
   /// listShareLinks, all pages.
   Stream<LinkItem> listShareLinksAll({
+    bool? mine,
     String? object,
+    String? objects,
     String? cursor,
     int? limit,
   }) => _client.pages(
     '/api/v1/share-links',
     query: {
+      'mine': mine?.toString(),
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
     },
@@ -399,6 +490,7 @@ class CoreApi {
   /// listShares
   Future<SharesPage> listShares({
     String? object,
+    String? objects,
     String? subject,
     String? cursor,
     int? limit,
@@ -406,6 +498,7 @@ class CoreApi {
     '/api/v1/shares',
     query: {
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'subject': subject?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
@@ -416,6 +509,7 @@ class CoreApi {
   /// listShares, all pages.
   Stream<ShareItem> listSharesAll({
     String? object,
+    String? objects,
     String? subject,
     String? cursor,
     int? limit,
@@ -423,6 +517,7 @@ class CoreApi {
     '/api/v1/shares',
     query: {
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'subject': subject?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
@@ -433,6 +528,14 @@ class CoreApi {
   /// listStorageQuotas
   Future<void> listStorageQuotas() =>
       _client.get<void>('/api/v1/storage/quotas');
+
+  /// markNotificationsRead
+  Future<MarkedRead> markNotificationsRead({required MarkRead body}) =>
+      _client.post<MarkedRead>(
+        '/api/v1/notifications/read',
+        body: body.toJson(),
+        decode: (json) => MarkedRead.fromJson(json as Map<String, dynamic>),
+      );
 
   /// patchAccountSettings
   Future<SettingsDocument> patchAccountSettings({
@@ -524,7 +627,7 @@ class CoreApi {
   Future<SearchResponse> search({
     String? query,
     String? type,
-    String? facetKey,
+    Map<String, List<String>>? facet,
     String? facets,
     String? mode,
     String? space,
@@ -537,7 +640,9 @@ class CoreApi {
     query: {
       'query': query?.toString(),
       'type': type?.toString(),
-      'facet.<key>': facetKey?.toString(),
+      for (final entry
+          in facet?.entries ?? const <MapEntry<String, List<String>>>[])
+        'facet.${entry.key}': entry.value,
       'facets': facets?.toString(),
       'mode': mode?.toString(),
       'space': space?.toString(),
@@ -553,7 +658,7 @@ class CoreApi {
   Stream<SearchItem> searchAll({
     String? query,
     String? type,
-    String? facetKey,
+    Map<String, List<String>>? facet,
     String? facets,
     String? mode,
     String? space,
@@ -566,7 +671,9 @@ class CoreApi {
     query: {
       'query': query?.toString(),
       'type': type?.toString(),
-      'facet.<key>': facetKey?.toString(),
+      for (final entry
+          in facet?.entries ?? const <MapEntry<String, List<String>>>[])
+        'facet.${entry.key}': entry.value,
       'facets': facets?.toString(),
       'mode': mode?.toString(),
       'space': space?.toString(),
@@ -599,6 +706,19 @@ class CoreApi {
   /// setMyPassword
   Future<void> setMyPassword() => _client.put<void>('/api/v1/me/password');
 
+  /// signOutEverywhere
+  Future<void> signOutEverywhere({required SignOutRequest body}) =>
+      _client.post<void>('/api/v1/me/sign-out', body: body.toJson());
+
+  /// signOutHouseholdMember
+  Future<void> signOutHouseholdMember({
+    required String id,
+    required MemberSignOutRequest body,
+  }) => _client.post<void>(
+    '/api/v1/household/members/${id}/sign-out',
+    body: body.toJson(),
+  );
+
   /// startPasskeyRegistration
   Future<void> startPasskeyRegistration() =>
       _client.post<void>('/api/v1/me/passkeys/registration');
@@ -611,6 +731,10 @@ class CoreApi {
         decode: (json) => ReindexRun.fromJson(json as Map<String, dynamic>),
       );
 
+  /// unlinkMyFederatedIdentity
+  Future<void> unlinkMyFederatedIdentity({required String id}) =>
+      _client.delete<void>('/api/v1/me/federated-identities/${id}');
+
   /// updateHousehold
   Future<void> updateHousehold() => _client.patch<void>('/api/v1/household');
 
@@ -620,4 +744,25 @@ class CoreApi {
 
   /// updateMe
   Future<void> updateMe() => _client.patch<void>('/api/v1/me');
+
+  /// updateNotificationPreferences
+  Future<Preferences> updateNotificationPreferences({
+    required Map<String, dynamic> body,
+  }) => _client.patch<Preferences>(
+    '/api/v1/notifications/preferences',
+    body: body,
+    decode: (json) => Preferences.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// updateShare
+  Future<ShareItem> updateShare({
+    required String id,
+    String? ifMatch,
+    required ShareUpdate body,
+  }) => _client.patch<ShareItem>(
+    '/api/v1/shares/${id}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => ShareItem.fromJson(json as Map<String, dynamic>),
+  );
 }

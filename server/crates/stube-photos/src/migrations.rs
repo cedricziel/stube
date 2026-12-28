@@ -70,6 +70,36 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "left-albums",
         sql: include_str!("../migrations/0013_left_albums.sql"),
     },
+    Migration {
+        version: 14,
+        name: "album-adders",
+        sql: include_str!("../migrations/0014_album_adders.sql"),
+    },
+    Migration {
+        version: 15,
+        name: "album-visits",
+        sql: include_str!("../migrations/0015_album_visits.sql"),
+    },
+    Migration {
+        version: 16,
+        name: "place-version",
+        sql: include_str!("../migrations/0016_place_version.sql"),
+    },
+    Migration {
+        version: 17,
+        name: "phone-backups",
+        sql: include_str!("../migrations/0017_phone_backups.sql"),
+    },
+    Migration {
+        version: 18,
+        name: "sidecar-supplement",
+        sql: include_str!("../migrations/0018_sidecar_supplement.sql"),
+    },
+    Migration {
+        version: 19,
+        name: "link-uploads",
+        sql: include_str!("../migrations/0019_link_uploads.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -80,7 +110,7 @@ mod tests {
     use crate::test_support::{begin, household, migrated};
 
     /// Every table the migrations create; the RLS test writes one row into each.
-    const TABLES: [&str; 14] = [
+    const TABLES: [&str; 16] = [
         "m_photos.assets",
         "m_photos.asset_overrides",
         "m_photos.asset_account_state",
@@ -95,6 +125,8 @@ mod tests {
         "m_photos.home_spaces",
         "m_photos.left_albums",
         "m_photos.left_album_photos",
+        "m_photos.album_visits",
+        "m_photos.phone_backups",
     ];
 
     /// Inserts an asset for `file_id`; returns its id or the database error.
@@ -145,6 +177,11 @@ mod tests {
              VALUES (core.current_household(), $1)",
             "INSERT INTO m_photos.left_album_photos (household_id, album_id, asset_id) \
              VALUES (core.current_household(), $1, $1)",
+            "INSERT INTO m_photos.phone_backups (household_id, account_id, device_id, \
+             observed_ms, completed, done, failed, queued, skipped, unread_shared) \
+             VALUES (core.current_household(), $1, $1, 1, false, 1, 2, 3, 4, 5)",
+            "INSERT INTO m_photos.album_visits (household_id, account_id, album_id, looked_at) \
+             VALUES (core.current_household(), $1, $1, now())",
         ] {
             sqlx::query(statement)
                 .bind(asset)
@@ -178,6 +215,36 @@ mod tests {
                 assert_eq!(seen, [me.uuid()], "{table}");
             }
             tx.commit().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn two_people_can_hold_the_same_photo_in_an_album() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let asset = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        let album = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO m_photos.albums (household_id, id, owner_account, title) \
+             VALUES (core.current_household(), $1, $1, 'a')",
+        )
+        .bind(album)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        for adder in [album, Uuid::now_v7()] {
+            sqlx::query(
+                "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
+                 VALUES (core.current_household(), $1, $2, $3)",
+            )
+            .bind(album)
+            .bind(asset)
+            .bind(adder)
+            .execute(tx.conn())
+            .await
+            .unwrap();
         }
     }
 

@@ -2,11 +2,31 @@
 
 check: rust-check deny architecture dart-check check-dart-visuals spec-check semver web-check tokens-check deploy-check api-check
 
-rust-check:
+# CI runs `rust-check` as four parallel jobs, the `rust-*` targets below. The latency
+# harness is `test = false` in `stube`, so only the targets that name it run it. A new
+# crate falls into `rust-test-rest` without any change here.
+RUST_MEDIA := stube-photos stube-files stube-identity
+RUST_TEST := cargo test --locked --no-fail-fast
+
+rust-check: rust-lint rust-test-latency rust-test-server rust-test-media rust-test-rest
+
+rust-lint:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
+	cargo clippy -p stube --test search_latency --locked -- -D warnings
 	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
-	cargo test --workspace --locked
+
+rust-test-latency:
+	$(RUST_TEST) -p stube --test search_latency
+
+rust-test-server:
+	$(RUST_TEST) -p stube
+
+rust-test-media:
+	$(RUST_TEST) $(addprefix -p ,$(RUST_MEDIA))
+
+rust-test-rest:
+	$(RUST_TEST) --workspace $(addprefix --exclude ,stube $(RUST_MEDIA))
 
 # Unused dependencies (CI runs this in its own job; needs `cargo install cargo-machete`).
 machete:
@@ -41,6 +61,7 @@ dart-check-packages:
 	cd clients && dart format --set-exit-if-changed .
 	cd clients && flutter analyze --fatal-infos
 	cd clients/packages/stube_core && dart test
+	cd clients/apps/desktop && flutter test
 	cd clients/packages/stube_tokens && dart test
 	cd clients/packages/stube_api && dart test
 	cd clients/tools/stube_api_gen && dart test

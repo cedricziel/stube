@@ -80,13 +80,16 @@ export function renderTokensCss(sources: Sources): string {
     hasAlias(t.value),
   );
   const dark = properties([...flatten(sources.dark).values(), ...aliasing]);
+  // Pickers, scroll bars and other parts that the browser draws.
+  dark.set("color-scheme", "dark");
+  const light = cssProperties(sources, "light").set("color-scheme", "light");
   const overrides = [...flatten(sources.contrastMore).values()];
   const more = properties(
     overrides.length > 0 ? [...overrides, ...aliasing] : [],
   );
   const parts = [
     `/* ${GENERATED} */\n`,
-    rule(':root,\n[data-theme="light"]', cssProperties(sources, "light")),
+    rule(':root,\n[data-theme="light"]', light),
     rule('[data-theme="dark"]', dark),
     `@media (prefers-color-scheme: dark) {\n${rule(':root:not([data-theme="light"])', dark, "  ")}}\n`,
   ];

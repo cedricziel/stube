@@ -26,10 +26,12 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The shortest time a deprecated operation stays served before its sunset.
 pub const MIN_DEPRECATION_PERIOD: time::Duration = time::Duration::days(180);
 
-/// Which of the owner's scopes a route requires: `<owner>:read` or `<owner>:write`.
+/// Which of the owner's read, write or submission scopes a route requires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ScopeLevel {
+    /// `<owner>:submit` for upload-only links. No read or general write permission.
+    Submit,
     /// `<owner>:read`.
     Read,
     /// `<owner>:write`.

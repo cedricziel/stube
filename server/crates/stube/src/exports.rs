@@ -341,6 +341,11 @@ impl Api {
             let ctx = self.context(module.id)?;
             exporter.export(&ctx, &scope_tx, target, &mut sink).await?;
         }
+        // The core is no module of the list above, and keeps household data too.
+        if let Some(exporter) = self.exporter(stube_sdk::CORE_ID) {
+            let ctx = self.context(stube_sdk::CORE_ID)?;
+            exporter.export(&ctx, &scope_tx, target, &mut sink).await?;
+        }
         sink.finish()
     }
 
@@ -725,7 +730,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
     let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
     id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
     id.required = stube_sdk::openapi::openapi::Required::True;
-    id.description = Some("The export id".to_owned());
+    id.description = Some("The export's UUID".to_owned());
     id.schema = Some(
         stube_sdk::openapi::openapi::schema::Schema::Object(
             stube_sdk::openapi::openapi::schema::ObjectBuilder::new()

@@ -1,6 +1,6 @@
-import { screen, within } from "@testing-library/svelte";
+import { screen, waitFor, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../axe.ts";
 import { json, openSettings, problem } from "./fixtures.ts";
 
@@ -31,7 +31,7 @@ const sessions = {
 describe("Settings: sessions", () => {
   it("marks_current_and_ends_other", async () => {
     const user = userEvent.setup();
-    const { ctx } = openSettings({
+    const { ctx, el } = openSettings({
       route: "/sessions",
       api: {
         "GET /api/v1/me/sessions": sessions,
@@ -47,6 +47,18 @@ describe("Settings: sessions", () => {
     await user.click(
       within(other).getByRole("button", { name: "Sign out Stube for Android" }),
     );
+    const confirm = () =>
+      within(
+        screen.getByRole("dialog", { name: "Sign out Stube for Android?" }),
+      );
+    expect(confirm().getByText(/Home · signed in/).textContent).toEqual(
+      within(other).getByText(/signed in/).textContent,
+    );
+    expect(await axeViolations(el)).toEqual([]);
+    await user.click(confirm().getByRole("button", { name: "Cancel" }));
+    expect(ctx.calls.api).not.toContain("DELETE /api/v1/me/sessions/s2");
+    await user.click(within(other).getByRole("button"));
+    await user.click(confirm().getByRole("button", { name: "Sign out" }));
     expect(ctx.calls.api).toContain("DELETE /api/v1/me/sessions/s2");
     expect(screen.queryByText("Stube for Android")).toBeNull();
     expect(ctx.calls.toast.map((t) => t.message)).toEqual([
@@ -54,26 +66,38 @@ describe("Settings: sessions", () => {
     ]);
   });
 
-  it("failed_sign_out_shows_problem_title", async () => {
+  it("denied_sign_out_requires_fresh_confirmation", async () => {
     const user = userEvent.setup();
-    openSettings({
+    const { ctx } = openSettings({
       route: "/sessions",
       api: {
         "GET /api/v1/me/sessions": sessions,
         "DELETE /api/v1/me/sessions/s2": problem(
-          404,
-          "urn:stube:problem:not-found",
-          "Session not found",
+          403,
+          "urn:stube:problem:forbidden",
+          "Sign-out denied",
         ),
       },
     });
     await user.click(
       await screen.findByRole("button", { name: "Sign out Stube for Android" }),
     );
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "Session not found",
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Sign out",
+      }),
     );
-    expect(screen.getByText("Stube for Android")).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Sign-out denied",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Sign out Stube for Android" }),
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(
+      ctx.calls.api.filter((call) => call.startsWith("DELETE")),
+    ).toHaveLength(1);
+    expect(ctx.calls.toast).toEqual([]);
   });
 
   it("load_failure_shows_problem_view", async () => {
@@ -90,6 +114,117 @@ describe("Settings: sessions", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Try again later",
     );
+  });
+
+  const everywhere = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(
+      await screen.findByRole("button", { name: "Sign out everywhere" }),
+    );
+    return within(screen.getByRole("dialog", { name: "Sign out everywhere?" }));
+  };
+
+  it("signs_out_everywhere_but_here_by_default", async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    let listed = sessions;
+    const { ctx } = openSettings({
+      route: "/sessions",
+      api: {
+        "GET /api/v1/me/sessions": () => json(listed),
+        "POST /api/v1/me/sign-out": async (request: Request) => {
+          bodies.push(await request.json());
+          listed = { ...sessions, items: sessions.items.slice(0, 1) };
+          return json(undefined, 204);
+        },
+      },
+    });
+    const dialog = await everywhere(user);
+    expect(
+      dialog.getByRole<HTMLInputElement>("checkbox", {
+        name: "Keep this device signed in",
+      }).checked,
+    ).toBe(true);
+    expect(
+      dialog.getByRole<HTMLInputElement>("checkbox", {
+        name: "Also revoke app passwords and access tokens",
+      }).checked,
+    ).toBe(false);
+    expect(ctx.calls.api).not.toContain("POST /api/v1/me/sign-out");
+
+    await user.click(dialog.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Stube for Android")).toBeNull();
+    });
+    expect(bodies).toEqual([
+      { keep_current: true, revoke_app_credentials: false },
+    ]);
+    expect(screen.getByText("Stube web")).toBeTruthy();
+    expect(ctx.calls.toast.map((t) => t.message)).toEqual([
+      "Your other devices were signed out.",
+    ]);
+  });
+
+  it("signs_this_device_out_too_when_chosen", async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    const signOut = vi.fn(() => Promise.resolve());
+    openSettings({
+      route: "/sessions",
+      account: { switchTo: () => Promise.resolve(), signOut },
+      api: {
+        "GET /api/v1/me/sessions": sessions,
+        "POST /api/v1/me/sign-out": async (request: Request) => {
+          bodies.push(await request.json());
+          return json(undefined, 204);
+        },
+      },
+    });
+    const dialog = await everywhere(user);
+    await user.click(
+      dialog.getByRole("checkbox", { name: "Keep this device signed in" }),
+    );
+    await user.click(
+      dialog.getByRole("checkbox", {
+        name: "Also revoke app passwords and access tokens",
+      }),
+    );
+    await user.click(dialog.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => {
+      expect(signOut).toHaveBeenCalledOnce();
+    });
+    expect(bodies).toEqual([
+      { keep_current: false, revoke_app_credentials: true },
+    ]);
+  });
+
+  it("refused_sign_out_everywhere_shows_problem_title", async () => {
+    const user = userEvent.setup();
+    openSettings({
+      route: "/sessions",
+      api: {
+        "GET /api/v1/me/sessions": sessions,
+        "POST /api/v1/me/sign-out": problem(
+          503,
+          "urn:stube:problem:unavailable",
+          "Try again later",
+        ),
+      },
+    });
+    const dialog = await everywhere(user);
+    await user.click(dialog.getByRole("button", { name: "Sign out" }));
+    expect((await dialog.findByRole("alert")).textContent).toContain(
+      "Try again later",
+    );
+    expect(screen.getByText("Stube for Android")).toBeTruthy();
+  });
+
+  it("sign_out_everywhere_axe_clean", async () => {
+    const { el } = openSettings({
+      route: "/sessions",
+      api: { "GET /api/v1/me/sessions": sessions },
+    });
+    await everywhere(userEvent.setup());
+    expect(await axeViolations(el)).toEqual([]);
   });
 
   it("axe_clean", async () => {

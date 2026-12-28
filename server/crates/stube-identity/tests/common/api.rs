@@ -211,7 +211,11 @@ impl Fixture {
         .unwrap();
         let mut router = axum::Router::new();
         for spec in stube_identity::api::routes(&handle) {
-            router = router.route(&format!("/api/v{}{}", spec.major, spec.path), spec.handler);
+            let admin = if spec.instance_admin { "/admin" } else { "" };
+            router = router.route(
+                &format!("/api/v{}{admin}{}", spec.major, spec.path),
+                spec.handler,
+            );
         }
         Api {
             router: router.with_state(ctx),
@@ -244,6 +248,12 @@ impl Fixture {
         principal
     }
 
+    /// `principal` as it stands `age` after its sign-in.
+    #[must_use]
+    pub fn signed_in_ago(&self, principal: Principal, age: time::Duration) -> Principal {
+        principal.with_auth_time(self.now() - age)
+    }
+
     /// The fixture clock's time.
     #[must_use]
     pub fn now(&self) -> OffsetDateTime {
@@ -262,4 +272,19 @@ impl Cursors for NoCursors {
     fn open(&self, _: &Principal, _: &str, _: [u8; 32], _: &str) -> Result<Value, Problem> {
         Err(Problem::core(CoreProblem::Validation))
     }
+}
+
+/// An account with the instance-admin flag set to `flag`, holding an
+/// `instance:admin` token.
+pub async fn instance_admin(f: &Fixture, username: &str, flag: bool) -> Principal {
+    let account = f.account(username).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.accounts SET instance_admin = $2 WHERE id = $1")
+        .bind(account)
+        .bind(flag)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    f.principal(account, None, &["openid", "instance:admin"])
 }

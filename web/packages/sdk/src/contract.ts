@@ -1,5 +1,5 @@
 /**
- * The web module contract (design D3), version 1.3.0: what a module bundle exports and what
+ * The web module contract (design D3), version 1.4.0: what a module bundle exports and what
  * every host (web shell, share page, mobile webview) hands it.
  */
 
@@ -130,6 +130,8 @@ export interface ObjectAccess {
    * receives no bytes. Resolves `saved: false` when the person cancels, which is not an error.
    */
   save?(idOrRef: string | ObjectRef): Promise<SaveResult>;
+  /** From 1.4.0, true when save also accepts a Files folder ID for a ZIP archive. */
+  readonly folderArchives?: boolean;
 }
 
 /** What `ObjectAccess.save` resolves. */
@@ -205,6 +207,10 @@ export interface BaseContext {
   /** Reports a long-running task; `null` ends it. */
   progress(taskId: string, state: ProgressState | null): void;
   toast(message: string, opts?: ToastOptions): void;
+  /**
+   * Opens another app. Rejects when the host cannot; a `QuotaExceededError` means the window
+   * limit, which the host has already told the person.
+   */
   openModule(
     moduleId: string,
     path?: string,

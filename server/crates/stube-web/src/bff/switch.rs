@@ -11,8 +11,8 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use http::header::CACHE_CONTROL;
-use http::{HeaderMap, StatusCode};
+use http::header::{CACHE_CONTROL, WWW_AUTHENTICATE};
+use http::{HeaderMap, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 use stube_gateway::{carries_csrf_token, csrf_failed, same_origin};
 use stube_identity::web::WebTokenError;
@@ -46,6 +46,8 @@ enum Refused {
     Csrf,
     /// The account is not a member of the household.
     NotAMember,
+    /// The household signed the member out; only a new sign-in opens it.
+    SignInRequired,
     /// The request body is not a switch request.
     Invalid(Problem),
     /// The database, identity or the sealer failed; nothing was stored.
@@ -63,6 +65,7 @@ impl From<WebTokenError> for Refused {
     fn from(error: WebTokenError) -> Self {
         match error {
             WebTokenError::NotAMember => Self::NotAMember,
+            WebTokenError::SignInRequired => Self::SignInRequired,
             WebTokenError::InvalidGrant(reason) => {
                 tracing::info!(reason, "household switch refused");
                 Self::Unauthenticated
@@ -91,6 +94,14 @@ pub(super) async fn switch(
             Problem::core(CoreProblem::Unauthenticated).into_response()
         }
         Err(Refused::Csrf) => csrf_failed().into_response(),
+        Err(Refused::SignInRequired) => Problem::core(CoreProblem::StepUpRequired)
+            .with_header(
+                WWW_AUTHENTICATE,
+                HeaderValue::from_static(
+                    "Bearer error=\"insufficient_user_authentication\", max_age=0",
+                ),
+            )
+            .into_response(),
         Err(Refused::NotAMember) => Problem::core(CoreProblem::NotFound).into_response(),
         Err(Refused::Invalid(problem)) => problem.into_response(),
         Err(Refused::Unavailable) => Problem::core(CoreProblem::NotReady).into_response(),

@@ -189,6 +189,116 @@ impl ApiHandle {
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 
+    /// Lists one file or folder's direct grants for an approved agent.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::list`], or forbidden outside the Files grant.
+    pub async fn file_shares(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        object: &str,
+        cursor: Option<String>,
+    ) -> Result<crate::shares::SharesPage, Problem> {
+        let query = crate::shares::ShareQuery {
+            object: Some(object.to_owned()),
+            page: PageRequest {
+                cursor,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        crate::shares::list(ctx, self.get()?, principal, &query).await
+    }
+
+    /// Lists only links the caller created, through the same service as REST.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::links::list`], or `not-ready` during startup.
+    pub async fn my_links(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        cursor: Option<String>,
+        visible: impl Fn(&str) -> bool,
+    ) -> Result<crate::links::LinksPage, Problem> {
+        let mut query = crate::links::LinkQuery {
+            mine: true,
+            ..Default::default()
+        };
+        query.page.cursor = cursor;
+        crate::links::list_visible(ctx, self.get()?, principal, &query, visible).await
+    }
+
+    /// Creates a new Files account grant after confirmation.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::create`], or conflict for an existing grant.
+    pub async fn share(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        request: &crate::shares::ShareRequest,
+        replay: &stube_sdk::mcp::ToolReplay,
+    ) -> Result<crate::shares::ShareItem, Problem> {
+        crate::shares::create_grant(ctx, self.get()?, principal, request, Some(replay)).await
+    }
+
+    /// Changes only the confirmed Files grant's role.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::update`], including a stale version.
+    pub async fn update_share(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        request: &crate::shares::RoleChange,
+        replay: &stube_sdk::mcp::ToolReplay,
+    ) -> Result<crate::shares::ShareItem, Problem> {
+        crate::shares::update_role(ctx, self.get()?, principal, request, replay).await
+    }
+
+    /// Removes the exact direct grant confirmed by the agent's user.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::revoke`], or precondition failed for a changed grant.
+    pub async fn unshare(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        grant: &crate::shares::DirectGrant,
+        replay: &stube_sdk::mcp::ToolReplay,
+    ) -> Result<serde_json::Value, Problem> {
+        crate::shares::revoke_grant(
+            ctx,
+            self.get()?,
+            principal,
+            &grant.id,
+            Some((grant, replay)),
+        )
+        .await
+    }
+
+    /// Revokes a link for an agent within its module grant, including on replay.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::links::revoke`], or `not-ready` during startup.
+    pub async fn revoke_share_link(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        id: &str,
+        replay: &stube_sdk::mcp::ToolReplay,
+    ) -> Result<serde_json::Value, Problem> {
+        crate::links::revoke_with_replay(ctx, self.get()?, principal, id, Some(replay)).await
+    }
+
     /// One batch of the module data purge (D17), in one transaction of `scope`'s
     /// household: removes at most 1,000 of `module`'s tuples, revokes at most 1,000
     /// links to its objects and drops at most 1,000 of their retained tuples, all written
@@ -228,15 +338,22 @@ pub fn contribute(
         for route in crate::links::routes(&handle) {
             contributions.add(route);
         }
-        for type_ in [
-            crate::events::SHARE_CREATED,
-            crate::events::SHARE_UPDATED,
-            crate::events::SHARE_DELETED,
-        ] {
-            contributions.add(stube_sdk::EventType::new(type_));
+        for type_ in share_event_types() {
+            contributions.add(type_);
         }
         Ok(())
     }
+}
+
+/// The share events as declared. Their data names accounts, so none is client-visible.
+fn share_event_types() -> [stube_sdk::EventType; 4] {
+    [
+        crate::events::SHARE_CREATED,
+        crate::events::SHARE_UPDATED,
+        crate::events::SHARE_DELETED,
+        crate::events::SHARE_LEFT,
+    ]
+    .map(stube_sdk::EventType::new)
 }
 
 /// The body of `POST /authz/check`.
@@ -731,6 +848,18 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
     ]
 }
 
+/// The `{id}` of a path that names a core object of this `kind`.
+pub(crate) fn id_parameter(kind: &str) -> Parameter {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some(format!(
+        "The {kind}'s full ID, `stube:core:{kind}:<uuid>`; the UUID alone is not found"
+    ));
+    id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
+    id
+}
+
 /// An optional query parameter.
 fn query_parameter(name: &str, description: &str, ty: Type) -> Parameter {
     let mut parameter = Parameter::new(name);
@@ -784,6 +913,13 @@ mod tests {
     use super::{Api, ApiHandle, AuditQuery, CheckRequest, audit, check};
     use crate::engine::Engine;
     use crate::test_support::{Fixture, context, link_principal, test_schema};
+
+    #[test]
+    fn share_events_are_not_client_visible() {
+        for type_ in super::share_event_types() {
+            assert!(!type_.client_visible, "{} names accounts", type_.type_);
+        }
+    }
 
     fn folder() -> ObjectRef {
         ObjectRef::new("files/folder", Uuid::now_v7())

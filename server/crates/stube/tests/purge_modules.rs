@@ -14,9 +14,10 @@ use stube_sdk::{HouseholdId, Module};
 
 /// One row in every table of Files.
 const FILES: &str = "
-INSERT INTO spaces (household_id, id, kind, name, name_key, root_id)
+INSERT INTO spaces (household_id, id, kind, name, name_key, root_id, account_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000001',
-        'shared', 'Family', 'family', '00000000-0000-7000-8000-000000000002');
+        'home', '', '', '00000000-0000-7000-8000-000000000002',
+        '00000000-0000-7000-8000-000000000005');
 INSERT INTO nodes (household_id, id, kind, space_id, parent_id, name, name_key, origin, blob_hash)
 SELECT current_setting('stube.household_id')::uuid, id::uuid, kind,
        '00000000-0000-7000-8000-000000000001', parent::uuid, name, name, 'managed', hash
@@ -25,6 +26,20 @@ FROM (VALUES
   ('00000000-0000-7000-8000-000000000003', 'file', '00000000-0000-7000-8000-000000000002',
    'a.jpg', decode(repeat('ab', 32), 'hex'))
 ) AS n (id, kind, parent, name, hash);
+INSERT INTO sync_reports (household_id, folder_id, account_id, state)
+SELECT household_id, root_id, account_id, 'pending' FROM spaces WHERE kind = 'home';
+INSERT INTO sync_pairings (household_id, folder_id, account_id, pairing_id, label)
+SELECT household_id, root_id, account_id, '00000000-0000-7000-8000-000000000008', 'work'
+FROM spaces WHERE kind = 'home';
+UPDATE nodes SET content_version = 2 WHERE kind = 'file';
+INSERT INTO previous_versions (household_id, file_id, account_id, content_version, size, media_type, blob_hash)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000003',
+        '00000000-0000-7000-8000-000000000005', 1, 42, 'image/jpeg', decode(repeat('cd', 32), 'hex'));
+INSERT INTO note_versions (household_id, id, file_id, space_id, content_version, saved_at, size,
+                           blob_hash)
+SELECT household_id, '00000000-0000-7000-8000-000000000009', id, space_id, 1, now(), 42,
+       decode(repeat('cd', 32), 'hex')
+FROM nodes WHERE id = '00000000-0000-7000-8000-000000000003';
 INSERT INTO mounts (household_id, id, config_id, folder_id, state, created_by)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000004',
         'nas', '00000000-0000-7000-8000-000000000002', 'ready',
@@ -39,6 +54,15 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO copy_nodes (household_id, target_root, source_id, target_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000002',
         '00000000-0000-7000-8000-000000000003', '00000000-0000-7000-8000-000000000003');
+INSERT INTO link_budgets (household_id, link_id)
+VALUES (current_setting('stube.household_id')::uuid,
+        'stube:core:link:00000000-0000-7000-8000-000000000007');
+INSERT INTO content_text (household_id, blob_hash, status, extractor_version, text)
+VALUES (current_setting('stube.household_id')::uuid, decode(repeat('ab', 32), 'hex'), 'text', 1,
+        'Zaunpfosten');
+INSERT INTO scan_text (household_id, blob_hash, status, reader_version, step, text)
+VALUES (current_setting('stube.household_id')::uuid, decode(repeat('ab', 32), 'hex'), 'read', 1, 1,
+        'Zaunpfosten');
 ";
 
 /// One row in every table of Photos: a still with its motion clip, in an album. The
@@ -80,6 +104,13 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO home_spaces (household_id, space_id, account_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000001',
         '00000000-0000-7000-8000-000000000005');
+INSERT INTO album_visits (household_id, account_id, album_id, looked_at)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000005',
+        '00000000-0000-7000-8000-000000000014', now());
+INSERT INTO phone_backups (household_id, account_id, device_id, observed_ms, completed,
+                           done, failed, queued, skipped, unread_shared)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000005',
+        '00000000-0000-7000-8000-000000000015', 1000, false, 1, 0, 1, 0, 0);
 INSERT INTO left_albums (household_id, album_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000014');
 INSERT INTO left_album_photos (household_id, album_id, asset_id)
@@ -173,7 +204,7 @@ async fn default_purge_empties_every_shipped_module_for_one_household() {
     // The modules the server binary ships.
     let modules: [(Box<dyn Module>, &str); 3] = [
         (Box::new(stube_files::Files::default()), FILES),
-        (Box::new(stube_music::Music), MUSIC),
+        (Box::new(stube_music::Music::default()), MUSIC),
         (Box::new(stube_photos::Photos::default()), PHOTOS),
     ];
     let test_db = TestDb::new().await.unwrap();
@@ -186,6 +217,7 @@ async fn default_purge_empties_every_shipped_module_for_one_household() {
         stube_jobs::migrations(),
         // Installs `btree_gin`, which Music indexes with.
         stube_search::migrations(),
+        stube_notify::migrations(),
     ];
     sources.extend(
         modules

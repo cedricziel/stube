@@ -531,7 +531,8 @@ async fn admin_sees_disabled_without_surface() {
     assert_eq!(by_id("notes")["enabled"], true);
     assert_eq!(by_id("notes")["surface"]["nav"]["name"], "Notes");
     assert_eq!(by_id("tasks")["enabled"], false);
-    // A disabled module carries no surface, so an old name cannot leak.
+    // A disabled module carries no surface, but whoever manages it still reads its name.
+    assert_eq!(by_id("tasks")["name"], "Tasks");
     assert!(by_id("tasks").get("surface").is_none(), "{}", answer.body);
 }
 
@@ -1697,6 +1698,20 @@ async fn member_cancel_is_403_without_core_admin_scope_and_job_unchanged() {
     assert_eq!(state, "pending");
 }
 
+fn files_validators() -> Validators {
+    let mut validators = Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
+    validators
+}
+
 /// The Files module's `ClientSurface` reaches the household listing unchanged, so the
 /// shell can show a launcher app instead of the raw id.
 /// A core context and the household-module handle with only Files enabled.
@@ -1742,17 +1757,17 @@ async fn files_listing() -> (
     registry.provide(stube_sdk::Capability::Jobs);
     registry.provide(stube_sdk::Capability::Events);
     registry.provide(stube_sdk::Capability::Search);
+    registry.provide(stube_sdk::Capability::Scratch);
+    registry.provide(stube_sdk::Capability::Mcp);
+    registry.provide(stube_sdk::Capability::Thumbnails);
+    registry.provide(stube_sdk::Capability::Notify);
     registry
         .register_core(Box::new(Core(handle.clone(), jobs_handle)))
         .unwrap();
     registry.register(Box::new(Files::default())).unwrap();
     let manifests = registry.manifests();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
-    let mut validators = Validators::new();
-    stube_gateway::register_validators(&mut validators);
-    stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
-    stube_web::WebBundleValidator::register(&mut validators).unwrap();
-    let collected = collect(&order, &validators).unwrap();
+    let collected = collect(&order, &files_validators()).unwrap();
 
     let store = Arc::new(stube_db::household_modules::HouseholdModulesStore::new(
         db.clone(),

@@ -1,0 +1,15 @@
+[package]
+name = "stube-content-lines"
+description = "The line format that iCalendar (RFC 5545) and vCard (RFC 6350) share."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "helper"
+
+[lints]
+workspace = true

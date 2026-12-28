@@ -55,6 +55,7 @@ void main() {
   Completer<void>? householdGate;
   late PhotosBackupPendingPorts pendingPorts;
   var readAsks = 0;
+  bool? savedAutomatic;
 
   Widget flow() => MaterialApp(
     theme: StubeTheme.light(),
@@ -82,10 +83,12 @@ void main() {
   Future<void> prep({
     BackupPolicy policy = const BackupPolicy(),
     DateTime? since,
+    Set<String>? albums,
     bool keepConfirmed = false,
   }) async {
     await t.runAsync(
-      () => f.prepareContinue(anna, policy: policy, since: since),
+      () =>
+          f.prepareContinue(anna, policy: policy, since: since, albums: albums),
     );
     if (!keepConfirmed) f.rewrite((json) => json.remove('access'));
   }
@@ -183,8 +186,186 @@ void main() {
         return household;
       },
       isCurrent: () => current,
+      automaticChoice: () async => savedAutomatic,
     );
+    savedAutomatic = null;
     fake.pending = pendingPorts;
+  });
+
+  group('the automatic backup choice of a saved pending Continue', () {
+    final automatic = find.byKey(
+      const ValueKey('photos-pending-consent-automatic'),
+    );
+
+    for (final saved in <bool>[false, true]) {
+      testWidgets('a choice saved as ${saved ? 'on' : 'off'} is left alone, '
+          'with nothing asked', (tester) async {
+        t = tester;
+        fake.automaticPhone = 'iPhone';
+        savedAutomatic = saved;
+        await prep(keepConfirmed: true);
+        await open(tester);
+
+        await confirmSaved(LibraryAccess.full);
+
+        expect(automatic, findsNothing);
+        expect(fake.prepares.single.choice.automatic, isNull);
+      });
+
+      testWidgets('a choice saved as ${saved ? 'on' : 'off'} is left alone '
+          'when the person consents', (tester) async {
+        t = tester;
+        fake.automaticPhone = 'iPhone';
+        savedAutomatic = saved;
+        await prep();
+        await open(tester);
+        await confirmSaved(LibraryAccess.full);
+
+        expect(automatic, findsNothing);
+        await tester.tap(_start);
+        await settle();
+
+        expect(fake.prepares.single.choice.automatic, isNull);
+      });
+    }
+
+    testWidgets('a choice never made is asked, on to begin with, and nothing '
+        'starts by itself', (tester) async {
+      t = tester;
+      fake.automaticPhone = 'iPhone';
+      await prep(keepConfirmed: true);
+      await open(tester);
+
+      await confirmSaved(LibraryAccess.full);
+
+      expect(automatic, findsOneWidget);
+      expect(tester.widget<StubeSwitchTile>(automatic).value, isTrue);
+      expect(fake.prepares, isEmpty, reason: 'a person must be able to answer');
+
+      await tester.tap(_start);
+      await settle();
+
+      expect(fake.prepares.single.choice.automatic, isTrue);
+    });
+
+    testWidgets('a choice never made, turned off, is saved as off', (
+      tester,
+    ) async {
+      t = tester;
+      fake.automaticPhone = 'iPhone';
+      await prep();
+      await open(tester);
+      await confirmSaved(LibraryAccess.full);
+
+      await tester.tap(automatic);
+      await settle();
+      await tester.tap(_start);
+      await settle();
+
+      expect(fake.prepares.single.choice.automatic, isFalse);
+    });
+
+    group('a choice turned off stays off when access widens', () {
+      Future<void> turnedOffAtConsent(WidgetTester tester) async {
+        fake.automaticPhone = 'iPhone';
+        await prep();
+        await open(tester);
+        await confirmSaved(LibraryAccess.limited, selected: 2);
+        await tester.tap(automatic);
+        await settle();
+        expect(tester.widget<StubeSwitchTile>(automatic).value, isFalse);
+      }
+
+      testWidgets('while it is being prepared', (tester) async {
+        t = tester;
+        await turnedOffAtConsent(tester);
+
+        await tester.tap(_start);
+        await settle();
+        fake.prepareReplies.single.completeError(
+          OnboardingAccessBroadened(access(LibraryAccess.full)),
+        );
+        await settle();
+
+        expect(tester.widget<StubeSwitchTile>(automatic).value, isFalse);
+        await tester.tap(_start);
+        await settle();
+        expect(fake.prepares.last.choice.automatic, isFalse);
+      });
+
+      testWidgets('while it is being launched', (tester) async {
+        t = tester;
+        await turnedOffAtConsent(tester);
+
+        await tester.tap(_start);
+        await settle();
+        fake.prepareReplies.single.complete();
+        await settle();
+        fake.continueStartReplies.single.completeError(
+          OnboardingAccessBroadened(access(LibraryAccess.full)),
+        );
+        await settle();
+
+        expect(tester.widget<StubeSwitchTile>(automatic).value, isFalse);
+        await tester.tap(_start);
+        await settle();
+        expect(fake.prepares.last.choice.automatic, isFalse);
+      });
+
+      testWidgets('a fresh setup still starts on', (tester) async {
+        t = tester;
+        fake.automaticPhone = 'iPhone';
+        await prep();
+        await open(tester);
+        await confirmSaved(LibraryAccess.limited, selected: 2);
+
+        expect(tester.widget<StubeSwitchTile>(automatic).value, isTrue);
+      });
+    });
+
+    for (final asked in <bool>[false, true]) {
+      testWidgets('the picked albums of a saved setup are kept when confirmed '
+          '(${asked ? 'automatic choice asked' : 'automatic choice saved'})', (
+        tester,
+      ) async {
+        t = tester;
+        fake.automaticPhone = 'iPhone';
+        if (!asked) savedAutomatic = true;
+        await prep(albums: {'album-1', 'album-2'});
+        await open(tester);
+        await confirmSaved(LibraryAccess.full);
+
+        await tester.tap(_start);
+        await settle();
+
+        expect(fake.prepares.single.choice.albums, {'album-1', 'album-2'});
+      });
+    }
+
+    testWidgets('a saved setup of all photos stays all photos', (tester) async {
+      t = tester;
+      fake.automaticPhone = 'iPhone';
+      await prep();
+      await open(tester);
+      await confirmSaved(LibraryAccess.full);
+
+      await tester.tap(_start);
+      await settle();
+
+      expect(fake.prepares.single.choice.albums, isNull);
+    });
+
+    testWidgets('where the choice is not offered, it is neither asked nor '
+        'made', (tester) async {
+      t = tester;
+      await prep(keepConfirmed: true);
+      await open(tester);
+
+      await confirmSaved(LibraryAccess.full);
+
+      expect(automatic, findsNothing);
+      expect(fake.prepares.single.choice.automatic, isNull);
+    });
   });
 
   group('after a restart with a saved pending Continue', () {

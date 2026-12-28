@@ -7,10 +7,13 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
 
+import '../import/landing_files_adapter.dart' show LandingGuard;
 import 'automatic_backup.dart';
 import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
+import 'backup_news.dart';
 import 'backup_policy.dart';
+import 'backup_status_reader.dart';
 import 'current_household.dart';
 import 'existing_device_folders.dart';
 import 'files_target.dart';
@@ -28,6 +31,7 @@ import 'photo_kit_content.dart';
 import 'photo_manager_library_source.dart';
 import 'photo_manager_platform.dart';
 import 'quiesced_uploader.dart';
+import 'restore_run.dart';
 import 'run_progress.dart';
 import 'staged_copies.dart';
 import 'staging_space.dart';
@@ -161,6 +165,7 @@ final class ForegroundBackup {
     this.savedPolicy,
     this.since = _allTime,
     this.albums = _allPhotos,
+    this.sharedAlbums = _allPhotos,
     this.savedChoiceHolds,
     required this.isCurrent,
     required this.sessionEnded,
@@ -170,6 +175,7 @@ final class ForegroundBackup {
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
     this.chunkReserveBytes = 0,
     this.nativeUploads,
+    this.handOver = true,
     this.clock,
     this.sleep,
     this.makeDirectory = _createRecursively,
@@ -230,6 +236,9 @@ final class ForegroundBackup {
   /// The ids of the albums to back up, or `null` for all photos; read once per run.
   final Set<String>? Function() albums;
 
+  /// The ids of the ticked iCloud Shared Albums, or `null` for none; read with [albums].
+  final Set<String>? Function() sharedAlbums;
+
   /// Whether what is saved still asks for the albums a run started with; a run asks before it
   /// starts anything new. Null where nothing can change them.
   final Future<bool> Function(Set<String>? albums)? savedChoiceHolds;
@@ -265,6 +274,11 @@ final class ForegroundBackup {
   /// line with the person's policy ([NativeReconcile]), and a run the person started stops the
   /// system's task of an item before it sends the item itself ([QuiescedResumableUploader]).
   final NativeUploads? nativeUploads;
+
+  /// Whether a scheduled run hands its chunks to [nativeUploads]. A run in the open app sends
+  /// them itself, so that what it sends is added to Files before it ends, and leaves alone what
+  /// the system is sending.
+  final bool handOver;
 
   /// A clock for the run, for tests.
   final DateTime Function()? clock;
@@ -360,7 +374,7 @@ final class ForegroundBackup {
       backupScopeFor(session.record.server, session.record.accountId),
     );
     Future<bool> wanted(String itemKey) =>
-        stillUploading(ledger, deviceId, itemKey);
+        stillUploading(ledger, deviceId, itemKey, sharedAlbums());
     final reconcile = native == null
         ? null
         : NativeReconcile(uploads: native, accountKey: accountKey);
@@ -377,7 +391,7 @@ final class ForegroundBackup {
         return const RunNotStarted();
       }
     }
-    if (native != null && origin == RunOrigin.scheduled) {
+    if (native != null && handOver && origin == RunOrigin.scheduled) {
       final now = await conditions();
       requireActive();
       chunkBytes = nativeChunkBytesFor(now);
@@ -427,7 +441,12 @@ final class ForegroundBackup {
           );
           if (handoff != null) return NativeHandoffUploader(inner, handoff);
           if (native != null) {
-            return QuiescedResumableUploader(inner, native, accountKey);
+            return QuiescedResumableUploader(
+              inner,
+              native,
+              accountKey,
+              leaveRunning: !handOver,
+            );
           }
           return inner;
         },
@@ -455,6 +474,7 @@ final class ForegroundBackup {
       policy: policy(),
       since: since(),
       albums: picked,
+      sharedAlbums: sharedAlbums(),
       stillChosen: holds == null ? () async => true : () => holds(picked),
       // Where the system holds the chunks, a changed network rule is followed by the session
       // each chunk goes into: it is handed over and sent when that network is there.
@@ -478,8 +498,13 @@ final class ForegroundBackup {
         bridge: stagingSpace,
         reserve: handoff != null ? nativeChunkReserveBytes : chunkReserveBytes,
       ),
-      observer: observer,
-      lockSteps: _thenPhoneAlbums(ledger, deviceId),
+      observer: tellingBackupNews(observer, session.record.accountKey),
+      lockSteps: _thenPhoneAlbums(
+        origin,
+        ledger,
+        deviceId,
+        () => _checkRestore(ledger, deviceId, files),
+      ),
       clock: clock,
       sleep: sleep,
     ).run(origin: origin, cancel: cancel, accountSwitched: ended.future);
@@ -488,7 +513,12 @@ final class ForegroundBackup {
   // Once a run has taken everything there was, the phone's albums follow what is backed up, still
   // under the run's lock so that one run at a time writes their record. What fails is tried
   // again after a later run; the backup itself does not depend on it.
-  RunLockSteps _thenPhoneAlbums(BackupLedger ledger, String deviceId) {
+  RunLockSteps _thenPhoneAlbums(
+    RunOrigin origin,
+    BackupLedger ledger,
+    String deviceId,
+    Future<void> Function() checkRestore,
+  ) {
     // What was backed up before this run: only what it sent itself is worth waiting for.
     Set<String>? earlier;
     _lookAgain = null;
@@ -509,6 +539,8 @@ final class ForegroundBackup {
     return RunLockSteps(
       before: () async {
         await lockSteps?.before?.call();
+        // Before the run reads the ledger: what a restore lost is waiting again when it does.
+        await checkRestore();
         try {
           earlier = (await ledger.uploadedHashes(deviceId)).keys.toSet();
         } on Object {
@@ -521,6 +553,22 @@ final class ForegroundBackup {
           withVideos: withVideos,
           stopped: stopped,
         );
+        // A refused destination or session must not cause a network request.
+        // Publish only completed scans and known interruptions during scanning.
+        final reportable = switch (ended.stopReason) {
+          null ||
+          'no-library-access' ||
+          'library-scan-failed' ||
+          'waiting-for-original' ||
+          'waiting-for-location' ||
+          'waiting-for-space' ||
+          'cannot-open' ||
+          'system-full' => true,
+          _ => false,
+        };
+        if (reportable && !stopped() && isCurrent()) {
+          await _report(origin, ledger, deviceId, stopped);
+        }
         if (ended.stopReason != null || stopped()) return;
         bool over() => stopped() || !isCurrent();
         try {
@@ -567,12 +615,95 @@ final class ForegroundBackup {
     );
   }
 
+  Future<void> _report(
+    RunOrigin origin,
+    BackupLedger ledger,
+    String deviceId,
+    bool Function() stopped,
+  ) async {
+    bool current() => !stopped() && isCurrent();
+    try {
+      final device = (await ledger.devices()).singleWhere(
+        (d) => d.id == deviceId,
+      );
+      final status = await ledger.readStatus(deviceId, listLimit: 0);
+      if (origin == RunOrigin.scheduled &&
+          !await AutomaticBackupSwitch(
+            durable,
+            backupScopeFor(session.record.server, session.record.accountId),
+          ).isOn()) {
+        return;
+      }
+      final saved = savedPolicy;
+      final rules = saved == null ? policy() : await saved();
+      if (rules == null ||
+          rules.decide('photo', await conditions(), origin: origin) !=
+              BackupDecision.proceed) {
+        return;
+      }
+      final client = OwnerAlbumContentsClient(
+        session: session,
+        httpClient: LandingGuard(
+          isCurrent: current,
+          timeout: const Duration(seconds: 3),
+        ).wrap(httpClient),
+        isCurrent: current,
+        onAuthenticationFailure: onAuthenticationFailure,
+      );
+      await client.reportPhoneBackup(
+        device.household,
+        PhotosPhoneBackup(
+          deviceId: deviceId,
+          observedMs: (clock ?? DateTime.now)().millisecondsSinceEpoch,
+          lastCompletedMs: status.lastCompletedRun?.millisecondsSinceEpoch,
+          completed: status.lastRunCompleted,
+          done: status.done,
+          failed: status.failed,
+          queued: status.queued,
+          skipped: status.leftOut,
+          unreadShared: status.unreadShared,
+        ),
+      );
+    } on Object {
+      // The next run sends a fresh snapshot, even after an offline run or an older server.
+    }
+  }
+
+  // Under the run's lock, so one check of the account runs at a time.
+  Future<void> _checkRestore(
+    BackupLedger ledger,
+    String deviceId,
+    FilesBackupClient files,
+  ) async {
+    // A continued backup reads the chosen folder itself and sends into no other; the check
+    // comes with the first ordinary run.
+    if (continuing != null) return;
+    await checkRestoreOf(
+      session: session,
+      httpClient: httpClient,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+      files: files,
+      ledger: ledger,
+      deviceId: deviceId,
+      durable: durable,
+      phone: () => readPhoneContents(
+        source,
+        includeVideos: policy().includeVideos,
+        since: since(),
+        albums: albums(),
+        sharedAlbums: sharedAlbums(),
+      ),
+    );
+  }
+
   /// Whether the ledger still has [itemKey] as an item being uploaded: a chunk of anything else is a
   /// second copy of a photo nobody asks to back up.
   static Future<bool> stillUploading(
     BackupLedger ledger,
     String deviceId,
     String itemKey,
+    Set<String>? sharedAlbums,
   ) async {
     final ({String localId, String resource}) key;
     try {
@@ -587,7 +718,9 @@ final class ForegroundBackup {
         resource: key.resource,
       ),
     );
-    return row != null && row.status == 'uploading';
+    return row != null &&
+        row.status == 'uploading' &&
+        !fromUntickedAlbum(row, sharedAlbums);
   }
 
   /// The account's access token for a chunk handed to the system: null only when the account is

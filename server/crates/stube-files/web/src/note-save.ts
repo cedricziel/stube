@@ -1,0 +1,169 @@
+/**
+ * Saves a Markdown note in place (spec `files-offline-notes`): the content is replaced only while
+ * it is still at the version the text was based on, and otherwise the text is kept beside it.
+ * Loaded apart from the Files window, which only needs {@link Base}.
+ */
+import { type ApiAccess, ProblemError } from "@stube/sdk";
+import { appendUpload, createUpload, INSUFFICIENT_STORAGE, send, transient } from "@stube/upload";
+import { fileContent, newKey, pathId, post, type FileNode } from "./api.ts";
+
+export const NOTE_LIMIT = 1024 * 1024;
+const FILES = "/api/files/v1/files";
+
+/** The version a draft's text is based on, and the text of that version when it is known. */
+export interface Base {
+  readonly file: string;
+  readonly etag: string;
+  readonly text?: string;
+}
+
+/** A note's bytes and their version; null when it is over {@link NOTE_LIMIT}. */
+export async function readNote(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; etag: string | null } | null> {
+  const response = await fileContent(api, id, false, signal);
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Missing file body");
+  // A newer version may be larger than the one in the folder listing.
+  const bytes = new Uint8Array(NOTE_LIMIT);
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (size + value.byteLength > NOTE_LIMIT) {
+      await reader.cancel();
+      return null;
+    }
+    bytes.set(value, size);
+    size += value.byteLength;
+  }
+  return { bytes: bytes.subarray(0, size), etag: response.headers.get("etag") };
+}
+
+/** The version of `file`, when it holds exactly `text`. */
+export async function holding(
+  api: ApiAccess,
+  file: string,
+  text: string,
+  signal: AbortSignal,
+): Promise<Base | undefined> {
+  const current = await readNote(api, file, signal);
+  if (!current?.etag) return undefined;
+  const sent = new TextEncoder().encode(text);
+  return current.bytes.length === sent.length && current.bytes.every((byte, i) => byte === sent[i])
+    ? { file, etag: current.etag, text }
+    : undefined;
+}
+
+export interface Request {
+  readonly base: Base;
+  /** The folder a separate file goes to. */
+  readonly parent: string;
+  readonly name: string;
+  readonly text: string;
+}
+
+export interface Report {
+  /** What happened, for the person. */
+  readonly message: string;
+  /** Unset when nothing was written. */
+  readonly written?: {
+    /** What the next save replaces; unset when that version could not be read. */
+    readonly base: Base | undefined;
+    readonly name: string;
+  };
+}
+
+/** The keys of saves the server has not answered definitively, by base version and text. */
+const unanswered = new Map<string, { readonly key: string; readonly copyKey: string }>();
+
+export async function save(api: ApiAccess, request: Request): Promise<Report> {
+  const { base, text } = request;
+  const attempt = `${base.file} ${base.etag} ${text}`;
+  const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
+  unanswered.set(attempt, keys);
+  // No window's signal: closing one must not stop a save the person asked for.
+  const signal = new AbortController().signal;
+  try {
+    const report = await write(api, request, keys, signal);
+    unanswered.delete(attempt);
+    return report;
+  } catch (error) {
+    if (!transient(error)) unanswered.delete(attempt);
+    return { message: refusal(error) };
+  }
+}
+
+async function write(
+  api: ApiAccess,
+  { base, parent, name, text }: Request,
+  keys: { readonly key: string; readonly copyKey: string },
+  signal: AbortSignal,
+): Promise<Report> {
+  const content = new Blob([text], { type: "text/markdown" });
+  const location = await createUpload(api, content.size, null, signal);
+  const uploaded = await appendUpload(api, location, 0, content, true, signal);
+  if (!("blake3" in uploaded)) throw new Error("The upload did not complete");
+  const blob = uploaded.blake3;
+  const saved = (next: Base | undefined, now: string, moved: boolean): Report => ({
+    message: `Saved ${now}.${moved ? " It was renamed or moved since you opened it." : ""}`,
+    written: { base: next, name: now },
+  });
+  try {
+    const response = await send(api, `${FILES}/${pathId(base.file)}/content`, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        "If-Match": base.etag,
+        "Idempotency-Key": keys.key,
+      },
+      body: JSON.stringify({ blob, media_type: "text/markdown" }),
+      signal,
+    });
+    const item = (await response.json()) as FileNode;
+    const etag = response.headers.get("etag");
+    return saved(
+      etag ? { file: base.file, etag, text } : undefined,
+      item.name,
+      item.name !== name || item.parent !== parent,
+    );
+  } catch (error) {
+    if (!(error instanceof ProblemError) || error.status !== 412) throw error;
+  }
+  // The same text there means it is saved already: a lost reply, or the same edit elsewhere.
+  const current = await holding(api, base.file, text, signal);
+  if (current) return saved(current, name, false);
+  const response = await post(
+    api,
+    FILES,
+    { parent, name, blob, media_type: "text/markdown", on_conflict: "rename" },
+    signal,
+    "POST",
+    { "Idempotency-Key": keys.copyKey },
+  );
+  const copy = (await response.json()) as FileNode;
+  // The copy exists now; failing to read its version only means the next save is a copy too.
+  const next = await holding(api, copy.id, text, signal).catch(() => undefined);
+  return {
+    message:
+      `Someone else changed ${name} since you opened it, so nothing was overwritten. Your text is saved as ${copy.name}.` +
+      (next ? ` Save note now updates ${copy.name}.` : ""),
+    written: { base: next, name: copy.name },
+  };
+}
+
+function refusal(error: unknown): string {
+  if (!(error instanceof ProblemError) || transient(error))
+    return "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.";
+  const why =
+    error.status === 404
+      ? "You can no longer open this note."
+      : error.status === 403
+        ? "You can view this note but not change it."
+        : error.type === INSUFFICIENT_STORAGE
+          ? "There isn't enough storage space."
+          : `${error.title}.`;
+  return `${why} Nothing was saved. Your text is still here.`;
+}

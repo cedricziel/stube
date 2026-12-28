@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'account_scope.dart';
 import 'asset_model.dart';
@@ -10,6 +13,20 @@ export 'account_scope.dart';
 export 'asset_model.dart';
 export 'ledger_database.dart' show AssetRow, DeviceRow, RunRow, ledgerStatuses;
 export 'ledger_errors.dart';
+
+/// A link to the Files entry [fileId] that the server lost, and whether what it held can be
+/// sent again.
+typedef LostLink = ({AssetKey key, String fileId, bool sendable});
+
+/// Whether [row] came from shared albums of which none is in [ticked] any more, so that nothing
+/// of it may be sent (mobile-apps A37).
+bool fromUntickedAlbum(AssetRow row, Set<String>? ticked) {
+  final albums = row.sharedAlbumIds;
+  if (albums == null) return false;
+  return !(jsonDecode(albums) as List<Object?>).any(
+    (id) => ticked?.contains(id) ?? false,
+  );
+}
 
 /// The version of a library item and its hashed content that a row stands for: a long upload
 /// carries it and passes it to the writes that end the upload, so a row that was replaced
@@ -258,6 +275,63 @@ final class BackupLedger {
     return requeued;
   });
 
+  /// Forgets the Files folder [lost] of [deviceId], which the server no longer has, so that the
+  /// next run makes one. A device that names another folder by now is left alone.
+  Future<void> forgetRootFolder(String deviceId, String lost) => _tx(() async {
+    await (_db.update(_db.devices)
+          ..where((d) => d.id.equals(deviceId) & d.rootFolderId.equals(lost)))
+        .write(const DevicesCompanion(rootFolderId: Value(null)));
+  });
+
+  /// Every resource of [deviceId] that has a Files link, in any state.
+  Future<List<AssetRow>> linkedRows(String deviceId) => _read(() async {
+    await _requireDevice(deviceId);
+    return (_db.select(
+      _db.assets,
+    )..where((a) => a.deviceId.equals(deviceId) & a.fileId.isNotNull())).get();
+  });
+
+  /// Drops the links to Files entries the server no longer has (mobile-apps A38), in one
+  /// transaction. A row that names another file by now is left alone. One that can be sent
+  /// keeps its place and, if it was `done`, becomes `pending`. One that cannot is forgotten, so
+  /// that it counts as new if the library holds it and it is covered again; work in flight
+  /// only loses the link.
+  Future<void> dropLostLinks(List<LostLink> lost) => _tx(() async {
+    for (final (:key, :fileId, :sendable) in lost) {
+      final row = await _byKey(key).getSingleOrNull();
+      if (row == null || row.fileId != fileId) continue;
+      if (!sendable && !_inFlight.contains(row.status)) {
+        await (_db.delete(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(key.deviceId) &
+                  a.localId.equals(key.localId) &
+                  a.resource.equals(key.resource),
+            ))
+            .go();
+        continue;
+      }
+      const unlinked = AssetsCompanion(
+        fileId: Value(null),
+        fileName: Value(null),
+        fileBlake3: Value(null),
+        fileSize: Value(null),
+      );
+      await _update(
+        key,
+        row.status == 'done'
+            ? unlinked.copyWith(
+                status: const Value('pending'),
+                attempts: const Value(0),
+                lastProblem: const Value(null),
+                retryNotBefore: const Value(null),
+                blake3: const Value(null),
+                size: const Value(null),
+              )
+            : unlinked,
+      );
+    }
+  });
+
   /// Records what a scan of the library saw on [deviceId], newest first.
   ///
   /// A new resource becomes `pending`. A changed `modified_at` makes the
@@ -271,6 +345,7 @@ final class BackupLedger {
   ) => _tx(() async {
     await _requireDevice(deviceId);
     var added = 0, changed = 0, unchanged = 0;
+    final due = <AssetKey>[];
     for (final r in resources) {
       final key = AssetKey(
         deviceId: deviceId,
@@ -280,6 +355,13 @@ final class BackupLedger {
       final modifiedAt = r.modifiedAt.toUtc().millisecondsSinceEpoch;
       final takenAt = r.takenAt?.toUtc().millisecondsSinceEpoch;
       final row = await _byKey(key).getSingleOrNull();
+      final shared = r.sharedAlbums.isEmpty
+          ? null
+          : jsonEncode(r.sharedAlbums.toList()..sort());
+      // Where it comes from says nothing about its content, so it alone resets nothing.
+      if (row != null && row.sharedAlbumIds != shared) {
+        await _update(key, AssetsCompanion(sharedAlbumIds: Value(shared)));
+      }
       if (row == null) {
         await _db
             .into(_db.assets)
@@ -291,11 +373,14 @@ final class BackupLedger {
                 modifiedAt: modifiedAt,
                 status: 'pending',
                 takenAt: Value(takenAt),
+                sharedAlbumIds: Value(shared),
               ),
             );
         added++;
+        due.add(key);
       } else if (row.modifiedAt == modifiedAt) {
         unchanged++;
+        if (row.status == 'pending' || row.status == 'hashing') due.add(key);
       } else {
         await _update(
           key,
@@ -315,9 +400,15 @@ final class BackupLedger {
           ),
         );
         changed++;
+        due.add(key);
       }
     }
-    return ScanSummary(added: added, changed: changed, unchanged: unchanged);
+    return ScanSummary(
+      added: added,
+      changed: changed,
+      unchanged: unchanged,
+      due: due,
+    );
   });
 
   /// What [deviceId] has recorded of the items [localIds], resource by resource: the
@@ -387,6 +478,95 @@ final class BackupLedger {
     });
   }
 
+  /// The problem of a shared-album item that could not be read and waits (mobile-apps A37).
+  static const String sharedUnreadable = 'shared-unreadable';
+
+  /// Puts a shared-album resource that could not be read back to `pending`, to be tried again
+  /// after a wait that doubles from 15 minutes to at most a day. It is never given up; the
+  /// count of waits is cleared once it is read ([recordHash]).
+  Future<void> holdShared(AssetKey key, {required DateTime now}) => _tx(
+    () async {
+      final row = await _require(key);
+      if (row.status != 'pending' && row.status != 'hashing') return;
+      final waits = row.lastProblem == sharedUnreadable ? row.attempts + 1 : 1;
+      const longest = Duration(days: 1);
+      final doubled = waits > 8
+          ? longest
+          : const Duration(minutes: 15) * (1 << (waits - 1));
+      final wait = doubled > longest ? longest : doubled;
+      await _update(
+        key,
+        AssetsCompanion(
+          status: const Value('pending'),
+          blake3: const Value(null),
+          size: const Value(null),
+          attempts: Value(waits),
+          lastProblem: const Value(sharedUnreadable),
+          retryNotBefore: Value(now.add(wait).toUtc().millisecondsSinceEpoch),
+        ),
+      );
+    },
+  );
+
+  /// Drops the resources of [deviceId] that wait as [holdShared] left them and whose asset
+  /// [keep] does not want. One with a Files link stays.
+  Future<void> dropSharedWaiting(
+    String deviceId, {
+    required bool Function(String localId) keep,
+  }) => _tx(() async {
+    final waiting = await (_db.select(
+      _db.assets,
+    )..where(_waitsShared(deviceId))).get();
+    for (final row in waiting) {
+      if (keep(row.localId)) continue;
+      await (_db.delete(_db.assets)..where(
+            (a) =>
+                a.deviceId.equals(deviceId) &
+                a.localId.equals(row.localId) &
+                a.resource.equals(row.resource),
+          ))
+          .go();
+    }
+  });
+
+  /// Whether [deviceId] has a resource waiting as [holdShared] left it.
+  Future<bool> hasSharedWaiting(String deviceId) => _read(() async {
+    final query = _db.select(_db.assets)
+      ..where(_waitsShared(deviceId))
+      ..limit(1);
+    return (await query.get()).isNotEmpty;
+  });
+
+  /// The local ids of the shared-album items of [deviceId] that wait because they could not be
+  /// read.
+  Future<Set<String>> unreadSharedIds(String deviceId) => _read(() async {
+    final query = _db.select(_db.assets)..where(_waitsShared(deviceId));
+    return {for (final row in await query.get()) row.localId};
+  });
+
+  /// How many of the items [unreadSharedIds] names each shared album holds, by album id.
+  Future<Map<String, int>> unreadSharedByAlbum(String deviceId) => _read(
+    () async {
+      final query = _db.select(_db.assets)..where(_waitsShared(deviceId));
+      final items = <String, Set<String>>{};
+      for (final row in await query.get()) {
+        final albums = row.sharedAlbumIds;
+        if (albums == null) continue;
+        for (final id in jsonDecode(albums) as List<Object?>) {
+          (items[id! as String] ??= {}).add(row.localId);
+        }
+      }
+      return {for (final entry in items.entries) entry.key: entry.value.length};
+    },
+  );
+
+  Expression<bool> Function($AssetsTable) _waitsShared(String deviceId) =>
+      (a) =>
+          a.deviceId.equals(deviceId) &
+          a.status.isIn(const ['pending', 'hashing']) &
+          a.lastProblem.equals(sharedUnreadable) &
+          a.fileId.isNull();
+
   /// `hashing`, `uploading` or `linking` back to `pending` for a resource whose staged copy nobody holds
   /// any more (a handover that failed, a run that died after [recordHash] and before the copy
   /// was accepted, or an accepted copy that was lost): the fresh hash and size are dropped, no attempt is counted, and a stored
@@ -444,9 +624,14 @@ final class BackupLedger {
       throw LedgerInvalidTransition(from: row.status, to: 'hashing');
     }
     final sameUpload = row.uploadBlake3 == blake3 && row.uploadSize == size;
+    // Read at last: the upload has its full number of attempts.
+    final waited = row.lastProblem == sharedUnreadable;
     await _update(
       key,
       AssetsCompanion(
+        attempts: waited ? const Value(0) : const Value.absent(),
+        lastProblem: waited ? const Value(null) : const Value.absent(),
+        retryNotBefore: waited ? const Value(null) : const Value.absent(),
         blake3: Value(blake3),
         size: Value(size),
         uploadUrl: sameUpload ? const Value.absent() : const Value(null),
@@ -965,6 +1150,38 @@ final class BackupLedger {
     return dropped;
   });
 
+  /// Deletes the unsettled rows of [deviceId] that came from shared albums of which none is in
+  /// [ticked], and returns them. Nothing is listed: the row says where it is from, so an album
+  /// the phone no longer shows is left out all the same. A row with a Files link stays.
+  Future<List<AssetRow>> dropUnticked(
+    String deviceId, {
+    required Set<String>? ticked,
+  }) => _tx(() async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.isNotIn(const ['done']) &
+                  a.fileId.isNull() &
+                  a.sharedAlbumIds.isNotNull(),
+            ))
+            .get();
+    final dropped = [
+      for (final row in rows)
+        if (fromUntickedAlbum(row, ticked)) row,
+    ];
+    for (final row in dropped) {
+      await (_db.delete(_db.assets)..where(
+            (a) =>
+                a.deviceId.equals(deviceId) &
+                a.localId.equals(row.localId) &
+                a.resource.equals(row.resource),
+          ))
+          .go();
+    }
+    return dropped;
+  });
+
   /// Opens a run and returns its id.
   ///
   /// A run belongs to the ledger, so to one account, not to a device: each
@@ -1040,12 +1257,17 @@ final class BackupLedger {
   Future<T> _tx<T>(Future<T> Function() body) =>
       _guard(() => _db.transaction(body));
 
-  // No driver exception leaves the ledger (see _mapDriverErrors).
-  Future<T> _guard<T>(Future<T> Function() write) =>
-      _mapDriverErrors(write, (type) => LedgerWriteFailed(causeType: type));
+  // No driver exception leaves the ledger (see _mapDriverErrors). Every write is one statement
+  // or one transaction, which drift rolls back when it fails, so it can be tried again.
+  Future<T> _guard<T>(Future<T> Function() write) => _mapDriverErrors(
+    () => whenLedgerUnlocked(write),
+    (type) => LedgerWriteFailed(causeType: type),
+  );
 
-  Future<T> _read<T>(Future<T> Function() read) =>
-      _mapDriverErrors(read, (type) => LedgerReadFailed(causeType: type));
+  Future<T> _read<T>(Future<T> Function() read) => _mapDriverErrors(
+    () => whenLedgerUnlocked(read),
+    (type) => LedgerReadFailed(causeType: type),
+  );
 
   Future<AssetRow> _require(AssetKey key) async {
     await _requireDevice(key.deviceId);
@@ -1108,6 +1330,34 @@ final class BackupLedger {
 
   /// Closes the database.
   Future<void> close() => _db.close();
+}
+
+/// How long a read or write waits for another connection's lock before it fails.
+const ledgerLockPatience = Duration(seconds: 5);
+
+/// Runs [body], and again while another connection holds the ledger's lock, for at most
+/// [ledgerLockPatience]. The pause between tries lets a connection of this isolate finish, which
+/// SQLite's own busy wait, on the calling thread, never does. [body] is one statement or one
+/// transaction, so that a try that met the lock left nothing behind.
+Future<T> whenLedgerUnlocked<T>(Future<T> Function() body) async {
+  final clock = Stopwatch()..start();
+  var pause = const Duration(milliseconds: 10);
+  while (true) {
+    try {
+      return await body();
+    } on SqliteException catch (e) {
+      // SQLITE_BUSY and SQLITE_LOCKED, whatever the extended code.
+      final code = e.extendedResultCode & 0xff;
+      if ((code != 5 && code != 6) ||
+          clock.elapsed + pause > ledgerLockPatience) {
+        rethrow;
+      }
+      await Future<void>.delayed(pause);
+      pause = pause * 2 > const Duration(milliseconds: 200)
+          ? const Duration(milliseconds: 200)
+          : pause * 2;
+    }
+  }
 }
 
 // Whatever the driver throws (SqliteException, DriftWrappedException,

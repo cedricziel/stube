@@ -36,14 +36,30 @@ void main() {
         'the file name',
         'the camera make, camera model and lens',
         'the month and year it was taken',
+        'the city, region and country of the place the photo shows',
         'the word `video`',
       ]) {
         expect(text, contains(field));
       }
       expect(
         text,
+        contains('Albums are found by their own title and description'),
+      );
+      expect(
+        text,
+        contains('A photo is not found by the name of the album it is in.'),
+      );
+      expect(
+        text,
         contains(
-          'Search does not look at people or faces, place names, folders or '
+          'On the phone, up to three matching albums show above the photos',
+        ),
+      );
+      expect(text, contains('A cover you may not see shows the photo icon'));
+      expect(
+        text,
+        contains(
+          'Search does not look at people or faces, folders or '
           'file paths, or coordinates.',
         ),
       );
@@ -156,7 +172,9 @@ void main() {
       );
       expect(
         text,
-        contains('The word is not sent: nothing runs until you press Enter.'),
+        contains(
+          'The word is not sent: nothing runs until you press Enter or change the word.',
+        ),
         reason: 'the recovery starts no search',
       );
       expect(
@@ -172,7 +190,7 @@ void main() {
       expect(text, contains('focus stays where it was'));
       expect(text, contains('Focus does not move on every announcement.'));
       expect(text, contains('says the same in full-contrast text'));
-      expect(text, contains('Typing a word and pressing Enter leaves focus'));
+      expect(text, contains('Typing a word, or pressing Enter, leaves focus'));
       expect(text, contains('focus goes to the tile you opened'));
       expect(text, isNot(contains('focus moves once')));
       expect(text, isNot(contains('announced once')));

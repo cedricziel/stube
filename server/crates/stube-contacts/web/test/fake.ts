@@ -1,0 +1,292 @@
+import "../../../../../web/packages/tokens/dist/tokens.css";
+import { createTestContext } from "@stube/sdk/testing";
+import { fireEvent, render, within } from "@testing-library/svelte";
+import axe from "axe-core";
+import { expect } from "vitest";
+import type { Address, Card, Fields, Row } from "../src/api.ts";
+import { follows } from "../src/form.ts";
+import Root from "../src/Root.svelte";
+
+const none: Fields = {
+  name: "",
+  prefix: "",
+  first_name: "",
+  middle_name: "",
+  last_name: "",
+  suffix: "",
+  phones: [],
+  emails: [],
+  addresses: [],
+  birthday: null,
+  company: null,
+  job_title: null,
+  notes: null,
+  has_photo: false,
+  extras: [],
+  unreadable: [],
+};
+export const person = (fields: Partial<Fields>): Fields => ({
+  ...none,
+  ...fields,
+});
+export const entry = (value: string, label: string | null = null, id = 0) => ({
+  id,
+  value,
+  label,
+  readable: true,
+});
+export const place = (fields: Partial<Address>): Address => ({
+  id: 0,
+  label: null,
+  po_box: "",
+  extended: "",
+  street: "",
+  city: "",
+  region: "",
+  postal_code: "",
+  country: "",
+  readable: true,
+  ...fields,
+});
+export const ada = person({
+  name: "Dr. Ada Example",
+  prefix: "Dr.",
+  first_name: "Ada",
+  last_name: "Example",
+  phones: [
+    entry("+1 (202) 555-0100", "mobile", 0),
+    entry("+1 202 555 0101", "work", 1),
+    entry("+1 202 555 0102", "Ski hut", 2),
+  ],
+  emails: [
+    entry("ada@example.test", "Choir"),
+    entry("work@example.test", "work", 1),
+  ],
+  addresses: [
+    place({
+      label: "home",
+      street: "1 Example Street\nHouse B",
+      city: "Springfield",
+      region: "IL",
+      postal_code: "62701",
+      country: "USA",
+    }),
+  ],
+  birthday: "--04-12",
+  company: "Example Works",
+  job_title: "Engineer",
+  notes: "Likes tea, not coffee.\nCall after 6.",
+  has_photo: true,
+  extras: [{ kind: "website", label: null, value: "https://example.test/ada" }],
+});
+export const shop = person({
+  name: "Corner shop",
+  phones: [entry("+1 202 555 0110")],
+});
+
+export const problem = (
+  status: number,
+  title = "Refused",
+  more: Record<string, unknown> = {},
+) =>
+  Response.json(
+    { type: "urn:stube:problem:x", title, status, ...more },
+    { status, headers: { "Content-Type": "application/problem+json" } },
+  );
+
+/** One address book as the server keeps it. */
+export class Fake {
+  readonly cards = new Map<string, Card>();
+  readonly requests: {
+    method: string;
+    url: string;
+    body: unknown;
+    key: string | null;
+  }[] = [];
+  /** Answers the next requests in its place. */
+  readonly next: (() => Response | Promise<Response>)[] = [];
+  /** Every answer from now on. */
+  refuses: number | undefined;
+  /** What an `img` loads for the address of a picture. */
+  pictures = (path: string) =>
+    `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>#${path}`;
+  private revisions = 0;
+  readonly ctx;
+
+  constructor(people: Record<string, Fields>, route = "/") {
+    for (const [href, contact] of Object.entries(people))
+      this.put(href, contact);
+    const context = createTestContext({
+      route,
+      module: { id: "contacts", version: "0" },
+    });
+    this.ctx = Object.create(context, {
+      api: {
+        value: {
+          ...context.api,
+          fetch: this.fetch,
+          mediaUrl: (path: string) => this.pictures(path),
+        },
+      },
+    }) as typeof context;
+  }
+
+  put(href: string, contact: Fields) {
+    const revision = "r" + String(++this.revisions);
+    const card = { href, revision, contact };
+    this.cards.set(href, card);
+    return card;
+  }
+
+  row({ href, revision, contact }: Card): Row {
+    const { name, phones, emails, company, has_photo } = contact;
+    const numbers = phones.map((phone) => phone.value);
+    return {
+      href,
+      revision,
+      name,
+      sort_name: name.replace(contact.prefix, "").trim() || name,
+      phone: numbers[0] ?? null,
+      phones: numbers,
+      emails: emails.map((email) => email.value),
+      company,
+      has_photo,
+    };
+  }
+
+  fetch = async (path: string, init: RequestInit = {}) => {
+    const url = new URL(path, "http://stube.test");
+    const method = init.method ?? "GET";
+    const body =
+      typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : null;
+    const key = new Headers(init.headers).get("Idempotency-Key");
+    this.requests.push({ method, url: path, body, key });
+    init.signal?.throwIfAborted();
+    const answer = this.next.shift();
+    if (answer) return answer();
+    if (this.refuses) return problem(this.refuses);
+    const name = decodeURIComponent(
+      url.pathname.replace(/^\/api\/contacts\/v1\/cards\/?/, ""),
+    );
+    if (method === "GET" && name) {
+      const card = this.cards.get(name);
+      return card ? Response.json(card) : problem(404, "Not found");
+    }
+    if (method === "GET") return this.list(url.searchParams);
+    return this.write(
+      method,
+      name,
+      body as Record<string, unknown> | null,
+      new Headers(init.headers).get("If-Match"),
+    );
+  };
+
+  private list(query: URLSearchParams) {
+    const q = (query.get("q") ?? "").toLowerCase();
+    const from = Number(query.get("cursor") ?? 0);
+    const to = from + Number(query.get("limit"));
+    const found = [...this.cards.values()]
+      .map((card) => this.row(card))
+      .filter((row) => JSON.stringify(row).toLowerCase().includes(q))
+      .sort((a, b) => a.sort_name.localeCompare(b.sort_name));
+    return Response.json({
+      items: found.slice(from, to),
+      next_cursor: to < found.length ? String(to) : null,
+    });
+  }
+
+  private write(
+    method: string,
+    name: string,
+    body: Record<string, unknown> | null,
+    expected: string | null,
+  ) {
+    const card = this.cards.get(name);
+    if (method !== "POST" && !card) return problem(404);
+    if (card && expected !== JSON.stringify(card.revision)) return problem(412);
+    if (method === "DELETE") {
+      this.cards.delete(name);
+      return new Response(null, { status: 204 });
+    }
+    const old = card?.contact ?? none;
+    const list = <T extends { id: number }>(key: string, olds: T[], blank: T) =>
+      (body?.[key] as Partial<T>[] | undefined)?.map((row, id) => {
+        const { label } = row as { label?: string };
+        return {
+          ...(olds.find((entry) => entry.id === row.id) ?? blank),
+          ...row,
+          ...(label === "" ? { label: null } : {}),
+          id,
+        };
+      }) ?? olds;
+    const contact: Fields = {
+      ...old,
+      ...body,
+      phones: list("phones", old.phones, entry("")),
+      emails: list("emails", old.emails, entry("")),
+      addresses: list("addresses", old.addresses, place({})),
+    };
+    if (typeof body?.["photo"] === "string")
+      contact.has_photo = body["photo"] !== "";
+    // As the server does for a name that is made of its parts.
+    if (body?.["name"] === undefined && (!card || follows(old)))
+      contact.name =
+        [contact.prefix, contact.first_name, contact.last_name]
+          .filter(Boolean)
+          .join(" ") ||
+        (contact.company ?? "");
+    const saved = this.put(card ? name : "new.vcf", contact);
+    return card
+      ? Response.json(saved)
+      : Response.json(this.row(saved), { status: 201 });
+  }
+
+  sent = (method: string) => this.requests.filter((r) => r.method === method);
+}
+
+export function show(fake: Fake, width = 360) {
+  const target = document.createElement("div");
+  target.style.cssText = `inline-size:${String(width)}px;block-size:700px`;
+  document.body.append(target);
+  const { container } = render(Root, { target, props: { ctx: fake.ctx } });
+  const view = within(container);
+  return {
+    container,
+    view,
+    /** Presses the control with this name. */
+    press: async (name: string | RegExp) =>
+      fireEvent.click(await view.findByRole("button", { name })),
+    menu: async (name: string) => {
+      await fireEvent.click(
+        await view.findByRole("button", { name: "More actions" }),
+      );
+      await fireEvent.click(await view.findByRole("menuitem", { name }));
+    },
+    choose: async (name: string | RegExp) =>
+      fireEvent.click(await view.findByRole("option", { name })),
+    type: async (label: string | RegExp, value: string) =>
+      fireEvent.input(await view.findByLabelText(label), { target: { value } }),
+    /** The controls of one entry in the form, such as "Number 2". */
+    row: async (name: string) => {
+      const row = within(await view.findByRole("group", { name }));
+      return {
+        type: (label: string, value: string) =>
+          fireEvent.input(row.getByLabelText(label), { target: { value } }),
+        pick: async (label: string, option: string) => {
+          await fireEvent.click(row.getByRole("combobox", { name: label }));
+          await fireEvent.click(row.getByRole("option", { name: option }));
+        },
+        value: (label: string) =>
+          row.getByLabelText<HTMLInputElement>(label).value,
+      };
+    },
+    value: (label: string) =>
+      view.getByLabelText<HTMLInputElement>(label).value,
+  };
+}
+
+/** No accessibility problem, and nothing wider than the window. */
+export async function sound(container: HTMLElement) {
+  expect((await axe.run(container)).violations.map((v) => v.id)).toEqual([]);
+  expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth);
+}

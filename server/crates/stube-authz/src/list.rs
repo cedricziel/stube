@@ -1,6 +1,7 @@
 //! Listing (design D7, D8): the objects of a type on which a principal holds a
 //! permission, and the accounts and links holding a permission on an object.
 
+use crate::declines::not_left;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::consistency::{CACHE_TTL, SUBJECT_SET_ENTRY_BYTES, Snapshot, TxAuthz};
 use crate::engine::{Engine, MAX_DEPTH, SubjectSet, role_relation};
-use crate::schema::{CompiledSchema, HOUSEHOLD};
+use crate::schema::{CompiledSchema, CompiledType, HOUSEHOLD};
 use crate::write::internal;
 
 /// The largest page `list_objects` returns.
@@ -118,7 +119,8 @@ fn invalid_cursor() -> AuthzError {
 impl Engine {
     /// The objects of `type_name` on which `principal` holds `permission`, one page of
     /// at most `limit` (clamped to `1..=`[`MAX_LIST_LIMIT`]) after the sealed `cursor`
-    /// (design D7). Every listed object is re-verified with a check.
+    /// (design D7). Every listed object is re-verified as [`Engine::check`] would, the page
+    /// at once.
     ///
     /// # Errors
     ///
@@ -156,15 +158,19 @@ impl Engine {
         let mut next = after.map_or(0, |after| candidates.partition_point(|id| *id <= after));
         let mut items = Vec::new();
         while items.len() < limit && next < candidates.len() {
-            let id = candidates[next];
-            next += 1;
+            let chunk = &candidates[next..candidates.len().min(next + limit)];
             // Re-verification guards against reverse-walk bugs: only a check grants.
-            let object = ObjectRef::new(type_name, id);
-            if self
-                .check_at(tx, &subjects, permission, &object, snapshot)
-                .await?
-            {
-                items.push(id);
+            let held = self
+                .check_page(tx, &subjects, permission, type_name, chunk, snapshot)
+                .await?;
+            for (id, holds) in chunk.iter().zip(held) {
+                if items.len() == limit {
+                    break;
+                }
+                next += 1;
+                if holds {
+                    items.push(*id);
+                }
             }
         }
         let next_cursor = match items.last() {
@@ -460,6 +466,105 @@ impl Expansion<'_> {
         true
     }
 
+    /// The household's accounts with `role` now.
+    async fn members_with_role(
+        &self,
+        conn: &mut PgConnection,
+        role: &str,
+    ) -> Result<Vec<Uuid>, AuthzError> {
+        sqlx::query_scalar(MEMBERS_WITH_ROLE)
+            .bind(self.household)
+            .bind(role)
+            .fetch_all(conn)
+            .await
+            .map_err(internal)
+    }
+
+    /// Expands the tuples of `relation` on `object`.
+    async fn relation(
+        &mut self,
+        conn: &mut PgConnection,
+        ty: &CompiledType,
+        object: ObjectRef,
+        name: String,
+        depth: Depth,
+    ) -> Result<(), AuthzError> {
+        let schema = self.schema;
+        let rows: Vec<(String, Uuid, Option<String>)> = sqlx::query_as(SUBJECTS)
+            .bind(self.household)
+            .bind(&object.type_name)
+            .bind(object.id)
+            .bind(&name)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(internal)?;
+        let left = if ty.def().leavable {
+            declines(conn, self.household, &object, &name).await?
+        } else {
+            Vec::new()
+        };
+        // A members-only relation counts no account that is a guest now.
+        let guests = if ty.def().members_only_relations.contains(&name) {
+            self.members_with_role(conn, "guest").await?
+        } else {
+            Vec::new()
+        };
+        let links: Vec<Uuid> = rows
+            .iter()
+            .filter(|(type_name, _, relation)| {
+                relation.is_none() && *type_name == SubjectType::LINK.type_name
+            })
+            .map(|(_, id, _)| *id)
+            .collect();
+        let live = live_links(conn, self.household, &links).await?;
+        for (type_name, id, relation) in rows {
+            match relation {
+                Some(relation) => {
+                    // As in the check: group nesting has its own budget, and
+                    // household audiences cost nothing.
+                    let next = if type_name == SubjectType::GROUP_MEMBERS.type_name {
+                        Depth {
+                            groups: depth.groups + 1,
+                            ..depth
+                        }
+                    } else {
+                        depth
+                    };
+                    let without: Vec<Uuid> = left
+                        .iter()
+                        .filter(|(subject, _)| type_name == HOUSEHOLD && *subject == relation)
+                        .map(|(_, account)| *account)
+                        .collect();
+                    let userset = ObjectRef::new(type_name, id);
+                    if without.is_empty() {
+                        self.expand(conn, userset, relation, next).await?;
+                        continue;
+                    }
+                    // Expanded apart, so those who left keep what else names them.
+                    let mut apart = Expansion {
+                        schema,
+                        household: self.household,
+                        visited: HashMap::new(),
+                        found: BTreeSet::new(),
+                    };
+                    apart.expand(conn, userset, relation, next).await?;
+                    self.found
+                        .extend(apart.found.into_iter().filter(|s| !without.contains(&s.id)));
+                }
+                None if type_name == SubjectType::ACCOUNT.type_name && guests.contains(&id) => {}
+                None if type_name == SubjectType::LINK.type_name && !live.contains(&id) => {}
+                None if type_name == SubjectType::ACCOUNT.type_name
+                    || type_name == SubjectType::LINK.type_name =>
+                {
+                    self.found.insert(SubjectRef::new(type_name, id));
+                }
+                // Objects (a parent folder) hold nothing themselves.
+                None => {}
+            }
+        }
+        Ok(())
+    }
+
     fn expand<'a>(
         &'a mut self,
         conn: &'a mut PgConnection,
@@ -482,12 +587,7 @@ impl Expansion<'_> {
             };
             if ty.is_virtual(&name) {
                 if object.type_name == HOUSEHOLD && object.id == self.household.uuid() {
-                    let accounts: Vec<Uuid> = sqlx::query_scalar(MEMBERS_WITH_ROLE)
-                        .bind(self.household)
-                        .bind(&name)
-                        .fetch_all(&mut *conn)
-                        .await
-                        .map_err(internal)?;
+                    let accounts = self.members_with_role(conn, &name).await?;
                     self.found.extend(
                         accounts
                             .into_iter()
@@ -497,40 +597,7 @@ impl Expansion<'_> {
                 return Ok(());
             }
             if ty.relation(&name).is_some() {
-                let rows: Vec<(String, Uuid, Option<String>)> = sqlx::query_as(SUBJECTS)
-                    .bind(self.household)
-                    .bind(&object.type_name)
-                    .bind(object.id)
-                    .bind(&name)
-                    .fetch_all(&mut *conn)
-                    .await
-                    .map_err(internal)?;
-                for (type_name, id, relation) in rows {
-                    match relation {
-                        Some(relation) => {
-                            // As in the check: group nesting has its own budget, and
-                            // household audiences cost nothing.
-                            let next = if type_name == SubjectType::GROUP_MEMBERS.type_name {
-                                Depth {
-                                    groups: depth.groups + 1,
-                                    ..depth
-                                }
-                            } else {
-                                depth
-                            };
-                            let userset = ObjectRef::new(type_name, id);
-                            self.expand(conn, userset, relation, next).await?;
-                        }
-                        None if type_name == SubjectType::ACCOUNT.type_name
-                            || type_name == SubjectType::LINK.type_name =>
-                        {
-                            self.found.insert(SubjectRef::new(type_name, id));
-                        }
-                        // Objects (a parent folder) hold nothing themselves.
-                        None => {}
-                    }
-                }
-                return Ok(());
+                return self.relation(conn, ty, object, name, depth).await;
             }
             let Some(permission) = ty.permission(&name) else {
                 return Ok(());
@@ -570,6 +637,51 @@ impl Expansion<'_> {
     }
 }
 
+/// Those of `links` that still open something. A revoked link keeps its tuple when its
+/// creator left the household, and grants nothing, as in the check (design D13).
+async fn live_links(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    links: &[Uuid],
+) -> Result<Vec<Uuid>, AuthzError> {
+    if links.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar(
+        "SELECT id FROM core.share_links \
+          WHERE household_id = $1 AND id = ANY($2) \
+            AND revoked_at IS NULL AND expires_at > clock_timestamp()",
+    )
+    .bind(household)
+    .bind(links)
+    .fetch_all(conn)
+    .await
+    .map_err(internal)
+}
+
+/// The accounts that left a household share of `object#relation`, by the household
+/// audience they left.
+async fn declines(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    object: &ObjectRef,
+    relation: &str,
+) -> Result<Vec<(String, Uuid)>, AuthzError> {
+    sqlx::query_as(
+        "SELECT t.subject_relation, d.account_id FROM core.share_declines d \
+           JOIN core.authz_tuples t ON t.id = d.tuple_id \
+          WHERE d.household_id = $1 AND t.object_type = $2 AND t.object_id = $3 \
+            AND t.relation = $4 AND t.subject_type = 'core/household'",
+    )
+    .bind(household)
+    .bind(&object.type_name)
+    .bind(object.id)
+    .bind(relation)
+    .fetch_all(conn)
+    .await
+    .map_err(internal)
+}
+
 /// A node of the reverse walk: a relation or permission on a type.
 type Node = (String, String);
 
@@ -582,11 +694,15 @@ struct Holders {
 }
 
 /// Unexpired direct tuples of one relation on one type naming a subject in the set.
-const SEEDS: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
+const SEEDS: &str = concat!(
+    "SELECT DISTINCT object_id FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND relation = $3 \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
-          (SELECT * FROM unnest($4::text[], $5::uuid[], $6::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp())";
+          (SELECT * FROM unnest($4::text[], $5::uuid[], $6::text[]))",
+    not_left!("$5"),
+    " AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($7))"
+);
 
 /// Objects of a type whose unexpired direct tupleset tuples point at an object of the
 /// subject type with one of the given IDs, or at any (a wildcard seed) for `NULL`.
@@ -712,6 +828,7 @@ impl<'s> ReverseWalk<'s> {
             .bind(types)
             .bind(ids)
             .bind(relations)
+            .bind(self.subjects.barred(self.schema, &node.0))
             .fetch_all(conn)
             .await
             .map_err(internal)?;
@@ -816,7 +933,7 @@ mod tests {
     use uuid::Uuid;
 
     use crate::consistency::TxAuthz;
-    use crate::engine::Engine;
+    use crate::engine::{Engine, MAX_DEPTH, MAX_NODES};
     use crate::test_support::{Fixture, TestCursors, link_principal, test_schema, user};
 
     fn engine() -> Engine {
@@ -875,6 +992,317 @@ mod tests {
                 None => return Some(items),
             }
         }
+    }
+
+    /// The listing as one check per object gives it, each in a transaction of its own so
+    /// that no earlier walk helps a later one past a limit.
+    async fn checked_one_by_one(
+        fx: &Fixture,
+        h: HouseholdId,
+        p: &Principal,
+        permission: &str,
+        type_name: &str,
+        all: &[ObjectRef],
+    ) -> Vec<Uuid> {
+        let engine = Engine::without_cache(Arc::new(test_schema()));
+        let mut granted = Vec::new();
+        for object in all.iter().filter(|o| o.type_name == type_name) {
+            let mut tx = fx.tx(h).await;
+            if engine.check(&mut tx, p, permission, object).await.unwrap() {
+                granted.push(object.id);
+            }
+        }
+        granted.sort_unstable();
+        granted
+    }
+
+    /// Direct, group and household-wide shares, inheritance, expiry, revocation, a moved
+    /// folder, a removed member, a cycle, the depth limit and a members-only share: the listing
+    /// equals the one-by-one checks for every principal, in the same order, page by page.
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one graph, every principal and permission"
+    )]
+    async fn a_listing_equals_one_check_per_object() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let admin = fx.member(h, "admin").await;
+        let member = fx.member(h, "member").await;
+        let guest = fx.member(h, "guest").await;
+        let other = fx.member(h, "member").await;
+        let gone = fx.member(h, "member").await;
+        let nobody = user(h, "guest");
+        let link = link_principal(h);
+        let group = ObjectRef::new("core/group", Uuid::now_v7());
+        let group_members = SubjectRef::new("core/group", group.id).with_relation("member");
+        let everyone = SubjectRef::new("core/household", h.uuid()).with_relation("edit");
+
+        let mut all = Vec::new();
+        let mut keys = Vec::new();
+        let mut keep = |object: ObjectRef| {
+            all.push(object.clone());
+            object
+        };
+        let [root, moving, by_group, shared, revoked, expired, removed] =
+            std::array::from_fn(|_| keep(folder()));
+        let [hidden, cycle_a, cycle_b] = std::array::from_fn(|_| keep(folder()));
+        keys.extend([
+            TupleKey::new(root.clone(), "viewer", account_of(&member)),
+            TupleKey::new(moving.clone(), "parent", as_subject(&root)),
+            TupleKey::new(group.clone(), "member", account_of(&guest)),
+            TupleKey::new(by_group.clone(), "editor", group_members),
+            TupleKey::new(shared.clone(), "viewer", everyone),
+            TupleKey::new(revoked.clone(), "viewer", account_of(&member)),
+            TupleKey::new(removed.clone(), "owner", account_of(&gone)),
+            TupleKey::new(hidden.clone(), "owner", account_of(&other)),
+            TupleKey::new(cycle_a.clone(), "parent", as_subject(&cycle_b)),
+            TupleKey::new(cycle_b.clone(), "parent", as_subject(&cycle_a)),
+            TupleKey::new(cycle_b.clone(), "viewer", account_of(&member)),
+        ]);
+        // A chain past the depth limit, shared at its top.
+        let mut above = keep(folder());
+        keys.push(TupleKey::new(above.clone(), "viewer", account_of(&member)));
+        for _ in 0..MAX_DEPTH + 4 {
+            let below = keep(folder());
+            keys.push(TupleKey::new(below.clone(), "parent", as_subject(&above)));
+            above = below;
+        }
+        for parent in [
+            &root, &moving, &by_group, &shared, &revoked, &expired, &removed, &hidden, &cycle_a,
+            &above,
+        ] {
+            for _ in 0..3 {
+                let note = keep(note());
+                keys.push(TupleKey::new(note, "folder", as_subject(parent)));
+            }
+        }
+        let barred = keep(ObjectRef::new("files/shelf", Uuid::now_v7()));
+        let shelf = keep(ObjectRef::new("files/shelf", Uuid::now_v7()));
+        let book = keep(ObjectRef::new("files/book", Uuid::now_v7()));
+        keys.extend([
+            TupleKey::new(shelf.clone(), "viewer", account_of(&member)),
+            TupleKey::new(book, "shelf", as_subject(&barred)),
+        ]);
+
+        let mut tx = fx.tx(h).await;
+        add(&mut tx, h, keys).await;
+        // A members-only share that still names a guest, as after a demotion.
+        sqlx::query(
+            "INSERT INTO core.authz_tuples (id, household_id, object_type, object_id, relation, \
+               subject_type, subject_id) \
+             VALUES (gen_random_uuid(), $1, 'files/shelf', $2, 'viewer', 'core/account', $3)",
+        )
+        .bind(h)
+        .bind(barred.id)
+        .bind(guest.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        let soon = time::OffsetDateTime::now_utc() + time::Duration::seconds(3);
+        let admin_user = user(h, "admin");
+        let expiring = TupleWrite::expiring(
+            TupleKey::new(expired.clone(), "viewer", account_of(&member)),
+            soon,
+        );
+        crate::write::write(&mut tx, &test_schema(), &admin_user, &[expiring], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        // Revoke one share, move a folder away from the shared one, remove a member.
+        let mut tx = fx.tx(h).await;
+        crate::write::write(
+            &mut tx,
+            &test_schema(),
+            &admin_user,
+            &[TupleWrite::permanent(TupleKey::new(
+                moving.clone(),
+                "parent",
+                as_subject(&hidden),
+            ))],
+            &[
+                TupleKey::new(revoked.clone(), "viewer", account_of(&member)),
+                TupleKey::new(moving.clone(), "parent", as_subject(&root)),
+            ],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        sqlx::query("DELETE FROM core.memberships WHERE account_id = $1")
+            .bind(gone.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        // Listed before the share expires, so that only the page check can drop it.
+        let engine = engine();
+        let mut tx = fx.tx(h).await;
+        let before = list_all(&engine, &mut tx, &member, "view", "files/folder", 500).await;
+        assert!(before.unwrap().contains(&expired.id));
+        drop(tx);
+        tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
+
+        let principals = [
+            ("admin", &admin),
+            ("member", &member),
+            ("guest", &guest),
+            ("other", &other),
+            ("gone", &gone),
+            ("nobody", &nobody),
+            ("link", &link),
+        ];
+        let mut granted = 0;
+        for (who, p) in principals {
+            for (type_name, permissions) in [
+                ("files/folder", &["view", "edit", "delete", "share"][..]),
+                ("files/note", &["view", "comment", "manage"][..]),
+                ("files/shelf", &["view", "share"][..]),
+                ("files/book", &["view"][..]),
+            ] {
+                for permission in permissions {
+                    let mut tx = fx.tx(h).await;
+                    let listed = list_all(&engine, &mut tx, p, permission, type_name, 7).await;
+                    let checked = checked_one_by_one(&fx, h, p, permission, type_name, &all).await;
+                    match listed {
+                        Some(listed) => {
+                            assert_eq!(listed, checked, "{who} {permission} {type_name}");
+                            granted += listed.len();
+                        }
+                        None => assert_eq!(
+                            checked.len(),
+                            all.iter().filter(|o| o.type_name == type_name).count(),
+                            "{who} {permission} {type_name} listed all objects"
+                        ),
+                    }
+                    // The page check itself, over every object and not only the
+                    // candidates, so that the reverse walk cannot hide a wrong rule.
+                    let objects: Vec<ObjectRef> = all
+                        .iter()
+                        .filter(|o| o.type_name == type_name)
+                        .cloned()
+                        .collect();
+                    let ids: Vec<Uuid> = objects.iter().map(|o| o.id).collect();
+                    let cold = Engine::without_cache(Arc::new(test_schema()));
+                    let mut tx = fx.tx(h).await;
+                    let snapshot = cold.sync(&mut tx).await.unwrap();
+                    let subjects = cold.subjects(&mut tx, p, snapshot).await.unwrap();
+                    let held = cold
+                        .check_page(&mut tx, &subjects, permission, type_name, &ids, snapshot)
+                        .await
+                        .unwrap();
+                    // One transaction's walks, as the listing ran them before: what an
+                    // earlier walk remembers can carry a later one past the depth limit.
+                    let mut tx = fx.tx(h).await;
+                    let in_turn = cold
+                        .check_batch(&mut tx, p, permission, &objects)
+                        .await
+                        .unwrap();
+                    for ((id, held), in_turn) in ids.iter().zip(held).zip(in_turn) {
+                        let alone = checked.binary_search(id).is_ok();
+                        assert!(
+                            (held || !alone) && (in_turn || !held),
+                            "{who} {permission} {type_name} {id}: page {held}, alone {alone}, \
+                             in turn {in_turn}"
+                        );
+                    }
+                    if who == "nobody" {
+                        assert!(checked.is_empty(), "{permission} {type_name}");
+                    }
+                }
+            }
+        }
+        assert!(granted > 100, "the graph grants something: {granted}");
+    }
+
+    /// A walk gives up after [`MAX_NODES`] evaluations; a listing must not grant what
+    /// lies past that, although all of it is read at once.
+    #[tokio::test]
+    async fn a_listing_grants_nothing_past_the_node_limit() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let member = fx.member(h, "member").await;
+        let crowded = note();
+        // More parents than a walk may visit, of which only the last can be read.
+        let mut parents: Vec<ObjectRef> = (0..=MAX_NODES).map(|_| folder()).collect();
+        parents.sort_by_key(|folder| folder.id);
+        let readable = parents.last().unwrap().clone();
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(readable, "viewer", account_of(&member))],
+        )
+        .await;
+        // In one statement: the write path would take a minute over this many.
+        sqlx::query(
+            "INSERT INTO core.authz_tuples (id, household_id, object_type, object_id, relation, \
+               subject_type, subject_id) \
+             SELECT gen_random_uuid(), $1, 'files/note', $2, 'folder', 'files/folder', parent \
+               FROM unnest($3::uuid[]) AS parent",
+        )
+        .bind(h)
+        .bind(crowded.id)
+        .bind(parents.iter().map(|folder| folder.id).collect::<Vec<_>>())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let engine = engine();
+        let mut tx = fx.tx(h).await;
+        let alone = engine
+            .check(&mut tx, &member, "view", &crowded)
+            .await
+            .unwrap();
+        assert!(
+            !alone,
+            "the walk is cut before it reaches the readable folder"
+        );
+        let mut tx = fx.tx(h).await;
+        let listed = list_all(&engine, &mut tx, &member, "view", "files/note", 7).await;
+        assert_eq!(listed, Some(Vec::new()));
+        let mut tx = fx.tx(h).await;
+        let batch = Engine::without_cache(Arc::new(test_schema()))
+            .check_batch_as(
+                &mut tx,
+                member.account_id().unwrap(),
+                "view",
+                std::slice::from_ref(&crowded),
+            )
+            .await
+            .unwrap();
+        assert_eq!(batch, vec![false]);
+    }
+
+    /// A page is read at once: its queries grow with the schema's depth, not its size.
+    #[tokio::test]
+    async fn a_page_is_checked_in_a_few_queries() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let member = fx.member(h, "member").await;
+        let top = folder();
+        let inner = folder();
+        let mut keys = vec![
+            TupleKey::new(top.clone(), "viewer", account_of(&member)),
+            TupleKey::new(inner.clone(), "parent", as_subject(&top)),
+        ];
+        for _ in 0..200 {
+            keys.push(TupleKey::new(note(), "folder", as_subject(&inner)));
+        }
+        let mut tx = fx.tx(h).await;
+        add(&mut tx, h, keys).await;
+        tx.commit().await.unwrap();
+        let engine = engine();
+        let mut tx = fx.tx(h).await;
+        let page = engine
+            .list_objects(&mut tx, &member, "view", "files/note", None, 500)
+            .await
+            .unwrap();
+        assert_eq!(page.items.len(), 200);
+        let reads = crate::engine::tuple_reads(h.uuid());
+        assert!(reads <= 20, "{reads} tuple queries for a page of 200");
     }
 
     #[tokio::test]
@@ -1390,6 +1818,7 @@ mod tests {
         let (a, b) = (folder(), folder());
         let link = SubjectRef::new("core/link", Uuid::now_v7());
         let mut tx = fx.tx(h).await;
+        insert_link(&mut tx, link.id, &b, "NULL", "1 day").await;
         add(
             &mut tx,
             h,
@@ -1404,6 +1833,62 @@ mod tests {
         let subjects = engine().list_subjects(&mut tx, &a, "view").await.unwrap();
 
         assert_eq!(subjects, vec![link]);
+    }
+
+    async fn insert_link(
+        tx: &mut HouseholdTx,
+        id: Uuid,
+        object: &ObjectRef,
+        revoked_at: &str,
+        expires_in: &str,
+    ) {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+             token_hash, expires_at, revoked_at, created_by) \
+             VALUES ($1, core.current_household(), $2, $3, 'viewer', $4, \
+                     now() + interval '{expires_in}', {revoked_at}, $1)"
+        )))
+        .bind(id)
+        .bind(&object.type_name)
+        .bind(object.id)
+        .bind(id.as_bytes().as_slice())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+
+    /// The tuple of a link outlives its revocation when the creator leaves the household.
+    #[tokio::test]
+    async fn a_link_that_opens_nothing_is_not_listed() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let engine = engine();
+        for (revoked_at, expires_in, listed) in [
+            ("NULL", "1 day", true),
+            ("now()", "1 day", false),
+            ("NULL", "-1 day", false),
+        ] {
+            let f = folder();
+            let link = link_principal(h);
+            let subject = SubjectRef::new("core/link", link.link_id().unwrap().uuid());
+            let mut tx = fx.tx(h).await;
+            insert_link(&mut tx, subject.id, &f, revoked_at, expires_in).await;
+            let keys = vec![TupleKey::new(f.clone(), "viewer", subject.clone())];
+            add(&mut tx, h, keys).await;
+
+            let subjects = engine.list_subjects(&mut tx, &f, "view").await.unwrap();
+
+            assert_eq!(
+                subjects.contains(&subject),
+                listed,
+                "{revoked_at} {expires_in}"
+            );
+            let checked = engine.check(&mut tx, &link, "view", &f).await.unwrap();
+            assert_eq!(
+                checked, listed,
+                "the check agrees: {revoked_at} {expires_in}"
+            );
+        }
     }
 
     /// A small deterministic generator (no extra dependency): xorshift64*.

@@ -289,13 +289,14 @@ final class BackgroundTaskCenter {
   }
 
   /// Asks the system for the next refresh and backup runs, in place of the ones asked for before. Only
-  /// these two requests are touched, never another task of the app. A request that cannot be made (the
-  /// person turned Background App Refresh off) is not an error to the app: the system just will not run it.
-  func schedule(requiresExternalPower: Bool) {
+  /// these two requests are touched. Either wake can run backup, so try both independently.
+  @discardableResult
+  func schedule(requiresExternalPower: Bool) -> Bool {
     BackgroundLog.line("schedule requiresExternalPower=\(requiresExternalPower)")
     cancelScheduled()
-    try? scheduler.submit(BackgroundTaskPlan.refresh(now: now()))
-    try? scheduler.submit(BackgroundTaskPlan.backup(requiresExternalPower: requiresExternalPower))
+    let refresh: Void? = try? scheduler.submit(BackgroundTaskPlan.refresh(now: now()))
+    let backup: Void? = try? scheduler.submit(BackgroundTaskPlan.backup(requiresExternalPower: requiresExternalPower))
+    return refresh != nil || backup != nil
   }
 
   /// Takes the two requests back (the person turned automatic backup off).
@@ -456,8 +457,12 @@ enum BackgroundTasksChannel {
           launch: arguments?["launch"] as? Int ?? -1,
           success: arguments?["success"] as? Bool ?? false)
       case "schedule":
-        center.schedule(requiresExternalPower: arguments?["requiresExternalPower"] as? Bool ?? false)
-        result(nil)
+        let power = arguments?["requiresExternalPower"] as? Bool ?? false
+        if center.schedule(requiresExternalPower: power) {
+          result(nil)
+        } else {
+          result(FlutterError(code: "schedule_refused", message: nil, details: nil))
+        }
       case "cancel":
         center.cancelScheduled()
         result(nil)

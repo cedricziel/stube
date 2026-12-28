@@ -22,7 +22,7 @@ describe("Admin: household data", () => {
       {
         id: "e1",
         status: "complete",
-        download_url: "/api/v1/exports/e1/archive",
+        download: "/api/v1/blobs/e1hash?via=stube:core:export:e1",
       },
     ];
     openAdmin({
@@ -44,7 +44,10 @@ describe("Admin: household data", () => {
     const link = await screen.findByRole("link", {
       name: "Download the export",
     });
-    expect(link.getAttribute("href")).toBe("/api/v1/exports/e1/archive");
+    expect(link.getAttribute("href")).toBe(
+      "/api/v1/blobs/e1hash?via=stube:core:export:e1",
+    );
+    expect(link.getAttribute("download")).toBe("stube-export.zip");
     expect(bodies).toEqual([{ scope: "household" }]);
   });
 

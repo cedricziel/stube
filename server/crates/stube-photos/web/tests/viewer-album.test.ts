@@ -12,7 +12,6 @@ const BEA = "stube:core:account:0190aa00-0000-7000-8000-0000000000b2";
 const EVERYONE = "stube:core:household:0190aa00-0000-7000-8000-0000000000ff";
 const OWN_SHARE = "stube:core:share:0190aa00-0000-7000-8000-000000000071";
 const HOUSEHOLD_SHARE = "stube:core:share:0190aa00-0000-7000-8000-000000000072";
-const OWN_UUID = OWN_SHARE.slice(OWN_SHARE.lastIndexOf(":") + 1);
 
 const share = (id: string, subject: string) => ({
   id,
@@ -22,10 +21,12 @@ const share = (id: string, subject: string) => ({
 });
 
 /** An album Sam shared, as the member `BEA` sees it; `shares` is what names Bea. */
-function server(shares: unknown[] = [share(OWN_SHARE, BEA)]) {
+function server(shares: unknown[] = [share(OWN_SHARE, BEA)], owner = SAM) {
   const deleted: string[] = [];
+  const left: string[] = [];
+  const requests: string[] = [];
   const app = open(albumPath(A), {
-    detail: () => json(detailOf(1, { role: "viewer", owner: SAM })),
+    detail: () => json(detailOf(1, { role: "viewer", owner })),
     assets: () => pageOf([day(1), day(2)]),
     albums: () => pageOf([album(2)]),
     other: (url, init) => {
@@ -36,14 +37,16 @@ function server(shares: unknown[] = [share(OWN_SHARE, BEA)]) {
         });
       if (url.pathname === "/api/v1/shares" && url.searchParams.get("subject") === "me")
         return json({ items: shares, next_cursor: null });
-      if (url.pathname.startsWith("/api/v1/shares/") && init?.method === "DELETE") {
-        deleted.push(url.pathname);
+      const method = init?.method;
+      if (url.pathname.startsWith("/api/v1/shares/") && (method === "DELETE" || method === "POST")) {
+        (method === "DELETE" ? deleted : left).push(url.pathname);
+        requests.push(`${method} ${url.pathname}`);
         return new Response(null, { status: 204 });
       }
       return undefined;
     },
   });
-  return { app, deleted };
+  return { app, deleted, left, requests };
 }
 
 const leave = async () => {
@@ -58,7 +61,6 @@ describe("A shared album as its viewer sees it", () => {
     await screen.findByRole("listbox", { name: "Photos in this album" });
 
     expect(screen.queryByRole("button", { name: "Edit album" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
     expect(screen.getByRole("button", { name: "Leave album" })).not.toBeNull();
 
     const view = await viewer(1, label(1));
@@ -106,7 +108,7 @@ describe("Leaving a shared album", () => {
     await fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
 
     await waitFor(() => {
-      expect(deleted).toEqual([`/api/v1/shares/${OWN_UUID}`]);
+      expect(deleted).toEqual([`/api/v1/shares/${OWN_SHARE}`]);
     });
     await waitFor(() => {
       expect(app.ctx.calls.navigate).toEqual([{ path: ALBUMS_PATH, replace: false }]);
@@ -123,33 +125,44 @@ describe("Leaving a shared album", () => {
     expect(app.ctx.calls.navigate).toEqual([]);
   });
 
-  it("an_album_for_everyone_cannot_be_left", async () => {
-    const { deleted } = server([share(HOUSEHOLD_SHARE, EVERYONE)]);
+  it("an_album_for_everyone_is_left_like_any_other", async () => {
+    const { app, deleted, left } = server([share(HOUSEHOLD_SHARE, EVERYONE)]);
     const dialog = await leave();
 
-    expect(
-      within(dialog).getByText(
-        "“Album 1” is shared with everyone in the household, so you cannot leave it.",
-      ),
-    ).not.toBeNull();
-    expect(within(dialog).queryByRole("button", { name: "Leave" })).toBeNull();
-    expect(deleted).toEqual([]);
-  });
-
-  it("leaving_says_when_the_album_stays", async () => {
-    const { deleted } = server([share(OWN_SHARE, BEA), share(HOUSEHOLD_SHARE, EVERYONE)]);
-    const dialog = await leave();
-
-    expect(
-      within(dialog).getByText(
-        "Leave “Album 1”? It is also shared with everyone in the household, so you will still see it.",
-      ),
-    ).not.toBeNull();
+    expect(within(dialog).getByText("Leave “Album 1”? You will no longer see it.")).not.toBeNull();
     await fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
 
     await waitFor(() => {
-      expect(deleted).toEqual([`/api/v1/shares/${OWN_UUID}`]);
+      expect(app.ctx.calls.navigate).toEqual([{ path: ALBUMS_PATH, replace: false }]);
     });
+    expect(left).toEqual([`/api/v1/shares/${HOUSEHOLD_SHARE}/leave`]);
+    expect(deleted).toEqual([]);
+  });
+
+  it("the_household_share_is_left_before_the_named_one_is_removed", async () => {
+    const { requests } = server([share(OWN_SHARE, BEA), share(HOUSEHOLD_SHARE, EVERYONE)]);
+    const dialog = await leave();
+
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
+
+    await waitFor(() => {
+      expect(requests).toEqual([
+        `POST /api/v1/shares/${HOUSEHOLD_SHARE}/leave`,
+        `DELETE /api/v1/shares/${OWN_SHARE}`,
+      ]);
+    });
+  });
+
+  it("an_album_whose_owner_left_says_leaving_cannot_be_undone", async () => {
+    server([share(HOUSEHOLD_SHARE, EVERYONE)], "stube:core:account:0190aa00-0000-7000-8000-0000000000c3");
+    await screen.findByRole("listbox", { name: "Photos in this album" });
+    const dialog = await leave();
+
+    expect(
+      within(dialog).getByText(
+        "Leave “Album 1”? You will no longer see it. Nobody can share it with you again, so this cannot be undone.",
+      ),
+    ).not.toBeNull();
   });
 
   it("a_share_that_is_gone_already_counts_as_ended", async () => {

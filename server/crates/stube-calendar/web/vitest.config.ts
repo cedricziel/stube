@@ -1,0 +1,18 @@
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+import { playwright } from "@vitest/browser-playwright";
+import { defineProject } from "vitest/config";
+
+export default defineProject({
+  plugins: [svelte({ configFile: false })],
+  test: {
+    name: "calendar",
+    include: ["test/**/*.test.ts"],
+    browser: {
+      enabled: true,
+      headless: true,
+      viewport: { width: 360, height: 740 },
+      provider: playwright(),
+      instances: [{ browser: "chromium" }],
+    },
+  },
+});

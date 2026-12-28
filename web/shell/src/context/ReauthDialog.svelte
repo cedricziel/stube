@@ -5,6 +5,12 @@
   let { request }: { request: ReauthRequest | null } = $props();
 
   const texts = $derived.by(() => {
+    if (request?.waiting)
+      return {
+        title: "Finish signing in",
+        description:
+          "Stube is waiting for the sign-in window. If you closed it, cancel and try again.",
+      };
     switch (request?.purpose) {
       case "admin":
         return {
@@ -49,14 +55,16 @@
       >
         Cancel
       </Button>
-      <Button
-        variant="primary"
-        onclick={() => {
-          answer(true);
-        }}
-      >
-        {texts.action}
-      </Button>
+      {#if texts.action}
+        <Button
+          variant="primary"
+          onclick={() => {
+            answer(true);
+          }}
+        >
+          {texts.action}
+        </Button>
+      {/if}
     {/snippet}
   </Dialog>
 {/if}

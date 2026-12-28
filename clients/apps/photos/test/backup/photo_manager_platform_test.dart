@@ -3,6 +3,7 @@
 // plugin would send to the platform: the filter maps, the call order and the
 // absence of any prompt.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -200,6 +201,20 @@ void main() {
       expect(automatic(PMDarwinAssetCollectionType.album), isFalse);
       // An Android folder has no such type.
       expect(automatic(null), isFalse);
+    });
+
+    test('shared_albums_are_listed_on_their_own', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      await const PhotoManagerPlatform().sharedAlbums();
+
+      final call = calls.singleWhere((c) => c.method == 'getAssetPathList');
+      final darwin = (call.arguments['pathOption']! as Map)['darwin'] as Map;
+      expect(darwin['subType'], [
+        PMDarwinAssetCollectionSubtype.albumCloudShared.value,
+      ]);
+      debugDefaultTargetPlatformOverride = null;
     });
 
     test('cloud_shared_albums_are_not_offered', () async {

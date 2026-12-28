@@ -8,18 +8,26 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@noble/hashes": "2.0.1",
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
-    "svelte": "catalog:"
+    "@stube/upload": "workspace:*",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@zip.js/zip.js": "2.28.1",
+    "age-encryption": "0.4.0",
+    "svelte": "catalog:",
+    "tesseract.js-core": "6.1.2",
+    "unicode-case-folding": "2.1.0"
   },
   "devDependencies": {
     "@stube/vite-plugin": "workspace:*",
     "@sveltejs/vite-plugin-svelte": "catalog:",
     "@testing-library/dom": "10.4.2",
     "@testing-library/svelte": "5.4.2",
+    "@vitest/browser-playwright": "5.1.2",
     "axe-core": "4.14.1",
     "jsdom": "31.0.1",
-    "vite": "catalog:"
+    "playwright": "1.65.1",
+    "vite": "catalog:",
+    "vitest": "5.1.2"
   }
 }

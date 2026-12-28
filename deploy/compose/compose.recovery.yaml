@@ -1,0 +1,11 @@
+# Use only for one-shot verification or recovery on a replacement host.
+services:
+  upgrade:
+    volumes:
+      - data:/data
+      - type: bind
+        source: ${STUBE_BACKUP_PATH:?set STUBE_BACKUP_PATH to the mounted destination}
+        target: /recovery
+        read_only: true
+        bind:
+          create_host_path: false

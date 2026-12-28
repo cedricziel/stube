@@ -28,16 +28,21 @@ pub mod manifest;
 pub mod migrations;
 /// Normalisation for metadata extracted from audio containers.
 pub mod normalise;
+mod origin;
 pub mod ranged;
 pub mod resolve;
 /// The four search sources and their documents (design D12).
 pub mod search;
 pub mod settings;
+/// `GET`/`HEAD /tracks/{id}/stream`: the original bytes of a track (design D8).
+pub mod stream;
 pub mod surface;
 /// Bounded audio tag parsing and extraction.
 pub mod tags;
 /// Authorization-aware visible-track sets for Music library reads.
 pub mod visibility;
+
+mod mcp;
 
 use stube_sdk::{
     BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError, ObjectResolver,
@@ -49,8 +54,8 @@ pub use config::MusicConfig;
 pub const MODULE_ID: &str = "music";
 
 /// The Music module.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Music;
+#[derive(Debug, Default, Clone)]
+pub struct Music(std::sync::OnceLock<ModuleCtx>);
 
 impl Module for Music {
     fn manifest(&self) -> Manifest {
@@ -73,8 +78,12 @@ impl Module for Music {
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::ArtistResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::PlaylistResolver));
         contributions.add(surface::surface());
+        contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(settings::schema());
-        for route in http::routes() {
+        for tool in mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
+            contributions.add(tool);
+        }
+        for route in http::routes().into_iter().chain(stream::routes()) {
             contributions.add(route);
         }
         Ok(())
@@ -98,7 +107,25 @@ impl Module for Music {
             let scratch = ctx
                 .scratch()
                 .map_err(|error| ModuleError(error.to_string()))?;
-            config.check_scratch_quota(scratch.usage().quota)
+            config.check_scratch_quota(scratch.usage().quota)?;
+            self.0
+                .set(ctx)
+                .map_err(|_| ModuleError("Music already started".into()))
+        })
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, stube_sdk::Problem>> {
+        Box::pin(async move {
+            let ctx = self
+                .0
+                .get()
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
+            mcp::call(ctx, call, action, args).await
         })
     }
 
@@ -114,6 +141,9 @@ mod tests {
 
     #[test]
     fn empty_section_is_valid() {
-        assert_eq!(Music.validate_config(&serde_json::json!({})), Ok(()));
+        assert_eq!(
+            Music::default().validate_config(&serde_json::json!({})),
+            Ok(())
+        );
     }
 }

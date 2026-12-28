@@ -45,6 +45,11 @@ The owner of an album SHALL share it with accounts of household members or with 
 - **WHEN** the owner repeats the share with the same `Idempotency-Key`
 - **THEN** the response replays and one share exists
 
+#### Scenario: The owner is made a guest
+
+- **WHEN** owner A is made a guest of the household
+- **THEN** A can neither read, list, change, delete nor share the album, nor list or remove its shares, the people it was shared with keep seeing it, it is not listed as left behind, and making A a member again restores all of it
+
 ### Requirement: A viewer looks and does not change
 
 A viewer SHALL read the album, list its photos and read their thumbnails, previews, motion and originals, over REST and, for the album reads, MCP with the same results. A viewer SHALL NOT change the album, its photos or their state, SHALL NOT receive file names or paths, a download's headers included, and SHALL be able to leave a share that names their account. A shared photo SHALL NOT appear in the viewer's timeline, search or lookup through the album.
@@ -82,6 +87,16 @@ A viewer SHALL read the album, list its photos and read their thumbnails, previe
 ### Requirement: Only what the owner may pass on is shown
 
 The album SHALL show others a photo only while its owner holds `edit` on the photo's file. A right to share that comes from managing the household SHALL NOT count, and a photo the owner has hidden SHALL NOT be shown. The owner SHALL keep seeing every photo of the album, and the share screen SHALL say how many of them others do not see. When the owner loses or gains that right, what others see SHALL follow.
+
+#### Scenario: The owner's list says which albums are shared
+
+- **WHEN** A shares an album and returns to the list of their own albums
+- **THEN** that album's entry reads "Shared" beside its number of items
+
+#### Scenario: Shared photos are there at once
+
+- **WHEN** the owner shares an album that holds photos, or adds a photo to a shared one
+- **THEN** the people it is shared with see the photos within a few seconds, also while a check after file changes is waiting
 
 #### Scenario: A view-only photo is not passed on
 
@@ -193,7 +208,14 @@ A household owner SHALL list left-behind albums with the title, who left and how
 
 - **WHEN** a household owner opens the Albums tab and at least one album was left behind
 - **THEN** My albums ends with one entry that says how many, and it opens the list, where each delete is confirmed first
+- **AND** each album names the person who left, or says "Someone who left" for an account the household's list of former members does not have or when that list cannot be read; that list is asked for only when an album was left behind
 - **AND** nothing about it is shown to anyone else, to a household owner without such an album, or when the list cannot be read, and nothing is requested before the tab was opened
+
+#### Scenario: On the web
+
+- **WHEN** a household owner opens Albums in Photos on the web and at least one album was left behind
+- **THEN** My albums ends with the same entry and list, and each delete first says that the album goes for everyone who can see it and that the photos stay with their owners
+- **AND** nothing about it is asked for or shown for anyone else
 
 #### Scenario: Delete
 
@@ -223,3 +245,33 @@ When the person who left joins the household again, their left-behind and unshar
 
 - **WHEN** A's account is deleted
 - **THEN** A's albums are gone and no photo of anyone else is deleted
+
+### Requirement: Shared albums are easy to find, current and hard to unshare by accident
+
+The web SHALL open the Albums screen on "Shared with me" for a member who has no album of their own and at least one shared with them, as the app does. An open album on the web SHALL show photos others add without a manual reload, while the page is visible. The web and the app SHALL ask before ending a share, naming who loses the album and never saying so of somebody who keeps it through another share.
+
+#### Scenario: A member with only shared albums
+
+- **WHEN** a member without an album of their own, with whom an album is shared, opens Albums on the web
+- **THEN** "Shared with me" is shown, and "My albums" stays one press away
+
+#### Scenario: Somebody adds a photo while the album is open
+
+- **WHEN** another person adds a photo to an album the member has open
+- **THEN** it appears within half a minute, or at once when the window gets focus, without the member doing anything
+
+#### Scenario: Stop sharing
+
+- **WHEN** the owner chooses to remove somebody's access
+- **THEN** nothing is removed until the owner confirms, and cancelling leaves the share as it was
+
+#### Scenario: Someone the household share still covers
+
+- **WHEN** the owner removes the own share of a member the household share also reaches
+- **THEN** the question says they can still see the album through "Everyone in the household", and that they can no longer add to it where that was only their own share's doing
+
+#### Scenario: A read in the background fails
+
+- **WHEN** the open album cannot be read again (offline, rate limited, server error)
+- **THEN** the photos shown stay and no error is raised
+

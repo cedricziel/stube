@@ -1,6 +1,7 @@
 //! PostgreSQL for the Stube core: the connection pool, migrations and
 //! household isolation.
 
+pub mod backups;
 mod household;
 pub mod household_modules;
 pub mod households;
@@ -10,10 +11,12 @@ pub mod invariants;
 pub mod master_key;
 pub mod migrate;
 mod pool;
+pub mod restores;
 pub mod sealer;
 pub mod settings;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod versions;
 
 pub use household::ModuleTxSource;
 pub use instance::InstanceTx;
@@ -32,7 +35,16 @@ pub(crate) const CORE_DB_0001: Migration = Migration {
     sql: include_str!("../migrations/0001_tenancy.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 7] = [
+/// `core/db` migration 10: the function through which the read-only backup login records
+/// an attempt. It needs `SECURITY DEFINER`, so it is the one other migration exempt from
+/// the schema-only check.
+pub(crate) const CORE_DB_0010: Migration = Migration {
+    version: 10,
+    name: "backup_recorder",
+    sql: include_str!("../migrations/0010_backup_recorder.sql"),
+};
+
+static CORE_DB_MIGRATIONS: [Migration; 10] = [
     CORE_DB_0001,
     Migration {
         version: 2,
@@ -64,6 +76,17 @@ static CORE_DB_MIGRATIONS: [Migration; 7] = [
         name: "module_write_gate",
         sql: include_str!("../migrations/0007_module_write_gate.sql"),
     },
+    Migration {
+        version: 8,
+        name: "version_floor",
+        sql: include_str!("../migrations/0008_version_floor.sql"),
+    },
+    Migration {
+        version: 9,
+        name: "backup_status",
+        sql: include_str!("../migrations/0009_backup_status.sql"),
+    },
+    CORE_DB_0010,
 ];
 
 /// The migrations of this crate, applied first at startup.

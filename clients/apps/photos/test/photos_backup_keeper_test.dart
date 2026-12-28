@@ -19,7 +19,8 @@ final class _Keeper implements RunKeeper {
   var holds = 0;
   var releases = 0;
   final shown = <(int, int?)>[];
-  final bytes = <(int, int?)>[];
+  final said = <String?>[];
+  final bars = <int?>[];
   VoidCallback? lost;
 
   @override
@@ -34,9 +35,12 @@ final class _Keeper implements RunKeeper {
     required int? total,
     int bytes = 0,
     int? bytesTotal,
+    String? words,
+    int? bar,
   }) async {
     shown.add((done, total));
-    this.bytes.add((bytes, bytesTotal));
+    said.add(words);
+    bars.add(bar);
   }
 
   @override
@@ -84,6 +88,10 @@ void main() {
     final (backup, read) = await running(tester);
 
     expect((keeper.holds, keeper.releases, backup.keptAlive), (1, 0, true));
+    // Nothing is sent yet and the first item is still being read.
+    await tester.pump(const Duration(seconds: 1));
+    expect(keeper.said.last, '2 left');
+    expect((keeper.shown.last, keeper.bars.last), ((0, 2), 0));
     read.complete();
     await settleOrFail(
       tester,
@@ -93,7 +101,6 @@ void main() {
     await tester.pump();
 
     expect((keeper.releases, backup.keptAlive), (1, false));
-    expect(keeper.shown.last.$2, 2, reason: 'the notification counts');
     await finish(tester, read);
   });
 
@@ -118,6 +125,7 @@ void main() {
       'through its run', (tester) async {
     final backup = await waiting(tester);
     expect((keeper.holds, keeper.releases, backup.keptAlive), (1, 0, true));
+    expect(keeper.said, ['Waiting for your home server']);
     final read = w.source.hold = Completer<void>();
 
     w.askHousehold = null;
@@ -290,9 +298,17 @@ void main() {
     platform(TargetPlatform.iOS);
     final iPhone = MethodChannelRunKeeper();
     expect(await iPhone.hold(), isTrue);
-    await iPhone.show(done: 1, total: 4, bytes: 30, bytesTotal: 100);
+    await iPhone.show(done: 1, total: 4, words: '3 left', bar: 250000);
     await iPhone.release();
     expect(calls, ['hold', 'show', 'release']);
-    expect(shown.last, {'done': 1, 'total': 4, 'bytes': 30, 'bytesTotal': 100});
+    expect(shown.last, {
+      'owner': 'backup',
+      'done': 1,
+      'total': 4,
+      'bytes': 0,
+      'bytesTotal': null,
+      'words': '3 left',
+      'bar': 250000,
+    });
   });
 }

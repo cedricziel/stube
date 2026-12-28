@@ -1,0 +1,86 @@
+//! A household with Calendar switched on.
+use crate::parity::{Fixture, Reply};
+use stube_sdk::{AccountId, db::sqlx};
+
+pub(crate) async fn enabled() -> Fixture {
+    let f = Fixture::with_modules(vec![Box::new(stube_calendar::Calendar::default())]).await;
+    enable(&f, f.home).await;
+    f
+}
+
+pub(crate) async fn enable(f: &Fixture, household: stube_sdk::HouseholdId) {
+    use stube_sdk::{TxScope, TxSource};
+    let mut tx = stube_db::ModuleTxSource::new(f.db().clone(), "calendar")
+        .unwrap()
+        .begin(&TxScope::for_job(household, "calendar.test"))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core.household_modules(household_id,module_id,enabled,updated_by) VALUES($1,'calendar',true,$2)").bind(household).bind(f.account).execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+pub(crate) async fn demote(f: &Fixture, account: AccountId) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
+        .bind(f.home)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// A member's session, and an agent acting for the same person.
+pub(crate) fn callers(f: &Fixture) -> (String, String) {
+    let scopes = "core:read calendar:read calendar:write";
+    (
+        f.token("user", scopes, "/api", f.home),
+        f.token("agent", scopes, "/mcp", f.home),
+    )
+}
+
+pub(crate) const MARCH: [(&str, &str); 3] = [
+    ("from", "2027-03-01"),
+    ("to", "2027-04-01"),
+    ("time_zone", "Europe/Berlin"),
+];
+
+/// The same question through REST and MCP, with one answer.
+pub(crate) fn occurrences(
+    f: &Fixture,
+    (rest, agent): &(String, String),
+    query: &[(&str, &str)],
+) -> Reply {
+    let line: Vec<_> = query
+        .iter()
+        .map(|(name, value)| format!("{name}={}", value.replace('+', "%2B")))
+        .collect();
+    let path = format!("/api/calendar/v1/occurrences?{}", line.join("&"));
+    let shown = f.rest(rest, "GET", &path, None);
+    let input = query
+        .iter()
+        .map(|(name, value)| {
+            let number = value.parse::<u32>().ok().filter(|_| *name == "limit");
+            let value = number.map_or_else(|| (*value).into(), Into::into);
+            ((*name).to_owned(), value)
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let tool = f.mcp_call(agent, "calendar_list_occurrences", &input.into());
+    if shown.status == 200 {
+        // Each cursor is sealed on its own.
+        let plain = |body: &serde_json::Value| {
+            let mut body = body.clone();
+            body["next_cursor"] = body["next_cursor"].is_string().into();
+            body
+        };
+        assert_eq!(
+            plain(tool.structured()),
+            plain(&shown.body),
+            "{}",
+            tool.text
+        );
+    } else {
+        assert!(tool.text.contains(shown.problem()), "{}", tool.text);
+    }
+    shown
+}

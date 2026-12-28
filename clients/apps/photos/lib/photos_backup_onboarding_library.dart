@@ -103,6 +103,9 @@ final class PhotosBackupOnboardingLibrary {
             list: () => listAlbums(scope),
             cover: _albumCover,
             knowsEmpty: defaultTargetPlatform != TargetPlatform.android,
+            shared: defaultTargetPlatform == TargetPlatform.iOS
+                ? () => listSharedAlbums(scope)
+                : null,
           )
         : null,
     suggestedDeviceName: suggestedDeviceName,
@@ -139,6 +142,18 @@ final class PhotosBackupOnboardingLibrary {
           })
           .whenComplete(() => _opening = null);
 
+  /// The iCloud Shared Albums, for [scope]: null when only selected photos may be seen, so
+  /// they cannot be listed. Never prompts.
+  Future<List<LibraryAlbum>?> listSharedAlbums(AccountScope scope) async {
+    _requireCurrent(scope);
+    final source = _source;
+    if (source is! SharedAlbumSource) return const [];
+    if (await source.access() == LibraryAccess.limited) return null;
+    final albums = await source.sharedAlbums();
+    _requireCurrent(scope);
+    return albums;
+  }
+
   /// The phone's albums, for [scope]. Never prompts.
   Future<List<LibraryAlbum>> listAlbums(AccountScope scope) async {
     _requireCurrent(scope);
@@ -157,15 +172,27 @@ final class PhotosBackupOnboardingLibrary {
     final census = await _censusFor(scope);
     _requireCurrent(scope);
     final albums = request.albums;
+    final shared = request.sharedAlbums;
     final picked = albums == null
         ? null
         : await assetsOfAlbums(_source, albums);
+    final alsoShared = shared == null
+        ? null
+        : await coveredLibrary(
+            _source,
+            since: request.since,
+            albums: const {},
+            sharedAlbums: shared,
+          ).listing().where((a) {
+            return request.includeVideos || a.kind != LibraryKind.video;
+          }).length;
     _requireCurrent(scope);
     return census.count(
-      since: request.since,
-      videos: request.includeVideos,
-      picked: picked,
-    );
+          since: request.since,
+          videos: request.includeVideos,
+          picked: picked,
+        ) +
+        (alsoShared ?? 0);
   }
 
   Future<_Census> _censusFor(AccountScope scope) {

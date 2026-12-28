@@ -55,7 +55,7 @@ One `IndexDocument` per eligible asset: `id` `stube:photos:asset:<uuid>`, `revis
 
 Eligibility, one SQL predicate shared by the builder, the reindex `DocumentSource` and the summary provider: `trashed_at IS NULL AND state = 'ready' AND motion_of IS NULL`. The provider applies it **at query time**, so a document left stale after an asset became pending, failed, trashed or paired is never rendered. Any asset with `motion_of` set is withheld, conservatively regardless of `pair_holds!`, so a clip is never shown to a viewer who may not see it; an ordinary-again clip reappears when unpairing resubmits it. Archived assets stay searchable (photos D8). The provider also omits the caller's hidden assets and every asset for a principal without an account or a link principal.
 
-A summary is `title`, icon `photos`, `mime` = `media_type`, `updated_at`, no subtitle or web URL, and `deep_link` `/photos`: the Photos web bundle has no `/photos/asset/{id}` route and Photos declares no routes yet (`stube-photos/src/surface.rs`; the shell opens `/app/<module>/<path>` in the module bundle), so a per-asset link would not open. Every rendered hit therefore opens Photos; denied, hidden or withheld assets are omitted. The app opens a hit by id and does not use the link.
+Search summaries carry a title, the `photos` icon, media type, update time and `/photos/asset/{id}` with the full global ID. The single-asset viewer shipped in Photos 17.1c and checks access again when opened. The app still opens by ID. Summaries omit the subtitle and web URL. Only Files supplies a `kind` facet in the trip scenario. Calendar and Notes can join once they contribute search sources.
 
 ## Submission, removal and existing libraries
 

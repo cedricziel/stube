@@ -4,7 +4,7 @@
 use base64::Engine as _;
 use serde::Serialize;
 use stube_sdk::ModuleCtx;
-use stube_sdk::authz::{Authz, ObjectRef};
+use stube_sdk::authz::{Authz, ObjectRef, SubjectRef};
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::Components;
@@ -68,6 +68,11 @@ pub(crate) struct PhotosAsset {
     /// Only for callers who hold `library` on the asset.
     #[serde(skip_serializing_if = "Option::is_none")]
     folder_path: Option<String>,
+    /// Whether any other person, or anyone with a link, can see it: through its file or folder,
+    /// an album or a share of its own. It does not say who. Only for a copy that Stube stores
+    /// in the caller's own home space.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seen_by_others: Option<bool>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -113,7 +118,11 @@ pub(crate) struct PhotosAssetLocation {
 pub(crate) struct PhotosAssetPlace {
     city: Option<String>,
     region: Option<String>,
+    /// The ISO 3166-1 alpha-2 code.
     country: Option<String>,
+    /// The English name of the country, for people to read; absent when the data has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    country_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -146,7 +155,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Get asset",
         "Reads one photo or video's metadata as the caller may see it: capture time, camera, \
          location, the caller's own flags and, for callers who may open the file in Files, its \
-         path. Share-link callers never get location or Files data.",
+         path. For a copy in the caller's own home space it says whether anyone else can see it. Share-link callers never get location or Files data.",
     )
     .input_schema(serde_json::json!({
         "type": "object",
@@ -228,6 +237,10 @@ pub(crate) async fn call_tool(
 }
 
 #[derive(sqlx::FromRow)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag per column of the row"
+)]
 struct AssetRow {
     file_id: Uuid,
     file_etag: Option<String>,
@@ -250,6 +263,7 @@ struct AssetRow {
     place_city: Option<String>,
     place_region: Option<String>,
     place_country: Option<String>,
+    place_geoname: Option<i32>,
     camera_make: Option<String>,
     camera_model: Option<String>,
     lens: Option<String>,
@@ -267,6 +281,7 @@ struct AssetRow {
     hidden: bool,
     description_source: Option<String>,
     location_source: Option<String>,
+    at_home: bool,
 }
 
 /// The library asset `id` the caller may see, with the transaction it was read in: `view`
@@ -293,12 +308,15 @@ async fn visible_asset(
            a.state, \
            a.width, a.height, a.duration_ms, a.taken_local, a.taken_at, a.tz_offset_min, \
            a.taken_source, a.latitude, a.longitude, a.altitude, a.place_city, a.place_region, \
-           a.place_country, a.camera_make, a.camera_model, a.lens, a.f_number, a.exposure_s, \
+           a.place_country, a.place_geoname, a.camera_make, a.camera_model, a.lens, a.f_number, a.exposure_s, \
            a.iso, a.focal_mm, a.description, a.rating, a.revision, a.thumbhash, a.motion_of, \
            COALESCE(s.favourite, false) AS favourite, COALESCE(s.archived, false) AS archived, \
            COALESCE(s.hidden, false) AS hidden, \
            CASE WHEN o.description IS NOT NULL THEN 'override' END AS description_source, \
-           CASE WHEN o.latitude IS NOT NULL OR o.location_cleared THEN 'override' END AS location_source \
+           CASE WHEN o.latitude IS NOT NULL OR o.location_cleared THEN 'override' END AS location_source, \
+           a.origin = 'managed' AND EXISTS (SELECT 1 FROM m_photos.home_spaces h \
+             WHERE h.household_id = a.household_id AND h.space_id = a.space_id \
+               AND h.account_id = $3) AS at_home \
          FROM m_photos.assets a \
          LEFT JOIN m_photos.asset_account_state s \
            ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
@@ -326,7 +344,7 @@ async fn visible_asset(
 /// Whether `still` withholds `clip` from the caller: the still is live, its pair with the
 /// clip still holds (see `pair_holds!`) and the caller may view it. Otherwise the caller
 /// sees the clip as an ordinary video.
-async fn still_withholds(
+pub(crate) async fn still_withholds(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     principal: &Principal,
@@ -379,8 +397,31 @@ pub(crate) async fn get_asset(
             )
             .await?;
     let has_motion = !is_link && can_play_motion(ctx, &mut tx, principal, id, &row).await?;
+    let seen_by_others = if library && row.at_home {
+        Some(seen_by_others(ctx.authz()?, &mut tx, principal, id).await?)
+    } else {
+        None
+    };
     tx.commit().await?;
-    view(id, row, is_link, library, has_motion)
+    let mut asset = view(id, row, is_link, library, has_motion)?;
+    asset.seen_by_others = seen_by_others;
+    Ok(asset)
+}
+
+/// Whether anyone but the caller, a link included, may view the asset.
+async fn seen_by_others(
+    authz: &dyn Authz,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<bool, Problem> {
+    let own = principal
+        .account_id()
+        .map(|account| SubjectRef::new("core/account", account.uuid()));
+    let viewers = authz
+        .list_subjects(tx, &ObjectRef::new("photos/asset", id), "view")
+        .await?;
+    Ok(viewers.iter().any(|viewer| Some(viewer) != own.as_ref()))
 }
 
 /// Whether `/motion` would serve `still` (read as `row`) to the caller: one clip query and
@@ -416,6 +457,8 @@ pub(crate) struct OriginalSource {
     pub(crate) etag: Option<String>,
     /// The name to download it as: the file's own only for someone who holds it.
     pub(crate) name: String,
+    /// When it was taken, for the time of its entry in an archive.
+    pub(crate) taken_at: OffsetDateTime,
 }
 
 /// The file of asset `id` for a caller who may see it, under the rules of [`visible_asset`].
@@ -446,6 +489,7 @@ pub(crate) async fn original_source(
         file: row.file_id,
         etag: row.file_etag,
         name,
+        taken_at: row.taken_at,
     })
 }
 
@@ -461,16 +505,19 @@ fn download_name(taken: time::PrimitiveDateTime, file_name: &str) -> String {
         taken.minute(),
         taken.second()
     );
-    let extension = file_name.rsplit_once('.').map(|(_, extension)| extension);
-    match extension {
-        Some(extension)
-            if (1..=8).contains(&extension.len())
-                && extension.bytes().all(|byte| byte.is_ascii_alphanumeric()) =>
-        {
-            format!("{stem}.{}", extension.to_ascii_lowercase())
-        }
-        _ => stem,
+    match plain_extension(file_name) {
+        Some(extension) => format!("{stem}.{}", extension.to_ascii_lowercase()),
+        None => stem,
     }
+}
+
+/// The extension of `file_name` when it is plainly one: 1 to 8 ASCII letters or digits after the
+/// last dot. Anything else may be a piece of the owner's file name.
+pub(crate) fn plain_extension(file_name: &str) -> Option<&str> {
+    let (_, extension) = file_name.rsplit_once('.')?;
+    ((1..=8).contains(&extension.len())
+        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+    .then_some(extension)
 }
 
 fn view(
@@ -496,6 +543,10 @@ fn view(
     let place = (!is_link
         && (row.place_city.is_some() || row.place_region.is_some() || row.place_country.is_some()))
     .then_some(PhotosAssetPlace {
+        country_name: row
+            .place_country
+            .as_ref()
+            .and_then(|_| crate::place::country_name(row.place_geoname)),
         city: row.place_city,
         region: row.place_region,
         country: row.place_country,
@@ -567,6 +618,7 @@ fn view(
         file_path,
         folder_path: library.then_some(row.folder_path),
         source,
+        seen_by_others: None,
     })
 }
 
@@ -692,6 +744,42 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_place_names_its_country_for_people_and_keeps_the_code() {
+        let db = migrated().await;
+        let home = household(db.db(), "Place read").await;
+        let owner = member(db.db(), home, "owner").await;
+        let id = located_asset(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        // Stored by an older server, without the id of its place: the code stands alone.
+        let (_, _, body) = read(&app, id, "").await;
+        assert_eq!(body["place"]["country"], "DE");
+        assert!(body["place"].get("country_name").is_none(), "{body}");
+
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query("UPDATE m_photos.assets SET place_geoname = 2867714 WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (_, _, body) = read(&app, id, "").await;
+        assert_eq!(body["place"]["country"], "DE");
+        assert_eq!(body["place"]["country_name"], "Germany");
+
+        // A photo beside a border has a city and no country, so no country name either.
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query("UPDATE m_photos.assets SET place_country = NULL WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (_, _, body) = read(&app, id, "").await;
+        assert!(body["place"].get("country_name").is_none(), "{body}");
     }
 
     #[tokio::test]
@@ -953,6 +1041,145 @@ mod tests {
             body["location"]["latitude"], 48.1,
             "a member keeps the location"
         );
+    }
+
+    /// A located asset in the home space of `owner`, and its file.
+    async fn asset_at_home(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        owner: &Principal,
+    ) -> (Uuid, Uuid) {
+        let id = located_asset(db, home, owner).await;
+        let mut tx = begin(db, home).await;
+        let file = sqlx::query_scalar(
+            "UPDATE m_photos.assets SET space_id = id WHERE id = $1 RETURNING file_id",
+        )
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.home_spaces (household_id, space_id, account_id) \
+             VALUES (core.current_household(), $1, $2)",
+        )
+        .bind(id)
+        .bind(owner.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (id, file)
+    }
+
+    async fn write(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        actor: &Principal,
+        tuples: Vec<(ObjectRef, &str, SubjectRef)>,
+    ) {
+        let add: Vec<_> = tuples
+            .into_iter()
+            .map(|(object, relation, subject)| {
+                TupleWrite::permanent(TupleKey::new(object, relation, subject))
+            })
+            .collect();
+        let mut tx = begin(db, home).await;
+        engine().write(&mut tx, actor, &add, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn seen_by_others_tells_the_owner_of_every_kind_of_share() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset seen").await;
+        let owner = member(db.db(), home, "member").await;
+        let friend = member(db.db(), home, "member").await;
+        let app = gateway_app(db.db(), owner.clone());
+        for share in [
+            "nobody",
+            "file",
+            "own album",
+            "their album",
+            "asset",
+            "link",
+        ] {
+            let (id, file) = asset_at_home(db.db(), home, &owner).await;
+            let (_, _, before) = read(&app, id, "").await;
+            assert_eq!(before["seen_by_others"], false, "{share}: {before}");
+            let object = ObjectRef::new("photos/asset", id);
+            let album = Uuid::now_v7();
+            let in_album = |of: &Principal| {
+                vec![
+                    (ObjectRef::new("photos/album", album), "owner", account(of)),
+                    (
+                        object.clone(),
+                        "in_album",
+                        SubjectRef::new("photos/album", album),
+                    ),
+                ]
+            };
+            let tuples = match share {
+                "nobody" => in_album(&owner),
+                "file" => vec![(
+                    ObjectRef::new("files/file", file),
+                    "viewer",
+                    account(&friend),
+                )],
+                "own album" => {
+                    let mut tuples = in_album(&owner);
+                    tuples.push((
+                        ObjectRef::new("photos/album", album),
+                        "viewer",
+                        SubjectRef::new("core/household", home.uuid()).with_relation("edit"),
+                    ));
+                    tuples
+                }
+                "their album" => in_album(&friend),
+                "asset" => vec![(object.clone(), "viewer", account(&friend))],
+                _ => Vec::new(),
+            };
+            let sharee = if share == "link" {
+                link_to(db.db(), home, &owner, id).await
+            } else {
+                write(db.db(), home, &owner, tuples).await;
+                friend.clone()
+            };
+
+            let (_, _, body) = read(&app, id, "").await;
+
+            assert_eq!(body["seen_by_others"], share != "nobody", "{share}");
+            // Denied: only the owner is told, and nobody whom it is shared with.
+            let (status, _, body) = read(&gateway_app(db.db(), sharee), id, "").await;
+            if share == "nobody" {
+                assert_eq!(status, http::StatusCode::NOT_FOUND, "{share}: {body}");
+            } else {
+                assert_eq!(status, http::StatusCode::OK, "{share}: {body}");
+            }
+            assert_absent(&body, &["seen_by_others"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn seen_by_others_is_only_told_of_what_stube_stores_at_home() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset elsewhere").await;
+        let owner = member(db.db(), home, "member").await;
+        let app = gateway_app(db.db(), owner.clone());
+        let elsewhere = located_asset(db.db(), home, &owner).await;
+        let (mounted, _) = asset_at_home(db.db(), home, &owner).await;
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query("UPDATE m_photos.assets SET origin = 'external' WHERE id = $1")
+            .bind(mounted)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        for id in [elsewhere, mounted] {
+            let (status, _, body) = read(&app, id, "").await;
+            assert_eq!(status, http::StatusCode::OK, "{body}");
+            assert_absent(&body, &["seen_by_others"]);
+        }
     }
 
     #[tokio::test]

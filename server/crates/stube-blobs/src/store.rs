@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use object_store::{ObjectStoreExt, PutPayload, WriteMultipart};
 use sqlx::PgConnection;
-use stube_db::{Db, ModuleTxSource};
+use stube_db::{Db, InstanceTx, ModuleTxSource};
 use stube_sdk::events::{Events, NewEvent};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::{AccountId, BlobError, BlobHash, BlobMeta, GlobalId, HouseholdId};
@@ -18,6 +18,7 @@ use tokio::io::AsyncReadExt;
 use crate::backend::Backend;
 use crate::config::BlobsConfig;
 use crate::layout::object_key;
+use crate::space;
 use crate::staging::Staged;
 use crate::usage::{self, DefaultQuotas, backend};
 
@@ -37,8 +38,10 @@ pub struct StoreSettings {
     pub claim_ttl: Duration,
     /// `blobs.upload_expiry`.
     pub upload_expiry: Duration,
-    /// Free bytes on the staging volume at startup; `max_size` is capped at it.
-    pub staging_available: u64,
+    /// `blobs.gc_grace`.
+    pub gc_grace: Duration,
+    /// `blobs.gc_delete`.
+    pub gc_delete: bool,
     /// The default quotas.
     pub quotas: DefaultQuotas,
 }
@@ -49,8 +52,8 @@ impl From<&BlobsConfig> for StoreSettings {
             max_size: config.max_upload_size.0,
             claim_ttl: config.claim_ttl,
             upload_expiry: config.upload_expiry,
-            // Set by `BlobStore::new` from the backend's volume.
-            staging_available: u64::MAX,
+            gc_grace: config.gc_grace,
+            gc_delete: config.gc_delete,
             quotas: DefaultQuotas {
                 household: config.default_household_quota,
                 account: config.default_account_quota,
@@ -66,11 +69,15 @@ pub struct BlobStore {
 }
 
 struct Inner {
+    db: Db,
     tx: ModuleTxSource,
     backend: Backend,
     settings: StoreSettings,
     /// The core's event service, for `blob.corrupted`; set once the host built it.
     events: OnceLock<Arc<dyn Events>>,
+    /// What the last collection could free.
+    reclaimable: crate::gc::Reclaimable,
+    orphans: crate::orphans::State,
 }
 
 impl fmt::Debug for Inner {
@@ -97,8 +104,24 @@ pub struct Commit<'a> {
     pub media_type: Option<&'a str>,
     /// The bytes reserved for this write, released when it finishes.
     pub reserved: u64,
-    /// The upload this commit completes, for `upload.completed`.
-    pub upload: Option<uuid::Uuid>,
+    /// The upload this commit completes, which owns its own reservation.
+    pub upload: Option<Completing<'a>>,
+}
+
+/// The `committing` upload a commit completes.
+#[derive(Debug, Clone, Copy)]
+pub struct Completing<'a> {
+    /// The upload.
+    pub id: uuid::Uuid,
+    /// The append that completed it, to replay.
+    pub(crate) replay: Option<&'a crate::append::Idem>,
+}
+
+impl Completing<'_> {
+    /// Upload `id`, with no append to replay.
+    pub(crate) const fn new(id: uuid::Uuid) -> Self {
+        Self { id, replay: None }
+    }
 }
 
 /// What the decide step found.
@@ -125,16 +148,16 @@ pub fn lock_key(household: HouseholdId, hash: &BlobHash) -> i64 {
 impl BlobStore {
     /// A store over `db` and `backend`.
     #[must_use]
-    pub fn new(db: Db, backend: Backend, mut settings: StoreSettings) -> Self {
-        // The staging volume bounds every write, whatever `max_upload_size` says.
-        settings.staging_available = backend.staging_available();
-        settings.max_size = settings.max_size.min(settings.staging_available);
+    pub fn new(db: Db, backend: Backend, settings: StoreSettings) -> Self {
         Self {
             inner: Arc::new(Inner {
-                tx: ModuleTxSource::core(db),
+                tx: ModuleTxSource::core(db.clone()),
+                db,
                 backend,
                 settings,
                 events: OnceLock::new(),
+                reclaimable: crate::gc::Reclaimable::default(),
+                orphans: crate::orphans::State::default(),
             }),
         }
     }
@@ -165,6 +188,28 @@ impl BlobStore {
         self.inner.tx.begin(scope).await.map_err(problem)
     }
 
+    /// A transaction over the rows of every household, for the instance jobs and the
+    /// core services that count across households.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database fails.
+    pub async fn instance_tx(&self) -> Result<InstanceTx, BlobError> {
+        self.inner
+            .db
+            .instance_tx()
+            .await
+            .map_err(|error| BlobError::Backend(error.to_string()))
+    }
+
+    pub(crate) fn orphan_state(&self) -> &crate::orphans::State {
+        &self.inner.orphans
+    }
+
+    pub(crate) fn reclaimable(&self) -> &crate::gc::Reclaimable {
+        &self.inner.reclaimable
+    }
+
     /// Whether `owner`, an object of any module, references `hash` in `tx`'s household.
     ///
     /// # Errors
@@ -179,6 +224,15 @@ impl BlobStore {
         crate::refs::references(tx, hash, owner).await
     }
 
+    /// Drops every reference of `owner`, for the core's own owners.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database fails.
+    pub async fn release(&self, tx: &mut HouseholdTx, owner: &GlobalId) -> Result<(), BlobError> {
+        crate::refs::release(tx, owner, None).await.map(|_| ())
+    }
+
     /// Commits staged content: stores it once per household, marks it present, claims
     /// and charges it to the account, and releases the reservation. The staging file is
     /// removed once the commit is durable.
@@ -188,6 +242,37 @@ impl BlobStore {
     /// [`BlobError::Backend`] when the database or the backend fails; the reservation
     /// is then still held, and the caller releases it.
     pub async fn commit(&self, commit: Commit<'_>) -> Result<BlobMeta, BlobError> {
+        self.commit_with(commit).await.map(|(meta, _)| meta)
+    }
+
+    /// [`BlobStore::commit`] for `upload`, which it marks `complete` in the transaction
+    /// that finishes the blob; returns the completion the upload answers with. After an
+    /// error the upload is still `committing`, with its reservation and staging file.
+    pub(crate) async fn complete(
+        &self,
+        household: HouseholdId,
+        account: AccountId,
+        staged: &Staged,
+        media_type: Option<&str>,
+        upload: Completing<'_>,
+    ) -> Result<serde_json::Value, BlobError> {
+        let (_, completion) = self
+            .commit_with(Commit {
+                household,
+                account: Some(account),
+                staged,
+                media_type,
+                reserved: 0,
+                upload: Some(upload),
+            })
+            .await?;
+        completion.ok_or_else(|| BlobError::Backend("an upload finished unanswered".into()))
+    }
+
+    async fn commit_with(
+        &self,
+        commit: Commit<'_>,
+    ) -> Result<(BlobMeta, Option<serde_json::Value>), BlobError> {
         let scope = TxScope::for_job(commit.household, "core.blobs.commit");
         let hash = commit.staged.digests.blake3;
 
@@ -196,21 +281,30 @@ impl BlobStore {
             // Committing releases the advisory lock; the bytes go out without it.
             tx.commit().await.map_err(problem)?;
             if let Err(e) = self.publish(commit.household, commit.staged).await {
-                self.abandon(commit.household, &hash).await;
+                self.abandon(
+                    commit.household,
+                    &hash,
+                    commit.upload.map(|upload| upload.id),
+                )
+                .await;
                 return Err(e);
             }
             tx = self.begin(&scope).await?;
         }
-        self.finish(&mut tx, &commit).await?;
+        let completion = self.finish(&mut tx, &commit).await?;
         let meta = meta(tx.conn(), commit.household, &hash).await?;
         tx.commit().await.map_err(problem)?;
         // A leftover staging file is only disk space; the expiry job removes it.
         commit.staged.remove().await.ok();
-        Ok(meta)
+        Ok((meta, completion))
     }
 
     /// Step 3: under the per-blob advisory lock, inserts a `pending` row for new
-    /// content, or decides between dedup and healing for a known one.
+    /// content, or decides between dedup and healing for a known one. Before a publish it
+    /// records the hash on the upload, so a recovery finds the row this leaves behind.
+    ///
+    /// Every transaction here locks in this order: the advisory lock, the blob row, the
+    /// upload row, the household's usage row, the account's usage row.
     async fn decide(
         &self,
         tx: &mut HouseholdTx,
@@ -252,6 +346,7 @@ impl BlobStore {
                 .execute(&mut *conn)
                 .await
                 .map_err(backend)?;
+                record_hash(conn, commit).await?;
                 add_used(conn, household, None, size).await?;
                 Ok(Decision::Publish)
             }
@@ -261,14 +356,19 @@ impl BlobStore {
                     Ok(object) if object.size == staged.len => Ok(Decision::Deduplicated),
                     Ok(_) | Err(object_store::Error::NotFound { .. }) => {
                         set_pending(conn, household, &hash).await?;
+                        record_hash(conn, commit).await?;
                         Ok(Decision::Publish)
                     }
                     Err(e) => Err(BlobError::Backend(e.to_string())),
                 }
             }
-            Some("pending") => Ok(Decision::Publish),
+            Some("pending") => {
+                record_hash(conn, commit).await?;
+                Ok(Decision::Publish)
+            }
             Some(_) => {
                 set_pending(conn, household, &hash).await?;
+                record_hash(conn, commit).await?;
                 Ok(Decision::Publish)
             }
         }
@@ -279,8 +379,11 @@ impl BlobStore {
     async fn publish(&self, household: HouseholdId, staged: &Staged) -> Result<(), BlobError> {
         let store = self.inner.backend.store();
         let key = object_key(household, &staged.digests.blake3);
-        let io = |e: std::io::Error| BlobError::Backend(format!("staging file: {e}"));
-        let os = |e: object_store::Error| BlobError::Backend(e.to_string());
+        if !self.inner.backend.can_publish(staged.len) {
+            return Err(space::full());
+        }
+        let io = |e: std::io::Error| space::failed("staging file", &e);
+        let os = |e: object_store::Error| space::failed("blob store", &e);
         let mut file = tokio::fs::File::open(&staged.path).await.map_err(io)?;
         if staged.len <= SINGLE_PUT {
             let mut bytes = Vec::with_capacity(usize::try_from(staged.len).unwrap_or(0));
@@ -408,68 +511,92 @@ impl BlobStore {
     /// Gives up a commit whose publish failed: under the blob's lock, deletes the
     /// `pending` row it inserted (and its household bytes) unless something holds the
     /// blob or another upload is committing it; a held blob goes back to `missing`, for
-    /// the next upload to heal. Failures are logged, scrub reconciles what is left.
-    pub(crate) async fn abandon(&self, household: HouseholdId, hash: &BlobHash) {
-        let scope = TxScope::for_job(household, "core.blobs.commit");
-        let result = async {
-            let mut tx = self.begin(&scope).await?;
-            let conn = tx.conn();
-            sqlx::query("SELECT pg_advisory_xact_lock($1)")
-                .bind(lock_key(household, hash))
-                .execute(&mut *conn)
-                .await
-                .map_err(backend)?;
-            sqlx::query(
-                "WITH gone AS ( \
-                   DELETE FROM core.blobs b \
-                    WHERE b.household_id = $1 AND b.hash = $2 AND b.state = 'pending' \
-                      AND NOT EXISTS (SELECT 1 FROM core.blob_refs r \
-                                       WHERE r.household_id = $1 AND r.hash = $2) \
-                      AND NOT EXISTS (SELECT 1 FROM core.blob_claims c \
-                                       WHERE c.household_id = $1 AND c.hash = $2) \
-                      AND NOT EXISTS (SELECT 1 FROM core.blob_charges c \
-                                       WHERE c.household_id = $1 AND c.hash = $2) \
-                      AND NOT EXISTS (SELECT 1 FROM core.uploads u \
-                                       WHERE u.household_id = $1 AND u.result_hash = $2 \
-                                         AND u.state = 'committing') \
-                   RETURNING b.size) \
-                 UPDATE core.storage_usage u \
-                    SET used_bytes = greatest(u.used_bytes - gone.size, 0) \
-                   FROM gone WHERE u.household_id = $1 AND u.account_id IS NULL",
-            )
-            .bind(household.uuid())
-            .bind(hash.as_bytes().as_slice())
-            .execute(&mut *conn)
-            .await
-            .map_err(backend)?;
-            sqlx::query(
-                "UPDATE core.blobs SET state = 'missing', pending_since = NULL \
-                 WHERE household_id = $1 AND hash = $2 AND state = 'pending' \
-                   AND NOT EXISTS (SELECT 1 FROM core.uploads u \
-                                    WHERE u.household_id = $1 AND u.result_hash = $2 \
-                                      AND u.state = 'committing')",
-            )
-            .bind(household.uuid())
-            .bind(hash.as_bytes().as_slice())
-            .execute(&mut *conn)
-            .await
-            .map_err(backend)?;
-            tx.commit().await.map_err(problem)
-        };
-        if let Err(error) = result.await {
+    /// the next upload to heal. `upload` is the one that failed, which does not count as
+    /// another. Failures are logged, scrub reconciles what is left.
+    pub(crate) async fn abandon(
+        &self,
+        household: HouseholdId,
+        hash: &BlobHash,
+        upload: Option<uuid::Uuid>,
+    ) {
+        if let Err(error) = self.try_abandon(household, hash, upload).await {
             tracing::warn!(%household, %hash, %error, "could not give up a failed blob commit");
         }
     }
 
-    /// Step 5: marks the blob present, claims and charges it to the account, and
-    /// releases the reservation.
-    async fn finish(&self, tx: &mut HouseholdTx, commit: &Commit<'_>) -> Result<(), BlobError> {
+    /// [`BlobStore::abandon`], for a caller that tries again after a failure.
+    pub(crate) async fn try_abandon(
+        &self,
+        household: HouseholdId,
+        hash: &BlobHash,
+        upload: Option<uuid::Uuid>,
+    ) -> Result<(), BlobError> {
+        let scope = TxScope::for_job(household, "core.blobs.commit");
+        let mut tx = self.begin(&scope).await?;
+        let conn = tx.conn();
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key(household, hash))
+            .execute(&mut *conn)
+            .await
+            .map_err(backend)?;
+        sqlx::query(
+            "WITH gone AS ( \
+               DELETE FROM core.blobs b \
+                WHERE b.household_id = $1 AND b.hash = $2 AND b.state = 'pending' \
+                  AND NOT EXISTS (SELECT 1 FROM core.blob_refs r \
+                                   WHERE r.household_id = $1 AND r.hash = $2) \
+                  AND NOT EXISTS (SELECT 1 FROM core.blob_claims c \
+                                   WHERE c.household_id = $1 AND c.hash = $2) \
+                  AND NOT EXISTS (SELECT 1 FROM core.blob_charges c \
+                                   WHERE c.household_id = $1 AND c.hash = $2) \
+                  AND NOT EXISTS (SELECT 1 FROM core.uploads u \
+                                   WHERE u.household_id = $1 AND u.result_hash = $2 \
+                                     AND u.state = 'committing' \
+                                     AND u.id IS DISTINCT FROM $3) \
+               RETURNING b.size) \
+             UPDATE core.storage_usage u \
+                SET used_bytes = greatest(u.used_bytes - gone.size, 0) \
+               FROM gone WHERE u.household_id = $1 AND u.account_id IS NULL",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(upload)
+        .execute(&mut *conn)
+        .await
+        .map_err(backend)?;
+        sqlx::query(
+            "UPDATE core.blobs SET state = 'missing', pending_since = NULL \
+             WHERE household_id = $1 AND hash = $2 AND state = 'pending' \
+               AND NOT EXISTS (SELECT 1 FROM core.uploads u \
+                                WHERE u.household_id = $1 AND u.result_hash = $2 \
+                                  AND u.state = 'committing' \
+                                  AND u.id IS DISTINCT FROM $3)",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(upload)
+        .execute(&mut *conn)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(problem)
+    }
+
+    /// Step 5: marks the blob present, claims and charges it to the account, releases the
+    /// reservation and completes the upload, whose completion it returns.
+    async fn finish(
+        &self,
+        tx: &mut HouseholdTx,
+        commit: &Commit<'_>,
+    ) -> Result<Option<serde_json::Value>, BlobError> {
         let household = commit.household;
         let hash = commit.staged.digests.blake3;
         let conn = tx.conn();
+        // Sent again is used again: an unreferenced blob starts its grace over, so that it
+        // cannot be collected before the sender refers to it.
         let marked = sqlx::query(
             "UPDATE core.blobs SET state = 'present', last_verified_at = now(), \
-             pending_since = NULL \
+             pending_since = NULL, \
+             unreferenced_since = CASE WHEN unreferenced_since IS NOT NULL THEN now() END \
              WHERE household_id = $1 AND hash = $2 AND state IN ('pending', 'present')",
         )
         .bind(household.uuid())
@@ -484,31 +611,46 @@ impl BlobStore {
             )));
         }
         // Before the charge: this locks the household's usage row, then the account's.
-        usage::unreserve(conn, household, commit.account, commit.reserved).await?;
+        let held = match commit.upload {
+            Some(upload) => committing_reservation(conn, household, upload.id).await?,
+            None => commit.reserved,
+        };
+        usage::unreserve(conn, household, commit.account, held).await?;
+        let mut claimed = None;
         if let Some(account) = commit.account {
             let ttl = time::Duration::try_from(self.inner.settings.claim_ttl)
                 .unwrap_or(time::Duration::MAX);
-            sqlx::query(
+            let expires_at: OffsetDateTime = sqlx::query_scalar(
                 "INSERT INTO core.blob_claims (household_id, hash, account_id, expires_at) \
                  VALUES ($1, $2, $3, now() + $4) \
                  ON CONFLICT (household_id, hash, account_id) \
                  DO UPDATE SET expires_at = greatest(core.blob_claims.expires_at, \
-                                                     excluded.expires_at)",
+                                                     excluded.expires_at) \
+                 RETURNING expires_at",
             )
             .bind(household.uuid())
             .bind(hash.as_bytes().as_slice())
             .bind(account.uuid())
             .bind(ttl)
-            .execute(&mut *conn)
+            .fetch_one(&mut *conn)
             .await
             .map_err(backend)?;
+            claimed = Some(expires_at);
             charge(conn, household, account, &hash).await?;
         }
+        let Some(upload) = commit.upload else {
+            return Ok(None);
+        };
+        let completion = crate::upload::completion(
+            upload.id,
+            commit.staged,
+            commit.media_type,
+            claimed.unwrap_or_else(OffsetDateTime::now_utc),
+        )?;
+        mark_complete(conn, household, upload, commit.staged, &completion).await?;
         // The upload is a blob now: announce it in the same transaction that finishes it.
-        if let Some(upload) = commit.upload
-            && let Some(events) = self.inner.events.get()
-        {
-            let subject = GlobalId::from_parts(stube_sdk::CORE_ID, "upload", upload)
+        if let Some(events) = self.inner.events.get() {
+            let subject = GlobalId::from_parts(stube_sdk::CORE_ID, "upload", upload.id)
                 .map_err(|e| BlobError::Backend(e.to_string()))?;
             let data = serde_json::json!({
                 "blake3": hash.to_string(),
@@ -524,8 +666,81 @@ impl BlobStore {
                 tracing::warn!(%household, %hash, %error, "could not publish upload.completed");
             }
         }
-        Ok(())
+        Ok(Some(completion))
     }
+}
+
+/// Records on the commit's upload which blob it is about to publish.
+async fn record_hash(conn: &mut PgConnection, commit: &Commit<'_>) -> Result<(), BlobError> {
+    let Some(upload) = commit.upload else {
+        return Ok(());
+    };
+    let recorded = sqlx::query(
+        "UPDATE core.uploads SET result_hash = $3 \
+         WHERE household_id = $1 AND id = $2 AND state = 'committing'",
+    )
+    .bind(commit.household.uuid())
+    .bind(upload.id)
+    .bind(commit.staged.digests.blake3.as_bytes().as_slice())
+    .execute(conn)
+    .await
+    .map_err(backend)?;
+    if recorded.rows_affected() == 1 {
+        Ok(())
+    } else {
+        Err(not_committing())
+    }
+}
+
+/// Locks the `committing` upload `id` and returns what it has reserved.
+async fn committing_reservation(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    id: uuid::Uuid,
+) -> Result<u64, BlobError> {
+    let reserved: Option<i64> = sqlx::query_scalar(
+        "SELECT reserved FROM core.uploads \
+         WHERE household_id = $1 AND id = $2 AND state = 'committing' FOR UPDATE",
+    )
+    .bind(household.uuid())
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+    .map_err(backend)?;
+    let reserved = reserved.ok_or_else(not_committing)?;
+    Ok(u64::try_from(reserved).unwrap_or(0))
+}
+
+/// Marks the upload [`committing_reservation`] locked `complete`, with its answer.
+async fn mark_complete(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    upload: Completing<'_>,
+    staged: &Staged,
+    completion: &serde_json::Value,
+) -> Result<(), BlobError> {
+    sqlx::query(
+        "UPDATE core.uploads \
+         SET state = 'complete', \"offset\" = $3, reserved = 0, result_hash = $4, \
+             last_response = $5, last_activity_at = now(), \
+             last_idem_key = coalesce($6, last_idem_key), last_fp = coalesce($7, last_fp) \
+         WHERE household_id = $1 AND id = $2",
+    )
+    .bind(household.uuid())
+    .bind(upload.id)
+    .bind(i64::try_from(staged.len).unwrap_or(i64::MAX))
+    .bind(staged.digests.blake3.as_bytes().as_slice())
+    .bind(completion)
+    .bind(upload.replay.map(|idem| idem.key.as_str()))
+    .bind(upload.replay.map(|idem| idem.fingerprint.as_slice()))
+    .execute(conn)
+    .await
+    .map_err(backend)?;
+    Ok(())
+}
+
+fn not_committing() -> BlobError {
+    BlobError::Backend("upload left its committing state".into())
 }
 
 /// Charges `hash` to `account` unless it already pays for it, adding its size to the
@@ -677,7 +892,7 @@ mod tests {
         store: BlobStore,
         events: Arc<Recorded>,
         household: HouseholdId,
-        _staging: tempfile::TempDir,
+        staging: tempfile::TempDir,
     }
 
     impl Fixture {
@@ -686,6 +901,9 @@ mod tests {
         }
 
         async fn with_available(available: u64) -> Self {
+            Self::with_free_space(Arc::new(std::sync::atomic::AtomicU64::new(available))).await
+        }
+        async fn with_free_space(free: Arc<std::sync::atomic::AtomicU64>) -> Self {
             let test_db = TestDb::new().await.unwrap();
             migrate(
                 test_db.db(),
@@ -702,12 +920,13 @@ mod tests {
             let store = BlobStore::new(
                 test_db.db().clone(),
                 Backend::from_parts(Arc::new(InMemory::new()), staging.path().to_owned())
-                    .with_available_space(available),
+                    .with_free_space(free),
                 StoreSettings {
                     max_size: 1 << 30,
                     claim_ttl: Duration::from_secs(86_400),
                     upload_expiry: Duration::from_secs(86_400),
-                    staging_available: u64::MAX,
+                    gc_grace: Duration::from_secs(7 * 86_400),
+                    gc_delete: false,
                     quotas: DefaultQuotas {
                         household: crate::config::Quota::Unlimited,
                         account: crate::config::Quota::Unlimited,
@@ -721,7 +940,7 @@ mod tests {
                 store,
                 events,
                 household,
-                _staging: staging,
+                staging,
             }
         }
 
@@ -838,6 +1057,34 @@ mod tests {
         fx.corrupt(&hash, seen).await.unwrap();
 
         assert_eq!(fx.state().await, "corrupt");
+    }
+
+    #[tokio::test]
+    async fn space_is_checked_as_bytes_arrive() {
+        let free = Arc::new(std::sync::atomic::AtomicU64::new(1 << 30));
+        let fx = Fixture::with_free_space(free.clone()).await;
+        let reservation = || {
+            let path = fx.staging.path().join(uuid::Uuid::now_v7().to_string());
+            crate::reservation::Reservation::new(fx.store.clone(), fx.household, None, path)
+        };
+        let mut before = reservation();
+        before.grow_to(100).await.unwrap();
+        before.abort().await;
+
+        free.store(10, std::sync::atomic::Ordering::Relaxed);
+        let mut full = reservation();
+        assert_eq!(
+            full.grow_to(100).await.unwrap_err(),
+            BlobError::InsufficientStorage {
+                scope: stube_sdk::QuotaScope::Instance
+            }
+        );
+        full.abort().await;
+
+        free.store(1 << 30, std::sync::atomic::Ordering::Relaxed);
+        let mut after = reservation();
+        after.grow_to(100).await.unwrap();
+        after.abort().await;
     }
 
     #[tokio::test]

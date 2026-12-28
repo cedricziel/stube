@@ -69,6 +69,7 @@ final class NativeModuleMount extends ChangeNotifier {
     required this.onSignInAgain,
     this.openSourceFile,
     this.openProgress,
+    this.onBadge,
   }) : expectedHouseholdId = session.tokens.household;
 
   /// Opens a source file while the requesting panel is current, when hosted in Hub.
@@ -101,6 +102,9 @@ final class NativeModuleMount extends ChangeNotifier {
   /// A new progress sink for this module and household, or null.
   final ModuleProgressSink? Function(String moduleId, String householdId)?
   openProgress;
+
+  /// Takes the count the module reports on its window.
+  final void Function(int? count)? onBadge;
 
   NativeMountPhase _phase = NativeMountPhase.idle;
   String _notice = '';
@@ -248,6 +252,9 @@ final class NativeModuleMount extends ChangeNotifier {
               if (live()) onToast(message, kind);
             },
             progressSink: openProgress?.call(moduleId, household),
+            onBadge: (count) {
+              if (live()) onBadge?.call(count);
+            },
             theme: _theme,
             path: _pendingPath ?? '/',
           );

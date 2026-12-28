@@ -33,8 +33,8 @@ class _TokenServer {
   /// Households the account is not a member of.
   Set<String> notAMember = const {};
 
-  /// Answer every exchange with `invalid_grant`, as a revoked family does.
-  bool rejectAll = false;
+  /// The error every request gets: `invalid_grant` is a revoked family's.
+  String? refusal;
 
   /// Leave `access_token` out of a successful answer.
   bool omitAccessToken = false;
@@ -50,10 +50,10 @@ class _TokenServer {
         );
         tokenServer.forms.add(form);
         issued++;
-        if (tokenServer.rejectAll) {
+        if (tokenServer.refusal case final error?) {
           request.response.statusCode = 400;
           request.response.headers.contentType = ContentType.json;
-          request.response.write(jsonEncode({'error': 'invalid_grant'}));
+          request.response.write(jsonEncode({'error': error}));
           await request.response.close();
           continue;
         }
@@ -166,10 +166,50 @@ void main() {
     expect(manager.accessToken, isNotNull);
   });
 
+  for (final (name, error, outcome) in [
+    (
+      'a_switch_that_needs_a_sign_in_keeps_the_stored_token',
+      'login_required',
+      HouseholdSwitch.signInRequired,
+    ),
+    (
+      'an_unknown_exchange_error_keeps_the_stored_token',
+      'something_new',
+      HouseholdSwitch.failed,
+    ),
+  ]) {
+    test(name, () async {
+      final server = await _TokenServer.start();
+      addTearDown(server.close);
+      final store = _RecordingStore()..values[_key] = 'refresh-0';
+      var signedOut = 0;
+      final manager = TokenManager(
+        secrets: store,
+        accountKey: 'account-1',
+        tokenEndpoint: server.tokenEndpoint,
+        clientId: 'stube-app',
+        lockDirectory: temp,
+        onSignedOut: () => signedOut++,
+      );
+      await manager.refresh();
+      server.refusal = error;
+
+      expect(
+        await manager.switchHousehold('stube:core:household:0190b'),
+        outcome,
+      );
+
+      expect(store.values[_key], 'refresh-1');
+      expect(manager.household, 'stube:core:household:0190a');
+      expect(manager.accessToken, isNotNull);
+      expect(signedOut, 0);
+    });
+  }
+
   test('a_revoked_family_during_a_switch_signs_out', () async {
     final server = await _TokenServer.start();
     addTearDown(server.close);
-    server.rejectAll = true;
+    server.refusal = 'invalid_grant';
     final store = _RecordingStore()..values[_key] = 'refresh-0';
     var signedOut = 0;
     final manager = TokenManager(

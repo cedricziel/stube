@@ -107,6 +107,21 @@ void main() {
     );
   });
 
+  test('done_is_shown_only_for_confirmed_files', () async {
+    final items = await pausedWith({0: 'unreadable'});
+    final source = ImportRowSource.of(h.engine) as ImportItemSource;
+
+    final share = h.engine.current('b1')!;
+    expect(share.phase, ImportPhase.paused, reason: 'one file is not in');
+    expect([share.settled, share.total], [2, 3]);
+    final lines = {for (final l in await source.items('b1')) l.id: l};
+    expect(lines[items[0].id]!.reading.status, 'Needs you');
+    for (final item in items.skip(1)) {
+      expect(item.fileId ?? item.assetId, isNotNull);
+      expect(lines[item.id]!.reading.status, 'Added');
+    }
+  });
+
   test('a_share_that_is_not_paused_offers_no_action', () async {
     final items = await pausedWith({0: 'unreadable'});
     await h.rig.queue.database.customStatement(

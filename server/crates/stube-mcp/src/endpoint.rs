@@ -26,7 +26,9 @@ use stube_sdk::{CoreProblem, Principal, Problem};
 use crate::audit::{Audit, Entry};
 use crate::catalog::{Catalog, Enablement, TTL_MS, View};
 use crate::config::McpConfig;
-use crate::pipeline::{CallCtx, Dispatch, Pipeline, settle};
+use crate::confirm::{Asking, Caller, Confirm};
+use crate::pipeline::{CallCtx, Dispatch, Gate, Pipeline};
+use crate::sessions::{Sessions, own_session};
 
 /// The server's `name` in `initialize`, which `Mcp-Name` must echo.
 pub const SERVER_NAME: &str = "stube";
@@ -136,6 +138,43 @@ impl ServerHandler for StubeMcp {
             .with_cache_scope(CacheScope::Private))
     }
 
+    async fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
+        use futures_util::FutureExt as _;
+        let missing = || resource_error(Problem::core(CoreProblem::NotFound));
+        let id = request
+            .uri
+            .parse::<stube_sdk::GlobalId>()
+            .map_err(|_| missing())?;
+        let entry = self.catalog.resource(&id).ok_or_else(missing)?;
+        let (principal, approval) = request_parts(&context)?;
+        let granted = approval.0.scopes.iter().cloned().collect();
+        if !entry.visible(&self.view(&context).await?)
+            || !entry
+                .scopes()
+                .iter()
+                .all(|scope| crate::catalog::satisfies(&granted, scope))
+        {
+            return Err(missing());
+        }
+        let scope = stube_sdk::TxScope::from_principal(principal).map_err(|_| missing())?;
+        let caller = principal
+            .clone()
+            .with_scopes(entry.call_scopes(principal.scopes()));
+        let ctx = CallCtx::new(caller, scope, context.ct.clone());
+        let contents = std::panic::AssertUnwindSafe(async {
+            self.pipeline.dispatch.read_resource(&ctx, id).await
+        })
+        .catch_unwind()
+        .await
+        .map_err(|_| ErrorData::internal_error("resource read failed", None))?
+        .map_err(resource_error)?;
+        resource_result(&request.uri, contents)
+    }
+
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -162,15 +201,45 @@ impl ServerHandler for StubeMcp {
         // household turns the module off while the call runs (core-foundation D14).
         let scope = stube_sdk::TxScope::from_principal(principal)
             .map_err(|_| ErrorData::internal_error("the request has no household", None))?;
-        let ctx = CallCtx::new(principal.clone(), scope, context.ct.clone());
+        let caller = match self.catalog.entry(&request.name) {
+            Some(entry) => principal
+                .clone()
+                .with_scopes(entry.call_scopes(principal.scopes())),
+            None => principal.clone(),
+        };
+        let ctx = CallCtx::new(caller, scope, context.ct.clone());
         let args = request.arguments.map_or_else(
             || serde_json::Value::Object(serde_json::Map::new()),
             serde_json::Value::Object,
         );
         let arguments_hmac = self.audit.arguments_hmac(&args);
+        // Without the extension there is no gate, and nothing destructive runs.
+        let gate = context
+            .extensions
+            .get::<http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<Arc<Confirm>>())
+            .map(|confirm| Gate {
+                confirm,
+                caller: Caller {
+                    principal,
+                    asking: asking(&context),
+                    state: request.request_state.as_deref(),
+                    responses: request.input_responses.as_ref(),
+                },
+                audit: &self.audit,
+            });
         let started = Instant::now();
-        let call = self.pipeline.call(&request.name, &view, &ctx, args);
-        let (result, verdict) = settle(call).await;
+        let (result, verdict) = crate::replay::Call {
+            pipeline: &self.pipeline,
+            name: &request.name,
+            view: &view,
+            ctx: &ctx,
+            audit: &self.audit,
+            gate,
+            request: &context,
+        }
+        .run(args)
+        .await;
         if let Some(verdict) = verdict {
             let verdict = verdict.or_cancelled(context.ct.is_cancelled());
             self.audit
@@ -188,8 +257,69 @@ impl ServerHandler for StubeMcp {
                 })
                 .await;
         }
-        Ok(result?.into())
+        result
     }
+}
+
+/// How the client can be asked: with the form mode of `elicitation` (an empty capability
+/// means forms), by the rules of the revision it speaks.
+fn asking(context: &RequestContext<RoleServer>) -> Asking<'_> {
+    let forms = context
+        .client_capabilities()
+        .and_then(|capabilities| capabilities.elicitation)
+        .is_some_and(|elicitation| elicitation.form.is_some() || elicitation.url.is_none());
+    if !forms {
+        Asking::Never
+    } else if protocol_version(context).as_str() >= ProtocolVersion::V_2026_07_28.as_str() {
+        Asking::Again
+    } else {
+        Asking::Waiting(context)
+    }
+}
+
+fn resource_error(problem: Problem) -> ErrorData {
+    if problem.status().is_server_error() {
+        return ErrorData::internal_error("resource read failed", None);
+    }
+    let safe = if problem.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        problem
+    } else {
+        Problem::core(CoreProblem::NotFound)
+    };
+    ErrorData::resource_not_found(safe.title().to_owned(), Some(serde_json::json!(safe)))
+}
+
+fn resource_result(
+    uri: &str,
+    data: stube_sdk::mcp::ResourceContents,
+) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
+    use base64::Engine as _;
+    use rmcp::model::{MetaObject, ReadResourceResult, ResourceContents};
+    let invalid = || ErrorData::internal_error("invalid resource contents", None);
+    if data.uri != uri {
+        return Err(invalid());
+    }
+    let content = match (data.text, data.blob) {
+        (Some(text), None) => ResourceContents::text(text, uri),
+        (None, Some(bytes)) => {
+            ResourceContents::blob(base64::engine::general_purpose::STANDARD.encode(bytes), uri)
+        }
+        _ => return Err(invalid()),
+    };
+    let mut meta = MetaObject::new();
+    meta.insert(
+        crate::pipeline::PROVENANCE_META.to_owned(),
+        serde_json::json!({"trust":"untrusted","sources":[uri]}),
+    );
+    let mut result = ReadResourceResult::new(vec![
+        content
+            .with_mime_type(data.mime_type)
+            .with_meta(meta.clone()),
+    ])
+    .with_ttl_ms(0)
+    .with_cache_scope(CacheScope::Private);
+    result.meta = Some(meta);
+    Ok(result.into())
 }
 
 /// The revision the request speaks: its `MCP-Protocol-Version` header, else the version
@@ -230,7 +360,19 @@ fn request_parts(
 
 /// One catalog entry as MCP describes it, with all four hints (design D3).
 fn tool(name: &str, spec: &stube_sdk::mcp::ToolSpec) -> Tool {
-    let input_schema = spec.input_schema.as_object().cloned().unwrap_or_default();
+    let mut schema = spec.input_schema.clone();
+    if spec.transactional_replay && !spec.annotations.read_only {
+        schema["properties"]["idempotency_key"] =
+            serde_json::json!({"type":"string","minLength":1,"maxLength":255});
+        if spec.annotations.destructive {
+            if let Some(required) = schema["required"].as_array_mut() {
+                required.push(serde_json::json!("idempotency_key"));
+            } else {
+                schema["required"] = serde_json::json!(["idempotency_key"]);
+            }
+        }
+    }
+    let input_schema = schema.as_object().cloned().unwrap_or_default();
     let mut tool = Tool::new(name.to_owned(), spec.description.clone(), input_schema)
         .with_title(spec.title.clone())
         .with_annotations(ToolAnnotations::from_raw(
@@ -274,6 +416,8 @@ pub fn router(
     }));
     let catalog_for_service = Arc::clone(&catalog);
     let audit_for_service = Arc::clone(&audit);
+    let manager = Arc::new(LocalSessionManager::default());
+    let sessions = Arc::new(Sessions::new(Arc::clone(&manager)));
     let server = StreamableHttpService::new(
         move || {
             Ok(StubeMcp::new(
@@ -283,7 +427,7 @@ pub fn router(
                 Arc::clone(&audit_for_service),
             ))
         },
-        Arc::new(LocalSessionManager::default()),
+        manager,
         StreamableHttpServerConfig::default()
             .with_legacy_session_mode(true)
             .with_json_response(true)
@@ -294,6 +438,7 @@ pub fn router(
             .with_allowed_origins(allowed.clone()),
     );
     let headers = Arc::new(crate::peek::HeaderLayer {
+        metadata: format!("{server_origin}/.well-known/oauth-protected-resource/mcp"),
         max_request_bytes: config.max_request_bytes,
         tools: Arc::new(crate::limits::KeyedLimit::new(
             config.rate_limit.tool_calls_per_minute,
@@ -312,6 +457,7 @@ pub fn router(
             headers,
             crate::peek::check_headers,
         ))
+        .layer(middleware::from_fn_with_state(sessions, own_session))
         .layer(middleware::from_fn(guard))
         .with_state(())
 }

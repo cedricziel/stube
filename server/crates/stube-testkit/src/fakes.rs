@@ -7,6 +7,7 @@ use std::sync::Arc;
 use stube_sdk::authz::Authz;
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::scratch::{Scratch, ScratchError, ScratchFile, ScratchUsage};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::{BoxFuture, CoreProblem, Cursors, HouseholdId, Manifest, Principal, Problem};
 
@@ -125,4 +126,81 @@ pub fn context(manifest: &Manifest) -> Result<ModuleCtx, String> {
     .cursors(Arc::new(NoCursors))
     .build()
     .map_err(|error| error.to_string())
+}
+
+/// A scratch directory in a temporary folder that goes with the value, for modules that
+/// declare the `scratch` capability. It reports an empty folder with a quota of 1 GiB.
+#[derive(Debug)]
+pub struct TempScratch {
+    dir: tempfile::TempDir,
+    quota: u64,
+}
+
+impl TempScratch {
+    /// A scratch directory with a quota of 1 GiB.
+    ///
+    /// # Panics
+    ///
+    /// The temporary directory cannot be made.
+    #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "a test fake that cannot make its folder is unusable"
+    )]
+    pub fn new() -> Self {
+        Self {
+            dir: tempfile::tempdir().expect("a temporary scratch directory"),
+            quota: 1 << 30,
+        }
+    }
+}
+
+impl Default for TempScratch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Scratch for TempScratch {
+    fn dir(&self) -> &std::path::Path {
+        self.dir.path()
+    }
+
+    fn create<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<ScratchFile, ScratchError>> {
+        Box::pin(async move {
+            stube_sdk::scratch::validate_rel_path(rel)?;
+            let path = self.dir.path().join(rel);
+            if let Some(parent) = path.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            let file = tokio::fs::File::create(path).await?;
+            Ok(ScratchFile::new(
+                file,
+                Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                self.quota,
+            ))
+        })
+    }
+
+    fn remove<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<(), ScratchError>> {
+        Box::pin(async move {
+            stube_sdk::scratch::validate_rel_path(rel)?;
+            let path = self.dir.path().join(rel);
+            let removed = match tokio::fs::metadata(&path).await {
+                Ok(meta) if meta.is_dir() => tokio::fs::remove_dir_all(&path).await,
+                Ok(_) => tokio::fs::remove_file(&path).await,
+                Err(error) => Err(error),
+            };
+            match removed {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    Err(ScratchError::Io(error))
+                }
+                _ => Ok(()),
+            }
+        })
+    }
+
+    fn usage(&self) -> ScratchUsage {
+        ScratchUsage::new(0, self.quota)
+    }
 }

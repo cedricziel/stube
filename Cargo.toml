@@ -19,13 +19,18 @@ axum = "0.8.9"
 base64 = "0.23.1"
 blake3 = "1.8.9"
 bytes = "1.12.2"
+# A young fork kept by one person. Only `stube-ical` may use it, its version changes by
+# hand (see `.github/dependabot.yml`), and it never writes a stored event.
+calcard-next = "=4.0.0"
 caseless = "0.2.2"
 chacha20poly1305 = "0.11.0"
 chrono = "0.4.45"
+crc32fast = "1.5.6"
 croner = "5.0.1"
 ed25519-dalek = "3.0.0"
 exif = { package = "kamadak-exif", version = "0.6.1" }
 figment = "0.10.19"
+flate2 = "1.1.11"
 futures-core = "0.3.34"
 futures-lite = "2.6.1"
 futures-util = "0.3.34"
@@ -39,7 +44,7 @@ image = "0.25.9"
 landlock = "0.4.8"
 ipnet = "2.12.3"
 jiff = "1.1.0"
-jsonschema = "0.66"
+jsonschema = "0.67"
 lofty = "0.26.0"
 matchit = "0.9.2"
 mime_guess = "2.0.5"
@@ -57,10 +62,10 @@ p256 = "0.14.0"
 percent-encoding = "2.3.2"
 proc-macro2 = "1.0.107"
 prometheus-client = "0.26.0"
-quick-xml = "0.42.0"
+quick-xml = "0.43.0"
 quote = "1.0.47"
 reqwest = "0.13.5"
-rmcp = "~3.16"
+rmcp = "~3.17"
 rsa = "0.10.0"
 rustix = "1.1.6"
 rustls = "0.23.48"
@@ -76,23 +81,36 @@ sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false }
 stube-authz = { path = "server/crates/stube-authz" }
 stube-blobs = { path = "server/crates/stube-blobs" }
+stube-content-lines = { path = "server/crates/stube-content-lines" }
 stube-dav = { path = "server/crates/stube-dav" }
+stube-calendar = { path = "server/crates/stube-calendar" }
+stube-ical = { path = "server/crates/stube-ical" }
+stube-contacts = { path = "server/crates/stube-contacts" }
 stube-db = { path = "server/crates/stube-db" }
+stube-ops = { path = "server/crates/stube-ops" }
 stube-files = { path = "server/crates/stube-files" }
+stube-geo = { path = "server/crates/stube-geo" }
 stube-gateway = { path = "server/crates/stube-gateway" }
 stube-identity = { path = "server/crates/stube-identity" }
 stube-jobs = { path = "server/crates/stube-jobs" }
 stube-mcp = { path = "server/crates/stube-mcp" }
 stube-ml-proto = { path = "server/crates/stube-ml-proto" }
 stube-music = { path = "server/crates/stube-music" }
+stube-notify = { path = "server/crates/stube-notify" }
+stube-tasks = { path = "server/crates/stube-tasks" }
+stube-image-size = { path = "server/crates/stube-image-size" }
 stube-photos = { path = "server/crates/stube-photos" }
+stube-sandbox = { path = "server/crates/stube-sandbox" }
 stube-sdk = { path = "server/crates/stube-sdk" }
 stube-search = { path = "server/crates/stube-search" }
 stube-testkit = { path = "server/crates/stube-testkit" }
+stube-thumbnails = { path = "server/crates/stube-thumbnails" }
+stube-vcard = { path = "server/crates/stube-vcard" }
 stube-web = { path = "server/crates/stube-web" }
 stube-web-embed = { path = "server/crates/stube-web-embed" }
 stube-web-embed-macros = { path = "server/crates/stube-web-embed-macros" }
 stube-xmp = { path = "server/crates/stube-xmp" }
+stube-zip-stream = { path = "server/crates/stube-zip-stream" }
 subtle = "2.6.1"
 syn = "3.0.10"
 tempfile = "3.27.0"
@@ -160,6 +178,10 @@ debug = false
 # Argon2id at the production cost is unusably slow unoptimized; tests and
 # debug builds hash with optimized code.
 [profile.dev.package.argon2]
+opt-level = 3
+
+# The archive writer checksums every byte it streams; the tests stream gigabytes.
+[profile.dev.package.crc32fast]
 opt-level = 3
 
 [profile.dev.package.blake2]

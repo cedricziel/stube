@@ -1,6 +1,7 @@
 //! HTTP surface of the Stube server.
 
 pub mod activity;
+pub mod admin;
 pub mod authz_purge;
 pub mod blob_purge;
 pub mod config;
@@ -20,7 +21,10 @@ pub mod search;
 pub mod server;
 pub mod settings;
 pub mod startup;
+pub mod system;
 pub mod telemetry;
+mod thumbnails;
+mod update_record;
 mod verifiers;
 pub mod worker;
 
@@ -225,6 +229,7 @@ mod tests {
         registry.provide(stube_sdk::Capability::Events);
         registry.provide(stube_sdk::Capability::Jobs);
         registry.provide(stube_sdk::Capability::Mcp);
+        registry.provide(stube_sdk::Capability::Scratch);
         registry
     }
 

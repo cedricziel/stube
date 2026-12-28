@@ -13,6 +13,8 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+import 'support/search_tab.dart';
+import 'support/vertical_scrollable.dart';
 
 const _july = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
 const _june = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
@@ -136,7 +138,12 @@ class _Home {
             'archived': false,
             'favourite': false,
             'has_motion': false,
-            'id': key == '2026-07' ? _july : _june,
+            'id': switch (key) {
+              '2026-07' => _july,
+              '2026-06' => _june,
+              _ =>
+                '${_june.substring(0, _june.length - 4)}${key.substring(2, 4)}${key.substring(5)}',
+            },
             'kind': 'photo',
             'taken_local': '$key-05T23:30:00',
             'thumb_v': 'v1',
@@ -194,12 +201,30 @@ void main() {
       await loaded(tester);
     }
 
-    Future<void> start(WidgetTester tester) async {
+    /// Enough months that the oldest ones are read only once scrolled to.
+    final aYear = {
+      for (var month = 12; month >= 1; month--)
+        '2025-${month.toString().padLeft(2, '0')}': 'month-$month',
+    };
+
+    Future<void> toOldest(WidgetTester tester) async {
+      final position = tester
+          .state<ScrollableState>(verticalScrollable.first)
+          .position;
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+    }
+
+    Future<void> start(
+      WidgetTester tester, {
+      Map<String, String>? months,
+    }) async {
       platform(TargetPlatform.android);
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       home = _Home();
+      if (months != null) home.months = months;
       phone = await real(tester, Phone.create);
       addTearDown(phone.dispose);
       await real(tester, phone.seed);
@@ -230,13 +255,15 @@ void main() {
         ),
         findsWidgets,
       );
-      expect(find.byTooltip('Search'), findsNothing);
+      expect(searchTab(), findsNothing);
 
       home.reachable = true;
       await tester.tap(find.text('Retry'));
-      await tester.pump();
-      await loaded(tester);
-      expect(find.byType(StubeOfflineBanner), findsNothing);
+      await settleOrFail(
+        tester,
+        done: () => find.byType(StubeOfflineBanner).evaluate().isEmpty,
+        what: 'the banner to go',
+      );
       expect(find.byType(StubeMediaTile), findsWidgets);
     });
 
@@ -275,32 +302,33 @@ void main() {
     testWidgets('search_goes_away_when_a_later_month_is_the_saved_copy', (
       tester,
     ) async {
-      await start(tester);
-      await tester.tap(find.text('Older'));
+      await start(tester, months: aYear);
+      int saved() =>
+          savedPhotos().where((path) => path.endsWith('month.json')).length;
+      final newest = saved();
+      await toOldest(tester);
       await settleOrFail(
         tester,
-        done: () =>
-            savedPhotos().where((path) => path.endsWith('month.json')).length ==
-            2,
-        what: 'the older month to be saved',
+        done: () => saved() > newest,
+        what: 'an older month to be saved',
       );
       await launch(tester);
-      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(searchTab(), findsOneWidget);
 
       home.reachable = false;
-      await tester.tap(find.text('Older'));
+      await toOldest(tester);
       await settleOrFail(
         tester,
         done: () => find.byType(StubeOfflineBanner).evaluate().isNotEmpty,
         what: 'the saved copy of the older month',
       );
-      expect(find.byTooltip('Search'), findsNothing);
+      expect(searchTab(), findsNothing);
 
       home.reachable = true;
       await tester.tap(find.text('Retry').first);
       await settleOrFail(
         tester,
-        done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+        done: () => searchTab().evaluate().isNotEmpty,
         what: 'Search to come back',
       );
       expect(find.byType(StubeOfflineBanner), findsNothing);
@@ -350,7 +378,7 @@ void main() {
     testWidgets('a_sign_out_that_kept_the_account_keeps_saving', (
       tester,
     ) async {
-      await start(tester);
+      await start(tester, months: aYear);
       phone.secrets.failDeletes = true;
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
@@ -366,7 +394,7 @@ void main() {
         what: 'the notice',
       );
       final before = savedPhotos().where((path) => path.contains('/m-')).length;
-      await tester.tap(find.text('Older'));
+      await toOldest(tester);
       await settleOrFail(
         tester,
         done: () =>

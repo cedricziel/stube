@@ -5,27 +5,40 @@ pub mod archive;
 pub mod authz;
 pub mod changes;
 pub mod config;
+pub mod content_text;
 pub mod copy;
 pub mod dav;
 pub mod download;
 pub mod events;
 pub mod folders;
+mod history;
 pub mod items;
 mod jobs;
+mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+mod notices;
+pub mod page_reader;
+mod path_ids;
+pub mod pdf_text;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
+pub mod scan_job;
+pub mod scan_text;
 pub mod search;
 pub mod settings;
 pub mod snapshot;
 pub mod spaces;
 pub mod subtree;
+mod sync_pairings;
+mod sync_report;
+mod thumbnail;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
+mod versions;
 pub mod watch;
 
 use std::sync::Arc;
@@ -81,6 +94,56 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "exclusive_dav_locks",
         sql: include_str!("../migrations/0007_exclusive_dav_locks.sql"),
     },
+    Migration {
+        version: 8,
+        name: "previous_versions",
+        sql: include_str!("../migrations/0008_previous_versions.sql"),
+    },
+    Migration {
+        version: 9,
+        name: "guarded_pending",
+        sql: include_str!("../migrations/0009_guarded_pending.sql"),
+    },
+    Migration {
+        version: 10,
+        name: "link_budgets",
+        sql: include_str!("../migrations/0010_link_budgets.sql"),
+    },
+    Migration {
+        version: 11,
+        name: "version_floor",
+        sql: include_str!("../migrations/0011_version_floor.sql"),
+    },
+    Migration {
+        version: 12,
+        name: "sync_reports",
+        sql: include_str!("../migrations/0012_sync_reports.sql"),
+    },
+    Migration {
+        version: 13,
+        name: "content_text",
+        sql: include_str!("../migrations/0013_content_text.sql"),
+    },
+    Migration {
+        version: 14,
+        name: "sync_pairings",
+        sql: include_str!("../migrations/0014_sync_pairings.sql"),
+    },
+    Migration {
+        version: 15,
+        name: "scan_text",
+        sql: include_str!("../migrations/0015_scan_text.sql"),
+    },
+    Migration {
+        version: 16,
+        name: "note_versions",
+        sql: include_str!("../migrations/0016_note_versions.sql"),
+    },
+    Migration {
+        version: 17,
+        name: "written_by",
+        sql: include_str!("../migrations/0017_written_by.sql"),
+    },
 ];
 
 /// The Files module.
@@ -88,6 +151,10 @@ pub const MIGRATIONS: &[Migration] = &[
 pub struct Files {
     /// This host's context, which the handlers contributed to the host read.
     context: jobs::Slot,
+    /// The PDFs read, by status, for `stube_files_pdf_text_total`.
+    pdf_counts: pdf_text::Counts,
+    /// The scans read, by status, for `stube_files_scan_text_total`.
+    scan_counts: scan_job::Counts,
 }
 
 impl Module for Files {
@@ -96,7 +163,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1")
+            .contract("^1.20")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -104,57 +171,67 @@ impl Module for Files {
                 Capability::Events,
                 Capability::Jobs,
                 Capability::Search,
+                Capability::Mcp,
+                Capability::Scratch,
+                Capability::Thumbnails,
+                Capability::Notify,
             ])
             .protocols(&["webdav"])
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        mcp::contribute(contributions).map_err(|error| ModuleError(error.to_string()))?;
         for def in authz::types() {
             contributions.add(def);
         }
         for route in spaces::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in folders::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in nodes::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in copy::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         contributions.add::<Box<dyn stube_sdk::ContentSource>>(Box::new(download::FileContent));
         for route in download::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
+        }
+        for route in thumbnail::routes() {
+            contributions.add(path_ids::describe(route));
         }
         for route in archive::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in mounts::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for protocol in dav::protocols() {
             contributions.add(protocol);
         }
         contributions.add(mounts::instance_settings_schema());
         for route in trash::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in purge::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
+        add_history(contributions)?;
+        add_sync_report(contributions)?;
         for route in uploads::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in changes::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in scan::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in search::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));
@@ -167,6 +244,7 @@ impl Module for Files {
             contributions.add(kind);
         }
         search::contribute(contributions, &self.context);
+        notices::contribute(contributions, &self.context);
         contributions.add(subtree::kind(&self.context));
         contributions.add(EventSubscriber::new(
             "files.watcher",
@@ -192,18 +270,55 @@ impl Module for Files {
         );
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(settings::schema());
-        contributions.add(JobKind::new(purge::PURGE_KIND, Arc::new(purge::PurgeJob)));
-        contributions.add(JobKind::new(
-            purge::RETENTION_KIND,
-            Arc::new(purge::RetentionJob),
-        ));
-        contributions.add(
-            RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
-                .per_household(),
-        );
+        add_purge_jobs(contributions);
         add_mount_jobs(contributions);
         add_copy_and_lock_jobs(contributions);
+        pdf_text::contribute(contributions, &self.context, &self.pdf_counts);
+        scan_job::contribute(contributions, &self.context, &self.scan_counts);
         Ok(())
+    }
+
+    fn read_resource<'a>(
+        &'a self,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        id: stube_sdk::GlobalId,
+    ) -> BoxFuture<'a, Result<stube_sdk::mcp::ResourceContents, stube_sdk::Problem>> {
+        use stube_sdk::mcp::ResourceContents;
+
+        Box::pin(async move {
+            let module = self
+                .context
+                .get()
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
+            let (mime, bytes, _) =
+                download::bounded_content(module, ctx.principal(), &id, 4 * 1024 * 1024).await?;
+            let uri = id.to_string();
+            Ok(match String::from_utf8(bytes) {
+                Ok(text) => ResourceContents::text(uri, mime, text),
+                Err(binary) => ResourceContents::blob(uri, mime, binary.into_bytes()),
+            })
+        })
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, stube_sdk::Problem>> {
+        Box::pin(async move {
+            let module = self
+                .context
+                .get()
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
+            match action {
+                "stop_sync_pairing" => sync_pairings::stop::call(module, ctx, args).await,
+                "sync_pairings" => sync_pairings::call(module, ctx.principal(), args).await,
+                "sync_report" => sync_report::call(module, ctx.principal(), args).await,
+                "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
+                _ => mcp::call(module, ctx, action, args).await,
+            }
+        })
     }
 
     fn migrations(&self) -> &'static [Migration] {
@@ -234,6 +349,41 @@ impl Module for Files {
         self.install_job_context(&ctx);
         Ok(())
     }
+}
+
+fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    for route in sync_report::routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    for route in sync_pairings::read_routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    contributions.add(path_ids::describe(sync_pairings::contact_route()));
+    contributions.add(path_ids::describe(sync_pairings::stop::route()));
+    contributions.add(sync_pairings::stop::tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(sync_pairings::tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
+    Ok(())
+}
+
+fn add_history(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    contributions.add(versions::route());
+    contributions.add(versions::restore_route_spec());
+    contributions.add(versions::restore_tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
+    Ok(())
+}
+
+fn add_purge_jobs(contributions: &mut Contributions) {
+    contributions.add(JobKind::new(purge::PURGE_KIND, Arc::new(purge::PurgeJob)));
+    contributions.add(JobKind::new(
+        purge::RETENTION_KIND,
+        Arc::new(purge::RetentionJob),
+    ));
+    contributions.add(
+        RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
+            .per_household(),
+    );
 }
 
 fn add_mount_jobs(contributions: &mut Contributions) {
@@ -271,6 +421,17 @@ impl Files {
         jobs::remember_context(ctx);
         copy::install(ctx);
         scan::install(ctx);
+        // Counted by whichever process runs the job: the server, or a worker.
+        ctx.metrics().register(
+            "pdf_text",
+            "PDFs read for their words, by how reading ended",
+            self.pdf_counts.clone(),
+        );
+        ctx.metrics().register(
+            "scan_text",
+            "Scanned PDFs read for their words, by how reading ended",
+            self.scan_counts.clone(),
+        );
         let _ = self.context.set(ctx.clone());
     }
 }
@@ -284,7 +445,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1");
+        assert_eq!(manifest.contract, "^1.20");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(
@@ -296,6 +457,10 @@ mod tests {
                 Capability::Events,
                 Capability::Jobs,
                 Capability::Search,
+                Capability::Mcp,
+                Capability::Scratch,
+                Capability::Thumbnails,
+                Capability::Notify,
             ]
         );
     }

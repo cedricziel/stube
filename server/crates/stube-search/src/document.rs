@@ -20,6 +20,14 @@ pub(crate) struct StoredDocument {
     pub(crate) embeddings: Vec<StoredEmbedding>,
 }
 
+/// `text` without the NUL characters that neither PostgreSQL `text` nor `jsonb` can
+/// store. A document whose title or body carried one was never indexed, not even by
+/// its name; dropping them keeps the rest searchable, and a UTF-16 file read as UTF-8
+/// (a NUL after every letter) turns back into its words.
+pub(crate) fn storable(text: &str) -> String {
+    text.replace('\0', "")
+}
+
 impl From<&IndexDocument> for StoredDocument {
     fn from(doc: &IndexDocument) -> Self {
         let mut facets: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -27,11 +35,11 @@ impl From<&IndexDocument> for StoredDocument {
             facets
                 .entry(facet.key.clone())
                 .or_default()
-                .extend(facet.values.iter().cloned());
+                .extend(facet.values.iter().map(|value| storable(value)));
         }
         Self {
-            title: doc.title.clone(),
-            body: doc.body.clone(),
+            title: storable(&doc.title),
+            body: storable(&doc.body),
             language: doc.language.clone(),
             facets,
             created_at: doc.created_at,
@@ -106,5 +114,21 @@ mod tests {
             serde_json::from_value::<StoredDocument>(json).unwrap(),
             stored
         );
+    }
+
+    #[test]
+    fn a_nul_character_never_reaches_a_stored_field() {
+        let mut doc = document();
+        doc.title = "Mie\0tvertrag.txt".to_owned();
+        doc.body = "M\0i\0e\0t\0e \0Kaution".to_owned();
+        doc.facets = vec![Facet::new("name", ["a\0b"])];
+
+        let stored = StoredDocument::from(&doc);
+
+        assert_eq!(stored.title, "Mietvertrag.txt");
+        assert_eq!(stored.body, "Miete Kaution");
+        assert_eq!(stored.facets["name"], ["ab"]);
+        let json = serde_json::to_string(&stored).unwrap();
+        assert!(!json.contains("\\u0000"), "{json}");
     }
 }

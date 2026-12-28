@@ -1,29 +1,44 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
+import { axeViolations } from "../../../packages/ui/test/axe.ts";
 import { launcherApps } from "../../src/launcher/apps.ts";
-import Launcher from "../../src/launcher/Launcher.svelte";
-import { manifestFixture } from "../fixtures.ts";
+import LauncherHost from "./LauncherHost.svelte";
+import "@stube/tokens/tokens.css";
+import { filesFixture, manifestFixture, shellFixture } from "../fixtures.ts";
 
 const views: ReturnType<typeof mount>[] = [];
 afterEach(async () => {
   for (const view of views.splice(0)) await unmount(view);
+  vi.useRealTimers();
   document.body.replaceChildren();
 });
 
-function showLauncher() {
+function showLauncher(
+  fetch: Parameters<typeof shellFixture>[0] = () =>
+    Promise.resolve(Response.json({ items: [] })),
+  /** The modules listed as apps, when a test needs other than the manifest's. */
+  appModules?: ReturnType<typeof filesFixture>[],
+) {
+  const { shell } = shellFixture(fetch, {
+    manifest: {
+      ...manifestFixture,
+      modules: [filesFixture(), { ...filesFixture(), id: "photos" }],
+    },
+  });
   const onopen = vi.fn();
   const props = {
-    open: true,
+    shell,
     apps: launcherApps({
       ...manifestFixture,
+      ...(appModules && { modules: appModules }),
       system_apps: ["search", "settings"],
     }),
     onopen,
   };
-  views.push(mount(Launcher, { target: document.body, props }));
+  views.push(mount(LauncherHost, { target: document.body, props }));
   flushSync();
-  return { onopen };
+  return { onopen, shell };
 }
 
 describe("launcher", () => {
@@ -87,9 +102,624 @@ describe("launcher", () => {
   it("says_when_nothing_matches", async () => {
     showLauncher();
     await userEvent.keyboard("zzz");
-    expect(document.body.textContent).toContain("No apps match");
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("No apps or results match");
     expect(
       document.querySelector("[role=combobox]")?.getAttribute("aria-expanded"),
     ).toBe("false");
+  });
+});
+
+const trip = [
+  {
+    id: "stube:files:file:0190aa00-0000-7000-8000-000000000003",
+    type: "files/file",
+    title: "Itinerary.md",
+    icon: "file-text",
+    snippet: "Meet at <b>Marienplatz</b>",
+  },
+  {
+    id: "stube:photos:asset:0190aa00-0000-7000-8000-000000000004",
+    type: "photos/asset",
+    title: "Marienplatz",
+    icon: "photos",
+    snippet: "Munich",
+  },
+].map((hit) => ({ ...hit, deep_link: `/${hit.type}/${hit.id}` }));
+
+function typeQuery(value: string) {
+  const input = document.querySelector<HTMLInputElement>("[role=combobox]");
+  if (!input) throw new Error("Missing launcher");
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+}
+
+describe("launcher results", () => {
+  it("one_request_after_fast_typing", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<Parameters<typeof shellFixture>[0]>(() =>
+      Promise.resolve(Response.json({ items: trip })),
+    );
+    showLauncher(fetch);
+    typeQuery("m");
+    await vi.advanceTimersByTimeAsync(250);
+    typeQuery("ma");
+    await vi.advanceTimersByTimeAsync(150);
+    typeQuery("Marienplatz & train");
+    await vi.advanceTimersByTimeAsync(199);
+    expect(fetch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    // The albums are asked for on their own, once.
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/v1/search?query=Marienplatz+%26+train&limit=8",
+      "/api/v1/search?query=Marienplatz+%26+train&type=photos%2Falbum&limit=4",
+    ]);
+  });
+
+  it("aborts_previous_request", async () => {
+    vi.useFakeTimers();
+    let finish!: (response: Response) => void;
+    let signal: AbortSignal | null | undefined;
+    showLauncher((_, init) => {
+      signal = init?.signal;
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    });
+    typeQuery("Marienplatz");
+    await vi.advanceTimersByTimeAsync(200);
+    typeQuery("M");
+    expect(signal?.aborted).toBe(true);
+    finish(Response.json({ items: trip }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(document.body.textContent).not.toContain("Itinerary.md");
+  });
+
+  it("snippet_markup_rendered_as_text", async () => {
+    const snippet = "<img src=x onerror=alert(1)>";
+    showLauncher(() =>
+      Promise.resolve(Response.json({ items: [{ ...trip[0], snippet }] })),
+    );
+    typeQuery("Marienplatz");
+    await expect.poll(() => document.body.textContent).toContain(snippet);
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("rate_limited_problem_keeps_apps_working", async () => {
+    const { onopen } = showLauncher(() =>
+      Promise.resolve(
+        Response.json(
+          {
+            type: "urn:stube:problem:rate-limited",
+            title: "Too many searches",
+            status: 429,
+          },
+          {
+            status: 429,
+            headers: { "Content-Type": "application/problem+json" },
+          },
+        ),
+      ),
+    );
+    typeQuery("files");
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("Too many searches");
+    await userEvent.keyboard("{Enter}");
+    expect(onopen).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "files" }),
+    );
+  });
+
+  it.each(trip)("opens_trip_results_by_deep_link $type", async (hit) => {
+    const { shell } = showLauncher(() =>
+      Promise.resolve(Response.json({ items: trip })),
+    );
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBe(3);
+    expect(document.body.textContent).toContain("Meet at Marienplatz");
+    // Past the Files hit and its "Show all".
+    if (hit.type === "photos/asset")
+      await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app" + hit.deep_link);
+  });
+
+  it("reopening_drops_revoked_results", async () => {
+    const fetch = vi
+      .fn(() => Promise.resolve(Response.json({ items: trip.slice(1) })))
+      .mockResolvedValueOnce(Response.json({ items: trip }));
+    showLauncher(fetch);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("Itinerary.md");
+    await userEvent.keyboard("{Escape}");
+    const button = document.querySelector("button");
+    if (!button) throw new Error("Missing launcher button");
+    await userEvent.click(button);
+    expect(
+      document.querySelector<HTMLInputElement>("[role=combobox]")?.value,
+    ).toBe("");
+    typeQuery("Marienplatz");
+    expect(document.body.textContent).not.toContain("Itinerary.md");
+    await expect.poll(() => document.body.textContent).toContain("Marienplatz");
+    expect(document.body.textContent).not.toContain("Itinerary.md");
+  });
+});
+
+const album = {
+  id: "stube:photos:album:0190aa00-0000-7000-8000-000000000005",
+  type: "photos/album",
+  title: "Urlaub in Ligurien",
+  icon: "photos",
+  snippet: "",
+  deep_link:
+    "/photos/album/stube:photos:album:0190aa00-0000-7000-8000-000000000005",
+};
+
+/** Answers the album request with `albums` and every other with `items`. */
+const answer = (albums: unknown[], items: unknown[]) => (url: string) =>
+  Promise.resolve(
+    Response.json({ items: url.includes("type=photos") ? albums : items }),
+  );
+
+describe("launcher albums", () => {
+  it("shows_matching_albums_first_as_title_and_album_and_opens_one_in_one_step", async () => {
+    const { shell } = showLauncher(answer([album], trip));
+    typeQuery("Urlaub");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBe(4);
+    const rows = [...document.querySelectorAll("[role=option]")];
+    expect(rows[0]?.textContent.replaceAll(/\s+/g, " ").trim()).toBe(
+      "Urlaub in Ligurien Album",
+    );
+    expect(
+      [...document.querySelectorAll(".section")].map((h) =>
+        h.textContent.trim(),
+      ),
+    ).toEqual(["Albums", "Files", "Photos"]);
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app" + album.deep_link);
+  });
+
+  it("an_album_in_the_general_results_is_shown_once", async () => {
+    showLauncher(answer([album], [album, ...trip]));
+    typeQuery("Urlaub");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBe(4);
+    expect(document.body.textContent.split("Urlaub in Ligurien")).toHaveLength(
+      2,
+    );
+  });
+
+  it("a_failing_album_request_keeps_the_other_results", async () => {
+    showLauncher((url) =>
+      url.includes("type=photos")
+        ? Promise.resolve(new Response("{}", { status: 400 }))
+        : Promise.resolve(Response.json({ items: trip })),
+    );
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBe(3);
+    expect(document.body.textContent).toContain("Itinerary.md");
+  });
+});
+
+const texts = (selector: string) =>
+  [...document.querySelectorAll(selector)].map((el) =>
+    el.textContent.replaceAll(/\s+/g, " ").trim(),
+  );
+
+const photosFixture = () => {
+  const files = filesFixture();
+  return {
+    ...files,
+    id: "photos",
+    surface: { ...files.surface, nav: { name: "Photos", icon: "photos" } },
+  };
+};
+const withModules = [filesFixture(), photosFixture()];
+
+describe("launcher panel", () => {
+  const found = async () => {
+    const shown = showLauncher(answer([album], trip), withModules);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => texts(".section"))
+      .toEqual(["Albums", "Files", "Photos"]);
+    return shown;
+  };
+
+  it("says_how_to_close_and_move", () => {
+    showLauncher();
+    expect(texts("dialog kbd")).toEqual(["Esc", "↑", "↓", "Enter", "Esc"]);
+  });
+
+  it("filters_by_the_apps_that_answered", async () => {
+    showLauncher();
+    expect(document.querySelector("[role=radiogroup]")).toBeNull();
+    document.body.replaceChildren();
+    await found();
+    expect(texts("[role=radiogroup] label")).toEqual([
+      "All",
+      "Files",
+      "Photos",
+    ]);
+    await userEvent.click(
+      page.getByRole("radiogroup").getByText("Photos", { exact: true }),
+    );
+    expect(texts(".section")).toEqual(["Albums", "Photos"]);
+    expect(document.body.textContent).not.toContain("Itinerary.md");
+    typeQuery("Marienplat");
+    await expect.poll(() => texts(".section")).toContain("Files");
+  });
+
+  it("show_all_opens_the_files_search_with_the_words", async () => {
+    const { shell } = await found();
+    const all = [
+      ...document.querySelectorAll<HTMLElement>("[role=option]"),
+    ].filter((o) => o.textContent.includes("Show all"));
+    expect(all).toHaveLength(1);
+    const [link] = all;
+    if (!link) throw new Error("no Show all");
+    await userEvent.click(link);
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app/files/search?q=Marienplatz");
+  });
+
+  it("clears_the_words_with_its_own_button_and_keeps_the_keyboard", async () => {
+    showLauncher();
+    expect(
+      page.getByRole("button", { name: "Clear search" }).query(),
+    ).toBeNull();
+    typeQuery("zzz");
+    await userEvent.click(page.getByRole("button", { name: "Clear search" }));
+    const input = document.querySelector<HTMLInputElement>("[role=combobox]");
+    expect(input?.value).toBe("");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("heads_the_albums_with_the_photos_icon", async () => {
+    await found();
+    expect(
+      [...document.querySelectorAll(".section")].map(
+        (heading) => heading.querySelectorAll("svg").length,
+      ),
+    ).toEqual([1, 1, 1]);
+  });
+
+  it("keeps_the_key_hints_in_view_below_a_long_list", async () => {
+    const many = Array.from({ length: 30 }, (_, n) => ({
+      ...trip[0],
+      id: `stube:files:file:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`,
+    }));
+    showLauncher(answer([], many), withModules);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBeGreaterThan(29);
+    const dialog = document.querySelector("dialog");
+    const hints = document.querySelector("dialog .keys");
+    if (!dialog || !hints) throw new Error("no hints");
+    expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
+    expect(hints.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      dialog.getBoundingClientRect().bottom,
+    );
+  });
+
+  it("fills_in_a_row_of_pictures_and_dates_without_moving_rows", async () => {
+    showLauncher((url) => {
+      if (url.includes("/assets/"))
+        return Promise.resolve(
+          Response.json({ taken_local: "2026-07-12T10:00:00Z" }),
+        );
+      return Promise.resolve(
+        Response.json({
+          items: url.includes("type=photos")
+            ? []
+            : [{ ...trip[0], subtitle: "Home › Trips" }, trip[1]],
+        }),
+      );
+    });
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBe(3);
+    const boxes = () =>
+      [...document.querySelectorAll("[role=option]")].map(
+        // Layout may differ in the last bits between two reads.
+        (o) => Math.round(o.getBoundingClientRect().height),
+      );
+    const before = boxes();
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("Home › Trips");
+    await expect.poll(() => document.body.textContent).toContain("2026");
+    expect(boxes()).toEqual(before);
+    expect(document.querySelector("[role=option] .picture")).not.toBeNull();
+  });
+
+  it("has_no_axe_violations", async () => {
+    await found();
+    expect(await axeViolations(document.body)).toEqual([]);
+  });
+});
+
+const photos = (count: number) =>
+  Array.from({ length: count }, (_, n) => ({
+    ...trip[1],
+    id: `stube:photos:asset:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`,
+  }));
+
+const at = (selector: string) => {
+  const found = document.querySelector<HTMLElement>(selector);
+  if (!found) throw new Error(`no ${selector}`);
+  return found;
+};
+
+describe("launcher panel pictures and paths", () => {
+  it("fills_the_row_with_equal_tiles", async () => {
+    showLauncher(answer([], photos(8)), withModules);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option].tile").length)
+      .toBe(8);
+    const tiles = [...document.querySelectorAll("[role=option].tile")].map(
+      (o) => o.getBoundingClientRect(),
+    );
+    const row = tiles.filter((box) => box.top === tiles[0]?.top);
+    const list = at("[role=listbox]");
+    const inner =
+      list.getBoundingClientRect().right -
+      parseFloat(getComputedStyle(list).paddingRight);
+    expect(new Set(row.map((box) => Math.round(box.width))).size).toBe(1);
+    expect(Math.abs((row.at(-1)?.right ?? 0) - inner)).toBeLessThan(2);
+  });
+
+  it("rings_the_chosen_picture_and_fills_a_chosen_row", async () => {
+    showLauncher(answer([], [...photos(2), trip[0]]), withModules);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelector("[role=option].tile"))
+      .not.toBeNull();
+    const filled = (option: HTMLElement) =>
+      getComputedStyle(option).backgroundColor !== "rgba(0, 0, 0, 0)";
+    const tile = at("[role=option].tile[aria-selected=true]");
+    expect(filled(tile)).toBe(false);
+    const picture = at("[aria-selected=true] .picture");
+    expect(getComputedStyle(picture).boxShadow).not.toBe("none");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    expect(
+      filled(at("[role=option]:not(.tile, .card)[aria-selected=true]")),
+    ).toBe(true);
+  });
+
+  it("shortens_a_long_path_before_the_last_folder", async () => {
+    const above = Array.from({ length: 12 }, (_, n) => `Folder ${String(n)}`);
+    const subtitle = ["Home", ...above, "Wohnung"].join(" › ");
+    showLauncher(answer([], [{ ...trip[0], subtitle }]), withModules);
+    typeQuery("Marienplatz");
+    await expect.poll(() => document.body.textContent).toContain("Wohnung");
+    const last = at("[role=option] .last");
+    expect(last.textContent).toBe("Wohnung");
+    expect(last.scrollWidth).toBeLessThanOrEqual(last.clientWidth);
+    const rest = at("[role=option] .above");
+    expect(rest.scrollWidth).toBeGreaterThan(rest.clientWidth);
+    // The mark before the last folder is not cut away with the ones above it.
+    const mark = at("[role=option] .mark");
+    expect(mark.textContent).toBe(" › ");
+    expect(mark.scrollWidth).toBeLessThanOrEqual(mark.clientWidth);
+    // Spaces at the edges of the pieces are kept.
+    expect(getComputedStyle(at("[role=option] .found")).whiteSpace).toBe("pre");
+    expect(at("[role=option] .line").textContent).toBe(
+      `${subtitle} · Meet at Marienplatz`,
+    );
+  });
+
+  it("cuts_the_found_words_before_any_folder", async () => {
+    const snippet = "found word ".repeat(40);
+    showLauncher(
+      answer([], [{ ...trip[0], subtitle: "Home › Docs", snippet }]),
+      withModules,
+    );
+    typeQuery("Marienplatz");
+    await expect.poll(() => document.body.textContent).toContain("Docs");
+    const folder = at("[role=option] .above");
+    const text = document.createRange();
+    text.selectNodeContents(folder);
+    expect(folder.getBoundingClientRect().width).toBeGreaterThanOrEqual(
+      text.getBoundingClientRect().width - 0.01,
+    );
+  });
+});
+
+describe("launcher covers", () => {
+  const albums = (...titles: string[]) =>
+    titles.map((title, n) => ({
+      ...album,
+      id: `stube:photos:album:0190aa00-0000-7000-8000-00000000001${String(n)}`,
+      title,
+    }));
+
+  /** The name and the line under it of each cover, as they are laid out. */
+  const covers = async (...titles: string[]) => {
+    showLauncher(answer(albums(...titles), []), withModules);
+    typeQuery("Urlaub");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option].card").length)
+      .toBe(titles.length);
+    return [...document.querySelectorAll("[role=option].card .hit")].map(
+      (hit) => {
+        const [name, line] = [...hit.children];
+        if (!name || !line) throw new Error("no name or line");
+        return {
+          name: name.getBoundingClientRect(),
+          line: line.getBoundingClientRect(),
+        };
+      },
+    );
+  };
+
+  it("keeps_no_empty_line_when_every_name_in_the_row_fits_one", async () => {
+    const [first, second] = await covers("Rom", "Ligurien");
+    if (!first || !second) throw new Error("no covers");
+    expect(first.name.height).toBeLessThan(first.line.height * 2);
+    expect(Math.round(first.line.top)).toBe(Math.round(second.line.top));
+  });
+
+  it("keeps_the_lines_of_a_row_level_when_one_name_wraps", async () => {
+    const [first, second] = await covers(
+      "Rom",
+      "Sommerferien an der ligurischen Küste",
+    );
+    if (!first || !second) throw new Error("no covers");
+    expect(second.name.height).toBeGreaterThan(second.line.height * 1.5);
+    expect(Math.round(first.line.top)).toBe(Math.round(second.line.top));
+  });
+});
+
+/** A search that answers `visible()` in pages of at most `pageSize`, resumed by its cursor. */
+const paged =
+  (visible: () => unknown[], pageSize = 100) =>
+  (url: string) => {
+    const params = new URL(url, "https://stube.test").searchParams;
+    const all = params.has("type") ? [] : visible();
+    const from = Number(params.get("cursor") ?? 0);
+    const to = from + Math.min(Number(params.get("limit")), pageSize);
+    return Promise.resolve(
+      Response.json({
+        items: all.slice(from, to),
+        next_cursor: to < all.length ? String(to) : null,
+      }),
+    );
+  };
+
+const titled = (count: number) =>
+  photos(count).map((hit, n) => ({ ...hit, title: `Photo ${String(n)}` }));
+const titles = () =>
+  [...document.querySelectorAll("[role=option].tile")].map((o) =>
+    o.querySelector(".hit span")?.textContent.trim(),
+  );
+const named = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, n) => `Photo ${String(from + n)}`);
+const moreRow = () =>
+  [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) =>
+    /more results/i.test(o.textContent),
+  );
+const chosenRow = () =>
+  document
+    .querySelector("[role=option][aria-selected=true]")
+    ?.textContent.replaceAll(/\s+/g, " ")
+    .trim();
+const status = () => at("dialog [role=status]").textContent.trim();
+
+describe("launcher more results", () => {
+  const shown = async (fetch: (url: string) => Promise<Response>) => {
+    showLauncher(fetch, withModules);
+    typeQuery("Marienplatz");
+    await expect.poll(() => titles()).toEqual(named(0, 8));
+  };
+  /** The row below the results, reached with the keyboard. */
+  const askForMore = () => userEvent.keyboard("{ArrowUp}{Enter}");
+
+  it("reaches_the_rest_by_keyboard_and_says_when_it_ends", async () => {
+    await shown(paged(() => titled(30)));
+    await askForMore();
+    await expect.poll(() => titles()).toEqual(named(0, 28));
+    expect(document.querySelector("dialog")?.open).toBe(true);
+    expect(chosenRow()).toContain("Photo 8");
+    expect(await axeViolations(document.body)).toEqual([]);
+
+    await userEvent.keyboard("{ArrowUp}".repeat(9));
+    expect(chosenRow()).toBe("More results");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => titles()).toEqual(named(0, 30));
+    expect(moreRow()).toBeUndefined();
+    expect(status()).toBe("All results shown.");
+  });
+
+  it("offers_no_more_when_the_first_page_holds_everything", async () => {
+    showLauncher(paged(() => titled(3)));
+    typeQuery("Marienplatz");
+    await expect.poll(() => titles()).toEqual(named(0, 3));
+    expect(moreRow()).toBeUndefined();
+  });
+
+  it("follows_the_cursor_when_one_page_is_not_enough", async () => {
+    const fetch = vi.fn(paged(() => titled(30), 10));
+    await shown(fetch);
+    await askForMore();
+    await expect.poll(() => titles()).toEqual(named(0, 28));
+    expect(fetch.mock.calls.map(([url]) => url)).toContain(
+      "/api/v1/search?query=Marienplatz&limit=18&cursor=10",
+    );
+  });
+
+  it("drops_a_result_withdrawn_since_it_was_shown", async () => {
+    let visible = titled(12);
+    await shown(paged(() => visible));
+    visible = visible.filter((hit) => hit.title !== "Photo 3");
+    await askForMore();
+    await expect
+      .poll(() => titles())
+      .toEqual(named(0, 12).filter((title) => title !== "Photo 3"));
+  });
+
+  it("forgets_a_page_that_arrives_after_the_words_changed", async () => {
+    let finish: (() => void) | undefined;
+    let signal: AbortSignal | null | undefined;
+    const answers = paged(() => titled(30));
+    showLauncher((url, init) => {
+      if (!url.includes("limit=28")) return answers(url);
+      signal = init?.signal;
+      return new Promise<Response>((resolve) => {
+        finish = () => {
+          void answers(url).then(resolve);
+        };
+      });
+    }, withModules);
+    typeQuery("Marienplatz");
+    await expect.poll(() => titles()).toEqual(named(0, 8));
+    await askForMore();
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("Loading more results");
+    typeQuery("Marienplat");
+    expect(signal?.aborted).toBe(true);
+    finish?.();
+    await expect.poll(() => titles()).toEqual(named(0, 8));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(titles()).toEqual(named(0, 8));
+  });
+
+  it("keeps_the_rows_when_a_page_fails_and_retries", async () => {
+    let broken = true;
+    const answers = paged(() => titled(30));
+    await shown((url) =>
+      broken && url.includes("limit=28")
+        ? Promise.resolve(new Response("{}", { status: 500 }))
+        : answers(url),
+    );
+    await askForMore();
+    await expect.poll(status).toContain("More results couldn't be loaded.");
+    expect(titles()).toEqual(named(0, 8));
+    broken = false;
+    expect(chosenRow()).toBe("Try loading more results again");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => titles()).toEqual(named(0, 28));
+    expect(status()).toBe("");
   });
 });

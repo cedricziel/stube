@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use stube_sdk::authz::Authz;
+use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
 use stube_sdk::{
-    BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream, GlobalId,
-    Grant, Principal, PutReceipt,
+    AccountId, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream,
+    GlobalId, Grant, HouseholdId, Principal, PutReceipt, StorageSpace,
 };
 use uuid::Uuid;
 
@@ -80,19 +80,15 @@ impl ModuleBlobs {
         media_type: Option<&str>,
     ) -> Result<(BlobMeta, PutReceipt), BlobError> {
         let household = scope.household();
-        let account = match scope.actor() {
-            Actor::Principal(p) => p.account_id(),
-            _ => None,
-        };
+        let account = account_of(scope);
         let settings = self.store.settings();
-        let path = staging_path(
-            self.store.backend().staging_dir(),
-            household,
-            Uuid::now_v7(),
-        );
-        let mut reservation =
-            Reservation::new(self.store.clone(), household, account, path.clone());
-        let staged = stage_body(&path, body, settings.max_size, expect, &mut reservation).await;
+        let store = self.store.clone();
+        let (writer, _lease, mut reservation) =
+            tokio::task::spawn_blocking(move || begin_put(&store, household, account))
+                .await
+                .map_err(|e| BlobError::Backend(e.to_string()))?
+                .map_err(|e| stage(StageError::Disk(e)))?;
+        let staged = stage_writer(writer, body, settings.max_size, expect, &mut reservation).await;
         let meta = match staged {
             Ok(staged) => reservation.commit(&staged, media_type).await?,
             Err(e) => {
@@ -105,16 +101,64 @@ impl ModuleBlobs {
     }
 }
 
+/// The step free disk space is rounded down to for a caller who does not manage the
+/// household.
+const COARSE: u64 = 1 << 30;
+
+/// The account whose quota `scope` writes against; a job has none.
+fn account_of(scope: &TxScope) -> Option<AccountId> {
+    match scope.actor() {
+        Actor::Principal(p) => p.account_id(),
+        _ => None,
+    }
+}
+
+/// Module puts have no upload row. Keep the locked descriptor alive through
+/// publication, even after the writer has finished and closed its copy.
+fn begin_put(
+    store: &BlobStore,
+    household: HouseholdId,
+    account: Option<AccountId>,
+) -> std::io::Result<(StagedWriter, std::fs::File, Reservation)> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let dir = store.backend().staging_dir();
+    std::fs::create_dir_all(dir.join(household.uuid().to_string()))?;
+    loop {
+        let path = staging_path(dir, household, Uuid::now_v7());
+        let file = std::fs::File::create_new(&path)?;
+        // Arm cleanup here so cancellation during creation also removes the file.
+        let reservation = Reservation::new(store.clone(), household, account, path.clone());
+        file.lock()?;
+        // A zero-grace sweep can win between creation and locking. Start with a
+        // fresh name before polling the stream if the file was already unlinked.
+        if file.metadata()?.nlink() != 0 {
+            let writer = StagedWriter::new(path, tokio::fs::File::from_std(file.try_clone()?));
+            return Ok((writer, file, reservation));
+        }
+    }
+}
+
 /// Stages `body` at `path`, reserving quota as the bytes arrive, and checks it against
 /// `expect`.
 pub(crate) async fn stage_body(
     path: &std::path::Path,
+    body: ByteStream,
+    max: u64,
+    expect: Option<BlobHash>,
+    reservation: &mut Reservation,
+) -> Result<Staged, BlobError> {
+    let writer = StagedWriter::create(path.to_owned()).await.map_err(stage)?;
+    stage_writer(writer, body, max, expect, reservation).await
+}
+
+async fn stage_writer(
+    mut writer: StagedWriter,
     mut body: ByteStream,
     max: u64,
     expect: Option<BlobHash>,
     reservation: &mut Reservation,
 ) -> Result<Staged, BlobError> {
-    let mut writer = StagedWriter::create(path.to_owned()).await.map_err(stage)?;
     while let Some(chunk) = body.next().await {
         let chunk = chunk.map_err(|e| stage(StageError::Body(e)))?;
         let total = writer.len().saturating_add(chunk.len() as u64);
@@ -134,11 +178,56 @@ pub(crate) async fn stage_body(
 fn stage(error: StageError) -> BlobError {
     match error {
         StageError::TooLarge { max } => BlobError::TooLarge { max },
-        e => BlobError::Backend(e.to_string()),
+        StageError::Disk(e) => crate::space::failed("staging file", &e),
+        e @ StageError::Body(_) => BlobError::Backend(e.to_string()),
     }
 }
 
 impl Blobs for ModuleBlobs {
+    fn upload_expiry(&self) -> std::time::Duration {
+        self.store.settings().upload_expiry
+    }
+
+    fn space<'a>(
+        &'a self,
+        scope: &'a TxScope,
+    ) -> BoxFuture<'a, Result<Option<StorageSpace>, BlobError>> {
+        Box::pin(async move {
+            let Actor::Principal(principal) = scope.actor() else {
+                return Ok(None);
+            };
+            let household = scope.household();
+            let mut tx = self.store.begin(scope).await?;
+            let manages = self
+                .authz
+                .check(
+                    &mut tx,
+                    principal,
+                    "manage",
+                    &ObjectRef::new("core/household", household.uuid()),
+                )
+                .await
+                .map_err(|e| BlobError::Backend(format!("authorization: {e}")))?;
+            let (used, left) = crate::usage::space(
+                tx.conn(),
+                household,
+                principal.account_id(),
+                self.store.settings().quotas,
+                manages,
+            )
+            .await?;
+            tx.commit().await.map_err(crate::store::problem)?;
+            let mut disk = self.store.backend().staging_available();
+            // Exact free space moves with every new byte anyone stores, which would
+            // tell content the household holds from content it does not.
+            if !manages {
+                disk -= disk % COARSE;
+            }
+            let available = left.map_or(disk, |left| left.min(disk));
+            Ok(Some(StorageSpace::new(used, available)))
+        })
+    }
+
     fn put<'a>(
         &'a self,
         scope: &'a TxScope,
@@ -210,6 +299,37 @@ impl Blobs for ModuleBlobs {
             self.own(source)?;
             self.own(owner)?;
             refs::reference_from_scoped(self, tx, scope, hash, source, owner, hint).await
+        })
+    }
+
+    fn retain<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+        account: AccountId,
+    ) -> BoxFuture<'a, Result<BlobMeta, BlobError>> {
+        Box::pin(async move {
+            self.own(source)?;
+            self.own(owner)?;
+            refs::retain(self, tx, p, hash, source, owner, account).await
+        })
+    }
+
+    fn keep<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<BlobMeta, BlobError>> {
+        Box::pin(async move {
+            self.own(source)?;
+            self.own(owner)?;
+            refs::keep(self, tx, p, hash, source, owner).await
         })
     }
 

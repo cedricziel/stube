@@ -139,6 +139,7 @@ RunLockSteps continueLockSteps({
   required Future<void> Function() before,
   String Function()? temporaryToken,
   Future<Set<String>> Function(Set<String> albums)? assetsOfAlbums,
+  Future<Set<String>> Function(Set<String> albums)? assetsOfSharedAlbums,
 }) {
   // The caller's stop of the run, live; `after` sets it, and it is asked at every step of the
   // judgement because the result's own stop reason was fixed before the judgement began.
@@ -216,8 +217,12 @@ RunLockSteps continueLockSteps({
     Set<String>? picked;
     final albums = captured.albums;
     if (albums != null && left.isNotEmpty && assetsOfAlbums != null) {
+      final shared = captured.sharedAlbums;
       try {
-        picked = await assetsOfAlbums(albums);
+        picked = {
+          if (albums.isNotEmpty) ...await assetsOfAlbums(albums),
+          if (shared != null) ...await assetsOfSharedAlbums!(shared),
+        };
       } on Exception {
         picked = null;
       }

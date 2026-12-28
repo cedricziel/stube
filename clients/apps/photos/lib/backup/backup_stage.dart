@@ -43,6 +43,7 @@ final class StageCounts {
     this.skippedStale = 0,
     this.waitingForOriginal = 0,
     this.waitingForLocation = 0,
+    this.waitingForShared = 0,
     this.failed = 0,
   });
 
@@ -68,6 +69,9 @@ final class StageCounts {
   /// How many of [waitingForOriginal] wait only for the location permission.
   final int waitingForLocation;
 
+  /// How many of [waitingForOriginal] are shared-album items that could not be read from iCloud.
+  final int waitingForShared;
+
   /// Resources whose read failed; each counts one attempt in the ledger.
   final int failed;
 
@@ -79,6 +83,7 @@ final class StageCounts {
     int? skippedStale,
     int? waitingForOriginal,
     int? waitingForLocation,
+    int? waitingForShared,
     int? failed,
   }) => StageCounts(
     staged: staged ?? this.staged,
@@ -87,6 +92,7 @@ final class StageCounts {
     skippedStale: skippedStale ?? this.skippedStale,
     waitingForOriginal: waitingForOriginal ?? this.waitingForOriginal,
     waitingForLocation: waitingForLocation ?? this.waitingForLocation,
+    waitingForShared: waitingForShared ?? this.waitingForShared,
     failed: failed ?? this.failed,
   );
 }
@@ -165,6 +171,11 @@ final class StageStopped extends StagePassOutcome {
 /// uploader can take it. It must not throw: an error from it ends the pass like any failure of the
 /// source.
 ///
+/// [onCounted] is told, once the library was listed and before anything is read, which resources
+/// this pass will take a turn on. [onPassed] is told of each one the pass is done with and did not
+/// hand over (read in vain, already backed up, adopted, left waiting), with the tally so far.
+/// Neither may throw.
+///
 /// **Continuing a folder.** With [continued] (mobile-apps 17.2) the device's folder must be
 /// [ContinuedFolder.folderId] ([ContinueRefused] before anything is read otherwise), and a
 /// resource whose fresh hash the folder holds is not handed over: its row becomes `done`,
@@ -194,8 +205,15 @@ Future<StagePassOutcome> stageBackup({
   required Future<int> Function() freeBytes,
   required Future<void> Function(StagedBackupItem item) onStaged,
   Future<void> Function(AssetKey key)? onUploading,
+  void Function(List<AssetKey> due)? onCounted,
+  void Function(AssetKey key, StageCounts counts)? onPassed,
   Future<void>? cancel,
   ContinuedFolder? continued,
+  Future<Set<String>?> Function()? sharedStillThere,
+  bool retrySharedNow = false,
+  DateTime Function() clock = DateTime.now,
+  Duration sharedReadTimeout = const Duration(minutes: 2),
+  Duration sharedVideoReadTimeout = const Duration(minutes: 15),
 }) async {
   final signal = _CancelSignal(cancel);
   var counts = const StageCounts();
@@ -216,6 +234,31 @@ Future<StagePassOutcome> stageBackup({
   );
   if (scan is ScanNoAccess) return StageNoAccess(scan.access);
   if (scan is ScanCancelled) return stopped(StageStopReason.cancelled);
+  if (sharedStillThere != null && await ledger.hasSharedWaiting(deviceId)) {
+    final there = await sharedStillThere();
+    if (there != null) {
+      await ledger.dropSharedWaiting(deviceId, keep: there.contains);
+    }
+  }
+
+  if (scan is ScanCompleted) onCounted?.call(scan.summary.due);
+
+  // The resource whose turn it is, until it is handed over or passed.
+  AssetKey? turn;
+  void passed() {
+    final key = turn;
+    turn = null;
+    if (key != null) onPassed?.call(key, counts);
+  }
+
+  StageCounts waitingShared(StageCounts counts) => counts.copy(
+    waitingForOriginal: counts.waitingForOriginal + 1,
+    waitingForShared: counts.waitingForShared + 1,
+  );
+  Future<void> hold(AssetKey key) async {
+    await ledger.holdShared(key, now: clock());
+    counts = waitingShared(counts);
+  }
 
   try {
     await for (final asset in source.listing()) {
@@ -223,6 +266,7 @@ Future<StagePassOutcome> stageBackup({
       // the asset's resources, and a library that is up to date needs none.
       Future<LibraryAsset?>? named;
       for (final kind in asset.resources) {
+        passed();
         if (signal.cancelled) return stopped(StageStopReason.cancelled);
         final key = AssetKey(
           deviceId: deviceId,
@@ -232,12 +276,32 @@ Future<StagePassOutcome> stageBackup({
         final row = await ledger.asset(key);
         if (row == null) continue;
         if (row.status != 'pending' && row.status != 'hashing') continue;
+        turn = key;
+        final notBefore = row.retryNotBefore;
+        if (asset.shared &&
+            !retrySharedNow &&
+            row.lastProblem == BackupLedger.sharedUnreadable &&
+            notBefore != null &&
+            notBefore > clock().millisecondsSinceEpoch) {
+          counts = waitingShared(counts);
+          continue;
+        }
 
-        final resource = _resourceOf(
-          await (named ??= source.namedAsset(asset)),
-          kind,
-        );
+        named ??= asset.shared
+            // A shared item that cannot be named waits; it does not end the pass.
+            ? source
+                  .namedAsset(asset)
+                  .then<LibraryAsset?>(
+                    (value) => value,
+                    onError: (Object _) => null,
+                  )
+            : source.namedAsset(asset);
+        final resource = _resourceOf(await named, kind);
         if (resource == null) {
+          if (asset.shared) {
+            await hold(key);
+            continue;
+          }
           // The platform has nothing under this id any more, or no name for it.
           counts = counts.copy(skippedStale: counts.skippedStale + 1);
           continue;
@@ -253,7 +317,18 @@ Future<StagePassOutcome> stageBackup({
         final StageResult result;
         try {
           result = await stageResource(
-            open: () => source.open(asset.localId, resource.resource),
+            open: () {
+              final bytes = source.open(asset.localId, resource.resource);
+              if (!asset.shared) return bytes;
+              // A download reports as it goes, but that is not proven for every item,
+              // and without it a video is one long silence.
+              return _givingUp(
+                bytes,
+                kind == 'video' || kind == 'paired_video'
+                    ? sharedVideoReadTimeout
+                    : sharedReadTimeout,
+              );
+            },
             directory: directory,
             freeBytes: freeBytes,
             cancel: signal.forResource(),
@@ -261,9 +336,18 @@ Future<StagePassOutcome> stageBackup({
         } on LibraryOpenUnsupported {
           return stopped(StageStopReason.cannotOpen);
         } on LibraryIdentityNotCurrent {
+          if (asset.shared) {
+            await hold(key);
+            continue;
+          }
           counts = counts.copy(skippedStale: counts.skippedStale + 1);
           continue;
         } on LibraryOriginalUnavailable catch (waiting) {
+          // One the network rule holds back was not tried, so it gets no longer wait.
+          if (asset.shared && waiting.reason != OriginalWait.notAllowed) {
+            await hold(key);
+            continue;
+          }
           await ledger.noteWaiting(key, waiting.reason.problem);
           counts = counts.copy(
             waitingForOriginal: counts.waitingForOriginal + 1,
@@ -279,6 +363,10 @@ Future<StagePassOutcome> stageBackup({
           // waits, like for too little room, and the row is picked up next time.
           return stopped(StageStopReason.waitingForSpace);
         } on Object {
+          if (asset.shared) {
+            await hold(key);
+            continue;
+          }
           // A read that fails is this resource's, not the pass's: one attempt, then on.
           await ledger.recordFailure(key, problem: 'read-failed');
           counts = counts.copy(failed: counts.failed + 1);
@@ -369,6 +457,7 @@ Future<StagePassOutcome> stageBackup({
                   throw const ContinueRefused(ContinueRefusal.folderNotBound);
                 }
                 counts = counts.copy(staged: counts.staged + 1);
+                turn = null;
                 await onUploading?.call(key);
               case NotDecidable():
                 // recordHash just ran, so this cannot be reached; never keep a copy
@@ -379,6 +468,7 @@ Future<StagePassOutcome> stageBackup({
         }
       }
     }
+    passed();
     return StageFinished(counts);
   } on _HandoverFailed catch (failure) {
     Error.throwWithStackTrace(failure.cause, failure.stack);
@@ -579,4 +669,50 @@ LibraryResource? _resourceOf(LibraryAsset? named, String kind) {
     if (r.resource == kind) return r;
   }
   return null;
+}
+
+// [bytes], ended with an error once nothing has arrived for [idle]. The source is cancelled
+// without being waited for: one that hangs would hang the cancel too.
+Stream<List<int>> _givingUp(Stream<List<int>> bytes, Duration idle) {
+  late final StreamController<List<int>> out;
+  StreamSubscription<List<int>>? source;
+  Timer? timer;
+  void watch() {
+    timer?.cancel();
+    timer = Timer(idle, () {
+      out.addError(TimeoutException('shared item', idle));
+      unawaited(source?.cancel());
+      unawaited(out.close());
+    });
+  }
+
+  out = StreamController<List<int>>(
+    onListen: () {
+      watch();
+      source = bytes.listen(
+        (data) {
+          watch();
+          out.add(data);
+        },
+        onError: out.addError,
+        onDone: () {
+          timer?.cancel();
+          unawaited(out.close());
+        },
+      );
+    },
+    onPause: () {
+      timer?.cancel();
+      source?.pause();
+    },
+    onResume: () {
+      watch();
+      source?.resume();
+    },
+    onCancel: () {
+      timer?.cancel();
+      unawaited(source?.cancel());
+    },
+  );
+  return out.stream;
 }

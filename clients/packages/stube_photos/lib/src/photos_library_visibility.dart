@@ -44,22 +44,36 @@ class PhotosLibraryVisibility extends InheritedWidget {
       !identical(reselected, oldWidget.reselected);
 }
 
-/// The open month's name for a host's bar. The Library may clear it after its
-/// host is gone, such as on sign-out; that does nothing.
-class PhotosLibraryMonthName extends ValueNotifier<String?> {
-  /// Starts without a month.
-  PhotosLibraryMonthName() : super(null);
+/// A value the Library writes for its host. It may clear it after the host is
+/// gone, such as on sign-out; that does nothing.
+class _HostValue<T> extends ValueNotifier<T> {
+  _HostValue(super.value);
 
   bool _disposed = false;
 
   @override
-  set value(String? newValue) {
+  set value(T newValue) {
     if (!_disposed) super.value = newValue;
   }
 
   @override
   void dispose() {
     _disposed = true;
+    super.dispose();
+  }
+}
+
+/// The open month's name for a host's bar, and its way to **Go to month**.
+class PhotosLibraryMonthName extends _HostValue<String?> {
+  /// Starts without a month.
+  PhotosLibraryMonthName() : super(null);
+
+  /// Opens **Go to month**; null while the Library shows no list.
+  final ValueNotifier<VoidCallback?> goToMonth = _HostValue(null);
+
+  @override
+  void dispose() {
+    goToMonth.dispose();
     super.dispose();
   }
 }

@@ -44,6 +44,7 @@ Future<void> backgroundBackupMain() => runBackgroundBackup();
 @visibleForTesting
 void startPhotos(TargetPlatform platform, void Function(Widget app) run) {
   WidgetsFlutterBinding.ensureInitialized();
+  registerFontLicenses();
   run(
     StubeApp(
       shareImport: shareImportFor(platform),
@@ -72,7 +73,9 @@ class StubeApp extends StatefulWidget {
     this.storedServerGone,
     this.now,
     this.libraryContentBuilder,
+    this.countNewAlbums = true,
     this.openBackupLedger,
+    this.openPillLedger,
     this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
@@ -148,12 +151,19 @@ class StubeApp extends StatefulWidget {
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
 
+  /// Whether the Albums tab counts albums with something new. Tests that time the token
+  /// requests of something else turn it off.
+  final bool countNewAlbums;
+
   /// Optional signed-in Library content; production leaves it unset until loaded content exists.
   final Widget Function(AccountSession session)? libraryContentBuilder;
 
   /// Opens the backup ledger file of an account; none means `openExistingBackupLedger`, which
   /// opens an existing ledger and never creates one. Tests inject their own.
   final OpenBackupLedger? openBackupLedger;
+
+  /// How the backup pill reads the ledger; see [AppRoot.openPillLedger].
+  final OpenBackupLedger? openPillLedger;
 
   /// See [AppRoot.backupBuilder]; none in production.
   final PhotosBackup Function(
@@ -239,7 +249,9 @@ class _StubeAppState extends State<StubeApp> {
         storedServerGone: widget.storedServerGone,
         now: widget.now,
         libraryContentBuilder: widget.libraryContentBuilder,
+        countNewAlbums: widget.countNewAlbums,
         openBackupLedger: widget.openBackupLedger,
+        openPillLedger: widget.openPillLedger,
         backupBuilder: widget.backupBuilder,
         openImportQueue: widget.openImportQueue,
         importStamp: widget.importStamp,

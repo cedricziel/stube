@@ -6,6 +6,29 @@ Lets each person decide, per household and per notification category, which chan
 
 ## ADDED Requirements
 
+### Requirement: Only categories with a sender are offered
+
+Preferences SHALL list only categories that have a sender. In slice 1 those are the categories of the module kinds: `photos-albums` from Photos and, once a module sends a share notice, `sharing`. The core's `household` category arrives with the new-member notice.
+
+#### Scenario: Photos only
+
+- **WHEN** a member reads preferences before any module sends a share notice
+- **THEN** the only category is `photos-albums`
+
+### Requirement: Only existing channels are offered
+
+Preferences SHALL list, and a patch SHALL accept, only the channels this server can deliver on at all. In slice 1 that is `in_app`: the response has no `push`, `email` or `push_preview`, and a patch naming one SHALL be a 400 `urn:stube:problem:validation` with a JSON Pointer that changes nothing. The scenarios below that name `push`, `email` or `push_preview` apply once that channel exists.
+
+#### Scenario: Slice 1 preferences
+
+- **WHEN** a member reads preferences on a server without push and mail
+- **THEN** every category has exactly the channel `in_app` and there is no `push_preview`
+
+#### Scenario: Patching a channel that does not exist
+
+- **WHEN** a member patches `{"categories":{"photos-albums":{"email":true}}}` on that server
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` pointing at `/categories/photos-albums/email` and nothing changes
+
 ### Requirement: Categories and defaults
 
 The system SHALL expose the notification categories of every kind contributed by the core and by modules enabled for the household, each with an `id`, a `title` and default channels `in_app`, `push` and `email`. The core SHALL contribute category `sharing` (defaults on, on, on) for kind `core.share-received` and category `household` (defaults on, off, off) for kind `core.member-joined`.
@@ -113,7 +136,7 @@ When `push_preview` is `false`, push payloads SHALL carry the title `New notific
 
 ### Requirement: MCP parity and export
 
-The tools `core_get_notification_preferences` and `core_update_notification_preferences` SHALL call the same service functions as the REST routes and return the same result for the same user. The household export SHALL contain `core/notification-preferences.json`, a JSON array of `{account, push_preview, categories}` overrides keyed by account global ID.
+The tools `core_get_notification_preferences` and `core_update_notification_preferences` SHALL call the same service functions as the REST routes and return the same result for the same user. The household export SHALL contain `core/notification-preferences.json`, a JSON array of `{account, push_preview, categories}` overrides keyed by account global ID, without `push_preview` while there is no push. An account export SHALL hold only that account's entry.
 
 #### Scenario: Read parity
 

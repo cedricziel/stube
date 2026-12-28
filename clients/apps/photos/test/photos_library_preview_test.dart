@@ -285,7 +285,7 @@ void main() {
     await tester.pumpAndSettle();
     await openPreview(tester, item);
 
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(requests, hasLength(1));
     expect(
       requests.single.url.path,
@@ -337,7 +337,7 @@ void main() {
     await tester.tap(find.byTooltip('Back to Library'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Still preview'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
     expect(indexReads, 1);
     expect(monthReads, 1);
     expect(
@@ -403,8 +403,7 @@ void main() {
     await openPreview(tester, denied);
     await tester.pumpAndSettle();
 
-    expect(find.text('Motion photo'), findsNothing);
-    expect(find.text('Still preview'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
     expect(
       find.byKey(ValueKey('photos-library-item-${denied.id}')),
       findsNothing,
@@ -422,7 +421,7 @@ void main() {
     expect(freshnessChecks, isNotEmpty);
     expect(freshnessChecks, everyElement(isTrue));
     expect(previewCalls, 2);
-    expect(find.text('Still preview'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
     expect(find.text('Sign in again to view your library.'), findsOneWidget);
     expect(
       find.byKey(ValueKey('photos-library-item-${retained.id}')),
@@ -467,7 +466,7 @@ void main() {
     await client.body.close();
 
     expect(client.cancelled, isTrue);
-    expect(find.text('Still preview'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
     expect(find.byType(Image), findsNothing);
     expect(
       find.byKey(ValueKey('photos-library-item-${item.id}')),
@@ -649,7 +648,8 @@ void main() {
       );
       final texts = find.descendant(of: preview, matching: find.byType(Text));
       expect(tester.widgetList<Text>(texts).map((text) => text.data), [
-        'Still preview',
+        'Apr 5, 2026',
+        '11:30 PM',
       ]);
 
       final before = tester.widget<Image>(shown).image;
@@ -667,7 +667,7 @@ void main() {
       expect(reachesPreview, isTrue);
       await tester.dragFrom(at, const Offset(-300, 0));
       await tester.pumpAndSettle();
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(tester.widget<Image>(shown).image, same(before));
       expect(requests, 1);
 
@@ -767,7 +767,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
-      expect(find.text('Still preview'), findsNothing);
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
       expect(
         find.byKey(ValueKey('photos-library-item-${item.id}')),
         findsOneWidget,

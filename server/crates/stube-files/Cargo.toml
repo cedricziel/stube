@@ -17,7 +17,7 @@ kind = "module"
 ignored = ["utoipa"]
 
 [dependencies]
-async_zip = { workspace = true, default-features = false, features = ["tokio"] }
+base64.workspace = true
 axum = { workspace = true, default-features = false, features = ["json", "query"] }
 bytes = { workspace = true }
 caseless = { workspace = true }
@@ -34,11 +34,13 @@ serde_path_to_error = { workspace = true }
 # `timestamptz` and `uuid` columns, whose support lives behind these features.
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 stube-dav.workspace = true
+stube-sandbox.workspace = true
 stube-sdk.workspace = true
 stube-web-embed.workspace = true
+stube-zip-stream.workspace = true
 thiserror = { workspace = true }
 time = { workspace = true, features = ["formatting", "macros"] }
-tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
 tracing = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
 unicode-normalization = { workspace = true }
@@ -49,7 +51,9 @@ notify = { workspace = true }
 stube-web-embed.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
+async_zip = { workspace = true, default-features = false, features = ["tokio"] }
+stube-testkit.workspace = true
+stube-mcp.workspace = true
 stube-authz.workspace = true
 stube-blobs = { workspace = true, features = ["testing"] }
 stube-gateway.workspace = true
@@ -60,8 +64,9 @@ sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uui
 stube-db = { workspace = true, features = ["testing"] }
 tempfile = { workspace = true }
 time = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "time"] }
 tower = { workspace = true, features = ["util"] }
+tracing-subscriber = { workspace = true, features = ["fmt"] }
 
 [lints]
 workspace = true

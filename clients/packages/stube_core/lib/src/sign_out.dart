@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import 'oauth_client.dart';
+import 'revoke.dart';
 import 'token_manager.dart';
 
 /// The app pieces a sign-out clears, registered by the app.
@@ -146,27 +147,13 @@ class SignOut {
   }
 
   /// Ends the session on the server; false when it could not be reached.
-  Future<bool> _revoke(String refreshToken) async {
-    try {
-      final response = await _http
-          .post(
-            revocationEndpoint!,
-            headers: const {
-              'accept': 'application/json',
-              'content-type': 'application/x-www-form-urlencoded',
-            },
-            body: {
-              'token': refreshToken,
-              'token_type_hint': 'refresh_token',
-              'client_id': clientId,
-            },
-          )
-          .timeout(_timeout);
-      return response.statusCode == 200;
-    } on Exception {
-      return false;
-    }
-  }
+  Future<bool> _revoke(String refreshToken) => revokeRefreshToken(
+    _http,
+    revocationEndpoint!,
+    refreshToken,
+    clientId: clientId,
+    timeout: _timeout,
+  );
 
   /// Releases the HTTP client.
   void close() => _http.close();

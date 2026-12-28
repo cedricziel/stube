@@ -48,6 +48,15 @@ pub struct StatBody {
     pub not_found: Vec<String>,
 }
 
+/// The answer of `POST /nodes/exists`: every id as it was sent, in one of two lists.
+#[derive(Debug, Serialize)]
+pub struct ExistsBody {
+    /// The nodes that are still here and that the caller may know of.
+    pub exists: Vec<String>,
+    /// Every other id: never there, permanently deleted, or not the caller's to see.
+    pub gone: Vec<String>,
+}
+
 /// One node of a path.
 #[derive(Debug, Serialize)]
 pub struct PathItem {
@@ -88,6 +97,91 @@ pub(crate) async fn item_in(
     Ok(item.with_parent(path.parent().map(|p| global_id(p.kind, p.id))))
 }
 
+pub(crate) fn creation_parent(raw: &str, private: bool) -> Result<Uuid, Problem> {
+    let id = node_id(raw)?;
+    if private && raw != global_id(Kind::Folder, id) {
+        return Err(Problem::validation([FieldError::new(
+            "/parent",
+            "expected a Files folder ID",
+        )]));
+    }
+    Ok(id)
+}
+
+/// Record a guarded creation on the same connection as its node and reference.
+pub(crate) async fn save_creation(
+    tx: &mut HouseholdTx,
+    completion: &stube_sdk::IdempotencyCompletion,
+    value: &impl Serialize,
+) -> Result<(), Problem> {
+    let body = serde_json::to_vec(value).map_err(|e| Problem::internal(&e))?;
+    completion
+        .complete(
+            tx.conn(),
+            &stube_sdk::StoredResponse {
+                status: StatusCode::CREATED.as_u16(),
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: body.into(),
+            },
+        )
+        .await
+}
+
+/// Existing ordinary responses and failures keep their original representation.
+pub(crate) fn original(stored: stube_sdk::StoredResponse) -> Result<Response, Problem> {
+    let mut builder = Response::builder().status(stored.status);
+    for (name, value) in &stored.headers {
+        builder = builder.header(name, value);
+    }
+    let mut response = builder
+        .body(axum::body::Body::from(stored.body.clone()))
+        .map_err(|e| Problem::internal(&e))?;
+    response.extensions_mut().insert(stored);
+    Ok(response)
+}
+
+/// Lock the path and serialize authorization writes before validating the audience.
+pub(crate) async fn require_private(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+) -> Result<(), Problem> {
+    let denied = || Problem::core(CoreProblem::Forbidden);
+    let account = crate::spaces::home_owner(principal).ok_or_else(denied)?;
+    let authz = ctx.authz()?;
+    // Moves take root-to-leaf row locks before writing authorization tuples.
+    lock_move(tx, id, None).await?;
+    // Even an empty batch locks the household revision through commit.
+    authz.write(tx, principal, &[], &[]).await?;
+    let chain = Chain::load(tx, id)
+        .await?
+        .filter(Chain::is_live)
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let object = chain.node().object();
+    authz
+        .access(tx, principal, "view", &object)
+        .await?
+        .require()?;
+    let root = chain.nodes().last().ok_or_else(denied)?;
+    let own_home: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_files.spaces WHERE household_id = core.current_household() \
+         AND kind = 'home' AND account_id = $1 AND root_id = $2)",
+    )
+    .bind(account)
+    .bind(root.id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if !own_home
+        || authz.list_subjects(tx, &object, "view").await?
+            != [SubjectRef::new("core/account", account)]
+    {
+        return Err(denied());
+    }
+    Ok(())
+}
+
 /// The node row of `id`.
 pub(crate) async fn row(tx: &mut HouseholdTx, id: Uuid) -> Result<NodeRow, Problem> {
     let sql = format!(
@@ -112,9 +206,13 @@ pub async fn stat(
     principal: &stube_sdk::Principal,
     id: Uuid,
     if_none_match: &IfNoneMatch,
+    private_home_only: bool,
 ) -> Result<Response, Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
+    if private_home_only {
+        require_private(ctx, &mut tx, principal, id).await?;
+    }
     let item = item_in(ctx, &mut tx, principal, id).await?;
     tx.commit().await?;
     let etag = ETag::strong(u64::try_from(item.version).unwrap_or_default());
@@ -139,12 +237,7 @@ pub async fn batch_stat(
     principal: &stube_sdk::Principal,
     request: StatRequest,
 ) -> Result<StatBody, Problem> {
-    if request.ids.len() > MAX_STAT_IDS {
-        return Err(Problem::validation([FieldError::new(
-            "/ids",
-            format!("at most {MAX_STAT_IDS} ids are allowed"),
-        )]));
-    }
+    check_count(&request.ids)?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let mut items = Vec::new();
@@ -161,6 +254,82 @@ pub async fn batch_stat(
     }
     tx.commit().await?;
     Ok(StatBody { items, not_found })
+}
+
+/// `POST /nodes/exists`: which of up to [`MAX_STAT_IDS`] ids are still here, live or in
+/// the trash. A caller may know of a node it can view or that its account created.
+///
+/// # Errors
+///
+/// `validation` for more than [`MAX_STAT_IDS`] ids or an id that is not a Files node.
+pub async fn batch_exists(
+    ctx: &ModuleCtx,
+    principal: &stube_sdk::Principal,
+    request: StatRequest,
+) -> Result<ExistsBody, Problem> {
+    check_count(&request.ids)?;
+    let ids = request
+        .ids
+        .into_iter()
+        .map(|raw| node_id(&raw).map(|id| (id, raw)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let mut body = ExistsBody {
+        exists: Vec::new(),
+        gone: Vec::new(),
+    };
+    for (id, raw) in ids {
+        if known(ctx, &mut tx, principal, id, &raw).await? {
+            body.exists.push(raw);
+        } else {
+            body.gone.push(raw);
+        }
+    }
+    tx.commit().await?;
+    Ok(body)
+}
+
+/// Whether the node `raw` names is here and `principal` may know it.
+async fn known(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+    raw: &str,
+) -> Result<bool, Problem> {
+    let Some(chain) = Chain::load(tx, id).await? else {
+        return Ok(false);
+    };
+    if raw != global_id(chain.node().kind, id) {
+        return Ok(false);
+    }
+    // A permanent delete of a folder marks what was trashed, not all that is below it.
+    let above: Vec<Uuid> = chain.nodes().iter().map(|node| node.id).collect();
+    let purging: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = ANY($1) AND purging)",
+    )
+    .bind(above)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if purging {
+        return Ok(false);
+    }
+    let authz = ctx.authz()?;
+    let view = AuthzView { authz, principal };
+    Ok(chain.visible(tx, &view).await?.is_some())
+}
+
+fn check_count(ids: &[String]) -> Result<(), Problem> {
+    if ids.len() > MAX_STAT_IDS {
+        return Err(Problem::validation([FieldError::new(
+            "/ids",
+            format!("at most {MAX_STAT_IDS} ids are allowed"),
+        )]));
+    }
+    Ok(())
 }
 
 /// `GET /nodes/{id}/path`: the visible chain from the highest ancestor the caller sees.
@@ -357,6 +526,9 @@ async fn patch_change_in(
     }
     if moved {
         crate::dav::locks::check_rest_lock(tx, principal, parent).await?;
+    }
+    if source.space != space {
+        crate::history::leave_space(ctx, tx, principal, id).await?;
     }
     write_node(tx, principal, id, parent, space, &name).await?;
     if moved {
@@ -641,7 +813,7 @@ async fn write_node(
 ) -> Result<(), Problem> {
     sqlx::query(
         "UPDATE m_files.nodes SET parent_id = $2, space_id = $3, name = $4, name_key = $5, \
-           version = version + 1, modified_at = now(), modified_by = $6 \
+           version = core.next_version(version), modified_at = now(), modified_by = $6 \
          WHERE household_id = core.current_household() AND id = $1",
     )
     .bind(id)
@@ -703,14 +875,38 @@ pub(crate) fn node_id(raw: &str) -> Result<Uuid, Problem> {
     Ok(value.uuid())
 }
 
+#[derive(Deserialize)]
+struct StatQuery {
+    #[serde(default)]
+    private_home_only: bool,
+}
+
 /// `GET /nodes/{id}`.
 async fn stat_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
+    axum::extract::Query(query): axum::extract::Query<StatQuery>,
     if_none_match: IfNoneMatch,
 ) -> Result<Response, Problem> {
-    stat(&ctx, &principal, id, &if_none_match).await
+    let mut response = stat(
+        &ctx,
+        &principal,
+        id,
+        &if_none_match,
+        query.private_home_only,
+    )
+    .await?;
+    if query.private_home_only {
+        response
+            .headers_mut()
+            .insert("stube-private-home", http::HeaderValue::from_static("true"));
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            http::HeaderValue::from_static("no-store"),
+        );
+    }
+    Ok(response)
 }
 
 /// `POST /nodes/stat`.
@@ -722,6 +918,17 @@ async fn batch_stat_route(
     let request: StatRequest = serde_json::from_slice(&body)
         .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
     Ok(Json(batch_stat(&ctx, &principal, request).await?))
+}
+
+/// `POST /nodes/exists`.
+async fn batch_exists_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    body: Bytes,
+) -> Result<Json<ExistsBody>, Problem> {
+    let request: StatRequest = serde_json::from_slice(&body)
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    Ok(Json(batch_exists(&ctx, &principal, request).await?))
 }
 
 /// `GET /nodes/{id}/path`.
@@ -761,7 +968,11 @@ pub fn routes() -> Vec<RouteSpec> {
             Method::GET,
             "/nodes/{id}",
             get(stat_route),
-            op("statNode"),
+            OperationBuilder::new()
+                .operation_id(Some("statNode"))
+                .description(Some("With private_home_only=true, require the caller’s private Home and confirm support for guarded creation with Stube-Private-Home: true."))
+                .tag("files")
+                .build(),
         ),
         RouteSpec::new(
             1,
@@ -770,6 +981,14 @@ pub fn routes() -> Vec<RouteSpec> {
             post(batch_stat_route),
             op("batchStatNodes"),
         ),
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/nodes/exists",
+            post(batch_exists_route),
+            exists_operation(),
+        )
+        .with_components(exists_components()),
         RouteSpec::new(
             1,
             Method::GET,
@@ -786,6 +1005,60 @@ pub fn routes() -> Vec<RouteSpec> {
         )
         .with_components(patch_components()),
     ]
+}
+
+/// The `nodesExist` operation.
+fn exists_operation() -> Operation {
+    let schema = |name: &str| Content::new(Some(RefOr::Ref(Ref::from_schema_name(name))));
+    OperationBuilder::new()
+        .operation_id(Some("nodesExist"))
+        .tag("files")
+        .description(Some(
+            "Which of up to 100 file and folder IDs are still here, live or in the trash, \
+             and visible to the caller. gone does not tell a node that never was from one \
+             the caller may not see.",
+        ))
+        .request_body(Some(
+            RequestBody::builder()
+                .required(Some(Required::True))
+                .content("application/json", schema("FilesNodeIds"))
+                .build(),
+        ))
+        .response(
+            "200",
+            ApiResponse::builder()
+                .description("Every ID as sent, in one of the two lists")
+                .content("application/json", schema("FilesNodesExist"))
+                .build(),
+        )
+        .response(
+            "400",
+            crate::scan::problem_response(
+                "`validation`: more than 100 IDs, or one that is not a file or folder ID",
+            ),
+        )
+        .build()
+}
+
+/// The schemas [`exists_operation`] references.
+fn exists_components() -> Components {
+    let ids = serde_json::json!({ "type": "array", "items": { "type": "string" } });
+    let value = serde_json::json!({
+        "schemas": {
+            "FilesNodeIds": {
+                "type": "object",
+                "required": ["ids"],
+                "additionalProperties": false,
+                "properties": { "ids": ids }
+            },
+            "FilesNodesExist": {
+                "type": "object",
+                "required": ["exists", "gone"],
+                "properties": { "exists": ids, "gone": ids }
+            }
+        }
+    });
+    serde_json::from_value(value).unwrap_or_default()
 }
 
 /// The `updateNode` operation: its body, the `If-Match` precondition and the node it

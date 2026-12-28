@@ -5,17 +5,64 @@ import os
 import re
 import subprocess
 
-ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image"}
+ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill"}
 SERVER = {"rust", "architecture", "api", "image"}
 WEB = {"web", "architecture", "image"}
 
 
+def drills(path: str) -> bool:
+    """Whether a change can alter what the restore drill proves."""
+    if path.endswith(".md"):
+        return False
+    return path.startswith(("deploy/", "server/crates/stube-ops/", "server/crates/stube-db/")) or bool(
+        re.match(r"server/crates/[^/]+/migrations/", path)
+    )
+
+
+def decodes(path: str) -> bool:
+    """Whether a change can alter what the decoder tests prove: the real media programs run
+    through the real sandbox launcher (`deploy/tests/decoder_tests.sh`). Not part of `ALL`: a
+    push to main does not run them, the daily schedule of `decoder-tests.yml` does."""
+    if path.endswith(".md"):
+        return False
+    return path.startswith(
+        (
+            "server/crates/stube-sandbox/",
+            "server/crates/stube-photos-sandbox/",
+            "server/crates/stube-thumbnails/src/decode.rs",
+            "server/crates/stube-thumbnails/testdata/",
+            "server/crates/stube-image-size/",
+            "server/crates/stube-photos/src/derive/",
+            "server/crates/stube-files/testdata/pdf/",
+        )
+    ) or path in {
+        "server/crates/stube-photos/src/derive.rs",
+        "server/crates/stube-photos/src/extract.rs",
+        "server/crates/stube-files/src/pdf_text.rs",
+        "server/crates/stube-files/src/content_text.rs",
+        "server/crates/stube-files/tests/pdf_text.rs",
+        "server/crates/stube-files/src/page_reader.rs",
+        "server/crates/stube-files/tests/scan_text.rs",
+        "deploy/image/runtime-packages.txt",
+        "deploy/tests/decoder_tests.sh",
+        ".github/workflows/decoder-tests.yml",
+    }
+
+
 def affected(path: str) -> set[str]:
+    return (
+        jobs_for(path)
+        | ({"restore-drill"} if drills(path) else set())
+        | ({"decoder-tests"} if decodes(path) else set())
+    )
+
+
+def jobs_for(path: str) -> set[str]:
     if path.startswith("openspec/") or path == "scripts/check-requires.py":
         return {"specs"}
     if path == "docs/design/tokens.json":
         return {"web"}
-    if path == "docs/design/stube-mark.svg":
+    if path in {"docs/design/stube-mark.svg", "docs/design/stube-mark-candidate.svg"}:
         return {"web", "image"}
     if path.startswith("design/"):
         return {"web", "dart"}
@@ -107,7 +154,7 @@ def affected(path: str) -> set[str]:
         "t3.json",
     }:
         return set()
-    if path.startswith(("docs/", ".agents/", ".claude/", "assets/")):
+    if path.startswith(("docs/", ".agents/", ".claude/", "assets/", "website/")):
         return set()
     return ALL
 

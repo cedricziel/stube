@@ -8,7 +8,7 @@ Declares how files and folders are authorized and shared, so members can share a
 
 ### Requirement: Files authorization types
 
-Files SHALL declare `files/folder` (relations `parent`, `owner`, `editor`, `viewer`), `files/file` (`parent`, `editor`, `viewer`) and `files/mount` (`folder`). `view` SHALL be granted by `viewer`, `edit` or the parent; `edit` and `delete` by `editor` or the parent; `share` by the home root's `owner`, the parent or `core/household#manage`. Share roles SHALL be `viewer` (implies `view`) and `editor` (implies `edit`).
+Files SHALL declare `files/folder` (`parent`, `owner`, `editor`, `viewer`, `uploader`), `files/file` (`parent`, `editor`, `viewer`) and `files/mount` (`folder`). `view` SHALL be granted by `viewer`, `edit` or the parent; `edit` and `delete` by `editor` or the parent; `share` by the home root's `owner`, the parent or `core/household#manage`. Member share roles SHALL be `viewer` (implies `view`) and `editor` (implies `edit`).
 
 #### Scenario: Inherited access
 
@@ -43,6 +43,15 @@ Files SHALL NOT offer its own sharing endpoints: per-object shares and share lin
 - **WHEN** member A posts `{"object": "stube:files:folder:F", "subject": "stube:core:account:B", "role": "editor"}` to `/api/v1/shares`
 - **THEN** the response is 201 and B can upload into F
 
+#### Scenario: Rebuild a private folder share after copying
+
+- **GIVEN** A has copied a folder into Home and neither B nor C has access to the copy
+- **WHEN** A grants B alone the editor role on the copied folder
+- **THEN** B finds it in received shares, lists it, renames a copied file and replaces its contents, and A reads the edit while the source stays unchanged
+- **AND** C cannot list the folder, read the file or replace its contents even with the IDs
+- **WHEN** A revokes the only grant, B loses the received share and the same session cannot list, download or replace the file, even with a blob uploaded before revocation
+- **THEN** denied requests return 404 with problem type `urn:stube:problem:not-found` and A still reads the last permitted edit
+
 #### Scenario: Share an invisible file
 
 - **WHEN** member B posts a share for a file in member A's private home
@@ -58,9 +67,12 @@ Files SHALL NOT offer its own sharing endpoints: per-object shares and share lin
 - **WHEN** a shared folder is trashed and then restored
 - **THEN** its shares are unchanged after the restore
 
-### Requirement: Share links are view-only
+### Requirement: Viewer and submission links
 
-Files SHALL let `core/link` subjects hold only the `viewer` relation, so every share link on a file or folder grants `view` and its access token carries `files:read` only.
+Files SHALL allow `viewer` links on files and folders with only `files:read`.
+A folder also accepts `uploader` links with only `files:submit`, as defined in
+`files-guest-requests`. Creating one requires both share and edit. Neither
+permission is granted to the link.
 
 #### Scenario: Editor link refused
 
@@ -74,7 +86,7 @@ Files SHALL let `core/link` subjects hold only the `viewer` relation, so every s
 
 ### Requirement: Link principals browse and download
 
-Link principals SHALL be accepted on `GET /nodes/{id}`, `GET /nodes/{id}/path`, `POST /nodes/stat`, `GET /folders/{id}/children`, `GET /files/{id}/content` and `GET /folders/{id}/archive` for the linked node and its descendants, with breadcrumbs that stop at the linked node, and SHALL be refused with 403 and problem type `urn:stube:problem:forbidden` on every other Files route.
+Viewer link principals SHALL be accepted on `GET /nodes/{id}`, `GET /nodes/{id}/path`, `POST /nodes/stat`, `GET /folders/{id}/children`, `GET /files/{id}/content` and `GET /folders/{id}/archive` for the linked node and its descendants, with breadcrumbs that stop at the linked node, and SHALL be refused with 403 and problem type `urn:stube:problem:forbidden` on every other Files route.
 
 #### Scenario: Browse a linked folder
 

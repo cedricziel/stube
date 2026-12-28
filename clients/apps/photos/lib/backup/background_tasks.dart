@@ -14,7 +14,11 @@ enum BackgroundTaskKind {
 
   /// `dev.stube.photos.upload-events`: not a scheduled task but the wake the system gives when an
   /// upload session has something to deliver. It lasts about twenty seconds.
-  uploadEvents('dev.stube.photos.upload-events');
+  uploadEvents('dev.stube.photos.upload-events'),
+
+  /// `dev.stube.photos.share`: Android goes on with a share that was not finished when Photos
+  /// was closed (photos-share-import 7.4). An iPhone knows no such task.
+  share('dev.stube.photos.share');
 
   const BackgroundTaskKind(this.identifier);
 
@@ -98,6 +102,11 @@ final class BackgroundTasks {
     'requiresExternalPower': requiresExternalPower,
     'wifiOnly': wifiOnly,
   });
+
+  /// Android: asks for the work that goes on with unfinished shares once Photos is closed, its
+  /// own beside the backup's, on an unmetered network unless [anyNetwork].
+  Future<void> scheduleShares({required bool anyNetwork}) =>
+      _channel.invokeMethod<void>('scheduleShares', {'anyNetwork': anyNetwork});
 
   /// The person asked for a run now: every run that is going, of whatever kind, is told to stop (its
   /// launch's [BackgroundLaunch.yielded]). True when there was any; false means nothing to wait for.

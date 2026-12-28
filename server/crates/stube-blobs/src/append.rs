@@ -13,7 +13,6 @@ use axum::extract::Path;
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::{Extension, Json};
-use base64::Engine as _;
 use futures_util::StreamExt;
 use http::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use http::{Method, StatusCode};
@@ -37,7 +36,7 @@ use crate::declare::{
     header_parameter, problem_response, required_header_parameter, response_with_headers,
     upload_id_parameter,
 };
-use crate::store::{BlobStore, Commit};
+use crate::store::{BlobStore, Completing};
 use crate::upload::{
     BlobUploadCompletion, IDEMPOTENCY_KEY, INCONSISTENT_UPLOAD_LENGTH, INTEROP, INTEROP_VERSION,
     UPLOAD_COMPLETE, UPLOAD_LIMIT, UPLOAD_OFFSET,
@@ -239,7 +238,7 @@ fn locks() -> &'static Locks {
 }
 
 /// The lock of one upload, released and forgotten however the request ends.
-struct Held {
+pub(crate) struct Held {
     household: HouseholdId,
     id: Uuid,
     lock: UploadLock,
@@ -247,8 +246,9 @@ struct Held {
 }
 
 impl Held {
-    /// Takes the upload's lock without waiting, or `None` when another append holds it.
-    fn try_take(household: HouseholdId, id: Uuid) -> Option<Self> {
+    /// Takes the upload's lock without waiting, or `None` when another append (or the
+    /// expiry job) holds it.
+    pub(crate) fn try_take(household: HouseholdId, id: Uuid) -> Option<Self> {
         let lock = {
             let mut locks = locks()
                 .lock()
@@ -280,7 +280,7 @@ impl Drop for Held {
 }
 
 /// Appends the body, and completes the upload when `Upload-Complete: ?1`.
-async fn append(
+pub(crate) async fn append(
     Extension(handle): Extension<BlobsApiHandle>,
     principal: HouseholdPrincipal,
     Path(upload_id): Path<String>,
@@ -333,7 +333,12 @@ async fn append(
     if expired(store, &upload) {
         return Err(not_found());
     }
-    if upload.state != "open" {
+    if upload.state != "open"
+        || store
+            .drop_if_staging_lost(&scope, account, &upload)
+            .await
+            .map_err(Problem::from)?
+    {
         return Err(not_found());
     }
     if let Some(idem) = &replay
@@ -455,9 +460,15 @@ async fn append_body(
         store.clone(),
         scope.household(),
         account,
-        start,
+        upload.id,
         upload.length.is_none(),
     );
+    let beside = if complete && store.backend().keeps_a_copy() {
+        upload.length.map_or(0, i64::unsigned_abs)
+    } else {
+        0
+    };
+    let mut room = Room::new(store, beside);
     let mut written = 0u64;
     let mut body = body.into_data_stream();
     while let Some(chunk) = body.next().await {
@@ -485,14 +496,18 @@ async fn append_body(
         }
         // The reservation is this request's own, not the upload's running offset.
         let request_total = written.saturating_add(chunk.len() as u64);
-        if let Err(error) = quota.grow_to(request_total).await {
+        let admitted = match room.take(request_total) {
+            Ok(()) => quota.grow_to(request_total).await,
+            refused => refused,
+        };
+        if let Err(error) = admitted {
             rollback(&mut file, path, start, &mut quota).await;
             return Err(Problem::from(error));
         }
         body_digest.update(&chunk);
         if let Err(error) = file.write_all(&chunk).await {
             rollback(&mut file, path, start, &mut quota).await;
-            return Err(Problem::internal(&error));
+            return Err(disk_problem(&error));
         }
         written = written.saturating_add(chunk.len() as u64);
     }
@@ -512,16 +527,30 @@ async fn append_body(
         rollback(&mut file, path, start, &mut quota).await;
         return Err(inconsistent());
     }
-    // `flush` is what surfaces a write Tokio accepted but the OS refused; `sync_data`
-    // then makes the acknowledged bytes durable.
-    if let Err(error) = file.flush().await {
+    if let Err(error) = make_durable(&mut file, path).await {
         rollback(&mut file, path, start, &mut quota).await;
-        return Err(Problem::internal(&error));
+        return Err(disk_problem(&error));
     }
-    if let Err(error) = file.sync_data().await {
+    drop(file);
+    // Refused while the upload is still open at its old offset: a publish that fails
+    // leaves it `committing`, which a client can only start over from.
+    if complete && !store.backend().can_publish(end) {
+        let mut file = open_staged(path, start).await?;
         rollback(&mut file, path, start, &mut quota).await;
-        return Err(Problem::internal(&error));
+        return Err(Problem::from(crate::space::full()));
     }
+    commit_offset(
+        store, scope, account, upload.id, offset, end, written, &mut quota, replay,
+    )
+    .await?;
+    Ok(written)
+}
+
+/// Gets the appended bytes to disk before their offset is acknowledged.
+async fn make_durable(file: &mut tokio::fs::File, path: &std::path::Path) -> std::io::Result<()> {
+    // `flush` is what surfaces a write Tokio accepted but the OS refused.
+    file.flush().await?;
+    file.sync_data().await?;
     if let Some(dir) = path.parent() {
         match tokio::fs::File::open(dir).await {
             Ok(dir) => {
@@ -534,18 +563,14 @@ async fn append_body(
             }
         }
     }
-    drop(file);
-    commit_offset(
-        store, scope, account, upload.id, offset, end, written, &mut quota, replay,
-    )
-    .await?;
-    Ok(written)
+    Ok(())
 }
 
-/// Transfers the bytes written to the row and records the new offset.
+/// Records the new offset, keeping the reservation for the bytes written.
 ///
-/// The reservation is disarmed first: if the update's outcome is unknown, releasing could
-/// subtract bytes the row already holds, and scrub reconciles what nobody owns.
+/// The request gives up its hold on the reservation first: the row has it, and if the
+/// update's outcome is unknown, releasing could take bytes the new offset needs. What the
+/// row then holds too much goes back when the upload ends.
 #[expect(clippy::too_many_arguments, reason = "the pieces of one append")]
 async fn commit_offset(
     store: &BlobStore,
@@ -558,28 +583,14 @@ async fn commit_offset(
     quota: &mut Quota,
     replay: Option<&Idem>,
 ) -> Result<(), Problem> {
-    // Only the bytes written are transferred; the step's spare capacity goes back before
-    // another write could see it as taken.
+    // The step's spare capacity goes back before another write could see it as taken.
     quota.shrink_to(written).await;
-    let held = quota.reserved();
     quota.keep();
-    match store
-        .set_offset(
-            scope,
-            account,
-            id,
-            from,
-            i64::try_from(to).unwrap_or(i64::MAX),
-            held,
-            replay,
-        )
-        .await
-    {
+    let to = i64::try_from(to).unwrap_or(i64::MAX);
+    match store.set_offset(scope, account, id, from, to, replay).await {
         Ok(true) => Ok(()),
-        Ok(false) => {
-            rollback_quota(held, store, scope, account).await;
-            Err(Problem::core(CoreProblem::Conflict))
-        }
+        // Cancelled meanwhile, which released all the row held.
+        Ok(false) => Err(Problem::core(CoreProblem::Conflict)),
         Err(error) => {
             tracing::error!(%error, "could not record an append's offset");
             Err(Problem::from(error))
@@ -602,20 +613,8 @@ async fn rollback(
     quota.release().await;
 }
 
-/// Gives back `bytes` in a fresh transaction, logging a failure scrub will reconcile.
-async fn rollback_quota(bytes: u64, store: &BlobStore, scope: &TxScope, account: AccountId) {
-    let result = async {
-        let mut tx = store.begin(scope).await?;
-        crate::usage::unreserve(tx.conn(), scope.household(), Some(account), bytes).await?;
-        tx.commit().await.map_err(crate::store::problem)
-    };
-    if let Err(error) = result.await {
-        tracing::warn!(bytes, %error, "could not give back an append's reservation");
-    }
-}
-
-/// Completes the upload from its staged file: publishes the blob, then records the
-/// result. The reservation the row holds is released with that record.
+/// Completes the upload from its staged file. After an error the upload is still
+/// `committing`, with its reservation and staging file, for the expiry job to resume.
 #[expect(clippy::too_many_arguments, reason = "the pieces of one completion")]
 async fn complete_upload(
     store: &BlobStore,
@@ -665,37 +664,14 @@ async fn complete_upload(
             .map_err(Problem::from)?;
         return Err(problem);
     }
-    let size = staged.len;
-    let meta = store
-        .commit(Commit {
-            household: scope.household(),
-            account: Some(account),
-            staged: &staged,
-            media_type: upload.media_type.as_deref(),
-            // The row's reservation is released by `mark_complete`, not twice here.
-            reserved: 0,
-            upload: Some(id),
-        })
-        .await
-        .map_err(Problem::from)?;
-    // The same struct the single-request creation answers with, so both paths emit the
-    // declared completion contract (an RFC 3339 `claim_expires_at`).
-    let completion = BlobUploadCompletion {
-        upload_id: id.to_string(),
-        blake3: meta.hash.to_string(),
-        sha256: base64::engine::general_purpose::STANDARD.encode(meta.sha256),
-        size,
-        media_type: upload.media_type.clone(),
-        claim_expires_at: store
-            .claim_expiry(scope, account, &meta.hash)
-            .await
-            .map_err(Problem::from)?
-            .unwrap_or_else(time::OffsetDateTime::now_utc),
-    };
-    let completion =
-        serde_json::to_value(&completion).map_err(|error| Problem::internal(&error))?;
-    store
-        .mark_complete(scope, account, id, &meta.hash, size, &completion, replay)
+    let completion = store
+        .complete(
+            scope.household(),
+            account,
+            &staged,
+            upload.media_type.as_deref(),
+            Completing { id, replay },
+        )
         .await
         .map_err(Problem::from)?;
     Ok((
@@ -710,42 +686,73 @@ async fn complete_upload(
         .into_response())
 }
 
+/// The disk room one append has been cleared to fill, asked a step at a time so that it
+/// counts what other uploads wrote meanwhile. A declared length holds quota, not disk.
+struct Room<'a> {
+    store: &'a BlobStore,
+    /// What publishing this upload will need on top of the bytes still to come.
+    beside: u64,
+    cleared: u64,
+}
+
+impl<'a> Room<'a> {
+    const fn new(store: &'a BlobStore, beside: u64) -> Self {
+        Self {
+            store,
+            beside,
+            cleared: 0,
+        }
+    }
+
+    /// Clears the request to have written `total` bytes.
+    fn take(&mut self, total: u64) -> Result<(), BlobError> {
+        let Some(missing) = total.checked_sub(self.cleared).filter(|&n| n > 0) else {
+            return Ok(());
+        };
+        let free = self.store.backend().staging_available();
+        let step = missing.max(STEP);
+        if free >= step.saturating_add(self.beside) {
+            self.cleared = self.cleared.saturating_add(step);
+        } else if free >= missing.saturating_add(self.beside) {
+            self.cleared = total;
+        } else {
+            return Err(crate::space::full());
+        }
+        Ok(())
+    }
+}
+
 /// Quota held while an unknown-length append writes; a declared length was reserved at
 /// creation.
-struct Quota {
+pub(crate) struct Quota {
     store: BlobStore,
     household: HouseholdId,
     account: AccountId,
-    /// Where the upload already is: the volume holds these bytes for it too.
-    floor: u64,
-    /// Still owned by this request; cleared once the row owns the reservation.
+    upload: Uuid,
+    /// Whether this request still gives its bytes back when it fails.
     active: bool,
     bytes: u64,
 }
 
 impl Quota {
-    const fn new(
+    pub(crate) const fn new(
         store: BlobStore,
         household: HouseholdId,
         account: AccountId,
-        floor: u64,
+        upload: Uuid,
         active: bool,
     ) -> Self {
         Self {
             store,
             household,
             account,
-            floor,
+            upload,
             active,
             bytes: 0,
         }
     }
 
-    const fn reserved(&self) -> u64 {
-        if self.active { self.bytes } else { 0 }
-    }
-
-    async fn grow_to(&mut self, total: u64) -> Result<(), BlobError> {
+    pub(crate) async fn grow_to(&mut self, total: u64) -> Result<(), BlobError> {
         if !self.active {
             return Ok(());
         }
@@ -754,12 +761,6 @@ impl Quota {
         };
         let step = missing.max(STEP);
         match self.reserve(step).await {
-            // A smaller step is no help when the volume itself is the limit.
-            Err(BlobError::InsufficientStorage {
-                scope: stube_sdk::QuotaScope::Instance,
-            }) => Err(BlobError::InsufficientStorage {
-                scope: stube_sdk::QuotaScope::Instance,
-            }),
             Err(BlobError::InsufficientStorage { .. }) if step > missing => {
                 self.reserve(missing).await
             }
@@ -768,19 +769,9 @@ impl Quota {
     }
 
     async fn reserve(&mut self, bytes: u64) -> Result<(), BlobError> {
-        // The upload's staged bytes plus this request's reservation must fit the volume.
-        if self.floor.saturating_add(self.bytes).saturating_add(bytes)
-            > self.store.settings().staging_available
-        {
-            return Err(BlobError::InsufficientStorage {
-                scope: stube_sdk::QuotaScope::Instance,
-            });
-        }
-        let scope = TxScope::for_job(self.household, "core.blobs.append");
-        let quotas = self.store.settings().quotas;
-        let mut tx = self.store.begin(&scope).await?;
-        crate::usage::reserve(tx.conn(), self.household, Some(self.account), bytes, quotas).await?;
-        tx.commit().await.map_err(crate::store::problem)?;
+        self.store
+            .reserve_for_upload(self.household, self.account, self.upload, bytes)
+            .await?;
         self.bytes = self.bytes.saturating_add(bytes);
         Ok(())
     }
@@ -790,13 +781,7 @@ impl Quota {
         let Some(extra) = self.bytes.checked_sub(keep).filter(|&n| n > 0) else {
             return;
         };
-        let scope = TxScope::for_job(self.household, "core.blobs.append");
-        let result = async {
-            let mut tx = self.store.begin(&scope).await?;
-            crate::usage::unreserve(tx.conn(), self.household, Some(self.account), extra).await?;
-            tx.commit().await.map_err(crate::store::problem)
-        };
-        match result.await {
+        match self.give_back(extra).await {
             Ok(()) => self.bytes = keep,
             Err(error) => {
                 tracing::warn!(%self.household, extra, %error, "could not shrink an append's reservation");
@@ -805,27 +790,26 @@ impl Quota {
     }
 
     /// Gives back what this request reserved; the row's own reservation is untouched.
-    async fn release(&mut self) {
+    pub(crate) async fn release(&mut self) {
         if self.bytes == 0 {
             self.active = false;
             return;
         }
-        let scope = TxScope::for_job(self.household, "core.blobs.append");
-        let result = async {
-            let mut tx = self.store.begin(&scope).await?;
-            crate::usage::unreserve(tx.conn(), self.household, Some(self.account), self.bytes)
-                .await?;
-            tx.commit().await.map_err(crate::store::problem)
-        };
         // Only after the transaction committed does this request stop owning the bytes;
         // a failure stays in `bytes` so `Drop` retries it.
-        if result.await.is_ok() {
+        if self.give_back(self.bytes).await.is_ok() {
             self.bytes = 0;
             self.active = false;
         }
     }
 
-    /// Hands the reservation to the row, which now owns it.
+    async fn give_back(&self, bytes: u64) -> Result<(), BlobError> {
+        self.store
+            .release_for_upload(self.household, self.account, self.upload, bytes)
+            .await
+    }
+
+    /// Leaves the reservation with the row, whatever happens to this request.
     const fn keep(&mut self) {
         self.active = false;
     }
@@ -838,17 +822,14 @@ impl Drop for Quota {
         }
         // A request that fails outside the explicit paths still gives its bytes back.
         let store = self.store.clone();
-        let household = self.household;
-        let account = self.account;
-        let bytes = self.bytes;
+        let (household, account, upload, bytes) =
+            (self.household, self.account, self.upload, self.bytes);
         let cleanup = async move {
-            let scope = TxScope::for_job(household, "core.blobs.append");
-            if let Ok(mut tx) = store.begin(&scope).await
-                && crate::usage::unreserve(tx.conn(), household, Some(account), bytes)
-                    .await
-                    .is_ok()
+            if let Err(error) = store
+                .release_for_upload(household, account, upload, bytes)
+                .await
             {
-                let _ = tx.commit().await;
+                tracing::warn!(%household, bytes, %error, "could not give back an append's reservation");
             }
         };
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -857,13 +838,18 @@ impl Drop for Quota {
     }
 }
 
+/// A failed write of the staging file.
+fn disk_problem(error: &std::io::Error) -> Problem {
+    Problem::from(crate::space::failed("staging file", error))
+}
+
 /// Opens (or creates) the staging file at `start` bytes, discarding anything a crash left
 /// beyond the recorded offset.
 async fn open_staged(path: &std::path::Path, start: u64) -> Result<tokio::fs::File, Problem> {
     if let Some(dir) = path.parent()
         && let Err(error) = tokio::fs::create_dir_all(dir).await
     {
-        return Err(Problem::internal(&error));
+        return Err(disk_problem(&error));
     }
     let mut file = tokio::fs::OpenOptions::new()
         .create(true)
@@ -872,7 +858,7 @@ async fn open_staged(path: &std::path::Path, start: u64) -> Result<tokio::fs::Fi
         .write(true)
         .open(path)
         .await
-        .map_err(|error| Problem::internal(&error))?;
+        .map_err(|error| disk_problem(&error))?;
     let len = file
         .metadata()
         .await
@@ -956,14 +942,12 @@ fn not_found() -> Problem {
 }
 
 impl BlobStore {
-    /// Moves `upload` from `from` to `to` and adds `reserved` to its reservation, if it is
-    /// still open at `from`; `false` otherwise.
+    /// Moves `upload` from `from` to `to` if it is still open at `from`; `false` otherwise.
     ///
     /// # Errors
     ///
     /// [`BlobError::Backend`] when the database fails; the update may still have
     /// committed, so a caller must not release what it reserved on this error.
-    #[expect(clippy::too_many_arguments, reason = "the pieces of one append")]
     pub(crate) async fn set_offset(
         &self,
         scope: &TxScope,
@@ -971,23 +955,21 @@ impl BlobStore {
         id: Uuid,
         from: i64,
         to: i64,
-        reserved: u64,
         replay: Option<&Idem>,
     ) -> Result<bool, BlobError> {
         let mut tx = self.begin(scope).await?;
         let moved = sqlx::query(
             "UPDATE core.uploads \
-             SET \"offset\" = $4, reserved = reserved + $5, last_activity_at = now(), \
-                 last_idem_key = coalesce($7, last_idem_key), last_fp = coalesce($8, last_fp), \
+             SET \"offset\" = $4, last_activity_at = now(), \
+                 last_idem_key = coalesce($6, last_idem_key), last_fp = coalesce($7, last_fp), \
                  last_response = coalesce(jsonb_build_object('offset', $4), last_response) \
              WHERE household_id = $1 AND id = $2 AND account_id = $3 \
-               AND state = 'open' AND \"offset\" = $6",
+               AND state = 'open' AND \"offset\" = $5",
         )
         .bind(scope.household().uuid())
         .bind(id)
         .bind(account.uuid())
         .bind(to)
-        .bind(i64::try_from(reserved).unwrap_or(i64::MAX))
         .bind(from)
         .bind(replay.map(|idem| idem.key.as_str()))
         .bind(replay.map(|idem| idem.fingerprint.as_slice()))
@@ -1000,6 +982,7 @@ impl BlobStore {
 }
 
 /// A replayable append: its key and the fingerprint of the request that took it.
+#[derive(Debug)]
 pub(crate) struct Idem {
     pub(crate) key: String,
     pub(crate) fingerprint: Vec<u8>,
@@ -1064,66 +1047,7 @@ fn replay_response(upload: &crate::upload::Upload) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use object_store::memory::InMemory;
-    use stube_db::households::Households;
-    use stube_db::migrate::migrate;
-    use stube_db::testing::TestDb;
-
     use super::*;
-    use crate::backend::Backend;
-    use crate::store::StoreSettings;
-    use crate::usage::DefaultQuotas;
-
-    /// A store whose staging volume reports `available` free bytes.
-    async fn store(available: u64) -> (TestDb, BlobStore, HouseholdId, tempfile::TempDir) {
-        let test_db = TestDb::new().await.unwrap();
-        migrate(
-            test_db.db(),
-            &[stube_db::core_migrations(), crate::migrations()],
-        )
-        .await
-        .unwrap();
-        let household = Households::new(test_db.db().clone())
-            .create("H")
-            .await
-            .unwrap()
-            .id;
-        let staging = tempfile::tempdir().unwrap();
-        let store = BlobStore::new(
-            test_db.db().clone(),
-            Backend::from_parts(Arc::new(InMemory::new()), staging.path().to_owned())
-                .with_available_space(available),
-            StoreSettings {
-                max_size: 1 << 30,
-                claim_ttl: std::time::Duration::from_secs(86_400),
-                upload_expiry: std::time::Duration::from_secs(86_400),
-                staging_available: u64::MAX,
-                quotas: DefaultQuotas {
-                    household: crate::config::Quota::Unlimited,
-                    account: crate::config::Quota::Unlimited,
-                },
-            },
-        );
-        (test_db, store, household, staging)
-    }
-
-    #[tokio::test]
-    async fn an_append_past_the_staging_volume_keeps_the_step_from_masking_it() {
-        let (_db, store, household, _staging) = store(150).await;
-        // The upload already holds 100 bytes; 60 more would not fit.
-        let mut quota = Quota::new(store, household, AccountId::new(), 100, true);
-
-        let error = quota.grow_to(60).await.unwrap_err();
-
-        assert_eq!(
-            error,
-            BlobError::InsufficientStorage {
-                scope: stube_sdk::QuotaScope::Instance
-            }
-        );
-    }
 
     fn append_route() -> RouteSpec {
         routes(&BlobsApiHandle::default(), 1 << 20).remove(0)

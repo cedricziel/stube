@@ -41,6 +41,10 @@ class FakePorts {
 
   /// The Continue ports, present only when [withContinuing] is set before [ports] is first read.
   bool withContinuing = false;
+
+  /// How the form names the phone in "Keep backing up automatically", set before [ports] is first
+  /// read; null does not offer the choice.
+  String? automaticPhone;
   Object continueSession = Object();
   final finds = <Completer<ExistingDeviceFolders>>[];
   final findScopes = <AccountScope>[];
@@ -56,6 +60,7 @@ class FakePorts {
   final continueStartReplies = <Completer<void>>[];
 
   late final PhotosBackupOnboardingPorts ports = PhotosBackupOnboardingPorts(
+    automaticPhone: automaticPhone,
     continuing: !withContinuing
         ? null
         : PhotosBackupContinuePorts(

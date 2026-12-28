@@ -170,6 +170,7 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
                     policy: live.choice.policy,
                     since: live.choice.since,
                     albums: live.choice.albums,
+                    sharedAlbums: live.choice.sharedAlbums,
                     access: live.access,
                   ),
                 );

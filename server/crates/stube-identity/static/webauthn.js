@@ -1,6 +1,7 @@
 // Passkey sign-in for /login (button) and /login/password (autofill, where
 // the browser supports conditional mediation). Everything else on the
-// sign-in pages works without JavaScript.
+// sign-in pages works without JavaScript, so the pages are written for that and
+// this script rewords them where a passkey can be used.
 "use strict";
 
 (() => {
@@ -101,6 +102,32 @@
     }
   };
 
+  // Asks the authenticator for a passkey; null when the person cancels.
+  const createPasskey = async (publicKey) => {
+    publicKey.challenge = b64urlToBytes(publicKey.challenge);
+    publicKey.user.id = b64urlToBytes(publicKey.user.id);
+    for (const credential of publicKey.excludeCredentials || []) {
+      credential.id = b64urlToBytes(credential.id);
+    }
+    let created;
+    try {
+      created = await navigator.credentials.create({ publicKey });
+    } catch {
+      showError("No passkey was added.");
+      return null;
+    }
+    return {
+      id: created.id,
+      rawId: bytesToB64url(created.rawId),
+      type: created.type,
+      response: {
+        attestationObject: bytesToB64url(created.response.attestationObject),
+        clientDataJSON: bytesToB64url(created.response.clientDataJSON),
+      },
+      extensions: created.getClientExtensionResults(),
+    };
+  };
+
   const register = async () => {
     const csrf = document.getElementById("passkey-register-csrf").value;
     const name = document.getElementById("passkey-name").value;
@@ -113,38 +140,59 @@
       showError(start.body.message || "A passkey cannot be added right now.");
       return;
     }
-    const publicKey = start.body.options.publicKey;
-    publicKey.challenge = b64urlToBytes(publicKey.challenge);
-    publicKey.user.id = b64urlToBytes(publicKey.user.id);
-    for (const credential of publicKey.excludeCredentials || []) {
-      credential.id = b64urlToBytes(credential.id);
-    }
-    let created;
-    try {
-      created = await navigator.credentials.create({ publicKey });
-    } catch {
-      showError("No passkey was added.");
-      return;
-    }
+    const credential = await createPasskey(start.body.options.publicKey);
+    if (!credential) return;
     const finish = await postJson("/account/security/passkeys/finish", {
       csrf,
       ceremony: start.body.ceremony,
       name,
-      credential: {
-        id: created.id,
-        rawId: bytesToB64url(created.rawId),
-        type: created.type,
-        response: {
-          attestationObject: bytesToB64url(created.response.attestationObject),
-          clientDataJSON: bytesToB64url(created.response.clientDataJSON),
-        },
-        extensions: created.getClientExtensionResults(),
-      },
+      credential,
     });
     if (finish.ok || finish.body.redirect) {
       window.location.assign(finish.body.redirect || "/account/security");
     } else {
       showError(finish.body.message || "That passkey could not be added.");
+    }
+  };
+
+  // On an invitation page the account does not exist until the passkey is saved.
+  const signUp = async (action) => {
+    const username = document.getElementById("username");
+    const displayName = document.getElementById("display_name");
+    if (!username.reportValidity() || !displayName.reportValidity()) return;
+    const start = await postJson(`${action}/passkey/start`, {
+      username: username.value,
+      display_name: displayName.value,
+    });
+    if (!start.ok || !start.body.options || !start.body.options.publicKey) {
+      showError(start.body.message || "A passkey cannot be added right now.");
+      return;
+    }
+    const credential = await createPasskey(start.body.options.publicKey);
+    if (!credential) return;
+    const finish = await postJson(`${action}/passkey/finish`, {
+      ceremony: start.body.ceremony,
+      credential,
+    });
+    if (finish.ok) {
+      window.location.assign(finish.body.redirect || "/");
+    } else {
+      showError(finish.body.message || "That passkey could not be added.");
+    }
+  };
+
+  // Shows a passkey button as the page's main way, in words that name it.
+  const offerPasskey = (button) => {
+    button.hidden = false;
+    button.classList.add("primary");
+    for (const other of document.querySelectorAll("[data-yields-to-passkey]")) {
+      other.classList.remove("primary");
+    }
+    for (const element of document.querySelectorAll("[data-passkey-only]")) {
+      element.hidden = false;
+    }
+    for (const element of document.querySelectorAll("[data-passkey-text]")) {
+      element.textContent = element.dataset.passkeyText;
     }
   };
 
@@ -155,9 +203,14 @@
       registerButton.hidden = false;
       registerButton.addEventListener("click", register);
     }
+    const signUpButton = document.getElementById("invite-passkey");
+    if (signUpButton) {
+      offerPasskey(signUpButton);
+      signUpButton.addEventListener("click", () => signUp(signUpButton.dataset.action));
+    }
     const button = document.getElementById("passkey-sign-in");
     if (button) {
-      button.hidden = false;
+      offerPasskey(button);
       button.addEventListener("click", () => signIn("optional"));
     }
     const autofill = document.querySelector('input[autocomplete~="webauthn"]');

@@ -87,12 +87,13 @@ const dialog = () => {
   if (!found) throw new Error("no viewer");
   return found;
 };
-const controls = () => [...dialog().querySelectorAll<HTMLElement>(".actions button")];
+const controls = () => [...dialog().querySelectorAll<HTMLElement>(".head button, .actions button")];
 const name = (el: Element) => el.getAttribute("aria-label") ?? el.textContent.trim();
 const SLACK = 0.5;
 
 /** Every control of the viewer for an owner of a photo that shows all of them. */
 const EVERY = [
+  "Close",
   "Info",
   "Play Live Photo",
   "Zoom",
@@ -102,7 +103,6 @@ const EVERY = [
   "Download original",
   "Previous photo",
   "Next photo",
-  "Close",
 ];
 
 describe.each([375, 390, 414, 1280])("The viewer's controls at %i px", (width) => {

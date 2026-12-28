@@ -52,6 +52,139 @@ void main() {
     expect(find.text('Page 4'), findsOneWidget);
   });
 
+  testWidgets('a count behind More shows on More and in its list', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final count = ValueNotifier(0);
+    addTearDown(count.dispose);
+    await tester.pumpWidget(
+      app(
+        StubeScaffold(
+          current: 0,
+          onSelected: (_) {},
+          destinations: [
+            ...destinations(4),
+            StubeDestination(
+              label: 'Photos',
+              icon: 'photos',
+              page: const SizedBox.shrink(),
+              newCount: count,
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(find.byType(Badge), findsNothing);
+    count.value = 2;
+    await tester.pump();
+    expect(find.bySemanticsLabel(RegExp('2 new')), findsOneWidget);
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'Photos'),
+        matching: find.text('2'),
+      ),
+      findsOneWidget,
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('scaffold_gives_its_bar_up_without_remounting_the_page', (
+    tester,
+  ) async {
+    final page = GlobalKey();
+    Widget scaffold({required bool showBar}) => app(
+      StubeScaffold(
+        showBar: showBar,
+        onSelected: (_) {},
+        destinations: [
+          StubeDestination(
+            label: 'Albums',
+            icon: 'grid',
+            page: SizedBox.expand(key: page),
+          ),
+          ...destinations(1),
+        ],
+      ),
+    );
+    await tester.pumpWidget(scaffold(showBar: true));
+    expect(find.byType(AppBar), findsOneWidget);
+    final before = page.currentContext;
+
+    await tester.pumpWidget(scaffold(showBar: false));
+    expect(find.byType(AppBar), findsNothing);
+    expect(page.currentContext, same(before));
+    expect(tester.getTopLeft(find.byKey(page)).dy, 0);
+  });
+
+  testWidgets('the_bar_follows_the_scrolling_of_its_own_destination', (
+    tester,
+  ) async {
+    var current = 0;
+    Widget page(int index) => TickerMode(
+      enabled: index == current,
+      child: ListView(
+        key: ValueKey<int>(index),
+        children: const [SizedBox(height: 3000)],
+      ),
+    );
+    await tester.pumpWidget(
+      app(
+        StatefulBuilder(
+          builder: (context, setState) {
+            final pages = IndexedStack(
+              key: const ValueKey<String>('pages'),
+              index: current,
+              children: [page(0), page(1)],
+            );
+            return StubeScaffold(
+              current: current,
+              onSelected: (index) => setState(() => current = index),
+              destinations: [
+                StubeDestination(label: 'Library', icon: 'photos', page: pages),
+                StubeDestination(label: 'Albums', icon: 'folder', page: pages),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    double bar() => tester
+        .widget<Material>(
+          find
+              .descendant(
+                of: find.byType(AppBar),
+                matching: find.byType(Material),
+              )
+              .first,
+        )
+        .elevation;
+    Future<void> open(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    final atTop = bar();
+    await open('Albums');
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    final scrolled = bar();
+    expect(scrolled, isNot(atTop));
+
+    await open('Library');
+    expect(bar(), atTop);
+    await open('Albums');
+    expect(bar(), scrolled);
+    await tester.drag(find.byType(ListView), const Offset(0, 600));
+    await tester.pumpAndSettle();
+    expect(bar(), atTop);
+  });
+
   testWidgets('scaffold_shows_every_destination_up_to_four', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
@@ -234,6 +367,46 @@ void main() {
       findsNothing,
     );
     expect(tester.widget<AppBar>(find.byType(AppBar)).title, isNull);
+  });
+
+  testWidgets('scaffold_offers_back_only_for_the_destination_that_has_one', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var back = 0;
+    var current = 0;
+    await tester.pumpWidget(
+      app(
+        StatefulBuilder(
+          builder: (context, setState) => StubeScaffold(
+            current: current,
+            onSelected: (index) => setState(() => current = index),
+            destinations: <StubeDestination>[
+              StubeDestination(
+                label: 'Files',
+                icon: 'grid',
+                page: const Text('A file'),
+                onBack: () => back++,
+              ),
+              const StubeDestination(
+                label: 'Settings',
+                icon: 'settings',
+                page: Text('Rows'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byTooltip('Back'));
+    expect(back, 1);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Back'), findsNothing);
   });
 
   testWidgets('scaffold_shows_the_destination_title_beside_the_rail', (

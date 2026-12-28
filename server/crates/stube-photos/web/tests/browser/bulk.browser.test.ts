@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { screen, waitFor } from "@testing-library/svelte";
-import { userEvent } from "vitest/browser";
+import { screen, waitFor, within } from "@testing-library/svelte";
+import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import { pageStatus } from "../status.ts";
@@ -36,6 +36,7 @@ const mounted: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of mounted.splice(0)) cleanup();
   document.body.replaceChildren();
+  return page.viewport(414, 896);
 });
 
 const json = (body: unknown, etag: string) =>
@@ -92,13 +93,22 @@ function start(items: Tile[], route = "/") {
   mounted.push(() => {
     void handle.unmount();
   });
+  return ctx;
 }
 
 const options = () => document.querySelectorAll('[role="option"]');
 
+/** Along the toolbar, one arrow at a time, to the control with this name. */
+async function arrowTo(name: string): Promise<void> {
+  for (let step = 0; step < 8 && document.activeElement?.textContent.trim() !== name; step += 1)
+    await userEvent.keyboard("{ArrowRight}");
+}
+
 describe("Photos bulk state in a real browser", () => {
   it("bulk_favourite_by_keyboard", async () => {
-    start([tile(1), tile(2), tile(3)]);
+    // Wide enough that the bar keeps Favourite out of "More".
+    await page.viewport(1280, 844);
+    const ctx = start([tile(1), tile(2), tile(3)]);
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
@@ -111,6 +121,9 @@ describe("Photos bulk state in a real browser", () => {
     });
     // Back from the grid to the toolbar, whose one tab stop is its action.
     await userEvent.tab({ shift: true });
+    // Past the month jump, which stands after the bar on a wide window.
+    await userEvent.tab({ shift: true });
+    await arrowTo("Favourite");
     const favourite = screen.getByRole("button", { name: "Favourite" });
     await waitFor(() => {
       expect(document.activeElement).toBe(favourite);
@@ -119,7 +132,7 @@ describe("Photos bulk state in a real browser", () => {
     await userEvent.keyboard("{Enter}");
 
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Favourited 2 photos");
+      expect(ctx.calls.toast.at(-1)?.message).toBe("Favourited 2 photos");
     });
     // Every selected photo was sent, so select mode ended and the grid has the focus.
     await waitFor(() => {
@@ -137,7 +150,8 @@ describe("Photos bulk state in a real browser", () => {
 
   it("bulk_archive_by_keyboard_focus_and_status", async () => {
     const first = tile(1);
-    start([first, tile(2), tile(3)]);
+    await page.viewport(1280, 800);
+    const ctx = start([first, tile(2), tile(3)]);
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
@@ -150,19 +164,22 @@ describe("Photos bulk state in a real browser", () => {
     });
     // Back from the grid to the toolbar, then along it to Archive.
     await userEvent.tab({ shift: true });
+    // Past the month jump, which stands after the bar on a wide window.
+    await userEvent.tab({ shift: true });
+    await arrowTo("Favourite");
     const favourite = screen.getByRole("button", { name: "Favourite" });
     await waitFor(() => {
       expect(document.activeElement).toBe(favourite);
     });
     await userEvent.keyboard("{ArrowRight}");
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Archive" }));
+      expect(document.activeElement).toBe(within(screen.getByRole("toolbar")).getByRole("button", { name: "Archive" }));
     });
 
     await userEvent.keyboard(" ");
 
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Archived 2 photos");
+      expect(ctx.calls.toast.at(-1)?.message).toBe("Archived 2 photos");
     });
     await waitFor(() => {
       expect(options()).toHaveLength(1);
@@ -181,7 +198,7 @@ describe("Photos bulk state in a real browser", () => {
   });
 
   it("bulk_unfavourite_all_focuses_view_radio", async () => {
-    start([tile(1), tile(2), tile(3)].map((item) => ({ ...item, favourite: true })), "/?view=favourites");
+    const ctx = start([tile(1), tile(2), tile(3)].map((item) => ({ ...item, favourite: true })), "/?view=favourites");
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
@@ -192,15 +209,21 @@ describe("Photos bulk state in a real browser", () => {
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("3 selected");
     });
+    // Back to the toolbar; on a narrow screen Unfavourite may be in "More".
     await userEvent.tab({ shift: true });
-    await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Unfavourite" }));
-    });
+    if (screen.queryByRole("button", { name: "Unfavourite" })) {
+      await arrowTo("Unfavourite");
+      await userEvent.keyboard("{Enter}");
+    } else {
+      await userEvent.keyboard("{End}{Enter}");
+      await waitFor(() => {
+        expect(document.activeElement?.textContent.trim()).toBe("Unfavourite");
+      });
+      await userEvent.keyboard("{Enter}");
+    }
 
-    await userEvent.keyboard("{Enter}");
-
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Unfavourited 3 photos");
+      expect(ctx.calls.toast.at(-1)?.message).toBe("Unfavourited 3 photos");
     });
     // Nothing is left in the view, so the focus goes to the view's own radio.
     await waitFor(() => {

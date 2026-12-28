@@ -249,6 +249,14 @@ pub struct AuthzTypeDef {
     /// the check and list closures but not in the visibility closure, so writing them
     /// does not move the household ACL epoch (authorization D16).
     pub structural_relations: Vec<String>,
+    /// Relations that grant guests nothing through their account: a `core/account` tuple
+    /// on one is ignored while the account is a guest of the household, also when it
+    /// became one after the tuple was written. They accept neither `core/household#view`
+    /// nor a group, which guests can be part of.
+    pub members_only_relations: Vec<String>,
+    /// Whether a member may leave a share with the household of an object of this type:
+    /// that share then grants them nothing, and every other member what it did before.
+    pub leavable: bool,
     /// Terms the builder could not parse.
     pub errors: Vec<TermError>,
 }
@@ -264,6 +272,8 @@ impl AuthzTypeDef {
             visibility: String::new(),
             share_roles: Vec::new(),
             structural_relations: Vec::new(),
+            members_only_relations: Vec::new(),
+            leavable: false,
             errors: Vec::new(),
         }
     }
@@ -279,6 +289,22 @@ impl AuthzTypeDef {
             name: name.into(),
             allowed: allowed.into_iter().collect(),
         });
+        self
+    }
+
+    /// Marks `name` as a members-only relation: see
+    /// [`AuthzTypeDef::members_only_relations`]. Its share roles need to accept accounts
+    /// only, not every sharee.
+    #[must_use]
+    pub fn members_only_relation(mut self, name: impl Into<String>) -> Self {
+        self.members_only_relations.push(name.into());
+        self
+    }
+
+    /// Lets a member leave a household share of this type: see [`AuthzTypeDef::leavable`].
+    #[must_use]
+    pub fn leavable(mut self) -> Self {
+        self.leavable = true;
         self
     }
 
@@ -770,7 +796,9 @@ pub trait Authz: Send + Sync {
         permission: &'a str,
     ) -> BoxFuture<'a, Result<Vec<SubjectRef>, AuthzError>>;
 
-    /// Adds and removes tuples in the transaction's household; all or nothing.
+    /// Adds and removes tuples in the transaction's household, all or nothing.
+    /// Even an empty batch serializes with household authorization writes through
+    /// commit, so a caller can check the audience before publishing private data.
     fn write<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

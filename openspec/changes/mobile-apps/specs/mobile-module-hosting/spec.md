@@ -151,6 +151,12 @@ The host page SHALL carry a `Content-Security-Policy` meta element equal to the 
 - **WHEN** a files bundle in the webview sends a mutating same-origin request
 - **THEN** the gateway accepts it on both platforms, and a request without the CSRF header answers 403 `urn:stube:problem:forbidden`
 
+#### Scenario: Another hosted module replaces the shared session
+
+- **WHEN** a person opens Files, opens a second hosted module with another handoff in the same cookie store, then returns to Files
+- **THEN** both modules can make authorized writes with the current session's CSRF token without remounting
+- **AND** a host sends no write if the current account or household differs from the one verified at mount, and a revoked session cannot authorize a write
+
 ### Requirement: The bridge implements every ModuleContext member
 
 The host page SHALL mount a module bundle with a `ctx` implementing every member of the web `ModuleContext` and `BackgroundContext` for the bundle's contract version, with `contractVersion` as a string (`"1.0.0"`), `window.presentation` `"fullscreen"`, and module-relative `route` and `navigate`. Only `dnd.draggable` and `dnd.dropTarget` MAY answer "unsupported"; `dnd.offer` SHALL open a native "Send to…" sheet.
@@ -320,7 +326,7 @@ The bridge SHALL implement `ctx.objects.open` for an object the module itself sh
 
 ### Requirement: A module saves a file through the platform save dialog
 
-The bridge SHALL implement `ctx.objects.save` for a `files/file` object, so the hosted Files viewer's existing Download control saves where the person chooses in the platform's own save dialog. The page SHALL supply only the global id. The app SHALL read the content with its own session into a temporary cache file, never through the page, and delete that file after every outcome.
+The bridge SHALL implement `ctx.objects.save` for a `files/file` object or a `files/folder` archive, so the hosted Files viewer's existing Download control saves where the person chooses in the platform's own save dialog. The page SHALL supply only the global id. The app SHALL read the content with its own session into a temporary cache file, never through the page, and delete that file after every outcome.
 
 #### Scenario: Same-named files stay separate
 
@@ -344,7 +350,7 @@ The bridge SHALL implement `ctx.objects.save` for a `files/file` object, so the 
 
 #### Scenario: The page supplies more than an id
 
-- **WHEN** a bundle passes a URL, a path, a name or bytes, or an id that is not a global `files/file` id
+- **WHEN** a bundle passes a URL, a path, a name or bytes, or an id that is not a global `files/file` or `files/folder` id
 - **THEN** only a valid id is used, the name comes from the lookup, and anything else is refused as `invalid-argument` or `unsupported` before any request
 
 #### Scenario: One save at a time
@@ -438,6 +444,11 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 - **WHEN** a web module requests the camera for the first time
 - **THEN** the app asks "Allow Files to use the camera?" and grants it only if the person agrees, remembering the choice per module
 
+#### Scenario: A module asks for a picture on Android
+
+- **WHEN** the person taps "Choose photo" for a contact, and the mounted Contacts page is the verified page of the active account and household
+- **THEN** the system document picker opens for one picture, under the same limits as Files' "Upload files", and only the chosen picture reaches the page
+
 #### Scenario: Sign-in page inside the webview
 
 - **WHEN** a module page navigates to `/oauth/authorize`
@@ -455,7 +466,7 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 
 #### Scenario: Unsupported scheme
 
-- **WHEN** a module page navigates to a `javascript:`, `data:`, `file:`, `intent:`, `tel:` or `mailto:` URL, or to a URL that carries credentials
+- **WHEN** a module page navigates to a `javascript:`, `data:`, `file:`, `intent:` or `sms:` URL, or to a URL that carries credentials
 - **THEN** the webview refuses it and nothing else opens
 
 #### Scenario: Handoff URL stays in the webview's own request
@@ -467,6 +478,26 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 
 - **WHEN** the server answers the webview 401 from its own origin after the app's session family was revoked
 - **THEN** the webview's cookies are cleared, its page is blank and the app shows "Sign in again"; a 401 from another origin changes nothing
+
+### Requirement: Calls and mails open the phone's own app
+
+When a person taps, or activates with a key, a `tel:` or `mailto:` link of the module's own page that holds one number or one address and nothing else, the app SHALL open it with the platform's own app and SHALL keep the webview on the module. A script, a frame or a redirect SHALL NOT be able to open one.
+
+#### Scenario: Call or write to a person
+
+- **WHEN** a person taps a `tel:` or `mailto:` link of a module page
+- **THEN** the webview stays on the module and the phone's own app opens with that number or address
+- **AND** a link that carries more than a number or one address is refused and nothing opens
+
+#### Scenario: Script starts a call
+
+- **WHEN** a script clicks such a link, navigates to one or asks the app's bridge without the key of the page, or a frame or a redirect leads to one
+- **THEN** nothing opens and the webview stays on the module
+
+#### Scenario: Link that asks for a new window
+
+- **WHEN** a person taps a link with `target="_blank"` to another site
+- **THEN** the site opens in the platform browser, on iPhone as on Android, and the webview stays on the module
 
 ### Requirement: Background surfaces stay alive
 

@@ -33,10 +33,11 @@ use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::search::{Search, SearchError, SearchPage, SearchQuery};
 use stube_sdk::settings::{EffectiveSettings, Settings};
+use stube_sdk::thumbnails::{Thumbnail, Thumbnails};
 use stube_sdk::{
     AccountId, Authz, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange,
     ByteStream, Capability, Content, ContentRead, CoreProblem, GlobalId, Grant, HouseholdId,
-    Manifest, Module, Principal, Problem, PutReceipt,
+    Manifest, Module, Principal, Problem, PutReceipt, StorageSpace,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -247,6 +248,41 @@ pub fn context_with_services(
     settings: Arc<dyn Settings>,
     jobs: Arc<dyn Jobs>,
 ) -> ModuleCtx {
+    build_context(
+        db,
+        blobs,
+        section,
+        settings,
+        jobs,
+        Arc::new(FakeThumbnails::default()),
+    )
+}
+
+/// [`context_with`] whose previews `thumbnails` answers.
+#[must_use]
+pub fn context_with_thumbnails(
+    db: &Db,
+    blobs: Arc<dyn Blobs>,
+    thumbnails: Arc<dyn Thumbnails>,
+) -> ModuleCtx {
+    build_context(
+        db,
+        blobs,
+        serde_json::Value::Null,
+        Arc::new(FixedSettings::default()),
+        Arc::new(FakeJobs::default()),
+        thumbnails,
+    )
+}
+
+fn build_context(
+    db: &Db,
+    blobs: Arc<dyn Blobs>,
+    section: serde_json::Value,
+    settings: Arc<dyn Settings>,
+    jobs: Arc<dyn Jobs>,
+    thumbnails: Arc<dyn Thumbnails>,
+) -> ModuleCtx {
     let events = Arc::new(RecordedEvents::default());
     let manifest: Manifest = stube_files::Files::default().manifest();
     // The admin listing reports each mount path's presence as startup found it.
@@ -270,9 +306,16 @@ pub fn context_with_services(
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events)
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
+    .service::<dyn stube_sdk::scratch::Scratch>(
+        Capability::Scratch,
+        Arc::new(stube_testkit::fakes::TempScratch::new()),
+    )
     .service::<dyn Jobs>(Capability::Jobs, jobs)
+    .service::<dyn Thumbnails>(Capability::Thumbnails, thumbnails)
     .content(Arc::new(NoContent))
+    .notify(Arc::new(NoNotify))
     .changes(Arc::new(PgChanges::new(
         sealer(),
         Arc::new(AuthzEpoch::new(authz)),
@@ -319,9 +362,16 @@ pub fn context_with_recorders(
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events_service)
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
+    .service::<dyn stube_sdk::scratch::Scratch>(
+        Capability::Scratch,
+        Arc::new(stube_testkit::fakes::TempScratch::new()),
+    )
     .service::<dyn Jobs>(Capability::Jobs, jobs_service)
+    .service::<dyn Thumbnails>(Capability::Thumbnails, Arc::new(FakeThumbnails::default()))
     .content(Arc::new(NoContent))
+    .notify(Arc::new(NoNotify))
     .changes(Arc::new(PgChanges::new(
         sealer(),
         Arc::new(AuthzEpoch::new(authz)),
@@ -718,9 +768,28 @@ impl Jobs for FakeJobs {
 #[derive(Debug, Default)]
 pub struct FakeBlobs {
     files: std::sync::Mutex<Stored>,
+    space: OnceLock<StorageSpace>,
+    space_broken: std::sync::atomic::AtomicBool,
+    space_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeBlobs {
+    /// The space the store reports from now on; it reports none before.
+    pub fn set_space(&self, space: StorageSpace) {
+        let _ = self.space.set(space);
+    }
+
+    /// Makes every later space lookup fail.
+    pub fn break_space(&self) {
+        self.space_broken
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How often the space was looked up.
+    pub fn space_reads(&self) -> usize {
+        self.space_reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Stores `bytes` under the arbitrary `hash` and returns the `bytea` a node row keeps.
     pub fn store(&self, hash: [u8; 32], bytes: &[u8], media_type: Option<&str>) -> Vec<u8> {
         let hash = BlobHash::from_bytes(hash);
@@ -737,6 +806,20 @@ fn never_written() -> BlobError {
 }
 
 impl Blobs for FakeBlobs {
+    fn space<'a>(
+        &'a self,
+        _: &'a TxScope,
+    ) -> BoxFuture<'a, Result<Option<StorageSpace>, BlobError>> {
+        Box::pin(async {
+            self.space_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if self.space_broken.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(BlobError::Backend("the usage rows are unreadable".into()));
+            }
+            Ok(self.space.get().copied())
+        })
+    }
+
     fn put<'a>(
         &'a self,
         _: &'a TxScope,
@@ -835,18 +918,48 @@ impl Storage {
         )
     }
 
+    /// A store that takes no file larger than `bytes` bytes.
+    #[must_use]
+    pub fn with_max_size(db: &Db, bytes: u64) -> Self {
+        let quotas = DefaultQuotas {
+            household: Quota::Unlimited,
+            account: Quota::Unlimited,
+        };
+        Self::build(db, quotas, bytes, std::time::Duration::from_secs(86_400))
+    }
+
+    /// A store that gives an upload `expiry` to finish.
+    #[must_use]
+    pub fn with_upload_expiry(db: &Db, expiry: std::time::Duration) -> Self {
+        let quotas = DefaultQuotas {
+            household: Quota::Unlimited,
+            account: Quota::Unlimited,
+        };
+        Self::build(db, quotas, 1 << 30, expiry)
+    }
+
     fn new(db: &Db, quotas: DefaultQuotas) -> Self {
+        Self::build(db, quotas, 1 << 30, std::time::Duration::from_secs(86_400))
+    }
+
+    fn build(
+        db: &Db,
+        quotas: DefaultQuotas,
+        max_size: u64,
+        upload_expiry: std::time::Duration,
+    ) -> Self {
         let staging = tempfile::tempdir().unwrap();
         let backend = Backend::in_memory(staging.path().to_owned());
         let store = BlobStore::new(
             db.clone(),
             backend,
             StoreSettings {
-                max_size: 1 << 30,
+                max_size,
                 claim_ttl: std::time::Duration::from_secs(86_400),
-                upload_expiry: std::time::Duration::from_secs(86_400),
-                staging_available: u64::MAX,
+                upload_expiry,
                 quotas,
+                gc_grace: std::time::Duration::from_secs(7 * 86_400),
+                gc_delete: true,
             },
         );
         Self {
@@ -864,8 +977,43 @@ impl Storage {
         )
     }
 
+    /// Whether a caller can renew a claim using a charged reference.
+    pub async fn can_claim(&self, actor: &Principal, hash: BlobHash) -> bool {
+        let scope = TxScope::from_principal(actor).unwrap();
+        !self
+            .store
+            .check(&scope, actor.account_id().unwrap(), &[hash])
+            .await
+            .unwrap()
+            .is_empty()
+    }
+
+    /// Collect unreferenced blobs in the disposable store.
+    pub async fn collect(&self) -> i64 {
+        self.store.collect_garbage(&|| false).await.unwrap().removed
+    }
+
+    /// Releases what lapsed claims still charge, as the expiry job does.
+    pub async fn expire_claims(&self) {
+        self.store.expire_claims().await.unwrap();
+    }
+
     /// Uploads `bytes` as `p`, leaving the claim the create route needs.
     pub async fn upload(&self, p: &Principal, bytes: &[u8], media_type: Option<&str>) -> BlobHash {
+        self.try_upload(p, bytes, media_type).await.unwrap()
+    }
+
+    /// [`Storage::upload`] for a test that expects the store to refuse.
+    ///
+    /// # Errors
+    ///
+    /// The store's refusal.
+    pub async fn try_upload(
+        &self,
+        p: &Principal,
+        bytes: &[u8],
+        media_type: Option<&str>,
+    ) -> Result<BlobHash, BlobError> {
         let scope = TxScope::from_principal(p).unwrap();
         let body: ByteStream = Box::pin(futures_util::stream::iter([Ok(Bytes::copy_from_slice(
             bytes,
@@ -873,9 +1021,7 @@ impl Storage {
         self.handle()
             .put(&scope, body, None, media_type)
             .await
-            .unwrap()
-            .0
-            .hash
+            .map(|(put, _)| put.hash)
     }
 }
 
@@ -936,6 +1082,27 @@ impl Sealer for PlainSealer {
 
     fn derive(&self, _: &str, _: &[u8]) -> DerivedKey {
         DerivedKey::new(Arc::new(PlainSealer))
+    }
+}
+
+/// No test here reads a notice; `notices` has its own inbox.
+struct NoNotify;
+
+impl stube_sdk::notify::Notify for NoNotify {
+    fn send<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::notify::NewNotification,
+    ) -> BoxFuture<'a, Result<stube_sdk::notify::SendOutcome, stube_sdk::notify::NotifyError>> {
+        Box::pin(async { Ok(stube_sdk::notify::SendOutcome::Suppressed) })
+    }
+
+    fn mark_subject_read<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::notify::SubjectRead,
+    ) -> BoxFuture<'a, Result<u64, stube_sdk::notify::NotifyError>> {
+        Box::pin(async { Ok(0) })
     }
 }
 
@@ -1042,6 +1209,10 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
+    registry.provide(Capability::Scratch);
+    registry.provide(Capability::Thumbnails);
+    registry.provide(Capability::Notify);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1053,6 +1224,12 @@ pub fn app_with_authenticators(
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
     let verifiers = stube_gateway::Verifiers::builder()
@@ -1135,6 +1312,10 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
+    registry.provide(Capability::Scratch);
+    registry.provide(Capability::Thumbnails);
+    registry.provide(Capability::Notify);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1146,6 +1327,12 @@ pub fn contributions() -> stube_sdk::AllContributions {
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
     stube_sdk::contributions::collect(&order, &validators)
         .unwrap()
         .contributions
@@ -1465,4 +1652,164 @@ pub async fn send_raw(
         headers,
         String::from_utf8_lossy(&bytes).into_owned(),
     )
+}
+
+/// A thumbnail service that answers what a test sets and records what it was asked.
+#[derive(Debug, Default)]
+pub struct FakeThumbnails {
+    answer: std::sync::Mutex<Option<Thumbnail>>,
+    full: std::sync::atomic::AtomicBool,
+    asked: std::sync::Mutex<Vec<(GlobalId, BlobHash, String)>>,
+}
+
+impl FakeThumbnails {
+    /// What every later request answers; nothing set answers `Unavailable`.
+    pub fn answer(&self, thumbnail: Thumbnail) {
+        *self.answer.lock().unwrap() = Some(thumbnail);
+    }
+
+    /// Makes every later request find the disk full.
+    pub fn fill_the_disk(&self) {
+        self.full.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The requests so far.
+    pub fn asked(&self) -> Vec<(GlobalId, BlobHash, String)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Thumbnails for FakeThumbnails {
+    fn request<'a>(
+        &'a self,
+        _scope: &'a TxScope,
+        owner: &'a GlobalId,
+        hash: &'a BlobHash,
+        media_type: &'a str,
+    ) -> BoxFuture<'a, Result<Thumbnail, BlobError>> {
+        Box::pin(async move {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((owner.clone(), *hash, media_type.to_owned()));
+            if self.full.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(BlobError::InsufficientStorage {
+                    scope: stube_sdk::QuotaScope::Instance,
+                });
+            }
+            Ok(self
+                .answer
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or(Thumbnail::Unavailable))
+        })
+    }
+}
+
+/// A file `name` below `parent` that lives in a ready mounted folder.
+pub async fn external_file(tx: &mut HouseholdTx, space: Uuid, parent: Uuid, name: &str) -> Uuid {
+    let (id, mount) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO m_files.mounts (household_id, id, config_id, folder_id, state, created_by) \
+         VALUES (core.current_household(), $1, 'fixture', $2, 'ready', $1)",
+    )
+    .bind(mount)
+    .bind(parent)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, mount_id, ext_path, media_type, size) \
+         VALUES (core.current_household(), $1, 'file', $2, $3, $4, $5, 'external', $6, $4, \
+         'image/jpeg', 1)",
+    )
+    .bind(id)
+    .bind(space)
+    .bind(parent)
+    .bind(name)
+    .bind(stube_files::names::name_key(name))
+    .bind(mount)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    id
+}
+
+/// A live share link `link` that lets its visitor view the file `id`.
+pub async fn link_to(db: &Db, actor: &Principal, link: Uuid, id: Uuid) {
+    let household = actor.household_id().unwrap();
+    let mut tx = db.instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+           token_hash, expires_at, created_by) \
+         VALUES ($1, $2, 'files/file', $3, 'viewer', $4, now() + interval '1 day', $5)",
+    )
+    .bind(link)
+    .bind(household)
+    .bind(id)
+    .bind([7u8; 32].to_vec())
+    .bind(Uuid::now_v7())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = begin(db, household).await;
+    grant(
+        &mut tx,
+        actor,
+        vec![(
+            ObjectRef::new("files/file", id),
+            "viewer",
+            SubjectRef::new("core/link", link),
+        )],
+    )
+    .await;
+    tx.commit().await.unwrap();
+}
+
+/// What tracing wrote while a test ran.
+#[derive(Clone, Debug, Default)]
+pub struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Log {
+    /// Everything written so far.
+    #[must_use]
+    pub fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+
+/// Starts capturing the tracing output of the current thread until the guard drops: the test
+/// runs on one thread (`current_thread`), so nothing of other tests lands in it.
+#[must_use]
+pub fn capture() -> (Log, tracing::subscriber::DefaultGuard) {
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    (log, guard)
 }

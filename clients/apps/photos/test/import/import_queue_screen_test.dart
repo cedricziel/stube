@@ -6,6 +6,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/foreground_import.dart';
@@ -132,6 +133,52 @@ void main() {
       expect(find.text('No imports'), findsNothing);
     });
   });
+
+  testWidgets(
+    'status_note_reflects_background_availability',
+    (tester) async {
+      final shares = {
+        'going': b('going', ImportPhase.sending),
+        'wifi': at(
+          ImportPhase.paused,
+          pausedFor: 'waiting_for_wifi',
+          goesOnByItself: true,
+          batch: 'wifi',
+        ),
+        'held': b('held', ImportPhase.paused, pausedFor: 'held'),
+        'done': b('done', ImportPhase.done, settled: 3),
+        'stopped': b('stopped', ImportPhase.cancelled),
+      };
+      await mount(tester, make('a', shares));
+
+      final opened = find.text(
+        'If you leave Photos, this continues when you open it again.',
+      );
+      final leaves = find.text('This goes on when you leave Photos.');
+      // Android goes on with a share by itself, a waiting one too; an iPhone when it is opened.
+      final android = defaultTargetPlatform == TargetPlatform.android;
+      for (final id in ['going', 'wifi']) {
+        expect(
+          inRow('a', id, leaves),
+          android ? findsOneWidget : findsNothing,
+          reason: id,
+        );
+        expect(
+          inRow('a', id, opened),
+          android ? findsNothing : findsOneWidget,
+          reason: id,
+        );
+      }
+      for (final id in ['held', 'done', 'stopped']) {
+        expect(inRow('a', id, opened), findsNothing, reason: id);
+        expect(inRow('a', id, leaves), findsNothing, reason: id);
+      }
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 
   group('what cannot be read is not called empty', () {
     final unavailable = find.text("Couldn't read your imports");

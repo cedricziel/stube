@@ -22,7 +22,7 @@ Files SHALL ship one web UI bundle, embedded in the crate and served under `/ui/
 
 ### Requirement: Views
 
-The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Trash, and Mounts for household admins), a breadcrumb bar, folder contents as a sortable list (name, modified, size, kind) or a grid, a details panel (metadata, sharing, recent activity) and an upload queue, and SHALL render empty, loading, error and populated states. Errors SHALL be shown from the problem's `title` and `detail`, keyed by its `type`.
+The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Trash, and Mounts for household admins), a breadcrumb bar, folder contents as a sortable list (name, modified, size) or a grid, a details panel (metadata, sharing, recent activity) and an upload queue, and SHALL render empty, loading, error and populated states. Errors SHALL be shown from the problem's `title` and `detail`, keyed by its `type`.
 
 #### Scenario: Shared with me
 
@@ -42,6 +42,18 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 ### Requirement: Large folders and live updates
 
 The window SHALL keep folders with 10 000 or more items responsive by virtualising rows and loading pages by cursor, hide names starting with `.` unless the account setting `show_hidden` is on, and refresh the displayed folder from `/changes` when the shell reports a state change for its space.
+
+Until event delivery is available, a visible tab SHALL also check the space ten seconds after each successful check and on return to the tab, stopping on folder exit.
+
+#### Scenario: Temporary interruption while refreshing
+
+- **WHEN** a shared upload triggers a listing and the server temporarily returns 503
+- **THEN** the window retries and displays the upload when the server recovers
+
+#### Scenario: Private upload during a shared folder visit
+
+- **WHEN** another member uploads to their private home while the caller views a shared space
+- **THEN** the private file does not appear and the empty delta does not reload the folder
 
 #### Scenario: Hidden files
 
@@ -260,6 +272,20 @@ The details panel SHALL show a node's shares and links and let users with `share
 
 - **WHEN** a member without `share` opens the details of a file in a shared space
 - **THEN** the panel shows existing shares read-only and offers no create action
+
+### Requirement: Download a folder
+
+Where the bundle offers a folder as a ZIP to a signed-in member, the browser's own download SHALL fetch it from `GET /folders/{id}/archive`, so the page holds none of the archive and the browser shows its progress. Before it starts that download, the bundle SHALL ask the route and drop the answer at its headers; a refusal SHALL be said in the window with its reason and start nothing. A link-mode window SHALL keep reading the ZIP through `ctx.api.fetch`, which carries its token.
+
+#### Scenario: A large folder
+
+- **WHEN** a member downloads a folder of 1 GB as a ZIP
+- **THEN** the browser saves it itself and the page's memory does not grow with the folder
+
+#### Scenario: Refused before it starts
+
+- **WHEN** the folder was removed, access was revoked, the session ended or the request is rate limited
+- **THEN** the window says the folder could not be downloaded and why, and no download starts
 
 ### Requirement: Copy a signed-in link
 

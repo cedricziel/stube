@@ -20,7 +20,12 @@ enum GeneratorGap {
 /// Gaps a named operation may have, and why.
 class GeneratorException {
   /// An operation that may have [gaps] because of [reason].
-  const GeneratorException(this.gaps, this.reason, {this.voidReturn = false});
+  const GeneratorException(
+    this.gaps,
+    this.reason, {
+    this.voidReturn = false,
+    this.omitMethod = false,
+  });
 
   /// The gaps the operation may have; it must have each of them.
   final Set<GeneratorGap> gaps;
@@ -31,6 +36,9 @@ class GeneratorException {
   /// Whether an operation with [GeneratorGap.mixedSuccessResponses] returns nothing. When
   /// false it keeps the type of its first success response, as before the guard.
   final bool voidReturn;
+
+  /// Omit a browser-only operation instead of emitting a method without its body.
+  final bool omitMethod;
 }
 
 /// The operations that may use constructs the generator cannot express, by `operationId`.
@@ -40,7 +48,20 @@ class GeneratorException {
 /// whose operation vanished or no longer has the listed gap fails generation too, so this
 /// list stays honest.
 const Map<String, GeneratorException> generatorExceptions = {
+  'replaceFileContent': GeneratorException(
+    {GeneratorGap.mixedSuccessResponses},
+    'Replacement returns a node. A destination check requires an unkeyed request and an exact 204, so Hub uses StubeClient.send and the generated method keeps its void return.',
+    voidReturn: true,
+  ),
+  'submitFile': GeneratorException(
+    {GeneratorGap.nonJsonRequestBody},
+    'The guest browser sends raw file bytes. A bodyless method would create an empty file.',
+    omitMethod: true,
+  ),
   'headFile': GeneratorException({
+    GeneratorGap.unemittedMethod,
+  }, 'HEAD is not emitted; clients read the same validators through GET.'),
+  'headTrackStream': GeneratorException({
     GeneratorGap.unemittedMethod,
   }, 'HEAD is not emitted; clients read the same validators through GET.'),
   'headBlob': GeneratorException({
@@ -74,6 +95,16 @@ const Map<String, GeneratorException> generatorExceptions = {
   'deleteTrashNode': GeneratorException(
     {GeneratorGap.mixedSuccessResponses},
     '2026-12-13: 202 (PurgeAccepted) and 204 (no body) differ; the method is typed by the first success response only.',
+  ),
+  'deleteCalendarEvent': GeneratorException(
+    {GeneratorGap.unsupportedHeader},
+    'The client sends If-Match only where a response has an ETag, and a deletion has none. The server refuses a deletion without it. The Calendar page sends both itself.',
+    omitMethod: true,
+  ),
+  'deleteContact': GeneratorException(
+    {GeneratorGap.unsupportedHeader},
+    'The client sends If-Match only where a response has an ETag, and a deletion has none. The server refuses a deletion without it. The Contacts page sends both itself.',
+    omitMethod: true,
   ),
   'updateNode': GeneratorException(
     {GeneratorGap.unsupportedHeader},

@@ -62,7 +62,9 @@ ImportItemLine line(
   bool canRetry = false,
   bool canDiscard = false,
   bool mayBeInFiles = false,
+  bool held = false,
 }) => ImportItemLine(
+  held: held,
   canRetry: canRetry,
   canDiscard: canDiscard,
   mayBeInFiles: mayBeInFiles,
@@ -233,6 +235,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('IMG_1.jpg'), findsNothing);
+  });
+
+  group('a share held after its week', () {
+    final retry = find.byKey(const ValueKey('import-row-retry'));
+    final discard = find.byKey(const ValueKey('import-row-discard'));
+
+    Future<ItemsSource> row(WidgetTester tester, String pausedFor) async {
+      final source = ItemsSource(at(ImportPhase.paused, pausedFor: pausedFor))
+        ..lines = [
+          line('i1', 1, needs, canDiscard: true, held: true),
+          line('i2', 2, needs, canDiscard: true),
+          line('i3', 3, needs, canDiscard: true, held: true),
+        ];
+      addTearDown(source.close);
+      await tester.pumpWidget(host(source));
+      await tester.pumpAndSettle();
+      return source;
+    }
+
+    testWidgets('has_retry_and_discard_on_the_row', (tester) async {
+      final source = await row(tester, 'unfinished');
+
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      await tester.tap(discard);
+      await tester.pumpAndSettle();
+      expect(source.calls, ['retryAll'], reason: 'discard asks first');
+      await tester.tap(find.widgetWithText(TextButton, 'Discard').last);
+      await tester.pumpAndSettle();
+
+      expect(source.calls, ['retryAll', 'discard:i1', 'discard:i3']);
+    });
+
+    testWidgets('another_pause_has_neither', (tester) async {
+      await row(tester, 'held');
+
+      expect(retry, findsNothing);
+      expect(discard, findsNothing);
+    });
   });
 
   group('what the person can do with a file', () {

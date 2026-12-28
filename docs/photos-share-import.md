@@ -1,6 +1,6 @@
 # Share photos and videos to Stube Photos
 
-You can send photos and videos to your Stube server from another app: choose **Share** in the Photos or gallery app of your phone, then **Stube Photos**. The files go to your own library and, if you choose, into one of your own albums.
+You can send photos and videos to your Stube server from another app: choose **Share** in the Photos or gallery app of your phone, then **Stube Photos**. The files go to your own library and, if you choose, into one of your albums or a shared album you can add to.
 
 All sample content in this guide is synthetic. The pictures are file names only, the account is a made-up one at `https://home.example.org`, and no real household data, place or person appears in it. The screenshots are real-widget renders of the Android confirmation sheet over made-up data, not captures of a person's account.
 
@@ -18,7 +18,7 @@ After you choose Stube Photos, the app opens on **Add to Stube Photos**. It tell
 
 - **Who it is for.** Your account, the server and the household. With more than one account or household, you choose one; the sheet never picks another by itself.
 - **What is in it.** Each file with its progress while it is copied to the phone, the items that were left out and why, and the total size.
-- **Where it goes.** **Library only** puts the files in your library in no album. Or choose one of your own albums. An album that other people can see shows a warning about who can see the files you add, and asks you to confirm it every time.
+- **Where it goes.** **Library only** puts the files in your library in no album. Or choose one of your albums. On Android this includes albums shared with you where you can add; they are marked **Shared with you**. iPhone offers your own albums only. An album that other people can see shows a warning about who can see the files you add, and asks you to confirm it every time.
 - **What it costs.** On Wi-Fi nothing more is asked. On mobile data the sheet shows **Upload over mobile data for this share**, off by default.
 
 Choose **Add** to confirm, or **Cancel**: cancelling deletes what the sheet copied, and nothing is sent.
@@ -28,6 +28,7 @@ Choose **Add** to confirm, or **Cancel**: cancelling deletes what the sheet copi
 | The sheet | ![The Add to Stube Photos sheet in Day](images/photos-share-import/share-sheet.png) | ![The Add to Stube Photos sheet in Evening](images/photos-share-import/share-sheet-evening.png) |
 | On mobile data | ![The sheet with the mobile data switch in Day](images/photos-share-import/share-sheet-mobile-data.png) | ![The sheet with the mobile data switch in Evening](images/photos-share-import/share-sheet-mobile-data-evening.png) |
 | Items left out | ![The sheet naming a left-out file in Day](images/photos-share-import/share-sheet-left-out.png) | ![The sheet naming a left-out file in Evening](images/photos-share-import/share-sheet-left-out-evening.png) |
+| A shared album chosen | ![The sheet with another person's album chosen, its warning and the box to tick, in Day](images/photos-share-import/share-sheet-shared-album.png) | ![The sheet with another person's album chosen, its warning and the box to tick, in Evening](images/photos-share-import/share-sheet-shared-album-evening.png) |
 
 ## Wi-Fi first, mobile data when you say so
 
@@ -40,9 +41,13 @@ A share you added shows in the Imports list and in the tray above the navigation
 - **Uploading**, **Adding** and **Waiting** mean the file is on its way and goes on without you. **Waiting** names what it waits for, for example a connection, or a busy server.
 - **Added** means the file is in your library, and in the album if you chose one. **Already in your library** means the same file was there, so nothing was uploaded.
 - **Left out** and **Too large** mean the file was not added, and say why.
-- **Needs you** is a held item: it stopped and waits for your decision, for example "This didn't finish. Retry or discard?", a sign-in that has to be renewed, or "Confirm who can see the album." Nothing is deleted while it waits; you retry it or discard it.
+- **Needs you** is a held item: it stopped and waits for your decision, for example "This didn't finish. Retry or discard?", a sign-in that has to be renewed, or "Confirm who can see the album." Nothing is deleted while it waits; you retry it or discard it. For files that did not finish, **Retry** and **Discard** are on the share's own row; **Show files** has them for each file. On Android, a file that did not finish for a week also brings one "A share needs you" notification, if you allow Photos to show notifications.
 
-The upload runs while Photos is open. If you close the app, a share you confirmed is taken up again the next time you open Photos, and files already added are not sent twice.
+On Android the upload goes on when you switch to another app or turn the screen off, and a notification, **Adding shared photos**, shows how far it is. If a backup runs at the same time, one notification shows both. A share that waits for Wi-Fi or for you does not keep the notification up.
+
+If you swipe Photos away from the recent apps, Android stops it, or you restart the phone, a share you confirmed goes on by itself, usually within a few minutes, over Wi-Fi unless you allowed mobile data for it, and never while roaming. This works with backup off and starts no backup. A share for an account you are signed out of waits. Files already added are not sent twice.
+
+If you force stop Photos in the system settings, Android runs nothing for it until you open it again.
 
 ## On an iPhone
 
@@ -58,7 +63,7 @@ A Live Photo is shared as its still and its video together. How Photos hands ove
 
 ## Regenerate the sample renders
 
-The sample images are host renders at 393 × 852 logical pixels, 3× pixel ratio, with macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. From `clients/`:
+The sample images are host renders at 393 × 852 logical pixels, 3× pixel ratio, with the active Flutter SDK's cached Material Icons font. The committed ones used macOS system Arial; a new render draws text with the app's bundled Atkinson Hyperlegible, on any system. Run `flutter precache --material` if the Material Icons font is missing. From `clients/`:
 
 ```sh
 PHOTOS_SHARE_EXPORT_DIR=../docs/images/photos-share-import "${FLUTTER_BIN:-flutter}" test apps/photos/test/import/share_sheet_capture_test.dart

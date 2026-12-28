@@ -208,12 +208,17 @@ The Admin invitation form SHALL offer an optional email address, confirm `email:
 
 ### Requirement: Settings shows the member's storage use
 
-Settings SHALL show the caller's used and reserved bytes against their account quota, or "No limit", from `GET /api/v1/storage/usage`, and household totals only when the response contains them.
+Settings SHALL show the caller's used and reserved bytes against their account quota, or "No limit set for your account", from `GET /api/v1/storage/usage`, and household totals only when the response contains them.
 
 #### Scenario: Usage with a quota
 
 - **WHEN** a member with a 50 GB quota and 12 GB used opens Settings → Storage
 - **THEN** a meter shows 12 GB of 50 GB used
+
+#### Scenario: Usage without an account quota
+
+- **WHEN** a member without an account quota opens Settings → Storage
+- **THEN** the section says no limit is set for their account and does not promise that uploads fit
 
 #### Scenario: Member without manage permission
 
@@ -295,3 +300,31 @@ For instance admins, the Admin app SHALL list Files' external mounts without hos
 
 - **WHEN** a household owner without the instance-admin flag opens External storage
 - **THEN** the view shows the title of the server's 403 `urn:stube:problem:forbidden` answer and no mount
+
+### Requirement: Settings groups its sections and fits a phone
+
+Settings SHALL list its sections with icons under You, This home and Stube. Below the compact breakpoint the root route SHALL show only that list, a section route only the section with a link back to it, and focus SHALL move with the view. Every section route SHALL keep working.
+
+#### Scenario: Wide window
+
+- **WHEN** a person opens Settings in a wide window
+- **THEN** the grouped list is beside the Profile section
+
+#### Scenario: Phone
+
+- **WHEN** a person opens Settings in a 390 px window
+- **THEN** only the grouped list shows, and choosing Storage shows that section with a way back
+
+#### Scenario: Deep link on a phone
+
+- **WHEN** a person opens `/app/system/settings/sessions` in a 390 px window
+- **THEN** Sessions and devices shows with a way back to the list
+
+### Requirement: Settings sections read alike
+
+Each Settings section SHALL have one title and one sentence, group its rows in cards, and put actions that sign out everywhere, leave a household or delete the account last, apart from the rest. Sign-in, step-up, passkey, password and token behaviour SHALL NOT change.
+
+#### Scenario: Leaving a household
+
+- **WHEN** a member opens Settings → Households
+- **THEN** leaving is in its own card after the list and the other actions

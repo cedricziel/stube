@@ -12,8 +12,11 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/album_list_line.dart';
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
+import 'support/edit_album.dart';
+import 'support/jpeg_fixtures.dart';
 
 void main() {
   late Directory locks;
@@ -134,11 +137,6 @@ void main() {
     await settle(tester);
   }
 
-  Finder refreshButton() => find.ancestor(
-    of: find.byIcon(Icons.refresh),
-    matching: find.byType(IconButton),
-  );
-
   Future<void> loadAlbums(WidgetTester tester) => settle(tester);
 
   testWidgets('rename_refuses_a_mismatched_album_before_editing', (
@@ -150,6 +148,7 @@ void main() {
       if (request.url.path.endsWith('/albums')) {
         return page([album('stube:photos:album:$uuid', 'Family')]);
       }
+      if (request.url.path.endsWith('/assets')) return page([]);
       expect(request.url.path, '/api/photos/v1/albums/$uuid');
       return http.Response(
         jsonEncode({
@@ -167,7 +166,7 @@ void main() {
     });
     await pump(tester, await session(tester), client);
     await loadAlbums(tester);
-    await tapAndSettle(tester, find.byTooltip('Edit album Family'));
+    await openAlbumEditor(tester, 'Family', () => tester.pumpAndSettle());
     expect(find.text('Other album'), findsNothing);
     expect(find.byType(EditableText), findsNothing);
     expect(find.text('Save'), findsNothing);
@@ -188,15 +187,22 @@ void main() {
     addTearDown(client.close);
     await pump(tester, await session(tester), client);
     await loadAlbums(tester);
-    await tapAndSettle(tester, find.byTooltip('Sort loaded albums by name'));
+    await sortAlbums(tester, 'Name');
     await tester.enterText(find.byType(TextField), 'trip');
     await tester.pump();
     await tapAndSettle(tester, find.text('Load more albums'));
     expect(requests.last.url.queryParameters['cursor'], 'next-1');
-    double top(String title) => tester.getTopLeft(find.text(title)).dy;
-    expect(top('autumn trip'), lessThan(top('Winter trip')));
-    await tapAndSettle(tester, find.byTooltip('Restore server order'));
-    expect(top('Winter trip'), lessThan(top('autumn trip')));
+    // Covers read across, then down.
+    bool before(String a, String b) {
+      final first = tester.getTopLeft(find.text(a));
+      final second = tester.getTopLeft(find.text(b));
+      return first.dy < second.dy ||
+          first.dy == second.dy && first.dx < second.dx;
+    }
+
+    expect(before('autumn trip', 'Winter trip'), isTrue);
+    await sortAlbums(tester, 'Recent');
+    expect(before('Winter trip', 'autumn trip'), isTrue);
     expect(find.text('Family'), findsNothing);
     expect(requests, hasLength(2));
   });
@@ -221,13 +227,15 @@ void main() {
     submit('family');
     await tester.pumpAndSettle();
     expect(find.text('Family trip'), findsOneWidget);
-    expect(find.text('Back to Albums'), findsNothing);
+    expect(find.byTooltip('Back to Albums'), findsNothing);
     expect(requests, hasLength(2));
   });
 
   testWidgets('album_find_after_switch', (tester) async {
+    // Enough albums to have a filter.
     final client = MockClient(
-      (_) async => page([album('a1', 'Family'), album('a2', 'Trips')]),
+      (_) async =>
+          page([for (var i = 0; i < 12; i++) album('a$i', 'Album $i')]),
     );
     addTearDown(client.close);
     await tester.pumpWidget(
@@ -288,7 +296,7 @@ void main() {
     await tester.enterText(find.byType(TextField), '  tRiP  ');
     await tester.pump();
     expect(find.text('Family'), findsNothing);
-    expect(find.text('No matching albums loaded'), findsOneWidget);
+    expect(find.text('No matching albums'), findsOneWidget);
     expect(requests, hasLength(1));
     await checkBlankName();
     await tapAndSettle(tester, find.text('Load more albums'));
@@ -297,7 +305,7 @@ void main() {
     expect(find.text('Summer trip'), findsOneWidget);
     expect(find.text('Family'), findsNothing);
     await checkBlankName();
-    await tapAndSettle(tester, find.byTooltip('Clear album filter'));
+    await tapAndSettle(tester, find.byTooltip('Clear search'));
     expect(find.text('Family'), findsOneWidget);
     expect(find.text('Summer trip'), findsOneWidget);
     expect(requests, hasLength(2));
@@ -353,7 +361,8 @@ void main() {
     expect(find.text('First page'), findsOneWidget);
     expect(find.text('Second page'), findsOneWidget);
 
-    await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
+    await settle(tester);
     expect(find.text('First page'), findsOneWidget);
     expect(find.text('Second page'), findsOneWidget);
     expect(find.text('Load more albums'), findsNothing);
@@ -384,9 +393,10 @@ void main() {
       expect(find.text('No albums yet'), findsOneWidget);
       expect(find.textContaining('Create'), findsNothing);
       expect(find.text('Load more albums'), findsNothing);
-      expect(tester.widget<IconButton>(refreshButton()).onPressed, isNotNull);
+      expect(await canRefreshAlbums(tester), isTrue);
       titles = [album('a2', 'Newly shared')];
-      await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+      await chooseRefreshAlbums(tester);
+      await settle(tester);
       expect(find.text('Newly shared'), findsOneWidget);
       client.close();
     },
@@ -442,11 +452,51 @@ void main() {
     await tapAndSettle(tester, find.text('Retry'));
     expect(find.text('Family'), findsOneWidget);
     unauthenticated = true;
-    await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
+    await settle(tester);
     expect(find.text('Family'), findsNothing);
     expect(find.text('Sign in required'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Sign out'),
+      -100,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Sign out'), findsOneWidget);
     tokenClient.close();
+    client.close();
+  });
+
+  testWidgets('sign_out_and_licences_are_reachable_on_a_small_phone_at_2x', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final client = MockClient((_) async => page([album('a1', 'Family')]));
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    final list = find.byType(Scrollable).first;
+
+    await tester.scrollUntilVisible(
+      find.text('Licences'),
+      200,
+      scrollable: list,
+    );
+    await tester.ensureVisible(find.text('Licences'));
+    await tester.pumpAndSettle();
+    expect(find.text('Licences').hitTestable(), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Sign out'),
+      -200,
+      scrollable: list,
+    );
+    // The first scroll can stop short while the list is still measuring.
+    await tester.ensureVisible(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
     client.close();
   });
 
@@ -888,7 +938,8 @@ void main() {
       await tapAndSettle(tester, find.text('Load more albums'));
       now = now.add(const Duration(hours: 2));
 
-      await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+      await chooseRefreshAlbums(tester);
+      await settle(tester);
       expect(tokenRequests, 1);
       expect(
         requests,
@@ -1005,6 +1056,8 @@ void main() {
     await pump(tester, active, client);
     await loadAlbums(tester);
     secrets.failReads = true;
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await tester.pump();
     await settle(tester);
@@ -1122,7 +1175,8 @@ void main() {
       await pump(tester, active, client);
       await loadAlbums(tester);
       await tapAndSettle(tester, find.text('Load more albums'));
-      await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+      await chooseRefreshAlbums(tester);
+      await settle(tester);
       expect(tokenRequests, 1);
       expect(requests, hasLength(3));
       expect(requests[2].url.queryParameters['cursor'], isNull);
@@ -1170,7 +1224,7 @@ void main() {
           ),
         )
         .onPressed!;
-    tester.widget<IconButton>(refreshButton()).onPressed!();
+    await chooseRefreshAlbums(tester);
     await tester.pump();
     await settle(tester, done: () => requests.length == 2);
     staleLoadMore();
@@ -1396,8 +1450,9 @@ void main() {
     expect(deadlines[alex.record.accountKey], isNotNull);
     expect(deadlines[bea.record.accountKey], isNull);
     expect(find.text('Load more albums'), findsNothing);
-    expect(tester.widget<IconButton>(refreshButton()).onPressed, isNull);
-    await tester.pump(const Duration(seconds: 29));
+    expect(await canRefreshAlbums(tester), isFalse);
+    // Looking into the menu took some of the thirty seconds.
+    await tester.pump(const Duration(milliseconds: 28200));
     expect(find.text('Retry in 1 s'), findsOneWidget);
     expect(requests, hasLength(2));
     await tester.pump(const Duration(seconds: 1));
@@ -1431,6 +1486,8 @@ void main() {
           deadlines[session.record.accountKey] = deadline,
     );
     await loadAlbums(tester);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await tester.pump();
     pendingPage.complete(
@@ -1466,7 +1523,8 @@ void main() {
     await settle(tester);
     expect(find.text('Family'), findsOneWidget);
     visible = false;
-    await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
+    await settle(tester);
     expect(find.text('Family'), findsNothing);
     expect(find.text('No albums yet'), findsOneWidget);
     client.close();
@@ -1499,6 +1557,8 @@ void main() {
     await loadAlbums(tester);
     await settle(tester);
     expect(find.text('Old account'), findsOneWidget);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await tester.pump();
     await pump(tester, second, client);
@@ -1506,7 +1566,8 @@ void main() {
     expect(find.text('Old account'), findsNothing);
     expect(find.text('Load more albums'), findsNothing);
     if (holdNewFirstPage) {
-      await tester.pump();
+      // The host list was scrolled further than the new list is tall.
+      await tester.pump(const Duration(seconds: 1));
       expect(find.byType(StubeLoading), findsOneWidget);
     } else {
       await loadAlbums(tester);
@@ -1582,5 +1643,222 @@ void main() {
     }
     expect(find.text('Hillside'), findsOneWidget);
     expect(reads.first, endsWith('/albums/${id.split(':').last}'));
+  });
+
+  testWidgets('albums_are_square_covers_in_two_columns_on_a_phone', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final client = MockClient(
+      (_) async => page([
+        album('a1', 'Family'),
+        {...album('a2', 'Trips'), 'shared': true},
+        album('a3', 'Garden'),
+      ]),
+    );
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+
+    Rect cover(String title) => tester.getRect(
+      find.descendant(
+        of: find.widgetWithText(PhotosAlbumCard, title),
+        matching: find.byType(PhotosAlbumCover),
+      ),
+    );
+    expect(cover('Family').width, closeTo(cover('Family').height, 0.1));
+    expect(cover('Family').width, greaterThan(150));
+    expect(cover('Trips').top, cover('Family').top);
+    expect(cover('Trips').left, greaterThan(cover('Family').right));
+    expect(cover('Garden').top, greaterThan(cover('Family').bottom));
+    expect(find.text('3 items · Shared'), findsOneWidget);
+    // Editing is in the album.
+    expect(find.byTooltip('Edit album Family'), findsNothing);
+
+    // A pane as wide as a tablet's holds three.
+    tester.view.physicalSize = const Size(800, 1000);
+    final active = await session(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OwnerAlbumsSection(
+              session: active,
+              httpClient: NoHouseholdOwner(client),
+              isSessionActive: (_) => true,
+              onAuthenticationFailure: (_) async {},
+              retryDeadline: (_) => null,
+              onRetryAfter: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await loadAlbums(tester);
+    expect(cover('Garden').top, cover('Family').top);
+  });
+
+  testWidgets('each_card_shows_its_own_albums_cover', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 2000);
+    addTearDown(tester.view.reset);
+    String cover(int i) => '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d$i';
+    final asked = <String>[];
+    final client = MockClient((request) async {
+      if (request.url.path.contains('/thumbnail/')) {
+        asked.add(request.url.path);
+        return http.Response.bytes(jpegBaseline420, 200);
+      }
+      return page([
+        for (var i = 0; i < 8; i++)
+          {
+            ...album('a$i', 'Album $i'),
+            'cover': 'stube:photos:asset:${cover(i)}',
+          },
+      ]);
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await loadAlbums(tester);
+
+    expect(asked, [
+      for (var i = 0; i < 8; i++)
+        '/api/photos/v1/assets/${cover(i)}/thumbnail/thumb',
+    ]);
+    expect(
+      find.descendant(
+        of: find.byType(PhotosAlbumCard),
+        matching: find.byType(Image),
+      ),
+      findsNWidgets(8),
+    );
+  });
+
+  testWidgets('covers_are_read_again_for_another_account', (tester) async {
+    const cover = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+    final asked = <String?>[];
+    final client = MockClient((request) async {
+      if (request.url.path.contains('/thumbnail/')) {
+        asked.add(request.headers['authorization']);
+        return http.Response.bytes(jpegBaseline420, 200);
+      }
+      return page([
+        {...album('a1', 'Family'), 'cover': 'stube:photos:asset:$cover'},
+      ]);
+    });
+    addTearDown(client.close);
+    final first = await session(tester);
+    final second = await session(
+      tester,
+      account: 'stube:identity:account:sam',
+      token: 'access-sam',
+    );
+    // No key: the same section lives on for the other account.
+    Future<void> show(AccountSession account) => tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OwnerAlbumsSection(
+              session: account,
+              httpClient: NoHouseholdOwner(client),
+              isSessionActive: (_) => true,
+              onAuthenticationFailure: (_) async {},
+              retryDeadline: (_) => null,
+              onRetryAfter: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(first);
+    await loadAlbums(tester);
+    await loadAlbums(tester);
+    expect(asked, ['Bearer $accessToken']);
+
+    await show(second);
+    await loadAlbums(tester);
+    await loadAlbums(tester);
+    expect(asked, ['Bearer $accessToken', 'Bearer access-sam']);
+  });
+
+  testWidgets('only_covers_near_the_screen_are_read_and_kept', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    String cover(int i) =>
+        '018f0f3e-8b2a-7c11-9a4d-${i.toString().padLeft(12, '0')}';
+    final asked = <String>{};
+    final client = MockClient((request) async {
+      if (request.url.path.contains('/thumbnail/')) {
+        asked.add(request.url.pathSegments[4]);
+        return http.Response.bytes(jpegBaseline420, 200);
+      }
+      return page([
+        for (var i = 0; i < 40; i++)
+          {
+            ...album('a$i', 'Album $i'),
+            'cover': 'stube:photos:asset:${cover(i)}',
+          },
+      ]);
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await loadAlbums(tester);
+    int shown() => find
+        .descendant(
+          of: find.byType(PhotosAlbumCard, skipOffstage: false),
+          matching: find.byType(Image, skipOffstage: false),
+        )
+        .evaluate()
+        .length;
+
+    expect(asked, contains(cover(0)));
+    expect(asked, isNot(contains(cover(39))));
+    expect(shown(), lessThan(16));
+
+    await tester.ensureVisible(find.text('Album 39'));
+    await tester.pump();
+    await loadAlbums(tester);
+    await loadAlbums(tester);
+
+    expect(asked, contains(cover(39)));
+    expect(shown(), lessThan(16));
+    expect(
+      find.descendant(
+        of: find.widgetWithText(PhotosAlbumCard, 'Album 39'),
+        matching: find.byType(Image),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the_two_lists_are_chosen_with_the_librarys_pills', (
+    tester,
+  ) async {
+    final asked = <String?>[];
+    final client = MockClient((request) async {
+      asked.add(request.url.queryParameters['filter']);
+      return page([album('a1', 'Family')]);
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+
+    ChoiceChip pill(String label) =>
+        tester.widget(find.widgetWithText(ChoiceChip, label));
+    expect(find.byType(SegmentedButton<bool>), findsNothing);
+    expect(pill('My albums').selected, isTrue);
+    expect(pill('My albums').showCheckmark, isFalse);
+    expect(pill('Shared with me').selected, isFalse);
+
+    await tapAndSettle(tester, find.text('Shared with me'));
+    expect(pill('Shared with me').selected, isTrue);
+    expect(asked, contains('shared'));
   });
 }

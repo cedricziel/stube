@@ -97,14 +97,13 @@ describe("Photos timeline browser behavior", () => {
       return present(tile.querySelector<HTMLElement>(".unavailable"));
     });
 
-    const inset = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-1"));
+    // In rows the grid spaces the tiles, so a tile draws to its own edges.
     const outer = tile.getBoundingClientRect();
     const inner = unavailable.getBoundingClientRect();
-    expect(inset).toBeGreaterThan(0);
-    expect(inner.left).toBeCloseTo(outer.left + inset, 1);
-    expect(inner.top).toBeCloseTo(outer.top + inset, 1);
-    expect(inner.width).toBeCloseTo(outer.width - 2 * inset, 1);
-    expect(inner.height).toBeCloseTo(outer.height - 2 * inset, 1);
+    expect(inner.left).toBeCloseTo(outer.left, 1);
+    expect(inner.top).toBeCloseTo(outer.top, 1);
+    expect(inner.width).toBeCloseTo(outer.width, 1);
+    expect(inner.height).toBeCloseTo(outer.height, 1);
     const style = getComputedStyle(unavailable);
     expect(style.backgroundColor).not.toBe("");
     expect(style.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");

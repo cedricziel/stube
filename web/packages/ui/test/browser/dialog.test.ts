@@ -1,6 +1,7 @@
+import "@stube/tokens/tokens.css";
 import { render, screen } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../axe.ts";
 import DialogHarness from "./DialogHarness.svelte";
 
@@ -39,6 +40,17 @@ describe("Dialog", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("locked_stays_open_on_escape", async () => {
+    const { rerender } = render(DialogHarness, { locked: true });
+    await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+    // Chromium lets a second Escape through a `cancel` handler alone.
+    await userEvent.keyboard("{Escape}{Escape}{Escape}");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    await rerender({ locked: false });
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("unmounting_open_dialog_restores_focus", async () => {
     render(DialogHarness, { removable: true });
     const opener = screen.getByRole("button", { name: "Rename" });
@@ -48,16 +60,57 @@ describe("Dialog", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("a_corner_control_stays_beside_the_title_and_the_content_fills_the_rest", async () => {
+    await page.viewport(360, 612);
+    render(DialogHarness, { filled: true });
+    await userEvent.click(screen.getByRole("button", { name: "Look" }));
+    const dialog = screen.getByRole("dialog", { name: /A picture/ });
+    await Promise.all(dialog.getAnimations().map((a) => a.finished));
+    const title = screen.getByRole("heading").getBoundingClientRect();
+    const close = screen.getByRole("button", { name: "Close" });
+    const content = dialog.querySelector("[data-content]");
+    const next = screen.getByRole("button", { name: "Next" });
+
+    expect(document.activeElement).toBe(next);
+    expect(close.getBoundingClientRect().top).toBeLessThan(title.bottom);
+    expect(close.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      title.right,
+    );
+    expect(dialog.scrollHeight).toBe(dialog.clientHeight);
+    expect(next.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      window.innerHeight,
+    );
+    expect(content?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      next.getBoundingClientRect().top,
+    );
+    expect(await axeViolations(dialog)).toEqual([]);
+    await userEvent.click(close);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("bottom_placement_sits_on_the_bottom_edge", async () => {
     render(DialogHarness, { bottom: true });
     await userEvent.click(screen.getByRole("button", { name: "Rename" }));
     const dialog = screen.getByRole("dialog", { name: "Rename folder" });
+    // It slides in; its place is where it comes to rest.
+    await Promise.all(dialog.getAnimations().map((a) => a.finished));
     const box = dialog.getBoundingClientRect();
     expect(Math.round(box.bottom)).toBe(window.innerHeight);
     expect(Math.round(box.left + box.width / 2)).toBe(
       Math.round(window.innerWidth / 2),
     );
     expect(getComputedStyle(dialog).borderBottomLeftRadius).toBe("0px");
+  });
+
+  it("keeps_to_a_phones_width", async () => {
+    await page.viewport(411, 800);
+    render(DialogHarness);
+    await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const box = screen
+      .getByRole("dialog", { name: "Rename folder" })
+      .getBoundingClientRect();
+    expect(box.left).toBeGreaterThan(0);
+    expect(box.right).toBeLessThan(window.innerWidth);
   });
 
   it("axe_clean", async () => {

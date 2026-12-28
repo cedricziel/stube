@@ -76,6 +76,58 @@ Sharing an object with a subject that already holds a share role on it SHALL rep
 - **WHEN** Y holds `viewer` on F and X shares F with Y as `editor`
 - **THEN** Y holds only `editor` on F, the share `id` is unchanged, and the audit log shows the `viewer` removal and the `editor` addition
 
+### Requirement: Change a share that exists
+
+`PATCH /api/v1/shares/{id}` SHALL change the `role`, `expires_at` or, for a share with the household, `audience` of that share and SHALL return 200 with it. What the request leaves out SHALL stay as it is; `expires_at` `null` SHALL make the share permanent. The share SHALL keep its id, creation time and creator. A change SHALL need the same permissions as sharing and SHALL never create a share.
+
+#### Scenario: Change the role
+
+- **WHEN** Y holds `viewer` on F until a date, and X changes the share to `editor` with the `etag` X read
+- **THEN** the response is 200, Y holds only `editor` on F until the same date, the share `id` is unchanged and one `dev.stube.core.share.updated` event is written
+
+#### Scenario: The share was removed meanwhile
+
+- **WHEN** X reads the share of F with Y, another device of X removes it, and X changes the share's role
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and Y has no access to F
+
+#### Scenario: Change without the right to share
+
+- **WHEN** account Y, who may view F but not share it, changes the role of a share on F, or X changes it to a role whose permission X does not hold
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and the share is unchanged
+
+#### Scenario: Another household's share
+
+- **WHEN** an account of household B changes a share of household A
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and the share is unchanged
+
+#### Scenario: The new audience has a share of its own
+
+- **WHEN** F is shared with the household as `members` and as `everyone`, and X changes the audience of one share to that of the other
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and both shares are unchanged
+
+### Requirement: A change names the version it was read with
+
+Every returned share SHALL carry an `etag` that differs whenever its role, audience or expiry does. A change SHALL carry it in `If-Match`.
+
+#### Scenario: The share was changed meanwhile
+
+- **WHEN** X changes a share with an `etag` read before another change to it, or without `If-Match`
+- **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed` and the share stays as the other change left it
+
+### Requirement: Share panel changes a share in place
+
+The web share panel SHALL change the role of a share listed with an `etag` through `PATCH /api/v1/shares/{id}`. For a share listed without one, which an older server returns, it SHALL share again with the same subject, audience and expiry.
+
+#### Scenario: The person was removed while the panel was open
+
+- **WHEN** X's panel lists Y, another device of X removes Y, and X picks another role for Y in the panel
+- **THEN** the panel says that Y's access was removed, reads the list again without Y, and Y has no access
+
+#### Scenario: Somebody else changed the share first
+
+- **WHEN** X picks a role for Y after another manager changed Y's share
+- **THEN** the panel says so and shows the role the other manager set
+
 ### Requirement: Shares may expire
 
 A share request MAY include `expires_at` in the future; the grant SHALL stop at that time. A request without `expires_at` SHALL make the share permanent.
@@ -115,7 +167,7 @@ A share request MAY include `expires_at` in the future; the grant SHALL stop at 
 
 ### Requirement: Revoke a share
 
-`DELETE /api/v1/shares/{id}` SHALL delete the share and return 204, for callers holding `share` on the object or named directly as the share's subject. It SHALL accept only share-role tuples whose subject is not a share link, and treat any other ID as not found.
+`DELETE /api/v1/shares/{id}` SHALL delete the share, with whatever role it has by then, and return 204, for callers holding `share` on the object or named directly as the share's subject. It SHALL accept only share-role tuples whose subject is not a share link, and treat any other ID as not found.
 
 #### Scenario: Recipient leaves a share
 
@@ -126,6 +178,11 @@ A share request MAY include `expires_at` in the future; the grant SHALL stop at 
 
 - **WHEN** account Z, who cannot view F, deletes a share on F
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Revoked while its role changes
+
+- **WHEN** account X deletes the share of F with Y while another request changes its role
+- **THEN** the response is 204 and Y has no access to F
 
 #### Scenario: Structural tuple is not a share
 
@@ -167,7 +224,7 @@ The server SHALL store only a hash of a link token; no later response other than
 
 ### Requirement: List share links
 
-`GET /api/v1/share-links?object=<id>` SHALL list the object's live links to callers holding `share` on it; without `object` it SHALL list every live link in the household to callers holding `manage` on the household.
+`GET /api/v1/share-links?object=<id>` SHALL list the object's live links to callers holding `share` on it; with `mine=true` it SHALL restrict results to links created by the caller, including across visible objects without household management. Without either filter it SHALL list every live link in the household to callers holding `manage` on the household.
 
 #### Scenario: Admin oversees all links
 
@@ -176,12 +233,12 @@ The server SHALL store only a hash of a link token; no later response other than
 
 #### Scenario: Member lists household links
 
-- **WHEN** a household `member` calls `GET /api/v1/share-links` without `object`
+- **WHEN** a household `member` calls `GET /api/v1/share-links` without `object` or `mine=true`
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
 ### Requirement: Redeem a share link
 
-`POST /api/v1/share-links/redeem` with a valid `token` (and `password` when set) SHALL require no authentication and SHALL return an access token valid for at most 10 minutes, bound to the link's household, whose principal is the link, with scope `<module>:read` plus `<module>:write` only when the role implies `edit`.
+`POST /api/v1/share-links/redeem` with a valid `token` (and `password` when set) SHALL require no authentication and SHALL return an access token valid for at most 10 minutes, bound to the link's household, whose principal is the link, with scope `<module>:read` plus `<module>:write` only when the role implies `edit`. A link-only role implying `submit` is the exception. It SHALL receive only `<module>:submit` and a relative submission URL.
 
 #### Scenario: Redeem and read
 
@@ -215,7 +272,18 @@ The system SHALL let the token verifier look up a link by ID and return its hous
 
 ### Requirement: Password-protected links
 
-A link with a password SHALL redeem only with the correct password; attempts SHALL be counted before verification, and after 5 attempts within 15 minutes the link SHALL refuse further attempts for the rest of the window, even when attempts arrive concurrently.
+A link with a password SHALL redeem only with the correct password; a redemption without a password SHALL NOT count as an attempt; attempts SHALL be counted before verification, and after 5 attempts within 15 minutes the link SHALL refuse further attempts for the rest of the window, even when attempts arrive concurrently.
+
+#### Scenario: Opening without a password
+
+- **WHEN** a password-protected link is opened more than 5 times without a password and then with the correct one
+- **THEN** it redeems
+
+#### Scenario: A locked link after the window
+
+- **WHEN** a link locked by wrong passwords is opened without a password after the window has ended
+- **THEN** it asks for the password, and the correct one redeems
+- **AND** the same opening inside the window returns 429 and does not extend it
 
 #### Scenario: Missing or wrong password
 
@@ -334,7 +402,9 @@ Creating, changing or deleting a share, creating or revoking a link, and creatin
 
 ### Requirement: Sharing over MCP matches REST
 
-The MCP tools `core_share`, `core_unshare`, `core_list_shares` and `core_revoke_share_link` SHALL call the same service functions as the REST endpoints and return the same results and errors for the same principal.
+The MCP tools `core_share`, `core_update_share`, `core_unshare`, `core_list_shares` and `core_revoke_share_link` SHALL call the same service functions as the REST endpoints and return the same results and errors for the same principal.
+
+For Files account grants, `core_share` is create-only. It SHALL return 409 `urn:stube:problem:conflict` if POST would replace or reuse an existing grant, including one with an expiry.
 
 #### Scenario: Same shares on both paths
 
@@ -348,7 +418,24 @@ The MCP tools `core_share`, `core_unshare`, `core_list_shares` and `core_revoke_
 
 ### Requirement: Exposing tools require confirmation
 
-`core_share`, `core_unshare` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message. Confirmation protects honest clients from model mistakes, not against a malicious client.
+`core_share`, `core_update_share`, `core_unshare` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message. Confirmation protects honest clients from model mistakes, not against a malicious client.
+
+#### Scenario: Stop guest access without revealing the link
+
+- **WHEN** an approved agent with `core:write` and write scope for the linked module calls `core_revoke_share_link` with the global link ID and an idempotency key
+- **THEN** the host asks for confirmation of each new revocation even with unattended writes enabled, naming only the link ID, and the REST service checks creator or share authority before revocation or replay
+- **AND** success returns only `{"revoked":true}` and a retry does not repeat the audit entry
+
+#### Scenario: Revocation stays within approved modules
+
+- **WHEN** either the agent token or the current app approval lacks write scope for the linked module, even on a retry
+- **THEN** the call fails without changing guest access
+
+#### Scenario: A private link and its bearer stay private
+
+- **WHEN** a non-creator without object visibility or module write scope attempts revocation
+- **THEN** a private link and an unknown link both return not found
+- **AND** submitting a guest URL instead of a link ID fails validation without echoing the submitted URL
 
 #### Scenario: Share awaits confirmation
 

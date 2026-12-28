@@ -95,7 +95,7 @@ impl AppPasswordVerifier for NoPasswords {
 }
 
 struct Fixture {
-    _db: TestDb,
+    test_db: TestDb,
     db: stube_db::Db,
     a: HouseholdId,
     api: Router,
@@ -183,7 +183,7 @@ async fn fixture() -> Fixture {
             ),
     );
     Fixture {
-        _db: test_db,
+        test_db,
         db,
         a,
         api,
@@ -527,4 +527,33 @@ async fn households_are_isolated() {
             .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(in_a, 1);
+}
+
+/// The backup may hold the desktop or none yet; either way an old tag stays stale.
+#[tokio::test]
+async fn a_desktop_tag_from_before_a_restore_is_412_after_it() {
+    let current: &[(&str, &str)] = &[("if-match", "\"1\"")];
+    for (restored, since) in [
+        ("DELETE FROM core.web_desktops", &[][..]),
+        ("UPDATE core.web_desktops SET version = 1", current),
+    ] {
+        let fx = fixture().await;
+        put(&fx, "alice", &[], &desktop(40)).await;
+        let held = put(&fx, "alice", current, &desktop(60)).await;
+        assert_eq!(held.headers["etag"], "\"2\"");
+
+        let admin = sqlx::PgPool::connect(fx.test_db.admin_url()).await.unwrap();
+        let mut admin = admin.acquire().await.unwrap();
+        sqlx::query(restored).execute(&mut *admin).await.unwrap();
+        stube_db::versions::record_floor(&mut admin).await.unwrap();
+        stube_db::versions::raise_floor(&fx.db).await.unwrap();
+
+        let saved = put(&fx, "alice", since, &desktop(70)).await;
+        assert_eq!(saved.status, StatusCode::NO_CONTENT, "{}", saved.body);
+        // As many writes as the old server made.
+        let tag = saved.headers["etag"].to_str().unwrap();
+        put(&fx, "alice", &[("if-match", tag)], &desktop(75)).await;
+        let stale = put(&fx, "alice", &[("if-match", "\"2\"")], &desktop(80)).await;
+        assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED, "{restored}");
+    }
 }

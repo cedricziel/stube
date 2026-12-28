@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:http/http.dart' as http;
 
 import 'account_record.dart';
@@ -13,8 +14,9 @@ import 'secret_store.dart';
 
 /// Refreshes one account's access token under an OS file lock.
 ///
-/// Identity rejects refresh-token reuse with no grace period, and the apps run
-/// UI and background work in separate isolates that may be alive at once, so
+/// Identity accepts a spent refresh token again only for a minute after an answer
+/// that was lost, and never once the new token was used, and the apps run UI and
+/// background work in separate isolates that may be alive at once, so
 /// every refresh re-reads the stored token while holding
 /// `<lockDirectory>/<account>.lock` and stores the rotated token before the
 /// new access token is used. Access tokens live in memory only.
@@ -31,6 +33,7 @@ class TokenManager {
     void Function()? onSignedOut,
     Duration leeway = const Duration(seconds: 60),
     Duration lockTimeout = const Duration(seconds: 40),
+    Duration requestTimeout = _defaultRequestTimeout,
   }) => TokenManager._(
     secrets,
     accountKey,
@@ -42,6 +45,7 @@ class TokenManager {
     onSignedOut,
     leeway,
     lockTimeout,
+    requestTimeout: requestTimeout,
   );
 
   /// Creates a manager bound to [accountId] on [server].
@@ -97,12 +101,12 @@ class TokenManager {
     this._onSignedOut,
     this._leeway,
     this._lockTimeout, {
+    this._requestTimeout = _defaultRequestTimeout,
     this._boundServer,
     this._boundAccountId,
   });
 
-  /// How long a refresh request may take before it is treated as lost.
-  static const _timeout = Duration(seconds: 30);
+  static const _defaultRequestTimeout = Duration(seconds: 30);
 
   static const _exchangeGrant =
       'urn:ietf:params:oauth:grant-type:token-exchange';
@@ -119,10 +123,25 @@ class TokenManager {
   final void Function()? _onSignedOut;
   final Duration _leeway;
   final Duration _lockTimeout;
+
+  /// How long a token request may take before it is cancelled and treated as lost.
+  final Duration _requestTimeout;
   final Uri? _boundServer;
   final String? _boundAccountId;
 
   String? _accessToken;
+  Set<String> _scopes = const {};
+  Digest? _rotation;
+
+  /// A local prerequisite only. The server still authorizes each operation.
+  bool hasScope(String scope) =>
+      _accessToken != null && _scopes.contains(scope);
+
+  void _grant(Iterable<String> scopes, String refresh) {
+    _scopes = Set.unmodifiable(scopes);
+    _rotation = sha256.convert(utf8.encode(refresh));
+  }
+
   DateTime? _expiresAt;
   String? _household;
   bool _serverConfirmedRevocation = false;
@@ -325,6 +344,7 @@ class TokenManager {
         // The durable commit cannot be rolled back after acceptance. The
         // caller's notification is best-effort; adoption must still complete.
       }
+      _grant(tokens.scopes, refreshToken);
       _accessToken = tokens.accessToken;
       _serverConfirmedRevocation = false;
       _expiresAt = tokens.expiresAt;
@@ -424,20 +444,11 @@ class TokenManager {
       }
       final http.Response response;
       try {
-        response = await _http
-            .post(
-              _tokenEndpoint,
-              headers: const {
-                'accept': 'application/json',
-                'content-type': 'application/x-www-form-urlencoded',
-              },
-              body: {
-                'grant_type': 'refresh_token',
-                'refresh_token': stored,
-                'client_id': _clientId,
-              },
-            )
-            .timeout(_timeout);
+        response = await _post({
+          'grant_type': 'refresh_token',
+          'refresh_token': stored,
+          'client_id': _clientId,
+        });
       } on http.ClientException {
         _serverUnreachable = true;
         _lastFailure = RefreshFailure.unreachable;
@@ -472,6 +483,18 @@ class TokenManager {
       }
       final expiresIn = json?['expires_in'];
       _lastFailure = null;
+      // Omission can preserve a known grant only along this rotation.
+      // Another isolate or a new sign-in may have replaced the stored token.
+      final scope = json?['scope'];
+      final scopes = switch (scope) {
+        String value => value.split(' '),
+        null
+            when json?.containsKey('scope') == false &&
+                _rotation == sha256.convert(utf8.encode(stored)) =>
+          _scopes,
+        _ => const <String>[],
+      };
+      _grant(scopes, rotated);
       _accessToken = access;
       _serverConfirmedRevocation = false;
       _expiresAt = _clock().add(
@@ -482,6 +505,34 @@ class TokenManager {
     } finally {
       await lock.release();
     }
+  }
+
+  /// Posts [body] to the token endpoint, and cancels the request when it takes
+  /// longer than [_requestTimeout]: left running, it could reach the server
+  /// after the next attempt and spend the token that one stored.
+  ///
+  /// Throws a [TimeoutException] then, and an [http.ClientException] without an
+  /// answer.
+  Future<http.Response> _post(Map<String, String> body) {
+    final cancel = Completer<void>();
+    final request =
+        http.AbortableRequest(
+            'POST',
+            _tokenEndpoint,
+            abortTrigger: cancel.future,
+          )
+          ..headers['accept'] = 'application/json'
+          ..bodyFields = body;
+    return _http
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(
+          _requestTimeout,
+          onTimeout: () {
+            cancel.complete();
+            throw TimeoutException('no answer', _requestTimeout);
+          },
+        );
   }
 
   /// Exchanges the stored refresh token for one bound to [household].
@@ -506,22 +557,13 @@ class TokenManager {
       }
       final http.Response response;
       try {
-        response = await _http
-            .post(
-              _tokenEndpoint,
-              headers: const {
-                'accept': 'application/json',
-                'content-type': 'application/x-www-form-urlencoded',
-              },
-              body: {
-                'grant_type': _exchangeGrant,
-                'subject_token': stored,
-                'subject_token_type': _refreshTokenType,
-                'household': household,
-                'client_id': _clientId,
-              },
-            )
-            .timeout(_timeout);
+        response = await _post({
+          'grant_type': _exchangeGrant,
+          'subject_token': stored,
+          'subject_token_type': _refreshTokenType,
+          'household': household,
+          'client_id': _clientId,
+        });
       } on http.ClientException {
         return HouseholdSwitch.failed;
       } on TimeoutException {
@@ -530,6 +572,9 @@ class TokenManager {
       final json = _json(response);
       if (response.statusCode == 400 && json?['error'] == 'invalid_target') {
         return HouseholdSwitch.notAMember;
+      }
+      if (response.statusCode == 400 && json?['error'] == 'login_required') {
+        return HouseholdSwitch.signInRequired;
       }
       if (response.statusCode == 400 && json?['error'] == 'invalid_grant') {
         // The family is revoked: the account signs in again.
@@ -552,6 +597,11 @@ class TokenManager {
         _forget();
         return HouseholdSwitch.failed;
       }
+      final scope = json?['scope'];
+      _grant(
+        scope is String ? scope.split(' ') : const <String>[],
+        rotated is String ? rotated : stored,
+      );
       _accessToken = access;
       final expiresIn = json?['expires_in'];
       _expiresAt = _clock().add(
@@ -669,6 +719,8 @@ class TokenManager {
 
   void _forget() {
     _accessToken = null;
+    _scopes = const {};
+    _rotation = null;
     _expiresAt = null;
     _household = null;
   }
@@ -810,6 +862,10 @@ enum HouseholdSwitch {
   /// household stays active and no token was spent.
   notAMember,
 
+  /// The household signed the account out and opens only after a new sign-in;
+  /// the current household stays active and no token was spent.
+  signInRequired,
+
   /// The switch could not be completed; the current household stays active.
   failed,
 }
@@ -875,8 +931,8 @@ enum RefreshFailure {
   unreachable,
 
   /// The request timed out: the server may have answered and rotated the token, and the answer was
-  /// lost. The server accepts a rotated refresh token no more (it has no grace period), so the next
-  /// request with the old one reads as a reuse and revokes the sign-in, whenever it is made.
+  /// lost. The server accepts the old token again for 60 s after it rotated it; a later request reads
+  /// as a reuse and revokes the sign-in, so ask again soon.
   timedOut,
 
   /// The server answered with something other than a token (an error, 401, 403 or 5xx).

@@ -6,17 +6,27 @@ pub mod api;
 pub mod append;
 pub mod backend;
 pub mod check;
+#[cfg(test)]
+mod commit_tests;
 pub mod config;
 pub mod content;
 mod declare;
+pub mod expiry;
+pub mod gc;
 pub mod handle;
 pub mod layout;
+pub mod orphans;
 pub mod read;
 mod refs;
 pub mod reservation;
+mod space;
+#[cfg(test)]
+mod space_tests;
 pub mod staging;
 pub mod storage;
 pub mod store;
+#[cfg(test)]
+mod testing;
 pub mod upload;
 pub mod usage;
 
@@ -33,11 +43,18 @@ pub const BLOB_CORRUPTED: &str = "dev.stube.core.blob.corrupted";
 pub const UPLOAD_COMPLETED: &str = "dev.stube.core.upload.completed";
 
 /// The migrations of `core/blobs`, applied after `core/db`.
-const MIGRATIONS: [Migration; 1] = [Migration {
-    version: 1,
-    name: "blobs",
-    sql: include_str!("../migrations/0001_blobs.sql"),
-}];
+const MIGRATIONS: [Migration; 2] = [
+    Migration {
+        version: 1,
+        name: "blobs",
+        sql: include_str!("../migrations/0001_blobs.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "payer_only_refs",
+        sql: include_str!("../migrations/0002_payer_only_refs.sql"),
+    },
+];
 
 /// The blob tables' migrations, tracked as `core/blobs` in schema `core`.
 #[must_use]
@@ -45,7 +62,7 @@ pub fn migrations() -> MigrationSource {
     MigrationSource::core("blobs", &MIGRATIONS)
 }
 
-/// The core crate's contributions to the `core` pseudo-module: the blob read routes,
+/// The core crate's contributions to the `core` pseudo-module: the blob routes and jobs,
 /// served from the store the handle is filled with once the core started.
 ///
 /// # Errors
@@ -68,6 +85,9 @@ pub fn contribute(
         {
             contributions.add(route);
         }
+        expiry::contribute(&handle, contributions);
+        gc::contribute(&handle, contributions);
+        orphans::contribute(&handle, contributions);
         Ok(())
     }
 }

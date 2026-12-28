@@ -1,5 +1,10 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart' show RenderSliverGrid;
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_tokens/stube_tokens.dart';
 
 import '../stube_icon.dart';
 import '../theme/tokens.dart';
@@ -19,6 +24,7 @@ class StubeMediaItem {
     this.video = false,
     this.hasMotion = false,
     this.favourite = false,
+    this.isNew = false,
     this.duration,
     this.failed = false,
   });
@@ -44,6 +50,9 @@ class StubeMediaItem {
   /// Whether the person marked the item as a favourite; the tile then shows a heart.
   final bool favourite;
 
+  /// Whether the person has not seen the item yet; the tile then says "New".
+  final bool isNew;
+
   /// A video's length. The tile shows it, and a screen reader says it, only for a video and only
   /// when it is positive; see [formatMediaDuration].
   final Duration? duration;
@@ -59,6 +68,7 @@ class StubeMediaItem {
     if (video) 'video' else if (hasMotion) 'motion photo',
     if (video) ?speakMediaDuration(duration),
     if (favourite) 'favourite',
+    if (isNew) 'new',
   ].join(', ');
 }
 
@@ -75,6 +85,43 @@ class StubeMediaSection {
   final List<StubeMediaItem> items;
 }
 
+/// Scrolls a [StubeMediaGrid] to one of its items, also one whose tile is not built yet.
+class StubeMediaGridScroller {
+  final _keys = <int, GlobalKey>{};
+  List<StubeMediaSection> _sections = const [];
+  double _covered = 0;
+
+  GlobalKey _keyOf(int section) => _keys.putIfAbsent(section, GlobalKey.new);
+
+  /// Moves the grid just far enough to show the whole tile of the item [id]; an item in full view
+  /// moves nothing. Call it after the grid was laid out. Returns false for an item it does not
+  /// hold. A pinned section title can cover the top of the tile.
+  bool reveal(String id) {
+    for (final (index, section) in _sections.indexed) {
+      final place = section.items.indexWhere((item) => item.id == id);
+      if (place < 0) continue;
+      final context = _keys[index]?.currentContext;
+      final grid = context?.findRenderObject();
+      if (context == null || grid is! RenderSliverGrid) return false;
+      final tile = grid.gridDelegate
+          .getLayout(grid.constraints)
+          .getGeometryForChildIndex(place);
+      final top = grid.constraints.precedingScrollExtent + tile.scrollOffset;
+      final position = Scrollable.of(context).position;
+      final target = math.min(
+        top - _covered,
+        math.max(
+          position.pixels,
+          top + tile.mainAxisExtent - position.viewportDimension,
+        ),
+      );
+      if (target != position.pixels) position.jumpTo(target);
+      return true;
+    }
+    return false;
+  }
+}
+
 /// A timeline of pictures: sticky month headers, a grid that pinches between 3, 5 and 7 columns,
 /// selection mode and a video badge (mobile-apps design D6).
 class StubeMediaGrid extends StatelessWidget {
@@ -86,10 +133,18 @@ class StubeMediaGrid extends StatelessWidget {
     this.selectionMode = false,
     this.onTap,
     this.onOpen,
+    this.onLongPress,
+    this.longPressLabel,
     this.canOpen,
     this.onItemShown,
     this.onRetry,
     this.focusableTiles = false,
+    this.scroller,
+    this.margin,
+    this.header,
+    this.footer,
+    this.bar,
+    this.barExtent = 0,
     super.key,
   });
 
@@ -111,6 +166,13 @@ class StubeMediaGrid extends StatelessWidget {
   /// Reports a double tap or a tap outside selection mode.
   final ValueChanged<StubeMediaItem>? onOpen;
 
+  /// Reports a long press outside selection mode, such as to start choosing with that item.
+  /// Without it, and in selection mode, a long press does what a tap does.
+  final ValueChanged<StubeMediaItem>? onLongPress;
+
+  /// Names [onLongPress] as an action for screen readers.
+  final String? longPressLabel;
+
   /// Whether this item can be opened outside selection mode; defaults to all items.
   final bool Function(StubeMediaItem item)? canOpen;
 
@@ -128,23 +190,47 @@ class StubeMediaGrid extends StatelessWidget {
   /// it has and is a button only where it already was one; Enter and Space do what a tap does.
   final bool focusableTiles;
 
+  /// Lets the caller scroll to an item, such as the one last looked at.
+  final StubeMediaGridScroller? scroller;
+
+  /// The space at both sides of the pictures; the gap between two of them when left out.
+  final double? margin;
+
+  /// What scrolls with the pictures, above them.
+  final Widget? header;
+
+  /// What scrolls with the pictures, below them.
+  final Widget? footer;
+
+  /// A sliver above everything, such as a cover that shrinks into a pinned bar.
+  final Widget? bar;
+
+  /// How much of [bar] stays on screen over the pictures.
+  final double barExtent;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
-    final gap = tokens?.space1 ?? 0;
+    final gap = (tokens?.space1 ?? 0) / 2;
+    scroller
+      ?.._sections = sections
+      .._covered = barExtent;
     return StubeMediaGridDensity(
       initialColumns: columns,
       builder: (columns) => CustomScrollView(
         slivers: <Widget>[
-          for (final section in sections) ...<Widget>[
+          ?bar,
+          if (header case final header?) SliverToBoxAdapter(child: header),
+          for (final (index, section) in sections.indexed) ...<Widget>[
             if (section.title.isNotEmpty)
               SliverPersistentHeader(
                 pinned: true,
                 delegate: _SectionHeader(title: section.title),
               ),
             SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: gap),
+              padding: EdgeInsets.symmetric(horizontal: margin ?? 0),
               sliver: SliverGrid(
+                key: scroller?._keyOf(index),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
                   mainAxisSpacing: gap,
@@ -173,6 +259,10 @@ class StubeMediaGrid extends StatelessWidget {
                       onOpen: onOpen == null || !canOpen
                           ? null
                           : () => onOpen!(item),
+                      longPressLabel: longPressLabel,
+                      onLongPress: onLongPress == null || selectionMode
+                          ? null
+                          : () => onLongPress!(item),
                       onRetry: onRetry == null || canOpen || !item.failed
                           ? null
                           : () => onRetry!(item),
@@ -182,6 +272,7 @@ class StubeMediaGrid extends StatelessWidget {
               ),
             ),
           ],
+          if (footer case final footer?) SliverToBoxAdapter(child: footer),
         ],
       ),
     );
@@ -197,7 +288,16 @@ class StubeMediaGridDensity extends StatefulWidget {
     super.key,
   });
 
-  /// Three, five or seven columns, or two on a narrow Library pane.
+  /// The column count that keeps pictures a comfortable size in a pane [width] wide.
+  // The compact grid's 360 dp budget holds three columns.
+  static int columnsFor(double width) => switch (width / 120) {
+    < 3 => 2,
+    < 5 => 3,
+    < 7 => 5,
+    _ => 7,
+  };
+
+  /// Three, five or seven columns, or two on a narrow pane.
   final int initialColumns;
 
   /// Builds the scrollable grid at the current column count.
@@ -286,6 +386,8 @@ class StubeMediaTile extends StatelessWidget {
     this.onTap,
     this.onOpen,
     this.onRetry,
+    this.onLongPress,
+    this.longPressLabel,
     this.focusable = false,
     super.key,
   });
@@ -311,6 +413,12 @@ class StubeMediaTile extends StatelessWidget {
 
   /// Receives a tap that opens the picture.
   final VoidCallback? onOpen;
+
+  /// Receives a long press; without it a long press does what a tap does.
+  final VoidCallback? onLongPress;
+
+  /// Names [onLongPress] as an action for screen readers.
+  final String? longPressLabel;
 
   /// Whether the tile takes keyboard and switch focus; see [StubeMediaGrid.focusableTiles].
   final bool focusable;
@@ -360,19 +468,16 @@ class StubeMediaTile extends StatelessWidget {
         : (canOpen ? onOpen : null) ?? (item.failed ? onRetry : null);
     Widget picture(bool ring) => GestureDetector(
       onTap: selectionMode ? onTap : onOpen,
+      onLongPress: onLongPress,
       child: Container(
         constraints: BoxConstraints(
           minWidth: tokens?.targetMin ?? 0,
           minHeight: tokens?.targetMin ?? 0,
         ),
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(tokens?.radiusSm ?? 0),
-        ),
+        decoration: BoxDecoration(color: scheme.surfaceContainerHighest),
         foregroundDecoration: ring
             ? BoxDecoration(
-                borderRadius: BorderRadius.circular(tokens?.radiusSm ?? 0),
                 border: Border.all(
                   color: Theme.of(context).focusColor,
                   width: (tokens?.space1 ?? 0) / 2,
@@ -421,19 +526,22 @@ class StubeMediaTile extends StatelessWidget {
               ),
             if (item.favourite)
               Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: const ExcludeSemantics(
+                    key: favouriteBadgeKey,
+                    child: _OnPictureIcon(name: 'favourite'),
+                  ),
+                ),
+              ),
+            // The check mark of a selection takes the same corner.
+            if (item.isNew && !selected)
+              Align(
                 alignment: Alignment.topLeft,
                 child: Padding(
                   padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                  child: ExcludeSemantics(
-                    key: favouriteBadgeKey,
-                    child: _BadgeBacking(
-                      child: StubeIcon(
-                        'favourite',
-                        size: tokens?.iconSm,
-                        color: scheme.onInverseSurface,
-                      ),
-                    ),
-                  ),
+                  child: const ExcludeSemantics(child: _NewPill()),
                 ),
               ),
             if (item.hasMotion && !item.video)
@@ -441,72 +549,21 @@ class StubeMediaTile extends StatelessWidget {
                 alignment: Alignment.bottomLeft,
                 child: Padding(
                   padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                  child: ExcludeSemantics(
-                    child: _BadgeBacking(
-                      child: Icon(
-                        Icons.motion_photos_on,
-                        size: tokens?.iconSm,
-                        color: scheme.onInverseSurface,
-                      ),
-                    ),
-                  ),
+                  child: const ExcludeSemantics(child: _OnPictureMotion()),
                 ),
               ),
-            if (item.video && duration != null)
+            if (item.video)
               Align(
-                alignment: Alignment.bottomLeft,
+                alignment: Alignment.bottomRight,
                 child: Padding(
                   padding: EdgeInsets.all(tokens?.space1 ?? 0),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    alignment: Alignment.bottomLeft,
+                    alignment: Alignment.bottomRight,
                     child: ExcludeSemantics(
-                      key: durationBadgeKey,
-                      child: _BadgeBacking(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            StubeIcon(
-                              'play',
-                              size: tokens?.iconSm,
-                              color: scheme.onInverseSurface,
-                            ),
-                            SizedBox(width: tokens?.space1 ?? 0),
-                            MediaQuery.withClampedTextScaling(
-                              maxScaleFactor: badgeTextScaleMax,
-                              child: Text(
-                                duration,
-                                maxLines: 1,
-                                softWrap: false,
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: scheme.onInverseSurface),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            else if (item.video)
-              Align(
-                alignment: Alignment.bottomLeft,
-                child: Padding(
-                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.scrim,
-                      borderRadius: BorderRadius.circular(
-                        tokens?.radiusXs ?? 0,
-                      ),
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                      child: StubeIcon(
-                        'play',
-                        size: tokens?.iconSm,
-                        color: scheme.onInverseSurface,
+                      child: _VideoPill(
+                        key: duration == null ? null : durationBadgeKey,
+                        duration: duration,
                       ),
                     ),
                   ),
@@ -514,7 +571,7 @@ class StubeMediaTile extends StatelessWidget {
               ),
             if (selected)
               Align(
-                alignment: Alignment.topRight,
+                alignment: Alignment.topLeft,
                 child: Padding(
                   padding: EdgeInsets.all(tokens?.space1 ?? 0),
                   child: DecoratedBox(
@@ -541,6 +598,9 @@ class StubeMediaTile extends StatelessWidget {
       label: label,
       selected: selected,
       button: selectionMode || canOpen,
+      customSemanticsActions: onLongPress == null || longPressLabel == null
+          ? null
+          : {CustomSemanticsAction(label: longPressLabel!): onLongPress!},
       child: focusable
           ? _TileFocus(onActivate: activate, builder: picture)
           : picture(false),
@@ -582,29 +642,138 @@ class _TileFocusState extends State<_TileFocus> {
   }
 }
 
-/// The solid chip behind a tile badge, so the badge reads on any picture.
-///
-/// It is the opaque inverse surface with its own on-colour for the glyph or text, which the theme
-/// keeps apart in both Day and Evening whatever the thumbnail shows.
-class _BadgeBacking extends StatelessWidget {
-  const _BadgeBacking({required this.child});
+/// The white of a mark and the dark under it, the same in Day and Evening: a mark sits on
+/// the picture, not on the page.
+({Color on, Color under}) _markColours(BuildContext context) {
+  final colors = Theme.of(context).extension<StubeTokens>()?.colors;
+  return (
+    on: Color((colors ?? StubeColors.light).onMedia),
+    under: Color((colors ?? StubeColors.light).media),
+  );
+}
 
-  final Widget child;
+/// A dark ring round a glyph or digits, made of copies of them, and one small soft shadow.
+List<Shadow> _ring(Color colour) => <Shadow>[
+  Shadow(color: colour, offset: const Offset(0, 1), blurRadius: 3),
+  for (var i = 0; i < 16; i++)
+    Shadow(
+      color: colour,
+      offset: Offset.fromDirection(i * math.pi / 8, StubeIcon.outlineWidth),
+    ),
+];
+
+/// The word on a tile the person has not seen, on the accent colour.
+class _NewPill extends StatelessWidget {
+  const _NewPill();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>();
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.topLeft,
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: StubeMediaTile.badgeTextScaleMax,
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: theme.colorScheme.primary,
+            shape: const StadiumBorder(),
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens?.space2 ?? 0),
+            child: Text(
+              'New',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onPrimary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The play glyph and a video's length on one small dark pill, which carries their contrast.
+class _VideoPill extends StatelessWidget {
+  const _VideoPill({required this.duration, super.key});
+
+  /// The length in words, or null when it is not known.
+  final String? duration;
+
+  /// Dark enough for white text at 4.5:1 over a white picture.
+  static const _depth = 0.65;
 
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
+    final colours = _markColours(context);
+    final space = tokens?.space1 ?? 0;
+    // Six and two logical pixels on the 4 px grid.
+    final down = space / 2;
+    final across = space + down;
     return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.inverseSurface,
-        borderRadius: BorderRadius.circular(tokens?.radiusXs ?? 0),
+      decoration: ShapeDecoration(
+        color: colours.under.withValues(alpha: _depth),
+        shape: const StadiumBorder(),
       ),
       child: Padding(
-        padding: EdgeInsets.all(tokens?.space1 ?? 0),
-        child: child,
+        padding: EdgeInsets.symmetric(horizontal: across, vertical: down),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            StubeIcon(
+              'play',
+              size: tokens?.iconSm,
+              color: colours.on,
+              filled: true,
+            ),
+            if (duration case final length?) ...<Widget>[
+              SizedBox(width: space),
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: StubeMediaTile.badgeTextScaleMax,
+                child: Text(
+                  length,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colours.on),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
+}
+
+class _OnPictureIcon extends StatelessWidget {
+  const _OnPictureIcon({required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) => StubeIcon(
+    name,
+    size: Theme.of(context).extension<StubeTokens>()?.iconSm,
+    color: _markColours(context).on,
+    outline: _markColours(context).under,
+    filled: true,
+  );
+}
+
+class _OnPictureMotion extends StatelessWidget {
+  const _OnPictureMotion();
+
+  @override
+  Widget build(BuildContext context) => Icon(
+    Icons.motion_photos_on,
+    size: Theme.of(context).extension<StubeTokens>()?.iconSm,
+    color: _markColours(context).on,
+    shadows: _ring(_markColours(context).under),
+  );
 }
 
 class _SectionHeader extends SliverPersistentHeaderDelegate {

@@ -15,6 +15,7 @@ These rules exist so a third-party module can do anything a first-party one can,
 - **Events, not calls.** Modules never call each other. Use the ID form the surface defines: global IDs (`stube:<module>:<type>:<uuidv7>`) across modules, in events, deep links and authz tuples; module-local UUIDs in a module's own REST paths.
 - **Tenancy is structural.** Tenant tables carry `household_id` under forced RLS; every transaction acts in one household; every data scenario has a denied-authorization variant. A visibility change moves the ACL epoch and forces clients to resync.
 - **Standards first.** RFC 9457 problems, OIDC/PKCE, CloudEvents, JMAP-style cursors, WebDAV; no vendor dialect in the core. Every user-facing capability is REST and MCP from one service and one authorization check, with a parity test; a deliberate exception carries a documented `ParityExemption`.
+- **Core workflows.** Require the same authorized outcome through API, MCP, web and inside a Stube app. Track missing paths and cross-client evidence in the owning issue as described in `docs/roadmap.md`. Keep the task inside the app after system sign-in or step-up.
 - **One UI, variants only.** Use `ui-components`: keep a first use local, promote it on the second consumer, take every value from tokens, and let the component own accessibility.
 - **Boundaries.** Seal secrets by purpose and never log them, require step-up for unsafe `instance:admin` mutations, keep egress off the request path, and treat remote sources as read-only.
 - **Generated stays generated.** `make api-client` owns the OpenAPI document, the fixture and the Dart client; lockfiles come from the package manager. Migrations are schema-only and state their rollback path.
@@ -39,6 +40,7 @@ These rules exist so a third-party module can do anything a first-party one can,
 - Core crates: `stube-identity`, `stube-authz`, `stube-db`, `stube-blobs`, `stube-jobs`, `stube-search`, `stube-mcp`, `stube-web` (embeds the built web shell); `stube-testkit` holds test fakes. `stube-ml` is a separate binary, the worker that runs photo and face models beside the server.
 - `server/crates/stube-<module>`: one crate per module (Files, Photos, Music). A module's web UI lives in its crate's `web/` folder, joins the pnpm workspace, and is embedded by the crate.
 - `clients/`: Dart pub workspace. `packages/stube_*` are shared, including the generated `stube_api` client; `tools/stube_api_gen` generates it from `server/openapi.json`; `apps/` holds the Flutter apps (Photos and General today).
+- `website/`: the public site (getstube.dev). `npm ci && npm run build` there renders the homepage and the user guides listed in `guides.mjs` from `docs/`; add a new user guide to that list, and `omit` its contributor-only sections.
 - `web/`: pnpm workspace for the web client. `packages/` holds `@stube/*` packages, `tools/` the build and lint tools (`tools/lint` is the `@stube/eslint-plugin`).
 
 ## Rules

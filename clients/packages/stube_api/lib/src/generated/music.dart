@@ -3,6 +3,8 @@
 
 // ignore_for_file: type=lint
 
+import 'dart:async';
+
 import '../runtime/stube_client.dart';
 import 'models.dart';
 
@@ -108,6 +110,7 @@ class MusicApi {
   Future<TrackPage> listTracks({
     String? cursor,
     int? limit,
+    String? q,
     String? file,
     String? sort,
   }) => _client.get<TrackPage>(
@@ -115,6 +118,7 @@ class MusicApi {
     query: {
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
+      'q': q?.toString(),
       'file': file?.toString(),
       'sort': sort?.toString(),
     },
@@ -125,6 +129,7 @@ class MusicApi {
   Stream<TrackSummary> listTracksAll({
     String? cursor,
     int? limit,
+    String? q,
     String? file,
     String? sort,
   }) => _client.pages(
@@ -132,6 +137,7 @@ class MusicApi {
     query: {
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
+      'q': q?.toString(),
       'file': file?.toString(),
       'sort': sort?.toString(),
     },
@@ -143,4 +149,11 @@ class MusicApi {
     '/api/music/v1/library/rescan',
     decode: (json) => RescanJob.fromJson(json as Map<String, dynamic>),
   );
+
+  /// streamTrack
+  Future<Stream<List<int>>> streamTrack({required String id, bool? download}) =>
+      _client.getStream(
+        '/api/music/v1/tracks/${id}/stream',
+        query: {'download': download?.toString()},
+      );
 }

@@ -1,4 +1,4 @@
-import { fireEvent, waitFor } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import {
@@ -30,14 +30,14 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-function open(api: Record<string, unknown>) {
+function open(api: Record<string, unknown>, item = REPORT) {
   const el = document.createElement("div");
   document.body.append(el);
   const ctx = filesContext({
     route: `/folder/${DOCS.id}`,
     api: {
       ...SPACES,
-      ...folder(DOCS, [REPORT], [node(HOME, "")]),
+      ...folder(DOCS, [item], [node(HOME, "")]),
       ...api,
     },
   });
@@ -46,10 +46,10 @@ function open(api: Record<string, unknown>) {
   return { el, ctx };
 }
 
-/** Selects the report and opens its details; answers the Sharing section. */
-async function sharingOf(el: HTMLElement): Promise<HTMLElement> {
+/** Selects the item and opens its details; answers the Sharing section. */
+async function sharingOf(el: HTMLElement, item = REPORT): Promise<HTMLElement> {
   const row = await waitFor(() => {
-    const found = el.querySelector<HTMLElement>(`[data-node="${REPORT.id}"]`);
+    const found = el.querySelector<HTMLElement>(`[data-node="${item.id}"]`);
     if (!found) throw new Error("no row");
     return found;
   });
@@ -74,6 +74,88 @@ const button = (
   );
 
 describe("Sharing", () => {
+  it.each([
+    [REPORT, 200],
+    [node(folderId(6), "Trips"), 200],
+    [REPORT, 403],
+    [node(folderId(6), "Revoked"), 403],
+    [REPORT, 404],
+    [REPORT, 412],
+  ] as const)("files_member_role ($0.name, $1)", async (item, status) => {
+    const revoked = status === 403 && item.kind === "folder";
+    const target = encodeURIComponent(item.id);
+    const member = {
+      ...shareItem({
+        id: SHARE,
+        object: objectDto(item.id, `files/${item.kind}`, item.name),
+        subject: GRACE,
+        role: "viewer",
+        created_by: GRACE,
+      }),
+      etag: '"1"',
+      expires_at: "2030-01-01T00:00:00Z",
+    };
+    let items = [member];
+    const edits: unknown[] = [];
+    const { el, ctx } = open(
+      {
+        "POST /api/v1/authz/check": { allowed: true },
+        "GET /api/v1/household/members?limit=200": {
+          items: [{ id: GRACE, display_name: "Grace", role: "member" }],
+          next_cursor: null,
+        },
+        [`GET /api/v1/shares?object=${target}&limit=200`]: () =>
+          revoked && edits.length > 0
+            ? problem(403, "urn:stube:problem:forbidden")
+            : Response.json({ items, next_cursor: null }),
+        [`GET /api/v1/share-links?object=${target}&limit=200`]: {
+          items: [],
+          next_cursor: null,
+        },
+        [`PATCH /api/v1/shares/${SHARE}`]: async (request: Request) => {
+          edits.push([request.headers.get("if-match"), await request.json()]);
+          if (status === 404) items = [];
+          if (status !== 200) {
+            const type =
+              status === 404
+                ? "not-found"
+                : status === 412
+                  ? "precondition-failed"
+                  : "forbidden";
+            return problem(status, `urn:stube:problem:${type}`);
+          }
+          items = [{ ...member, role: "editor", etag: '"2"' }];
+          return Response.json(items[0]);
+        },
+      },
+      item,
+    );
+    const panel = within(await sharingOf(el, item));
+    const role = await panel.findByRole("combobox", { name: "Access for Grace" });
+    fireEvent.click(role);
+    expect(panel.getAllByRole("option").map((o) => o.textContent.trim())).toEqual([
+      "Can view",
+      "Can edit",
+    ]);
+    fireEvent.click(panel.getByRole("option", { name: "Can edit" }));
+    await waitFor(() => {
+      expect(
+        ctx.calls.api.filter((call) => call.startsWith("GET /api/v1/shares?object=")),
+      ).toHaveLength(2);
+    });
+    expect(edits).toEqual([['"1"', { role: "editor" }]]);
+    expect(ctx.calls.api).not.toContain("POST /api/v1/shares");
+    await waitFor(() => {
+      if (revoked) {
+        expect(panel.getByText(/Only people who can share/)).toBeTruthy();
+        expect(panel.queryByText("Grace")).toBeNull();
+        expect(panel.queryByRole("combobox")).toBeNull();
+        expect(panel.queryByRole("button")).toBeNull();
+      } else if (status === 404) expect(role.isConnected).toBe(false);
+      else expect(role.textContent).toContain(status === 200 ? "Can edit" : "Can view");
+    });
+  });
+
   it("create_link_shows_url_once", async () => {
     let created = null as { expires_at?: string } | null;
     const link = linkItem({
@@ -335,4 +417,118 @@ describe("Sharing", () => {
       "Only people who can share this item see who has access.",
     );
   });
+});
+
+it("owner creates and revokes a request across folders", async () => {
+  const existing = linkItem({
+    id: LINK,
+    object: objectDto(HOME, "files/folder", "Home"),
+    role: "uploader",
+    expires_at: "2027-01-03T00:00:00Z",
+    created_by: GRACE,
+  });
+  let created: unknown;
+  let finish!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const revoke = vi.fn(() => new Response(null, { status: 204 }));
+  const { el } = open({
+    "GET /api/v1/share-links?mine=true&limit=200": {
+      items: [existing, { ...existing, id: LINK.slice(0, -1) + "2" }],
+      next_cursor: null,
+    },
+    "POST /api/v1/share-links": async (request: Request) => {
+      created = await request.json();
+      await delayed;
+      return Response.json({
+        ...existing,
+        id: LINK + "1",
+        object: objectDto(DOCS.id, "files/folder", "Docs"),
+        url: "https://stube.test/s/#secret",
+      });
+    },
+    [`DELETE /api/v1/share-links/${LINK}`]: revoke,
+  });
+  const click = async (name: string) => {
+    const target = await waitFor(() => {
+      const found = button(document.body, name);
+      if (!found || found.disabled) throw new Error("Missing " + name);
+      return found;
+    });
+    fireEvent.click(target);
+  };
+  await waitFor(() => {
+    expect(el.querySelector("[data-node]")).toBeTruthy();
+  });
+  await click("Upload");
+  await click("File requests");
+  await click("Create upload link");
+  await waitFor(() => {
+    expect(created).toMatchObject({
+      role: "uploader",
+      object: DOCS.id,
+      expires_at: expect.any(String) as unknown,
+    });
+  });
+  expect(button(document.body, "Done")?.disabled).toBe(true);
+  const cancel = new Event("cancel", { cancelable: true });
+  button(document.body, "Done")?.closest("dialog")?.dispatchEvent(cancel);
+  expect(cancel.defaultPrevented).toBe(true);
+  finish();
+  await waitFor(() => {
+    expect(
+      document.querySelector<HTMLInputElement>("input[readonly]")?.value,
+    ).toBe("https://stube.test/s/#secret");
+  });
+  expect(
+    button(document.body, "Revoke request 00000062 for Home"),
+  ).toBeTruthy();
+  await click("Revoke request 00000061 for Home");
+  await waitFor(() => {
+    expect(revoke).toHaveBeenCalledOnce();
+  });
+  await waitFor(() => {
+    expect(
+      button(document.body, "Revoke request 00000061 for Home"),
+    ).toBeUndefined();
+  });
+});
+
+it("a failed list stays visibly incomplete after creating and revoking a request", async () => {
+  const { el } = open({
+    "GET /api/v1/share-links?mine=true&limit=200": () =>
+      new Response(null, { status: 503 }),
+    "POST /api/v1/share-links": {
+      id: LINK,
+      role: "uploader",
+      object: objectDto(DOCS.id, "files/folder", "Docs"),
+      url: "https://stube.test/s/#secret",
+    },
+    [`DELETE /api/v1/share-links/${LINK}`]: () =>
+      new Response(null, { status: 204 }),
+  });
+  await waitFor(() => {
+    expect(el.querySelector("[data-node]")).toBeTruthy();
+  });
+  for (const name of [
+    "Upload",
+    "File requests",
+    "Create upload link",
+    "Revoke request 00000061 for Docs",
+  ]) {
+    const target = await waitFor(() => {
+      const found = button(document.body, name);
+      if (!found || found.disabled) throw new Error("Missing " + name);
+      return found;
+    });
+    fireEvent.click(target);
+  }
+  await waitFor(() => {
+    expect(document.body.textContent).toContain("Request revoked.");
+  });
+  expect(document.body.textContent).toContain(
+    "Could not load earlier requests.",
+  );
+  expect(document.body.textContent).not.toContain("No active requests.");
 });

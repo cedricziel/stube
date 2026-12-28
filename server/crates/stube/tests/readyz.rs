@@ -116,6 +116,10 @@ async fn ready_server_registered_the_declared_recurring_jobs() {
     let registered =
         |name: &str, module: &str| schedules.contains(&(name.to_owned(), module.to_owned(), true));
     assert!(registered("core.export-expiry", "core"), "{schedules:?}");
+    assert!(
+        registered("core.blobs.expire-uploads", "core"),
+        "{schedules:?}"
+    );
     #[cfg(feature = "files")]
     assert!(
         registered("files.trash-retention", "files"),

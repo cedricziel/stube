@@ -90,6 +90,38 @@ describe("shell services", () => {
     expect(ctx.session.scopes).toContain("music:read");
   });
 
+  it("looking_back_from_the_sign_in_window_offers_to_cancel", async () => {
+    const { shell, opened, focus } = shellWith(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ type: "urn:stube:problem:step-up-required" }),
+          {
+            status: 401,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
+      ),
+    );
+    const response = filesContext(shell).api.fetch("/api/v1/me/password", {
+      method: "POST",
+    });
+    await vi.waitFor(() => {
+      expect(shell.reauthRequest()?.purpose).toBe("step_up");
+    });
+    shell.reauthRequest()?.answer(true);
+    await vi.waitFor(() => {
+      expect(focus.size).toBe(1);
+    });
+    opened.closed = true;
+    for (const cb of focus) cb();
+    await vi.waitFor(() => {
+      expect(shell.reauthRequest()?.waiting).toBe(true);
+    });
+    shell.reauthRequest()?.answer(false);
+    expect((await response).status).toBe(401);
+    expect(shell.reauthRequest()).toBeNull();
+  });
+
   it("questions_for_different_purposes_wait_in_line", async () => {
     const { shell } = shellWith((path) =>
       Promise.resolve(
@@ -318,6 +350,15 @@ describe("shell services", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(windowStorage.length).toBe(1);
+  });
+
+  it("a_module_opens_settings_at_a_path", async () => {
+    const { shell } = shellWith(() => Promise.resolve(Response.json({})));
+    const ctx = filesContext(shell);
+    await ctx.openModule("system:settings", "/app-passwords?connect=files");
+    expect(shell.windows.deepLink()).toBe(
+      "/app/system:settings/app-passwords?connect=files",
+    );
   });
 
   it("a_sign_in_redirect_while_opening_returns_to_the_deep_link", async () => {

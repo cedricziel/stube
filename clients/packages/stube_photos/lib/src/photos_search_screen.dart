@@ -8,6 +8,9 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_search_albums_controller.dart';
+import 'photos_search_albums_group.dart';
+import 'photos_search_albums_host.dart';
 import 'photos_search_controller.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_retry_after.dart';
@@ -28,8 +31,9 @@ const photosSearchEmptyHint =
 
 /// The Library's search screen (photos-online-search group 7).
 ///
-/// It sends a query only when a person submits one with Enter, shows the results in the shared
-/// media grid and pages on scroll. Results, queries and decoded images live in memory only and end
+/// It sends a query when a person presses Enter, or 200 ms after they stop typing at least two
+/// characters, shows the results in the shared media grid and pages on scroll. The results of the
+/// previous query stay, marked as updating, while a typed query loads. Results, queries and decoded images live in memory only and end
 /// with this screen.
 class PhotosSearchScreen extends StatefulWidget {
   /// Creates the screen for the account whose thumbnails are keyed by [accountKey].
@@ -47,6 +51,7 @@ class PhotosSearchScreen extends StatefulWidget {
     this.foregroundStarted,
     this.foregroundConfirmed,
     this.gate,
+    this.albums,
     this.focusLoadingOnOpen = false,
     this.focusQueryOnOpen = false,
     super.key,
@@ -96,6 +101,10 @@ class PhotosSearchScreen extends StatefulWidget {
   /// screen reads the snapshot alone.
   final PhotosSearchGate? gate;
 
+  /// What the screen needs to show matching albums above the photos; without it, and on a server
+  /// that does not list the album source, the screen shows photos only.
+  final PhotosSearchAlbumsHost? albums;
+
   /// Whether the screen opens because a session replacement removed the control that had focus:
   /// while the new bind is pending, focus goes once to the loading heading.
   final bool focusLoadingOnOpen;
@@ -112,6 +121,13 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   /// generation, so its bytes, its decoded image and its 429 wait end with the generation and
   /// are shared with nothing else, the Library included.
   late final PhotosLibraryThumbnailLoader _previews;
+
+  /// The albums found for the query the photos are asked for, and the covers of their rows. Null
+  /// without a host: such a screen shows photos only.
+  PhotosSearchAlbumsController? _albums;
+  PhotosLibraryThumbnailLoader? _covers;
+  late final PhotosSearchClient _albumClient;
+  Route<bool>? _albumRoute;
 
   /// The still preview or video that covers the results, if one is open.
   ({
@@ -212,6 +228,31 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           ),
       now: widget.now,
     );
+    _albumClient = client;
+    if (widget.albums case final host?) {
+      _albums = PhotosSearchAlbumsController(
+        search: (query) => client.searchAlbums(query: query),
+        lists: host.listAlbums,
+        names: host.memberNames,
+      )..addListener(_albumsChanged);
+      _covers = PhotosLibraryThumbnailLoader(
+        accountKey: widget.accountKey,
+        retryAfterCap: photosSearchRetryAfterCap,
+        automaticReloadLimit: null,
+        fetch:
+            ({
+              required assetId,
+              required thumbV,
+              required transfer,
+              required canSendRequest,
+            }) => client.getThumbnail(
+              assetId: assetId,
+              transfer: transfer,
+              canSendRequest: canSendRequest,
+            ),
+        now: widget.now,
+      )..addListener(_albumsChanged);
+    }
     _thumbnails.addListener(_thumbnailsChanged);
     _previews.addListener(_previewChanged);
     _controller.addListener(_changed);
@@ -345,6 +386,13 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     _previews
       ..removeListener(_previewChanged)
       ..dispose();
+    _albums
+      ?..removeListener(_albumsChanged)
+      ..dispose();
+    _covers
+      ?..removeListener(_albumsChanged)
+      ..dispose();
+    _removeAlbumRoute();
     _field.dispose();
     _fieldFocus.dispose();
     super.dispose();
@@ -503,12 +551,21 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     (tile ?? _resultsHeading).requestFocus();
   }
 
+  /// The generation of the results the images belong to.
+  var _imagesGeneration = 0;
+
   /// Rebuilds, and drops every image of results that are gone.
   void _changed() {
     if (_controller.phase != PhotosSearchPhase.results &&
         _controller.phase != PhotosSearchPhase.loading) {
       _clearImages();
     }
+    // Results that were replaced, such as by a typed query's answer, take their images with them.
+    if (_controller.generation != _imagesGeneration) {
+      _imagesGeneration = _controller.generation;
+      _clearImages();
+    }
+    _syncAlbums();
     if (!mounted) return;
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
@@ -516,6 +573,102 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     }
     setState(() {});
     _track();
+  }
+
+  /// Asks for the albums of the query the photos are asked for, and drops them with it.
+  void _syncAlbums() {
+    final albums = _albums;
+    if (albums == null) return;
+    final query = switch (_controller.phase) {
+      PhotosSearchPhase.loading ||
+      PhotosSearchPhase.results ||
+      PhotosSearchPhase.noMatches =>
+        _controller.pendingQuery ?? _controller.query,
+      _ => '',
+    };
+    if (query.isEmpty || !_albumClient.canSearchAlbums) {
+      albums.clear();
+      _covers?.clear();
+      return;
+    }
+    unawaited(albums.ask(query));
+  }
+
+  void _albumsChanged() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+      return;
+    }
+    setState(() {});
+  }
+
+  /// The covers of rows that are gone are dropped with them; a refused cover is the icon.
+  ImageProvider? _coverOf(PhotosSearchAlbum row) {
+    final covers = _covers;
+    final id = row.coverAssetId;
+    if (covers == null || id == null) return null;
+    final item = PhotosTimelineBucketItem(
+      archived: false,
+      favourite: false,
+      hasMotion: false,
+      id: id,
+      kind: 'image',
+      takenLocal: '',
+      thumbV: '',
+    );
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted) covers.demand(item);
+    });
+    return covers.failureFor(item) == null ? covers.imageFor(item) : null;
+  }
+
+  /// The Albums group of the current query, or null when there is none to show.
+  Widget? _albumsGroup() {
+    final albums = _albums;
+    if (albums == null || albums.rows.isEmpty) return null;
+    return PhotosSearchAlbumsGroup(
+      key: ValueKey(albums.query),
+      rows: albums.rows,
+      coverOf: _coverOf,
+      onOpen: _openAlbum,
+    );
+  }
+
+  /// Opens an album on a page of its own; Back returns here, to the same results.
+  Future<void> _openAlbum(PhotosSearchAlbum row) async {
+    final host = widget.albums;
+    if (host == null || _albumRoute != null) return;
+    final route = _albumRoute = host.albumRoute(row);
+    final changed = await Navigator.of(context).push(route);
+    if (identical(_albumRoute, route)) _albumRoute = null;
+    if (changed == true && mounted) unawaited(_albums?.refresh());
+  }
+
+  /// An album page does not outlive the search it was opened from: a sign-out or another
+  /// account removes the search, and with it the page.
+  void _removeAlbumRoute() {
+    final route = _albumRoute;
+    _albumRoute = null;
+    if (route == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    });
+  }
+
+  /// [state] under the albums found, which scroll with it; just [state] without any.
+  Widget _withAlbums(Widget state) {
+    final group = _albumsGroup();
+    if (group == null) return state;
+    return CustomScrollView(
+      slivers: <Widget>[
+        SliverToBoxAdapter(child: group),
+        SliverFillRemaining(hasScrollBody: false, child: state),
+      ],
+    );
   }
 
   _Availability get _availabilityNow {
@@ -635,6 +788,13 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     _fieldFocus.requestFocus();
   }
 
+  /// The field changed: the controller sends the text after the pause, replacing what is in
+  /// flight. Nothing typed on the way is kept.
+  void _typed(String text) {
+    if (_availabilityNow != _Availability.ready) return;
+    _controller.typing(text);
+  }
+
   void _submit(String text) {
     if (_availabilityNow != _Availability.ready) return;
     _dropLoadingFocus();
@@ -685,6 +845,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 autofocus: widget.focusQueryOnOpen && ready,
                 enabled: ready,
                 textInputAction: TextInputAction.search,
+                onChanged: _typed,
                 onSubmitted: _submit,
                 decoration: InputDecoration(
                   labelText: 'Search photos',
@@ -789,16 +950,25 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       PhotosSearchPhase.idle => const StubeEmptyState(
         icon: 'search',
         title: 'Search your photos',
-        description: 'Type a word and press Enter.',
+        description: 'Type a word to search.',
       ),
-      PhotosSearchPhase.loading => _Live(
-        child: Focus(
-          focusNode: _loadingHeading,
-          skipTraversal: true,
-          child: const StubeLoading(label: 'Searching'),
+      PhotosSearchPhase.loading => _withAlbums(
+        _Live(
+          child: Focus(
+            focusNode: _loadingHeading,
+            skipTraversal: true,
+            child: const StubeLoading(label: 'Searching'),
+          ),
         ),
       ),
-      PhotosSearchPhase.noMatches => const _Live(child: _EmptyStatement()),
+      PhotosSearchPhase.noMatches => _withAlbums(
+        _Live(
+          child: _EmptyStatement(
+            // Under three letters the server finds whole words only.
+            shortQuery: controller.query.runes.length < 3,
+          ),
+        ),
+      ),
       PhotosSearchPhase.disabled => _Live(
         child: Focus(
           focusNode: _disabledHeading,
@@ -874,6 +1044,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
             ),
           );
         }
+        final updating = controller.pendingQuery != null;
         return Column(
           children: <Widget>[
             Padding(
@@ -886,8 +1057,11 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 child: Focus(
                   focusNode: _resultsHeading,
                   skipTraversal: true,
+                  // A live region: the heading is spoken when the results of a new text settle,
+                  // once, not for every letter and without a number (a page is never a total).
                   child: Semantics(
                     header: true,
+                    liveRegion: true,
                     child: Text(
                       'Results for \u201c${controller.query}\u201d',
                       style: Theme.of(context).textTheme.titleSmall,
@@ -896,6 +1070,12 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 ),
               ),
             ),
+            // The results are those of the previous text while the typed one loads.
+            if (updating)
+              const LinearProgressIndicator(
+                minHeight: 2,
+                semanticsLabel: 'Updating results',
+              ),
             Expanded(
               child: NotificationListener<ScrollMetricsNotification>(
                 onNotification: (notification) {
@@ -908,6 +1088,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                     return false;
                   },
                   child: StubeMediaGrid(
+                    header: _albumsGroup(),
                     sections: <StubeMediaSection>[
                       StubeMediaSection(title: '', items: items),
                     ],
@@ -1059,13 +1240,18 @@ class _Live extends StatelessWidget {
 }
 
 class _EmptyStatement extends StatelessWidget {
-  const _EmptyStatement();
+  const _EmptyStatement({required this.shortQuery});
+
+  /// Whether the query is too short for the server to match the start of a word.
+  final bool shortQuery;
 
   @override
-  Widget build(BuildContext context) => const StubeEmptyState(
+  Widget build(BuildContext context) => StubeEmptyState(
     icon: 'search',
     title: photosSearchEmptyTitle,
-    description: photosSearchEmptyHint,
+    description: shortQuery
+        ? 'Try a whole word or at least three letters.'
+        : photosSearchEmptyHint,
   );
 }
 

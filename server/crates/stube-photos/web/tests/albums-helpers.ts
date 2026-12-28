@@ -1,3 +1,4 @@
+import { assetLabel, type TimelineAsset } from "../src/timeline.ts";
 import { afterEach } from "vitest";
 import { createTestContext } from "@stube/sdk/testing";
 import type { TestContext } from "@stube/sdk/testing";
@@ -29,6 +30,10 @@ export const detailOf = (n: number, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+/** What the screens call a photo taken at `taken`. */
+export const photoLabel = (taken: string, kind = "photo"): string =>
+  assetLabel({ kind, taken_local: taken } as TimelineAsset);
+
 /** A photo as the album's photo list and the timeline carry it. */
 export const photo = (n: number, extra: Record<string, unknown> = {}) => ({
   id: asset(n),
@@ -59,8 +64,12 @@ afterEach(() => {
 });
 
 export interface Options {
+  /** The host has a save dialog of its own, as the Hub app's web view does. */
+  readonly hub?: boolean;
   readonly session?: { kind: "user" | "link"; role: string };
   readonly albums?: (url: URL, count: number) => Response | Promise<Response>;
+  /** Answers the sidebar's reads of the lists, which are empty otherwise. */
+  readonly sidebar?: ((url: URL) => Response | Promise<Response>) | undefined;
   /** Answers any other request first; `undefined` leaves it to the defaults. */
   readonly other?: ((url: URL, init?: RequestInit) => Response | Promise<Response> | undefined) | undefined;
   /** Answers `GET /albums/{id}/assets`; `count` is the number of such reads so far, this one included. */
@@ -86,6 +95,7 @@ export function open(path: string, options: Options = {}) {
   const ctx: TestContext = createTestContext({
     module: { id: "photos", version: "0.1.0" },
     route: path,
+    ...(options.hub ? { save: () => Promise.resolve({ saved: false }) } : {}),
     ...(options.session
       ? { session: { kind: options.session.kind, role: options.session.role } }
       : {}),
@@ -99,6 +109,9 @@ export function open(path: string, options: Options = {}) {
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, "http://stube.test");
     requests.push(`${url.pathname}${url.search}`);
+    // The server takes the bare UUID in these paths, not the global id.
+    if (/\/(albums|assets)\/[^/]*(:|%3A)/i.test(url.pathname))
+      return Promise.resolve(problem("Not found", 404, "urn:stube:problem:not-found"));
     const other = options.other?.(url, init);
     if (other) return Promise.resolve(other);
     const answered = url.pathname.startsWith("/api/photos/v1/timeline/") ? options.timeline?.(url) : undefined;
@@ -130,10 +143,21 @@ export function open(path: string, options: Options = {}) {
       details.push(url.pathname);
       return Promise.resolve(options.detail?.(url, details.length) ?? new Response(null, { status: 404 }));
     }
+    // The sidebar asks in the largest pages; its reads are not the ones a test scripts.
+    if (url.pathname === "/api/photos/v1/albums" && url.searchParams.has("limit"))
+      return Promise.resolve(options.sidebar?.(url) ?? json({ items: [], next_cursor: null })).then(
+        (response) => response.clone(),
+      );
     if (url.pathname === "/api/photos/v1/albums") {
-      listed.push(`${url.pathname}${url.search}`);
-      albumCalls += 1;
-      return Promise.resolve(options.albums?.(url, albumCalls) ?? json({ items: [], next_cursor: null }));
+      // The count on the switch reads the shared list beside every visit; reads are counted
+      // for the member's own list.
+      if (url.searchParams.get("filter") !== "shared") {
+        listed.push(`${url.pathname}${url.search}`);
+        albumCalls += 1;
+      }
+      // A clone each time: a handler may hand the same response to both lists.
+      const answer = options.albums?.(url, albumCalls) ?? json({ items: [], next_cursor: null });
+      return Promise.resolve(answer).then((response) => response.clone());
     }
     return Promise.resolve(new Response(null, { status: 404 }));
   };

@@ -1,7 +1,7 @@
 import 'import_queue.dart';
 import 'remote_access.dart';
 
-/// One album of the caller's own list: `GET /api/photos/v1/albums`.
+/// One album of the caller's list: `GET /api/photos/v1/albums`.
 final class AlbumListing {
   /// An album with [id], the caller's [role] on it and whether it is [shared].
   const AlbumListing({
@@ -14,11 +14,10 @@ final class AlbumListing {
   /// The album's id.
   final String id;
 
-  /// The caller's role: `owner` today, `editor` once it exists.
+  /// The caller's role: `owner`, or of a shared album `contributor` or `viewer`.
   final String role;
 
-  /// What the list says about sharing. Always false while albums are
-  /// owner-only: a constant, not a measurement (design D7).
+  /// Whether the list says anyone but the owner can see it (design D7).
   final bool shared;
 
   /// The album's title as the list shows it, for the words of a screen; null
@@ -30,7 +29,7 @@ final class AlbumListing {
 }
 
 /// The roles that may add photos to an album.
-const List<String> albumWriterRoles = ['owner', 'editor'];
+const List<String> albumWriterRoles = ['owner', 'editor', 'contributor'];
 
 /// The album as it stands at execution, against what the person confirmed.
 enum AlbumVerdict {
@@ -76,14 +75,14 @@ enum AlbumVerdict {
       this == unacknowledged || this == audienceChanged;
 }
 
-/// The caller's own albums.
+/// The caller's own albums and those shared with them.
 abstract interface class AlbumList {
   /// `GET /api/photos/v1/albums`. Throws [RemoteAccessDenied] on 403 and
   /// [RemoteFailure] on anything it cannot tell from "unknown".
   Future<List<AlbumListing>> list();
 }
 
-/// Says in words who sees one of the caller's own albums.
+/// Says in words who sees an album of the caller's list.
 abstract interface class AlbumAudiences {
   /// Who the album [albumId] is shared with, to end "This album is shared with ...". Null when
   /// it cannot be told; an empty list of shares is not told as private, it is null too.

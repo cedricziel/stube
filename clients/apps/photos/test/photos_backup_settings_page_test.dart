@@ -3,7 +3,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAlbum;
 import 'package:photos/photos_backup_album_choice.dart';
 import 'package:photos/photos_backup_settings_page.dart';
@@ -29,8 +29,12 @@ void main() {
     Set<String>? saved,
     List<LibraryAlbum> albums = const [_camera, _trips],
     bool knowsEmpty = true,
+    List<LibraryAlbum>? shared,
     Future<bool> Function(PhotosBackupChoices)? save,
     bool? phoneAlbums,
+    ScheduleFailure? scheduleFailure,
+    Future<List<SharedPhoneAlbum>> Function()? sharedWith,
+    bool off = false,
   }) async {
     tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
@@ -45,9 +49,13 @@ void main() {
                 list: () async => albums,
                 cover: (_) async => null,
                 knowsEmpty: knowsEmpty,
+                shared: shared == null ? null : () async => shared,
               ),
-              read: () async =>
-                  PhotosBackupChoices(albums: saved, phoneAlbums: phoneAlbums),
+              read: () async => PhotosBackupChoices(
+                albums: saved,
+                phoneAlbums: phoneAlbums,
+                off: off,
+              ),
               save:
                   save ??
                   (picked) async {
@@ -55,6 +63,14 @@ void main() {
                     saves.add(picked.albums);
                     return true;
                   },
+              scheduleFailure: () => scheduleFailure,
+              sharedWith: sharedWith,
+              saveRules: ({
+                required cellular,
+                required onlyWhileCharging,
+                required includeVideos,
+              }) async => throw StateError('not on this page'),
+              saveAlbums: (_, _) async => throw StateError('not on this page'),
               turnOff: () async {
                 turned.add('off');
                 return true;
@@ -78,13 +94,85 @@ void main() {
   bool switchedOn(WidgetTester tester) =>
       tester.widget<SwitchListTile>(phoneAlbumSwitch).value;
 
-  testWidgets('setting_is_on_for_selected_and_off_for_all', (tester) async {
-    await show(tester);
-    expect(switchedOn(tester), isFalse);
+  testWidgets('shared phone albums are named with who sees them', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      saved: {'camera'},
+      sharedWith: () async => const [
+        (title: 'Camera', people: 0, household: true),
+        (title: 'Trips', people: 2, household: false),
+        (title: 'Pets', people: 1, household: false),
+      ],
+    );
+    final notice = find.text(
+      '“Camera” is shared with your household.\n'
+      '“Trips” is shared with 2 people.\n'
+      '“Pets” is shared with 1 person.\n'
+      'New photos from these albums are shared automatically, with the '
+      'location they carry.',
+    );
+    expect(notice, findsOneWidget);
 
-    await tester.tap(find.text('Selected albums'));
+    await tester.tap(phoneAlbumSwitch);
     await tester.pumpAndSettle();
-    expect(switchedOn(tester), isTrue);
+    expect(notice, findsNothing);
+  });
+
+  testWidgets('asks again who sees the albums after saving', (tester) async {
+    await show(
+      tester,
+      phoneAlbums: false,
+      sharedWith: () async => [
+        if (saves.isNotEmpty) (title: 'Trips', people: 1, household: false),
+      ],
+    );
+    expect(find.textContaining('“Trips” is shared'), findsNothing);
+
+    await tester.tap(phoneAlbumSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('“Trips” is shared'), findsOneWidget);
+  });
+
+  testWidgets('asks again who sees the albums after turning backup on', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      saved: {'camera'},
+      off: true,
+      sharedWith: () async => [
+        if (turned.isNotEmpty) (title: 'Camera', people: 1, household: false),
+      ],
+    );
+    await tester.tap(find.text('Turn backup on'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('“Camera” is shared'), findsOneWidget);
+  });
+
+  testWidgets('says when it could not check who sees the albums', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      saved: {'camera'},
+      sharedWith: () async => throw StateError('offline'),
+    );
+    expect(
+      find.text('Stube couldn’t check whether these albums are shared.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('albums are picked on the Backup screen, not here', (
+    tester,
+  ) async {
+    await show(tester, saved: {'camera'});
+
+    expect(find.byType(PhotosBackupAlbumChoice), findsNothing);
   });
 
   testWidgets('the phone albums switch is saved as chosen', (tester) async {
@@ -98,76 +186,47 @@ void main() {
     expect(switchedOn(tester), isFalse);
   });
 
-  testWidgets('automatic groups come after the own albums, under a heading', (
+  testWidgets('settings_name_a_refused_schedule', (tester) async {
+    await show(
+      tester,
+      saved: {'camera'},
+      scheduleFailure: ScheduleFailure.schedule,
+    );
+    await tester.tap(phoneAlbumSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('could not schedule automatic backup'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('may still finish'), findsNothing);
+    expect(saveAction(tester), isNull);
+  });
+
+  testWidgets('settings_name_a_refused_cancel_with_backup_still_on', (
     tester,
   ) async {
     await show(
       tester,
       saved: {'camera'},
-      albums: const [
-        LibraryAlbum(id: 'videos', name: 'Videos', count: 3, automatic: true),
-        _camera,
-      ],
+      scheduleFailure: ScheduleFailure.cancel,
     );
-
-    double top(String words) => tester.getTopLeft(find.text(words)).dy;
-    expect(top('Camera'), lessThan(top('Automatic groups')));
-    expect(top('Automatic groups'), lessThan(top('Videos')));
-  });
-
-  testWidgets('without automatic groups there is no heading for them', (
-    tester,
-  ) async {
-    await show(tester, saved: {'camera'});
-
-    expect(find.text('Automatic groups'), findsNothing);
-  });
-
-  testWidgets('settings_change_the_selection', (tester) async {
-    await show(tester);
-    expect(saveAction(tester), isNull, reason: 'nothing changed');
-
-    await tester.tap(find.text('Selected albums'));
+    await tester.tap(phoneAlbumSwitch);
     await tester.pumpAndSettle();
-    expect(saveAction(tester), isNull, reason: 'no album picked');
-    expect(find.text('Trips'), findsNothing, reason: 'empty and not picked');
-
-    await tester.tap(find.text('Camera'));
-    await tester.pump();
     await tester.tap(_save);
     await tester.pumpAndSettle();
 
-    expect(saves.single, {'camera'});
-    expect(find.text('Saved. Nothing was deleted.'), findsOneWidget);
-    expect(saveAction(tester), isNull);
-
-    await tester.tap(find.text('All photos'));
-    await tester.pump();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
-    expect(saves.last, isNull);
-  });
-
-  testWidgets('a_gone_album_is_named_as_gone', (tester) async {
-    await show(tester, saved: {'camera', 'trips', 'old'});
-
-    expect(find.text('An album no longer on this phone'), findsOneWidget);
-    // An album that is only empty now is there under its name.
-    expect(find.text('Trips'), findsOneWidget);
-    expect(find.text('0 items'), findsOneWidget);
-
-    await tester.tap(find.text('An album no longer on this phone'));
-    await tester.pump();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
-    expect(saves.single, {'camera', 'trips'});
-  });
-
-  testWidgets('an absent Android folder is not called gone', (tester) async {
-    await show(tester, saved: {'old'}, albums: const [], knowsEmpty: false);
-
-    expect(find.text('A folder with no photos now'), findsOneWidget);
-    expect(find.textContaining('no longer'), findsNothing);
+    expect(
+      find.textContaining('could not cancel scheduled work'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('could not schedule automatic backup'),
+      findsNothing,
+    );
+    expect(find.text('Turn off backup'), findsOneWidget);
   });
 
   testWidgets('a save that leaves work under way, or fails, says so', (
@@ -180,33 +239,19 @@ void main() {
       save: (_) async => fail ? throw StateError('no') : false,
     );
 
-    await tester.tap(find.text('All photos'));
-    await tester.pump();
+    await tester.tap(phoneAlbumSwitch);
+    await tester.pumpAndSettle();
     await tester.tap(_save);
     await tester.pumpAndSettle();
     expect(find.textContaining('may still finish'), findsOneWidget);
 
     fail = true;
-    await tester.tap(find.text('Selected albums'));
+    await tester.tap(phoneAlbumSwitch);
     await tester.pumpAndSettle();
     await tester.tap(_save);
     await tester.pumpAndSettle();
     expect(find.textContaining('could not be saved'), findsOneWidget);
     expect(saveAction(tester), isNotNull);
-  });
-
-  testWidgets('network and charger rules are saved', (tester) async {
-    await show(tester);
-
-    await tester.tap(find.text('Wi-Fi and mobile data for photos'));
-    await tester.tap(find.text('Only while charging'));
-    await tester.pump();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
-
-    expect(choices.single.cellular, CellularUse.photos);
-    expect(choices.single.onlyWhileCharging, isTrue);
-    expect(choices.single.albums, isNull);
   });
 
   testWidgets('backup is turned off and on again', (tester) async {
@@ -215,21 +260,21 @@ void main() {
     await tester.tap(find.text('Turn off backup'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Backup is off'), findsOneWidget);
-    expect(find.text('What to back up'), findsNothing);
+    expect(find.text('Albums in Stube'), findsNothing);
     // One sentence says it; a second about the save would repeat it.
     expect(find.textContaining('Saved'), findsNothing);
 
     await tester.tap(find.text('Turn backup on'));
     await tester.pumpAndSettle();
     expect(turned, ['off', 'on']);
-    expect(find.text('What to back up'), findsOneWidget);
+    expect(find.text('Albums in Stube'), findsOneWidget);
   });
 
   testWidgets('turning backup on shows the saved values, not dropped edits', (
     tester,
   ) async {
     await show(tester);
-    await tester.tap(find.text('Only while charging'));
+    await tester.tap(find.text('Create my phone albums in Stube'));
     await tester.pump();
 
     await tester.tap(find.text('Turn off backup'));
@@ -240,48 +285,14 @@ void main() {
     expect(
       tester
           .widget<SwitchListTile>(
-            find.widgetWithText(SwitchListTile, 'Only while charging'),
+            find.widgetWithText(
+              SwitchListTile,
+              'Create my phone albums in Stube',
+            ),
           )
           .value,
       isFalse,
     );
     expect(saveAction(tester), isNull);
-  });
-
-  testWidgets('what a save said is in view under a long album list', (
-    tester,
-  ) async {
-    var fail = false;
-    await show(
-      tester,
-      saved: {'a0'},
-      albums: [
-        for (var i = 0; i < 40; i++)
-          LibraryAlbum(id: 'a$i', name: 'Album $i', count: 1),
-      ],
-      save: (_) async => fail ? throw StateError('no') : true,
-    );
-    tester.view.physicalSize = const Size(360, 640);
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Album 0'));
-    await tester.pumpAndSettle();
-    expect(find.text('Pick at least one album.').hitTestable(), findsOneWidget);
-
-    await tester.tap(find.text('Album 1'));
-    await tester.pumpAndSettle();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Saved.').hitTestable(), findsOneWidget);
-
-    fail = true;
-    await tester.tap(find.text('Album 2'));
-    await tester.pumpAndSettle();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
-    expect(
-      find.textContaining('could not be saved').hitTestable(),
-      findsOneWidget,
-    );
   });
 }

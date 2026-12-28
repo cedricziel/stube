@@ -14,6 +14,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/app_fixture.dart';
 import 'support/search_app_rig.dart';
 import 'support/search_rig.dart';
+import 'support/search_tab.dart';
 
 const _modulesPath = '/api/v1/household/modules';
 
@@ -806,10 +807,7 @@ void main() {
       testWidgets('photos_library_find_${modifier.keyLabel}', (tester) async {
         app = SearchApp(tester, phone);
         await app.open();
-        await settle(
-          tester,
-          done: () => find.byTooltip('Search').evaluate().isNotEmpty,
-        );
+        await settle(tester, done: () => searchTab().evaluate().isNotEmpty);
         await tester.sendKeyDownEvent(modifier);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
         await tester.sendKeyUpEvent(modifier);
@@ -820,14 +818,14 @@ void main() {
         expect(app.searches, isEmpty);
         await tester.pageBack();
         await tester.pumpAndSettle();
-        expect(find.byTooltip('Search'), findsOneWidget);
+        expect(searchTab(), findsOneWidget);
       });
     }
 
     Future<void> openSearchThenLoseConfirmation(WidgetTester tester) async {
       app = SearchApp(tester, phone);
       await app.open();
-      await tester.tap(find.byTooltip('Search'));
+      await tester.tap(searchTab());
       await tester.pumpAndSettle();
       expect(find.text('Search your photos'), findsOneWidget);
 

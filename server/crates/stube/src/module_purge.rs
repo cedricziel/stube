@@ -90,6 +90,7 @@ pub async fn purge_data(
     }
     // Here and not after the event: the module may be on again by then.
     stube_search::purge_module(tx, module).await?;
+    stube_notify::purge_module(tx, module).await?;
     stube_db::settings::delete_module(tx, module).await
 }
 

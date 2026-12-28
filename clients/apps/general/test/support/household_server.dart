@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:jose_plus/jose.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'fixture.dart';
@@ -27,8 +28,13 @@ String _segment(Map<String, Object?> json) =>
     base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
 
 /// An access token the way the server mints it: unsigned here, with the household claim.
-String accessFor(String household) =>
-    'e30.${_segment({'sub': subject, 'hh': household})}.sig';
+/// [fresh] says that the person signed in just now, which the server reads from the grant.
+String accessFor(
+  String household, {
+  String account = subject,
+  bool fresh = false,
+}) =>
+    'e30.${_segment({'sub': account, 'hh': household, if (fresh) 'fresh': 'yes'})}.sig';
 
 /// One module of a household's `GET /household/modules`.
 Map<String, Object?> navModule(
@@ -46,6 +52,40 @@ Map<String, Object?> navModule(
     'open_with': <Object>[],
     'share_targets': <Object>[],
   },
+};
+
+/// One row of `GET /household/members`.
+Map<String, Object?> rosterMember(
+  String id,
+  String username,
+  String name,
+  String role,
+) => {
+  'id': id,
+  'kind': 'person',
+  'username': username,
+  'display_name': name,
+  'email': 'hidden@example.test',
+  'role': role,
+};
+
+/// One row of `GET /me/app-passwords`.
+Map<String, Object?> appPassword(
+  String id,
+  String name,
+  String app, {
+  String household = homeId,
+  String? used,
+  List<String> others = const [],
+}) => {
+  'id': id,
+  'name': name,
+  'household_id': household,
+  'scopes': [
+    for (final id in [app, ...others]) ...['$id:read', '$id:write'],
+  ],
+  'created_at': '2026-11-02T08:00:00Z',
+  'last_used_at': used,
 };
 
 /// A Stube server for an account that belongs to several households: it answers every request
@@ -80,6 +120,128 @@ class HouseholdServer {
 
   /// A problem status for `GET /me/households`, or null to list them.
   int? householdsStatus;
+
+  /// Optional refusal of the current household roster.
+  int? rosterStatus;
+
+  /// Hold a roster read across repeated reload gestures.
+  Completer<void>? holdRoster;
+
+  /// Active household role.
+  String householdRole = 'member';
+
+  /// The members of Flat. The first row is the signed-in account.
+  final roster = <Map<String, Object?>>[
+    rosterMember(subject, 'alex', 'Alex Lake', 'admin'),
+  ];
+
+  /// The ids the app asked to remove.
+  final removals = <String>[];
+
+  /// Optional refusal of a member removal.
+  int? removeStatus;
+
+  /// Number of removals applied whose reply is lost.
+  int lostRemoves = 0;
+
+  /// Member sign-outs the server applied, with the choice about app passwords.
+  final signOuts = <({String id, bool revokeApps})>[];
+
+  /// Member sign-outs the app asked for, applied or not, by whether the sign-in was fresh.
+  final signOutRequests = <bool>[];
+
+  /// The sign-in of the app's own session is from the last 10 minutes.
+  bool recentSignIn = false;
+
+  /// The server never accepts a sign-in as recent enough.
+  bool neverFresh = false;
+
+  /// Optional refusal of a member sign-out.
+  int? signOutStatus;
+
+  /// Number of member sign-outs applied whose reply is lost.
+  int lostSignOuts = 0;
+
+  /// Signs ID tokens, and the browser and person a fresh sign-in comes from.
+  JsonWebKey? key;
+  FakeBrowser? browser;
+  String freshAccount = subject;
+
+  /// The account's app passwords, and the keys and sign-ins that created some.
+  final appPasswords = <Map<String, Object?>>[];
+  final passwordRequests = <({String? key, bool fresh, Object? body})>[];
+
+  /// Optional refusal of a new app password or of a revocation.
+  int? passwordStatus, revokePasswordStatus;
+
+  /// Number of answered app password creations whose reply is lost.
+  int lostPasswords = 0;
+
+  /// Answers the creation of an app password only once this completes.
+  Completer<void>? holdPassword;
+
+  final _passwordsByKey = <String?, Map<String, Object?>>{};
+
+  /// What discovery gives as the server's address.
+  String publicUrl = home;
+
+  /// Answers a revocation only once this completes.
+  Completer<void>? holdRevocation;
+
+  /// The tokens the app revoked.
+  final revokedTokens = <String>[];
+
+  /// The server ended every sign-in for the household, as when the account left it: requests
+  /// and token refreshes are refused.
+  bool left = false;
+
+  /// Response to invitation creation.
+  int? inviteStatus;
+
+  /// Synthetic invitation for a single recipient.
+  String inviteUrl = '$home/invite/test-link';
+
+  /// Attempt keys for identical member requests.
+  final inviteKeys = <String?>[];
+
+  /// Number of creation responses lost in transit.
+  int lostInvites = 0;
+
+  /// Simulates suspension during invitation creation.
+  void Function()? onInvite;
+
+  /// Invitations the list returns, by id. The url must never reach the screen.
+  final pendingInvites = <String, Map<String, Object?>>{};
+
+  /// Optional refusal of the pending list or of a revocation.
+  int? pendingStatus, revokeStatus;
+
+  /// Number of revocations applied whose reply is lost.
+  int lostRevokes = 0;
+
+  /// The ids the app asked to revoke.
+  final revoked = <String>[];
+
+  /// Optional refusal of the session list.
+  int? listSessionsStatus;
+
+  /// Optional refusal of another session’s deletion.
+  int? endSessionStatus;
+
+  /// Authenticated attempts to end the web session.
+  int get sessionDeletes => deleteKeys.length;
+
+  /// Keys sent on initial deletion and any transport retry.
+  final deleteKeys = <String?>[];
+
+  /// Lose both responses after committing sign-out.
+  bool loseDeleteResponses = false;
+
+  /// A second web sign-in, distinguishable by its date.
+  bool sameClient = false;
+
+  /// Whether the web session is still active.
+  bool otherSignedIn = true;
 
   /// A problem status for `GET /household/modules`, or null to list them.
   int? modulesStatus;
@@ -177,10 +339,22 @@ class HouseholdServer {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
     final household = _claim(bearer);
     requests.add((path: request.url.path, household: household));
-    final content = RegExp(r'^/api/files/v1/files/([^/]+)/content$')
-        .firstMatch(request.url.path);
+    if (request.url.path == '/oauth/revoke') {
+      if (holdRevocation case final gate?) await gate.future;
+      revokedTokens.add(request.bodyFields['token']!);
+    }
+    if (left) {
+      return switch (request.url.path) {
+        '/oauth/token' => http.Response('{"error":"invalid_grant"}', 400),
+        '/oauth/revoke' => http.Response('', 200),
+        _ => _problem(401),
+      };
+    }
+    final content = RegExp(
+      r'^/api/files/v1/(?:files/([^/]+)/content|folders/([^/]+)/archive)$',
+    ).firstMatch(request.url.path);
     if (content != null) {
-      final id = content.group(1)!;
+      final id = content.group(1) ?? content.group(2)!;
       contentReads.add((
         id: id,
         household: household,
@@ -210,8 +384,202 @@ class HouseholdServer {
           201,
           headers: {'content-type': 'application/json'},
         );
+      case '/oauth/revoke':
+        return http.Response('', 200);
+      case '/.well-known/jwks.json':
+        return _json({
+          'keys': [key!.toJson()],
+        });
+      case '/oauth/token'
+          when request.bodyFields['grant_type'] == 'authorization_code':
+        return _json({
+          'access_token': accessFor(homeId, account: freshAccount, fresh: true),
+          'refresh_token': 'fresh-refresh',
+          'id_token': signedIdToken(
+            key!,
+            nonce: browser!.opened.last.queryParameters['nonce'],
+            account: freshAccount,
+          ),
+          'expires_in': 900,
+        });
       case '/oauth/token':
         return _exchange(request);
+      case final path when path.endsWith('/sign-out'):
+        if (household != homeId) return _problem(403);
+        if (signOutStatus case final status?) return _problem(status);
+        final fresh = _claim(bearer, 'fresh') != null;
+        signOutRequests.add(fresh);
+        if (neverFresh || !(fresh || recentSignIn)) {
+          return _problem(401, type: 'step-up-required');
+        }
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        signOuts.add((
+          id: request.url.pathSegments[4],
+          revokeApps: body['revoke_app_credentials']! as bool,
+        ));
+        if (lostSignOuts > 0) {
+          lostSignOuts--;
+          throw http.ClientException('Lost reply');
+        }
+        return http.Response('', 204);
+      case '/.well-known/stube':
+        return _json({
+          'name': 'stube',
+          'version': '1',
+          'public_url': publicUrl,
+          'modules': [
+            for (final (id, protocol) in [
+              ('calendar', 'caldav'),
+              ('contacts', 'carddav'),
+            ])
+              {
+                'id': id,
+                'version': '1',
+                'api': '/api/$id/v1',
+                'protocols': [protocol],
+              },
+          ],
+        });
+      case '/api/v1/me':
+        return _json({'username': 'alex'});
+      case '/api/v1/me/app-passwords' when request.method == 'GET':
+        return _json({'items': appPasswords, 'next_cursor': null});
+      case '/api/v1/me/app-passwords':
+        final fresh = _claim(bearer, 'fresh') != null;
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        passwordRequests.add((
+          key: request.headers['idempotency-key'],
+          fresh: fresh,
+          body: body,
+        ));
+        if (passwordStatus case final status?) return _problem(status);
+        final key = request.headers['idempotency-key'];
+        // A repeated key gets its stored answer without another sign-in.
+        if (!_passwordsByKey.containsKey(key)) {
+          if (neverFresh || !(fresh || recentSignIn)) {
+            return _problem(401, type: 'step-up-required');
+          }
+          final made = appPassword(
+            'new-${_passwordsByKey.length}',
+            body['name']! as String,
+            'calendar',
+            household: household!,
+          );
+          _passwordsByKey[key] = made;
+          appPasswords.add(made);
+        }
+        final row = _passwordsByKey[key]!;
+        await holdPassword?.future;
+        if (lostPasswords > 0) {
+          lostPasswords--;
+          throw http.ClientException('Lost reply');
+        }
+        return _json({...row, 'password': 'stube_app_SECRET'});
+      case final path
+          when request.method == 'DELETE' &&
+              path.startsWith('/api/v1/me/app-passwords/'):
+        if (revokePasswordStatus case final status?) return _problem(status);
+        appPasswords.removeWhere(
+          (row) => row['id'] == request.url.pathSegments.last,
+        );
+        return http.Response('', 204);
+      case '/api/v1/me/sessions':
+        if (household != homeId || request.method != 'GET') {
+          return _problem(403);
+        }
+        if (listSessionsStatus case final status?) return _problem(status);
+        return _json({
+          'items': [
+            if (sameClient)
+              {
+                'id': '00000000-0000-7000-8000-000000000003',
+                'client': 'Stube web',
+                'household': 'Flat',
+                'current': false,
+                'created_at': '2025-01-03T10:00:00Z',
+                'last_used_at': null,
+                'ip': null,
+              },
+            for (final current in [true, if (otherSignedIn) false])
+              {
+                'id': current
+                    ? '00000000-0000-7000-8000-000000000001'
+                    : '00000000-0000-7000-8000-000000000002',
+                'client': current ? 'Stube Hub' : 'Stube web',
+                'household': 'Flat',
+                'current': current,
+                'created_at': '2026-03-10T10:00:00Z',
+                'last_used_at': null,
+                'ip': null,
+              },
+          ],
+          'next_cursor': null,
+        });
+      case '/api/v1/me/sessions/00000000-0000-7000-8000-000000000002':
+        if (household != homeId || request.method != 'DELETE') {
+          return _problem(403);
+        }
+        deleteKeys.add(request.headers['idempotency-key']);
+        if (endSessionStatus case final status?) return _problem(status);
+        otherSignedIn = false;
+        if (loseDeleteResponses) throw http.ClientException('Lost reply');
+        return http.Response('', 204);
+      case final path
+          when request.method == 'DELETE' &&
+              path.startsWith('/api/v1/household/invitations/'):
+        if (household != homeId) return _problem(403);
+        final id = request.url.pathSegments.last;
+        revoked.add(id);
+        if (revokeStatus case final status?) return _problem(status);
+        pendingInvites.remove(id);
+        if (lostRevokes > 0) {
+          lostRevokes--;
+          throw http.ClientException('Lost reply');
+        }
+        return http.Response('', 204);
+      case '/api/v1/household/invitations':
+        if (household != homeId) return _problem(403);
+        if (request.method == 'GET') {
+          if (pendingStatus case final status?) return _problem(status);
+          return _json({
+            'items': [...pendingInvites.values],
+            'next_cursor': null,
+          });
+        }
+        if (request.method != 'POST') return _problem(403);
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        if (body['role'] != 'member' ||
+            body['max_uses'] != 1 ||
+            body['expires_in_days'] != 7) {
+          return _problem(400);
+        }
+        inviteKeys.add(request.headers['idempotency-key']);
+        onInvite?.call();
+        if (inviteStatus case final status?) return _problem(status);
+        if (lostInvites > 0) {
+          lostInvites--;
+          throw http.ClientException('Lost reply');
+        }
+        return _json({'role': 'member', 'max_uses': 1, 'url': inviteUrl});
+      case '/api/v1/household/members':
+        if (household != homeId) return _problem(403);
+        if (holdRoster case final gate?) await gate.future;
+        if (rosterStatus case final status?) return _problem(status);
+        return _json({'items': roster, 'next_cursor': null});
+      case final path
+          when request.method == 'DELETE' &&
+              path.startsWith('/api/v1/household/members/'):
+        if (household != homeId) return _problem(403);
+        final id = request.url.pathSegments.last;
+        removals.add(id);
+        if (removeStatus case final status?) return _problem(status);
+        roster.removeWhere((member) => member['id'] == id);
+        left = id == subject;
+        if (lostRemoves > 0) {
+          lostRemoves--;
+          throw http.ClientException('Lost reply');
+        }
+        return http.Response('', 204);
       case '/api/v1/me/households':
         final status = householdsStatus;
         if (status != null) return _problem(status);
@@ -221,7 +589,7 @@ class HouseholdServer {
               {
                 'id': entry.key,
                 'name': entry.value,
-                'role': 'member',
+                'role': householdRole,
                 'current': entry.key == household,
               },
           ],
@@ -290,13 +658,13 @@ class HouseholdServer {
     });
   }
 
-  static String? _claim(String token) {
+  static String? _claim(String token, [String name = 'hh']) {
     final parts = token.split('.');
     if (parts.length != 3) return null;
     final payload = jsonDecode(
       utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
     ) as Map<String, dynamic>;
-    return payload['hh'] as String?;
+    return payload[name] as String?;
   }
 
   static http.Response _json(Object body) => http.Response(
@@ -305,11 +673,15 @@ class HouseholdServer {
     headers: {'content-type': 'application/json'},
   );
 
-  static http.Response _problem(int status) => http.Response(
+  static http.Response _problem(int status, {String? type}) => http.Response(
     jsonEncode({
-      'type': status == 403
-          ? 'urn:stube:problem:forbidden'
-          : 'urn:stube:problem:unavailable',
+      'type': switch (status) {
+        _ when type != null => 'urn:stube:problem:$type',
+        403 => 'urn:stube:problem:forbidden',
+        401 => 'urn:stube:problem:unauthenticated',
+        409 => 'urn:stube:problem:conflict',
+        _ => 'urn:stube:problem:unavailable',
+      },
       'title': 'problem',
       'status': status,
     }),
@@ -324,12 +696,14 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
   Phone phone,
   http.Client client, {
   String household = homeId,
+  String account = subject,
   AccountSignOutHooks hooks = const AccountSignOutHooks.none(),
   Duration signOutLockTimeout = const Duration(seconds: 5),
+  bool revokes = false,
 }) async {
   await phone.accounts.create(recursive: true);
   await FileServerStorage(File('${phone.root.path}/servers.json'))
-      .save([serverAt(home)]);
+      .save([serverAt(home, revokes: revokes)]);
   final sessions = AccountSessions(
     base: phone.accounts,
     secrets: phone.secrets,
@@ -338,16 +712,16 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
     signOutLockTimeout: signOutLockTimeout,
   );
   final result = await sessions.adopt(
-    serverAt(home),
+    serverAt(home, revokes: revokes),
     SignInSucceeded(
       tokens: TokenSet(
-        accessToken: accessFor(household),
+        accessToken: accessFor(household, account: account),
         refreshToken: refreshToken,
         expiresAt: DateTime.now().add(const Duration(hours: 1)),
-        scopes: const ['openid', 'core:read'],
+        scopes: const ['openid', 'core:read', 'files:read', 'music:read'],
       ),
       account: SignedInAccount(
-        subject: subject,
+        subject: account,
         sessionId: 'session-1',
         name: 'Alex',
         household: household,

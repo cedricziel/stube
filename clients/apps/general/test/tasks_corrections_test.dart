@@ -1,0 +1,566 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/modules/module_shell.dart';
+import 'package:general/web_session_cleanup.dart';
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/cookie_store.dart';
+import 'support/fixture.dart';
+import 'support/household_server.dart';
+import 'support/native_server.dart';
+
+typedef _Row = Map<String, Object?>;
+
+/// A Tasks server with one item, one chore and an empty second list.
+class _Server extends NativeServer {
+  _Server(super.households);
+
+  /// Older servers send no `deletable` and offer no corrections.
+  bool modern = true;
+
+  /// Applies writes and drops their replies.
+  bool lose = false;
+
+  /// Fails writes with this status and problem type.
+  int status = 200;
+  String problem = 'conflict';
+
+  /// Who can edit the household.
+  var members = ['Sam', 'Alex'];
+
+  /// Item reads fail.
+  bool broken = false;
+
+  /// What household search answers.
+  var hits = <_Row>[];
+
+  /// Task reads are refused, as after the member lost access.
+  bool forbidden = false;
+
+  final items = <_Row>[
+    {'id': 'milk', 'label': 'Mlik', 'checked': false, 'revision': 1},
+  ];
+  final chores = <_Row>[
+    {
+      'id': 'bins',
+      'title': 'Bins',
+      'due_on': '2026-12-29',
+      'assignee': 'sam',
+      'revision': 1,
+    },
+  ];
+  final lists = <_Row>[
+    {'id': 'home', 'name': 'Shopping', 'legacy': 'shopping', 'revision': 1},
+    {'id': 'trip', 'name': 'Trip', 'legacy': null, 'revision': 1},
+  ];
+  final writes = <String>[];
+  final bodies = <Object?>[];
+  final _deletions = <List<void Function()>>[];
+  final _replies = <String, Object>{};
+
+  Object _deletion(List<_Row> rows, bool Function(_Row) gone) {
+    final restore = <void Function()>[
+      for (final (i, row) in rows.indexed)
+        if (gone(row)) () => rows.insert(i, row),
+    ];
+    rows.removeWhere(gone);
+    _deletions.add(restore);
+    return {'deletion_id': '${_deletions.length - 1}', 'count': restore.length};
+  }
+
+  Object? _apply(String method, List<String> path, _Row body) {
+    if (path case ['deletions', final id, 'restore']) {
+      final restore = _deletions[int.parse(id)];
+      for (final back in restore) {
+        back();
+      }
+      return {'restored': restore.length};
+    }
+    if (path case ['shopping', 'clear-completed']) {
+      return _deletion(items, (row) => row['checked'] == true);
+    }
+    final rows = switch (path.first) {
+      'lists' => lists,
+      'chores' => chores,
+      _ => items,
+    };
+    final row = rows.where((row) => row['id'] == path[1]).firstOrNull;
+    if (row == null) {
+      return null;
+    }
+    if (method == 'DELETE') {
+      if (path.first != 'lists') {
+        return _deletion(rows, (other) => other == row);
+      }
+      rows.remove(row);
+      return {'id': path[1]};
+    }
+    return row
+      ..addAll(body)
+      ..['revision'] = (row['revision']! as int) + 1;
+  }
+
+  http.StreamedResponse _json(Object data, [int code = 200]) =>
+      http.StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode(data))),
+        code,
+        headers: {
+          'content-type': code == 200
+              ? 'application/json'
+              : 'application/problem+json',
+        },
+      );
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final path = request.url.path;
+    if (path == '/api/v1/household/members') {
+      return _json({
+        'items': [
+          for (final name in members)
+            {
+              'id': name.toLowerCase(),
+              'display_name': name,
+              'username': name.toLowerCase(),
+              'role': 'member',
+            },
+        ],
+      });
+    }
+    if (path == '/api/v1/search') {
+      return _json({'facets': <Object>[], 'facets_exact': true, 'items': hits});
+    }
+    if (!path.startsWith('/api/tasks/v1/')) return super.send(request);
+    final parts = request.url.pathSegments.sublist(3);
+    if (forbidden) {
+      return _json({
+        'type': 'urn:stube:problem:forbidden',
+        'title': 'Forbidden',
+        'status': 403,
+      }, 403);
+    }
+    if (request.method == 'GET') {
+      if (broken && parts.first == 'shopping') {
+        return _json({'title': 'Broken', 'status': 500}, 500);
+      }
+      final home = request.url.queryParameters['list_id'] == 'home';
+      return _json({
+        'items': switch (parts.first) {
+          'lists' => [
+            for (final list in lists)
+              {...list, if (modern) 'deletable': list['legacy'] == null},
+          ],
+          'shopping' => home ? items : <_Row>[],
+          _ => home ? chores : <_Row>[],
+        },
+        'next_cursor': null,
+      });
+    }
+    if (status != 200) {
+      return _json({
+        'type': 'urn:stube:problem:$problem',
+        'status': status,
+      }, status);
+    }
+    final key = request.headers['idempotency-key']!;
+    var reply = _replies[key];
+    if (reply == null) {
+      final text = (request as http.Request).body;
+      final body = text.isEmpty
+          ? <String, Object?>{}
+          : jsonDecode(text) as _Row;
+      final query = request.url.query;
+      writes.add(
+        '${request.method} ${parts.join('/')}'
+        '${query.isEmpty ? '' : '?$query'}',
+      );
+      bodies.add(body);
+      reply = _apply(request.method, parts, body);
+      if (reply == null) {
+        return _json({'type': 'urn:stube:problem:not-found'}, 404);
+      }
+      reply = _replies[key] = jsonDecode(jsonEncode(reply)) as Object;
+    }
+    if (lose) throw http.ClientException('lost');
+    return _json(reply);
+  }
+}
+
+_Row _hit(String type, String title, String link) => {
+  'id': 'stube:tasks:$type:$title',
+  'title': title,
+  'type': 'tasks/$type',
+  'deep_link': link,
+  'icon': 'list',
+  'score': 1.0,
+  'snippet': '',
+  'updated_at': '2026-01-01T00:00:00Z',
+};
+
+const _trip = '/tasks/lists/stube:tasks:list:trip';
+
+void main() {
+  late Phone phone;
+  late _Server server;
+  late AccountSessions sessions;
+  late AccountSession session;
+  setUp(() async {
+    phone = await Phone.create();
+    final home = HouseholdServer();
+    home.modules[homeId] = [navModule('tasks', 'Tasks', icon: 'list')];
+    home.extraManifestModules.add({
+      'id': 'tasks',
+      'version': '0.1.0',
+      'authorized': true,
+      'surface': {
+        'nav': {'name': 'Tasks', 'icon': 'list'},
+        'routes': ['/tasks'],
+        'open_with': <Object>[],
+        'share_targets': <Object>[],
+      },
+      'bundle': null,
+      'content_reads': [],
+    });
+    server = _Server(home);
+    final signed = await signInTo(phone, server);
+    sessions = signed.sessions;
+    session = signed.session;
+  });
+  tearDown(() => phone.dispose());
+
+  Future<void> open(WidgetTester t, {bool visit = true}) async {
+    t.view.physicalSize = const Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: ModuleShell(
+          session: session,
+          sessions: sessions,
+          httpClient: server,
+          webSession: WebSessionCleanup(FakeCookieStore()),
+          openInBrowser: (_) => fail('browser handoff'),
+          onSignInAgain: () {},
+          onSignedOut: (_, _) {},
+        ),
+      ),
+    );
+    await settleOrFail(
+      t,
+      done: () => find.text('Tasks').evaluate().isNotEmpty,
+      what: 'Tasks destination',
+    );
+    if (!visit) {
+      await t.pumpAndSettle();
+      return;
+    }
+    await t.tap(find.text('Tasks').last);
+    await t.pumpAndSettle();
+  }
+
+  Future<void> press(WidgetTester t, Finder finder) async {
+    await t.ensureVisible(finder);
+    await t.pumpAndSettle();
+    await t.tap(finder);
+    await t.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester t, String label) => press(t, find.text(label));
+  Future<void> edit(WidgetTester t, String name) =>
+      press(t, find.byTooltip('Edit $name'));
+  Future<void> name(WidgetTester t, String value) =>
+      t.enterText(find.widgetWithText(TextField, 'Name'), value);
+  Future<void> select(WidgetTester t, String list) async {
+    await press(t, find.byType(DropdownButton<String>).first);
+    await press(t, find.text(list).last);
+  }
+
+  testWidgets('correct an item and a chore', (t) async {
+    await open(t);
+    await edit(t, 'Mlik');
+    await name(t, 'Milk');
+    server.lose = true;
+    await tap(t, 'Save');
+    expect(find.text('Change unconfirmed.'), findsOneWidget);
+    server.lose = false;
+    await tap(t, 'Retry');
+    expect(find.text('Milk'), findsOneWidget);
+    expect(server.writes, ['PUT shopping/milk']);
+    expect(server.bodies.single, {'label': 'Milk', 'revision': 1});
+
+    await edit(t, 'Bins');
+    await name(t, 'Recycling');
+    await press(t, find.textContaining('Due date:'));
+    await press(t, find.byTooltip('Switch to input'));
+    await t.enterText(find.byType(TextField).last, '12/22/2026');
+    await tap(t, 'OK');
+    await press(t, find.byType(DropdownButton<String>).last);
+    await press(t, find.text('Alex').last);
+    await tap(t, 'Save');
+    expect(find.text('Alex · 2026-12-22'), findsOneWidget);
+    expect(server.bodies.last, {
+      'title': 'Recycling',
+      'due_on': '2026-12-22',
+      'assignee': 'alex',
+      'revision': 1,
+    });
+
+    // Someone else changes and completes it: the typing and the form stay.
+    await edit(t, 'Milk');
+    await name(t, 'Cream');
+    server.items.single
+      ..['label'] = 'Oat milk'
+      ..['checked'] = true
+      ..['revision'] = 9;
+    server.status = 409;
+    await tap(t, 'Save');
+    server.status = 200;
+    expect(
+      find.text(
+        'Someone else changed this task. It is now “Oat milk”, completed.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(TextField, 'Cream'), findsOneWidget);
+    expect(find.text('Completed'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+    await tap(t, 'Save');
+    expect(server.bodies.last, {'label': 'Cream', 'revision': 9});
+    expect(find.text('Completed'), findsOneWidget);
+
+    await edit(t, 'Cream');
+    server.items.clear();
+    await tap(t, 'Save');
+    expect(find.text('That task was already removed.'), findsOneWidget);
+    expect(find.text('Tasks unavailable'), findsNothing);
+
+    await edit(t, 'Recycling');
+    server.status = 403;
+    await tap(t, 'Save');
+    expect(find.text('Tasks unavailable'), findsOneWidget);
+    expect(find.text('Recycling'), findsNothing);
+  });
+
+  testWidgets('delete, undo and clear', (t) async {
+    server.items.add({
+      'id': 'eggs',
+      'label': 'Eggs',
+      'checked': true,
+      'revision': 2,
+    });
+    await open(t);
+    await edit(t, 'Mlik');
+    server.lose = true;
+    await tap(t, 'Delete');
+    server.lose = false;
+    await tap(t, 'Retry');
+    expect(find.text('Deleted “Mlik”.'), findsOneWidget);
+    expect(find.text('Mlik'), findsNothing);
+    await tap(t, 'Undo delete');
+    expect(find.text('Mlik'), findsOneWidget);
+    expect(find.text('Undo delete'), findsNothing);
+    expect(server.writes, [
+      'DELETE shopping/milk?revision=1',
+      'POST deletions/0/restore',
+    ]);
+
+    await tap(t, 'Clear completed');
+    expect(find.text('Cleared 1 completed task.'), findsOneWidget);
+    expect(find.text('Eggs'), findsNothing);
+    expect(server.bodies.last, {'list_id': 'home'});
+    await tap(t, 'Undo clear');
+    expect(find.text('Eggs'), findsOneWidget);
+
+    await edit(t, 'Bins');
+    await tap(t, 'Delete');
+    server
+      ..status = 404
+      ..problem = 'not-found';
+    await tap(t, 'Undo delete');
+    expect(find.text('Undo is no longer possible.'), findsOneWidget);
+  });
+
+  testWidgets('an assignee who left is cleared from the open form', (t) async {
+    await open(t);
+    await edit(t, 'Bins');
+    await name(t, 'Recycling');
+    server.members = ['Alex'];
+    await tap(t, 'Refresh');
+    expect(t.takeException(), isNull);
+    expect(find.text('Assigned to'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Recycling'), findsOneWidget);
+    await tap(t, 'Save');
+    expect(find.text('Enter a task, date and assignee.'), findsOneWidget);
+    expect(server.writes, isEmpty);
+  });
+
+  testWidgets('cleared counts come from the server', (t) async {
+    final eggs = {'id': 'eggs', 'label': 'Eggs', 'checked': true};
+    server.items.add({...eggs, 'revision': 1});
+    await open(t);
+    server.items.add({...eggs, 'id': 'jam', 'label': 'Jam', 'revision': 1});
+    await tap(t, 'Clear completed');
+    expect(find.text('Cleared 2 completed tasks.'), findsOneWidget);
+    await tap(t, 'Undo clear');
+    for (final item in server.items) {
+      item['checked'] = false;
+    }
+    await tap(t, 'Clear completed');
+    expect(find.text('There was nothing left to clear.'), findsOneWidget);
+    expect(find.text('Undo clear'), findsNothing);
+  });
+
+  testWidgets('cancel waits for an unconfirmed change', (t) async {
+    await open(t);
+    await edit(t, 'Mlik');
+    await name(t, 'Milk');
+    server.lose = true;
+    await tap(t, 'Save');
+    final cancel = find.widgetWithText(TextButton, 'Cancel');
+    expect(t.widget<TextButton>(cancel).onPressed, isNull);
+  });
+
+  testWidgets('a lost delete reply tells one story', (t) async {
+    await open(t);
+    await edit(t, 'Mlik');
+    server.lose = true;
+    await tap(t, 'Delete');
+    expect(find.text('Change unconfirmed.'), findsOneWidget);
+    expect(find.text('That task was already removed.'), findsNothing);
+    server.lose = false;
+    await tap(t, 'Retry');
+    expect(find.text('Deleted “Mlik”.'), findsOneWidget);
+  });
+
+  testWidgets('rows of a deleted list never show under another', (t) async {
+    await open(t);
+    server.lists.removeAt(0);
+    server.broken = true;
+    await tap(t, 'Refresh');
+    expect(find.text('Mlik'), findsNothing);
+    expect(find.text('Bins'), findsNothing);
+  });
+
+  testWidgets('delete a list', (t) async {
+    await open(t);
+    await tap(t, 'Edit list');
+    expect(find.text('Delete list'), findsNothing);
+    await tap(t, 'Cancel');
+    await select(t, 'Trip');
+    await tap(t, 'Edit list');
+    server
+      ..status = 409
+      ..problem = 'tasks:list-not-empty';
+    await tap(t, 'Delete list');
+    server.status = 200;
+    expect(find.textContaining('still has tasks'), findsOneWidget);
+    await tap(t, 'Edit list');
+    await tap(t, 'Delete list');
+    expect(server.writes.last, 'DELETE lists/trip?revision=1');
+    expect(find.text('Deleted the list “Trip”.'), findsOneWidget);
+    expect(find.text('Mlik'), findsOneWidget);
+    expect(find.text('Trip'), findsNothing);
+  });
+
+  testWidgets('a list removed elsewhere gives way to another', (t) async {
+    await open(t);
+    await select(t, 'Trip');
+    server.lists.removeLast();
+    await tap(t, 'Refresh');
+    expect(find.text('That list was removed.'), findsOneWidget);
+    expect(find.text('Mlik'), findsOneWidget);
+  });
+
+  testWidgets('older server hides corrections', (t) async {
+    server
+      ..modern = false
+      ..items.add({
+        'id': 'eggs',
+        'label': 'Eggs',
+        'checked': true,
+        'revision': 2,
+      });
+    await open(t);
+    expect(find.text('Eggs'), findsOneWidget);
+    expect(find.byTooltip('Edit Mlik'), findsNothing);
+    expect(find.byTooltip('Edit Bins'), findsNothing);
+    expect(find.text('Clear completed'), findsNothing);
+    expect(find.text('Edit list'), findsNothing);
+    expect(find.text('Rename'), findsOneWidget);
+  });
+
+  /// Searches the household from Settings and taps the hit called [title].
+  Future<void> searchFor(WidgetTester t, String title) async {
+    await press(t, find.text('Settings').last);
+    await tap(t, 'Search household');
+    await t.enterText(find.byType(TextField).last, 'x');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    await press(t, find.widgetWithText(StubeValueTile, title));
+  }
+
+  String? shown(WidgetTester t) => t
+      .widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first)
+      .value;
+
+  testWidgets('a task result opens its list', (t) async {
+    server.hits = [
+      _hit('list', 'Trip', _trip),
+      _hit('chore', 'Bins', '/tasks/chores'),
+    ];
+    // Another app is in front, so the result also builds the Tasks tab.
+    server.households.modules[homeId]!.insert(
+      0,
+      navModule('notes', 'Notes', icon: 'file'),
+    );
+    await open(t, visit: false);
+    await searchFor(t, 'Trip');
+    expect(shown(t), 'trip');
+    expect(find.text('Mlik'), findsNothing);
+
+    // Access ends between the search and the tap.
+    server.forbidden = true;
+    await searchFor(t, 'Bins');
+    expect(find.text('Tasks unavailable'), findsOneWidget);
+    expect(find.text('Mlik'), findsNothing);
+  });
+
+  testWidgets('a shown list is replaced by the searched one', (t) async {
+    server.hits = [
+      _hit('item', 'Mlik', '/tasks/shopping'),
+      _hit('list', 'Trip', _trip),
+      _hit('item', 'Tent', '/tasks/lists/stube:tasks:list:gone'),
+    ];
+    await open(t);
+    await select(t, 'Trip');
+    await t.enterText(find.widgetWithText(TextField, 'Task'), 'Map');
+    await searchFor(t, 'Mlik');
+    expect(shown(t), 'home');
+    expect(find.text('Map'), findsNothing);
+
+    await searchFor(t, 'Trip');
+    expect(shown(t), 'trip');
+    // The same result again, after choosing another list by hand.
+    await select(t, 'Shopping');
+    await searchFor(t, 'Trip');
+    expect(shown(t), 'trip');
+
+    await searchFor(t, 'Tent');
+    expect(shown(t), 'trip');
+    expect(find.text('That list was removed.'), findsOneWidget);
+
+    // An unconfirmed change keeps its list in front.
+    await select(t, 'Shopping');
+    await edit(t, 'Mlik');
+    server.lose = true;
+    await tap(t, 'Save');
+    await searchFor(t, 'Trip');
+    expect(shown(t), 'home');
+    expect(find.text('Retry the unconfirmed change first.'), findsOneWidget);
+  });
+}

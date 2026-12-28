@@ -26,16 +26,28 @@ const ADMIN_LIST_OP: &str = "core.jobs.admin.list";
 /// A private host handle for instance-scope job administration. It is not part of
 /// `ModuleCtx`, so modules cannot open unbound transactions.
 #[derive(Debug, Clone, Default)]
-pub struct InstanceApiHandle(Arc<OnceLock<stube_db::Db>>);
+pub struct InstanceApiHandle {
+    db: Arc<OnceLock<stube_db::Db>>,
+    update_record: Arc<OnceLock<std::path::PathBuf>>,
+}
 
 impl InstanceApiHandle {
     /// Supplies the core database after startup has migrated it.
     pub fn set(&self, db: stube_db::Db) {
-        let _ = self.0.set(db);
+        let _ = self.db.set(db);
     }
 
-    fn db(&self) -> Result<&stube_db::Db, Problem> {
-        self.0
+    /// Names the file `stube upgrade` leaves about the last update.
+    pub fn set_update_record(&self, file: std::path::PathBuf) {
+        let _ = self.update_record.set(file);
+    }
+
+    pub(crate) fn update_record(&self) -> Option<&std::path::Path> {
+        self.update_record.get().map(std::path::PathBuf::as_path)
+    }
+
+    pub(crate) fn db(&self) -> Result<&stube_db::Db, Problem> {
+        self.db
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
@@ -1031,6 +1043,7 @@ async fn admin_cancel_route(
 pub fn routes() -> Vec<RouteSpec> {
     let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
     id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
+    id.description = Some("The job's UUID".to_owned());
     id.schema = Some(
         Schema::Object(
             ObjectBuilder::new()
@@ -1119,6 +1132,7 @@ pub fn routes() -> Vec<RouteSpec> {
 fn admin_routes(handle: &InstanceApiHandle) -> Vec<RouteSpec> {
     let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
     id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
+    id.description = Some("The job's UUID".to_owned());
     id.schema = Some(
         Schema::Object(
             ObjectBuilder::new()

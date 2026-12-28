@@ -13,11 +13,13 @@ import 'support/search_capture_fixture.dart';
 import 'support/search_session.dart';
 
 const _syntheticText = {
+  'Show all albums (4)',
   'Search',
   'Search photos',
   'Search your photos',
-  'Type a word and press Enter.',
+  'Type a word to search.',
   'Results for “sunset”',
+  'Results for “summer”',
   photosSearchEmptyTitle,
   photosSearchEmptyHint,
   'Photos is turned off',
@@ -40,14 +42,15 @@ const _syntheticText = {
 
 /// Text that is generated, not fixed: the held time and a synthetic photo's title.
 final _generatedText = RegExp(
-  r'^(Try again after \d{1,2}:\d{2}( [AP]M)?|Photo [0-5])$',
+  r'^(Try again after \d{1,2}:\d{2}( [AP]M)?|Photo [0-5]|Summer [a-z ]+|\d+ items?( · Shared by Alex)?)$',
 );
 
 final _syntheticPath = RegExp(
   r'^/('
   r'\.well-known/(stube|openid-configuration)'
   r'|oauth/token'
-  r'|api/v1/(search|household/modules)'
+  r'|api/v1/(search|household/(modules|members))'
+  r'|api/photos/v1/albums'
   r'|api/photos/v1/timeline/buckets(/[0-9-]+)?'
   r'|api/photos/v1/assets/([0-9a-f-]{36})/thumbnail/(thumb|preview)'
   r')$',
@@ -106,7 +109,10 @@ void main() {
           syntheticQueries,
           contains(request.url.queryParameters['query']),
         );
-        expect(request.url.queryParameters['type'], 'photos/asset');
+        expect(
+          request.url.queryParameters['type'],
+          anyOf('photos/asset', 'photos/album'),
+        );
       }
     }
     // The phone's schedule is kept as the saved choice says at sign-in: the one thing asked of it.
@@ -169,14 +175,14 @@ void main() {
     final second = tester.getRect(tiles.at(1));
     final third = tester.getRect(tiles.at(2));
     final fourth = tester.getRect(tiles.at(3));
-    expect(first.left, 4);
-    expect(first.width, closeTo((390 - 4 * 4) / 3, 0.1));
+    expect(first.left, 0);
+    expect(first.width, closeTo((390 - 2 * 2) / 3, 0.1));
     expect(first.width, closeTo(first.height, 0.01));
-    expect(second.left - first.right, closeTo(4, 0.01));
-    expect(third.left - second.right, closeTo(4, 0.01));
-    expect(third.right, closeTo(390 - 4, 0.01), reason: 'three columns');
+    expect(second.left - first.right, closeTo(2, 0.01));
+    expect(third.left - second.right, closeTo(2, 0.01));
+    expect(third.right, closeTo(390, 0.01), reason: 'three columns');
     expect(fourth.left, first.left);
-    expect(fourth.top - first.bottom, closeTo(4, 0.01));
+    expect(fourth.top - first.bottom, closeTo(2, 0.01));
     expect(
       find.descendant(of: find.byType(AppBar), matching: find.text('Search')),
       findsOneWidget,
@@ -213,13 +219,13 @@ void main() {
     final first = tester.getRect(tiles.at(0));
     final second = tester.getRect(tiles.at(1));
     final third = tester.getRect(tiles.at(2));
-    expect(first.left, 4);
-    expect(first.width, closeTo((320 - 4 * 4) / 3, 0.1));
+    expect(first.left, 0);
+    expect(first.width, closeTo((320 - 2 * 2) / 3, 0.1));
     expect(second.top, first.top);
     expect(third.top, first.top, reason: 'three columns at 320dp too');
-    expect(third.right, closeTo(320 - 4, 0.01));
+    expect(third.right, closeTo(320, 0.01));
     expect(tiles.evaluate().length, 6);
-    expect(tester.getRect(tiles.at(3)).top - first.bottom, closeTo(4, 0.01));
+    expect(tester.getRect(tiles.at(3)).top - first.bottom, closeTo(2, 0.01));
 
     // The grid scrolls to its last row and that row ends inside the screen.
     final scrollable = find.descendant(
@@ -241,6 +247,36 @@ void main() {
     expectSyntheticAndQuiet(tester, scene);
   });
 
+  testWidgets('photos_search_albums_capture_320dp_at_double_text', (
+    tester,
+  ) async {
+    for (final evening in [false, true]) {
+      await fresh(tester);
+      final scene = await open(
+        tester,
+        SearchCapture(
+          SearchCaptureState.albums,
+          largeText: true,
+          evening: evening,
+        ),
+      );
+
+      expect(tester.view.physicalSize, const Size(320, 568));
+      expect(tester.takeException(), isNull);
+      for (final row in find.byType(PhotosAlbumRow).evaluate()) {
+        final box = row.renderObject! as RenderBox;
+        expect(box.size.height, greaterThanOrEqualTo(56));
+        expect(box.size.width, lessThanOrEqualTo(320));
+        expect(box.localToGlobal(Offset.zero).dx, greaterThanOrEqualTo(0));
+      }
+      for (final cover in find.byType(PhotosAlbumCover).evaluate()) {
+        expect((cover.renderObject! as RenderBox).size, const Size(56, 56));
+      }
+      expectNoInactiveControls(tester);
+      expectSyntheticAndQuiet(tester, scene);
+    }
+  });
+
   testWidgets('photos_search_capture_states_synthetic', (tester) async {
     for (final capture in SearchCapture.all.where((c) => !c.evening)) {
       await fresh(tester);
@@ -251,11 +287,29 @@ void main() {
       expectSyntheticAndQuiet(tester, scene);
       switch (capture.state) {
         case SearchCaptureState.idle:
-          expect(find.text('Type a word and press Enter.'), findsOneWidget);
+          expect(find.text('Type a word to search.'), findsOneWidget);
           expect(find.byType(StubeMediaTile), findsNothing, reason: label);
           expect(find.text('Retry'), findsNothing, reason: label);
         case SearchCaptureState.results:
           expect(find.byType(StubeMediaTile), findsNWidgets(6), reason: label);
+        case SearchCaptureState.albums:
+          expect(find.byType(PhotosAlbumRow), findsNWidgets(3), reason: label);
+          expect(find.text('8 items · Shared by Alex'), findsOneWidget);
+          expect(find.text('1 item'), findsOneWidget);
+          for (final row in tester.widgetList<PhotosAlbumRow>(
+            find.byType(PhotosAlbumRow),
+          )) {
+            expect(row.title, startsWith('Summer'));
+          }
+          // A short screen, or large text, leaves no room for a photo below the albums.
+          if (find.byType(StubeMediaTile).evaluate().isNotEmpty) {
+            final rows = tester.getRect(find.byType(PhotosAlbumRow).first);
+            expect(
+              rows.bottom,
+              lessThan(tester.getRect(find.byType(StubeMediaTile).first).top),
+              reason: 'albums sit above the photos',
+            );
+          }
         case SearchCaptureState.noMatches:
           expect(find.text(photosSearchEmptyHint), findsOneWidget);
           expect(find.byType(StubeMediaTile), findsNothing, reason: label);

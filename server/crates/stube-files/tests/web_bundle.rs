@@ -32,6 +32,10 @@ fn contributes_the_files_web_bundle() {
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
+    registry.provide(Capability::Scratch);
+    registry.provide(Capability::Thumbnails);
+    registry.provide(Capability::Notify);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -42,6 +46,12 @@ fn contributes_the_files_web_bundle() {
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
     let collected = collect(&order, &validators).unwrap();
 
     let bundles: Vec<_> = collected.contributions.get::<WebBundle>().collect();
@@ -75,6 +85,10 @@ fn contributes_the_purge_and_retention_jobs() {
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
+    registry.provide(Capability::Scratch);
+    registry.provide(Capability::Thumbnails);
+    registry.provide(Capability::Notify);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -84,6 +98,12 @@ fn contributes_the_purge_and_retention_jobs() {
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
     let collected = collect(&order, &validators).unwrap();
 
     let kinds: Vec<(&str, &str)> = collected
@@ -105,4 +125,13 @@ fn contributes_the_purge_and_retention_jobs() {
     assert!(job.per_household, "the schedule fans out per household");
     assert_eq!(job.payload, "{}");
     assert_eq!(job.cron, "0 3 * * *");
+
+    // Reading scans is on by default: its schedule comes with the erasing.
+    let scans = collected
+        .contributions
+        .get::<RecurringJob>()
+        .find(|(_, job)| job.kind == stube_files::scan_job::JOB)
+        .expect("scans are read on a schedule");
+    assert!(scans.1.per_household);
+    assert_eq!(scans.1.cron, "*/1 * * * *");
 }

@@ -112,12 +112,14 @@ void main() {
     DateTime? since,
     AccountScope? onScope,
     Set<String>? albums,
+    Set<String>? sharedAlbums,
   }) => BackupRegistrationRequest(
     scope: onScope ?? scope,
     deviceName: name,
     policy: policy,
     since: since,
     albums: albums,
+    sharedAlbums: sharedAlbums,
   );
 
   Future<BackupRegistrationFailure> failureOf(
@@ -283,6 +285,17 @@ void main() {
       expect(backup.durable.path, durable.path);
     });
   });
+
+  test(
+    'the ticked shared albums are recorded, with no album of its own',
+    () async {
+      await registrar().register(request(albums: {}, sharedAlbums: {'trip'}));
+
+      final setup = (await readBackupSetup(durable, scope))!;
+      expect(setup.albums, isEmpty);
+      expect(setup.sharedAlbums, {'trip'});
+    },
+  );
 
   test('the_submit_port_passes_the_confirmed_choice_through', () async {
     final port = registerDeviceThrough(registrar());

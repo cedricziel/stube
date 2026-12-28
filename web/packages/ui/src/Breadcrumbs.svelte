@@ -91,5 +91,6 @@
   }
   [aria-current="page"] {
     color: var(--ink);
+    font-weight: 600;
   }
 </style>

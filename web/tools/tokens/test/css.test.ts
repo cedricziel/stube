@@ -41,6 +41,17 @@ describe("tokens.css", () => {
     );
   });
 
+  it("controls_of_the_browser_follow_the_theme", () => {
+    // Without it the picker icon of a date field stays black on a dark surface.
+    expect(block(css, ':root,\n[data-theme="light"]')).toContain(
+      "color-scheme: light;",
+    );
+    expect(block(css, '[data-theme="dark"]')).toContain("color-scheme: dark;");
+    expect(block(css, ':root:not([data-theme="light"])')).toContain(
+      "color-scheme: dark;",
+    );
+  });
+
   it("contrast_more_selector_present", () => {
     const more = renderTokensCss(
       sources({

@@ -9,7 +9,7 @@ describe("Albums screen", () => {
   it("albums_route_shows_albums", async () => {
     const app = open("/albums", { albums: () => pageOf([album(1), album(2)]) });
 
-    expect(await screen.findByRole("heading", { name: "Albums" })).not.toBeNull();
+    expect(await screen.findByRole("heading", { level: 1, name: "Albums" })).not.toBeNull();
     expect(await screen.findByText("Album 1")).not.toBeNull();
     expect(screen.getByText("Album 2")).not.toBeNull();
     expect(app.albumRequests()).toEqual(["/api/photos/v1/albums?filter=owned"]);
@@ -21,13 +21,13 @@ describe("Albums screen", () => {
     const app = open("/", { albums: () => pageOf([album(1)]) });
     await screen.findByRole("listbox", { name: "Photo timeline" });
     expect(within(nav()).getByRole("button", { name: "Timeline" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav()).getByRole("button", { name: "Albums" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav()).getByRole("button", { name: "All albums" }).getAttribute("aria-current")).toBeNull();
 
-    await fireEvent.click(within(nav()).getByRole("button", { name: "Albums" }));
+    await fireEvent.click(within(nav()).getByRole("button", { name: "All albums" }));
 
     expect(app.ctx.calls.navigate).toEqual([{ path: "/albums", replace: false }]);
     await screen.findByText("Album 1");
-    expect(within(nav()).getByRole("button", { name: "Albums" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav()).getByRole("button", { name: "All albums" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav()).getByRole("button", { name: "Timeline" }).getAttribute("aria-current")).toBeNull();
 
     await fireEvent.click(within(nav()).getByRole("button", { name: "Timeline" }));
@@ -49,7 +49,7 @@ describe("Albums screen", () => {
     open("/", { session: { kind: "user", role: "guest" } });
     await screen.findByRole("listbox", { name: "Photo timeline" });
 
-    expect(screen.queryByRole("navigation", { name: "Photos sections" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /albums?$/i })).toBeNull();
   });
 
   it("direct_albums_entry_for_link_session_shows_timeline", async () => {
@@ -78,7 +78,7 @@ describe("Albums screen", () => {
 
     const region = await screen.findByRole("region", { name: "Albums" });
     expect(region.getAttribute("aria-busy")).toBe("true");
-    expect(within(region).getByRole("progressbar")).not.toBeNull();
+    expect(within(region).getByRole("progressbar", { name: "Loading albums" })).not.toBeNull();
 
     release(pageOf([]));
     expect(await screen.findByText("No albums yet")).not.toBeNull();
@@ -163,6 +163,15 @@ describe("Albums screen", () => {
     expect(within(bare as HTMLElement).getByText("0 items")).not.toBeNull();
   });
 
+  it("a_shared_album_says_so_on_its_card", async () => {
+    open("/albums", { albums: () => pageOf([album(1), album(3, { shared: true })]) });
+
+    const shared = (await screen.findByText("Album 3")).closest("li") as HTMLElement;
+
+    expect(within(shared).getByText("3 items · Shared")).not.toBeNull();
+    expect(within(screen.getByText("Album 1").closest("li") as HTMLElement).getByText("1 item")).not.toBeNull();
+  });
+
   it("timeline_state_survives_albums_round_trip", async () => {
     const app = open("/", { albums: () => pageOf([album(1)]) });
     const timeline = await screen.findByRole("listbox", { name: "Photo timeline" });
@@ -201,11 +210,11 @@ describe("Albums screen", () => {
   describe("coming back from Albums to another view", () => {
     const BUCKETS = "/api/photos/v1/timeline/buckets";
     const view = (url: URL) => `${url.searchParams.get("view") ?? ""}/${url.searchParams.get("kind") ?? ""}`;
-    /** The second a view's one photo was taken at, so the tiles of two views tell apart. */
-    const SECONDS: Record<string, string> = { "timeline/": "01", "favourites/": "02", "timeline/video": "03" };
+    /** The minute a view's one photo was taken at, so the tiles of two views tell apart. */
+    const MINUTES: Record<string, string> = { "timeline/": "01", "favourites/": "02", "timeline/video": "03" };
     const tileFor = (url: URL) => ({
-      id: asset(Number(SECONDS[view(url)])),
-      taken_local: `2026-07-12T10:00:${SECONDS[view(url)] ?? "00"}`,
+      id: asset(Number(MINUTES[view(url)])),
+      taken_local: `2026-07-12T10:${MINUTES[view(url)] ?? "00"}:00`,
       w: 1200,
       h: 800,
       kind: url.searchParams.get("kind") ?? "photo",
@@ -217,7 +226,7 @@ describe("Albums screen", () => {
       url.pathname === BUCKETS
         ? json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }, { headers: { "content-type": "application/json", etag: '"l"' } })
         : json({ items: [tileFor(url)] }, { headers: { "content-type": "application/json", etag: `"c-${view(url)}"` } });
-    const photoAt = (second: string) => screen.findByRole("option", { name: new RegExp(`10:00:${second}`) });
+    const photoAt = (minute: string) => screen.findByRole("option", { name: new RegExp(`10:${minute}`) });
 
     it("albums_to_changed_view_loads_new_timeline", async () => {
       const app = open("/", { timeline: viewsOf, albums: () => pageOf([album(1)]) });
@@ -229,7 +238,7 @@ describe("Albums screen", () => {
 
       await photoAt("02");
       expect(screen.queryByRole("progressbar", { name: "Loading Photos timeline" })).toBeNull();
-      expect(screen.queryByRole("option", { name: /10:00:01/ })).toBeNull();
+      expect(screen.queryByRole("option", { name: /10:01/ })).toBeNull();
       expect(app.requests).toContain(`${BUCKETS}?view=favourites`);
     });
 
@@ -279,8 +288,8 @@ describe("Albums screen", () => {
       release(viewsOf(new URL(`http://stube.test${BUCKETS}/2026-07?view=timeline`)));
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      expect(screen.queryByRole("option", { name: /10:00:01/ })).toBeNull();
-      expect(screen.getByRole("option", { name: /10:00:02/ })).not.toBeNull();
+      expect(screen.queryByRole("option", { name: /10:01/ })).toBeNull();
+      expect(screen.getByRole("option", { name: /10:02/ })).not.toBeNull();
     });
   });
 });

@@ -56,6 +56,15 @@ A creation request with `Upload-Complete: ?1` and its whole content SHALL comple
 - **WHEN** a different account in the same household sends HEAD for that upload
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
 
+### Requirement: Lost staged bytes end the upload
+
+When the staged bytes of an open upload are gone or shorter than its recorded offset, as after a restore from a backup, HEAD and PATCH SHALL end the upload, release its reservation and answer 404.
+
+#### Scenario: Upload half done at backup time
+
+- **WHEN** a restored server has an open upload's row but not its staged bytes and the client asks for the offset or appends
+- **THEN** the answer is 404 and the client can start a new upload
+
 ### Requirement: Durable offset
 
 The reported `Upload-Offset` SHALL never exceed the bytes flushed to durable storage. After a server crash, the server SHALL discard any staged bytes beyond the last recorded offset before accepting the next append.

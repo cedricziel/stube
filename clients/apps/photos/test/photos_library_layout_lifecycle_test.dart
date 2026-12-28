@@ -13,6 +13,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 void main() {
   late Directory locks;
@@ -31,14 +32,14 @@ void main() {
     final second = tester.getRect(tiles.at(1));
     final third = tester.getRect(tiles.at(2));
     final fourth = tester.getRect(tiles.at(3));
-    expect(first.left, 20);
-    expect(first.width, closeTo(114, 0.1));
+    expect(first.left, 0);
+    expect(first.width, closeTo((390 - 2 * 2) / 3, 0.1));
     expect(first.width, closeTo(first.height, 0.01));
-    expect(second.left - first.right, closeTo(4, 0.01));
-    expect(third.left - second.right, closeTo(4, 0.01));
-    expect(third.right, closeTo(390 - 20, 0.01));
+    expect(second.left - first.right, closeTo(2, 0.01));
+    expect(third.left - second.right, closeTo(2, 0.01));
+    expect(third.right, closeTo(390, 0.01));
     expect(fourth.left, first.left);
-    expect(fourth.top - first.bottom, closeTo(4, 0.01));
+    expect(fourth.top - first.bottom, closeTo(2, 0.01));
     final data = tester.getSemantics(tiles.at(0)).getSemanticsData();
     expect(data.hasAction(SemanticsAction.tap), isFalse);
     semantics.dispose();
@@ -53,22 +54,23 @@ void main() {
       ];
       final semantics = tester.ensureSemantics();
 
-      await _pump(tester, const Size(320, 800), items);
+      await _pump(tester, const Size(320, 900), items);
       final theme = Theme.of(
-        tester.element(find.byType(PhotosLibraryMonthGrid)),
+        tester.element(find.byType(PhotosLibraryTimelineGrid)),
       ).textTheme;
-      expect(_headingStyle(tester), theme.headlineSmall);
+      expect(_headingStyle(tester)!.fontSize, theme.headlineSmall!.fontSize);
+      expect(_headingStyle(tester)!.fontWeight, theme.titleLarge!.fontWeight);
 
       final tiles = find.byType(StubeMediaTile);
       final rects = [for (var i = 0; i < 7; i++) tester.getRect(tiles.at(i))];
-      expect(rects[0].left, 20);
-      expect(rects[0].width, closeTo(138, 0.1));
+      expect(rects[0].left, 0);
+      expect(rects[0].width, closeTo((320 - 2) / 2, 0.1));
       expect(rects[0].width, closeTo(rects[0].height, 0.01));
-      expect(rects[1].left - rects[0].right, closeTo(4, 0.01));
-      expect(rects[1].right, closeTo(320 - 20, 0.01));
+      expect(rects[1].left - rects[0].right, closeTo(2, 0.01));
+      expect(rects[1].right, closeTo(320, 0.01));
       expect(rects[1].top, rects[0].top);
       expect(rects[2].left, rects[0].left);
-      expect(rects[2].top - rects[0].bottom, closeTo(4, 0.01));
+      expect(rects[2].top - rects[0].bottom, closeTo(2, 0.01));
 
       final month = tester.getRect(find.text('April 2026'));
       final friday = find.text('Fri 10 Apr');
@@ -101,7 +103,7 @@ void main() {
         find.descendant(of: bar, matching: find.text('Library')),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(PhotosLibraryMonthGrid), findsOneWidget);
+      expect(find.byType(PhotosLibraryTimelineGrid), findsOneWidget);
       expect(tester.takeException(), isNull);
       semantics.dispose();
     },
@@ -114,8 +116,8 @@ void main() {
     await _pump(tester, const Size(320, 480), items);
 
     final scrollable = find.descendant(
-      of: find.byType(PhotosLibraryMonthGrid),
-      matching: find.byType(Scrollable),
+      of: find.byType(PhotosLibraryTimelineGrid),
+      matching: verticalScrollable,
     );
     final position = tester.state<ScrollableState>(scrollable.first).position;
     position.jumpTo(position.maxScrollExtent);
@@ -222,10 +224,7 @@ void main() {
               child: child!,
             ),
             home: PhotosLibraryNavigation(
-              library: PhotosLibraryMonthGrid(
-                bucketKey: '2026-04',
-                items: items,
-              ),
+              library: _grid(bucketKey: '2026-04', items: items),
               albums: const Center(child: Text('Albums slot')),
               accountName: 'Alex',
               onAccount: () {},
@@ -311,7 +310,7 @@ void main() {
                   child: child!,
                 ),
                 home: PhotosLibraryNavigation(
-                  library: PhotosLibraryMonthGrid(
+                  library: _grid(
                     bucketKey: '2026-04',
                     items: [
                       for (var i = 0; i < 6; i++)
@@ -421,8 +420,6 @@ void main() {
     final july = _thumb(tester, 7);
     expect(_decoded(july), isTrue);
 
-    await tester.tap(find.byKey(const ValueKey('photos-library-older-action')));
-    await _settle(tester);
     final june = _thumb(tester, 6);
     expect(_tiles(tester), contains(_id(6)));
     expect(_decoded(june), isTrue);
@@ -639,8 +636,6 @@ void main() {
     final image = _thumb(tester, 1);
     expect(_decoded(image), isTrue);
 
-    await tester.tap(find.byKey(const ValueKey('photos-library-older-action')));
-    await _settle(tester);
     expect(lib.reads('$_index/2026-06'), 1);
     expect(lateBody.isCompleted, isFalse);
     expect(_tiles(tester), {_id(1)});
@@ -821,6 +816,15 @@ bool _decoded(ImageProvider? image) =>
     image is MemoryImage &&
     PaintingBinding.instance.imageCache.statusForKey(image).tracked;
 
+PhotosLibraryTimelineGrid _grid({
+  required String bucketKey,
+  required List<PhotosTimelineBucketItem> items,
+}) => PhotosLibraryTimelineGrid(
+  months: [
+    PhotosLibraryTimelineMonth(bucketKey, count: items.length, items: items),
+  ],
+);
+
 Future<void> _pump(
   WidgetTester tester,
   Size size,
@@ -836,7 +840,7 @@ Future<void> _pump(
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('en', 'GB')],
       home: PhotosLibraryNavigation(
-        library: PhotosLibraryMonthGrid(bucketKey: '2026-04', items: items),
+        library: _grid(bucketKey: '2026-04', items: items),
         albums: const Center(child: Text('Albums slot')),
         accountName: 'Alex',
         onAccount: () {},

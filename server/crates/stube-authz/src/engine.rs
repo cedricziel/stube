@@ -1,6 +1,7 @@
 //! Check evaluation (design D5): expand the principal into its subject set, then walk
 //! the object's permission graph. Every error denies.
 
+use crate::declines::not_left;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -73,10 +74,24 @@ impl SubjectSet {
         self.role
     }
 
+    /// The relations of `type_name` on which an account tuple grants this set nothing:
+    /// its members-only ones, for a guest (bound as `barred` in the tuple queries).
+    pub(crate) fn barred<'s>(&self, schema: &'s CompiledSchema, type_name: &str) -> &'s [String] {
+        match (self.role, schema.get(type_name)) {
+            (Some(Role::Guest), Some(ty)) => &ty.def().members_only_relations,
+            _ => &[],
+        }
+    }
+
     /// Whether group nesting was cut at [`MAX_DEPTH`].
     #[must_use]
     pub const fn truncated(&self) -> bool {
         self.truncated
+    }
+
+    /// The earliest expiry of the group memberships the set rests on.
+    pub(crate) const fn expires(&self) -> Option<OffsetDateTime> {
+        self.expires
     }
 
     /// The set as parallel arrays `(types, ids, relations)` for SQL, with `''` for a
@@ -238,7 +253,7 @@ pub struct Engine {
     schema: Arc<CompiledSchema>,
     depth_exceeded: Counter,
     /// `None` disables the shared caches (the perf test's cold runs).
-    cache: Option<CheckCache>,
+    pub(crate) cache: Option<CheckCache>,
     /// Listed object sets per type revision (D7); `None` with `cache`.
     pub(crate) sets: Option<SetCache>,
     /// Seals listing cursors (R30); without it a listing that needs a second page
@@ -511,6 +526,30 @@ impl Engine {
         Ok(found.is_some())
     }
 
+    /// Whether `object` has a tuple of `relation` naming `subject`.
+    pub(crate) async fn has_relation(
+        &self,
+        tx: &mut HouseholdTx,
+        object: &ObjectRef,
+        relation: &str,
+        subject: &SubjectRef,
+    ) -> Result<bool, AuthzError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
+              WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+                AND relation = $4 AND subject_type = $5 AND subject_id = $6)",
+        )
+        .bind(tx.household().uuid())
+        .bind(&object.type_name)
+        .bind(object.id)
+        .bind(relation)
+        .bind(&subject.type_name)
+        .bind(subject.id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(internal)
+    }
+
     /// Whether an unexpired tuple of `object` names exactly `subject`, behind
     /// `Authz::has_subject`.
     ///
@@ -710,6 +749,30 @@ struct Walked {
     expires: Option<OffsetDateTime>,
 }
 
+/// Tuple queries per household, for the regression guard on a listing's queries.
+#[cfg(test)]
+static TUPLE_READS: std::sync::LazyLock<std::sync::Mutex<HashMap<Uuid, usize>>> =
+    std::sync::LazyLock::new(Default::default);
+
+#[cfg(test)]
+pub(crate) fn record_tuple_read(household: HouseholdId) {
+    *TUPLE_READS
+        .lock()
+        .unwrap()
+        .entry(household.uuid())
+        .or_default() += 1;
+}
+
+#[cfg(test)]
+pub(crate) fn tuple_reads(household: Uuid) -> usize {
+    TUPLE_READS
+        .lock()
+        .unwrap()
+        .get(&household)
+        .copied()
+        .unwrap_or_default()
+}
+
 /// Which tuples a walk reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tuples {
@@ -765,24 +828,33 @@ struct Walk<'s> {
 /// One probe: an unexpired tuple on the object with one of the relations naming a
 /// subject in the set.
 /// It yields the longest-lived granting tuple's expiry: any one of them grants.
-const DIRECT_LIVE: &str = "SELECT true, expires_at FROM core.authz_tuples \
+const DIRECT_LIVE: &str = concat!(
+    "SELECT true, expires_at FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
-    ORDER BY expires_at DESC NULLS FIRST LIMIT 1";
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8))",
+    not_left!("$6"),
+    " ORDER BY expires_at DESC NULLS FIRST LIMIT 1"
+);
 
 /// [`DIRECT_LIVE`], also over removed objects' tuples valid when they were removed.
-const DIRECT_WITH_REMOVED: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
+const DIRECT_WITH_REMOVED: &str = concat!(
+    "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp())) \
-    OR EXISTS (SELECT 1 FROM core.authz_removed_tuples \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+    not_left!("$6"),
+    ") OR EXISTS (SELECT 1 FROM core.authz_removed_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > removed_at)), NULL::timestamptz";
+      AND (expires_at IS NULL OR expires_at > removed_at)), NULL::timestamptz"
+);
 
 /// The objects the unexpired direct tupleset tuples of the object point at.
 const TUPLESET_LIVE: &str = "SELECT subject_type, subject_id, expires_at FROM core.authz_tuples \
@@ -963,6 +1035,8 @@ impl Walk<'_> {
             Tuples::Live => DIRECT_LIVE,
             Tuples::WithRemoved => DIRECT_WITH_REMOVED,
         };
+        #[cfg(test)]
+        record_tuple_read(self.household);
         let row: Option<(bool, Option<OffsetDateTime>)> = sqlx::query_as(sql)
             .bind(self.household)
             .bind(&object.type_name)
@@ -971,6 +1045,7 @@ impl Walk<'_> {
             .bind(types)
             .bind(ids)
             .bind(subject_relations)
+            .bind(self.subjects.barred(self.schema, &object.type_name))
             .fetch_optional(conn)
             .await
             .map_err(internal)?;
@@ -992,6 +1067,8 @@ impl Walk<'_> {
             Tuples::Live => TUPLESET_LIVE,
             Tuples::WithRemoved => TUPLESET_WITH_REMOVED,
         };
+        #[cfg(test)]
+        record_tuple_read(self.household);
         let rows: Vec<(String, Uuid, Option<OffsetDateTime>)> = sqlx::query_as(sql)
             .bind(self.household)
             .bind(&object.type_name)
@@ -1011,12 +1088,16 @@ impl Walk<'_> {
 }
 
 /// [`DIRECT_LIVE`], also naming the tuple that grants, for an explanation.
-const DIRECT_TRACE: &str = "SELECT id, expires_at FROM core.authz_tuples \
+const DIRECT_TRACE: &str = concat!(
+    "SELECT id, expires_at FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
-    ORDER BY expires_at DESC NULLS FIRST LIMIT 1";
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8))",
+    not_left!("$6"),
+    " ORDER BY expires_at DESC NULLS FIRST LIMIT 1"
+);
 
 /// One evaluation that records every node instead of short-circuiting or memoising.
 struct TraceWalk<'s> {
@@ -1195,6 +1276,7 @@ impl TraceWalk<'_> {
             .bind(types)
             .bind(ids)
             .bind(subject_relations)
+            .bind(self.subjects.barred(self.schema, &object.type_name))
             .fetch_optional(conn)
             .await
             .map_err(internal)?;
@@ -1473,6 +1555,50 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn guest_gets_nothing_from_members_only_tuple() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let member = fx.member(h, "member").await;
+        let guest = fx.member(h, "guest").await;
+        let shelf = ObjectRef::new("files/shelf", Uuid::now_v7());
+        let book = ObjectRef::new("files/book", Uuid::now_v7());
+        let account =
+            |p: &Principal| SubjectRef::new("core/account", p.account_id().unwrap().uuid());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(shelf.clone(), "viewer", account(&member)),
+                TupleKey::new(shelf.clone(), "viewer", account(&guest)),
+                TupleKey::new(book.clone(), "shelf", as_subject(&shelf)),
+            ],
+        )
+        .await;
+        let engine = engine();
+
+        for (who, sees) in [(&member, true), (&guest, false)] {
+            let id = who.account_id().unwrap();
+            for object in [&shelf, &book] {
+                let checked = engine.check(&mut tx, who, "view", object).await.unwrap();
+                assert_eq!(checked, sees, "check {object}");
+                let batch = engine
+                    .check_batch_as(&mut tx, id, "view", std::slice::from_ref(object))
+                    .await
+                    .unwrap();
+                assert_eq!(batch, [sees], "batch {object}");
+                let listed = engine
+                    .list_objects(&mut tx, who, "view", &object.type_name, None, 10)
+                    .await
+                    .unwrap();
+                assert_eq!(listed.items.len(), usize::from(sees), "list {object}");
+                let subjects = engine.list_subjects(&mut tx, object, "view").await.unwrap();
+                assert_eq!(subjects.contains(&account(who)), sees, "subjects {object}");
+            }
+        }
     }
 
     #[tokio::test]

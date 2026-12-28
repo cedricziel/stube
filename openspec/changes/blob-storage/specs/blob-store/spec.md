@@ -6,6 +6,59 @@ Stores binary content for all modules once per household, addressed by its BLAKE
 
 ## ADDED Requirements
 
+### Requirement: A full disk refuses uploads and keeps the server working
+
+Blob writes SHALL check the free space of the staging directory and of a local blob store as they write, and SHALL leave a built-in reserve free: 1 GiB, or 5% of a volume under 20 GiB. A write that would enter the reserve SHALL fail with 507, problem type `urn:stube:problem:insufficient-storage` and `scope: "instance"`.
+
+#### Scenario: Disk fills while the server runs
+
+- **WHEN** something else fills the volume after the server started and a client uploads
+- **THEN** the response is 507 with `scope: "instance"`, and uploads work again once space is freed, without a restart
+
+#### Scenario: Resumable upload with a declared length
+
+- **WHEN** space runs out before or during an append to an upload whose quota was reserved at creation
+- **THEN** the append fails with 507, the upload keeps the offset it had, and it continues from there once there is room
+
+#### Scenario: Last append that could not be published
+
+- **WHEN** the last append would leave no room for the local store's copy
+- **THEN** it fails with 507 and the upload stays open at the offset it had
+
+#### Scenario: Disk refuses a write
+
+- **WHEN** writing staged or stored bytes fails with "no space left" or a disk quota error
+- **THEN** the response is 507 with `scope: "instance"`, not 500
+
+#### Scenario: The server stays usable
+
+- **WHEN** free space is down to the reserve and a person signs in or downloads a file
+- **THEN** the request succeeds
+
+#### Scenario: Local store needs room twice
+
+- **WHEN** publishing to a local blob store would copy a staged file into the reserve
+- **THEN** the upload fails with 507 and the staged file is removed
+
+### Requirement: Free space told to a caller
+
+Only a principal with `core/household#manage` SHALL be told the household's usage and quota; others are told their own account's. Free disk space SHALL be rounded down to whole GiB (0 below 1 GiB) for a principal without it.
+
+#### Scenario: Probe with a copy of another member's file
+
+- **WHEN** a member stores bytes another member already holds, or the same number of new bytes
+- **THEN** their used and quota figures change in the same way
+
+#### Scenario: Member and manager
+
+- **WHEN** 5 GiB and 123 bytes are free
+- **THEN** a manager is told exactly that and another member 5 GiB
+
+#### Scenario: Nobody acting
+
+- **WHEN** a job asks
+- **THEN** it is told no figures
+
 ### Requirement: Content addressing by BLAKE3
 
 The system SHALL identify every blob by the lowercase hex BLAKE3 hash (64 characters) of its exact bytes. Within one household, identical bytes SHALL be stored once, however many uploads or owners they have.
@@ -37,7 +90,7 @@ The system SHALL store and account blobs separately per household. No API respon
 
 ### Requirement: No existence oracle between members
 
-No response visible to a principal without `core/household#manage` SHALL depend on whether another account in the household holds content that the principal cannot view. This covers check results, the principal's own usage, error statuses and grant failures.
+No response visible to a principal without `core/household#manage` SHALL depend on whether another account in the household holds content that the principal cannot view. This covers check results, the principal's own usage, error statuses and grant failures. The free disk space below is the one named exception.
 
 #### Scenario: Member uploads a file another member holds privately
 
@@ -48,6 +101,12 @@ No response visible to a principal without `core/household#manage` SHALL depend 
 
 - **WHEN** M2 asks a module to attach hash B, which only M1's private file references, without a claim and without `view` on that file
 - **THEN** the module receives `BlobError::NotFound`, the same error as for a hash that does not exist, after a constant number of checks
+
+#### Scenario: Named exception for free disk space
+
+- **WHEN** a network drive asks for free space, which it cannot work without
+- **THEN** the disk figure may move differently for bytes the household already has than for new ones, since those take no disk; rounding to whole GiB makes such a probe coarse but does not remove it
+
 
 ### Requirement: Portable on-disk layout
 
@@ -264,12 +323,22 @@ A reference SHALL be unique per (blob, owner): repeating it SHALL update only it
 
 ### Requirement: Garbage collection after a grace period
 
-The system SHALL delete a blob's object and metadata only after it has had no references for at least `gc_grace` (default 7 days) and has no unexpired claim. Freed bytes SHALL be credited to the household and to every charged account.
+The system SHALL delete a blob's object and metadata only after it has had no references for at least `gc_grace` (default 7 days) and has no unexpired claim. Freed bytes SHALL be credited to the household and to every charged account. It SHALL delete only when `blobs.gc_delete` is set; otherwise it SHALL only report how many objects and bytes it would free.
 
 #### Scenario: Deleted file is collected
 
 - **WHEN** blob B has been unreferenced for 7 days and 1 hour, has no unexpired claim, and the GC job runs
 - **THEN** B's object and its rows are deleted, and household usage drops by B's size
+
+#### Scenario: Deletion is off by default
+
+- **WHEN** `blobs.gc_delete` is not set, blob B is collectable and the GC job runs
+- **THEN** B and its rows are kept, household usage is unchanged, and the job reports one object and B's size as reclaimable
+
+#### Scenario: Content sent again
+
+- **WHEN** an unreferenced blob B past its grace is uploaded again
+- **THEN** its grace starts over
 
 #### Scenario: Within the grace period
 
@@ -292,8 +361,41 @@ If a reference or upload of a blob commits while the GC job or orphan cleanup pr
 
 #### Scenario: Upload of an orphaned object
 
-- **WHEN** scrub has listed an orphan object for hash B with no row, and an upload producing B completes before scrub deletes it
+- **WHEN** orphan cleanup has listed an orphan object for hash B with no row, and an upload producing B completes before the cleanup deletes it
 - **THEN** after both finish, B's object and row exist
+
+### Requirement: Orphan cleanup
+
+The system SHALL find stored objects that have no blob row and staging files that have neither an open or committing upload nor a live module put, once they are older than `gc_grace`. It SHALL remove them only when `gc_delete` is set, and otherwise SHALL only report them. It SHALL look only inside the blob store and the staging directory, SHALL NOT follow links, and SHALL keep and count any file it cannot place in a known household.
+
+#### Scenario: A module write pauses beyond the grace period
+
+- **WHEN** a module pauses during `Blobs::put` and another worker scans its staging file and an abandoned file, both older than the grace, with deletion enabled after a clean pass
+- **THEN** only the abandoned file is reported and removed, and the module can resume and publish its bytes
+
+#### Scenario: Orphaned object
+
+- **WHEN** an object without a row is older than the grace, `gc_delete` is set and a whole pass has counted few orphans
+- **THEN** the next pass removes it
+
+#### Scenario: Unknown household
+
+- **WHEN** the store holds an object under a household the database does not know
+- **THEN** it is kept and counted as unrecognized
+
+#### Scenario: Link out of the store
+
+- **WHEN** a directory in the store or staging is a link to a directory elsewhere
+- **THEN** nothing behind the link is read or removed
+
+### Requirement: Orphan removal waits for a count
+
+Removing orphans SHALL require that a whole pass has finished since the server started, and that neither it nor the current pass saw more than 100 objects without a row, of any age.
+
+#### Scenario: Restored database
+
+- **WHEN** the database is restored to before 101 uploads and `gc_delete` is set
+- **THEN** none of their objects is removed, after several passes or a restart
 
 ### Requirement: Periodic integrity scrubbing
 

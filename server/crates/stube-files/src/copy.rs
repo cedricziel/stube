@@ -54,6 +54,7 @@ struct CopyRow {
     blob_hash: Option<Vec<u8>>,
     media_type: Option<String>,
     size: i64,
+    written_by: Option<String>,
     depth: i32,
 }
 
@@ -70,6 +71,7 @@ impl CopyRow {
             blob_hash: row.try_get("blob_hash")?,
             media_type: row.try_get("media_type")?,
             size: row.try_get("size")?,
+            written_by: row.try_get("written_by")?,
             depth: row.try_get("depth")?,
         })
     }
@@ -185,10 +187,9 @@ pub(crate) async fn copy_dav_in(
     tx: &mut HouseholdTx,
     principal: &Principal,
     plan: CopyPlan,
-) -> Result<Option<CopyPayload>, Problem> {
+) -> Result<(Uuid, Option<CopyPayload>), Problem> {
     if plan.rows.len() <= COPY_BATCH {
-        copy_rows(ctx, tx, principal, plan).await?;
-        return Ok(None);
+        return Ok((copy_rows(ctx, tx, principal, plan).await?, None));
     }
     let CopyPlan {
         root_source,
@@ -213,11 +214,12 @@ pub(crate) async fn copy_dav_in(
     record_copy_node(tx, target, root_source, target).await?;
     accept_sources(ctx, tx, principal, root_source, target).await?;
     let requester = principal.account_id().ok_or_else(forbidden)?;
-    Ok(Some(CopyPayload {
+    let payload = CopyPayload {
         requester,
         source: root_source,
         target,
-    }))
+    };
+    Ok((target, Some(payload)))
 }
 
 /// Copies a visible managed file or a folder of at most 500 nodes.
@@ -469,9 +471,9 @@ async fn copy_node(
         .transpose()?;
     sqlx::query(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
-         name_key, origin, blob_hash, media_type, size, created_by, modified_by) \
+         name_key, origin, blob_hash, media_type, size, created_by, modified_by, written_by) \
          VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, 'managed', $7, $8, \
-         $9, $10, $10)",
+         $9, $10, $10, $11)",
     )
     .bind(id)
     .bind(kind.segment())
@@ -483,6 +485,7 @@ async fn copy_node(
     .bind(&source.media_type)
     .bind(source.size)
     .bind(principal.account_id().map(|account| account.uuid()))
+    .bind(&source.written_by)
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -555,17 +558,17 @@ async fn subtree_with_limit(
 ) -> Result<Vec<CopyRow>, Problem> {
     sqlx::query_as(
         "WITH RECURSIVE tree AS ( \
-           SELECT id, kind, parent_id, name, origin, blob_hash, media_type, size, 0 AS depth, \
+           SELECT id, kind, parent_id, name, origin, blob_hash, media_type, size, written_by, 0 AS depth, \
                   ARRAY[id] AS path FROM m_files.nodes \
             WHERE household_id = core.current_household() AND id = $1 AND trashed_at IS NULL \
            UNION ALL \
            SELECT child.id, child.kind, child.parent_id, child.name, child.origin, \
-                  child.blob_hash, child.media_type, child.size, tree.depth + 1, \
+                  child.blob_hash, child.media_type, child.size, child.written_by, tree.depth + 1, \
                   array_append(tree.path, child.id) FROM tree \
              JOIN m_files.nodes child ON child.household_id = core.current_household() \
                AND child.parent_id = tree.id AND child.trashed_at IS NULL \
             WHERE tree.kind = 'folder' AND tree.depth < 32) \
-         SELECT id, kind, parent_id, name, origin, blob_hash, media_type, size, depth \
+         SELECT id, kind, parent_id, name, origin, blob_hash, media_type, size, written_by, depth \
            FROM tree ORDER BY path LIMIT $2",
     )
     .bind(id)
@@ -824,13 +827,13 @@ async fn copy_batch(
 ) -> Result<Vec<CopyBatchRow>, Problem> {
     sqlx::query_as::<_, CopyBatchRow>(
         "WITH RECURSIVE source_tree AS ( \
-           SELECT id, kind, parent_id, name, origin, blob_hash, media_type, size, \
+           SELECT id, kind, parent_id, name, origin, blob_hash, media_type, size, written_by, \
                   0 AS depth FROM m_files.nodes \
             WHERE household_id = core.current_household() AND id = $1 \
               AND origin = 'managed' AND trashed_at IS NULL \
            UNION ALL \
            SELECT child.id, child.kind, child.parent_id, child.name, child.origin, \
-                  child.blob_hash, child.media_type, child.size, source_tree.depth + 1 \
+                  child.blob_hash, child.media_type, child.size, child.written_by, source_tree.depth + 1 \
              FROM source_tree JOIN m_files.nodes child \
                ON child.household_id = core.current_household() AND child.parent_id = source_tree.id \
               AND child.origin = 'managed' AND child.trashed_at IS NULL \
@@ -839,7 +842,7 @@ async fn copy_batch(
             WHERE source_tree.kind = 'folder' AND source_tree.depth < 32) \
          SELECT source_tree.id, source_tree.kind, source_tree.parent_id, source_tree.name, \
                 source_tree.origin, source_tree.blob_hash, source_tree.media_type, \
-                source_tree.size, source_tree.depth, \
+                source_tree.size, source_tree.written_by, source_tree.depth, \
                 parent_copy.target_id AS destination_parent \
            FROM source_tree \
            JOIN m_files.copy_nodes parent_copy \
@@ -901,8 +904,8 @@ async fn copy_node_scoped(
         .transpose()?;
     sqlx::query(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
-         name_key, origin, blob_hash, media_type, size) \
-         VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, 'managed', $7, $8, $9)",
+         name_key, origin, blob_hash, media_type, size, written_by) \
+         VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, 'managed', $7, $8, $9, $10)",
     )
     .bind(id)
     .bind(kind.segment())
@@ -913,6 +916,7 @@ async fn copy_node_scoped(
     .bind(hash.map(|blob| blob.as_bytes().to_vec()))
     .bind(&source.media_type)
     .bind(source.size)
+    .bind(&source.written_by)
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;

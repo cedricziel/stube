@@ -12,6 +12,7 @@ use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
+use serde::Deserialize;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::header::Header;
@@ -21,10 +22,11 @@ use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{
     Components, Content, Ref, RefOr, Required, response::Response as ApiResponse,
 };
-use stube_sdk::problem::Problem;
+use stube_sdk::problem::{FieldError, Problem};
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
 use stube_sdk::{ETag, IdempotencyCompletion, IfMatch, ModuleCtx, Page, PageRequest};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -34,8 +36,8 @@ use crate::album_items::{
     self, PhotosAddAssets, PhotosAddedAssets, PhotosRemoveAssets, PhotosRemoveSkipReason,
     PhotosRemoveSkipped, PhotosRemovedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
-use crate::album_listing;
-use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
+use crate::album_listing::{self, AlbumAssets};
+use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumAudience, PhotosAlbumSummary};
 use crate::http::{
     PhotosTimelineBucketItem, json_response, problem_response, query_parameter, string_schema,
 };
@@ -129,6 +131,16 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         )
         .with_components(components())
         .with_meta(RouteMeta::rest(&Method::POST).with_scope(ScopeLevel::Write)),
+        // REST only: a person marks what they saw, an agent reading an album must not.
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/albums/{id}/seen",
+            post(seen_route),
+            seen_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::POST).with_scope(ScopeLevel::Write)),
     ]
 }
 
@@ -137,13 +149,16 @@ pub(crate) fn components() -> Components {
     let mut components = Components::new();
     for (name, schema) in [
         ("PhotosAlbum", Album::schema()),
+        ("PhotosAlbumAudience", PhotosAlbumAudience::schema()),
         ("PhotosNewAlbum", NewAlbum::schema()),
+        ("PhotosAlbumSeen", PhotosAlbumSeen::schema()),
         ("PhotosUpdateAlbum", PhotosUpdateAlbum::schema()),
         ("PhotosAlbumSummary", PhotosAlbumSummary::schema()),
         ("PhotosAlbumPage", PhotosAlbumPage::schema()),
         ("PhotosLeftBehindAlbum", PhotosLeftBehindAlbum::schema()),
         ("PhotosLeftBehindPage", PhotosLeftBehindPage::schema()),
         ("PhotosAlbumAssetPage", PhotosAlbumAssetPage::schema()),
+        ("PhotosAlbumTotals", PhotosAlbumTotals::schema()),
         (
             "PhotosTimelineBucketItem",
             PhotosTimelineBucketItem::schema(),
@@ -160,6 +175,62 @@ pub(crate) fn components() -> Components {
         components.schemas.insert(name.to_owned(), schema);
     }
     components
+}
+
+/// What `POST /albums/{id}/seen` takes.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PhotosAlbumSeen {
+    /// The `read_at` of the album read whose photos were shown.
+    #[serde(with = "stube_sdk::time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    through: OffsetDateTime,
+}
+
+fn seen_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos album UUID".to_owned());
+    id.schema = Some(string_schema());
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name("PhotosAlbumSeen")))).into(),
+    );
+    OperationBuilder::new()
+        .operation_id(Some("markAlbumSeen"))
+        .tag("photos")
+        .description(Some(
+            "Records that the caller saw the album's photos as of `through`, which ends its \
+             `never_opened` and `new_count` up to then. It never moves back or past now, and \
+             only the caller is told. There is no MCP tool: an agent reading an album is not \
+             the person looking at it.",
+        ))
+        .parameter(id)
+        .request_body(Some(body))
+        .response("204", ApiResponse::new("Recorded"))
+        .response("400", problem_response("`validation`: no valid `through`"))
+        .response(
+            "404",
+            problem_response("`not-found`: there is no such album for the caller"),
+        )
+        .build()
+}
+
+/// `POST /albums/{id}/seen`.
+async fn seen_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Result<StatusCode, Problem> {
+    let seen: PhotosAlbumSeen = serde_json::from_slice(&body)
+        .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
+    let scope = TxScope::from_principal(&principal)?;
+    crate::album_visits::mark_seen_in_own_tx(&ctx, &scope, &principal, id, seen.through).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn create_operation() -> stube_sdk::openapi::openapi::path::Operation {
@@ -330,13 +401,37 @@ pub(crate) struct PhotosAlbumAssetPage {
     items: Vec<PhotosTimelineBucketItem>,
     /// The cursor of the next page; `null` on the last page.
     next_cursor: Option<String>,
+    /// What all pages hold together; on the first page only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    totals: Option<PhotosAlbumTotals>,
 }
 
-impl From<Page<PhotosTimelineBucketItem>> for PhotosAlbumAssetPage {
-    fn from(page: Page<PhotosTimelineBucketItem>) -> Self {
+/// What an album's list shows its caller, over all of its pages.
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub(crate) struct PhotosAlbumTotals {
+    /// The items that are not videos.
+    pub(crate) photos: i64,
+    pub(crate) videos: i64,
+    /// The earliest and the latest `taken_local` of the items; absent in an empty list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) first_taken: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_taken: Option<String>,
+    /// How many items are new to the caller, up to 100, counted as the album list counts.
+    pub(crate) new: i64,
+    /// Whether the caller never opened this album that is shared with them.
+    pub(crate) never_opened: bool,
+    /// The look the new items are counted from; send it back to mark from it again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) new_since: Option<String>,
+}
+
+impl From<AlbumAssets> for PhotosAlbumAssetPage {
+    fn from(page: AlbumAssets) -> Self {
         Self {
             items: page.items,
             next_cursor: page.next_cursor,
+            totals: page.totals,
         }
     }
 }
@@ -433,7 +528,8 @@ fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "Lists an album's photos in the album's `sort`. In the caller's own album these are \
              the photos they hold that are not in the trash and that they have not hidden; in one \
              shared with them, the photos they may see. A clip that belongs to a listed still is \
-             not an entry of its own.",
+             not an entry of its own. In a shared album an item somebody else added since the \
+             caller's last look has `new`, and the first page's `totals` counts them.",
         ))
         .parameter(id)
         .parameter(query_parameter(
@@ -441,6 +537,11 @@ fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "The `next_cursor` of the previous page",
         ))
         .parameter(limit)
+        .parameter(query_parameter(
+            "new_since",
+            "A `totals.new_since` of an earlier read: the first page and those after it count \
+             new items from it instead of from the last look. No time after now.",
+        ))
         .response(
             "200",
             json_response("A page of the album's photos", "PhotosAlbumAssetPage"),
@@ -448,8 +549,8 @@ fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "400",
             problem_response(
-                "`validation`: the album id is not a UUID, or a `cursor` not issued for this \
-                 caller, album and sort",
+                "`validation`: the album id is not a UUID, a `cursor` not issued for this \
+                 caller, album and sort, or a `new_since` that is no time up to now",
             ),
         )
         .response(
@@ -814,15 +915,23 @@ async fn delete_route(
         .map(|()| StatusCode::NO_CONTENT)
 }
 
+/// What `GET /albums/{id}/assets` takes beside the page.
+#[derive(serde::Deserialize)]
+struct AlbumMarks {
+    new_since: Option<String>,
+}
+
 /// `GET /albums/{id}/assets`; the counterpart is `photos_list_album_assets`.
 async fn list_assets_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
     Query(page): Query<PageRequest>,
+    Query(marks): Query<AlbumMarks>,
 ) -> Result<Json<PhotosAlbumAssetPage>, Problem> {
     let scope = TxScope::from_principal(&principal)?;
-    album_listing::list_album_assets(&ctx, &scope, &principal, id, &page)
+    let since = marks.new_since.as_deref();
+    album_listing::list_album_assets(&ctx, &scope, &principal, id, &page, since)
         .await
         .map(|page| Json(page.into()))
 }
@@ -980,6 +1089,13 @@ mod tests {
             "",
         )
         .await
+    }
+
+    /// An album without the time of the read, which no two reads share.
+    fn without_read_time(album: &serde_json::Value) -> serde_json::Value {
+        let mut album = album.clone();
+        assert!(album.as_object_mut().unwrap().remove("read_at").is_some());
+        album
     }
 
     /// The module-local UUID of the album a reply names.
@@ -2327,7 +2443,10 @@ mod tests {
         assert_eq!(edited["sort"], "taken_asc");
         assert_eq!(edited["revision"], 2);
         let (_, read, again) = get(&app, &id).await;
-        assert_eq!((etag(&read), &again), ("\"2\"", &edited));
+        assert_eq!(
+            (etag(&read), without_read_time(&again)),
+            ("\"2\"", without_read_time(&edited))
+        );
     }
 
     /// `parse` refuses a `null` for every field but the cover, so the schema offers one only
@@ -2448,6 +2567,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_revision_from_before_a_restore_is_412_after_new_edits() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+        let edit = async |tag: &str, title: &str| {
+            let body = serde_json::json!({"title": title});
+            patch_album(&app, &id, Some(tag), body, None).await.0
+        };
+        assert_eq!(
+            edit("\"1\"", "after the backup").await,
+            http::StatusCode::OK
+        );
+
+        // The restore: the row is back at the backup, and the floor is raised.
+        let mut admin = sqlx::PgPool::connect(db.admin_url())
+            .await
+            .unwrap()
+            .acquire()
+            .await
+            .unwrap();
+        sqlx::query("UPDATE m_photos.albums SET revision = 1")
+            .execute(&mut *admin)
+            .await
+            .unwrap();
+        stube_db::versions::record_floor(&mut admin).await.unwrap();
+        stube_db::versions::raise_floor(db.db()).await.unwrap();
+
+        assert_eq!(
+            edit("\"1\"", "since the restore").await,
+            http::StatusCode::OK
+        );
+        assert_eq!(
+            edit("\"2\"", "the old client's").await,
+            http::StatusCode::PRECONDITION_FAILED
+        );
+    }
+
+    #[tokio::test]
     async fn stale_patch_is_412_problem() {
         let db = database().await;
         let home = household(db.db(), "A").await;
@@ -2544,7 +2703,10 @@ mod tests {
         .await;
 
         assert_eq!(status, http::StatusCode::OK, "{same}");
-        assert_eq!((etag(&headers), &same), ("\"1\"", &album));
+        assert_eq!(
+            (etag(&headers), without_read_time(&same)),
+            ("\"1\"", without_read_time(&album))
+        );
     }
 
     #[tokio::test]
@@ -2827,5 +2989,25 @@ mod tests {
             album_row(db.db(), home, local(&album)).await,
             ("Alps".to_owned(), 2)
         );
+    }
+
+    #[tokio::test]
+    async fn seen_is_recorded_for_a_viewer_of_the_album_only() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let owner = app(db.db(), member(db.db(), home, "member").await);
+        let other = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&owner, serde_json::json!({"title": "Trip"}), None).await;
+        let uri = format!("/api/photos/v1/albums/{}/seen", local(&album));
+        let body = serde_json::json!({ "through": album["read_at"] }).to_string();
+
+        let (status, _, reply) =
+            send(&owner, http::Method::POST, &uri, Some("seen-1"), &body).await;
+        assert_eq!(status, http::StatusCode::NO_CONTENT, "{reply}");
+        let (status, _, reply) =
+            send(&other, http::Method::POST, &uri, Some("seen-2"), &body).await;
+        assert_eq!(status, http::StatusCode::NOT_FOUND, "{reply}");
+        let (status, _, reply) = send(&owner, http::Method::POST, &uri, Some("seen-3"), "{}").await;
+        assert_eq!(status, http::StatusCode::BAD_REQUEST, "{reply}");
     }
 }

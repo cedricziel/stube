@@ -141,8 +141,19 @@ assert any(m["id"] == "files" for m in doc["modules"]), doc
 assert "webdav" in next(m for m in doc["modules"] if m["id"] == "files")["protocols"], doc
 # Photos is compiled in by default (the `photos` feature).
 assert any(m["id"] == "photos" for m in doc["modules"]), doc
+# Tasks documents its lists, items and chores for household search.
+assert {"tasks/chore", "tasks/item", "tasks/list"} <= set(doc["search"]["source_types"]), doc
+# Calendar and Contacts ship in the default build and the image.
+for module, protocol in (("calendar", "caldav"), ("contacts", "carddav")):
+    found = next(m for m in doc["modules"] if m["id"] == module)
+    assert protocol in found["protocols"], doc
+assert doc["notifications"] == {"href": "/api/v1/notifications"}, doc
 print("discovery ok:", doc)
 '
+for pair in caldav:calendar carddav:contacts; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.well-known/${pair%:*}" | grep -q '^301$'
+  grep -qi "^location: .*/dav/${pair#*:}/" "$work/h"
+done
 grep -qi '^cache-control: public, max-age=300' "$work/discovery-headers"
 # The OpenAPI document is public, 3.1, and does not document itself.
 curl -sf -D "$work/openapi-headers" -o "$work/openapi.json" "http://127.0.0.1:$port/api/openapi.json"
@@ -154,11 +165,19 @@ assert doc["openapi"].startswith("3.1."), doc
 assert doc["info"]["version"], doc
 assert doc["paths"]["/.well-known/stube"]["get"], doc
 assert "/api/openapi.json" not in doc["paths"], doc
+assert doc["paths"]["/api/tasks/v1/lists"]["get"]["operationId"] == "listTaskLists"
+assert doc["paths"]["/api/tasks/v1/lists"]["post"]["operationId"] == "createTaskList"
+assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "renameTaskList"
 assert doc["paths"]["/api/photos/v1/timeline/buckets"]["get"]["operationId"] == "listTimelineBuckets", doc
 assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId"] == "getTimelineBucket", doc
 assert doc["paths"]["/api/v1/search/reindex"]["post"]["operationId"] == "startSearchReindex", doc
 assert doc["paths"]["/api/v1/search/reindex/{id}"]["get"]["operationId"] == "getSearchReindex", doc
 PY
+# The page behind shared links: kept out of search engines, the link never sent on.
+curl -sf -D "$work/share-headers" -o /dev/null "http://127.0.0.1:$port/s/"
+grep -qi '^x-robots-tag: noindex' "$work/share-headers"
+grep -qi '^referrer-policy: no-referrer' "$work/share-headers"
+if grep -qi '^set-cookie:' "$work/share-headers"; then echo "cookie set by the share page"; exit 1; fi
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/does-not-exist" | grep -q '^404$'
 grep -qi '^content-type: application/problem+json' "$work/h"
 # Metrics only on the admin listener, labelled by route template, never by raw path.
@@ -168,6 +187,8 @@ grep -q '^stube_build_info{version="' "$work/metrics"
 grep -q 'stube_http_server_request_duration_seconds_count{.*route="/.well-known/stube"' "$work/metrics"
 grep -q 'route="unmatched"' "$work/metrics"
 if grep -q 'does-not-exist' "$work/metrics"; then echo "raw path in metrics"; exit 1; fi
+# The offer to save recovery codes needs a session.
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$port/account/security/recovery-codes/offer" | grep -q '^303 .*/login$'
 # Identity: sign-in pages with a strict CSP, and the first-run setup token (0600)
 # that opens /setup while no admin exists.
 curl -sf -D "$work/login-headers" -o /dev/null "http://127.0.0.1:$port/login"
@@ -175,6 +196,34 @@ grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$work/login-header
 test -n "$(find "$work/data/setup-token" -perm 600)"
 curl -sf -o /dev/null "http://127.0.0.1:$port/setup?token=$(cat "$work/data/setup-token")"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/setup?token=wrong" | grep -q '^404$'
+# A recovery link comes from `stube admin recovery-link` or Admin: an unknown one is a page,
+# never a cookie.
+curl -s -D "$work/recover-headers" -o /dev/null -X POST -H "Origin: http://127.0.0.1:$port" "http://127.0.0.1:$port/recover/wrong"
+head -n1 "$work/recover-headers" | grep -q ' 404'
+if grep -qi '^set-cookie:' "$work/recover-headers"; then echo "cookie set for an unknown recovery link"; exit 1; fi
+# Upstream sign-in: /login offers an enabled provider, one that cannot be reached leaves
+# the other ways, and an unknown one is not found. The issuer never resolves (RFC 6761).
+# Managing providers needs an instance admin; linking needs a session.
+admin_db_psql "$name" "INSERT INTO core.identity_providers (id, slug, display_name, issuer, client_id, scopes, enabled, allow_account_creation, trusted_for_auto_join) VALUES (gen_random_uuid(), 'idp', 'Home ID', 'https://idp.invalid', 'stube', '{openid}', true, false, false)"
+curl -sf "http://127.0.0.1:$port/login" | grep -q 'href="/login/federated/idp">Sign in with Home ID'
+curl -s -o "$work/federated" -w '%{http_code}' "http://127.0.0.1:$port/login/federated/idp" | grep -q '^502$'
+grep -q 'Continue with password' "$work/federated"
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login/federated/idp/callback?state=x&code=y" | grep -q '^401$'
+curl -s -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Mode: no-cors' "http://127.0.0.1:$port/login/federated/idp" | grep -q '^403$'
+curl -s -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: iframe' "http://127.0.0.1:$port/login/federated/idp" | grep -q '^403$'
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login/federated/unknown" | grep -q '^404$'
+curl -s -D "$work/h" -o /dev/null "http://127.0.0.1:$port/account/link/idp"
+grep -qi '^location: /login' "$work/h"
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/identity-providers" | grep -q '^401$'
+# Listing accounts, and making or revoking a recovery link, needs an instance administrator.
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/accounts" | grep -q '^401$'
+for method in POST DELETE; do
+  curl -s -o /dev/null -w '%{http_code}' -X "$method" "http://127.0.0.1:$port/api/v1/admin/accounts/019f0000-0000-7000-8000-000000000001/recovery-link" | grep -q '^401$'
+done
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/me/federated-identities" | grep -q '^401$'
+# The sign-in pages serve their own typeface.
+curl -sf -D "$work/font-headers" -o /dev/null "http://127.0.0.1:$port/static/fonts/atkinson-hyperlegible-next-latin.woff2"
+grep -qi '^content-type: font/woff2' "$work/font-headers"
 # The webview handoff needs the app's bearer token: without one it is a 401 problem,
 # stored nowhere, and never a page.
 curl -s -X POST -D "$work/handoff-headers" -o "$work/handoff" "http://127.0.0.1:$port/bff/handoff"
@@ -218,19 +267,44 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$p
 grep -qi '^content-type: application/problem+json' "$work/h"
 # The web desktop's API, and the token lists, need a signed-in person: a problem,
 # never a page.
-for path in ui/manifest ui/desktop me/tokens me/app-passwords; do
+for path in ui/manifest ui/desktop me/tokens me/app-passwords me/recovery-codes household/former-members notifications notifications/preferences; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# Signing out everywhere needs a signed-in person.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
+  -d '{"keep_current":false}' "http://127.0.0.1:$port/api/v1/me/sign-out" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# So does signing a member out of the household.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' \
+  "http://127.0.0.1:$port/api/v1/household/members/0190aa00-0000-7000-8000-000000000001/sign-out" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Music artist, album and track reads require a signed-in household reader.
 for path in tracks tracks/0190aa00-0000-7000-8000-000000000001 \
   tracks/0190aa00-0000-7000-8000-000000000001/lyrics \
+  tracks/0190aa00-0000-7000-8000-000000000001/stream \
   artists artists/0190aa00-0000-7000-8000-000000000002 \
   albums albums/0190aa00-0000-7000-8000-000000000003; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
     "http://127.0.0.1:$port/api/music/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# Listing calendars, reading days and adding, changing or deleting an event need a signed-in member.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/calendar/v1/calendars" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' \
+  "http://127.0.0.1:$port/api/calendar/v1/events" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PATCH -H 'Content-Type: application/json' -H 'If-Match: "verify"' -d '{}' \
+  "http://127.0.0.1:$port/api/calendar/v1/events/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/calendar/v1/occurrences?from=2027-03-01&to=2027-04-01&time_zone=UTC" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X DELETE -H 'If-Match: "verify"' \
+  "http://127.0.0.1:$port/api/calendar/v1/events/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Search and its household settings need a signed-in person.
 for path in search search/settings; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
@@ -242,6 +316,15 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
 grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/v1/search/reindex/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# Changing a share by its id needs a signed-in person, whatever version is named.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PATCH \
+  -H 'content-type: application/json' -H 'If-Match: "verify"' -d '{"role":"viewer"}' \
+  "http://127.0.0.1:$port/api/v1/shares/stube:core:share:0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# Leaving a household share needs a signed-in member.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  "http://127.0.0.1:$port/api/v1/shares/stube:core:share:0190aa00-0000-7000-8000-000000000001/leave" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
 # The blob read route answers only a signed-in caller, whether the blob exists or not.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/blobs/$(printf 'ab%.0s' $(seq 32))?via=stube:files:file:0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
@@ -262,11 +345,20 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT \
 grep -qi '^content-type: application/problem+json' "$work/h"
 # The Photos timeline routes are registered, documented, and require a signed-in caller.
 for path in \
+  /api/photos/v1/phone-backups \
   /api/photos/v1/timeline/buckets \
   /api/photos/v1/timeline/buckets/2026-07; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# Backup status requires a signed-in web or Hub session.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/system/backup" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# Turning the reading of scans on or off needs a signed-in household admin.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PATCH \
+  -H 'content-type: application/json' -d '{"read_scans":false}' \
+  "http://127.0.0.1:$port/api/v1/settings/files/household" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Asking for a mount rescan needs a signed-in household admin too.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   "http://127.0.0.1:$port/api/files/v1/mounts/stube:files:mount:0190aa00-0000-7000-8000-000000000001/scan" | grep -q '^401$'
@@ -278,12 +370,45 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X DELETE \
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/archive" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# A file's preview requires a signed-in member before anything is read or queued.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/files/v1/files/0190aa00-0000-7000-8000-000000000001/thumbnail" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# Pairing lists and transfer checks both require authentication.
+for suffix in "" "/0190aa00-0000-7000-8000-000000000002"; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings$suffix" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+# Only a signed-in user can report a Mac pairing.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  -H 'content-type: application/json' -d '{"kind":"check"}' \
+  "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/contact" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# A stop request requires authentication even with a valid key.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  -H 'idempotency-key: "verify-stop"' \
+  "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/stop" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Copying a node requires an authenticated household principal.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -H 'content-type: application/json' -H 'idempotency-key: "verify-copy"' \
   -d '{"parent":"stube:files:folder:0190aa00-0000-7000-8000-000000000001"}' \
   "http://127.0.0.1:$port/api/files/v1/nodes/0190aa00-0000-7000-8000-000000000002/copy" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# Asking which of a client's nodes still exist requires an authenticated caller.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  -H 'content-type: application/json' \
+  -d '{"ids":["stube:files:file:0190aa00-0000-7000-8000-000000000001"]}' \
+  "http://127.0.0.1:$port/api/files/v1/nodes/exists" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# Marking notifications read and dismissing one need a signed-in person.
+for request in "POST read" "DELETE stube:core:notification:0190aa00-0000-7000-8000-000000000001"; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "${request%% *}" \
+    -H 'content-type: application/json' -H 'Idempotency-Key: "verify-notify"' -d '{"all":true}' \
+    "http://127.0.0.1:$port/api/v1/notifications/${request#* }" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 # Household job routes reject unauthenticated reads and replayable mutations.
 job_id=0190aa00-0000-7000-8000-000000000001
 for path in "/api/v1/jobs" "/api/v1/jobs/$job_id"; do
@@ -297,9 +422,38 @@ for action in retry cancel; do
     "http://127.0.0.1:$port/api/v1/jobs/$job_id/$action" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# An address may make 60 requests without a sign-in in 12 seconds. Start a new budget.
+sleep 12
+# Correcting a task needs a signed-in member.
+for path in shopping chores; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT -H 'content-type: application/json' -d '{}' \
+    "http://127.0.0.1:$port/api/tasks/v1/$path/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+# Deleting, clearing and undoing need one too.
+for call in 'DELETE shopping/0190aa00-0000-7000-8000-000000000001?revision=1' \
+  'DELETE chores/0190aa00-0000-7000-8000-000000000001?revision=1' \
+  'DELETE lists/0190aa00-0000-7000-8000-000000000001?revision=1' \
+  'POST shopping/clear-completed' 'POST deletions/0190aa00-0000-7000-8000-000000000001/restore'; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'content-type: application/json' -d '{}' \
+    "http://127.0.0.1:$port/api/tasks/v1/${call#* }" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+# A whole contact needs a signed-in member.
+for path in nobody.vcf nobody.vcf/photo; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/contacts/v1/cards/$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+# So does changing or deleting one.
+for method in PATCH DELETE; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "$method" -H 'If-Match: "verify"' "http://127.0.0.1:$port/api/contacts/v1/cards/nobody.vcf" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
+
+For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change` against the throwaway test database. This checks the shared directory alongside CardDAV, including guest denial through REST and MCP.
 
 ## Verify Flutter iOS builds
 
@@ -330,6 +484,28 @@ These are the Apple Developer account owner's, and no lane makes them. Until the
 1. Register App ID `dev.stube.photos.share` and App Group `group.dev.stube.photos`; enable the group on `dev.stube.photos.share` and on `dev.stube.photos`.
 2. Add only the missing `match` profile for `dev.stube.photos.share` and refresh the app's; never `match nuke` (rule from `ios-fastlane-builds`).
 3. The signed Photos lane takes two bundle ids and its entitlement check covers `PlugIns/*.appex` (task 6.1); it is the change that makes a signed build carry the extension.
+
+## Verify the Mac's remote stop
+
+`scripts/live-server.py` starts a throwaway server with one synthetic member, runs one command against it and removes everything. This test runs Hub's folder check and stop code against it. The native channel and the keystore are fakes and no screen is shown. It is skipped without the server, so CI does not run it.
+
+```bash
+cargo build -p stube
+server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
+(cd clients/apps/general && python3 ../../../scripts/live-server.py "$server" -- flutter test test/mac_stop_live_test.dart)
+```
+
+A `STUBE_MODULES__*` variable reaches the server, for a host without `vips` or the photo sandbox.
+
+## Verify a lost refresh reply
+
+This test puts a link that loses the reply between `TokenManager` and a real server, and checks that the person stays signed in. CI skips it, like the one above.
+
+```bash
+cargo build -p stube
+server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
+(cd clients/packages/stube_core && python3 ../../../scripts/live-server.py "$server" -- dart test test/refresh_retry_live_test.dart)
+```
 
 ## Keep this current
 

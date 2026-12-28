@@ -29,8 +29,8 @@ const isLocalPath = (path: string): boolean =>
 const isAbort = (error: unknown): boolean =>
   error instanceof DOMException && error.name === "AbortError";
 
-/** The module whose scope a 403 `insufficient_scope` challenge names, if any. */
-function missingScopeModule(response: Response): string | undefined {
+/** The owner (`music`, `instance`) of the scope a 403 `insufficient_scope` challenge names. */
+function missingScopeOwner(response: Response): string | undefined {
   const challenge = response.headers.get("www-authenticate") ?? "";
   if (!challenge.includes('error="insufficient_scope"')) return undefined;
   return /scope="([a-z][a-z0-9_-]*):/.exec(challenge)?.[1];
@@ -43,26 +43,35 @@ async function reauthPurpose(
 ): Promise<[ReauthPurpose, string?] | null> {
   if (response.status === 401) {
     const problem = await ProblemError.fromResponse(response);
-    if (problem?.type === "urn:stube:problem:step-up-required")
-      return ["step_up"];
-    // The gateway picks the admin family by path; without one the request is anonymous.
-    return path.startsWith(ADMIN_PREFIX) ? ["admin"] : null;
+    // `step_up` renews the household sign-in; admin paths use the admin one.
+    if (path.startsWith(ADMIN_PREFIX)) return ["admin"];
+    return problem?.type === "urn:stube:problem:step-up-required"
+      ? ["step_up"]
+      : null;
   }
   if (response.status === 403) {
-    const module = missingScopeModule(response);
-    if (module && moduleIds.includes(module)) return ["scope", module];
+    const owner = missingScopeOwner(response);
+    // The gateway picks the admin family by path; without one it uses the household's.
+    if (owner === "instance" && path.startsWith(ADMIN_PREFIX)) return ["admin"];
+    if (owner && moduleIds.includes(owner)) return ["scope", owner];
   }
   return null;
 }
 
 export function createApi(env: ApiEnv): ApiAccess {
+  /**
+   * The key now used for a caller's key whose stored answer is a refusal. A caller that repeats
+   * its request after a lost reply sends its own key, and must reach the attempt that may have run.
+   */
+  const replaced = new Map<string, string>();
+
   async function send(path: string, init: RequestInit, method: string) {
     const unsafe = !SAFE.has(method);
     const headers = new Headers(init.headers);
     if (unsafe) {
       headers.set("X-Stube-CSRF", env.csrfToken());
-      if (!headers.has("Idempotency-Key"))
-        headers.set("Idempotency-Key", env.newKey());
+      const key = headers.get("Idempotency-Key") ?? env.newKey();
+      headers.set("Idempotency-Key", replaced.get(key) ?? key);
     }
     const request: RequestInit = {
       ...init,
@@ -109,9 +118,9 @@ export function createApi(env: ApiEnv): ApiAccess {
       const purpose = await reauthPurpose(path, response, env.moduleIds());
       if (!purpose || !(await env.reauth(...purpose))) return response;
       // The refused attempt's response is stored under its key, so the retry gets a new one.
-      const headers = new Headers(init.headers);
-      headers.delete("Idempotency-Key");
-      return send(path, { ...init, headers }, method);
+      const own = new Headers(init.headers).get("Idempotency-Key");
+      if (own !== null) replaced.set(own, env.newKey());
+      return send(path, init, method);
     },
   };
 }

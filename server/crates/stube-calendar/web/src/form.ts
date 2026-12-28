@@ -1,0 +1,359 @@
+import { addDays, dateFormat } from "./month.ts";
+
+/** How the form ends. */
+export type Result = "saved" | "deleted" | "closed" | "gone" | "denied";
+
+/** An event as `POST` takes it and every answer shows it. */
+export interface Fields {
+  calendar: string;
+  title: string;
+  start: Moment;
+  end: Moment;
+  repeat: Repeat | null;
+  location: string | null;
+  notes: string | null;
+}
+export interface Moment {
+  date?: string;
+  date_time?: string;
+  time_zone?: string;
+}
+export const weekdays = ["mo", "tu", "we", "th", "fr", "sa", "su"] as const;
+export type Weekday = (typeof weekdays)[number];
+export type Frequency = "daily" | "weekly" | "monthly" | "yearly" | "custom";
+export interface Repeat {
+  frequency: Frequency;
+  interval: number;
+  weekdays?: Weekday[];
+  until?: string;
+  count?: number;
+}
+
+/** What the form holds: text as it is typed, and an all-day end as its last day. */
+export interface Draft {
+  title: string;
+  allDay: boolean;
+  startDay: string;
+  startTime: string;
+  /** The last start that was complete. */
+  lastStart: [day: string, time: string];
+  endDay: string;
+  endTime: string;
+  /** None for a time that is the same wherever the reader is. */
+  zone: string | undefined;
+  endZone: string | undefined;
+  repeat: "never" | Frequency;
+  interval: string;
+  weekdays: Weekday[];
+  ends: "never" | "until" | "count";
+  until: string;
+  count: string;
+  location: string;
+  notes: string;
+}
+
+export function emptyDraft(day: string, zone: string): Draft {
+  return {
+    title: "",
+    allDay: false,
+    startDay: day,
+    startTime: "09:00",
+    lastStart: [day, "09:00"],
+    endDay: day,
+    endTime: "10:00",
+    zone,
+    endZone: zone,
+    repeat: "never",
+    interval: "1",
+    weekdays: [],
+    ends: "never",
+    until: "",
+    count: "10",
+    location: "",
+    notes: "",
+  };
+}
+
+/** An event that is there already, as the form shows it. */
+export function draftOf(event: Fields, zone: string): Draft {
+  const { start, end, repeat } = event;
+  const allDay = start.date !== undefined;
+  // Seconds only when there are any.
+  const clock = (moment: Moment, other: string) =>
+    moment.date_time?.slice(11).replace(/:00$/, "") ?? other;
+  const day = start.date ?? start.date_time?.slice(0, 10) ?? "";
+  const startTime = clock(start, "09:00");
+  const empty = emptyDraft(day, zone);
+  return {
+    ...empty,
+    title: event.title,
+    allDay,
+    startTime,
+    lastStart: [day, startTime],
+    // Other programs also write an all-day end that is the start.
+    endDay: end.date
+      ? ([day, addDays(end.date, -1)].sort()[1] ?? day)
+      : (end.date_time ?? "").slice(0, 10),
+    endTime: clock(end, "10:00"),
+    zone: allDay ? zone : start.time_zone,
+    endZone: allDay ? zone : end.time_zone,
+    repeat: repeat?.frequency ?? "never",
+    interval: String(repeat?.interval ?? 1),
+    weekdays: repeat?.weekdays ?? [],
+    ends: repeat?.until ? "until" : repeat?.count ? "count" : "never",
+    until: repeat?.until ?? "",
+    count: String(repeat?.count ?? 10),
+    location: event.location ?? "",
+    notes: event.notes ?? "",
+  };
+}
+
+export const weekday = (day: string): Weekday =>
+  weekdays[(new Date(day + "T00:00:00Z").getUTCDay() + 6) % 7] ?? "mo";
+
+/** A whole date in the years that an event can be in. One that is being typed is not. */
+function known(day: string) {
+  const date = new Date(day + "T00:00:00Z");
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === day &&
+    day >= "1800-01-01" &&
+    day <= "2200-12-31"
+  );
+}
+
+/** Minutes on a clock, without a time zone. */
+const minutes = (day: string, time: string) =>
+  Date.parse(`${day}T${time}Z`) / 60_000;
+
+/** The same event at another start: it stays as long as it was. */
+export function movedTo(draft: Draft, day: string, time: string): Draft {
+  const moved = { ...draft, startDay: day, startTime: time };
+  const [from, to] = [minutes(...draft.lastStart), minutes(day, time)];
+  // A date is not complete while it is typed.
+  if (!known(day) || Number.isNaN(to)) return moved;
+  moved.lastStart = [day, time];
+  const end = minutes(draft.endDay, draft.endTime);
+  if (
+    known(draft.endDay) &&
+    (draft.allDay ? !Number.isNaN(end) : end >= from)
+  ) {
+    const [endDay = day, clock = ""] = new Date((end + to - from) * 60_000)
+      .toISOString()
+      .split("T");
+    moved.endDay = endDay;
+    moved.endTime = clock.slice(0, draft.endTime.length);
+  }
+  return moved;
+}
+
+/** The days of a weekly event, in order. One day alone follows the start. */
+export function chosenDays(draft: Draft): Weekday[] {
+  const start = weekday(draft.startDay);
+  return weekdays.filter(
+    (day) =>
+      day === start ||
+      (draft.weekdays.length > 1 && draft.weekdays.includes(day)),
+  );
+}
+
+export type Problems = Partial<
+  Record<
+    "title" | "start" | "end" | "repeat" | "interval" | "until" | "count",
+    string
+  >
+>;
+
+const whole = (text: string, most: number) =>
+  /^\d{1,5}$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= most;
+
+/** What is wrong with a date, and with its time unless there is none. */
+const incomplete = (day: string, time: string | undefined, enter: string) =>
+  !day || time === ""
+    ? enter
+    : known(day)
+      ? undefined
+      : "Choose a date from 1800 to 2200.";
+
+/**
+ * What a person has to correct before the server is asked. Other programs may have stored
+ * what this form would not, so only what the person changed `before` is checked.
+ */
+export function check(draft: Draft, before?: Draft): Problems {
+  const found: Problems = {};
+  const changes = before ? changesOf(before, draft) : fieldsOf(draft);
+  if ("title" in changes && !draft.title.trim()) found.title = "Enter a title.";
+  if (changes.start ?? changes.end) {
+    const time = (text: string) => (draft.allDay ? undefined : text);
+    const start = incomplete(
+      draft.startDay,
+      time(draft.startTime),
+      "Enter when it starts.",
+    );
+    const end = incomplete(
+      draft.endDay,
+      time(draft.endTime),
+      "Enter when it ends.",
+    );
+    if (start) found.start = start;
+    if (end) found.end = end;
+    else if (!start && draft.zone === draft.endZone) {
+      const at = (day: string, time: string) =>
+        day + (draft.allDay ? "" : time);
+      if (at(draft.endDay, draft.endTime) < at(draft.startDay, draft.startTime))
+        found.end = "End after the start.";
+    }
+  }
+  if (changes.repeat && draft.repeat !== "custom") {
+    if (!whole(draft.interval, 999)) found.interval = "Enter 1 to 999.";
+    if (
+      draft.ends === "until" &&
+      !(known(draft.until) && draft.until >= draft.startDay)
+    )
+      found.until = "Choose a date on or after the start.";
+    if (draft.ends === "count" && !whole(draft.count, 9999))
+      found.count = "Enter 1 to 9,999.";
+  }
+  return found;
+}
+
+export function fieldsOf(draft: Draft): Omit<Fields, "calendar"> {
+  const moment = (day: string, time: string, zone: string | undefined) =>
+    draft.allDay
+      ? { date: day }
+      : {
+          date_time: `${day}T${time.length === 5 ? time + ":00" : time}`,
+          ...(zone ? { time_zone: zone } : {}),
+        };
+  return {
+    title: draft.title.trim(),
+    start: moment(draft.startDay, draft.startTime, draft.zone),
+    end: moment(
+      draft.allDay && known(draft.endDay)
+        ? addDays(draft.endDay, 1)
+        : draft.endDay,
+      draft.endTime,
+      draft.endZone,
+    ),
+    repeat: repeatOf(draft),
+    location: draft.location.trim() || null,
+    notes: draft.notes.trim() || null,
+  };
+}
+
+function repeatOf(draft: Draft): Repeat | null {
+  if (draft.repeat === "never") return null;
+  if (draft.repeat === "custom") return { frequency: "custom", interval: 1 };
+  return {
+    frequency: draft.repeat,
+    interval: Number(draft.interval),
+    ...(draft.repeat === "weekly" ? { weekdays: chosenDays(draft) } : {}),
+    ...(draft.ends === "until" ? { until: draft.until } : {}),
+    ...(draft.ends === "count" ? { count: Number(draft.count) } : {}),
+  };
+}
+
+/** What a person should know about a date that some months or years do not have. */
+export function missingDates(draft: Draft): string | undefined {
+  const day = Number(draft.startDay.slice(8));
+  if (draft.repeat === "monthly" && day > 28)
+    return `Months without a day ${String(day)} are left out.`;
+  if (draft.repeat === "yearly" && draft.startDay.endsWith("-02-29"))
+    return "Only leap years have February 29. Other years are left out.";
+  return undefined;
+}
+
+type Changes = Partial<Omit<Fields, "calendar">>;
+
+/** What the person changed. Everything else stays with the server as it is. */
+export function changesOf(before: Draft, after: Draft): Changes {
+  const [old, now] = [fieldsOf(before), fieldsOf(after)];
+  const same = (key: keyof Changes) =>
+    JSON.stringify(old[key]) === JSON.stringify(now[key]);
+  const changes = Object.fromEntries(
+    Object.entries(now).filter(([key]) => !same(key as keyof Changes)),
+  ) as Changes;
+  // An event that starts at another time ends when the form says.
+  return changes.start ? { ...changes, end: now.end } : changes;
+}
+
+/** Changes in words, for a person who has to make them again. */
+export function inWords(
+  before: Draft,
+  after: Draft,
+  locale: string,
+): [string, string][] {
+  const changes = changesOf(before, after);
+  const date = (day: string) =>
+    known(day) ? dateFormat(locale, { dateStyle: "long" })(day) : day || "None";
+  const moment = (day: string, time: string) =>
+    after.allDay ? date(day) : `${date(day)}, ${time}`;
+  const named = dateFormat(locale, { weekday: "long" });
+  const repeat = (repeat: Repeat | null | undefined) => {
+    if (!repeat) return "Does not repeat";
+    const { frequency, interval, weekdays: days, until, count } = repeat;
+    if (frequency === "custom") return "As before";
+    return [
+      interval === 1
+        ? `Every ${units[frequency].slice(0, -1)}`
+        : `Every ${after.interval} ${units[frequency]}`,
+      ...(days?.length
+        ? ["on " + days.map((day) => named(onDay(day))).join(", ")]
+        : []),
+      ...(until ? ["until " + date(until)] : []),
+      ...(count ? [`${String(count)} times`] : []),
+    ].join(", ");
+  };
+  const { title, start, end, location, notes } = changes;
+  const words: [string, string][] = [];
+  if (title !== undefined) words.push(["Title", title]);
+  if (start) words.push(["Starts", moment(after.startDay, after.startTime)]);
+  if (end) words.push(["Ends", moment(after.endDay, after.endTime)]);
+  if (
+    !after.allDay &&
+    (after.zone !== before.zone || after.endZone !== before.endZone)
+  )
+    words.push([
+      "Time zone",
+      [...new Set([after.zone, after.endZone])].map(zoneName).join(", "),
+    ]);
+  if ("repeat" in changes) words.push(["Repeats", repeat(changes.repeat)]);
+  if (location !== undefined) words.push(["Place", location ?? "None"]);
+  if (notes !== undefined) words.push(["Notes", notes ?? "None"]);
+  return words;
+}
+
+export const units = {
+  daily: "days",
+  weekly: "weeks",
+  monthly: "months",
+  yearly: "years",
+};
+
+/** Some date on a day of the week: 2027-03-01 is a Monday. */
+export const onDay = (day: Weekday) =>
+  `2027-03-0${String(weekdays.indexOf(day) + 1)}`;
+
+export const zoneName = (zone: string | undefined) =>
+  zone?.replaceAll("_", " ") ?? "Local time everywhere";
+
+/** What the clocks of a zone show, in milliseconds as if they were in UTC. */
+function clocks(at: number, timeZone: string) {
+  const text = new Date(at).toLocaleString("sv-SE", { timeZone });
+  return Date.parse(text.replace(" ", "T") + "Z");
+}
+
+/** The day that a draft starts on by the clocks of this device. */
+export function dayAt(draft: Draft, device: string) {
+  const start = Date.parse(`${draft.startDay}T${draft.startTime}Z`);
+  if (draft.allDay || !draft.zone || Number.isNaN(start)) return draft.startDay;
+  try {
+    let at = start;
+    // Twice, for a start next to a change of the clocks.
+    for (let n = 0; n < 2; n++) at += start - clocks(at, draft.zone);
+    return new Date(clocks(at, device)).toISOString().slice(0, 10);
+  } catch {
+    // Another app may have named a zone that only it or the file knows.
+    return draft.startDay;
+  }
+}

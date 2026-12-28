@@ -19,6 +19,7 @@ final class BackupSetupCountRequest {
     required this.since,
     required this.includeVideos,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The account the count is for. A reply for another scope is never shown.
@@ -32,6 +33,9 @@ final class BackupSetupCountRequest {
 
   /// The ids of the picked albums, or null for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums, or null for none.
+  final Set<String>? sharedAlbums;
 }
 
 /// What the person confirmed in the setup form.
@@ -41,7 +45,9 @@ final class BackupSetupChoice {
     required this.deviceName,
     required this.policy,
     required this.since,
+    this.automatic,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The device folder name, trimmed: the backup goes to `Photos/<deviceName>`.
@@ -53,8 +59,16 @@ final class BackupSetupChoice {
   /// Back up from this local day on, or null for all time.
   final DateTime? since;
 
+  /// Whether the person keeps "Keep backing up automatically" on (mobile-apps 16.4, A34), or null
+  /// when nobody was asked here: the choice already saved stays as it is, on or off, and none
+  /// is made for the person. The form asks only when it is given an `automaticPhone`.
+  final bool? automatic;
+
   /// The ids of the picked albums, or null for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums, or null for none.
+  final Set<String>? sharedAlbums;
 }
 
 /// How many items a backup would cover, asked of the caller; a failure is "could not be counted".
@@ -94,9 +108,14 @@ class PhotosBackupSetupForm extends StatefulWidget {
     this.onBack,
     this.initialChoice,
     this.takenNames = const [],
+    this.automaticPhone,
     this.albums,
     super.key,
   });
+
+  /// How the phone is named in the words of "Keep backing up automatically", or null to not offer
+  /// the choice: the row is then not shown and nothing is asked of the system.
+  final String? automaticPhone;
 
   /// The policy and start day to show instead of the defaults, or null for the defaults. Its
   /// device name is ignored. It is for a form shown again for the same folder, so that what the
@@ -176,8 +195,10 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   var _pauseOnBatterySaver = true;
   var _onlyWhileCharging = false;
   var _includeVideos = true;
+  var _automatic = true;
   var _from = _fromByDefault;
   Set<String>? _albums;
+  Set<String> _shared = const {};
   DateTime? _keptDay;
   _Count _count = const _CountUnavailable();
   var _countGeneration = 0;
@@ -225,8 +246,10 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     _pauseOnBatterySaver = policy.pauseOnBatterySaver;
     _onlyWhileCharging = policy.onlyWhileCharging;
     _includeVideos = policy.includeVideos;
+    _automatic = kept?.automatic ?? true;
     _keptDay = kept?.since;
     _albums = widget.albums == null ? null : kept?.albums;
+    _shared = widget.albums == null ? const {} : kept?.sharedAlbums ?? const {};
     _from = switch (kept) {
       null => _fromByDefault,
       BackupSetupChoice(since: null) => _From.allTime,
@@ -267,6 +290,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
       since: _since,
       includeVideos: _includeVideos,
       albums: _albums,
+      sharedAlbums: _shared.isEmpty ? null : _shared,
     );
     Future<int> answer;
     try {
@@ -301,7 +325,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     return deviceFolderNameProblem(name);
   }
 
-  bool get _noAlbum => _albums?.isEmpty ?? false;
+  bool get _noAlbum => (_albums?.isEmpty ?? false) && _shared.isEmpty;
 
   bool get _valid => _trimmedName != null && _nameProblem == null && !_noAlbum;
 
@@ -318,7 +342,9 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
       includeVideos: _includeVideos,
     ),
     since: _since,
+    automatic: widget.automaticPhone != null ? _automatic : null,
     albums: _albums,
+    sharedAlbums: _shared.isEmpty ? null : _shared,
   );
 
   Future<void> _submit() async {
@@ -420,6 +446,11 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                       _albums = picked;
                       _startCount();
                     }),
+              sharedPicked: _shared,
+              onSharedChanged: (shared) => setState(() {
+                _shared = shared;
+                _startCount();
+              }),
             ),
           RadioGroup<_From>(
             groupValue: _from,
@@ -500,6 +531,23 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
               ),
             ],
           ),
+          if (widget.automaticPhone case final phone?)
+            StubeSettingsGroup(
+              title: 'Automatic backup',
+              children: <Widget>[
+                StubeSwitchTile(
+                  key: const ValueKey('photos-backup-setup-automatic'),
+                  title: 'Keep backing up automatically',
+                  subtitle:
+                      'Your $phone decides when; it can take hours. '
+                      '${_cellular == CellularUse.never ? 'Wi-Fi only.' : 'On the networks chosen above.'}',
+                  value: _automatic,
+                  onChanged: locked
+                      ? null
+                      : (v) => setState(() => _automatic = v),
+                ),
+              ],
+            ),
           if (_submitFailed) ...<Widget>[
             SizedBox(height: tokens.space4),
             StubeMessageBlock.error(

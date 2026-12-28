@@ -1,0 +1,160 @@
+# Household contacts
+
+Everyone in the household except guests sees, changes and deletes the same
+contacts, in Stube on the web, in Hub and on a connected phone. Stube does not
+read a phone’s personal address book, and it cannot tell when a private contact
+was saved to **Household** on purpose.
+
+## Find a contact
+
+Open **Contacts** on the web desktop or in Hub. If you signed in to Hub before
+Contacts became available, its tab says **Sign in again**. Choose it to give Hub
+access to your contacts.
+
+Contacts are sorted by name. A title such as "Dr." does not count. Search finds a name, a company, an email address or
+any of the phone numbers. A number is found with or without its spaces,
+parentheses and dashes.
+
+Choose a contact to see everything a phone saved with it: numbers, emails and
+addresses with their labels, birthday, company, job title and notes, further
+values such as a nickname or a website, and the photo. A photo that the phone saved
+only as a web address is kept but not shown, so nobody outside learns who looks at
+it. Tap a number to call it and an email address to write to it. A website opens in
+the browser. **Saved by another app** means that the contact holds a value that Stube
+keeps but cannot read.
+
+![The list of contacts with its letters, beside the page of Ada Example with her numbers, email and address and the buttons Delete and Edit](contacts/contact.png)
+
+Choose **More actions → Refresh** to see a change from another device.
+
+## Try it on two phones
+
+Use two test accounts in the same disposable household and synthetic contacts.
+Keep your personal account as the default destination.
+
+For a cross-client check, repeat the search after step 2 below on web and
+in Hub. Verify that **Private test** never appears. Change the second
+account to a guest and refresh both views. The previous results should
+disappear. Use a disposable household for this role change.
+
+## Add, change or delete a contact
+
+Choose **New contact**, or open a contact and choose **Edit**. A contact needs at
+least a name, a company, a number or an email address. Everything else is optional.
+
+![The form of Ada Example with Choose photo, name, company, job title and the first number with its label, a line about who can see the contact, and Save and Cancel](contacts/form.png)
+
+- **Photo:** **Choose photo** takes a picture from your device. It is saved at most 512
+  pixels wide and high, without the place and camera details of the file, and also
+  appears on the household's phones. **Remove photo** takes it away.
+- **Name:** choose **More name fields** for a title, a middle name, a suffix or
+  another name to show in the list.
+- **Phone, Email and Address:** **Add number**, **Add email** and **Add address**
+  add another entry. Give each one a label, or choose **Own words** and write your
+  own. The bin removes an entry.
+- **Birthday:** the year can stay empty.
+
+Choose **Save**. Only what you changed is written. Everything else that a phone or
+another app saved stays as it is. **Saved by another app** marks a value that you can
+keep or remove, but not change here.
+
+| What you see | What to do |
+| --- | --- |
+| **Try again** | The answer got lost. Choose it to repeat the same save. It is made only once. |
+| Someone else changed this contact | You see the newer version and what you had entered. Enter it again where you still want it, then save. A new photo stays chosen. |
+| You are signed out | Your text stays on the page. Copy what you need, reload the page and sign in again. |
+
+To remove a contact, open it and choose **Delete**, then **Delete contact**. It
+disappears for everyone in the household and from their phones after their next
+refresh.
+
+## Change contacts through an assistant or the API
+
+| Task | API | Assistant tool |
+| --- | --- | --- |
+| Find contacts | `GET /api/contacts/v1/cards` | `contacts_list_cards` |
+| Read a whole contact | `GET /api/contacts/v1/cards/{name}` | `contacts_get_card` |
+| Create a contact | `POST /api/contacts/v1/cards` | `contacts_create_card` |
+| Change any field | `PATCH /api/contacts/v1/cards/{name}` | `contacts_update_card` |
+| Delete a contact | `DELETE /api/contacts/v1/cards/{name}` | `contacts_delete_card` |
+
+Read the contact first. Send its `revision` with a change or a deletion: in
+`If-Match` with quotation marks to the API, or as `revision` to a tool. If someone
+saved a newer version, the answer is 412 and nothing changes. Send only the fields
+to change. Every other field stays as the phone saved it. A list, such as `phones`,
+replaces the whole list, and an entry stays when you send its `id`. For example, this
+body corrects the second of two numbers:
+
+```json
+{"phones": [{"id": 0}, {"id": 1, "value": "+1 202 555 0101"}]}
+```
+
+Use a fresh idempotency key for each change and keep it for retries. The older
+`PUT /api/contacts/v1/cards/phone` and `contacts_update_phone` change only the first
+number and are deprecated.
+
+## Connect
+
+1. Use a test server with HTTPS. Contacts is on unless a household owner or
+   admin turned it off in **Admin → Apps**.
+2. Each member opens **Contacts** on the web or in Hub and chooses
+   **Connect a phone**. The page shows the server address, which ends in
+   `/dav/contacts/`, and the username.
+3. Choose **Create app password** and name the phone. The password opens
+   Contacts only and is shown once. The server may ask for a new sign-in first.
+   Create one password for each phone.
+4. Add the account on the phone.
+   - **iPhone:** open **Settings → Apps → Contacts → Contact Accounts → Add
+     Account → Other → Add CardDAV Account**. Before iOS 18, start at
+     **Settings → Contacts → Accounts**.
+   - **Mac:** open **System Settings → Internet Accounts → Add Account → Add
+     Other Account → CardDAV account**. If the Mac asks for an account type,
+     choose **Manual**.
+   - **Android:** Android has no CardDAV account of its own. Install an app
+     that syncs CardDAV and add the account there.
+5. Enter the server address, username and app password. Select **Household**.
+   Stop if the client asks to merge or upload all local contacts.
+
+**Connected phones** on the same page lists each password with its last use.
+**Disconnect** asks first and then revokes one, for example after a lost phone.
+It names any other app that the password also opens. If an older Hub
+cannot open the page, use **Settings → App passwords and tokens** on the web.
+
+## Check the result
+
+1. On phone A save **Private test** in the personal account. Import only
+   **School test** and **Shop test** into Household. Give Shop test the
+   number `+1 202 555 0100`.
+2. Refresh phone B. Filter to Household. Check that exactly the two shared
+   cards appear. On A change Shop test to `+1 202 555 0101` and sync again.
+3. Refresh B without editing. Check that one Shop test shows the new number.
+   Export only Household to a .vcf file. Open it as text outside Stube.
+   Check for two cards, the corrected number, no old number and no Private
+   test. Confirm Private test remains on A in the personal account.
+4. Disconnect B under **Connect a phone**. Check that another refresh fails. Previously
+   downloaded copies can remain on B. Remove the test accounts and copies.
+
+Record each phone OS and CardDAV client version, whether each step passed
+and the first failure. Keep credentials and card contents out of the report.
+No device combination has been verified yet.
+
+## Compatibility limits
+
+This experimental profile uses vCard 3.0 with UID, FN and N. Each resource
+holds one card up to 1 MiB, including an embedded photo. A book holds up to
+10,000 cards. Clients must use conditional writes, simple resource names and
+full ETag listings. Addressbook-multiget accepts up to 100 absolute paths and
+returns up to 16 MiB of whole cards per request, answering 507 for each card
+beyond that so it can be asked for again. Clients requiring addressbook-query, incremental sync or vCard 4.0
+may fail. Keep the source contacts until you have checked the export.
+
+The synthetic gateway test runs with
+`cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change`. It exercises two
+accounts and membership removal. The phone steps above remain a separate check.
+
+The pictures are the real page with synthetic contacts. To render them again, run
+`make web`, then this from the repository root:
+
+```sh
+CONTACTS_SHOTS=docs/contacts pnpm exec vitest run --project module-host-page-e2e contacts
+```

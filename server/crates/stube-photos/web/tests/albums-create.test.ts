@@ -33,11 +33,12 @@ const validation = (pointer: string, detail: string) =>
 /** The albums screen with one album, ready for a new one. */
 async function ready(create: Options["create"], albums: unknown[] = [album(1)]) {
   const app = open("/albums", { albums: () => pageOf(albums), create });
-  await screen.findByRole("button", { name: "New album" });
+  await within(await screen.findByRole("region", { name: "Albums" })).findByRole("button", { name: "New album" });
   return app;
 }
 
-const opener = () => screen.getByRole("button", { name: "New album" });
+/** The screen's own button; the sidebar has one of the same name. */
+const opener = () => within(screen.getByRole("region", { name: "Albums" })).getByRole("button", { name: "New album" });
 async function openDialog() {
   opener().focus();
   await fireEvent.click(opener());
@@ -373,7 +374,7 @@ describe("New album dialog", () => {
           };
         }),
     });
-    await screen.findByRole("button", { name: "New album" });
+    await within(await screen.findByRole("region", { name: "Albums" })).findByRole("button", { name: "New album" });
     const dialog = await openDialog();
     await fill(dialog, "Summer");
     await submit(dialog);

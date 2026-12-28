@@ -5,7 +5,8 @@ pub mod common;
 
 use common::Fixture;
 use common::oauth::{
-    Browser, TOOL, TOOL_REDIRECT, code_for, dynamic_client, exchange, refresh, web_client,
+    Browser, TOOL, TOOL_REDIRECT, code_for, dynamic_client, exchange, oauth_post, refresh,
+    web_client,
 };
 use http::StatusCode;
 use stube_identity::oauth::clients::{APP_CLIENT_ID, CLI_CLIENT_ID};
@@ -62,23 +63,28 @@ async fn normal_rotation_replaces_the_token() {
 }
 
 #[tokio::test]
-async fn concurrent_refresh_one_wins() {
+async fn concurrent_refreshes_leave_one_live_token() {
     let s = setup().await;
     let (a, b) = tokio::join!(
         refresh(&s.router, TOOL, &s.refresh_token),
         refresh(&s.router, TOOL, &s.refresh_token),
     );
-    let (winner, loser) = if a.status == StatusCode::OK {
-        (a, b)
-    } else {
-        (b, a)
-    };
-    assert_eq!(winner.status, StatusCode::OK, "{:?}", winner.body);
-    assert_eq!(loser.status, StatusCode::BAD_REQUEST);
-    assert_eq!(loser.error(), Some("invalid_grant"));
-    // The loser counts as reuse: the winner's new token is revoked too.
-    let after = refresh(&s.router, TOOL, &winner.str("refresh_token")).await;
-    assert_eq!(after.error(), Some("invalid_grant"));
+    assert_eq!((a.status, b.status), (StatusCode::OK, StatusCode::OK));
+    let mut live = 0;
+    for answer in [&a, &b] {
+        let form = [("client_id", TOOL), ("token", &answer.str("refresh_token"))];
+        let state = oauth_post(&s.router, "/oauth/introspect", &form, None).await;
+        live += i32::from(state.body["active"] == true);
+    }
+    assert_eq!(live, 1);
+    // The later one counts as a retry and discarded the other's token, so using both is reuse.
+    for answer in [&a, &b] {
+        refresh(&s.router, TOOL, &answer.str("refresh_token")).await;
+    }
+    for answer in [&a, &b] {
+        let after = refresh(&s.router, TOOL, &answer.str("refresh_token")).await;
+        assert_eq!(after.error(), Some("invalid_grant"));
+    }
 }
 
 #[tokio::test]
@@ -86,6 +92,7 @@ async fn reuse_of_rotated_token_revokes_family() {
     let s = setup().await;
     let next = refresh(&s.router, TOOL, &s.refresh_token).await;
     assert_eq!(next.status, StatusCode::OK);
+    s.fx.clock.advance_secs(60);
     let reuse = refresh(&s.router, TOOL, &s.refresh_token).await;
     assert_eq!(reuse.status, StatusCode::BAD_REQUEST);
     assert_eq!(reuse.error(), Some("invalid_grant"));

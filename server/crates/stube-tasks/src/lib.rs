@@ -1,0 +1,243 @@
+//! Shared household tasks.
+
+use std::sync::{Arc, OnceLock};
+
+use futures_util::TryStreamExt as _;
+use serde_json::json;
+use stube_sdk::{
+    BoxFuture, Capability, Contributions, GlobalId, Manifest, Migration, Module, ModuleCtx,
+    ModuleError, ObjectResolver, ObjectSummary, Problem, TxScope,
+    authz::AuthzTypeDef,
+    db::sqlx,
+    exports::{ExportFormat, ExportSink, ExportTarget, Exporter},
+    settings::SettingsSchema,
+    surface::ClientSurface,
+    time::OffsetDateTime,
+};
+use uuid::Uuid;
+
+mod api;
+pub mod chores;
+mod corrections;
+mod deletions;
+mod lists;
+mod search;
+pub mod shopping;
+
+#[cfg(test)]
+mod tests;
+
+/// The household Tasks module.
+#[derive(Debug, Default)]
+pub struct Tasks(Arc<OnceLock<ModuleCtx>>);
+
+fn item_type() -> AuthzTypeDef {
+    AuthzTypeDef::new("item")
+        .permission("view", ["household:edit"])
+        .permission("edit", ["household:edit"])
+        .visibility("view")
+}
+
+impl Module for Tasks {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
+            .contract("^1.17")
+            .capabilities(&[
+                Capability::Db,
+                Capability::Authz,
+                Capability::Jobs,
+                Capability::Mcp,
+                Capability::Search,
+            ])
+    }
+
+    fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
+        Box::pin(async move {
+            self.0
+                .set(ctx)
+                .map_err(|_| ModuleError("Tasks already started".into()))
+        })
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        let _ = self.0.set(ctx);
+        Ok(())
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
+        Box::pin(async move {
+            let ctx = self
+                .0
+                .get()
+                .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Internal))?;
+            api::call(ctx, call, action, args).await
+        })
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        &[
+            Migration {
+                version: 1,
+                name: "shopping",
+                sql: include_str!("../migrations/0001_shopping.sql"),
+            },
+            Migration {
+                version: 2,
+                name: "chores",
+                sql: include_str!("../migrations/0002_chores.sql"),
+            },
+            Migration {
+                version: 3,
+                name: "lists",
+                sql: include_str!("../migrations/0003_lists.sql"),
+            },
+            Migration {
+                version: 4,
+                name: "chore_revision",
+                sql: include_str!("../migrations/0004_chore_revision.sql"),
+            },
+            Migration {
+                version: 5,
+                name: "deletions",
+                sql: include_str!("../migrations/0005_deletions.sql"),
+            },
+            Migration {
+                version: 6,
+                name: "list_deletion",
+                sql: include_str!("../migrations/0006_list_deletion.sql"),
+            },
+        ]
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        api::contribute(contributions)?;
+        deletions::contribute(contributions, self.0.clone());
+        search::contribute(contributions, &self.0);
+        contributions.add(item_type());
+        contributions.add(lists::list_type());
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(lists::Resolver));
+        contributions.add(chores::chore_type());
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(chores::Resolver));
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(Self::default()));
+        contributions.add::<Box<dyn Exporter>>(Box::new(Self::default()));
+        contributions.add(stube_web_embed::bundle!("web/dist"));
+        contributions.add(
+            ClientSurface::new()
+                .nav("Tasks", "list")
+                .route("/tasks/shopping")
+                .route("/tasks/chores")
+                .route("/tasks/lists/{id}"),
+        );
+        let empty = json!({"type":"object","properties":{},"additionalProperties":false});
+        contributions.add(SettingsSchema::new(empty.clone(), empty));
+        Ok(())
+    }
+}
+
+impl ObjectResolver for Tasks {
+    fn object_type(&self) -> &'static str {
+        "tasks/item"
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+        Box::pin(async move {
+            // The host checked view on this batch. RLS excludes foreign and missing rows.
+            let wanted: Vec<_> = ids
+                .iter()
+                .filter(|id| id.module() == "tasks" && id.type_name() == "item")
+                .map(GlobalId::uuid)
+                .collect();
+            let mut tx = ctx.begin(scope).await?;
+            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> = sqlx::query_as(
+                "SELECT id,label,updated_at,list_id FROM shopping_items
+                 WHERE id = ANY($1) AND deleted_at IS NULL",
+            )
+            .bind(wanted)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            tx.commit().await?;
+            rows.into_iter()
+                .map(|(id, label, updated, list_id)| {
+                    let global = GlobalId::from_parts("tasks", "item", id)
+                        .map_err(|e| Problem::internal(&e))?;
+                    Ok(ObjectSummary::new(
+                        global,
+                        self.object_type(),
+                        label,
+                        "list",
+                        updated,
+                        list_id.map_or_else(
+                            || "/tasks/shopping".to_owned(),
+                            |id| format!("/tasks/lists/stube:tasks:list:{id}"),
+                        ),
+                    ))
+                })
+                .collect()
+        })
+    }
+}
+
+const FORMATS: &[ExportFormat] = &[ExportFormat::new("json", "RFC 8259", "json")];
+
+impl Exporter for Tasks {
+    fn formats(&self) -> &'static [ExportFormat] {
+        FORMATS
+    }
+
+    fn export<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        target: ExportTarget,
+        out: &'a mut dyn ExportSink,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async move {
+            if target != ExportTarget::Household {
+                return Ok(());
+            }
+            let mut tx = ctx.begin(scope).await?;
+            // Lists are read last and cannot be deleted meanwhile, so every exported
+            // task has its list.
+            lists::hold_for_export(&mut tx).await?;
+            chores::export(ctx, &mut tx, out).await?;
+            for (path, sql) in [
+                (
+                    "tasks/shopping.json",
+                    "SELECT json_build_object('id', id, 'label', label,
+                         'checked', checked, 'revision', revision, 'list_id', list_id)::text
+                 FROM shopping_items WHERE deleted_at IS NULL ORDER BY id",
+                ),
+                (
+                    "tasks/lists.json",
+                    "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM lists WHERE deleted_at IS NULL ORDER BY id",
+                ),
+            ] {
+                let mut file = out.file(path).await?;
+                file.write_all(b"[")?;
+                let mut rows = sqlx::query_scalar::<_, String>(sql).fetch(tx.conn());
+                let mut first = true;
+                while let Some(row) = rows.try_next().await.map_err(|e| Problem::internal(&e))? {
+                    if !first {
+                        file.write_all(b",")?;
+                    }
+                    file.write_all(row.as_bytes())?;
+                    first = false;
+                }
+                drop(rows);
+                file.write_all(b"]")?;
+            }
+            tx.commit().await
+        })
+    }
+}

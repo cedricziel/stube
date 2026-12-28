@@ -14,13 +14,14 @@ use stube_sdk::scope::{TxScope, TxSource};
 use uuid::Uuid;
 
 /// The tables of this change.
-const TABLES: [&str; 7] = [
+const TABLES: [&str; 8] = [
     "core.search_settings",
     "core.search_pending",
     "core.search_documents",
     "core.search_tombstones",
     "core.search_embeddings",
     "core.search_reindex_runs",
+    "core.search_source_versions",
     "core.activities",
 ];
 
@@ -95,6 +96,14 @@ async fn insert_all(db: &Db, household: HouseholdId) {
     .bind(Uuid::now_v7())
     .bind(household.uuid())
     .bind(Uuid::now_v7())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.search_source_versions (household_id, kind, version) \
+         VALUES ($1, 'files/file', 1)",
+    )
+    .bind(household.uuid())
     .execute(tx.conn())
     .await
     .unwrap();

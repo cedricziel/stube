@@ -23,18 +23,25 @@ futures-util = { workspace = true, default-features = false, features = ["std"] 
 http = { workspace = true }
 image = { workspace = true, default-features = false, features = ["jpeg", "png", "webp"] }
 lofty = { workspace = true }
+percent-encoding = { workspace = true }
 blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = { workspace = true }
 stube-sdk.workspace = true
+stube-web-embed.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 tracing = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
 unicode-normalization = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }
 
+[build-dependencies]
+stube-web-embed.workspace = true
+
 [dev-dependencies]
+stube-testkit.workspace = true
+stube-mcp.workspace = true
 uuid = { workspace = true, features = ["v7"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio"] }
 stube-authz.workspace = true

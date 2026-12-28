@@ -235,13 +235,29 @@ void main() {
     ) async {
       final alex = await adopt(tester, 'Alex');
       writeSelection(account: dan.accountKey);
-      await pump(tester, locked(alex));
+      // The save is real file I/O on the app's own time: wait for the write of the account that
+      // was opened, not for a while, and then watch that the late restore leaves it alone.
+      var saved = false;
+      await pump(
+        tester,
+        locked(alex),
+        write: (file, contents) async {
+          await writeSelectionFile(file, contents);
+          saved = saved || contents.contains(alex.record.accountKey);
+        },
+      );
 
       scripted.gate = Completer<void>();
       await tester.tap(tryAgain());
       await tester.tap(button(openAlex));
       await tester.pump();
       scripted.gate!.complete();
+      await watch(tester, alright: onlyAlex);
+      await settleOrFail(
+        tester,
+        done: () => saved,
+        what: 'the save of the opened account',
+      );
       await watch(tester, alright: onlyAlex);
 
       expect(stored()['account'], alex.record.accountKey);

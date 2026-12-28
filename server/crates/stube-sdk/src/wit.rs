@@ -12,8 +12,10 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("manifest", include_str!("../wit/manifest.wit")),
     ("mcp", include_str!("../wit/mcp.wit")),
     ("module", include_str!("../wit/module.wit")),
+    ("notify", include_str!("../wit/notify.wit")),
     ("scratch", include_str!("../wit/scratch.wit")),
     ("search", include_str!("../wit/search.wit")),
+    ("thumbnails", include_str!("../wit/thumbnails.wit")),
 ];
 
 /// Parses one document. The documents use each other's interfaces across files, so only
@@ -89,6 +91,20 @@ mod tests {
                 interfaces.iter().any(|declared| declared == interface),
                 "`scratch` lacks `{interface}`: {interfaces:?}"
             );
+        }
+    }
+
+    #[test]
+    fn notify_wit_declares_the_send_import() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(document, _)| *document == "notify")
+            .copied()
+            .unwrap();
+        let (resolve, package) = parse("notify", source);
+        let interfaces = interfaces(&resolve, package);
+        for interface in ["notify-types", "notify"] {
+            assert!(interfaces.iter().any(|declared| declared == interface));
         }
     }
 

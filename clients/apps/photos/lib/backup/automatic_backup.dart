@@ -31,6 +31,24 @@ final class AutomaticBackupSwitch {
 
   File get _file => File('${durable.path}/$automaticBackupFileName');
 
+  /// The choice as saved, or null when none was made (no file, or one that cannot be read or is
+  /// another account's).
+  Future<bool?> saved() async {
+    try {
+      final json = jsonDecode(await _file.readAsString());
+      if (json is Map &&
+          json['version'] == 1 &&
+          json['server'] == scope.server &&
+          json['account'] == scope.account &&
+          json['automatic'] is bool) {
+        return json['automatic'] as bool;
+      }
+      return null;
+    } on Object {
+      return null;
+    }
+  }
+
   /// Whether automatic backup is on.
   Future<bool> isOn() async {
     try {
@@ -72,6 +90,15 @@ final class AutomaticBackupSwitch {
   }
 }
 
+/// Which change to the phone's background requests failed.
+enum ScheduleFailure {
+  /// No background run was accepted.
+  schedule,
+
+  /// Previously requested work could not be cancelled.
+  cancel,
+}
+
 /// Makes the system's schedule match the person's choice (task 16.1): off cancels the refresh and
 /// backup requests; on asks for the next ones, with "only while charging" from the policy saved now.
 /// A choice that is on while the setup cannot be read asks for nothing, since a run has nothing to
@@ -88,10 +115,27 @@ Future<bool> keepScheduled({
   required BackgroundTasks tasks,
   bool Function()? isCurrent,
 }) async {
+  return await _updateSchedule(
+        switchFile: switchFile,
+        policy: policy,
+        tasks: tasks,
+        isCurrent: isCurrent,
+      ) ==
+      null;
+}
+
+Future<ScheduleFailure?> _updateSchedule({
+  required AutomaticBackupSwitch switchFile,
+  required Future<BackupPolicy?> Function() policy,
+  required BackgroundTasks tasks,
+  bool Function()? isCurrent,
+}) async {
+  var operation = ScheduleFailure.schedule;
   try {
     final saved = await switchFile.isOn() ? await policy() : null;
-    if (isCurrent != null && !isCurrent()) return true;
+    if (isCurrent != null && !isCurrent()) return null;
     if (saved == null) {
+      operation = ScheduleFailure.cancel;
       await tasks.cancel();
     } else {
       await tasks.schedule(
@@ -99,9 +143,9 @@ Future<bool> keepScheduled({
         wifiOnly: saved.cellular == CellularUse.never,
       );
     }
-    return true;
+    return null;
   } on Object {
-    return false;
+    return operation;
   }
 }
 
@@ -138,7 +182,8 @@ Future<void> reapplyOff(
     final scope = backupScopeFor(record.server, record.accountId);
     final durable = AccountDirectories(base)
         .durableFor(record.server, record.accountId);
-    if (await AutomaticBackupSwitch(durable, scope).isOn()) return;
+    final choice = AutomaticBackupSwitch(durable, scope);
+    if (await choice.isOn()) return;
     await NativeReconcile(
       uploads: uploads,
       accountKey: nativeAccountKey(scope),
@@ -146,6 +191,8 @@ Future<void> reapplyOff(
       automatic: false,
       policy: const BackupPolicy(),
       wanted: (_) async => true,
+      // A person may turn it on while the start is still looking: asked again before each stop.
+      stillWanted: () async => !await choice.isOn(),
     );
   } on Object {
     // Tried again at the next start.
@@ -155,7 +202,11 @@ Future<void> reapplyOff(
 /// What applying a changed setting did to the system's background uploads.
 final class SettingApplied {
   /// An outcome.
-  const SettingApplied({this.stillRunning = 0, this.failed = false});
+  const SettingApplied({
+    this.stillRunning = 0,
+    this.failed = false,
+    this.scheduleFailure,
+  });
 
   /// How many of the system's tasks did not stop in time. They are not dropped: the person is told
   /// they are still ending, and the next apply tries again.
@@ -164,8 +215,14 @@ final class SettingApplied {
   /// The system's channel failed; the setting is saved, and the next start applies it again.
   final bool failed;
 
+  /// The phone refused to update the schedule, independently of any uploads.
+  final ScheduleFailure? scheduleFailure;
+
+  /// Whether the phone finished applying the choice to uploads it already holds.
+  bool get uploadsSettled => stillRunning == 0 && !failed;
+
   /// Whether everything the setting asks for is in effect.
-  bool get inEffect => stillRunning == 0 && !failed;
+  bool get inEffect => uploadsSettled && scheduleFailure == null;
 }
 
 /// Saves a changed backup setting and makes it count at once, not at the next scheduled run (which
@@ -200,6 +257,11 @@ final class AutomaticBackupControl {
 
   /// The system's schedule, or null where there is none; kept in step with the choice by [apply].
   final BackgroundTasks? tasks;
+
+  final _scheduleFailure = ValueNotifier<ScheduleFailure?>(null);
+
+  /// The operation the phone refused on the last schedule change, if any.
+  ValueListenable<ScheduleFailure?> get scheduleFailure => _scheduleFailure;
 
   final _on = ValueNotifier<bool?>(null);
   var _saves = 0;
@@ -236,7 +298,7 @@ final class AutomaticBackupControl {
   }) async {
     final schedule = tasks;
     if (schedule != null) {
-      await keepScheduled(
+      _scheduleFailure.value = await _updateSchedule(
         switchFile: switchFile,
         policy: () async {
           try {
@@ -249,7 +311,9 @@ final class AutomaticBackupControl {
       );
     }
     final native = uploads;
-    if (native == null) return const SettingApplied();
+    if (native == null) {
+      return SettingApplied(scheduleFailure: _scheduleFailure.value);
+    }
     final automatic = await switchFile.isOn();
     // Off stops everything and drops it, whatever the policy is: it is not even read, so a policy
     // that cannot be read cannot keep the system's tasks going.
@@ -259,6 +323,10 @@ final class AutomaticBackupControl {
           policy: automatic ? await policy() : const BackupPolicy(),
           wanted: wanted ?? this.wanted,
         );
-    return SettingApplied(stillRunning: done.stillRunning, failed: done.failed);
+    return SettingApplied(
+      stillRunning: done.stillRunning,
+      failed: done.failed,
+      scheduleFailure: _scheduleFailure.value,
+    );
   }
 }

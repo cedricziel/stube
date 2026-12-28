@@ -4,6 +4,7 @@
 // data.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -16,6 +17,7 @@ import 'package:http/testing.dart';
 import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_news.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/foreground_run.dart';
@@ -169,6 +171,7 @@ void main() {
   ForegroundBackup assemble({
     BackupLedger? onLedger,
     String deviceId = 'dev-1',
+    Future<BackupPolicy?> Function()? savedPolicy,
     AccountSession? as,
     StagingSpaceBridge? bridge,
     int chunkReserveBytes = 0,
@@ -186,6 +189,7 @@ void main() {
     source: library,
     conditions: () async => conditions,
     policy: () => policy,
+    savedPolicy: savedPolicy,
     since: since ?? () => null,
     isCurrent: () => current,
     sessionEnded: sessionEnd.future,
@@ -259,6 +263,54 @@ void main() {
     for (final n in files.nodes.values)
       if (n.kind == 'file' && n.live) n.name,
   ];
+
+  test('no_report_when_saved_policy_is_unavailable', () async {
+    library.assetList = [photo(1)];
+    claim([1]);
+    await assemble(savedPolicy: () async => null).run();
+    expect(
+      requests.where((r) => r.url.path.endsWith('/phone-backups')),
+      isEmpty,
+    );
+  });
+
+  test('phone_report_failure_keeps_upload_result', () async {
+    library.assetList = [photo(1)];
+    claim([1]);
+    final inner = network;
+    Map<String, dynamic>? sent;
+    network = MockClient.streaming((request, body) async {
+      final bytes = await body.toBytes();
+      if (request.url.path == '/api/photos/v1/phone-backups') {
+        sent = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        return http.StreamedResponse(const Stream.empty(), 503);
+      }
+      return inner.send(
+        http.Request(request.method, request.url)
+          ..headers.addAll(request.headers)
+          ..bodyBytes = bytes,
+      );
+    });
+
+    final result = await assemble().run() as RunEnded;
+
+    expect(result.stopReason, isNull);
+    expect(filed(), hasLength(1));
+    expect(sent, {
+      'household': 'h1',
+      'report': {
+        'device_id': 'dev-1',
+        'observed_ms': DateTime.utc(2026, 4, 1).millisecondsSinceEpoch,
+        'last_completed_ms': DateTime.utc(2026, 4, 1).millisecondsSinceEpoch,
+        'completed': true,
+        'done': 1,
+        'failed': 0,
+        'queued': 0,
+        'skipped': 0,
+        'unread_shared': 0,
+      },
+    });
+  });
 
   group('a scheduled run without the system\'s uploads (Android)', () {
     late AutomaticBackupSwitch automatic;
@@ -516,6 +568,10 @@ void main() {
       ).run(origin: RunOrigin.scheduled) as RunEnded;
 
       expect(ended.stopReason, 'automatic-off');
+      expect(
+        requests.where((r) => r.url.path.endsWith('/phone-backups')),
+        isEmpty,
+      );
       expect(native.submitted.map((c) => c.itemKey), [
         ItemKeyCodec.encode('p3', 'photo'),
       ], reason: 'only the chunk that was already at the door');
@@ -534,6 +590,10 @@ void main() {
       ).run(origin: RunOrigin.scheduled) as RunEnded;
 
       expect(ended.stopReason, 'automatic-off');
+      expect(
+        requests.where((r) => r.url.path.endsWith('/phone-backups')),
+        isEmpty,
+      );
       expect(
         native.submitted.map((c) => c.itemKey),
         contains(ItemKeyCodec.encode('p1', 'photo')),
@@ -561,6 +621,102 @@ void main() {
   });
 
   group('a run for the signed-in account', () {
+    /// The server lists one restore and has none of the files; [asked] collects what for.
+    void restored(List<String> asked, {int exists = 200}) {
+      final answer = network;
+      network = MockClient.streaming((request, body) async {
+        final bytes = await body.toBytes();
+        http.StreamedResponse json(Object value, [int status = 200]) =>
+            http.StreamedResponse(
+              Stream.value(utf8.encode(jsonEncode(value))),
+              status,
+              headers: {'content-type': 'application/json'},
+            );
+        if (request.url.path == '/api/v1/me/households') {
+          return json({
+            'items': [
+              {
+                'id': 'h1',
+                'name': 'Home',
+                'role': 'member',
+                'current': true,
+                'restores': [
+                  {'id': 'r1', 'backup_taken_at': '2026-01-01T00:00:00Z'},
+                ],
+              },
+            ],
+            'next_cursor': null,
+          });
+        }
+        if (request.url.path == '/api/files/v1/nodes/exists') {
+          final ids = ((jsonDecode(utf8.decode(bytes)) as Map)['ids'] as List)
+              .cast<String>();
+          asked.addAll(ids);
+          return json({
+            'exists': [
+              for (final id in ids)
+                if (id.contains(':folder:')) id,
+            ],
+            'gone': [
+              for (final id in ids)
+                if (id.contains(':file:')) id,
+            ],
+          }, exists);
+        }
+        return answer.send(
+          http.Request(request.method, request.url)
+            ..headers.addAll(request.headers)
+            ..bodyBytes = bytes,
+        );
+      });
+    }
+
+    test('a_restore_is_checked_before_the_run_sends', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+      await assemble().run();
+      files.loseFiles();
+      final asked = <String>[];
+      restored(asked);
+
+      final ended = await assemble().run() as RunEnded;
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+      expect(filed(), hasLength(1));
+      expect(asked.where((id) => id.contains(':file:')), hasLength(1));
+    });
+
+    test('a_run_tells_the_open_app_whose_photos_it_added', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+      final heard = Completer<String>();
+      final news = BackupNews((accountKey) {
+        if (!heard.isCompleted) heard.complete(accountKey);
+      });
+      addTearDown(news.dispose);
+
+      await assemble().run();
+
+      expect(
+        await heard.future.timeout(const Duration(seconds: 5)),
+        session.record.accountKey,
+      );
+    });
+
+    test('a_server_without_the_question_leaves_the_backup_as_it_was', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+      await assemble().run();
+      library.assetList = [photo(2), photo(1)];
+      claim([2]);
+      restored([], exists: 404);
+
+      final ended = await assemble().run() as RunEnded;
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+      expect(filed(), hasLength(2));
+    });
+
     test(
       'backs_up_through_the_accounts_session_into_its_private_folder',
       () async {
@@ -623,6 +779,10 @@ void main() {
 
       final first = await runner.run() as RunEnded;
       expect(first.stopReason, 'waiting-for-wifi');
+      expect(
+        requests.where((r) => r.url.path.endsWith('/phone-backups')),
+        isEmpty,
+      );
       expect(first.uploaded, 0);
       expect(uploads.uploadCount, 0);
       expect(
@@ -672,6 +832,10 @@ void main() {
         final scheduled =
             await runner.run(origin: RunOrigin.scheduled) as RunEnded;
         expect(scheduled.stopReason, 'battery-saver');
+        expect(
+          requests.where((r) => r.url.path.endsWith('/phone-backups')),
+          isEmpty,
+        );
 
         final explicit = await runner.run() as RunEnded;
         expect((explicit.uploaded, explicit.stopReason), (1, null));
@@ -688,6 +852,11 @@ void main() {
       expect(ended.stopReason, 'waiting-for-space');
       expect(library.opened, 0);
       expect(uploads.uploadCount, 0);
+      expect(
+        requests.where((r) => r.url.path.endsWith('/phone-backups')),
+        isNotEmpty,
+        reason: 'a scan interrupted during staging still reports its status',
+      );
     });
 
     test(

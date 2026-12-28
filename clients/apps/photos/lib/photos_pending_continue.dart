@@ -24,6 +24,7 @@ final class PendingContinueConfirmation {
         policy: setup.policy,
         since: setup.since,
         albums: setup.albums,
+        sharedAlbums: setup.sharedAlbums,
       ),
       household = setup.household;
 

@@ -139,6 +139,7 @@ Requires: client-architecture group 10 ("UI manifest endpoint"); client-architec
 - [x] 17.1 `ctx.api.fetch` (same-origin, CSRF header, `Idempotency-Key` on unsafe methods, two retries with the same key) and step-up, admin and scope handling with the popup and `BroadcastChannel("stube-bff")`; prove with failing tests `api.test.ts::same_key_on_retry`, `csrf_header_only_on_unsafe_methods`, `step_up_problem_opens_dialog_then_retries_once`, `popup_blocked_falls_back_to_redirect_after_save`.
 - [x] 17.2 Route, `navigate`, `onRouteChange`, window handle wiring (title, badge, close guard), `toast`, `signal`; prove with failing tests `context.test.ts::navigate_updates_route_and_deep_link`, `route_is_module_relative`, `close_guard_false_keeps_window`, `signal_aborts_after_unmount`.
 - [x] 17.3 `ctx.objects.open` (resolve, deep link, `open_with` by MIME specificity, not-found toast) and `openModule`; prove with failing tests `objects.test.ts::open_with_prefers_specific_mime`, `invisible_object_toasts_not_found`, `single_window_module_is_focused`.
+- [x] 17.4 A sign-in popup that looks closed no longer ends the wait: the shell keeps listening and offers Cancel; prove with failing tests `api.test.ts::popup_cut_off_by_an_opener_policy_still_answers_after_a_look_back`, `closed_popup_asks_the_person_who_is_back_whether_to_cancel` and `browser/reauth.test.ts::waiting_for_the_sign_in_window_only_offers_to_cancel`.
 
 ## 18. End-to-end harness and fixture modules
 
@@ -175,6 +176,8 @@ Requires: client-architecture group 11 ("Desktop state")
 Requires: jobs-and-events group 16 ("SSE stream basics"); jobs-and-events group 18 ("SSE resume, reset and CloudEvents")
 
 - [ ] 22.1 One `EventSource("/api/v1/events?types=dev.stube.core.notification.*")`, leader election with Web Locks, relay over `BroadcastChannel("stube-events")`, takeover with the last id, per-tab fallback, `ctx.events.subscribe`, resync on `reset`; prove with failing tests `events.test.ts::one_stream_for_three_tabs`, `takeover_sends_last_event_id`, `falls_back_without_web_locks`, `reset_tells_subscribers_to_resync`, `stream_requests_notification_types`, `cloudevents_reach_tray_not_modules`.
+
+  Postponed, with jobs-and-events groups 16–18: about 3,500 lines for little that a person notices beyond the periodic checks (Photos web on return and every 30–60 s, Files web every 10 s). Do not start without sizing it again. Order when it is taken up: a new photo or album change appears in an open Photos window without a reload, then a changed file list in Files, then the "New" counts on shared albums. Findings to settle first: there is no SSE route; Photos events name no collection, and a job cannot publish one that does; jobs-and-events group 17 revalidates on `dev.stube.core.token.revoked`, which nothing publishes.
 
 ## 23. Keyboard model and accessibility
 
@@ -228,7 +231,9 @@ Requires: identity group 15 ("Personal access tokens and app passwords"); identi
 - [ ] 30.1 Profile, Security (passkeys with WebAuthn, password with TOTP, recovery codes, linked identities), Sessions and devices (current one marked); prove with failing tests `settings/security.test.ts::passkey_registration_needs_step_up_then_succeeds`, `settings/sessions.test.ts::marks_current_and_ends_other`, and e2e `e2e/settings.spec.ts::end_other_session_signs_it_out`.
 - [ ] 30.2 App passwords and tokens (shown once, protocol URLs from discovery), Households (switch, leave, create when allowed), My data (export, delete account); prove with failing tests `settings/app-passwords.test.ts::secret_shown_once_with_music_url`, `settings/households.test.ts::leave_calls_delete_own_membership`, and e2e `e2e/settings.spec.ts::app_password_after_step_up_keeps_windows`.
 - [ ] 30.3 Appearance (theme, contrast, motion, dock position into desktop `preferences`), Notifications toggle placeholder (hidden without `features.web_push`), Apps (module settings through `SchemaForm`, household read-only without manage); prove with failing tests `settings/appearance.test.ts::dark_theme_applies_and_persists`, `settings/apps.test.ts::member_household_section_read_only`, `settings/apps.test.ts::forbidden_patch_shows_problem_title`, and e2e `e2e/axe.spec.ts::settings_views_have_no_violations`.
-- [ ] 30.4 Storage section: the caller's usage meter from `GET /api/v1/storage/usage` (used, reserved, quota or "No limit"; household totals only when present); prove with failing tests `settings/storage.test.ts::meter_shows_used_of_quota`, `settings/storage.test.ts::no_limit_without_quota`, `settings/storage.test.ts::member_sees_no_household_totals`, `settings/storage.test.ts::problem_title_on_failure`.
+- [x] 30.4 Storage section: the caller's usage meter from `GET /api/v1/storage/usage` (used, reserved, quota or "No limit set for your account"; household totals only when present); prove with failing tests `settings/storage.test.ts::meter_shows_used_of_quota`, `settings/storage.test.ts::no_limit_without_quota`, `settings/storage.test.ts::member_sees_no_household_totals`, `settings/storage.test.ts::problem_title_on_failure`.
+- [x] 30.5 Settings frame: grouped list with icons, and below the compact breakpoint a list page that opens one section with a way back; Admin unchanged; prove with failing tests `settings/settings.test.ts::nav_is_grouped`, `browser/settings-frame.test.ts::phone_shows_the_list_then_one_section`, `browser/settings-frame.test.ts::deep_link_on_a_phone_has_a_way_back`.
+- [x] 30.6 Settings sections: one title and one sentence, cards of rows, signing out everywhere, leaving and deleting last; prove with failing tests `settings/sections.test.ts::"… has one title and one sentence"`, `settings/sections.test.ts::leaving_a_household_comes_last`, `settings/sections.test.ts::signing_out_everywhere_comes_last`.
 
 ## 31. Admin app: household
 
@@ -254,10 +259,12 @@ Requires: identity group 22 ("`/api/v1/household`: household, members, invitatio
 
 Requires: search-and-activity group 10 ("Search REST, MCP and discovery")
 
-- [ ] 34.1 Launcher Results section (two-character minimum, 200 ms debounce, abort, eight results, plain-text snippets, problem title on failure); prove with failing tests `launcher-search.test.ts::one_request_after_fast_typing`, `aborts_previous_request`, `snippet_markup_rendered_as_text`, `rate_limited_problem_keeps_apps_working`.
+- [x] 34.1 Launcher Results section (two-character minimum, 200 ms debounce, abort, eight results, plain-text snippets, problem title on failure); prove with failing tests in `browser/launcher.test.ts` named `one_request_after_fast_typing`, `aborts_previous_request`, `snippet_markup_rendered_as_text`, `rate_limited_problem_keeps_apps_working`, `opens_trip_results_by_deep_link` and `reopening_drops_revoked_results`.
 - [ ] 34.2 Search app (query, type and facet filters, time range, mode when semantic spaces exist, cursor paging without duplicates, URL state, draggable results); prove with failing tests `search-app.test.ts::filter_by_type_updates_url`, `next_page_appends_without_duplicates`, `semantic_mode_hidden_without_spaces`, and e2e `e2e/search.spec.ts::bob_does_not_find_alices_private_file`.
 
 ## 35. Notifications tray and Web Push
+
+The list without live updates is built first as notifications-and-outbound group 32 (design D13 there). This group adds live updates, toasts, the deep link and, with group 24, Web Push.
 
 Requires: notifications-and-outbound group 17 ("`stube-notify`: list and detail over REST"); notifications-and-outbound group 18 ("`stube-notify`: read and dismiss over REST"); notifications-and-outbound group 19 ("`stube-notify`: preferences"); notifications-and-outbound group 24 ("Web Push: keys, discovery and subscription REST"); notifications-and-outbound group 27 ("Per-recipient event stream end to end"); client-architecture group 22 ("Shared event stream"); client-architecture group 25 ("Background surfaces and mini-player host")
 

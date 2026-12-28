@@ -6,4 +6,4 @@
   let { ctx }: { ctx: ModuleContext } = $props();
 </script>
 
-<Sectioned {ctx} label="Settings" sections={SECTIONS} />
+<Sectioned {ctx} label="Settings" sections={SECTIONS} drill />

@@ -40,11 +40,11 @@ pub enum Outcome {
     DeniedScope,
     /// The call was throttled (aggregated).
     RateLimited,
-    /// Reserved for confirmation (group 9).
+    /// The person was asked to confirm first.
     InputRequired,
-    /// Reserved for confirmation (group 9).
+    /// The call needs a confirmation the client cannot ask for.
     ConfirmationRequired,
-    /// Reserved for confirmation (group 9).
+    /// The person did not confirm.
     Declined,
     /// The client cancelled the call.
     Cancelled,
@@ -88,14 +88,16 @@ impl Verdict {
             Ok(_) => Some(Self::bare(Outcome::Ok)),
             Err(PipelineError::Unknown(_)) => None,
             Err(PipelineError::Problem(problem)) => Some(Self {
-                outcome: if is_tool_problem(problem) {
-                    Outcome::ToolError
-                } else {
-                    Outcome::InternalError
+                outcome: match problem.type_uri() {
+                    crate::confirm::REQUIRED => Outcome::ConfirmationRequired,
+                    crate::confirm::DECLINED => Outcome::Declined,
+                    _ if is_tool_problem(problem) => Outcome::ToolError,
+                    _ => Outcome::InternalError,
                 },
                 problem_type: Some(problem.type_uri().to_owned()),
             }),
             Err(PipelineError::Internal) => Some(Self::bare(Outcome::InternalError)),
+            Err(PipelineError::Ask(_)) => Some(Self::bare(Outcome::InputRequired)),
         }
     }
 

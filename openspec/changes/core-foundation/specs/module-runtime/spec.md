@@ -201,7 +201,7 @@ Migrations SHALL contain only schema statements on their own schema. The server 
 
 ### Requirement: Migrations cannot create code that changes the household binding
 
-Tenant policies read the household from the setting `stube.household_id`, so migration code SHALL have no path to a setting. The server SHALL refuse a migration that, anywhere including function bodies, calls `set_config`, uses `SET` or `RESET` (as a statement or a function clause), declares `SECURITY DEFINER`, runs dynamic SQL (PL/pgSQL `EXECUTE` or a built-in that runs a query given as text), or uses a language other than `sql` or `plpgsql`.
+Tenant policies read the household from the setting `stube.household_id`, so migration code SHALL have no path to a setting. The server SHALL refuse a migration that, function bodies included, calls `set_config`, uses `SET` or `RESET`, declares `SECURITY DEFINER`, runs dynamic SQL or uses a language but `sql` or `plpgsql`. Besides migration 1, the one exception is `core/db` 10, matched by source, version and exact text, so that the backup login stays read-only.
 
 #### Scenario: Function that switches the household
 
@@ -222,6 +222,11 @@ Tenant policies read the household from the setting `stube.household_id`, so mig
 
 - **WHEN** a migration creates a function declared `SECURITY DEFINER`
 - **THEN** startup fails naming the migration and `SECURITY DEFINER`
+
+#### Scenario: Any change to the excepted migration
+
+- **WHEN** the text of `core/db` 10 differs in one character, or it appears under another source or version
+- **THEN** startup fails like for any other migration that declares `SECURITY DEFINER`
 
 #### Scenario: Trigger function without settings or dynamic SQL
 

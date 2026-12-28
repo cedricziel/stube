@@ -189,9 +189,10 @@ async fn enqueue_next(
     Ok(())
 }
 
-/// Up to `page` unpaired clips after `after`, by id, that share a space and folder and either
-/// the identifier or the stem and capture time with a photo that has no clip. `photos.pair`
-/// decides: this only has to find everything [`crate::pairing::eligible`] would accept.
+/// Up to `page` unpaired clips after `after`, by id, that came the same way as and share a
+/// space and folder and either the identifier or the stem and capture time with a photo that
+/// has no clip. `photos.pair` decides: this only has to find everything
+/// [`crate::pairing::eligible`] would accept.
 async fn unpaired_clips(
     tx: &mut HouseholdTx,
     after: Option<Uuid>,
@@ -199,14 +200,14 @@ async fn unpaired_clips(
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
         "WITH clips AS ( \
-           SELECT id, space_id, folder_path, content_identifier, taken_at, duration_ms, \
+           SELECT id, space_id, folder_path, link_id, content_identifier, taken_at, duration_ms, \
                   lower(regexp_replace(file_name, '\\.[^.]*$', '')) AS stem \
            FROM m_photos.assets \
            WHERE household_id = $1 AND ($2::uuid IS NULL OR id > $2) \
              AND kind = 'video' AND state = 'ready' AND trashed_at IS NULL \
              AND space_id IS NOT NULL AND file_etag IS NOT NULL AND motion_of IS NULL \
          ), stills AS ( \
-           SELECT p.space_id, p.folder_path, p.content_identifier, p.taken_at, \
+           SELECT p.space_id, p.folder_path, p.link_id, p.content_identifier, p.taken_at, \
                   lower(regexp_replace(p.file_name, '\\.[^.]*$', '')) AS stem \
            FROM m_photos.assets p \
            WHERE p.household_id = $1 AND p.kind = 'photo' AND p.state = 'ready' \
@@ -215,9 +216,10 @@ async fn unpaired_clips(
                              WHERE c.household_id = $1 AND c.motion_of = p.id) \
          ) \
          SELECT c.id FROM clips c JOIN stills p USING (space_id, folder_path, content_identifier) \
+         WHERE c.link_id IS NOT DISTINCT FROM p.link_id \
          UNION \
          SELECT c.id FROM clips c JOIN stills p USING (space_id, folder_path, stem) \
-         WHERE c.duration_ms <= 5000 \
+         WHERE c.link_id IS NOT DISTINCT FROM p.link_id AND c.duration_ms <= 5000 \
            AND abs(extract(epoch FROM c.taken_at - p.taken_at)) < 2.001 \
          ORDER BY 1 LIMIT $3",
     )
@@ -333,6 +335,30 @@ mod tests {
         );
         assert_eq!(run(db, home, off(), PAGE, "{}".to_owned()).await, []);
         assert_eq!(run(db, other, on(), PAGE, "{}".to_owned()).await, []);
+    }
+
+    #[tokio::test]
+    async fn pair_sweep_leaves_a_guests_clip_beside_another_photo_alone() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let space = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        let named = |spec| Spec {
+            identifier: Some("ID-1"),
+            ..spec
+        };
+        insert(&mut tx, &named(photo("IMG_1.HEIC", space))).await;
+        let theirs = insert(&mut tx, &named(clip("IMG_1.MOV", space))).await;
+        sqlx::query("UPDATE m_photos.assets SET link_id = $2 WHERE id = $1")
+            .bind(theirs)
+            .bind(Uuid::now_v7())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(run(db, home, on(), PAGE, "{}".to_owned()).await, []);
     }
 
     #[tokio::test]

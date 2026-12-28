@@ -1,9 +1,12 @@
 //! `core.households`, managed in instance scope.
 
+use std::collections::BTreeMap;
+
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use stube_sdk::HouseholdId;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::{Db, DbError, InstanceTx};
 
@@ -53,6 +56,35 @@ impl From<sqlx::Error> for HouseholdError {
     fn from(error: sqlx::Error) -> Self {
         Self::Db(DbError::Sqlx(error))
     }
+}
+
+/// The display names of those `accounts` that are members of `household` now; the
+/// others are absent. Accounts are readable in instance scope only, so a household
+/// transaction cannot answer this.
+///
+/// # Errors
+///
+/// When the database fails.
+pub async fn member_names(
+    db: &Db,
+    household: HouseholdId,
+    accounts: &[Uuid],
+) -> Result<BTreeMap<Uuid, String>, DbError> {
+    if accounts.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut tx = db.instance_tx().await?;
+    let names: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT a.id, a.display_name FROM core.accounts a \
+         JOIN core.memberships m ON m.account_id = a.id \
+         WHERE m.household_id = $1 AND a.id = ANY($2)",
+    )
+    .bind(household.uuid())
+    .bind(accounts)
+    .fetch_all(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(names.into_iter().collect())
 }
 
 /// `name` trimmed, when 1 to 200 characters without control characters remain.

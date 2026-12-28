@@ -15,7 +15,7 @@ import 'package:photos/backup/phone_albums_run.dart';
 
 const _scope = AccountScope(server: 'https://home.example', account: 'ada');
 
-final class _Library implements LibraryAlbumSource {
+final class _Library implements LibraryAlbumSource, SharedAlbumSource {
   final contents = <String, Set<String>>{
     'camera': {'l1'},
     'trips': {'l2'},
@@ -42,6 +42,27 @@ final class _Library implements LibraryAlbumSource {
   };
 
   @override
+  Future<LibraryAccess> access() async => LibraryAccess.full;
+
+  @override
+  Future<List<LibraryAlbum>> sharedAlbums() async => const [
+    LibraryAlbum(id: 'party', name: 'party', count: 1),
+    LibraryAlbum(id: 'other', name: 'other', count: 1),
+  ];
+
+  @override
+  Stream<LibraryListing> sharedListing(Set<String> albumIds) =>
+      Stream.fromIterable([
+        if (albumIds.contains('party'))
+          LibraryListing(
+            localId: 's1',
+            kind: LibraryKind.photo,
+            modifiedAt: DateTime.utc(2026),
+            resources: const ['photo'],
+          ),
+      ]);
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -51,6 +72,9 @@ final class _Stube implements PhoneAlbumRemote {
 
   /// How many lookups answer that the server has not processed anything.
   var unprocessed = 0;
+
+  @override
+  Future<Set<String>> ownedIds() async => {...albums.keys};
 
   @override
   Future<Set<String>> ownedTitles() async {
@@ -95,7 +119,7 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  void chosen(List<String>? albums, {bool off = false}) =>
+  void chosen(List<String>? albums, {bool off = false, List<String>? shared}) =>
       File('${dir.path}/backup-setup.json').writeAsStringSync(
         jsonEncode({
           'version': off ? 4 : (albums == null ? 1 : 3),
@@ -114,6 +138,7 @@ void main() {
           'since': null,
           'confirmedAt': 0,
           'albums': ?albums,
+          'sharedAlbums': ?shared,
           if (off) 'off': true,
           if (off) 'resumeAutomatic': false,
         }),
@@ -131,6 +156,84 @@ void main() {
 
   Future<void> choose({required bool on}) =>
       PhoneAlbumRecord.of(dir).setEnabled(on: on);
+
+  test('names the albums that backup fills', () async {
+    void made() => File('${dir.path}/phone-albums.json').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'albums': {
+          for (final (phone, album, gone) in [
+            ('camera', 'stube:photos:album:1', false),
+            ('trips', 'stube:photos:album:2', false),
+            ('lost', 'stube:photos:album:3', true),
+          ])
+            phone: {
+              'key': phone,
+              'title': phone,
+              'album': album,
+              'gone': gone,
+              'added': <String>[],
+              'assets': <String>[],
+            },
+        },
+      }),
+    );
+    Future<Set<String>> fed() =>
+        albumsFedByBackup(dir, _scope, source: library);
+
+    made();
+    expect(await fed(), isEmpty, reason: 'no backup set up');
+
+    chosen(['camera', 'lost']);
+    expect(await fed(), {'stube:photos:album:1'});
+
+    chosen(null);
+    expect(await fed(), isEmpty, reason: 'all photos: off unless chosen');
+    await choose(on: true);
+    expect(await fed(), {'stube:photos:album:1', 'stube:photos:album:2'});
+
+    chosen(null, off: true);
+    expect(await fed(), isEmpty, reason: 'backup is off');
+  });
+
+  test('unreadable_album_record_is_not_an_empty_result', () async {
+    chosen(['camera']);
+    File('${dir.path}/phone-albums.json').writeAsStringSync('not json');
+    await expectLater(
+      albumsFedByBackup(dir, _scope, source: library),
+      throwsA(isA<PhoneAlbumsUnreadable>()),
+    );
+  });
+
+  test('with all photos an unticked shared album is not filled', () async {
+    File('${dir.path}/phone-albums.json').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'albums': {
+          for (final (phone, album) in [
+            ('camera', 'stube:photos:album:1'),
+            ('party', 'stube:photos:album:2'),
+            ('other', 'stube:photos:album:3'),
+          ])
+            phone: {
+              'key': phone,
+              'title': phone,
+              'album': album,
+              'gone': false,
+              'added': <String>[],
+              'assets': <String>[],
+            },
+        },
+      }),
+    );
+    await choose(on: true);
+    chosen(null, shared: ['party']);
+
+    expect(await albumsFedByBackup(dir, _scope, source: library), {
+      'stube:photos:album:1',
+      'stube:photos:album:2',
+    });
+  });
 
   test('only the selected albums appear', () async {
     chosen(['camera']);
@@ -153,6 +256,24 @@ void main() {
     await appear();
 
     expect(stube.albums.keys, ['camera', 'trips']);
+  });
+
+  test('a ticked shared album appears like a selected one', () async {
+    chosen([], shared: ['party']);
+
+    await appearPhoneAlbums(
+      durable: dir,
+      scope: _scope,
+      source: library,
+      uploaded: () async => {'s1': 'h3'},
+      deviceName: 'Pixel',
+      remote: stube,
+      stopped: () => false,
+    );
+
+    expect(stube.albums, {
+      'party': {'asset-h3'},
+    });
   });
 
   test('an automatic group never becomes an album', () async {

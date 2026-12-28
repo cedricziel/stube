@@ -38,6 +38,7 @@ pub(crate) fn required(entry: &RouteEntry, method: &http::Method) -> Vec<String>
         // Only the extra scopes; the handler checks the rest.
         ScopeLevel::ExtraOnly => None,
         ScopeLevel::Read => Some("read"),
+        ScopeLevel::Submit => Some("submit"),
         // `resolve` never answers `ByMethod`; a newer level is treated as a write.
         _ => Some("write"),
     };
@@ -113,6 +114,16 @@ mod tests {
     fn modules() -> Vec<TestModule> {
         vec![
             TestModule::new("files", |c| {
+                c.add(
+                    RouteSpec::new(
+                        1,
+                        Method::POST,
+                        "/submissions",
+                        post(|| async { "received" }),
+                        Operation::new(),
+                    )
+                    .with_meta(RouteMeta::rest(&Method::POST).with_scope(ScopeLevel::Submit)),
+                );
                 c.add(RouteSpec::new(
                     1,
                     Method::GET,
@@ -167,6 +178,7 @@ mod tests {
         let verifiers = Verifiers::builder()
             .token(Arc::new(
                 FakeVerifier::default()
+                    .accept("submit", user("s", &["files:submit"]))
                     .accept("reader", user("r", &["files:read"]))
                     .accept("core", user("c", &["core:read", "core:write"]))
                     .accept("admin", user("a", &["openid", "instance:admin"])),
@@ -183,6 +195,28 @@ mod tests {
                 &crate::testing::rate_limits(),
                 &crate::testing::idempotency(),
             )
+    }
+
+    #[tokio::test]
+    async fn submit_scope_is_route_specific() {
+        for (method, path, token, expected) in [
+            ("POST", "submissions", "submit", StatusCode::OK),
+            ("GET", "items", "submit", StatusCode::FORBIDDEN),
+            ("POST", "items", "submit", StatusCode::FORBIDDEN),
+            ("POST", "submissions", "reader", StatusCode::FORBIDDEN),
+        ] {
+            let (status, _, body) = send(
+                app(),
+                method,
+                &format!("/api/files/v1/{path}"),
+                &[
+                    ("authorization", &format!("Bearer {token}")),
+                    ("idempotency-key", r#""upload""#),
+                ],
+            )
+            .await;
+            assert_eq!(status, expected, "{body}");
+        }
     }
 
     #[tokio::test]

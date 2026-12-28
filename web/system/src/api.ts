@@ -68,14 +68,24 @@ export interface Discovery {
   readonly search?: { readonly languages?: readonly string[] };
 }
 
+/** The server's discovery document; throws when it cannot be read. */
+export async function readDiscovery(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<Discovery> {
+  const response = await api.fetch("/.well-known/stube", { signal });
+  if (!response.ok)
+    throw problem(`The server answered ${String(response.status)}`, response);
+  return (await response.json()) as Discovery;
+}
+
 /** The server's discovery document, or an empty one when it cannot be read. */
 export async function discover(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<Discovery> {
   try {
-    const response = await api.fetch("/.well-known/stube", { signal });
-    return response.ok ? ((await response.json()) as Discovery) : {};
+    return await readDiscovery(api, signal);
   } catch {
     return {};
   }
@@ -233,10 +243,10 @@ export class RetryKey {
 
 /**
  * `POST /api/v1/exports` and `GET /api/v1/exports/{id}`: the statuses of core-foundation's
- * `core.exports`; `download_url` on a complete export is assumed.
+ * `core.exports`. `download` is the archive's URL, present once the export is complete.
  */
 export interface Export {
   readonly id: string;
   readonly status: "pending" | "running" | "complete" | "failed";
-  readonly download_url?: string;
+  readonly download?: string;
 }

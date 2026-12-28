@@ -1,0 +1,12 @@
+{
+  "name": "stube-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "github-slugger": "2.0.0",
+    "marked": "18.4.4"
+  }
+}

@@ -16,6 +16,7 @@ use stube_sdk::{
 use time::OffsetDateTime;
 
 use super::{ApiHandle, Route, account_of, account_problem, authorize, json, own_scope, permitted};
+use crate::accounts::AccountError;
 use crate::config::HouseholdCreation;
 use crate::household::{HouseholdInfo, Member};
 
@@ -40,6 +41,12 @@ pub(super) fn routes() -> Vec<Route> {
             "/household/members",
             "listHouseholdMembers",
             get(members),
+        ),
+        (
+            Method::GET,
+            "/household/former-members",
+            "listFormerHouseholdMembers",
+            get(former_members),
         ),
         (
             Method::PATCH,
@@ -85,13 +92,13 @@ type RecoveryRow = (
     uuid::Uuid,
     uuid::Uuid,
     Option<String>,
-    uuid::Uuid,
+    Option<uuid::Uuid>,
     Option<String>,
     OffsetDateTime,
     Option<OffsetDateTime>,
 );
 
-/// `GET /household/audit/recoveries`: the recovery links an instance admin issued for an
+/// `GET /household/audit/recoveries`: the recovery links issued, by an instance admin or on the server host, for an
 /// account that is (or was) a member of this household (design.md §3, `accounts` spec).
 async fn recovery_audit(
     State(ctx): State<ModuleCtx>,
@@ -138,7 +145,7 @@ async fn recovery_audit(
                 RecoveryBody {
                     id,
                     account: named(account, account_name),
-                    issued_by: named(issued_by, issuer_name),
+                    issued_by: issued_by.and_then(|id| named(id, issuer_name)),
                     issued_at,
                     used_at,
                 }
@@ -287,6 +294,7 @@ async fn remove(
 #[derive(Serialize)]
 struct MemberBody {
     id: AccountId,
+    kind: &'static str,
     username: String,
     display_name: String,
     /// Shown to owners and admins only.
@@ -298,6 +306,7 @@ impl MemberBody {
     fn new(member: Member, show_email: bool) -> Self {
         Self {
             id: member.id,
+            kind: member.kind.as_str(),
             username: member.username,
             display_name: member.display_name,
             email: member.email.filter(|_| show_email),
@@ -311,22 +320,79 @@ async fn members(
     Extension(handle): Extension<ApiHandle>,
     principal: Principal,
 ) -> Result<Json<Value>, Problem> {
-    let household = authorize(&ctx, &principal, "view_members").await?;
-    let (_, show_email) = permitted(&ctx, &principal, "manage_members").await?;
-    let items: Vec<MemberBody> = handle
+    handle.household_members(&ctx, &principal).await.map(Json)
+}
+
+impl ApiHandle {
+    /// Returns the current household roster for REST and MCP.
+    ///
+    /// # Errors
+    ///
+    /// Denies callers without household roster access and
+    /// propagates failures reading the roster.
+    pub async fn household_members(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+    ) -> Result<Value, Problem> {
+        let household = authorize(ctx, principal, "view_members").await?;
+        let (_, show_email) = permitted(ctx, principal, "manage_members").await?;
+        let items: Vec<MemberBody> = self
+            .get()?
+            .households
+            .members(household)
+            .await
+            .map_err(account_problem)?
+            .into_iter()
+            .map(|m| MemberBody::new(m, show_email))
+            .collect();
+        Ok(json!({ "items": items, "next_cursor": null }))
+    }
+}
+
+/// `GET /household/former-members`: the accounts that left this household or were removed,
+/// are not members now and still exist, so that an owner can name them (`accounts` spec).
+async fn former_members(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<Json<Value>, Problem> {
+    let household = authorize(&ctx, &principal, "own").await?;
+    let mut tx = handle
         .get()?
-        .households
-        .members(household)
+        .db
+        .instance_tx()
         .await
-        .map_err(account_problem)?
+        .map_err(|error| Problem::internal(&error))?;
+    let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
+        "SELECT a.id, a.display_name \
+         FROM core.join_blocks b \
+         JOIN core.accounts a ON a.id = b.account_id \
+         WHERE b.household_id = $1 AND b.reason IN ('left', 'removed') \
+           AND NOT EXISTS (SELECT 1 FROM core.memberships m \
+                 WHERE m.household_id = b.household_id AND m.account_id = b.account_id) \
+         ORDER BY a.display_name, a.id",
+    )
+    .bind(household)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit()
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let items = rows
         .into_iter()
-        .map(|m| MemberBody::new(m, show_email))
-        .collect();
+        .map(|(id, display_name)| {
+            AccountId::from_uuid(id)
+                .map(|id| NamedBody { id, display_name })
+                .map_err(|error| Problem::internal(&error))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(json!({ "items": items, "next_cursor": null })))
 }
 
 /// The member a path names; an id that is no account id names no member.
-fn target(id: &str) -> Result<AccountId, Problem> {
+pub(super) fn target(id: &str) -> Result<AccountId, Problem> {
     id.parse().map_err(|_| Problem::core(CoreProblem::NotFound))
 }
 
@@ -360,12 +426,22 @@ async fn change_role(
         .map_err(account_problem)?
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     // `Accounts` repeats the role rules under lock: the target's current
-    // role decides too, and the last owner stays.
-    services
-        .accounts
-        .change_role(household, actor, target, role)
-        .await
-        .map_err(account_problem)?;
+    // role decides too, and the last owner stays. A promotion outlives this
+    // sign-in, so it needs step-up; no other change does.
+    let accounts = &services.accounts;
+    match services.stepped_up(&principal).await {
+        Ok(_) => accounts
+            .change_role(household, actor, target, role)
+            .await
+            .map_err(account_problem)?,
+        Err(refused) => accounts
+            .change_role_without_promotion(household, actor, target, role)
+            .await
+            .map_err(|error| match error {
+                AccountError::Promotion => refused,
+                error => account_problem(error),
+            })?,
+    }
     member.role = role;
     // An owner who demoted themselves no longer sees emails.
     let show_email = target != actor || matches!(role, Role::Owner | Role::Admin);

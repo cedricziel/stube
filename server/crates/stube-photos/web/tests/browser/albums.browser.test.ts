@@ -90,6 +90,9 @@ async function openAt(
       return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 3, etag: '"b"' }] }));
     if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
       return Promise.resolve(json({ items: [tile(1), tile(2), tile(3)] }));
+    // The sidebar's reads are left empty: these tests are about the page's own list.
+    if (url.pathname === "/api/photos/v1/albums" && url.searchParams.has("limit"))
+      return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname === "/api/photos/v1/albums" && empty) return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname === "/api/photos/v1/albums") {
       if (url.searchParams.get("cursor") !== "c2")
@@ -110,21 +113,18 @@ const settled = async () => {
 };
 
 const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
-const optionAt = (index: number): HTMLElement => {
-  const found = options()[index];
-  if (!found) throw new Error(`no tile ${String(index)}`);
-  return found;
-};
+// By position, not by label: tiles whose previews are unavailable share theirs.
+const optionAt = (index: number) => page.getByRole("option").nth(index);
 const timeline = () => document.querySelector('[aria-label="Photo timeline"]');
 const albumsRegion = () => document.querySelector<HTMLElement>('section[aria-label="Albums"]');
 const navButton = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Photos sections"] button')].find(
-    (candidate) => candidate.textContent === label,
+    (candidate) => candidate.textContent.trim() === label,
   );
 
 /** Tabs on through the album tiles (each is a button now) to "Show more albums". */
 async function tabToShowMore(): Promise<void> {
-  for (let stop = 0; stop < 12; stop += 1) {
+  for (let stop = 0; stop < 13; stop += 1) {
     if (document.activeElement?.textContent.trim() === "Show more albums") return;
     await userEvent.tab();
   }
@@ -137,10 +137,12 @@ describe("Albums at desktop width", () => {
       expect(document.body.textContent).toContain("Album 2");
     });
 
+    for (const label of ["Timeline", "Favourites", "Archive", "+", "All albums", "Phone backups"]) {
+      await userEvent.tab();
+      expect(document.activeElement?.textContent.trim()).toBe(label);
+    }
     await userEvent.tab();
-    expect(document.activeElement).toBe(navButton("Timeline"));
-    await userEvent.tab();
-    expect(document.activeElement).toBe(navButton("Albums"));
+    expect(document.activeElement?.textContent.trim()).toBe("Review suggestion");
     await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("New album");
     await userEvent.tab();
@@ -182,8 +184,9 @@ describe("Albums at desktop width", () => {
     });
     expect(document.body.textContent).toContain("All albums shown");
 
+    // Back from the page's first control is the sidebar.
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(document.activeElement).toBe(navButton("Albums"));
+    expect(document.activeElement?.closest("nav[aria-label='Photos sections']")).not.toBeNull();
   });
 
   it("final_show_more_does_not_steal_focus_after_moving_away", async () => {
@@ -198,8 +201,8 @@ describe("Albums at desktop width", () => {
     await tabToShowMore();
     expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
     await userEvent.keyboard("{Enter}");
-    navButton("Albums")?.focus();
-    expect(document.activeElement).toBe(navButton("Albums"));
+    navButton("All albums")?.focus();
+    expect(document.activeElement).toBe(navButton("All albums"));
 
     release();
 
@@ -207,7 +210,7 @@ describe("Albums at desktop width", () => {
       expect(document.body.textContent).toContain("Album 4");
     });
     await settled();
-    expect(document.activeElement).toBe(navButton("Albums"));
+    expect(document.activeElement).toBe(navButton("All albums"));
     expect(document.body.textContent).not.toContain("All albums shown");
   });
 
@@ -225,7 +228,6 @@ describe("Albums at desktop width", () => {
       expect(document.querySelector("dialog[open]")).not.toBeNull();
     });
     const active = timeline()?.getAttribute("aria-activedescendant");
-    const fetched = requests.length;
 
     ctx.navigate("/albums");
 
@@ -238,11 +240,16 @@ describe("Albums at desktop width", () => {
     await waitFor(() => {
       expect(region?.contains(document.activeElement)).toBe(true);
     });
+    // The closed viewer may have asked for its picture late; only the key's requests count.
+    await settled();
+    const fetched = requests.length;
     await userEvent.keyboard("{ArrowRight}");
+    await settled();
     expect(timeline()?.getAttribute("aria-activedescendant")).toBe(active);
     expect(requests.slice(fetched).filter((path) => path.includes("/assets/"))).toEqual([]);
+    // Back from the page's first control is the sidebar.
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(document.activeElement).toBe(navButton("Albums"));
+    expect(document.activeElement?.closest("nav[aria-label='Photos sections']")).not.toBeNull();
     await userEvent.click(page.getByRole("button", { name: "Timeline" }));
     expect(ctx.calls.navigate.at(-1)?.path).toBe("/");
     expect(navButton("Timeline")?.getAttribute("aria-current")).toBe("page");
@@ -280,9 +287,7 @@ describe("Albums at desktop width", () => {
       expect(document.body.textContent).toContain("Album 2");
     });
 
-    await userEvent.tab();
-    await userEvent.tab();
-    await userEvent.tab();
+    for (let stop = 0; stop < 8; stop += 1) await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("New album");
     await userEvent.keyboard("{Enter}");
     await waitFor(() => {
@@ -337,7 +342,7 @@ describe("Albums at desktop width", () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain("No albums yet");
     });
-    await userEvent.click(page.getByRole("button", { name: "New album" }));
+    await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
     await waitFor(() => {
       expect(document.querySelector("dialog[open]")).not.toBeNull();
     });
@@ -385,7 +390,7 @@ describe("Albums at desktop width", () => {
       await waitFor(() => {
         expect(document.body.textContent).toContain("Album 2");
       });
-      await userEvent.click(page.getByRole("button", { name: "New album" }));
+      await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
       await waitFor(() => {
         expect(dialogOpen()).not.toBeNull();
       });
@@ -449,7 +454,7 @@ describe("Albums at desktop width", () => {
       expect(document.activeElement?.matches("[data-album-id]")).toBe(false);
 
       // The next dialog closed by Cancel gives focus back to its opener, not to that old tile.
-      await userEvent.click(page.getByRole("button", { name: "New album" }));
+      await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
       await waitFor(() => {
         expect(dialogOpen()).not.toBeNull();
       });
@@ -465,7 +470,7 @@ describe("Albums at desktop width", () => {
       const mock = held();
       const app = await submitAndForceClose(mock.create);
 
-      await userEvent.click(page.getByRole("button", { name: "New album" }));
+      await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
       await waitFor(() => {
         expect(dialogOpen()).not.toBeNull();
       });

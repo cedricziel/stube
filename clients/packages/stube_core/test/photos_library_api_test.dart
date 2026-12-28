@@ -132,12 +132,13 @@ void main() {
             ],
           }),
           200,
-          headers: {'content-type': 'application/json'},
+          headers: {'content-type': 'application/json', 'etag': '"body-tag"'},
         );
       }),
     );
 
     final contents = await api.getTimelineBucket(key: '2026-07');
+    expect(photosTimelineBucketEtag(contents), 'body-tag');
 
     expect(contents.items.single.id, assetId);
     expect(requests.single.url.path, '/api/photos/v1/timeline/buckets/2026-07');

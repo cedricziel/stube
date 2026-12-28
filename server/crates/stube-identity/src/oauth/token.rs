@@ -5,11 +5,11 @@
 //!
 //! Every grant runs in one instance transaction that consumes what it is
 //! given (the code, or the presented refresh token) before anything is
-//! issued, so a replayed code or a reused refresh token is noticed even
-//! under concurrency and revokes the whole refresh family, whose ID is the
-//! `sid` of every access token it issued. Tokens are signed before the
-//! transaction commits, with keys loaded before it starts, so a signing
-//! failure consumes nothing.
+//! issued, so a replayed code or a reused refresh token (other than a retry
+//! after a lost reply, `rotation`) is noticed even under concurrency and
+//! revokes the whole refresh family, whose ID is the `sid` of every access
+//! token it issued. Tokens are signed before the transaction commits, with
+//! keys loaded before it starts, so a signing failure consumes nothing.
 //!
 //! Errors use the RFC 6749 §5.2 JSON form; only rate limiting answers with
 //! 429 `urn:stube:problem:rate-limited`.
@@ -54,6 +54,7 @@ use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
 mod exchange;
 mod handoff;
 mod revocation;
+mod rotation;
 
 use exchange::{Exchange, Subject};
 
@@ -246,8 +247,17 @@ impl Form {
 }
 
 /// Username, display name, email, whether it is verified, whether the
-/// account is an instance admin, and its role in the household.
-type StandingRow = (String, String, Option<String>, bool, bool, Option<String>);
+/// account is an instance admin, its role in the household, and when the
+/// household signed it out.
+type StandingRow = (
+    String,
+    String,
+    Option<String>,
+    bool,
+    bool,
+    Option<String>,
+    Option<OffsetDateTime>,
+);
 
 /// The account behind a grant, as it stands now.
 pub(crate) struct Standing {
@@ -256,9 +266,16 @@ pub(crate) struct Standing {
     display_name: String,
     email: Option<String>,
     email_verified: bool,
+    signed_out_at: Option<OffsetDateTime>,
 }
 
 impl Standing {
+    /// Whether the household still accepts a sign-in at `auth_time`; see
+    /// [`crate::sign_out::accepts`].
+    pub(crate) fn accepts(&self, auth_time: Option<OffsetDateTime>) -> bool {
+        crate::sign_out::accepts(self.signed_out_at, auth_time)
+    }
+
     /// `scopes` without `core:admin` unless the live role allows it.
     pub(crate) fn allowed(&self, scopes: Vec<String>) -> Vec<String> {
         scopes::for_role(scopes, self.role)
@@ -283,9 +300,12 @@ pub(crate) struct Issued {
     pub nonce: Option<String>,
     /// When the grant was decided; the tokens' `iat`.
     pub at: OffsetDateTime,
-    /// The access token expires no later than this (an exchanged one
-    /// never outlives its subject).
-    pub not_after: Option<OffsetDateTime>,
+    /// The access token's answer time ([`AccessClaims::answered_at`]), which
+    /// sets its expiry: an exchanged one has its subject's, one from a refresh
+    /// retry is later than any before it.
+    ///
+    /// [`AccessClaims::answered_at`]: crate::tokens::jwt::AccessClaims::answered_at
+    pub answered_at: OffsetDateTime,
     pub refresh: Option<OpaqueToken>,
     pub standing: Standing,
 }
@@ -315,6 +335,7 @@ struct CodeRow {
     used_at: Option<OffsetDateTime>,
     family_id: Option<Uuid>,
     amr: Vec<String>,
+    session_id: Uuid,
 }
 
 #[derive(sqlx::FromRow)]
@@ -332,9 +353,25 @@ struct FamilyRow {
     /// The presented token's.
     idle_expires_at: OffsetDateTime,
     rotated_at: Option<OffsetDateTime>,
+    /// The answer time of the family's last refresh retry.
+    retried_at: Option<OffsetDateTime>,
 }
 
 impl FamilyRow {
+    /// [`FamilyRow::of`] once no other request holds `token`, which stays
+    /// locked. Read the clock after this, not before: it may have waited.
+    async fn locked(
+        tx: &mut InstanceTx,
+        token: &OpaqueToken,
+        client: &Client,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        sqlx::query("SELECT 1 FROM core.refresh_tokens WHERE token_hash = $1 FOR UPDATE")
+            .bind(token.hash().as_bytes().as_slice())
+            .execute(tx.conn())
+            .await?;
+        Self::of(tx, token, client).await
+    }
+
     /// The family of the refresh token `token` if it was issued to
     /// `client`, whatever its state.
     async fn of(
@@ -345,7 +382,7 @@ impl FamilyRow {
         sqlx::query_as(
             "SELECT f.id, f.client_id, f.account_id, f.household_id, f.resource, f.scopes, \
                f.auth_time, f.absolute_expires_at, f.revoked_at, f.amr, \
-               t.idle_expires_at, t.rotated_at \
+               t.idle_expires_at, t.rotated_at, f.retried_at \
              FROM core.refresh_tokens t JOIN core.refresh_families f ON f.id = t.family_id \
              WHERE t.token_hash = $1 AND f.client_id = $2",
         )
@@ -359,6 +396,39 @@ impl FamilyRow {
     /// family ends.
     fn expires_at(&self) -> OffsetDateTime {
         self.idle_expires_at.min(self.absolute_expires_at)
+    }
+
+    /// Refuses a refresh or exchange at `now` when the server clock was set
+    /// back since the token was rotated or last retried: an access token dated
+    /// after those would outlive its ten minutes by as much. After a small
+    /// correction the app keeps its token and asks again once the clock has
+    /// caught up; after a larger one it signs in again.
+    fn check_clock(&self, now: OffsetDateTime) -> Result<(), Failure> {
+        let ahead = self
+            .retried_at
+            .max(self.rotated_at)
+            .map_or(Duration::ZERO, |at| at - now);
+        if ahead <= rotation::MAX_AHEAD {
+            Ok(())
+        } else if ahead <= TOKEN_LIFETIME {
+            tracing::warn!(sid = %self.id, ahead = %ahead, "refresh delayed: the clock was set back");
+            Err(Failure::OAuth {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                error: "temporarily_unavailable",
+                description: "the server clock was set back; try again later",
+            })
+        } else if self.rotated_at.is_none() {
+            Err(invalid_grant("the server clock was set back"))
+        } else {
+            // Too far for a retry, so the caller treats it as reuse.
+            Ok(())
+        }
+    }
+
+    /// The answer time of an access token issued at `now`: never before the
+    /// last retry's, which may be a moment ahead.
+    fn answer_time(&self, now: OffsetDateTime) -> OffsetDateTime {
+        self.retried_at.map_or(now, |at| at.max(now))
     }
 }
 
@@ -566,7 +636,7 @@ impl TokenEndpoint {
         let mut tx = self.0.db.instance_tx().await?;
         let row: Option<CodeRow> = sqlx::query_as(
             "SELECT client_id, account_id, household_id, redirect_uri, code_challenge, resource, \
-               scopes, nonce, auth_time, expires_at, used_at, family_id, amr \
+               scopes, nonce, auth_time, expires_at, used_at, family_id, amr, session_id \
              FROM core.authorization_codes WHERE code_hash = $1 FOR UPDATE",
         )
         .bind(hash.as_bytes().as_slice())
@@ -588,7 +658,14 @@ impl TokenEndpoint {
         if row.client_id != client.id {
             return Err(invalid_grant("the code is not valid"));
         }
-        let standing = standing(&mut tx, row.account_id, row.household_id).await?;
+        // Locks the sign-in, so ending it waits for the family begun here.
+        let signed_in: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM core.sessions WHERE id = $1 FOR KEY SHARE")
+                .bind(row.session_id)
+                .fetch_optional(tx.conn())
+                .await?;
+        let at = Some(row.auth_time);
+        let standing = standing_since(&mut tx, row.account_id, row.household_id, at).await?;
         let refused = if row.expires_at <= now {
             Some(invalid_grant("the code has expired"))
         } else if row.redirect_uri != redirect_uri {
@@ -597,6 +674,8 @@ impl TokenEndpoint {
             Some(invalid_grant("code_verifier does not match"))
         } else if standing.is_none() {
             Some(invalid_grant("the account may no longer use this grant"))
+        } else if signed_in.is_none() {
+            Some(invalid_grant("the sign-in behind the code has ended"))
         } else if caller == Caller::Web && row.resource != self.api_resource() {
             Some(invalid_grant("the code is not for the API"))
         } else {
@@ -644,7 +723,7 @@ impl TokenEndpoint {
                     amr: row.amr,
                     nonce: row.nonce,
                     at: now,
-                    not_after: None,
+                    answered_at: now,
                     refresh,
                     standing,
                 },
@@ -655,9 +734,6 @@ impl TokenEndpoint {
         Ok(granted)
     }
 
-    /// Rotates the `presented` refresh token of `client`, which may use the
-    /// grant, narrowing the scopes to `requested` if given. Signing happens
-    /// before the transaction commits, like for codes.
     /// Rebinds a `stube-web` refresh token, and the family behind it, to
     /// `household` by the token exchange (RFC 8693, design "Token exchange"):
     /// the presented token is rotated and the new one is issued for the target.
@@ -683,6 +759,12 @@ impl TokenEndpoint {
         .await
     }
 
+    /// Rotates the `presented` refresh token of `client`, which may use the
+    /// grant, narrowing the scopes to `requested` if given. Signing happens
+    /// before the transaction commits, like for codes.
+    ///
+    /// A token rotated moments ago is accepted again while its successor is
+    /// unused, for an app that never got the reply (`rotation`).
     pub(crate) async fn refresh_grant(
         &self,
         client: &Client,
@@ -694,13 +776,12 @@ impl TokenEndpoint {
         let Some(token) = OpaqueToken::parse(OpaqueKind::Refresh, presented) else {
             return Err(invalid_grant("the refresh token is not valid"));
         };
-        let hash = token.hash();
-        let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
         // Another client's token is refused without touching it.
-        let Some(family) = FamilyRow::of(&mut tx, &token, client).await? else {
+        let Some(family) = FamilyRow::locked(&mut tx, &token, client).await? else {
             return Err(invalid_grant("the refresh token is not valid"));
         };
+        let now = self.0.clock.now();
         if caller == Caller::Web && family.resource != self.api_resource() {
             return Err(invalid_grant("the refresh token is not for the API"));
         }
@@ -712,6 +793,7 @@ impl TokenEndpoint {
         if family.rotated_at.is_none() && family.expires_at() <= now {
             return Err(invalid_grant("the refresh token has expired"));
         }
+        family.check_clock(now)?;
         let narrowed: Option<Vec<String>> = match requested {
             Some(requested) => {
                 let scopes: Vec<String> = requested
@@ -726,24 +808,24 @@ impl TokenEndpoint {
             }
             None => None,
         };
-        // Exactly one request rotates a token; a second one waits for the
-        // first to commit and then finds nothing to rotate.
-        let rotated = sqlx::query(
-            "UPDATE core.refresh_tokens SET rotated_at = $2 \
-             WHERE token_hash = $1 AND rotated_at IS NULL",
-        )
-        .bind(hash.as_bytes().as_slice())
-        .bind(now)
-        .execute(tx.conn())
-        .await?
-        .rows_affected();
-        if rotated == 0 {
+        let retried = if rotation::rotate(&mut tx, &token, now).await? {
+            None
+        } else if family.expires_at() > now
+            && let Some(retry) = rotation::retry(&mut tx, &token, family.id, now).await?
+        {
+            Some(retry)
+        } else {
             revoke_family(&mut tx, family.id, now).await?;
             tx.commit().await?;
             tracing::warn!(client = %client.id, sid = %family.id, "refresh token reused; family revoked");
             return Err(invalid_grant("the refresh token was already used"));
-        }
-        let Some(standing) = standing(&mut tx, family.account_id, family.household_id).await?
+        };
+        let answered_at = retried
+            .as_ref()
+            .map_or_else(|| family.answer_time(now), |retry| retry.answered_at);
+        let at = Some(family.auth_time);
+        let Some(standing) =
+            standing_since(&mut tx, family.account_id, family.household_id, at).await?
         else {
             revoke_family(&mut tx, family.id, now).await?;
             tx.commit().await?;
@@ -752,6 +834,7 @@ impl TokenEndpoint {
         // `core:admin` follows the live role.
         let scopes = standing.allowed(narrowed.unwrap_or(family.scopes));
         let refresh = insert_refresh(&mut tx, family.id, now, family.absolute_expires_at).await?;
+        rotation::answered_with(&mut tx, &token, &refresh).await?;
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
             .sign_tokens(
@@ -766,7 +849,7 @@ impl TokenEndpoint {
                     amr: family.amr,
                     nonce: None,
                     at: now,
-                    not_after: None,
+                    answered_at,
                     refresh: Some(refresh),
                     standing,
                 },
@@ -774,6 +857,9 @@ impl TokenEndpoint {
             )
             .await?;
         tx.commit().await?;
+        if let Some(retry) = retried {
+            tracing::info!(client = %client.id, sid = %family.id, retry = retry.count, "refresh retried after a lost reply");
+        }
         Ok(granted)
     }
 
@@ -801,9 +887,7 @@ impl TokenEndpoint {
         };
         let access_key = self.0.keys.active(KeyAlg::EdDSA).await?;
         let mut claims = access.claims(now);
-        if let Some(not_after) = issued.not_after {
-            claims.exp = claims.exp.min(not_after.unix_timestamp());
-        }
+        claims.exp = (issued.answered_at + TOKEN_LIFETIME).unix_timestamp();
         let expires_in = claims.exp - now.unix_timestamp();
         let access_token = sign(&access_key, ACCESS_TYP, &claims)?;
         let mut id_token = None;
@@ -1060,6 +1144,19 @@ fn offers_refresh(client: &Client, scopes: &[String]) -> bool {
         && (client.kind == ClientKind::FirstParty || scopes.iter().any(|s| s == "offline_access"))
 }
 
+/// [`standing`] for a credential from a sign-in at `auth_time`: also `None`
+/// when the household signed the member out since. App passwords and personal
+/// access tokens come from no sign-in, so they ask [`standing`].
+pub(crate) async fn standing_since(
+    tx: &mut InstanceTx,
+    account: AccountId,
+    household: Option<HouseholdId>,
+    auth_time: Option<OffsetDateTime>,
+) -> Result<Option<Standing>, sqlx::Error> {
+    let standing = standing(tx, account, household).await?;
+    Ok(standing.filter(|s| s.accepts(auth_time)))
+}
+
 /// The account's standing for a grant bound to `household`: active, and a
 /// member of that live household (or, without a household, still an
 /// instance admin). `None` when the grant may no longer be used.
@@ -1074,14 +1171,18 @@ pub(crate) async fn standing(
                   JOIN core.households h ON h.id = m.household_id \
                   LEFT JOIN core.household_settings s ON s.household_id = h.id \
                  WHERE m.account_id = a.id AND m.household_id = $2 \
-                   AND h.deleted_at IS NULL AND s.suspended_at IS NULL) \
+                   AND h.deleted_at IS NULL AND s.suspended_at IS NULL), \
+               (SELECT m.signed_out_at FROM core.memberships m \
+                 WHERE m.account_id = a.id AND m.household_id = $2) \
              FROM core.accounts a WHERE a.id = $1 AND a.status = 'active'",
     )
     .bind(account)
     .bind(household)
     .fetch_optional(tx.conn())
     .await?;
-    let Some((username, display_name, email, email_verified, instance_admin, role)) = row else {
+    let Some((username, display_name, email, email_verified, instance_admin, role, signed_out_at)) =
+        row
+    else {
         return Ok(None);
     };
     let role = role.as_deref().and_then(parse_role);
@@ -1095,6 +1196,7 @@ pub(crate) async fn standing(
         display_name,
         email,
         email_verified,
+        signed_out_at,
     }))
 }
 
@@ -1164,16 +1266,27 @@ pub(crate) async fn revoke_children(
     parent: Uuid,
     now: OffsetDateTime,
 ) -> Result<(), sqlx::Error> {
+    revoke_children_since(tx, parent, OffsetDateTime::UNIX_EPOCH, now).await
+}
+
+/// [`revoke_children`] for the families begun at `since` or later.
+async fn revoke_children_since(
+    tx: &mut InstanceTx,
+    parent: Uuid,
+    since: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "WITH revoked AS ( \
            UPDATE core.refresh_families SET revoked_at = $2 \
-           WHERE parent_sid = $1 AND revoked_at IS NULL RETURNING id) \
+           WHERE parent_sid = $1 AND revoked_at IS NULL AND created_at >= $4 RETURNING id) \
          INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
          SELECT id, $2, $3 FROM revoked ON CONFLICT (sid) DO NOTHING",
     )
     .bind(parent)
     .bind(now)
     .bind(now + REVOKED_SID_KEEP)
+    .bind(since)
     .execute(tx.conn())
     .await?;
     Ok(())

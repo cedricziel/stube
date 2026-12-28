@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:photo_manager/photo_manager.dart';
@@ -17,21 +18,46 @@ class PhotoKit {
       DarwinAsset(entity).hasAdjustments;
 
   /// The untouched photo or video, written to a temporary file.
-  Future<File?> originalFile(AssetEntity entity) =>
-      DarwinAsset(entity).getBaseFile();
+  Future<File?> originalFile(
+    AssetEntity entity, {
+    void Function()? onProgress,
+  }) => _reporting(
+    onProgress,
+    (handler) => DarwinAsset(entity).getBaseFile(progressHandler: handler),
+  );
 
   /// `originFile`: the rendered edit when there is one, else the resource itself; the Live
   /// Photo's video when [pairedVideo].
   Future<File?> currentFile(
     AssetEntity entity, {
     required bool pairedVideo,
-  }) async {
+    void Function()? onProgress,
+  }) => _reporting(onProgress, (handler) async {
     final path = await PhotoManagerPlugin().getFullFile(
       entity.id,
       isOrigin: true,
       subtype: pairedVideo ? entity.subtype : 0,
+      progressHandler: handler,
     );
     return path == null ? null : File(path);
+  });
+
+  // One for the app's life: the plugin keeps every handler's channel.
+  static PMProgressHandler? _progress;
+
+  // Runs [export], telling [onProgress] each time PhotoKit reports on the download.
+  Future<T> _reporting<T>(
+    void Function()? onProgress,
+    Future<T> Function(PMProgressHandler? handler) export,
+  ) async {
+    if (onProgress == null) return export(null);
+    final handler = _progress ??= PMProgressHandler();
+    final told = handler.stream.listen((_) => onProgress());
+    try {
+      return await export(handler);
+    } finally {
+      await told.cancel();
+    }
   }
 
   /// The file name of what [currentFile] stands for. It downloads nothing.
@@ -64,17 +90,43 @@ final class PhotoKitContent implements LibraryContent {
 
   var _swept = false;
 
+  /// The bytes, after an empty chunk for each report on an iCloud download: the whole file is
+  /// fetched first, and whoever limits a silent read can then tell that it moves.
   @override
   Stream<List<int>> open(String localId, String resource) async* {
-    final file = await _export(localId, resource);
+    final downloading = StreamController<List<int>>();
+    final export = _export(localId, resource, () {
+      if (!downloading.isClosed) downloading.add(const []);
+    });
+    unawaited(
+      export.then<void>(
+        (_) => downloading.close(),
+        onError: (Object _) => downloading.close(),
+      ),
+    );
+    var fetched = false;
     try {
-      yield* file.openRead();
+      yield* downloading.stream;
+      final file = await export;
+      fetched = true;
+      try {
+        yield* file.openRead();
+      } finally {
+        await _discard(file);
+      }
     } finally {
-      await _discard(file);
+      // Given up while downloading: the file that still arrives is not left behind.
+      if (!fetched) {
+        unawaited(export.then<void>(_discard, onError: (Object _) {}));
+      }
     }
   }
 
-  Future<File> _export(String localId, String resource) async {
+  Future<File> _export(
+    String localId,
+    String resource,
+    void Function() onProgress,
+  ) async {
     final paired = switch (resource) {
       'photo' || 'video' => false,
       'paired_video' => true,
@@ -93,8 +145,12 @@ final class PhotoKitContent implements LibraryContent {
       }
       final edited = await kit.isEdited(entity);
       file = paired || edited
-          ? await kit.currentFile(entity, pairedVideo: paired)
-          : await kit.originalFile(entity);
+          ? await kit.currentFile(
+              entity,
+              pairedVideo: paired,
+              onProgress: onProgress,
+            )
+          : await kit.originalFile(entity, onProgress: onProgress);
       if (file != null &&
           (!edited ||
               file.path.endsWith(

@@ -10,7 +10,7 @@ use crate::problem::Problem;
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
 /// the first release; changes before that release do not bump it.
-pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 13, 0);
+pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 26, 0);
 
 /// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
 /// capability fails, and declaring one the server does not provide aborts startup.
@@ -35,12 +35,14 @@ pub enum Capability {
     Authz,
     /// Outbound HTTP to the given hosts (reserved; no provider yet).
     HttpOutbound(Hosts),
-    /// User notifications (reserved; no provider yet).
+    /// User notifications (`ctx.notify()`).
     Notify,
     /// Outgoing mail (reserved; no provider yet).
     Mail,
     /// A per-module scratch directory (music design D16).
     Scratch,
+    /// Previews of the module's files (change `shared-thumbnails`).
+    Thumbnails,
     /// A capability given by name, as declared by components that cannot name the enum
     /// (WIT). A name that is not one of the above aborts startup.
     Named(&'static str),
@@ -61,6 +63,7 @@ impl Capability {
         Self::Notify,
         Self::Mail,
         Self::Scratch,
+        Self::Thumbnails,
     ];
 
     /// The capability's name, e.g. `db` or `http_outbound`. [`Capability::Named`] values
@@ -80,6 +83,7 @@ impl Capability {
             Self::Notify => "notify",
             Self::Mail => "mail",
             Self::Scratch => "scratch",
+            Self::Thumbnails => "thumbnails",
             Self::Named(name) => name,
         }
     }
@@ -277,6 +281,25 @@ pub trait Module: Send + Sync {
         _args: serde_json::Value,
     ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
         Box::pin(async { Err(Problem::core(crate::problem::CoreProblem::NotFound)) })
+    }
+
+    /// What to call the one object that a call of `action` changes, for the question that
+    /// the host asks a person before a destructive tool runs. Only needed when `args` do
+    /// not name the object by a global ID with an [`crate::ObjectResolver`].
+    ///
+    /// Read it as the caller and change nothing. A caller who may not read the object gets
+    /// the same answer whether it exists or not, such as the place that they named. The host
+    /// shows the text first, in quotes, on one line and shortened, so start with what the
+    /// person must not miss, such as which part changes. A global ID in the argument `id`
+    /// is taken for the same object and stands beside the text. Global IDs elsewhere in
+    /// `args` never replace it.
+    fn call_target<'a>(
+        &'a self,
+        _ctx: &'a dyn crate::mcp::ToolCallCtx,
+        _action: &'a str,
+        _args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
     }
 
     /// Reads one MCP resource this module owns.

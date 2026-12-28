@@ -21,6 +21,12 @@ class NativeServer extends http.BaseClient {
 
   final HouseholdServer households;
 
+  /// A small synthetic payload with the ZIP end marker the client checks.
+  static final zip = [80, 75, 3, 4, 80, 75, 5, 6, ...List.filled(18, 0)];
+  bool revokeDownload = false;
+  int downloadItems = 1;
+  Object? downloadRequest;
+
   /// Whether the manifest lists Photos for a household, and whether it authorizes the session.
   final photosEnabled = <String, bool>{homeId: true, cabinId: true};
   final photosAuthorized = <String, bool>{homeId: true, cabinId: true};
@@ -47,7 +53,14 @@ class NativeServer extends http.BaseClient {
   List<String> libraryIds = [photosAsset];
   String? existingAsset;
   String? unavailableAsset;
+  String? suggestion = 'stube:photos:album:$albumUuid';
+  DateTime expiry = DateTime.now().toUtc().add(const Duration(minutes: 2));
+  Completer<void>? holdSuggestion;
+  String albumRole = 'owner';
   bool secondAlbum = false;
+
+  /// Lists enough further albums for the list to have its filter.
+  bool manyAlbums = false;
   String albumDescription = '';
   String albumSort = 'taken_desc';
   String secondAlbumTitle = 'Winter';
@@ -75,12 +88,21 @@ class NativeServer extends http.BaseClient {
   Completer<void>? holdRename;
   final patches = <({String? match, String? key, Object? body})>[];
   bool denyAlbums = false;
+  int? albumReadStatus;
   bool denyAlbumContents = false;
   Completer<void>? holdAlbums;
   String? albumFilter;
   bool searchable = true;
+  List<Object>? tripHits;
+  int? searchFailure;
   bool denySearch = false;
   final searches = <Uri>[];
+
+  /// The searches without words: Home's list of recent files.
+  final browses = <Uri>[];
+
+  /// Answers the next search only once this completes.
+  Completer<void>? holdSearch;
 
   /// What `GET /me/session` says, overriding the token's account or household when set.
   String? sessionAccount;
@@ -119,7 +141,7 @@ class NativeServer extends http.BaseClient {
     'version': '0.1.0',
     'authorized': photosAuthorized[household] ?? true,
     'surface': {
-      'nav': {'name': 'Photos', 'icon': 'image'},
+      'nav': {'name': 'Photos', 'icon': 'photos'},
       'routes': ['/photos', '/photos/asset/{id}', '/photos/album/{id}'],
       'open_with': <Object>[],
       'share_targets': <Object>[],
@@ -128,12 +150,77 @@ class NativeServer extends http.BaseClient {
     'content_reads': <String>[],
   };
 
+  /// How many shared albums the count of new albums finds.
+  int newAlbums = 0;
+
+  /// Whether that count cannot be read.
+  bool countFails = false;
+
+  /// How often it was read.
+  int countReads = 0;
+
+  /// Whether discovery says the server has a notification list.
+  bool notifications = false;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
     final household = _claim(bearer);
     final path = request.url.path;
+    // The read that counts albums with something new: the only one that asks
+    // for 100 to a page. It stays out of [requests] and [albumFilter], which
+    // follow what the person opened.
+    if (path == '/api/photos/v1/albums' &&
+        request.method == 'GET' &&
+        request.url.queryParameters['limit'] == '100') {
+      if (request.url.queryParameters['filter'] != 'shared') {
+        return _json({'items': <Object>[]}, request);
+      }
+      countReads++;
+      if (countFails) return _problem(503, request);
+      return _json({
+        'items': [
+          for (var i = 0; i < newAlbums; i++)
+            {
+              'id': 'stube:photos:album:0190a000-0000-7000-8000-00000000000$i',
+              'owner': 'stube:identity:account:alex',
+              'role': 'viewer',
+              'title': 'New $i',
+              'description': '',
+              'count': 1,
+              'shared': true,
+              'never_opened': true,
+              'updated_at': '2026-01-01T00:00:00Z',
+            },
+        ],
+      }, request);
+    }
     requests.add((method: request.method, path: path, household: household));
+    const downloads = '/api/photos/v1/downloads';
+    final address = '$downloads/${'a' * 43}';
+    if (path == downloads && request.method == 'POST') {
+      downloadRequest = jsonDecode(await request.finalize().bytesToString());
+      return _reply(
+        201,
+        jsonEncode({
+          'download': address,
+          'items': downloadItems,
+          'bytes': zip.length,
+          'name': 'Hillside.zip',
+        }),
+        'application/json',
+        request,
+      );
+    }
+    if (path == address && request.method == 'GET') {
+      if (revokeDownload) return _problem(404, request);
+      return http.StreamedResponse(
+        Stream.value(zip),
+        200,
+        headers: {'content-type': 'application/zip'},
+        request: request,
+      );
+    }
     if (path == '/oauth/token' && revoked) {
       return _reply(
         400,
@@ -152,10 +239,18 @@ class NativeServer extends http.BaseClient {
             'openid-configuration':
                 '${request.url.origin}/.well-known/openid-configuration',
           },
+          if (notifications) 'notifications': {'href': '/api/v1/notifications'},
           if (searchable)
             'search': {
               'source_types': ['photos/asset'],
             },
+        }, request);
+      case '/api/photos/v1/album-handoff':
+        await holdSuggestion?.future;
+        if (suggestion == null) return _problem(404, request);
+        return _json({
+          'album': suggestion,
+          'expires_at': expiry.toIso8601String(),
         }, request);
       case '/api/photos/v1/albums':
         if (request.method == 'POST') {
@@ -211,9 +306,22 @@ class NativeServer extends http.BaseClient {
                 'shared': false,
                 'updated_at': '2026-01-01T00:00:00Z',
               },
+            for (var i = 10; i < 20 && manyAlbums; i++)
+              {
+                'id': 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3f0$i',
+                'role': 'owner',
+                'title': 'Zoo $i',
+                'description': '',
+                'count': 0,
+                'shared': false,
+                'updated_at': '2026-01-01T00:00:00Z',
+              },
           ],
         }, request);
       case '/api/photos/v1/albums/$albumUuid':
+        if (request.method == 'GET' && albumReadStatus != null) {
+          return _problem(albumReadStatus!, request);
+        }
         if (request.method == 'DELETE') {
           deletes++;
           await holdDelete?.future;
@@ -247,7 +355,7 @@ class NativeServer extends http.BaseClient {
         if (albumStatus != null) return _problem(albumStatus!, request);
         return _json({
           'id': 'stube:photos:album:$albumUuid',
-          'role': 'owner',
+          'role': albumRole,
           'title': albumTitle,
           'revision': revision,
           'description': albumDescription,
@@ -313,8 +421,22 @@ class NativeServer extends http.BaseClient {
           ],
         }, request);
       case '/api/v1/search':
-        searches.add(request.url);
+        (request.url.queryParameters.containsKey('query') ? searches : browses)
+            .add(request.url);
+        // What this request answers is fixed when it arrives, however long it is held.
+        final answer = tripHits;
+        final held = holdSearch;
+        holdSearch = null;
+        if (held != null) await held.future;
         if (denySearch) return _problem(403, request);
+        if (searchFailure case final status?) return _problem(status, request);
+        if (answer case final hits?) {
+          return _json({
+            'facets': <Object>[],
+            'facets_exact': true,
+            'items': hits,
+          }, request);
+        }
         return _json({
           'facets': <Object>[],
           'facets_exact': true,

@@ -49,6 +49,10 @@ async function openAt(width: number, route = "/", tiles = 60) {
   const requests: string[] = [];
   ctx.api.fetch = (path) => {
     const url = new URL(path, location.origin);
+    // The switch's number reads the shared list beside every visit; these tests are about the own one.
+    // The sidebar's reads, in the largest pages, are not the ones counted here.
+    if (url.searchParams.has("limit")) return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
+    if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
     requests.push(url.pathname);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(json({ buckets: [{ key: "2026-07", count: tiles, etag: '"b"' }] }));
@@ -75,7 +79,7 @@ const navEl = (): HTMLElement => {
   return only;
 };
 const navButton = (label: string) =>
-  [...navEl().querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label);
+  [...navEl().querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent.trim() === label);
 const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
 const grid = (): HTMLElement => {
   const found = document.querySelector<HTMLElement>('[aria-label="Photo timeline"]');
@@ -119,7 +123,7 @@ describe("Photos tabs at phone width", () => {
 
     grid().scrollTop = grid().scrollHeight;
     await waitFor(() => {
-      expect(options().at(-1)?.getAttribute("aria-label")).toContain("10:01:00");
+      expect(options().at(-1)?.getAttribute("aria-label")).toContain("10:01");
     });
     const last = options().at(-1)?.getBoundingClientRect();
     expect(last?.bottom).toBeLessThanOrEqual(top + 0.5);
@@ -165,7 +169,7 @@ describe("Photos tabs at phone width", () => {
     const atTop = () => navEl().getBoundingClientRect().top < host.top + 100;
 
     // Focus on the navigation moves to the same item in the other variant.
-    navButton("Albums")?.focus();
+    navButton("All albums")?.focus();
     await page.viewport(390, 844);
     await waitFor(() => {
       expect(atTop()).toBe(false);
@@ -186,7 +190,7 @@ describe("Photos tabs at phone width", () => {
       expect(atTop()).toBe(true);
     });
     expect(document.activeElement).toBe(heading);
-    expect(navButton("Albums")?.getAttribute("aria-current")).toBe("page");
+    expect(navButton("All albums")?.getAttribute("aria-current")).toBe("page");
     expect(albumRequests(requests)).toHaveLength(2);
     expect(document.body.textContent).toContain("Album 4");
   });

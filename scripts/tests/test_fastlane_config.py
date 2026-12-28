@@ -223,6 +223,35 @@ class FastlaneConfigTest(unittest.TestCase):
             with self.subTest(rejected=value):
                 self.assertFalse(accepts(value))
 
+    def test_mac_build_number_continues_across_version_bumps(self):
+        mac = FASTFILE.read_text().split("lane :hub_beta do", 1)[1]
+        lookup = mac.split("latest_testflight_build_number(", 1)[1].split(")", 1)[0]
+        self.assertIn('platform: "osx"', lookup)
+        self.assertNotIn("version:", lookup)
+        self.assertIn('app_version: version', mac)
+
+    def test_mac_lane_signs_and_verifies_the_sign_in_domain(self):
+        mac = FASTFILE.read_text().split("lane :hub_beta do", 1)[1]
+        self.assertIn('"CODE_SIGN_ENTITLEMENTS" => "Runner/AppStore.entitlements"', mac)
+        verify = mac.split("verify_mac.py", 1)[1].split("upload_to_testflight", 1)[0]
+        self.assertIn("SignedEntitlements.app_link_domain", verify)
+
+    def test_mac_testflight_dispatch(self):
+        step = signing_step("Build and upload the selected internal TestFlight build")
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        for app, command in [
+            ("mac", "mac hub_beta version:0.1.0"),
+            ("photos", "ios testflight version:0.1.0 app:photos"),
+            ("general", "ios testflight version:0.1.0 app:general"),
+        ]:
+            with self.subTest(app=app):
+                result = subprocess.run(
+                    ["bash", "-c", 'bundle() { echo "$@"; }\n' + script],
+                    env={"APP": app, "RELEASE_VERSION": "0.1.0", "PATH": "/usr/bin:/bin"},
+                    check=True, text=True, capture_output=True,
+                )
+                self.assertEqual(result.stdout.strip(), "exec fastlane " + command)
+
     def test_signing_workflow_testflight_request_check(self):
         script = textwrap.dedent(
             signing_step("Check the TestFlight request").split("run: |\n", 1)[1]
@@ -258,7 +287,10 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertEqual(0, check(**upload).returncode)
         self.assertEqual(0, check(**{**upload, "APP": "general"}).returncode)
 
+        self.assertEqual(0, check(**{**upload, "APP": "mac"}).returncode)
         failing = {
+            "mac without upload": {**manual_archive, "APP": "mac"},
+            "mac outside main": {**upload, "APP": "mac", "REF": "refs/heads/topic"},
             "version without opt-in": {**archive_only, "RELEASE_VERSION": "0.1.0"},
             "opt-in off main": {**upload, "REF": "refs/heads/ci/fastlane-apps"},
             "opt-in on push": {**upload, "EVENT": "push"},

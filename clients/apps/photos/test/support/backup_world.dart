@@ -60,7 +60,7 @@ LibraryAsset backupWorldPhoto(String id) => LibraryAsset(
 
 /// A library with bytes. It counts the enumerations that are open at once, so a test can say that
 /// two runs never read side by side, and can hold the read of an item.
-final class WorldLibrary implements LibraryAlbumSource {
+final class WorldLibrary implements LibraryAlbumSource, ChangeStampSource {
   WorldLibrary(this.items);
 
   List<LibraryAsset> items;
@@ -106,6 +106,13 @@ final class WorldLibrary implements LibraryAlbumSource {
 
   @override
   Stream<LibraryListing> listing() => assets().map(LibraryListing.of);
+
+  @override
+  Future<String?> changeStamp(Set<String> albums) async => [
+    for (final item in items)
+      '${item.localId}@${item.modifiedAt.millisecondsSinceEpoch}',
+    for (final id in albums) '$id:${members[id]?.length}',
+  ].join('|');
 
   @override
   Future<LibraryAsset?> named(String localId) async =>
@@ -175,6 +182,12 @@ final class WorldSpace implements StagingSpaceBridge {
 /// The synthetic phone and server of one test. Create it with [create] (or build it and await
 /// [ready] outside a widget test's fake clock) and [close] it at the end.
 final class BackupWorld {
+  /// The restores the server lists; null is a server that lists none.
+  List<Map<String, String>>? restores;
+
+  /// Holds back the answer to which files exist until it completes.
+  Completer<void>? holdExists;
+
   /// A world whose library holds a photo per id of [ids]. With [claimed] the server already holds
   /// every item's content, so a run links and sends nothing; without it, each is uploaded. Await
   /// [ready] before using [session].
@@ -187,6 +200,13 @@ final class BackupWorld {
     directories = AccountDirectories(Directory('${dir.path}/app'));
     network = MockClient.streaming((request, body) async {
       final path = request.url.path;
+      if (routes?.call(request.url) case final answer?) {
+        return http.StreamedResponse(
+          Stream.value(utf8.encode(jsonEncode(answer))),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
       // A continued backup is completed only after the household is asked for again.
       if (path == '/api/v1/me/households') {
         return http.StreamedResponse(
@@ -199,9 +219,30 @@ final class BackupWorld {
                     'name': 'Home',
                     'role': 'member',
                     'current': true,
+                    'restores': ?restores,
                   },
                 ],
                 'next_cursor': null,
+              }),
+            ),
+          ),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path == '/api/files/v1/nodes/exists') {
+        final ids =
+            ((jsonDecode(utf8.decode(await body.toBytes())) as Map)['ids']
+                    as List)
+                .cast<String>();
+        await holdExists?.future;
+        bool has(String id) => files.nodes.containsKey(id.split(':').last);
+        return http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              jsonEncode({
+                'exists': ids.where(has).toList(),
+                'gone': ids.where((id) => !has(id)).toList(),
               }),
             ),
           ),
@@ -266,6 +307,18 @@ final class BackupWorld {
   static String _albumId(int n) =>
       'stube:photos:album:01a26f42-61de-7532-a567-${'$n'.padLeft(12, '0')}';
 
+  static Map<String, Object?> _album(int n, String title) => {
+    'id': _albumId(n),
+    'title': title,
+    'description': '',
+    'cover': null,
+    'sort': 'taken_desc',
+    'revision': 1,
+    'role': 'owner',
+    'created_at': '2026-04-01T12:00:00Z',
+    'updated_at': '2026-04-01T12:00:00Z',
+  };
+
   http.StreamedResponse _photos(http.BaseRequest request, List<int> body) {
     final path = request.url.path;
     final sent = body.isEmpty
@@ -287,7 +340,12 @@ final class BackupWorld {
       };
       if (unprocessed > 0) unprocessed--;
     } else if (path == '/api/photos/v1/albums' && request.method == 'GET') {
-      answer = {'items': <Object?>[], 'next_cursor': null};
+      answer = {
+        'items': [
+          for (final (i, title) in albums.keys.indexed) _album(i + 1, title),
+        ],
+        'next_cursor': null,
+      };
     } else if (path == '/api/photos/v1/albums') {
       final title = sent['title']! as String;
       albums[title] = {};
@@ -295,17 +353,7 @@ final class BackupWorld {
       final id = _albumId(albums.length);
       status = 201;
       headers['location'] = '/api/photos/v1/albums/${id.split(':').last}';
-      answer = {
-        'id': id,
-        'title': title,
-        'description': '',
-        'cover': null,
-        'sort': 'taken_desc',
-        'revision': 1,
-        'role': 'owner',
-        'created_at': '2026-04-01T12:00:00Z',
-        'updated_at': '2026-04-01T12:00:00Z',
-      };
+      answer = _album(albums.length, title);
     } else {
       final n = int.parse(path.split('/')[5].split('-').last);
       final assets = [for (final a in sent['assets']! as List<Object?>) '$a'];
@@ -374,6 +422,9 @@ final class BackupWorld {
   final FakeFilesServer files;
   final FakeUploadServer uploads;
   late final http.Client network;
+
+  /// Answers, as JSON, what the fakes have no route for; null leaves the request to them.
+  Object? Function(Uri url)? routes;
   final WorldLibrary source;
   final AccountScope scope;
   final space = WorldSpace(100 << 30);
@@ -392,6 +443,9 @@ final class BackupWorld {
 
   /// Whether the phone charges.
   bool charging = false;
+
+  /// Whether the phone saves its battery.
+  bool batterySaver = false;
 
   /// The system's schedule, as calls on its channel.
   final scheduled = <MethodCall>[];
@@ -442,6 +496,7 @@ final class BackupWorld {
         conditions: () async => DeviceConditions(
           network: NetworkState(link: link),
           charging: charging,
+          batterySaver: batterySaver,
         ),
         stagingSpace: space,
         keeper: keeper,
@@ -465,6 +520,7 @@ final class BackupWorld {
     PhotosBackup backup, {
     String name = 'Synthetic phone',
     DateTime? since,
+    bool? automatic = true,
   }) async {
     final access = await backup.ports.readAccess(scope);
     await backup.ports.registerDevice(
@@ -474,6 +530,7 @@ final class BackupWorld {
           deviceName: name,
           policy: const BackupPolicy(),
           since: since,
+          automatic: automatic,
         ),
         access: access,
       ),

@@ -34,6 +34,15 @@ class PhotosApi {
     decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
   );
 
+  /// createDownload
+  Future<PhotosDownload> createDownload({
+    required PhotosDownloadRequest body,
+  }) => _client.post<PhotosDownload>(
+    '/api/photos/v1/downloads',
+    body: body.toJson(),
+    decode: (json) => PhotosDownload.fromJson(json as Map<String, dynamic>),
+  );
+
   /// deleteAlbum
   Future<void> deleteAlbum({required String id}) =>
       _client.delete<void>('/api/photos/v1/albums/${id}');
@@ -47,6 +56,14 @@ class PhotosApi {
       _client.get<PhotosAlbum>(
         '/api/photos/v1/albums/${id}',
         decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// getAlbumSuggestion
+  Future<PhotosAlbumSuggestion> getAlbumSuggestion() =>
+      _client.get<PhotosAlbumSuggestion>(
+        '/api/photos/v1/album-handoff',
+        decode: (json) =>
+            PhotosAlbumSuggestion.fromJson(json as Map<String, dynamic>),
       );
 
   /// getAsset
@@ -103,9 +120,14 @@ class PhotosApi {
     required String id,
     String? cursor,
     int? limit,
+    String? newSince,
   }) => _client.get<PhotosAlbumAssetPage>(
     '/api/photos/v1/albums/${id}/assets',
-    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'new_since': newSince?.toString(),
+    },
     decode: (json) =>
         PhotosAlbumAssetPage.fromJson(json as Map<String, dynamic>),
   );
@@ -115,9 +137,14 @@ class PhotosApi {
     required String id,
     String? cursor,
     int? limit,
+    String? newSince,
   }) => _client.pages(
     '/api/photos/v1/albums/${id}/assets',
-    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'new_since': newSince?.toString(),
+    },
     item: (json) =>
         PhotosTimelineBucketItem.fromJson(json as Map<String, dynamic>),
   );
@@ -174,6 +201,14 @@ class PhotosApi {
         PhotosLeftBehindAlbum.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listPhoneBackups
+  Future<PhotosPhoneBackups> listPhoneBackups() =>
+      _client.get<PhotosPhoneBackups>(
+        '/api/photos/v1/phone-backups',
+        decode: (json) =>
+            PhotosPhoneBackups.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listTimelineBuckets
   Future<PhotosTimelineBucketList> listTimelineBuckets({
     String? view,
@@ -194,6 +229,19 @@ class PhotosApi {
     decode: (json) => PhotosLookupResult.fromJson(json as Map<String, dynamic>),
   );
 
+  /// markAlbumSeen
+  Future<void> markAlbumSeen({
+    required String id,
+    required PhotosAlbumSeen body,
+  }) => _client.post<void>(
+    '/api/photos/v1/albums/${id}/seen',
+    body: body.toJson(),
+  );
+
+  /// openDownload
+  Future<Stream<List<int>>> openDownload({required String token}) =>
+      _client.getStream('/api/photos/v1/downloads/${token}');
+
   /// removeAlbumAssets
   Future<PhotosRemovedAssets> removeAlbumAssets({
     required String id,
@@ -205,6 +253,10 @@ class PhotosApi {
         PhotosRemovedAssets.fromJson(json as Map<String, dynamic>),
   );
 
+  /// reportPhoneBackup
+  Future<void> reportPhoneBackup({required PhotosReportPhoneBackup body}) =>
+      _client.post<void>('/api/photos/v1/phone-backups', body: body.toJson());
+
   /// setAssetsState
   Future<PhotosSetStateResult> setAssetsState({
     required PhotosSetStateRequest body,
@@ -214,6 +266,15 @@ class PhotosApi {
     decode: (json) =>
         PhotosSetStateResult.fromJson(json as Map<String, dynamic>),
   );
+
+  /// suggestAlbum
+  Future<PhotosAlbumPending> suggestAlbum({required PhotosSuggestAlbum body}) =>
+      _client.put<PhotosAlbumPending>(
+        '/api/photos/v1/album-handoff',
+        body: body.toJson(),
+        decode: (json) =>
+            PhotosAlbumPending.fromJson(json as Map<String, dynamic>),
+      );
 
   /// updateAlbum
   Future<PhotosAlbum> updateAlbum({

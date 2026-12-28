@@ -6,10 +6,13 @@
 mod credentials;
 mod document;
 mod household;
+mod identity_providers;
 mod invitations;
 mod join_rules;
 mod me;
+mod recovery_links;
 mod service_accounts;
+mod sign_out;
 mod tokens;
 
 use std::sync::{Arc, OnceLock};
@@ -37,6 +40,7 @@ use crate::authn::password::Passwords;
 use crate::authn::recovery::RecoveryCodes;
 use crate::clock::Clock;
 use crate::config::HouseholdCreation;
+use crate::federation::flow::Federation;
 use crate::household::HouseholdStore;
 use crate::invitations::Invitations;
 use crate::join_rules::JoinRules;
@@ -52,6 +56,7 @@ pub const STEP_UP_MAX_AGE: Duration = Duration::minutes(10);
 pub struct ApiServices {
     db: Db,
     clock: Arc<dyn Clock>,
+    public_url: Url,
     accounts: Accounts,
     passkeys: Passkeys,
     passwords: Passwords,
@@ -63,6 +68,7 @@ pub struct ApiServices {
     personal_access_tokens: PersonalAccessTokens,
     app_passwords: AppPasswords,
     household_creation: HouseholdCreation,
+    federation: Option<Federation>,
 }
 
 impl std::fmt::Debug for ApiServices {
@@ -109,6 +115,8 @@ impl ApiServices {
             personal_access_tokens: PersonalAccessTokens::new(db.clone(), clock.clone()),
             app_passwords: AppPasswords::new(db.clone(), clock.clone()),
             household_creation: HouseholdCreation::default(),
+            federation: None,
+            public_url: public_url.clone(),
             db,
             clock,
         }
@@ -119,6 +127,21 @@ impl ApiServices {
         self.invitations.clone()
     }
 
+    /// The services managing the sign-in providers of `federation`; without it
+    /// those routes answer `not-ready`.
+    #[must_use]
+    pub fn with_federation(mut self, federation: Federation) -> Self {
+        self.federation = Some(federation);
+        self
+    }
+
+    /// Upstream sign-in, or `not-ready` without it.
+    fn federation(&self) -> Result<&Federation, Problem> {
+        self.federation
+            .as_ref()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+
     /// The services with `identity.household_creation` set to `creation`.
     #[must_use]
     pub const fn with_household_creation(mut self, creation: HouseholdCreation) -> Self {
@@ -126,9 +149,44 @@ impl ApiServices {
         self
     }
 
+    /// The caller's account, once it administers the instance: an
+    /// `instance:admin` token of an account that still has the flag.
+    async fn instance_admin(&self, principal: &Principal) -> Result<AccountId, Problem> {
+        let forbidden = || Problem::core(CoreProblem::Forbidden);
+        if principal.household_id().is_some() || !principal.is_instance_admin() {
+            return Err(forbidden());
+        }
+        let id = account_of(principal)?;
+        let account = self.accounts.get(id).await.map_err(account_problem)?;
+        if !account.is_some_and(|account| account.instance_admin) {
+            return Err(forbidden());
+        }
+        Ok(id)
+    }
+
+    /// [`Self::instance_admin`] for a change, which also needs step-up.
+    async fn stepped_up_admin(&self, principal: &Principal) -> Result<AccountId, Problem> {
+        self.instance_admin(principal).await?;
+        self.stepped_up(principal).await
+    }
+
     /// The caller's account, after checking RFC 9470 step-up: a first-party
     /// client's token whose `auth_time` is at most [`STEP_UP_MAX_AGE`] old.
     async fn stepped_up(&self, principal: &Principal) -> Result<AccountId, Problem> {
+        let account = self.first_party(principal).await?;
+        match principal.auth_time() {
+            Some(at) if self.clock.now() - at <= STEP_UP_MAX_AGE => Ok(account),
+            _ => Err(Problem::core(CoreProblem::StepUpRequired).with_header(
+                http::header::WWW_AUTHENTICATE,
+                HeaderValue::from_static(
+                    "Bearer error=\"insufficient_user_authentication\", max_age=600",
+                ),
+            )),
+        }
+    }
+
+    /// The caller's account, when a first-party Stube app makes the request.
+    async fn first_party(&self, principal: &Principal) -> Result<AccountId, Problem> {
         let account = account_of(principal)?;
         let first_party = match principal.client_id() {
             Some(client) => {
@@ -148,15 +206,7 @@ impl ApiServices {
             return Err(Problem::core(CoreProblem::Forbidden)
                 .with_detail("only a first-party Stube app may make this change"));
         }
-        match principal.auth_time() {
-            Some(at) if self.clock.now() - at <= STEP_UP_MAX_AGE => Ok(account),
-            _ => Err(Problem::core(CoreProblem::StepUpRequired).with_header(
-                http::header::WWW_AUTHENTICATE,
-                HeaderValue::from_static(
-                    "Bearer error=\"insufficient_user_authentication\", max_age=600",
-                ),
-            )),
-        }
+        Ok(account)
     }
 }
 
@@ -202,9 +252,15 @@ impl ApiHandle {
     }
 }
 
-/// Identity's `/api/v1` routes, served by the services `handle` holds.
+/// Identity's `/api/v1` routes, served by the services `handle` holds; those
+/// of `identity_providers` and `recovery_links` are instance-admin routes below
+/// `/api/v1/admin`.
 #[must_use]
 pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
+    let admin = identity_providers::routes()
+        .into_iter()
+        .chain(recovery_links::routes())
+        .map(|route| spec(handle, route).with_instance_admin());
     me::routes()
         .into_iter()
         .chain(credentials::routes())
@@ -213,36 +269,44 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .chain(join_rules::routes())
         .chain(service_accounts::routes())
         .chain(tokens::routes())
-        .map(|(method, path, id, handler)| {
-            let op = document::describe(
-                OperationBuilder::new()
-                    .operation_id(Some(id))
-                    .tag("identity"),
-                method.as_str(),
-                path,
-            )
-            .build();
-            let mut meta = RouteMeta::rest(&method);
-            if SEALED.contains(&(method.as_str(), path)) {
-                meta = meta.with_idempotency(IdempotencyMode::ReplaySealed);
-            }
-            if OWN_SCOPE_CHECK.contains(&(method.as_str(), path)) {
-                meta = meta.with_scope(ScopeLevel::ExtraOnly);
-            }
-            let mut spec = RouteSpec::new(
-                1,
-                method.clone(),
-                path,
-                handler.layer(Extension(handle.clone())),
-                op,
-            )
-            .with_meta(meta);
-            if document::documents(method.as_str(), path) {
-                spec = spec.with_components(document::components());
-            }
-            spec
-        })
+        .chain(sign_out::routes())
+        .map(|route| spec(handle, route))
+        .chain(admin)
         .collect()
+}
+
+/// The contribution of one route.
+fn spec(handle: &ApiHandle, (method, path, id, handler): Route) -> RouteSpec {
+    let op = document::describe(
+        OperationBuilder::new()
+            .operation_id(Some(id))
+            .tag("identity"),
+        method.as_str(),
+        path,
+    )
+    .build();
+    let mut meta = RouteMeta::rest(&method);
+    if SEALED.contains(&(method.as_str(), path)) {
+        meta = meta.with_idempotency(IdempotencyMode::ReplaySealed);
+    }
+    if UNSTORED.contains(&(method.as_str(), path)) {
+        meta = meta.with_idempotency(IdempotencyMode::None);
+    }
+    if OWN_SCOPE_CHECK.contains(&(method.as_str(), path)) {
+        meta = meta.with_scope(ScopeLevel::ExtraOnly);
+    }
+    let mut spec = RouteSpec::new(
+        1,
+        method.clone(),
+        path,
+        handler.layer(Extension(handle.clone())),
+        op,
+    )
+    .with_meta(meta);
+    if document::documents(method.as_str(), path) {
+        spec = spec.with_components(document::components());
+    }
+    spec
 }
 
 /// Routes whose response carries a secret: a retry replays it from a sealed
@@ -255,6 +319,10 @@ const SEALED: [(&str, &str); 6] = [
     ("POST", "/household/service-accounts"),
     ("POST", "/household/service-accounts/{id}/secret"),
 ];
+
+/// Routes whose secret is not even kept sealed: a retry runs again, and its result replaces
+/// the first one's.
+const UNSTORED: [(&str, &str); 1] = [("POST", "/accounts/{id}/recovery-link")];
 
 /// Requests an `instance:admin` token may make although it carries no
 /// household scope: the gateway leaves the scope check to the handler
@@ -376,14 +444,16 @@ fn account_problem(error: AccountError) -> Problem {
         }
         AccountError::UsernameTaken
         | AccountError::AlreadyMember
-        | AccountError::LastInstanceAdmin => {
+        | AccountError::CredentialInUse
+        | AccountError::LastInstanceAdmin
+        | AccountError::NeverSignsIn => {
             Problem::core(CoreProblem::Conflict).with_detail(error.to_string())
         }
         AccountError::LastOwner { household } => Problem::core(CoreProblem::Conflict)
             .with_detail(error.to_string())
             .with_extension("household_id", household),
         AccountError::NotFound => Problem::core(CoreProblem::NotFound),
-        AccountError::Forbidden => Problem::core(CoreProblem::Forbidden),
+        AccountError::Forbidden | AccountError::Promotion => Problem::core(CoreProblem::Forbidden),
         AccountError::VersionMismatch => Problem::core(CoreProblem::PreconditionFailed),
         error @ (AccountError::Db(_) | AccountError::Random(_) | AccountError::Event(_)) => {
             internal(error)

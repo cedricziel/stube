@@ -1,0 +1,429 @@
+use std::sync::Arc;
+
+use bytes::Bytes;
+use futures_util::TryStreamExt as _;
+use stube_blobs::store::BlobStore;
+use stube_jobs::{KindRegistry, ModuleJobs};
+use stube_sdk::authz::Authz;
+use stube_sdk::jobs::{EnqueueRequest, Jobs as _};
+use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
+use stube_sdk::{
+    BlobError, BlobHash, Blobs, BoxFuture, ByteRange, CORE_ID, ContentGrant, GlobalId, Problem,
+    QuotaScope, Thumbnail, Thumbnails,
+};
+use uuid::Uuid;
+
+use crate::job::{Payload, RENDER_JOB, ThumbnailsHandle, kind};
+
+/// The one preview size: the longer side in pixels.
+const SIZE: i16 = 512;
+/// The most bytes of an offered preview, as many as the decoder may write.
+const LIMIT: usize = 1 << 20;
+
+/// The most previews waiting to be made for one account, and on the whole server. The
+/// first cap is per account so that reaching it says nothing about what others do.
+const PER_ACCOUNT: i64 = 200;
+const ON_SERVER: i64 = 1000;
+
+/// The pictures previews are made of.
+const MEDIA_TYPES: [&str; 7] = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/heic",
+    "image/heif",
+];
+
+/// The [`Thumbnails`] service as one module sees it.
+#[derive(Clone)]
+pub struct ModuleThumbnails {
+    store: BlobStore,
+    module: &'static str,
+    jobs: Arc<ModuleJobs>,
+    /// The core's own blobs, under which offered previews are stored.
+    blobs: Arc<dyn Blobs>,
+}
+
+impl std::fmt::Debug for ModuleThumbnails {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModuleThumbnails")
+            .field("module", &self.module)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: Uuid,
+    state: String,
+    thumb_hash: Option<Vec<u8>>,
+    width: Option<i32>,
+    height: Option<i32>,
+    job_id: Option<Uuid>,
+}
+
+/// `preview` without metadata and its size, when it is a WebP image small enough to keep.
+fn offered(preview: &[u8]) -> Option<(Vec<u8>, (i32, i32))> {
+    if preview.len() > LIMIT {
+        return None;
+    }
+    let image = stube_image_size::webp::without_metadata(preview)?;
+    let (width, height) = stube_image_size::size(&image)?;
+    let largest = u32::from(SIZE.unsigned_abs());
+    if width > largest || height > largest {
+        return None;
+    }
+    let size = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
+    Some((image, size))
+}
+
+/// What became of a pending row.
+enum Queued {
+    /// A job is waiting or running.
+    Waiting,
+    /// No room for another pending preview.
+    Capped,
+    /// Its job ended without a preview; the row is marked failed.
+    GivenUp,
+}
+
+impl ModuleThumbnails {
+    /// The handle of module `module`.
+    #[must_use]
+    pub fn new(store: BlobStore, module: &'static str, authz: Arc<dyn Authz>) -> Self {
+        // The kind alone, to enqueue by; the core's contribution runs it.
+        let mut kinds = KindRegistry::default();
+        kinds.register(CORE_ID, kind(ThumbnailsHandle::default()));
+        let jobs = Arc::new(ModuleJobs::new(CORE_ID, Arc::new(kinds)));
+        let blobs = Arc::new(store.for_module(CORE_ID, authz));
+        Self {
+            store,
+            module,
+            jobs,
+            blobs,
+        }
+    }
+
+    async fn answer(
+        &self,
+        scope: &TxScope,
+        owner: &GlobalId,
+        hash: &BlobHash,
+        media_type: &str,
+    ) -> Result<Thumbnail, BlobError> {
+        if owner.module() != self.module {
+            return Err(BlobError::ForeignOwner);
+        }
+        let mut tx = self.store.begin(scope).await?;
+        if !self.store.referenced(&mut tx, hash, owner).await? {
+            return Err(BlobError::NotFound);
+        }
+        if !MEDIA_TYPES.contains(&media_type) {
+            return Ok(Thumbnail::Unavailable);
+        }
+        let account = match scope.actor() {
+            Actor::Principal(principal) => principal.account_id().map(|account| account.uuid()),
+            _ => None,
+        };
+        let full = self.full(account).await?;
+        // A failure with a time is the server's, and is forgotten once that time passed.
+        let row: Row = sqlx::query_as(
+            "INSERT INTO core.thumbnails AS t \
+               (household_id, id, owner_module, owner_type, owner_id, source_hash, size, state, \
+                requested_by) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8) \
+             ON CONFLICT (household_id, owner_module, owner_type, owner_id, source_hash, size) \
+             DO UPDATE SET asked_at = now(), \
+               state = CASE WHEN t.state = 'failed' AND t.retry_at <= now() THEN 'pending' \
+                       ELSE t.state END, \
+               job_id = CASE WHEN t.state = 'failed' AND t.retry_at <= now() THEN NULL \
+                        ELSE t.job_id END \
+             RETURNING id, state, thumb_hash, width, height, job_id",
+        )
+        .bind(tx.household())
+        .bind(Uuid::now_v7())
+        .bind(owner.module())
+        .bind(owner.type_name())
+        .bind(owner.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(SIZE)
+        .bind(account)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(backend)?;
+        if row.state == "pending" {
+            match self.queue(&mut tx, &row, account, full).await? {
+                Queued::Waiting => {}
+                // Over a cap: the transaction is dropped, so nothing is left behind.
+                Queued::Capped => return Ok(Thumbnail::Pending),
+                Queued::GivenUp => {
+                    tx.commit().await.map_err(problem)?;
+                    return Ok(Thumbnail::Unavailable);
+                }
+            }
+        }
+        tx.commit().await.map_err(problem)?;
+        match row.state.as_str() {
+            "ready" => self.ready(scope, &row).await,
+            "failed" => Ok(Thumbnail::Unavailable),
+            _ => Ok(Thumbnail::Pending),
+        }
+    }
+
+    /// Stores `image` as the preview of the content `grant` names, unless the file has a
+    /// row for it, made, waiting or failed, or no longer holds it.
+    async fn keep_offered(
+        &self,
+        scope: &TxScope,
+        grant: &ContentGrant,
+        image: Vec<u8>,
+        (width, height): (i32, i32),
+    ) -> Result<(), BlobError> {
+        let body = futures_util::stream::iter([Ok(Bytes::from(image))]);
+        let (meta, receipt) = self
+            .blobs
+            .put(scope, Box::pin(body), None, Some("image/webp"))
+            .await?;
+        let (owner, hash) = (grant.object(), grant.hash());
+        let mut tx = self.store.begin(scope).await?;
+        // A release takes this row first, so the content cannot leave under the insert.
+        sqlx::query("SELECT 1 FROM core.blobs WHERE household_id = $1 AND hash = $2 FOR UPDATE")
+            .bind(tx.household())
+            .bind(hash.as_bytes().as_slice())
+            .execute(tx.conn())
+            .await
+            .map_err(backend)?;
+        if !self.store.referenced(&mut tx, hash, owner).await? {
+            return Ok(());
+        }
+        let id: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO core.thumbnails \
+               (household_id, id, owner_module, owner_type, owner_id, source_hash, size, state, \
+                thumb_hash, width, height) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'ready', $8, $9, $10) \
+             ON CONFLICT (household_id, owner_module, owner_type, owner_id, source_hash, size) \
+             DO NOTHING RETURNING id",
+        )
+        .bind(tx.household())
+        .bind(Uuid::now_v7())
+        .bind(owner.module())
+        .bind(owner.type_name())
+        .bind(owner.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(SIZE)
+        .bind(meta.hash.as_bytes().as_slice())
+        .bind(width)
+        .bind(height)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(backend)?;
+        let Some(id) = id else {
+            return Ok(());
+        };
+        let preview = GlobalId::from_parts(CORE_ID, "thumbnail", id).map_err(backend)?;
+        self.blobs
+            .reference_scoped(&mut tx, scope, &meta.hash, &preview, &receipt, None)
+            .await?;
+        tx.commit().await.map_err(problem)
+    }
+
+    async fn take(
+        &self,
+        scope: &TxScope,
+        grant: &ContentGrant,
+        preview: Bytes,
+    ) -> Result<(), BlobError> {
+        if grant.module() != self.module {
+            return Err(BlobError::ForeignOwner);
+        }
+        if matches!(scope.actor(), Actor::Principal(_)) || grant.household() != scope.household() {
+            return Err(BlobError::NotFound);
+        }
+        let Some((image, size)) = offered(&preview) else {
+            tracing::warn!(
+                module = self.module,
+                "an offered preview is no small WebP image"
+            );
+            return Ok(());
+        };
+        if self.store.backend().staging_available() == 0 {
+            return Ok(());
+        }
+        // The job that read the content must not fail for a preview it can do without.
+        if let Err(error) = self.keep_offered(scope, grant, image, size).await {
+            tracing::warn!(%error, "keeping an offered preview failed");
+        }
+        Ok(())
+    }
+
+    /// Whether no further preview may wait for `account`.
+    async fn full(&self, account: Option<Uuid>) -> Result<bool, BlobError> {
+        let mut tx = self.store.instance_tx().await?;
+        let full = sqlx::query_scalar(
+            "SELECT count(*) FILTER (WHERE t.requested_by = $1) >= $2 OR count(*) >= $3 \
+             FROM core.thumbnails t JOIN core.jobs j ON j.id = t.job_id \
+             WHERE t.state = 'pending' AND j.state IN ('scheduled', 'pending', 'running')",
+        )
+        .bind(account)
+        .bind(PER_ACCOUNT)
+        .bind(ON_SERVER)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(full)
+    }
+
+    /// Queues the render job of `row`, unless one is waiting or running. The upsert holds
+    /// the row, so two requests cannot both queue one. A job that ended without finishing
+    /// the row, as when the server died on every attempt, is the server's failure.
+    async fn queue(
+        &self,
+        tx: &mut HouseholdTx,
+        row: &Row,
+        account: Option<Uuid>,
+        full: bool,
+    ) -> Result<Queued, BlobError> {
+        // `None` for a row never queued, and for a job cleaned up since.
+        let ended: Option<bool> = sqlx::query_scalar(
+            "SELECT state IN ('dead', 'cancelled') FROM core.jobs \
+             WHERE id = $1 AND state IN ('scheduled', 'pending', 'running', 'dead', 'cancelled')",
+        )
+        .bind(row.job_id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(backend)?;
+        match ended {
+            Some(false) => return Ok(Queued::Waiting),
+            Some(true) => {
+                sqlx::query(
+                    "UPDATE core.thumbnails SET state = 'failed', failure = 'job-ended', \
+                       retry_at = now() + interval '24 hours', requested_by = NULL \
+                     WHERE household_id = $1 AND id = $2",
+                )
+                .bind(tx.household())
+                .bind(row.id)
+                .execute(tx.conn())
+                .await
+                .map_err(backend)?;
+                return Ok(Queued::GivenUp);
+            }
+            None => {}
+        }
+        // Uploads come first: nothing is queued or remembered on a full disk.
+        if self.store.backend().staging_available() == 0 {
+            return Err(BlobError::InsufficientStorage {
+                scope: QuotaScope::Instance,
+            });
+        }
+        if full {
+            return Ok(Queued::Capped);
+        }
+        let payload = serde_json::to_string(&Payload { thumbnail: row.id }).map_err(backend)?;
+        let request = EnqueueRequest::new(RENDER_JOB, payload).dedup_key(row.id.to_string());
+        let job = self.jobs.enqueue(tx, request).await.map_err(backend)?;
+        sqlx::query(
+            "UPDATE core.thumbnails SET job_id = $3, requested_by = $4 \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(tx.household())
+        .bind(row.id)
+        .bind(job.uuid())
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .map_err(backend)?;
+        Ok(Queued::Waiting)
+    }
+
+    /// The preview of a ready row. One that is gone or cannot be read is made again.
+    async fn ready(&self, scope: &TxScope, row: &Row) -> Result<Thumbnail, BlobError> {
+        let (Some(hash), Some(width), Some(height)) = (&row.thumb_hash, row.width, row.height)
+        else {
+            return Err(BlobError::Backend(format!(
+                "thumbnail {} is ready without an image",
+                row.id
+            )));
+        };
+        let hash = BlobHash::from_bytes(hash.as_slice().try_into().map_err(backend)?);
+        // The core's own reference keeps the preview; no module can read it by hash.
+        let owner = GlobalId::from_parts(CORE_ID, "thumbnail", row.id).map_err(backend)?;
+        let mut tx = self.store.begin(scope).await?;
+        let held = self.store.referenced(&mut tx, &hash, &owner).await?;
+        tx.commit().await.map_err(problem)?;
+        let data = if held {
+            self.bytes(scope, &hash)
+                .await
+                .inspect_err(|error| tracing::warn!(%error, "a preview cannot be read"))
+                .ok()
+        } else {
+            None
+        };
+        let Some(data) = data else {
+            self.remake(scope, row.id, &owner).await?;
+            return Ok(Thumbnail::Pending);
+        };
+        Ok(Thumbnail::Ready {
+            hash,
+            width: u32::try_from(width).map_err(backend)?,
+            height: u32::try_from(height).map_err(backend)?,
+            data,
+        })
+    }
+
+    async fn bytes(&self, scope: &TxScope, hash: &BlobHash) -> Result<Bytes, BlobError> {
+        let read = self.store.read(scope, hash, ByteRange::Full).await?;
+        let chunks: Vec<Bytes> = read.body.try_collect().await.map_err(backend)?;
+        Ok(Bytes::from(chunks.concat()))
+    }
+
+    /// Drops the image of row `id`; the next request queues it again.
+    async fn remake(&self, scope: &TxScope, id: Uuid, owner: &GlobalId) -> Result<(), BlobError> {
+        let mut tx = self.store.begin(scope).await?;
+        self.store.release(&mut tx, owner).await?;
+        sqlx::query(
+            "UPDATE core.thumbnails SET state = 'pending', thumb_hash = NULL, width = NULL, \
+               height = NULL, job_id = NULL \
+             WHERE household_id = $1 AND id = $2 AND state = 'ready'",
+        )
+        .bind(tx.household())
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(problem)
+    }
+}
+
+impl Thumbnails for ModuleThumbnails {
+    fn request<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        owner: &'a GlobalId,
+        hash: &'a BlobHash,
+        media_type: &'a str,
+    ) -> BoxFuture<'a, Result<Thumbnail, BlobError>> {
+        Box::pin(self.answer(scope, owner, hash, media_type))
+    }
+
+    fn offer<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        grant: &'a ContentGrant,
+        preview: Bytes,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(self.take(scope, grant, preview))
+    }
+}
+
+/// `Problem` has no `Display`.
+#[expect(clippy::needless_pass_by_value, reason = "a `map_err` adapter")]
+fn problem(error: Problem) -> BlobError {
+    BlobError::Backend(format!("thumbnails: {error:?}"))
+}
+
+fn backend(error: impl std::fmt::Display) -> BlobError {
+    BlobError::Backend(format!("thumbnails: {error}"))
+}

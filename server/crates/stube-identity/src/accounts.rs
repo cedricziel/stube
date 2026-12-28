@@ -165,6 +165,9 @@ pub enum AccountError {
     /// Another account has the username.
     #[error("the username is taken")]
     UsernameTaken,
+    /// The passkey offered as a first sign-in method already belongs to an account.
+    #[error("this passkey is already registered")]
+    CredentialInUse,
     /// The account or membership does not exist.
     #[error("not found")]
     NotFound,
@@ -172,6 +175,10 @@ pub enum AccountError {
     /// its role does not allow the change.
     #[error("the account may not make this change")]
     Forbidden,
+    /// The change would make the member an owner or admin with more rights than
+    /// before, and the caller did not allow a promotion.
+    #[error("a promotion to owner or admin needs a recent sign-in")]
+    Promotion,
     /// The account is already a member of the household.
     #[error("already a member")]
     AlreadyMember,
@@ -184,6 +191,9 @@ pub enum AccountError {
     /// The change would leave the instance without an active instance admin.
     #[error("the instance would have no active instance admin left")]
     LastInstanceAdmin,
+    /// The account is a service account, so signing it out would lock it out.
+    #[error("a service account never signs in, so it cannot be signed out")]
+    NeverSignsIn,
     /// The event of the change could not be written, so the change did not commit.
     #[error("the event of the change could not be written")]
     Event(#[source] stube_sdk::events::EventError),
@@ -235,7 +245,7 @@ pub(crate) fn normalize_username(username: &str) -> Result<String, AccountError>
 }
 
 /// Trims `name` and checks its length and characters.
-fn normalize_display_name(name: &str) -> Result<String, AccountError> {
+pub(crate) fn normalize_display_name(name: &str) -> Result<String, AccountError> {
     normalize_label(name, MAX_DISPLAY_NAME).ok_or(AccountError::InvalidDisplayName)
 }
 
@@ -279,6 +289,16 @@ impl Accounts {
     ///
     /// As [`Self::create`].
     pub async fn create_in(tx: &mut InstanceTx, new: NewAccount) -> Result<Account, AccountError> {
+        Self::create_as_in(tx, AccountId::new(), new).await
+    }
+
+    /// [`Self::create_in`] under the ID `id`, chosen before the account exists: a first
+    /// sign-in method is made for it before either is stored.
+    pub(crate) async fn create_as_in(
+        tx: &mut InstanceTx,
+        id: AccountId,
+        new: NewAccount,
+    ) -> Result<Account, AccountError> {
         let username = normalize_username(&new.username)?;
         let display_name = normalize_display_name(&new.display_name)?;
         let inserted = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -288,7 +308,7 @@ impl Accounts {
              ON CONFLICT (username) DO NOTHING \
              RETURNING {ACCOUNT_COLUMNS}"
         )))
-        .bind(AccountId::new())
+        .bind(id)
         .bind(new.kind.as_str())
         .bind(username)
         .bind(display_name)
@@ -369,7 +389,7 @@ impl Accounts {
         let mut tx = self.db.instance_tx().await?;
         let updated = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "UPDATE core.accounts SET display_name = coalesce($3, display_name), \
-               username = coalesce($4, username), version = version + 1 \
+               username = coalesce($4, username), version = core.next_version(version) \
              WHERE id = $1 AND version = $2 \
              RETURNING {ACCOUNT_COLUMNS}"
         )))
@@ -555,6 +575,33 @@ impl Accounts {
         target: AccountId,
         role: Role,
     ) -> Result<(), AccountError> {
+        self.set_role(household, actor, target, role, true).await
+    }
+
+    /// [`Self::change_role`] for an `actor` without a recent sign-in: every
+    /// change but a promotion to owner or admin.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::change_role`], and [`AccountError::Promotion`].
+    pub async fn change_role_without_promotion(
+        &self,
+        household: HouseholdId,
+        actor: AccountId,
+        target: AccountId,
+        role: Role,
+    ) -> Result<(), AccountError> {
+        self.set_role(household, actor, target, role, false).await
+    }
+
+    async fn set_role(
+        &self,
+        household: HouseholdId,
+        actor: AccountId,
+        target: AccountId,
+        role: Role,
+        may_promote: bool,
+    ) -> Result<(), AccountError> {
         let mut tx = self.db.instance_tx().await?;
         lock_household(&mut tx, household).await?;
         let (actor_role, current) = managed_roles(&mut tx, household, actor, target).await?;
@@ -572,6 +619,10 @@ impl Accounts {
             if kind.as_deref() == Some("service") {
                 return Err(AccountError::Forbidden);
             }
+        }
+        // Under the lock: a demotion that lands meanwhile must not be undone.
+        if !may_promote && promotes(current, role) {
+            return Err(AccountError::Promotion);
         }
         if current == Role::Owner && role != Role::Owner {
             ensure_other_owner(&mut tx, household, target).await?;
@@ -645,6 +696,46 @@ impl Accounts {
         Ok(())
     }
 
+    /// Ends `target`'s access to `household` until they sign in again: only
+    /// sign-ins after `at` count there. The membership stays, and so do app
+    /// passwords and personal access tokens unless `app_credentials`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::change_role`], and [`AccountError::NeverSignsIn`] for a
+    /// service account.
+    pub async fn sign_out_member(
+        &self,
+        household: HouseholdId,
+        actor: AccountId,
+        target: AccountId,
+        app_credentials: bool,
+        at: OffsetDateTime,
+    ) -> Result<(), AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        lock_household(&mut tx, household).await?;
+        managed_roles(&mut tx, household, actor, target).await?;
+        let updated = sqlx::query(
+            "UPDATE core.memberships m SET signed_out_at = $3 FROM core.accounts a \
+             WHERE m.household_id = $1 AND m.account_id = $2 \
+               AND a.id = m.account_id AND a.kind = 'person'",
+        )
+        .bind(household)
+        .bind(target)
+        .bind(at)
+        .execute(tx.conn())
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(AccountError::NeverSignsIn);
+        }
+        crate::household::revoke_families(&mut tx, household, Some(target)).await?;
+        if app_credentials {
+            crate::sign_out::revoke_app_credentials(&mut tx, target, Some(household)).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Sets `account`'s status.
     ///
     /// # Errors
@@ -659,7 +750,7 @@ impl Accounts {
         let mut tx = self.db.instance_tx().await?;
         lock_for_admin_change(&mut tx, account, status != AccountStatus::Active).await?;
         sqlx::query(
-            "UPDATE core.accounts SET status = $2, version = version + 1 \
+            "UPDATE core.accounts SET status = $2, version = core.next_version(version) \
              WHERE id = $1 AND status <> $2",
         )
         .bind(account)
@@ -684,7 +775,7 @@ impl Accounts {
         let mut tx = self.db.instance_tx().await?;
         lock_for_admin_change(&mut tx, account, !instance_admin).await?;
         sqlx::query(
-            "UPDATE core.accounts SET instance_admin = $2, version = version + 1 \
+            "UPDATE core.accounts SET instance_admin = $2, version = core.next_version(version) \
              WHERE id = $1 AND instance_admin <> $2",
         )
         .bind(account)
@@ -732,20 +823,8 @@ impl Accounts {
         if let Some(household) = sole_owner {
             return Err(AccountError::LastOwner { household });
         }
-        // Access tokens stop at once, not at expiry: their `sid` is one of
-        // its refresh families or browser sessions.
-        sqlx::query(
-            "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
-             SELECT id, now(), absolute_expires_at FROM core.refresh_families \
-             WHERE account_id = $1 AND revoked_at IS NULL \
-             UNION ALL \
-             SELECT id, now(), created_at + $2 FROM core.sessions WHERE account_id = $1 \
-             ON CONFLICT (sid) DO NOTHING",
-        )
-        .bind(account)
-        .bind(crate::authn::session::ABSOLUTE_TIMEOUT)
-        .execute(tx.conn())
-        .await?;
+        // Access tokens stop at once, not at expiry.
+        crate::sign_out::end_sign_ins(&mut tx, account, None).await?;
         let memberships = memberships_of(&mut tx, account).await?;
         // Read before the deletion takes its join blocks with it.
         let households_known = households_of(&mut tx, account).await?;
@@ -846,6 +925,15 @@ const fn may_manage(actor: Role, role: Role) -> bool {
     match actor {
         Role::Owner => true,
         Role::Admin => matches!(role, Role::Member | Role::Guest),
+        Role::Member | Role::Guest => false,
+    }
+}
+
+/// Whether going from `current` to `role` gives new rights as owner or admin.
+const fn promotes(current: Role, role: Role) -> bool {
+    match role {
+        Role::Owner => !matches!(current, Role::Owner),
+        Role::Admin => matches!(current, Role::Member | Role::Guest),
         Role::Member | Role::Guest => false,
     }
 }

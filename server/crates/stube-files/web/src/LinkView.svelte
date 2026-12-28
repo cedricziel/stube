@@ -3,7 +3,6 @@
   import {
     type BreadcrumbItem,
     Breadcrumbs,
-    Button,
     IconButton,
     ProblemView,
     Spinner,
@@ -12,7 +11,6 @@
   import Items from "./Items.svelte";
   import {
     type FileNode,
-    folderArchive,
     getNode,
     getPath,
     listChildren,
@@ -25,7 +23,7 @@
     nextSort,
     sortNodes,
   } from "./format.ts";
-  import { saveBlob } from "./save.ts";
+  import FolderDownload from "./FolderDownload.svelte";
   import { MediaQuery } from "svelte/reactivity";
 
   /**
@@ -71,7 +69,6 @@
   let sort = $state<SortKey>("name");
   let descending = $state(false);
   let selected = $state<readonly string[]>([]);
-  let downloading = $state(false);
 
   /** What to load; a retry makes a new target for the same folder. */
   const target = $derived({ id, attempt });
@@ -137,18 +134,6 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
-  async function download(folder: FileNode): Promise<void> {
-    downloading = true;
-    try {
-      const response = await folderArchive(ctx.api, folder.id, ctx.signal);
-      saveBlob(await response.blob(), `${folder.name}.zip`);
-    } catch (error) {
-      console.error(error);
-      ctx.toast(`${folder.name} could not be downloaded.`, { kind: "error" });
-    } finally {
-      downloading = false;
-    }
-  }
 </script>
 
 <div class="link">
@@ -165,10 +150,9 @@
       {/if}
     </div>
     {#if shown.kind === "folder"}
-      {@const self = shown.self}
-      <Button loading={downloading} onclick={() => void download(self)}>
-        Download folder
-      </Button>
+      {#key shown.self.id}
+        <FolderDownload {ctx} folder={shown.self} label={shown.self.name} />
+      {/key}
     {/if}
     <Toolbar label="View">
       <IconButton

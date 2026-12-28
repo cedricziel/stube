@@ -38,6 +38,7 @@ class StubeClient {
     required this.baseUrl,
     http.Client? httpClient,
     this.bearerToken,
+    this.defaultAbortTrigger,
     this.auth,
   }) : _http = httpClient ?? http.Client();
 
@@ -51,26 +52,44 @@ class StubeClient {
   /// `step-up-required`; when set, it supplies the bearer token.
   final AuthHandler? auth;
 
+  /// Cancels requests without a more specific per-operation trigger.
+  final Future<void>? defaultAbortTrigger;
+
   final http.Client _http;
 
-  /// `GET`, decoded by [decode].
+  /// `GET`, decoded by [decode]. Completing [abortTrigger] before the response arrives closes the
+  /// connection and throws [http.RequestAbortedException].
   Future<T> get<T>(
     String path, {
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     T Function(Object? json)? decode,
-  }) => _request('GET', path, query: query, decode: decode);
+    Future<void>? abortTrigger,
+  }) => _request(
+    'GET',
+    path,
+    query: query,
+    decode: decode,
+    abortTrigger: abortTrigger,
+  );
 
   /// `GET` with a successful response body exposed as bytes.
   Future<Stream<List<int>>> getStream(
     String path, {
-    Map<String, String?>? query,
-  }) => _request('GET', path, query: query, streamResponse: true);
+    Map<String, Object?>? query,
+    Future<void>? abortTrigger,
+  }) => _request(
+    'GET',
+    path,
+    query: query,
+    streamResponse: true,
+    abortTrigger: abortTrigger,
+  );
 
   /// `POST` with [body], retrying once with the same key.
   Future<T> post<T>(
     String path, {
     Object? body,
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     String? ifMatch,
     String? idempotencyKey,
     T Function(Object? json)? decode,
@@ -88,7 +107,7 @@ class StubeClient {
   Future<T> put<T>(
     String path, {
     Object? body,
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     String? ifMatch,
     String? idempotencyKey,
     T Function(Object? json)? decode,
@@ -106,7 +125,7 @@ class StubeClient {
   Future<T> patch<T>(
     String path, {
     Object? body,
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     String? ifMatch,
     String? idempotencyKey,
     T Function(Object? json)? decode,
@@ -124,7 +143,7 @@ class StubeClient {
   Future<T> delete<T>(
     String path, {
     Object? body,
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     String? ifMatch,
     String? idempotencyKey,
     T Function(Object? json)? decode,
@@ -141,11 +160,11 @@ class StubeClient {
   /// Every item of a `{items, next_cursor}` collection, following the cursor.
   Stream<T> pages<T>(
     String path, {
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     required T Function(Object? json) item,
   }) async* {
     final requested = <String>{};
-    var cursor = query?['cursor'];
+    var cursor = query?['cursor'] as String?;
     if (cursor != null) {
       requested.add(cursor);
     }
@@ -209,6 +228,7 @@ class StubeClient {
     int? contentLength,
     Future<void>? abortTrigger,
   }) async {
+    abortTrigger ??= defaultAbortTrigger;
     final uri = _sameOriginUri(path);
     for (final name in headers.keys) {
       if (_reservedHeaders.contains(name.toLowerCase())) {
@@ -324,13 +344,15 @@ class StubeClient {
   Future<T> _request<T>(
     String method,
     String path, {
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     Object? body,
     String? ifMatch,
     String? idempotencyKey,
     T Function(Object? json)? decode,
     bool streamResponse = false,
+    Future<void>? abortTrigger,
   }) async {
+    abortTrigger ??= defaultAbortTrigger;
     final uri = _uri(path, query);
     final unsafe = method != 'GET';
     // One key for the whole call, so a retry after a refresh is the same
@@ -342,7 +364,9 @@ class StubeClient {
     var refreshed = false;
     while (true) {
       _checkTransport(uri, token);
-      final request = http.Request(method, uri);
+      final request = abortTrigger == null
+          ? http.Request(method, uri)
+          : http.AbortableRequest(method, uri, abortTrigger: abortTrigger);
       if (token != null) {
         request.headers['authorization'] = 'Bearer $token';
       }
@@ -412,6 +436,8 @@ class StubeClient {
           return null as T;
         }
         return decoded as T;
+      } on http.RequestAbortedException {
+        rethrow;
       } on http.ClientException {
         if (unsafe && !transportRetried) {
           transportRetried = true;
@@ -425,13 +451,14 @@ class StubeClient {
   /// The token to send: the handler's, else the plain callback's.
   String? _token() => auth?.accessToken ?? bearerToken?.call();
 
-  Uri _uri(String path, Map<String, String?>? query) {
+  Uri _uri(String path, Map<String, Object?>? query) {
     final base = baseUrl.toString().replaceAll(RegExp(r'/+$'), '');
     final joined = path.startsWith('/') ? '$base$path' : '$base/$path';
     final uri = Uri.parse(joined);
-    final parameters = <String, String>{
-      for (final entry in (query ?? const <String, String?>{}).entries)
-        if (entry.value != null) entry.key: entry.value!,
+    // A value is one string, or several that repeat the parameter.
+    final parameters = <String, Object>{
+      for (final entry in (query ?? const <String, Object?>{}).entries)
+        entry.key: ?entry.value,
     };
     if (parameters.isEmpty) {
       return uri;

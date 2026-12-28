@@ -1,0 +1,54 @@
+# Tasks
+
+Requires: tasks-shopping group 3 ("Expose groceries over REST and MCP").
+
+Start each task with the named failing test. Land groups in order, one PR each. Server tests are in `server/crates/stube/tests/task_corrections.rs`.
+
+## 1. Rename an item over REST and MCP
+
+- [x] 1.1 `edit_item_parity` covers the new name, invalid input, stale revisions and missing IDs. Regenerate clients with make api-client.
+- [x] 1.2 `edit_denied_and_retried` covers guests, another household and replays with the same key.
+
+## 2. Edit a chore over REST and MCP
+
+- [x] 2.1 `edit_chore_parity` covers the new values, invalid input, stale revisions and missing IDs, and proves completion moves the chore revision. Extend `edit_denied_and_retried`. Regenerate clients.
+- [x] 2.2 `demoted_caller_cannot_edit_after_open` in `server/crates/stube-tasks/src/tests/chores.rs` proves an editor demoted mid-request changes nothing.
+
+## 3. Delete and undo over REST and MCP
+
+- [x] 3.1 `delete_and_undo_parity` covers items, chores, position, stale revisions and repeated undo.
+- [x] 3.2 `deletion_denied_and_retried` covers revoked access, another household and replays. `deleted_tasks_leave_export_and_resolution` in `stube-tasks` covers export and object resolution. Regenerate clients.
+- [x] 3.3 `demoted_caller_cannot_delete_or_restore_a_chore_after_open` rechecks the caller once the chore rows are locked.
+
+## 4. Clear completed and purge expired deletions
+
+- [x] 4.1 `clear_completed_and_undo` covers one list only and undo; extend `deletion_denied_and_retried`.
+- [x] 4.2 `purge_removes_expired_deletions` covers the daily job and the 30-day limit on undo. Regenerate clients.
+
+## 5. Delete an empty list
+
+- [x] 5.1 `delete_empty_list_parity`, `delete_list_refusals` and `undo_revives_list` cover every refusal, denial, retry and the revived list. Regenerate clients. Update the stube-module skill.
+
+## 6. Web
+
+- [x] 6.1 `correct a task` in `web/test/corrections.test.ts` covers lost replies, conflicts, removed tasks, denial and axe. Update `docs/household-tasks.md`.
+- [x] 6.2 `delete and undo`, `clear completed` and `delete a list` cover the same for removals. Update the guide.
+
+## 7. Stube Hub
+
+- [x] 7.1 `correct an item and a chore` and `older server hides corrections` in `test/tasks_corrections_test.dart` cover lost replies, conflicts, removed tasks, denial and the hidden actions. Update `docs/household-tasks.md`.
+- [x] 7.2 `delete, undo and clear`, `delete a list` and `a list removed elsewhere gives way to another` cover removals. Update the guide.
+
+## 8. Search
+
+- [x] 8.1 `tasks_are_searchable`, `search_follows_delete_and_undo`, `search_hides_tasks_from_guests` and `existing_tasks_are_indexed` in `server/crates/stube/tests/task_search.rs`.
+
+## 9. Search results in Hub
+
+- [x] 9.1 `a task result opens its list` and `a shown list is replaced by the searched one` cover Hub search routing and revoked access.
+- [ ] 9.2 Run the focused checks, the verify skill and every applicable required CI check.
+
+## 10. Client review fixes
+
+- [x] 10.1 `correct a task`, `a renamed list keeps the typed name`, `cleared counts come from the server`, `focus follows a save and a delete`, `typing survives another member completing the task` and `a lost delete reply tells one story` cover conflicts, counts, focus, kept typing and lost replies on web.
+- [x] 10.2 `correct an item and a chore`, `stale rename`, `an assignee who left is cleared from the open form`, `cleared counts come from the server`, `cancel waits for an unconfirmed change`, `a lost delete reply tells one story` and `rows of a deleted list never show under another` cover the same in Hub.

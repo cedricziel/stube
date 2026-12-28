@@ -4,10 +4,14 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
+
 import 'package:video_player/video_player.dart';
 
+import 'album_removal_question.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_link_problem.dart';
+import 'photos_send_copy.dart';
+import 'photos_send_copy_panel.dart';
 
 /// One video, streamed from the server in ranges as it plays.
 ///
@@ -26,6 +30,10 @@ class PhotosVideoPage extends StatefulWidget {
     this.ownershipChanges,
     this.onDenied,
     this.motion = false,
+    this.attribution,
+    this.removal,
+    this.onSetCover,
+    this.copies,
     super.key,
   });
 
@@ -34,6 +42,18 @@ class PhotosVideoPage extends StatefulWidget {
 
   /// Plays the clip paired with a motion photo.
   final bool motion;
+
+  /// Who added the video to the shared album it was opened from.
+  final String? attribution;
+
+  /// Offers "Remove from album" when set; its owner closes the page after a removal.
+  final AlbumPhotoRemoval? removal;
+
+  /// Offers "Set as album cover" beside "Remove from album".
+  final VoidCallback? onSetCover;
+
+  /// Offers "Send copy" and, where the device can, "Save to device"; never for a motion clip.
+  final PhotosSendCopyService? copies;
 
   /// The account that opened it.
   final AccountSession session;
@@ -67,6 +87,63 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
   double? _dragging;
   ModalRoute<dynamic>? _route;
   var _run = 0;
+  bool _askingRemoval = false;
+  bool _removing = false;
+  String? _removalError;
+  PhotosSendCopyController? _copy;
+
+  void _askCopy(PhotosCopyAction action) {
+    final copy = _copy;
+    if (copy == null || copy.busy || !widget.isCurrent()) return;
+    unawaited(_player?.pause());
+    copy.ask(
+      action: action,
+      video: true,
+      savedBefore:
+          action == PhotosCopyAction.save &&
+          widget.copies!.hasSaved(widget.session, widget.assetId),
+    );
+  }
+
+  void _sendCopy() {
+    final box = context.findRenderObject() as RenderBox?;
+    unawaited(
+      _copy?.confirm(
+        assetId: widget.assetId,
+        isCurrent: () => mounted && widget.isCurrent(),
+        origin: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      ),
+    );
+  }
+
+  /// The server no longer shows this account the video, so there is nothing to copy.
+  bool get _denied => const {401, 403, 404}.contains(_problem?.status);
+
+  void _askRemoval() {
+    unawaited(_player?.pause());
+    setState(() {
+      _askingRemoval = true;
+      _removalError = null;
+    });
+  }
+
+  void _keepInAlbum() {
+    if (!_removing) setState(() => _askingRemoval = false);
+  }
+
+  Future<void> _remove(AlbumPhotoRemoval removal) async {
+    if (_removing || !widget.isCurrent()) return;
+    setState(() {
+      _removing = true;
+      _removalError = null;
+    });
+    final failure = await removal.run();
+    if (!mounted) return;
+    setState(() {
+      _removing = false;
+      _removalError = failure;
+    });
+  }
 
   bool _live(int run) => mounted && run == _run && widget.isCurrent();
 
@@ -74,6 +151,15 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
   void initState() {
     super.initState();
     widget.ownershipChanges?.addListener(_checkOwnership);
+    final copies = widget.copies;
+    if (copies != null && !widget.motion) {
+      _copy = PhotosSendCopyController(
+        service: copies,
+        session: widget.session,
+        createClient: widget.createClient,
+        onSignInRequired: widget.onReauthenticationRequired,
+      );
+    }
     unawaited(_open());
   }
 
@@ -88,6 +174,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     _run++;
     widget.ownershipChanges?.removeListener(_checkOwnership);
     _release();
+    _copy?.dispose();
     super.dispose();
   }
 
@@ -115,6 +202,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     // No setState: this can fire while the Library underneath is building.
     _run++;
     _release();
+    _copy?.stop();
     final route = _route;
     WidgetsBinding.instance.ensureVisualUpdate();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -225,9 +313,89 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     },
     child: Focus(
       autofocus: true,
-      child: Scaffold(
-        appBar: AppBar(title: Text(widget.motion ? 'Motion photo' : 'Video')),
-        body: SafeArea(child: _body(context)),
+      child: PopScope<void>(
+        canPop: !_askingRemoval,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _keepInAlbum();
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(widget.motion ? 'Motion photo' : 'Video'),
+            actions: [
+              if (_copy case final copy? when !_askingRemoval && !_denied)
+                ListenableBuilder(
+                  listenable: copy,
+                  builder: (context, _) => Row(
+                    children: copy.refused
+                        ? const []
+                        : [
+                            IconButton(
+                              tooltip: 'Send copy',
+                              icon: const Icon(Icons.share),
+                              onPressed: copy.busy
+                                  ? null
+                                  : () => _askCopy(PhotosCopyAction.send),
+                            ),
+                            if (widget.copies?.saver != null)
+                              IconButton(
+                                tooltip: 'Save to device',
+                                icon: const Icon(Icons.download),
+                                onPressed: copy.busy
+                                    ? null
+                                    : () => _askCopy(PhotosCopyAction.save),
+                              ),
+                          ],
+                  ),
+                ),
+              if (widget.removal != null && !_askingRemoval)
+                PopupMenuButton<void>(
+                  tooltip: 'More actions',
+                  itemBuilder: (_) => [
+                    if (widget.onSetCover case final setCover?)
+                      PopupMenuItem<void>(
+                        onTap: setCover,
+                        child: const Text('Set as album cover'),
+                      ),
+                    PopupMenuItem<void>(
+                      onTap: _askRemoval,
+                      child: const Text('Remove from album'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          body: SafeArea(
+            child: Column(
+              children: [
+                Expanded(child: _body(context)),
+                if (widget.attribution case final line?)
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      vertical: Theme.of(context)
+                          .extension<StubeTokens>()!
+                          .space2,
+                    ),
+                    child: Text(line),
+                  ),
+                if (_copy case final copy?)
+                  Flexible(
+                    child: PhotosSendCopyPanel(
+                      controller: copy,
+                      onConfirm: _sendCopy,
+                    ),
+                  ),
+                if (widget.removal case final removal? when _askingRemoval)
+                  AlbumRemovalQuestion(
+                    question: removal.question,
+                    error: _removalError,
+                    removing: _removing,
+                    onCancel: _keepInAlbum,
+                    onRemove: () => _remove(removal),
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     ),
   );

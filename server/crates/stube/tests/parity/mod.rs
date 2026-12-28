@@ -40,6 +40,18 @@ use crate::net;
 /// The MCP client id the fixture's approval names.
 pub const CLIENT: &str = "parity";
 
+/// The search types whose source declares a document version above 1. Add a type here when
+/// its source raises its version, so the `core.search-versions` job leaves test households
+/// alone ([`Fixture::mark_search_sources_current`]).
+const SEARCH_KINDS: [&str; 6] = [
+    "photos/asset",
+    "files/file",
+    "files/folder",
+    "tasks/list",
+    "tasks/item",
+    "tasks/chore",
+];
+
 /// A running server with one household, one account and the demo module.
 pub struct Fixture {
     db: TestDb,
@@ -57,6 +69,12 @@ pub struct Fixture {
 }
 
 impl Fixture {
+    /// The server's data directory, where its master key and `update.json` lie.
+    #[must_use]
+    pub fn data_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("data")
+    }
+
     /// A migrated database and a started server with MCP on.
     pub async fn new() -> Self {
         Self::with_modules(vec![Box::new(Demo::new())]).await
@@ -130,7 +148,32 @@ impl Fixture {
             key,
         };
         fixture.approve().await;
+        fixture.mark_search_sources_current().await;
         fixture
+    }
+
+    /// Records every document version a search source declares as already reached in both
+    /// households. Tests write rows by hand (and the scheduler runs); without this the
+    /// `core.search-versions` job would rebuild those kinds from their source, as it does
+    /// after an upgrade, and the sweep would delete rows no source lists.
+    async fn mark_search_sources_current(&self) {
+        for household in [self.home, self.other] {
+            let mut tx = ModuleTxSource::core(self.db.db().clone())
+                .begin(&TxScope::for_job(household, "search.test"))
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_source_versions (household_id, kind, version) \
+                 SELECT $1, kind, 1000000 FROM unnest($2::text[]) AS kind \
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(household)
+            .bind(SEARCH_KINDS.as_slice())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
     }
 
     /// Inserts one searchable note and grants the fixture account `view` on it.
@@ -144,15 +187,15 @@ impl Fixture {
         sqlx::query(
             "INSERT INTO core.search_documents \
                (household_id, object_id, kind, revision, title, body, lang, facets, \
-                created_at, updated_at, generation, tsv) \
+                created_at, updated_at, generation, tsv, fold) \
              VALUES ($1, $2, 'notes/note', 1, $3, $4, 'simple', '{}'::jsonb, now(), now(), 1, \
-               setweight(to_tsvector('simple', $3), 'A') || \
-               setweight(to_tsvector('simple', $4), 'C'))",
+               core.search_tsv3('simple', $3, $4), $5)",
         )
         .bind(self.home)
         .bind(id)
         .bind(title)
         .bind(body)
+        .bind(stube_search::INDEX_FOLD)
         .execute(tx.conn())
         .await
         .unwrap();
@@ -171,6 +214,87 @@ impl Fixture {
         .unwrap();
         tx.commit().await.unwrap();
         global_id
+    }
+
+    /// One unread notification of `kind`, as `Notify::send` stores it.
+    pub async fn seed_notification(
+        &self,
+        recipient: AccountId,
+        kind: &str,
+        subject: Option<&GlobalId>,
+    ) -> Uuid {
+        let id = Uuid::now_v7();
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "notify.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.notifications \
+               (household_id, id, account_id, kind, category, title, body, subject) \
+             VALUES ($1, $2, $3, $4, 'news', 'Something happened', '', $5)",
+        )
+        .bind(self.home)
+        .bind(id)
+        .bind(recipient)
+        .bind(kind)
+        .bind(subject.map(ToString::to_string))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    /// Grants the fixture account `view` on `note` again.
+    pub async fn share_note(&self, note: &GlobalId) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "notify.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.authz_tuples \
+               (id, household_id, object_type, object_id, relation, subject_type, \
+                subject_id, created_at) \
+             VALUES ($1, $2, 'notes/note', $3, 'viewer', 'core/account', $4, now())",
+        )
+        .bind(Uuid::now_v7())
+        .bind(self.home)
+        .bind(note.uuid())
+        .bind(self.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// A first-party token for the fixture account that names no household.
+    pub fn instance_token(&self, scopes: &str) -> String {
+        use stube_identity::tokens::jwt;
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = serde_json::json!({
+            "iss": format!("http://{}", self.addr), "sub": self.account.to_string(),
+            "aud": format!("http://{}/api", self.addr), "exp": now + 600, "iat": now,
+            "jti": Uuid::now_v7(), "client_id": CLIENT, "scope": scopes,
+            "kind": "user", "sid": Uuid::now_v7(), "auth_time": now,
+        });
+        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
+    }
+
+    /// Takes every grant on `note` away.
+    pub async fn unshare_note(&self, note: &GlobalId) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "notify.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "DELETE FROM core.authz_tuples WHERE object_type = 'notes/note' AND object_id = $1",
+        )
+        .bind(note.uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
     }
 
     /// Inserts one activity for an object visible to the fixture account.
@@ -203,6 +327,60 @@ impl Fixture {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    /// A `Create` of `object` that `actor` did.
+    pub async fn seed_activity_by(
+        &self,
+        actor: AccountId,
+        object: &GlobalId,
+        published: stube_sdk::time::OffsetDateTime,
+    ) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "activity.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.activities \
+               (household_id, id, type, actor_kind, actor_id, object_kind, object_id, published) \
+             VALUES ($1, $2, 'Create', 'core/account', $3, $4, $5, $6)",
+        )
+        .bind(self.home)
+        .bind(Uuid::now_v7())
+        .bind(actor)
+        .bind(format!("{}/{}", object.module(), object.type_name()))
+        .bind(object.uuid())
+        .bind(published)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Removes `account` from the home household.
+    pub async fn leave_home(&self, account: AccountId) {
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
+            .bind(self.home)
+            .bind(account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// An account that is a member of the other household only.
+    pub async fn stranger(&self) -> AccountId {
+        let account = self.new_member().await;
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        sqlx::query("UPDATE core.memberships SET household_id = $1 WHERE account_id = $2")
+            .bind(self.other)
+            .bind(account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        account
     }
 
     /// Inserts a Delete whose shared origin is visible to the fixture account.
@@ -310,6 +488,101 @@ impl Fixture {
         )
     }
 
+    /// A token of `kind` that the OAuth client `client` holds for `account`.
+    pub fn client_token(
+        &self,
+        client: &str,
+        account: AccountId,
+        kind: &str,
+        scopes: &str,
+        audience: &str,
+    ) -> String {
+        self.session_token(client, account, kind, scopes, audience)
+            .0
+    }
+
+    /// The signed token and its refresh family id, for tests that exercise session provenance.
+    pub fn session_token(
+        &self,
+        client: &str,
+        account: AccountId,
+        kind: &str,
+        scopes: &str,
+        audience: &str,
+    ) -> (String, Uuid) {
+        use stube_identity::tokens::jwt;
+
+        let sid = Uuid::now_v7();
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = serde_json::json!({
+            "iss": format!("http://{}", self.addr), "sub": account.to_string(),
+            "aud": format!("http://{}{audience}", self.addr), "exp": now + 600, "iat": now,
+            "jti": Uuid::now_v7(), "client_id": client, "scope": scopes,
+            "kind": kind, "sid": sid, "auth_time": now,
+            "hh": self.home.to_string(),
+        });
+        (jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap(), sid)
+    }
+
+    /// The database as its administrator sees it, past row level security.
+    pub async fn admin_pool(&self) -> sqlx::PgPool {
+        sqlx::PgPool::connect(self.db.admin_url()).await.unwrap()
+    }
+
+    /// Runs `statements` as the database's administrator, past row level security.
+    pub async fn admin_sql(&self, statements: &[&'static str]) {
+        let admin = self.admin_pool().await;
+        for statement in statements {
+            sqlx::query(*statement).execute(&admin).await.unwrap();
+        }
+    }
+
+    /// Makes storing any answer under an `Idempotency-Key` fail.
+    pub async fn refuse_replay_records(&self) {
+        let admin = sqlx::PgPool::connect(self.db.admin_url()).await.unwrap();
+        for statement in [
+            "CREATE FUNCTION core.refuse_replay() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION 'no replay records'; END $$",
+            "CREATE TRIGGER refuse_replay BEFORE UPDATE ON core.idempotency_keys \
+             FOR EACH ROW WHEN (NEW.state = 'completed') \
+             EXECUTE FUNCTION core.refuse_replay()",
+        ] {
+            sqlx::query(statement).execute(&admin).await.unwrap();
+        }
+    }
+
+    /// Makes the account an owner of its household.
+    pub async fn own_home(&self) {
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "UPDATE core.memberships SET role = 'owner' \
+             WHERE household_id = $1 AND account_id = $2",
+        )
+        .bind(self.home)
+        .bind(self.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// An `instance:admin` token of the web client for the account, which signed in `age`
+    /// ago. It names no household; the account needs the flag as well.
+    pub fn instance_admin_token(&self, age: Duration) -> String {
+        use stube_identity::tokens::jwt;
+
+        let now = time::OffsetDateTime::now_utc();
+        let claims = serde_json::json!({
+            "iss": format!("http://{}", self.addr), "sub": self.account.to_string(),
+            "aud": format!("http://{}/api", self.addr), "exp": now.unix_timestamp() + 600,
+            "iat": now.unix_timestamp(), "jti": Uuid::now_v7(), "client_id": "stube-web",
+            "scope": "openid instance:admin", "kind": "user", "sid": Uuid::now_v7(),
+            "auth_time": (now - age).unix_timestamp(),
+        });
+        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
+    }
+
     /// Adds a member to the household. Approve it with [`Self::approve_account`] before
     /// it calls `/mcp`.
     pub async fn new_member(&self) -> AccountId {
@@ -373,6 +646,12 @@ impl Fixture {
         }
     }
 
+    /// The database's administrator URL, which bypasses row-level security.
+    #[must_use]
+    pub fn admin_url(&self) -> &str {
+        self.db.admin_url()
+    }
+
     /// The database.
     #[must_use]
     pub fn db(&self) -> &Db {
@@ -385,26 +664,45 @@ impl Fixture {
         &self.dir
     }
 
-    /// Records the approval every MCP call in these tests runs under.
+    /// Records the approval every MCP call in these tests runs under. It allows unattended
+    /// writes: REST has no question to compare a confirmation with.
     async fn approve(&self) {
         self.approve_account(self.account).await;
     }
 
     pub async fn approve_account(&self, account: AccountId) {
+        self.approve_client(account, CLIENT).await;
+    }
+
+    pub async fn approve_client(&self, account: AccountId, client: &str) {
+        self.approve_client_in(account, client, self.home).await;
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each tool that a test may call"
+    )]
+    pub async fn approve_client_in(
+        &self,
+        account: AccountId,
+        client: &str,
+        household: HouseholdId,
+    ) {
         let source = ModuleTxSource::core(self.db.db().clone());
         let mut tx = source
-            .begin(&TxScope::for_job(self.home, "parity"))
+            .begin(&TxScope::for_job(household, "parity"))
             .await
             .unwrap();
         sqlx::query(
             "INSERT INTO core.mcp_approvals \
-               (id, household_id, account_id, client_id, scopes, tool_snapshot) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+               (id, household_id, account_id, client_id, scopes, tool_snapshot, \
+                unattended_writes) \
+             VALUES ($1, $2, $3, $4, $5, $6, true)",
         )
         .bind(Uuid::now_v7())
-        .bind(self.home)
+        .bind(household)
         .bind(account)
-        .bind(CLIENT)
+        .bind(client)
         .bind(vec![
             "core:read".to_owned(),
             "core:write".to_owned(),
@@ -412,6 +710,15 @@ impl Fixture {
             "demo:read".to_owned(),
             "demo:write".to_owned(),
             "notes:read".to_owned(),
+            "calendar:read".to_owned(),
+            "calendar:write".to_owned(),
+            "files:read".to_owned(),
+            "files:write".to_owned(),
+            "tasks:read".to_owned(),
+            "contacts:read".to_owned(),
+            "contacts:write".to_owned(),
+            "tasks:write".to_owned(),
+            "music:read".to_owned(),
             "photos:read".to_owned(),
             "photos:write".to_owned(),
         ])
@@ -419,6 +726,52 @@ impl Fixture {
             tool_names()
                 .into_iter()
                 .chain([
+                    "files_list".to_owned(),
+                    "calendar_list_calendars".to_owned(),
+                    "calendar_create_event".to_owned(),
+                    "calendar_update_event".to_owned(),
+                    "calendar_list_events".to_owned(),
+                    "calendar_list_occurrences".to_owned(),
+                    "calendar_get_event".to_owned(),
+                    "calendar_put_event".to_owned(),
+                    "calendar_delete_event".to_owned(),
+                    "files_read".to_owned(),
+                    "tasks_list_shopping".to_owned(),
+                    "tasks_list_lists".to_owned(),
+                    "tasks_create_list".to_owned(),
+                    "tasks_rename_list".to_owned(),
+                    "contacts_list_cards".to_owned(),
+                    "contacts_get_card".to_owned(),
+                    "contacts_create_card".to_owned(),
+                    "contacts_update_phone".to_owned(),
+                    "contacts_update_card".to_owned(),
+                    "contacts_delete_card".to_owned(),
+                    "tasks_list_chores".to_owned(),
+                    "tasks_add_chore".to_owned(),
+                    "tasks_complete_chore".to_owned(),
+                    "tasks_add_item".to_owned(),
+                    "tasks_set_checked".to_owned(),
+                    "tasks_rename_item".to_owned(),
+                    "tasks_edit_chore".to_owned(),
+                    "tasks_delete_item".to_owned(),
+                    "tasks_delete_chore".to_owned(),
+                    "tasks_clear_completed".to_owned(),
+                    "tasks_undo_delete".to_owned(),
+                    "tasks_delete_list".to_owned(),
+                    "files_create_folder".to_owned(),
+                    "files_write".to_owned(),
+                    "files_replace".to_owned(),
+                    "files_versions".to_owned(),
+                    "files_sync_report".to_owned(),
+                    "files_sync_pairings".to_owned(),
+                    "files_stop_sync_pairing".to_owned(),
+                    "files_restore_version".to_owned(),
+                    "music_list_tracks".to_owned(),
+                    "music_get_track".to_owned(),
+                    "music_list_albums".to_owned(),
+                    "music_get_album".to_owned(),
+                    "music_list_artists".to_owned(),
+                    "music_get_artist".to_owned(),
                     "photos_create_album".to_owned(),
                     "photos_get_album".to_owned(),
                     "photos_update_album".to_owned(),
@@ -428,6 +781,9 @@ impl Fixture {
                     "photos_remove_from_album".to_owned(),
                     "photos_get_asset".to_owned(),
                     "photos_lookup".to_owned(),
+                    "photos_suggest_album".to_owned(),
+                    "photos_get_album_suggestion".to_owned(),
+                    "photos_list_phone_backups".to_owned(),
                     "photos_set_state".to_owned(),
                 ])
                 .collect::<Vec<_>>(),
@@ -576,18 +932,38 @@ impl Fixture {
 
     /// A `tools/call` over `/mcp` with `token`.
     pub fn mcp_call(&self, token: &str, tool: &str, arguments: &Value) -> Reply {
+        self.mcp_call_as(token, tool, arguments, &json!({}))
+    }
+
+    /// [`Self::mcp_call`] from an app with `capabilities`.
+    pub fn mcp_call_as(
+        &self,
+        token: &str,
+        tool: &str,
+        arguments: &Value,
+        capabilities: &Value,
+    ) -> Reply {
+        self.mcp_call_params(token, tool, json!({"arguments":arguments}), capabilities)
+    }
+
+    /// Send call parameters including a response to a server confirmation.
+    pub fn mcp_call_params(
+        &self,
+        token: &str,
+        tool: &str,
+        mut params: Value,
+        capabilities: &Value,
+    ) -> Reply {
+        params["name"] = json!(tool);
+        params["_meta"] = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": capabilities,
+        });
         let body = json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {
-                "name": tool,
-                "arguments": arguments,
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {},
-                },
-            },
+            "params": params,
         })
         .to_string();
         let headers = vec![
@@ -977,6 +1353,8 @@ pub struct Reply {
     pub status: u16,
     /// The body, parsed as JSON (`Null` when empty).
     pub body: Value,
+    /// Original response bytes, including non-UTF-8 downloads.
+    pub bytes: Vec<u8>,
     /// The body as text.
     pub text: String,
     /// Response headers, lowercased by name.
@@ -1052,12 +1430,28 @@ fn token(
 }
 
 /// One HTTP/1.1 request over TCP; `headers` include `Authorization`.
-fn request(
+pub(crate) fn request(
     addr: &str,
     method: &str,
     path: &str,
     headers: &[(String, String)],
     body: Option<&str>,
+) -> Reply {
+    request_bytes(
+        addr,
+        method,
+        path,
+        headers,
+        body.unwrap_or_default().as_bytes(),
+    )
+}
+
+pub fn request_bytes(
+    addr: &str,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body: &[u8],
 ) -> Reply {
     let mut stream = std::net::TcpStream::connect(addr).unwrap();
     stream
@@ -1072,12 +1466,31 @@ fn request(
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).unwrap();
-    if let Some(body) = body {
-        stream.write_all(body.as_bytes()).unwrap();
-    }
+    let sent = stream.write_all(body);
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).unwrap();
-    split_response(&raw)
+    let received = stream.read_to_end(&mut raw);
+    // A server can reject an oversized upload and close while the client is
+    // still writing. Only a complete 413 can explain that early disconnect.
+    let reply = split_response(&raw);
+    for error in sent.err().into_iter().chain(received.err()) {
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            ),
+            "HTTP exchange failed: {error}"
+        );
+        assert_eq!(reply.status, 413, "HTTP exchange failed: {error}");
+        assert_eq!(
+            reply
+                .headers
+                .get("content-length")
+                .and_then(|length| length.parse::<usize>().ok()),
+            Some(reply.bytes.len()),
+            "incomplete rejection: {error}"
+        );
+    }
+    reply
 }
 
 /// Splits a raw HTTP response into status, headers and body.
@@ -1097,8 +1510,8 @@ fn split_response(raw: &[u8]) -> Reply {
         .filter_map(|line| line.split_once(':'))
         .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
         .collect();
-    let body = raw[end + 4..].to_vec();
-    let text = String::from_utf8_lossy(&body).into_owned();
+    let bytes = raw[end + 4..].to_vec();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     let body = if text.is_empty() {
         Value::Null
     } else {
@@ -1107,6 +1520,7 @@ fn split_response(raw: &[u8]) -> Reply {
     Reply {
         status,
         body,
+        bytes,
         text,
         headers,
     }

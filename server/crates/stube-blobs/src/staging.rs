@@ -71,13 +71,17 @@ impl StagedWriter {
         let file = tokio::fs::File::create(&path)
             .await
             .map_err(StageError::Disk)?;
-        Ok(Self {
+        Ok(Self::new(path, file))
+    }
+
+    pub(crate) fn new(path: PathBuf, file: tokio::fs::File) -> Self {
+        Self {
             path,
             file,
             len: 0,
             blake3: blake3::Hasher::new(),
             sha256: sha2::Sha256::new(),
-        })
+        }
     }
 
     /// Appends `body`, hashing it, until it ends; returns the bytes appended. With `max`,

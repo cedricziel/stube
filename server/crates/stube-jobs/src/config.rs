@@ -33,7 +33,14 @@ impl JobsConfig {
     /// `queue`'s settings: its override, or the defaults.
     #[must_use]
     pub fn queue(&self, queue: &str) -> QueueConfig {
-        self.queues.get(queue).copied().unwrap_or_default()
+        self.queues
+            .get(queue)
+            .copied()
+            .unwrap_or_else(|| match queue {
+                // Previews are made one at a time (change shared-thumbnails, design D3).
+                "thumbnails" => QueueConfig::served(1),
+                _ => QueueConfig::default(),
+            })
     }
 
     /// Checks what types alone cannot: at least one job per loop, a retention long
@@ -299,6 +306,7 @@ mod tests {
         assert_eq!(config.shutdown_grace, Duration::from_secs(30));
         assert_eq!(config.queue("ml").concurrency, 4);
         assert_eq!(config.queue("ml").run_in, RunIn::Serve);
+        assert_eq!(config.queue("thumbnails").concurrency, 1);
         assert_eq!(config.events.retention, Duration::from_secs(604_800));
         assert_eq!(config.events.max_retention, Duration::from_secs(2_592_000));
         assert_eq!(config.events.lane_concurrency, 4);

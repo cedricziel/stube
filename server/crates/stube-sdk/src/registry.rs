@@ -139,7 +139,7 @@ pub const CORE_ID: &str = "core";
 
 /// Ids the core uses for itself and its crates (R26), plus `web` (the web shell's problem
 /// namespace) and `system` (the shell's system apps under `/app/system/`).
-pub const RESERVED_IDS: [&str; 13] = [
+pub const RESERVED_IDS: [&str; 14] = [
     CORE_ID,
     "identity",
     "authz",
@@ -153,6 +153,7 @@ pub const RESERVED_IDS: [&str; 13] = [
     "web",
     "system",
     "ml-worker",
+    "notify",
 ];
 
 fn check_id(id: &'static str) -> Result<(), RegistryError> {
@@ -481,8 +482,8 @@ mod tests {
     }
 
     #[test]
-    fn transactional_idempotency_policy_is_additive_for_module_contracts() {
-        assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 13, 0));
+    fn mandatory_tool_confirmation_is_additive_for_module_contracts() {
+        assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 26, 0));
 
         assert_eq!(
             check_contract(&WithContract("^1").manifest(), &MODULE_CONTRACT_VERSION),
@@ -506,7 +507,22 @@ mod tests {
             check_contract(&WithContract("^1.12").manifest(), &MODULE_CONTRACT_VERSION).is_ok()
         );
         assert!(
-            check_contract(&WithContract("^1.14").manifest(), &MODULE_CONTRACT_VERSION).is_err()
+            check_contract(&WithContract("^1.13").manifest(), &MODULE_CONTRACT_VERSION).is_ok()
+        );
+        for requirement in [
+            "^1.14", "^1.15", "^1.16", "^1.17", "^1.18", "^1.19", "^1.20", "^1.21", "^1.22",
+            "^1.23", "^1.24", "^1.25", "^1.26",
+        ] {
+            assert!(
+                check_contract(
+                    &WithContract(requirement).manifest(),
+                    &MODULE_CONTRACT_VERSION
+                )
+                .is_ok()
+            );
+        }
+        assert!(
+            check_contract(&WithContract("^1.27").manifest(), &MODULE_CONTRACT_VERSION).is_err()
         );
     }
 
@@ -566,6 +582,23 @@ mod tests {
                 "{id}: {error:?}"
             );
         }
+    }
+
+    #[test]
+    fn reserved_notify_namespace_is_rejected_as_module_id() {
+        let error = Registry::default()
+            .register(Box::new(Using("notify", &[])))
+            .unwrap_err();
+
+        assert!(
+            matches!(error, RegistryError::InvalidId { id: "notify", reason } if reason.contains("reserved")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn contract_one_zero_module_still_resolves() {
+        assert!(check_contract(&WithContract("^1").manifest(), &MODULE_CONTRACT_VERSION).is_ok());
     }
 
     #[test]

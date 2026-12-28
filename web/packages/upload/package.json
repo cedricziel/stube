@@ -1,0 +1,14 @@
+{
+  "name": "@stube/upload",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Resumable uploads and BLAKE3 hashing, shared by the module UIs that send files.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.0.1",
+    "@stube/sdk": "workspace:*"
+  }
+}

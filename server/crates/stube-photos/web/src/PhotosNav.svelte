@@ -1,11 +1,22 @@
 <script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import type { ApiAccess } from "@stube/sdk";
+  import { countNew, listEvery, LIST_PAGE } from "./albums.ts";
+  import { keepFresh, LIST_MS } from "./fresh.ts";
+  import NewCount from "./NewCount.svelte";
+
+  /** The tab bar below the content of a narrow window; a wide one has the sidebar. */
   let {
-    variant,
+    api,
+    signal,
+    changes,
     current,
     onselect,
   }: {
-    /** A bar above the content on a wide page, a tab bar below it on a phone. */
-    variant: "top" | "bottom";
+    api: ApiAccess;
+    signal: AbortSignal;
+    /** Counts what may have changed the lists; they are read again when it moves. */
+    changes: number;
     /** The section on screen. */
     current: "timeline" | "albums";
     onselect: (section: "timeline" | "albums") => void;
@@ -15,9 +26,32 @@
     { id: "timeline", label: "Timeline" },
     { id: "albums", label: "Albums" },
   ] as const;
+
+  let news = $state(0);
+  let reads = 0;
+
+  /** A failure keeps the last number; the albums screen says what is wrong. */
+  async function read(): Promise<boolean> {
+    const mine = ++reads;
+    try {
+      const [own, shared] = await Promise.all([
+        listEvery(api, signal, "owned", LIST_PAGE),
+        listEvery(api, signal, "shared", LIST_PAGE),
+      ]);
+      if (mine === reads) news = countNew([...own, ...shared]);
+      return true;
+    } catch {
+      return signal.aborted;
+    }
+  }
+
+  onMount(() => keepFresh(read, LIST_MS));
+  $effect(() => {
+    if (changes >= 0) void untrack(read);
+  });
 </script>
 
-<nav class="sections {variant}" aria-label="Photos sections">
+<nav class="sections" aria-label="Photos sections">
   {#each sections as section (section.id)}
     <button
       type="button"
@@ -26,40 +60,25 @@
       aria-current={current === section.id ? "page" : undefined}
       onclick={() => {
         onselect(section.id);
-      }}>{section.label}</button
+      }}
+      >{section.label} {#if section.id === "albums"}<NewCount count={news} />{/if}</button
     >
   {/each}
 </nav>
 
 <style>
+  /* A row of its own below the content, so it covers neither the grid's last row nor the scrubber. */
   .sections {
     display: flex;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-6) 0;
-    border-bottom: 1px solid var(--line);
-  }
-  /* A tab bar takes its own row below the content, so it covers neither the grid's last row nor the scrubber. */
-  .bottom {
     flex: none;
-    gap: 0;
-    padding: 0;
     border-top: 1px solid var(--line);
-    border-bottom: 0;
-  }
-  .bottom .section {
-    flex: 1;
-    height: var(--touch-target);
-    border-top: 2px solid transparent;
-    border-bottom: 0;
-  }
-  .bottom .section[aria-current="page"] {
-    border-top-color: var(--accent);
   }
   .section {
-    height: var(--control-md);
+    flex: 1;
+    height: var(--touch-target);
     padding: 0 var(--space-4);
     border: 0;
-    border-bottom: 2px solid transparent;
+    border-top: 2px solid transparent;
     background: none;
     color: var(--ink-muted);
     font: var(--type-label);
@@ -74,7 +93,7 @@
     box-shadow: var(--focus-ring);
   }
   .section[aria-current="page"] {
-    border-bottom-color: var(--accent);
+    border-top-color: var(--accent);
     color: var(--ink);
   }
 </style>

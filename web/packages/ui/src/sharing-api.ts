@@ -28,3 +28,23 @@ export const listMembers = async (
 export const unshare = async (
   ...args: Parameters<typeof Sharing.unshare>
 ): ReturnType<typeof Sharing.unshare> => (await sharing()).unshare(...args);
+
+export const myLinks = async (
+  ...args: Parameters<typeof Sharing.myLinks>
+): ReturnType<typeof Sharing.myLinks> => (await sharing()).myLinks(...args);
+export const createLink = async (
+  ...args: Parameters<typeof Sharing.createLink>
+): ReturnType<typeof Sharing.createLink> =>
+  (await sharing()).createLink(...args);
+
+/** The shares of at most 100 objects. */
+export const sharesOfObjects = async (
+  ...args: Parameters<typeof Sharing.sharesOfObjects>
+): ReturnType<typeof Sharing.sharesOfObjects> =>
+  (await sharing()).sharesOfObjects(...args);
+
+/** The live links of at most 100 objects. */
+export const linksOfObjects = async (
+  ...args: Parameters<typeof Sharing.linksOfObjects>
+): ReturnType<typeof Sharing.linksOfObjects> =>
+  (await sharing()).linksOfObjects(...args);

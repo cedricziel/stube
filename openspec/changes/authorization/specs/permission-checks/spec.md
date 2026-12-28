@@ -204,12 +204,17 @@ The system SHALL check one permission for one principal against up to 1000 objec
 
 ### Requirement: List subjects
 
-`list_subjects` SHALL return the accounts and share links holding a permission on an object, with groups, household usersets and household permission terms expanded to accounts, each listed once.
+`list_subjects` SHALL return the accounts and share links holding a permission on an object, with groups, household usersets and household permission terms expanded to accounts, each listed once. A link that is revoked or expired grants nothing and SHALL NOT be listed, also while its tuple is still stored.
 
 #### Scenario: Group expanded
 
 - **WHEN** folder F grants `viewer` to group Family with members X and Y, and `editor` to X
 - **THEN** `list_subjects(F, view)` returns X and Y once each
+
+#### Scenario: Revoked link
+
+- **WHEN** the creator of the only link on F has left the household, which revokes the link
+- **THEN** `list_subjects(F, view)` does not return the link
 
 ### Requirement: Hidden objects are not found
 

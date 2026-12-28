@@ -308,7 +308,7 @@ void main() {
     );
 
     test(
-      'an ordinary run is the control: no list, no household read',
+      'an ordinary run is the control: no list, one read of the restores',
       () async {
         library.assetList = [photo(2), photo(1)];
         holds([1]);
@@ -321,7 +321,8 @@ void main() {
         expect((ended.uploaded, ended.alreadyBackedUp), (2, 0));
         expect(
           requests.where((r) => r.url.path == '/api/v1/me/households'),
-          isEmpty,
+          hasLength(1),
+          reason: 'only the server\'s restores are read; no folder is checked',
         );
         expect(
           requests.where((r) => r.url.path.endsWith('/children')).length,

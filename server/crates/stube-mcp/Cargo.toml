@@ -17,19 +17,19 @@ base64.workspace = true
 http = { workspace = true }
 jsonschema = { workspace = true, default-features = false }
 futures-util = { workspace = true, default-features = false, features = ["std"] }
-rmcp = { workspace = true, default-features = false, features = ["server", "transport-streamable-http-server"] }
+rmcp = { workspace = true, default-features = false, features = ["elicitation", "server", "transport-streamable-http-server"] }
 serde.workspace = true
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 serde_json.workspace = true
 serde_json_canonicalizer.workspace = true
 stube-db.workspace = true
 stube-gateway.workspace = true
-stube-sdk.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 tracing = { workspace = true }
-uuid = { workspace = true, features = ["v7"] }
+uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }

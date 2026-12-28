@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/home/home_page.dart';
 import 'package:general/main.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 
 /// The whole path a person takes, from the app's real root: connect, sign in, reach a module the
 /// app cannot host yet in the platform browser, find every enabled module in Settings, and see
@@ -30,7 +32,7 @@ void main() {
     server = FakeServer(key)
       ..browser = signInBrowser
       ..modules = [
-        module('photos', name: 'Photos', icon: 'image'),
+        module('photos', name: 'Photos', icon: 'photos'),
         module('files', name: 'Files'),
         module('music', name: 'Music', icon: 'music'),
         module('backups', nav: false),
@@ -103,10 +105,11 @@ void main() {
           find.byType(NavigationBar).evaluate().isNotEmpty ||
           find.byType(StubeProblemView).evaluate().isNotEmpty,
     );
+    await leaveHome(tester);
   }
 
   Future<void> openModulesFromSettings(WidgetTester tester) async {
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Modules'));
     await tester.pumpAndSettle();
@@ -123,7 +126,7 @@ void main() {
       find.text('This app opens here in a later release of General.'),
       findsNothing,
     );
-    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Home'), findsWidgets);
     expect(find.text('home.example.org'), findsOneWidget);
     expect(find.textContaining('different household'), findsOneWidget);
     expect(find.text('Browser · Version 0.1.0'), findsNothing);
@@ -263,7 +266,9 @@ void main() {
   ) async {
     await connectAndSignIn(tester);
     launcherAccepts = (_) => false;
-    await tester.tap(inBar('Photos'));
+    await tester.tap(inBar('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Photos').last);
     await tester.pumpAndSettle();
     await tester.tap(openButton('Photos'));
     await tester.pump();
@@ -281,15 +286,16 @@ void main() {
     expect(find.text('Photos was turned off'), findsOneWidget);
     expect(openButton('Photos'), findsNothing);
     expect(find.textContaining("couldn't be opened"), findsNothing);
-    expect(openButton('Files'), findsOneWidget, reason: 'the first one opens');
+    await leaveHome(tester);
+    expect(openButton('Files'), findsOneWidget, reason: 'Home took its place');
 
     await openModulesFromSettings(tester);
-    expect(find.text('Photos'), findsNothing);
+    expect(find.bySemanticsLabel('Turn on Photos'), findsOneWidget);
     expect(openButton('Photos'), findsNothing);
     expect(openButton('Music'), findsOneWidget);
 
     // The module comes back with a new list: a fresh row, not the old failure.
-    server.modules = [module('photos', name: 'Photos', icon: 'image')];
+    server.modules = [module('photos', name: 'Photos', icon: 'photos')];
     await backgroundAndBack(tester);
     expect(openButton('Photos'), findsOneWidget);
     expect(find.textContaining("couldn't be opened"), findsNothing);
@@ -324,8 +330,9 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
       await settle(
         tester,
-        done: () => find.text('Open in browser').evaluate().isNotEmpty,
+        done: () => find.byType(HomePage).evaluate().isNotEmpty,
       );
+      await leaveHome(tester);
 
       await tester.tap(openButton('Files'));
       await tester.pump();
@@ -389,6 +396,7 @@ void main() {
       done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
       what: 'the signed-in shell',
     );
+    await leaveHome(tester);
 
     expect(openButton('Files'), findsOneWidget);
   });
@@ -441,7 +449,7 @@ void main() {
   ) async {
     cookies.failures = 2;
     await connectAndSignIn(tester);
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await tester.pumpAndSettle();
 
     await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));

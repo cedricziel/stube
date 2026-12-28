@@ -72,13 +72,14 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 - [x] 11.1 SSRF-safe egress client (`no_proxy()`, non-global IPs incl. 0/8, 100.64/10, IPv4-mapped, NAT64 dropped after DNS; port 443; no redirects; 5 s; 5 KB); prove with `egress::tests::private_address_is_refused_before_connect` and `egress::tests::ipv4_mapped_and_cgnat_refused`
 - [x] 11.2 CIMD fetch, `client_id` equality, cache 5 min–24 h, 1000-document LRU cap, 20 fetches/h per IP; prove with `tests/cimd.rs::mismatched_client_id_is_invalid_client`, `tests/cimd.rs::cache_respects_max_age_bounds` and `tests/cimd.rs::store_is_capped`
+- [x] 11.3 Claude connects: leave out grants a document lists and Stube does not offer, and accept `http://localhost` redirects; prove with `tests/cimd.rs::grants_stube_does_not_offer_are_left_out` and `tests/cimd.rs::localhost_redirect_works_on_any_port`
 
 ## 12. Authorization endpoint, prompt and consent
 
 - [x] 12.1 `/oauth/authorize` validation (response_type, PKCE S256 only, error page before redirect validation, `iss` in response); prove with `tests/authorize.rs::plain_pkce_is_invalid_request` and `tests/authorize.rs::unknown_client_renders_error_page`
 - [x] 12.2 Household selection, `instance:admin` requests without household, `resource` validation; prove with `tests/authorize.rs::non_member_household_is_access_denied`, `tests/authorize.rs::instance_admin_token_has_no_hh` (asserted on the authorization code; group 13 mints the token) and `tests/authorize.rs::unknown_resource_is_invalid_target`
 - [x] 12.3 `prompt=none|login|consent` and `max_age`; first-party "Continue as" interaction; prove with `tests/authorize.rs::max_age_zero_forces_reauth_and_new_auth_time` (the code's `auth_time`), `tests/authorize.rs::first_party_prompt_none_is_interaction_required`
-- [x] 12.4 Consent page and grants (grant written in a `HouseholdTx` of the bound household), scope rules (`core:read|write|admin`, `instance:admin` first-party only, module scopes); prove with `tests/consent.rs::scope_beyond_grant_prompts_again`, `tests/consent.rs::deny_redirects_access_denied` and `tests/authorize.rs::dcr_client_cannot_get_instance_admin`
+- [x] 12.4 Consent page and grants (grant written in a `HouseholdTx` of the bound household), scope rules (`core:read|write|admin`, `instance:admin` first-party only, module scopes); prove with `tests/consent.rs::scope_beyond_grant_prompts_again`, `tests/consent.rs::deny_redirects_access_denied` and `tests/authorize.rs::dcr_client_cannot_get_instance_admin` (amended: the page says per area "See" or "See and change", and which account and household the client acts for; `tests/consent.rs::page_says_what_each_area_allows_and_whom_it_acts_for`, `tests/consent.rs::page_for_two_households_says_the_choice_decides`)
 - [x] 12.5 `instance:admin` only for a first-party client redirecting to the instance's own `public_url` origin, never `stube-app`, and the "Continue as" page names `instance:admin` and `core:admin` and issues them only after confirmation; prove with failing tests `tests/authorize.rs::stube_app_instance_admin_is_invalid_scope_on_every_redirect`, `tests/authorize.rs::continue_as_names_core_admin_before_issuing` and `tests/authorize.rs::cancelled_admin_confirmation_is_access_denied`
 
 ## 13. Token endpoint: code, refresh, ID token
@@ -105,7 +106,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 ## 16. Device authorization grant
 
 - [ ] 16.1 `POST /oauth/device_authorization` with user code alphabet and format; prove with `oauth::device::tests::user_code_uses_restricted_alphabet`
-- [ ] 16.2 Polling with `authorization_pending`, `slow_down` (+5 s), `access_denied`, `expired_token`; prove with `tests/device.rs::fast_poll_gets_slow_down`
+- [ ] 16.2 Polling with `authorization_pending`, `slow_down` (+5 s), `access_denied`, `expired_token`; prove with `tests/device.rs::fast_poll_gets_slow_down`. Redemption checks the membership with `standing_since`, and a sign-out (`sign_out::end_sign_ins`, `Accounts::sign_out_member`) ends pending device codes
 - [ ] 16.3 `/device` page with household choice, consent and 10/15 min guess limit; prove with `tests/device.rs::approved_code_yields_household_bound_tokens` and `tests/device.rs::eleventh_wrong_code_rate_limited`
 
 ## 17. Token exchange and service accounts
@@ -117,9 +118,12 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 18. Federation login and linking
 
-- [ ] 18.1 Add `openidconnect`; migration `0008_federation`; provider service with discovery validation through the egress client and sealed client secret; prove with `tests/federation.rs::issuer_mismatch_rejected` against a mock OP
-- [ ] 18.2 `/login/federated/{slug}` + callback with PKCE, nonce and `state` bound to the `__Host-stube_fed` cookie; prove with `tests/federation.rs::state_mismatch_fails` and `tests/federation.rs::callback_in_other_browser_fails`
-- [ ] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
+- [x] 18.1 Migration `0014_federated_identities`; provider service with discovery validation through the egress client and sealed client secret; prove with `tests/federation_providers.rs::issuer_mismatch_rejected` and `tests/federation_providers.rs::client_secret_is_sealed_and_only_replaced_on_request` against a mock OP
+- [x] 18.2 Migration `0015_federated_flows`; `/login/federated/{slug}` + callback with PKCE, nonce, `state` bound to a `__Host-stube_fed` cookie and the provider's `auth_time`; prove with `tests/federation.rs::state_mismatch_fails`, `tests/federation.rs::callback_in_other_browser_fails` and `tests/federation.rs::step_up_needs_a_new_upstream_authentication`
+- [x] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::confirmed_identity_is_linked_and_signs_in`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
+- [x] 18.4 Upstream starts count in their own `federated_start:ip` bucket, only once the slug names an enabled provider, and only a navigation starts one; prove with `tests/federation.rs::start_at_no_provider_counts_nothing`, `tests/federation.rs::upstream_starts_are_limited_apart_from_passkeys` and `tests/federation.rs::only_a_navigation_starts_a_sign_in`
+- [x] 18.5 One cookie per upstream sign-in, cleared only by its own callback and at most five per browser; prove with `tests/federation.rs::two_tabs_sign_in_side_by_side`, `tests/federation.rs::callback_of_no_sign_in_leaves_the_others_alone` and `tests/federation.rs::browser_keeps_only_the_latest_sign_ins`
+- [x] 18.6 A frame starts no upstream sign-in; prove with `tests/federation.rs::frame_starts_no_sign_in`
 
 ## 19. Join rules and auto-join offers
 
@@ -135,8 +139,10 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 - [x] 21.1 `GET|PATCH|DELETE /me` (deletion emits nothing yet, see group 27), `GET /me/export`, `GET /me/session`, `GET /me/households` with `current`; prove with `tests/api_me.rs::self_promotion_is_validation_error`, `tests/api_me.rs::export_contains_no_secrets`, `tests/api_me.rs::session_matches_principal` and `tests/api_me.rs::current_household_flagged`
 - [x] 21.2 `/me/sessions`, `/me/passkeys`, `/me/password`, `/me/recovery-codes` with `step-up-required`; prove with `tests/api_me.rs::stale_auth_time_requires_step_up` and `tests/api_me.rs::third_party_client_cannot_change_password`
-- [ ] 21.3 `/me/tokens`, `/me/app-passwords`, `/me/federated-identities` registered with `ReplaySealed`, and linked identities and app passwords added to `GET /me/export` (needs groups 15 and 18); prove with `tests/api_me.rs::pat_replay_body_is_sealed`, `tests/api_me.rs::retried_app_password_create_returns_same_value` and `tests/api_me.rs::unlinking_only_sign_in_conflicts`
+- [ ] 21.3 `/me/tokens` and `/me/app-passwords` registered with `ReplaySealed`, and app passwords added to `GET /me/export` (needs group 15); prove with `tests/api_me.rs::pat_replay_body_is_sealed` and `tests/api_me.rs::retried_app_password_create_returns_same_value`
 - [x] 21.4 Document the `GET /me/households` response (`MyHouseholds`, `MyHousehold`) so the generated Dart client decodes `id`, `name`, `role` and `current` instead of `void`; additive schema correction, wire shape, authorization and `core_list_households` parity unchanged; prove with `tests/api_me.rs::households_openapi_matches_wire`, `tests/api_me.rs::households_listing_is_refused_without_core_read` and `clients/packages/stube_api/test/my_households_test.dart`
+- [x] 21.5 `/me/federated-identities` list and unlink, on `/account/security` too, and linked identities in `GET /me/export` (needs group 18); prove with `tests/api_me.rs::unlinking_only_sign_in_conflicts` and `tests/federation.rs::only_sign_in_cannot_be_unlinked`
+- [x] 21.6 Only a first-party Stube app ends a session; prove with `tests/api_me.rs::only_a_stube_app_ends_a_session`
 
 ## 22. `/api/v1/household`: household, members, invitations
 
@@ -156,10 +162,11 @@ Requires: authorization group 7 ("Membership hooks, wiring and performance gate"
 
 ## 24. `/api/v1/admin` instance administration
 
-- [ ] 24.1 Admin guard: `instance:admin` scope + flag, step-up on mutations; accounts list/disable/flag; prove with `tests/api_admin.rs::core_admin_token_is_403`, `tests/api_admin.rs::mutation_without_step_up_is_401` and `tests/api_admin.rs::disabled_account_tokens_rejected`
+- [ ] 24.1 Admin guard: `instance:admin` scope + flag, step-up on mutations; accounts list/disable/flag, where setting the flag ends the account's sign-ins; prove with `tests/api_admin.rs::core_admin_token_is_403`, `tests/api_admin.rs::mutation_without_step_up_is_401`, `tests/api_admin.rs::promotion_ends_sign_ins` and `tests/api_admin.rs::disabled_account_tokens_rejected`
 - [ ] 24.2 Households list (ID, name, status, created_at, member_count only), create, suspend/resume; join-rule approvals; prove with `tests/api_admin.rs::household_listing_has_no_member_identities` and `tests/api_admin.rs::approval_activates_rule`
-- [ ] 24.3 Recovery links and `/recover/{token}` revoking sessions, families (sids), PATs, app passwords, passkeys, password/TOTP, recovery codes and federated links, plus `recovery_audit` row; prove with `tests/api_admin.rs::recovery_link_revokes_everything_once` and `tests/api_admin.rs::recovery_unlinks_federated_identities`
-- [ ] 24.4 Identity providers CRUD with write-only secret, client list/delete; prove with `tests/api_admin.rs::provider_secret_never_returned` and `tests/api_admin.rs::non_admin_gets_403`
+- [x] 24.3 Replaced by group 38: a recovery link keeps the account's credentials, as the host-issued one does
+- [x] 24.4 Identity providers CRUD with write-only secret; prove with `tests/api_identity_providers.rs::provider_secret_never_returned` and `tests/api_identity_providers.rs::non_admin_gets_403`
+- [ ] 24.5 Client list and delete; prove with `tests/api_admin.rs::client_list_is_admin_only`
 
 ## 25. Share-link tokens
 
@@ -199,6 +206,57 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 - [ ] 30.1 Annotate `/api/v1` identity routes for the generated OpenAPI document; prove with `api-gateway` snapshot test `openapi_includes_identity_paths`
 - [ ] 30.2 Regenerate the Dart API client in `clients/` and update `stube_core` for the new paths; prove with `dart analyze --fatal-infos` and `stube_core` tests passing
 - [ ] 30.3 `stube_core` uses the claimed `https://stube.58lab.org/oauth/app-callback` redirect on Android and iOS and the private-use one only on desktop; prove with failing `stube_core` test `auth_redirect_uses_claimed_https_on_mobile`
+
+## 35. Offer recovery codes
+
+- [x] 35.1 After the first sign-in method, offer recovery codes (copy, download, "Later"), remind on `/account/security` while there are none, and resume the authorization request a recovery-code sign-in came with (marked, forgotten on any other session change); prove with `tests/pages.rs::a_first_sign_in_method_leads_to_saving_recovery_codes`, `a_recovery_code_sign_in_returns_to_the_app_that_asked`, `later_returns_to_the_app_after_the_last_recovery_code`, `only_a_marked_app_request_is_remembered`, `a_page_visit_while_held_back_changes_nothing_remembered`, `signing_out_and_signing_in_again_forget_the_remembered_place` and `the_recovery_code_page_says_what_to_do_without_a_code`
+- [x] 35.2 Say in web settings when there is no recovery code (`GET /api/v1/me/recovery-codes`), and mention old codes only when a set replaces unused ones; prove with `tests/api_me.rs::recovery_code_status_says_whether_one_is_left`, `tests/pages.rs::a_first_sign_in_method_leads_to_saving_recovery_codes` and `recovery_codes_missing_is_said_until_a_set_exists` in `web/system`
+
+## 32. Former members
+
+- [x] 32.1 `GET /api/v1/household/former-members` for household owners, with a typed OpenAPI response and the regenerated Dart client; prove with `tests/api_household.rs::owner_lists_those_who_left_or_were_removed` and `only_an_owner_lists_former_members`
+
+## 33. Use another account
+
+- [x] 33.1 "Use another account" on the "Continue as" and consent pages; prove with `tests/consent.rs::use_another_account_ends_the_session_and_resumes_the_same_request`, `another_session_cannot_switch_the_account` and `continue_as_page_offers_another_account`
+
+## 34. Host-issued recovery link
+
+- [x] 34.1 `stube admin recovery-link <username>` and `/recover/<token>`: one use, one hour, restricted session, earlier sessions ended, audited without an issuer (migration 17 makes `recovery_audit.issued_by` nullable); prove with `tests/recovery_link.rs::a_link_signs_in_once_to_add_a_method_and_ends_other_sessions`, `an_old_or_replaced_link_does_nothing`, `there_is_no_link_for_an_unknown_name`, `tests/api_household.rs::owner_sees_a_link_made_on_the_server_host` and `stube/tests/recovery_link_cli.rs`
+
+## 36. Words and a way in after an invitation
+
+- [x] 36.1 A new account is told to add a sign-in method now instead of that it is recovering, and a joined or full session links to Stube; prove with `tests/invite_page.rs::visitor_creates_account_joins_and_continues_to_security` and `signed_in_account_confirms_with_csrf`.
+
+## 37. An invitation makes an account only with its first sign-in method
+
+- [x] 37.1 An account, its membership, the use of the invitation and a first password or passkey are saved in one transaction, or none; prove with `tests/invite_join.rs`.
+- [x] 37.2 The invite page takes the first passkey, or password and code, before the account exists, and counts guesses sent by POST against the address; prove with `tests/invite_page.rs` (`visitor_adds_a_password_and_joins_at_once`, `visitor_adds_a_passkey_and_joins_at_once`, `leaving_the_page_or_a_wrong_code_keeps_the_invitation_and_the_name`, `taken_username_is_409_and_creates_nothing`, `guessing_links_by_post_is_rate_limited_too`) and `tests/invite_join.rs` (a link that dies during set-up, one new-member event, a sign-up ceremony that works once, expires and adds nothing to an account).
+
+## 40. Lasting access needs a recent sign-in
+
+A stolen access token must not be enough to make an owner or admin invitation, or a service account secret, that outlives the sign-in.
+
+- [x] 40.1 Creating an owner or admin invitation, creating a service account and rotating its secret need step-up; prove with `tests/api_invitations.rs::owner_and_admin_invitations_need_a_recent_sign_in` and `tests/api_service_accounts.rs::secrets_need_a_recent_sign_in`
+- [x] 40.2 Web Admin asks for the sign-in in its own dialog and then shows the link, or keeps the form when the person cancels; prove with `web/shell/test/browser/invitation-step-up.test.ts`
+- [x] 40.3 Promoting a member to owner or admin needs step-up, decided on the role they have when the change is saved; demotions do not; prove with `tests/api_household.rs::promotion_to_owner_or_admin_needs_a_recent_sign_in`
+- [x] 40.4 Web Admin asks for the sign-in and then changes the role, or shows the old role when the person cancels; prove with `web/shell/test/browser/role-step-up.test.ts`
+
+## 38. Recovery link from web Admin
+
+An administrator can let a locked-out person back in without a terminal on the server.
+
+- [x] 38.1 `POST` and `DELETE /api/v1/admin/accounts/{id}/recovery-link` for instance admins with step-up, on the code path of group 34; prove with `tests/api_recovery_links.rs`: `an_admins_link_lets_the_person_back_in_once_and_ends_other_sign_ins`, `only_an_instance_admin_may_make_or_revoke_a_link`, `a_link_needs_recent_authentication`, `there_is_no_link_for_an_administrator_or_an_unknown_account`, `an_expired_replaced_or_revoked_link_does_nothing`, `a_link_dies_with_the_rights_behind_it`, `tests/recovery_link.rs`: `a_used_link_marks_its_own_audit_entry`, `a_link_from_before_the_update_still_marks_its_audit_entry`, and `stube/tests/admin_recovery_link.rs::a_link_is_never_stored_or_replayed_and_has_no_tool`
+- [x] 38.2 `GET /api/v1/admin/accounts` with a waiting link's expiry, and the audit entry naming the admin; prove with `tests/api_recovery_links.rs::an_admin_sees_waiting_links_and_owners_see_who_made_them`
+- [x] 38.3 Admin → Sign-in makes, shows once and revokes a link, naming the person, also for an instance admin without a household role; prove with `web/system/test/admin/recovery-links.test.ts`. A stale admin sign-in is renewed as administrator; prove with `web/shell/test/api.test.ts::stale_admin_sign_in_asks_for_admin`
+
+## 39. Retry after a lost refresh reply
+
+- [x] 39.1 Migration `0018_refresh_retry` and the retry in the `refresh_token` grant; prove with `tests/refresh_retry.rs` (`a_lost_reply_can_be_retried`, `a_retry_after_60_seconds_revokes`, `the_window_does_not_restart`, `a_used_successor_ends_the_retry`, `the_discarded_successor_revokes`, `the_fourth_retry_revokes`, `parallel_retries_leave_one_live_token`, `a_retry_racing_the_successor_ends_the_family`, `a_retry_racing_a_revocation_leaves_nothing`, `another_client_cannot_retry`, `a_revoked_family_or_lost_membership_wins`, `a_token_spent_by_an_exchange_is_not_retried`, `a_retry_does_not_extend_the_family`)
+- [x] 39.2 A retry ends the family's earlier access tokens and the web sessions and handoff codes begun since the rotation; prove with `tests/refresh_retry.rs::access_from_the_discarded_reply_stops`, `access_from_replies_of_the_same_second_stops`, `retries_cannot_push_token_times_far_ahead` and `web_sessions_from_the_discarded_reply_stop`, and with `stube-web`'s `tests/handoff.rs::a_discarded_reply_of_the_same_second_hands_off_nothing` and `a_code_made_while_the_retry_waits_is_refused`
+- [x] 39.3 The apps cancel a timed-out refresh, retry in time and store the new token before using it; prove with `stube_core`'s `test/token_manager_test.dart::a_refresh_that_timed_out_is_cancelled_and_asked_again` and `test/refresh_retry_live_test.dart` against a real server that loses the reply, and `clients/apps/photos/test/app_root_binding_retry_test.dart`
+- [x] 39.4 A sign-out cannot deadlock with a retry, a clock set back never lengthens an access token, and a retry decides after it waited; prove with `tests/sign_out.rs::a_sign_out_waits_for_a_refresh_retry` and `tests/refresh_retry.rs` (`a_clock_set_back_a_little_only_delays_a_refresh`, `a_clock_set_back_a_little_only_delays_a_retry`, `a_clock_set_back_far_needs_a_new_sign_in`, `a_retry_that_waits_past_60_seconds_revokes`)
+- [x] 39.5 The retry reaches MCP clients through the assembled server; prove with `stube`'s `tests/mcp_oauth.rs::discovered_public_client_with_offline_access_refreshes_and_lists_tools`
 
 ## 31. Final verification
 

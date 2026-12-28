@@ -1,0 +1,310 @@
+# Check a weekly pickup on two phones
+
+These synthetic files let you try your calendar apps before connecting them
+to Stube. Each contains the entire series. Importing a file makes a local
+copy and cannot test synchronization.
+
+## Try an import today
+
+Use disposable calendars and test accounts only. Set one calendar app to
+Europe/Berlin and the second to America/New_York. Use each app's calendar
+import, or its account's web import if the phone cannot open .ics files.
+
+1. Save [pickup.ics](pickup.ics) and import it into an empty test calendar
+   on each account. Find **Practice pickup** on March 21, 2027. Compare all
+   three half-hour events with the original columns below.
+2. Import [pickup-moved.ics](pickup-moved.ics) into **different empty calendars**.
+   Hide the first copies. Both files reuse the same event identifier, so
+   importing over the original may skip or duplicate the change.
+3. Check that March 28 appears once at the new time. Berlin starts summer
+   time that morning. New York has already changed clocks.
+
+| Sunday in 2027 | Berlin original | New York original | Berlin edited | New York edited |
+| -------------- | --------------- | ----------------- | ------------- | --------------- |
+| March 21       | 09:00           | 04:00             | 09:00         | 04:00           |
+| March 28       | 09:00           | 03:00             | 11:00         | 05:00           |
+| April 4        | 09:00           | 03:00             | 09:00         | 03:00           |
+
+To reproduce the file check from the repository root, run
+`uv run docs/calendar/test_pickup.py`. This expands both files with an
+independent reader. It does not exercise a phone or contact a Stube server.
+
+[samples](samples) holds events as common calendar programs write them, all synthetic.
+`days.tsv` lists the days of each in March and April 2027. After changing a sample, run
+`uv run docs/calendar/write_days.py`, which finds the days with the independent reader.
+`cargo test -p stube-ical` checks that Stube finds the same ones.
+
+## Two-phone acceptance check
+
+Use fresh test calendars. Connect two separate test members of the same
+household on the two phones. Keep the display zones above.
+
+1. Add a synthetic private appointment to A's personal calendar. Import only
+   the original pickup into the shared calendar on A. Refresh B and check
+   the original columns. Stop if B sees the private appointment.
+2. On A in Berlin edit **only this occurrence** on March 28 to 11:00–11:30.
+   Refresh B without importing another file. Check the edited columns,
+   then refresh again and check for duplicates.
+3. Export the series, import it into an empty independent calendar and check
+   the edited columns again. Confirm no private appointment was exported.
+4. Record the server revision, phone OS and app versions, zones and pass or
+   failure per step. Omit credentials and calendar contents. Remove the test
+   calendars and revoke the test app passwords.
+
+## Check a file before sharing
+
+Run the local format check from the repository root with Rust installed.
+
+```sh
+cargo run --quiet -p stube-ical --example check-event < docs/calendar/pickup-moved.ics
+```
+
+The check reads standard input, leaves the file untouched and sends no event
+data to a server. A successful check means that Calendar can store the file.
+Read the event details yourself before sharing. A title can still be private.
+
+A file holds one event: one-off or repeating by any rule, timed or all day,
+with its changed, added and left-out days. Alarms, invited people, private
+classifications and properties that Stube does not know are kept exactly as
+sent. Stube never contacts invited people. In the shared calendar, an event
+marked private is as visible as any other. [samples](samples) holds synthetic
+examples in the shape that calendar programs write.
+
+The reader needs UTF-8 with CRLF line ends and `VERSION:2.0`. It refuses:
+
+- a second UID, a UID above 255 bytes, tasks, journals and files with a `METHOD`
+- an event without a readable start, and control characters in the text
+- more than 1 MiB, 20,000 lines, 2,000 changed days, 5,000 left-out or added
+  days, or parts nested deeper than 8 levels
+
+## See the month on the web
+
+The server image includes the web page. If you build the server yourself, run
+`make web` first. When Calendar is on, choose **Calendar**.
+
+![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events, and a list of the four events of that day beside the month](month.png)
+
+The page opens on this month with today marked and chosen. Choose a day to list its
+events with their times and places. Use the arrows beside **Today** to change the month
+and **Today** to come back. On a narrow screen each day shows the number of its events,
+and the list is below the month.
+
+With a keyboard, move between days with the arrow keys, to the start or end of the week
+with Home and End, and to another month with Page Up and Page Down.
+
+Times use the device's time zone. The first day of the week and the names follow your
+language. **Refresh** loads the month again with current access. A note above the month
+says when events are missing because they need too much work. An event that repeats too
+often to work out appears once, marked **Repeats too often to show**. Personal calendars
+on your device stay separate.
+
+### Render the pictures again
+
+The picture is the real page with synthetic events. To render it again, run `make web`,
+then this from the repository root, and copy `month-wide-light.png` to
+`docs/calendar/month.png` and `event-wide-light.png` to `docs/calendar/event.png`:
+
+```sh
+CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-month.test.ts
+```
+
+### Add an event
+
+Choose a day and then **New event**. Enter a title and when it starts and ends. Moving
+the start keeps the length. For whole days, select **All day** and choose the first and
+the last day. Times are in the time zone of your device: **Change time zone** picks
+another one, for example for a flight.
+
+**Repeats** offers every day, week, month and year, or every few of them. A weekly event
+can have several days. It goes on forever unless **Stops** names a date or a number of
+times. **Place** and **Notes** are optional.
+
+Everyone in the household except guests can see and change the event. **Save** adds it
+and shows its day. If the connection drops or the server is too busy, **Try again** sends
+the same event, so it is added only once. After a day, the page asks you to look for the
+event in the calendar first.
+
+**Back** returns to the month. If you entered something that is not saved, the page asks
+before it discards it. While a question is open, **Back** closes the question only.
+
+### Change an event
+
+Choose its day and then the event. If it repeats, choose **Only this day** or **All
+days**. Change what you want and select **Save**. Everything else stays as the phone or
+another app stored it, including reminders.
+
+![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start, end, repeat, place and notes, a line about its reminder, a line about who can see it, and Save, Cancel and Delete event](event.png)
+
+- **Days changed one by one:** a new start or repeat for all days replaces them. The page
+  says how many there are and asks first. A new title, place, note or end keeps them.
+- **A repeat that the form cannot show**, such as the first Friday of a month, is named
+  **By its own rule, as before** and stays. Moving such an event to another date needs a
+  new repeat. So does a new time, if the rule itself names times.
+- **The last date of a repeat** stays when you move a weekly event to another weekday. If
+  the new weekday comes after it, choose a later date under **Stops**.
+- **The night in autumn when the clocks go back:** an hour happens twice. If a day of a
+  repeating event ends in the second of them and you change only its start, the event
+  ends in the first, an hour earlier. Check the end after saving, and set it to a later
+  time if the event must last longer.
+- **Someone else was faster:** nothing is saved. The form shows the newer version and
+  lists what you had entered, so that you can enter it again. The list stays until you
+  save. If the event is gone, the page shows what you had entered before it closes.
+- **The connection drops:** **Try again** sends the same change, which is made only once.
+- **You are signed out:** nothing is saved, and on the web what you entered stays on the
+  page. Copy what you need, reload the page and sign in again. Hub closes the page
+  when it asks you to sign in, so there you enter it again.
+- **An event that Stube cannot read in full** can be deleted here and changed in the app
+  that made it.
+
+Invited people are not told about a change.
+
+### Delete an event
+
+Open it as above and choose **Delete this day** or **Delete event**. Read the question
+and confirm. The day, or the event with all its days, goes away for every member and on
+connected phones at their next refresh. If someone changed the event in the meantime, it
+stays and the form shows the newer version. If no answer arrives, the page says that it
+is not known whether the event was deleted. Confirm again: it is deleted only once.
+There is no undo.
+
+### Check the same pickup in Hub
+
+Open **Calendar** in Hub. If you signed in before Calendar became available,
+choose **Sign in again** on its tab. The month stays in the app.
+
+On web, create three weekly Berlin pickups starting March 21, 2027 at 09:00.
+Open Hub in New York. Change only the middle day to 11:00 Berlin time in Hub,
+refresh on web and compare both displays with the drill above. Revoke the
+second account's access and refresh. No pickup should remain. Record the
+client versions and results with synthetic data only. The Chromium test
+uses Hub's host page with a simulated platform bridge. The physical phone
+trial remains outstanding.
+
+## Import and export
+
+Calendar is off until a household owner or admin turns it on, in
+**Admin → Apps** on the web or **Settings → Modules** in Hub. GET `/api/calendar/v1/events` or call
+`calendar_list_events` with `{}` to find shared events with calendar:read.
+Both return `ids` in ascending UUID order. Use the full global ID for MCP
+and its last UUID segment for REST. Guests cannot list or open series.
+
+A member can PUT JSON with an `ical` string
+to `/api/calendar/v1/events/{id}` using a fresh UUIDv7. Without an If-Match
+header this only creates. Keep the quoted `etag` from the response and send
+it as If-Match when replacing the event. Use a fresh Idempotency-Key for
+each change and reuse it only to retry that same change. GET returns the
+original `ical` and current `etag`. A 412 means refresh before editing again.
+
+To add an event without iCalendar text, send its fields to `POST /api/calendar/v1/events`
+or call `calendar_create_event`. `GET /api/calendar/v1/calendars` and
+`calendar_list_calendars` give the calendar's ID.
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: "swimming-1"' https://stube.example/api/calendar/v1/events \
+  -d '{"calendar": "stube:calendar:calendar:<id>", "title": "Swimming",
+       "start": {"date_time": "2027-03-02T17:00:00", "time_zone": "Europe/Berlin"},
+       "end": {"date_time": "2027-03-02T18:00:00", "time_zone": "Europe/Berlin"},
+       "repeat": {"frequency": "weekly", "weekdays": ["tu", "th"], "until": "2027-04-08"},
+       "location": "City pool", "notes": null}'
+```
+
+For an all-day event, give `{"date": "2027-03-02"}` for both. The end is the day after
+the last one.
+
+To change an event, send the fields that differ with PATCH to
+`/api/calendar/v1/events/{id}`, with the current `etag` as If-Match, or call
+`calendar_update_event`. Everything else that a phone saved stays as it is. Add
+`recurrence_id`, as the list below returns it, to change one day only. A new start or
+repeat does not fit days that were changed one by one. The server then answers 409 with
+their number until the request has `"discard_changed_days": true`.
+
+To delete an event with all its days, send DELETE to the same address with the
+current `etag` as If-Match. Add `?recurrence_id=` to delete one day. A repeated request
+with the same Idempotency-Key gets the first answer. Without a key, an event that is
+already gone answers 404. There is no undo. A caller with calendar:write and without
+calendar:read gets 412 for every deletion that finds nothing to delete, so the answer
+does not tell whether the event exists.
+
+To ask what happens in a time range, send GET to `/api/calendar/v1/occurrences` or call
+`calendar_list_occurrences`. Both need calendar:read. `from` and `to` are dates at most
+400 days apart, and `to` itself is left out. `time_zone` is an IANA name such as
+`Europe/Berlin`. The dates begin at midnight there, and all-day events use it too.
+
+```sh
+curl -G -H "Authorization: Bearer $TOKEN" https://stube.example/api/calendar/v1/occurrences \
+  -d from=2027-03-01 -d to=2027-04-01 -d time_zone=Europe/Berlin
+```
+
+Each item is one day of one event, in order of start. Pass `next_cursor` as `cursor` for
+the next page. `incomplete: true` means that the range was too much work for one answer
+and events are missing: ask for a shorter range. `too_often: true` marks an event that
+repeats too often to work out, answered once.
+
+The corresponding MCP tools are `calendar_get_event`, `calendar_put_event`,
+`calendar_update_event` and `calendar_delete_event`. Pass `stube:calendar:event:{id}` as `id` and the quoted
+revision as `if_match` when replacing, changing or deleting. Both interfaces require calendar:read for export and
+calendar:write for import and deletion. Every member can see the shared event.
+
+## Connect a phone
+
+Your server needs HTTPS. Each person connects with their own account.
+
+1. Open **Calendar** on the web or in Hub and choose **Connect a phone**. The
+   page shows the server address, which ends in `/dav/calendar/`, and the
+   username.
+2. Choose **Create app password** and name the phone. The password opens
+   Calendar only and is shown once. The server may ask for a new sign-in first.
+   Create one password for each phone.
+3. Add the account on the phone.
+   - **iPhone:** open **Settings → Apps → Calendar → Calendar Accounts → Add
+     Account → Add Other Account → Add CalDAV Account**. Before iOS 18,
+     start at **Settings → Calendar → Accounts**.
+   - **Mac:** open **System Settings → Internet Accounts → Add Account → Add
+     Other Account → CalDAV account**. If the Mac asks for an account type,
+     choose **Manual**.
+   - **Android:** Android has no CalDAV account of its own. Install an app
+     that syncs CalDAV and add the account there.
+4. Enter the server address, username and app password. Select **Household**.
+   Leave the personal calendar as the default and decline any prompt to merge
+   or upload existing calendars.
+
+**Connected phones** on the same page lists each password with its last use.
+**Disconnect** asks first and then revokes one, for example after a lost phone.
+It names any other app that the password also opens. If an older Hub
+cannot open the page, use **Settings → App passwords and tokens** on the web.
+
+### CalDAV details
+
+Discovery and collection refresh use CalDAV protocol requests. Their
+`ParityExemption` covers client negotiation only. Event content has the
+REST and MCP counterparts above. Guests cannot browse the collection.
+
+Refresh uses full ETag listings and whole-event calendar-multiget or
+calendar-query with a VCALENDAR filter and optional VEVENT child, which may hold a
+`time-range`. The answer then holds the events with a day in that range, and any that
+Stube could not check. Another filter answers 403 with `supported-filter`. Clients
+requiring partial components or incremental sync are unsupported. Requests use absolute paths inside the household collection.
+Each XML request is limited to 64 KiB, multiget to 200 paths and reports to
+2,000 entries and 8 MiB of calendar content. Fetch larger sets in batches.
+
+## Save one change and refresh
+
+A CalDAV client creates a resource such as `/dav/calendar/household/pickup.ics`
+with `PUT`, `Content-Type: text/calendar` and `If-None-Match: *`. For an edit,
+send the whole series with the same UID and the latest quoted ETag in
+`If-Match`. After a 412, fetch the current series and reconcile changes
+before saving. A 428 means a required condition is missing or unsupported.
+At 2,000 series the household can still edit and refresh existing entries,
+but a new series returns 507.
+
+`DELETE` with the latest quoted ETag in `If-Match` removes the event for everyone.
+A 412 means that someone changed it since. A 404 means that it is already gone.
+
+Run `cargo test -p stube --test calendar` with the test database configured.
+Two synthetic members use different app passwords. The test rejects a file
+containing a second, private appointment, moves only the March 28 pickup,
+checks both refresh methods and reimports the exact export into a fresh
+household. Run `uv run docs/calendar/test_pickup.py` to expand the same bytes
+in both zones. These checks cover HTTP clients and an independent file reader.
+Compatibility with specific phone apps still needs the two-phone check above.

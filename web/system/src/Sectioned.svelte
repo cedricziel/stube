@@ -8,11 +8,14 @@
     ctx,
     label,
     sections,
+    drill = false,
   }: {
     ctx: ModuleContext;
     /** The navigation's accessible name. */
     label: string;
     sections: Sections;
+    /** In a narrow window, the list and then one section, as `AppFrame` does it. */
+    drill?: boolean;
   } = $props();
 
   let path = $state(untrack(() => ctx.route.path));
@@ -25,7 +28,14 @@
   const section = $derived(sectionAt(shown, path));
 </script>
 
-<AppFrame {ctx} {label} sections={shown} current={section}>
+<AppFrame
+  {ctx}
+  {label}
+  {drill}
+  root={path === "/" || path === ""}
+  sections={shown}
+  current={section}
+>
   {#key section}
     <section.view {ctx} />
   {/key}

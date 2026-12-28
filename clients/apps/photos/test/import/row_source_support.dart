@@ -66,6 +66,7 @@ ImportProgress at(
   int bytesDone = 0,
   int bytesTotal = 0,
   String? pausedFor,
+  bool goesOnByItself = false,
   String batch = 'b1',
   DateTime? createdAt,
 }) => ImportProgress(
@@ -77,6 +78,7 @@ ImportProgress at(
   bytesDone: bytesDone,
   bytesTotal: bytesTotal,
   pausedFor: pausedFor,
+  goesOnByItself: goesOnByItself,
   createdAt: createdAt,
 );
 

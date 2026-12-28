@@ -1128,6 +1128,33 @@ async fn scan_creates_rows_without_blobs_and_created_events() {
     assert_eq!(world.state().await.0, "ready");
 }
 
+/// After a restore a new row does not start at version 1, and its event says what it holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn scan_created_events_carry_the_versions_of_their_rows() {
+    let world = World::new().await;
+    let admin = sqlx::PgPool::connect(world.db.admin_url()).await.unwrap();
+    let mut conn = admin.acquire().await.unwrap();
+    stube_db::versions::record_floor(&mut conn).await.unwrap();
+    stube_db::versions::raise_floor(world.db.db())
+        .await
+        .unwrap();
+    world.write("notes.txt", b"hello");
+
+    world.scan().await;
+
+    let (version, content): (i64, i64) = sqlx::query_as(
+        "SELECT version, content_version FROM m_files.nodes WHERE name = 'notes.txt'",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let created = world.events.of_type(FILE_CREATED);
+    assert!(content > 1, "{content}");
+    assert_eq!(created[0].subject_version, Some(version));
+    let data: Value = serde_json::from_str(&created[0].data).unwrap();
+    assert_eq!(data["content_version"], content);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn scan_skips_symlink_to_etc() {
     let world = World::new().await;

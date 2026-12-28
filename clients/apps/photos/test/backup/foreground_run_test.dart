@@ -17,9 +17,11 @@ import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/covered_library.dart';
 import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_run.dart';
+import 'package:photos/backup/library_scan.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/backup/run_progress.dart';
@@ -58,8 +60,11 @@ String _hashOf(List<int> bytes) =>
     (Blake3Hasher()..update(bytes)).finalizeHex();
 
 /// A library with content: assets `p<n>` / `v<n>` hold [_bytes] of `n`, newest first as given.
-final class _Library implements LibraryAlbumSource {
+final class _Library implements LibraryAlbumSource, SharedAlbumSource {
   var assetList = <LibraryAsset>[];
+
+  /// Shared album id → its items, which are not in [assetList].
+  var shared = <String, List<LibraryAsset>>{};
 
   /// Album id → the ids of its assets.
   var members = <String, Set<String>>{};
@@ -84,8 +89,24 @@ final class _Library implements LibraryAlbumSource {
   Stream<LibraryListing> listing() => assets().map(LibraryListing.of);
 
   @override
-  Future<LibraryAsset?> named(String localId) async =>
-      assetList.where((a) => a.localId == localId).firstOrNull;
+  Future<LibraryAsset?> named(String localId) async => [
+    ...assetList,
+    for (final items in shared.values) ...items,
+  ].where((a) => a.localId == localId).firstOrNull;
+
+  @override
+  Future<List<LibraryAlbum>> sharedAlbums() async => [
+    for (final MapEntry(:key, :value) in shared.entries)
+      LibraryAlbum(id: key, name: key, count: value.length),
+  ];
+
+  @override
+  Stream<LibraryListing> sharedListing(Set<String> albumIds) =>
+      Stream.fromIterable([
+        for (final id in albumIds)
+          for (final asset in shared[id] ?? const <LibraryAsset>[])
+            LibraryListing.of(asset),
+      ]);
 
   @override
   Future<List<LibraryAlbum>> albums() async => const [];
@@ -245,6 +266,7 @@ void main() {
     Future<DeviceFolderResult> Function()? verifyWith,
     DateTime? since,
     Set<String>? albums,
+    Set<String>? sharedAlbums,
     Future<bool> Function()? stillChosen,
     Future<DeviceFolderHashes> Function()? continuedFolder,
     Duration networkWait = Duration.zero,
@@ -260,6 +282,7 @@ void main() {
     policy: policy,
     since: since,
     albums: albums,
+    sharedAlbums: sharedAlbums,
     stillChosen: stillChosen ?? () async => true,
     conditions: () async {
       whenConditionsRead?.call();
@@ -650,6 +673,100 @@ void main() {
         expect((ended.uploaded, ended.stopReason), (2, null));
         expect(linkedNames().toSet(), {'IMG_3.jpg', 'IMG_1.jpg'});
         expect(await ledger.asset(key('p2')), isNull);
+      });
+
+      for (final (name, own, names) in [
+        ('none', <String>{}, {'IMG_9.jpg'}),
+        ('some', {'camera'}, {'IMG_1.jpg', 'IMG_9.jpg'}),
+      ]) {
+        test(
+          'a shared item is backed up with $name of the own albums',
+          () async {
+            library.assetList = [photo(2), photo(1)];
+            library.members = {
+              'camera': {'p1'},
+            };
+            library.shared = {
+              'trip': [photo(9)],
+            };
+
+            final ended = await runOnce(
+              with_: runner(albums: own, sharedAlbums: {'trip'}),
+            );
+
+            expect((ended.uploaded, ended.stopReason), (names.length, null));
+            expect(linkedNames().toSet(), names);
+            expect(library.opened, contains('p9/photo'));
+            expect(await status('p9'), 'done');
+          },
+        );
+      }
+
+      test('a_shared_live_photo_is_its_still_alone_with_videos_off', () async {
+        policy = const BackupPolicy(includeVideos: false);
+        library.assetList = [photo(1, paired: 'IMG_1.MOV')];
+        library.shared = {
+          'trip': [photo(9, paired: 'IMG_9.MOV')],
+        };
+
+        final ended = await runOnce(with_: runner(sharedAlbums: {'trip'}));
+
+        expect((ended.uploaded, ended.stopReason), (2, null));
+        expect(linkedNames().toSet(), {'IMG_1.jpg', 'IMG_9.jpg'});
+        expect(await ledger.asset(key('p9', 'paired_video')), isNull);
+        expect(await ledger.unreadSharedIds('dev-1'), isEmpty);
+        // Nothing is left that the Backup screen would call not backed up.
+        expect(
+          await countNotRecorded(
+            coveredLibrary(library, sharedAlbums: {'trip'}),
+            ledger,
+            'dev-1',
+            includeVideos: false,
+          ),
+          0,
+        );
+
+        // Videos turned on later: both paired videos, the own and the shared, wait again.
+        policy = const BackupPolicy();
+        Future<int?> count() => countNotRecorded(
+          coveredLibrary(library, sharedAlbums: {'trip'}),
+          ledger,
+          'dev-1',
+          includeVideos: true,
+        );
+        expect(await count(), 2);
+
+        final later = await runOnce(with_: runner(sharedAlbums: {'trip'}));
+
+        expect((later.uploaded, later.stopReason), (2, null));
+        expect(await status('p1', 'paired_video'), 'done');
+        expect(await status('p9', 'paired_video'), 'done');
+        expect(await count(), 0);
+      });
+
+      test('nothing_of_an_unticked_shared_album_is_sent', () async {
+        library.assetList = [];
+        library.shared = {
+          'trip': [photo(9), photo(8)],
+        };
+        library.onOpen = (n) {
+          if (n >= 2) now = _offline;
+        };
+        await runOnce(with_: runner(sharedAlbums: {'trip'}, stagedAhead: 8));
+        library.onOpen = null;
+        now = _wifi;
+        library.opened.clear();
+        linker.requests.clear();
+        // Unticked, and its rows could not be dropped when that was saved.
+        library.shared = {};
+
+        final ended = await runOnce(with_: runner());
+
+        expect((ended.uploaded, ended.stopReason), (0, null));
+        expect(linker.requests, isEmpty);
+        expect(await ledger.asset(key('p9')), isNull);
+        expect(await ledger.asset(key('p8')), isNull);
+        expect(stagedFiles(), 0);
       });
 
       test('a_leftover_upload_outside_them_is_not_sent', () async {
@@ -1292,6 +1409,19 @@ void main() {
       expect(ended.uploaded, 2);
       expect(library.opened, ['p3/photo', 'p1/photo']);
       expect(linkedNames(), unorderedEquals(['IMG_3.jpg', 'IMG_1.jpg']));
+    });
+
+    test('videos_turned_on_later_pick_up_the_older_ones', () async {
+      policy = const BackupPolicy(includeVideos: false);
+      library.assetList = [photo(3), video(2)];
+      await runOnce();
+
+      policy = const BackupPolicy();
+      final later = await runOnce();
+
+      expect((later.uploaded, later.stopReason), (1, null));
+      expect(linkedNames(), hasLength(2));
+      expect(await status('v2', 'video'), 'done');
     });
   });
 
@@ -3157,10 +3287,7 @@ void main() {
         expect(known, greaterThan(0), reason: 'discovery came first');
         for (final e in events.take(known)) {
           expect(e.phase, RunPhase.discovering);
-          expect(
-            (e.itemsTotal, e.bytesTotal, e.alreadyBackedUp),
-            (null, null, null),
-          );
+          expect((e.itemsTotal, e.bytesTotal), (null, null));
         }
         for (final e
             in events.skip(known).where((e) => e.phase != RunPhase.ended)) {
@@ -3322,6 +3449,112 @@ void main() {
         expectSane(e);
       }
     });
+
+    test(
+      'what_is_left_is_known_before_anything_is_read_and_goes_down_by_one',
+      () async {
+        library.assetList = [for (var n = 12; n >= 1; n--) photo(n)];
+        int? readWhenCounted;
+
+        await runOnce(
+          with_: watched(
+            stagedAhead: 2,
+            observer: (e) {
+              events.add(e);
+              if (e.itemsLeft != null) {
+                readWhenCounted ??= library.opened.length;
+              }
+            },
+          ),
+        );
+
+        expect(readWhenCounted, 0);
+        final known = events.where((e) => e.itemsLeft != null).toList();
+        expect((known.first.itemsLeft, known.first.itemsTotal), (12, null));
+        final left = [for (final e in known) e.itemsLeft!];
+        for (var i = 1; i < left.length; i++) {
+          expect(left[i - 1] - left[i], inInclusiveRange(0, 1));
+          expect(left[i] + known[i].itemsOver, 12, reason: 'the whole stays');
+        }
+        expect(
+          known.where((e) => e.itemsTotal == null).map((e) => e.itemsLeft),
+          contains(lessThan(12)),
+          reason: 'it counts down while the library is still being read',
+        );
+        expect((left.last, known.last.fraction), (0, 1));
+      },
+    );
+
+    test('an_item_is_no_longer_left_however_its_turn_ends', () async {
+      library.assetList = [photo(6), photo(5)];
+      await runOnce();
+      events.clear();
+      library
+        ..assetList = [
+          photo(6, modified: _t0.add(const Duration(days: 99))),
+          photo(5),
+          for (var n = 4; n >= 1; n--) photo(n),
+        ]
+        // One cannot be read, one is not on the phone, one the server refuses.
+        ..failOpen = {'p4'}
+        ..unavailable = {'p3'};
+      server
+        ..present.add(_hashOf(_bytes(1)))
+        ..failCreation(
+          'key-3',
+          413,
+          'urn:stube:problem:core:payload-too-large',
+        );
+
+      final ended = await runOnce(with_: watched());
+
+      expect((ended.alreadyBackedUp, ended.skipped, ended.uploaded), (1, 1, 1));
+      expect(
+        events.firstWhere((e) => e.itemsLeft != null).itemsLeft,
+        5,
+        reason: 'the one that did not change has no turn',
+      );
+      expect((events.last.itemsLeft, events.last.itemsOver), (0, 5));
+    });
+
+    test('a_photo_deleted_after_the_count_is_no_longer_left', () async {
+      library
+        ..assetList = [photo(3), photo(2), photo(1)]
+        ..onOpen = (_) => library.assetList = [photo(3), photo(2)];
+
+      await runOnce(with_: watched());
+
+      expect(events.last.itemsLeft, 0);
+    });
+
+    test('nothing_new_leaves_nothing_and_has_no_measure', () async {
+      library.assetList = [photo(1)];
+      await runOnce();
+      events.clear();
+
+      await runOnce(with_: watched());
+
+      expect((events.last.itemsLeft, events.last.fraction), (0, null));
+    });
+
+    test(
+      'a_busy_server_is_named_also_while_the_library_is_still_read',
+      () async {
+        library.assetList = [for (var n = 6; n >= 1; n--) photo(n)];
+        linker.answers.addAll([
+          const LinkLater(wait: Duration(seconds: 30)),
+          const LinkLater(wait: Duration(seconds: 30)),
+        ]);
+
+        await runOnce(with_: watched(stagedAhead: 2));
+
+        final waits = events.where((e) => e.waitsFor != null);
+        expect(waits, isNotEmpty);
+        expect(waits.first.itemsTotal, isNull, reason: 'not all read yet');
+        expect(waits.map((e) => e.waitsFor).toSet(), {'server-busy'});
+        expect((events.last.waitsFor, events.last.itemsLeft), (null, 0));
+      },
+    );
 
     test('a_pass_that_could_not_finish_leaves_the_totals_unknown', () async {
       library.level = LibraryAccess.denied;

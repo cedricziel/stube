@@ -163,7 +163,7 @@ pub(crate) async fn trash_in(
     let account = principal.account_id().map(|account| account.uuid());
     sqlx::query(
         "UPDATE m_files.nodes SET trashed_at = now(), trashed_by = $2, \
-           trash_parent_id = parent_id, trash_name = name, version = version + 1, \
+           trash_parent_id = parent_id, trash_name = name, version = core.next_version(version), \
            modified_at = now(), modified_by = $2 \
          WHERE household_id = core.current_household() AND id = $1",
     )
@@ -455,6 +455,9 @@ async fn restore_in(
             "A folder cannot be moved into another space",
         ));
     }
+    if target_space != space {
+        crate::history::leave_space(ctx, tx, principal, id).await?;
+    }
     write_restore(tx, principal, id, target, target_space, &name).await?;
     swap_parent(authz, tx, principal, kind, id, old_parent, target).await?;
     events::node(
@@ -546,7 +549,7 @@ async fn write_restore(
     sqlx::query(
         "UPDATE m_files.nodes SET parent_id = $2, space_id = $3, name = $4, name_key = $5, \
            trashed_at = NULL, trashed_by = NULL, trash_parent_id = NULL, trash_name = NULL, \
-           purging = false, version = version + 1, modified_at = now(), modified_by = $6 \
+           purging = false, version = core.next_version(version), modified_at = now(), modified_by = $6 \
          WHERE household_id = core.current_household() AND id = $1",
     )
     .bind(id)

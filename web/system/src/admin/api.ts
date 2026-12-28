@@ -13,6 +13,7 @@ export interface Household {
 /** An item of `GET /api/v1/household/members`; `email` is null when the account has none. */
 export interface Member {
   readonly id: string;
+  readonly kind: "person" | "service";
   readonly display_name: string;
   readonly username: string;
   readonly email: string | null;
@@ -39,13 +40,13 @@ export interface CreatedInvitation {
 
 /**
  * An item of `GET /api/v1/household/modules` (core-foundation D14). Disabled modules carry no
- * `surface`; `content_reads` is the manifest declaration (reconciliation F21).
+ * `surface`, but `name` still names them; `content_reads` is the manifest declaration (reconciliation F21).
  */
 export interface HouseholdModule {
   readonly id: string;
+  readonly name?: string;
   readonly version: string;
   readonly enabled: boolean;
-  readonly surface?: { readonly nav?: { readonly name: string } | null } | null;
   readonly content_reads?: readonly string[];
 }
 
@@ -58,19 +59,6 @@ export interface AccountQuota {
   limit_bytes: number | null;
   readonly used_bytes: number;
   readonly reserved_bytes: number;
-}
-
-/** One level of `GET /api/v1/storage/usage`: the caller's account or the household. */
-export interface StorageLevel {
-  readonly used_bytes: number;
-  readonly reserved_bytes: number;
-  readonly limit_bytes: number | null;
-}
-
-/** `GET /api/v1/storage/usage`; `household` is null without `core/household#manage`. */
-export interface StorageUsage {
-  readonly account: StorageLevel;
-  readonly household: StorageLevel | null;
 }
 
 /** A reindex run (search-and-activity, `POST /api/v1/search/reindex`). */
@@ -114,12 +102,45 @@ export interface JoinRules {
   readonly providers: readonly TrustedProvider[];
 }
 
+/** An item of `GET /api/v1/admin/accounts`: a person, whatever their households. */
+export interface AdminAccount {
+  readonly id: string;
+  readonly username: string;
+  readonly display_name: string;
+  readonly status: "active" | "disabled";
+  readonly instance_admin: boolean;
+  /** Set while an unused recovery link still works. */
+  readonly recovery_link_expires_at: string | null;
+}
+
+/** `POST /api/v1/admin/accounts/{id}/recovery-link` answers once with the link. */
+export interface CreatedRecoveryLink {
+  /** `<public_url>/recover/<token>`; whoever has it can take over the account. */
+  readonly url: string;
+  readonly expires_at: string;
+}
+
 /** An entry of `GET /api/v1/household/audit/recoveries` (identity `core.recovery_audit`). */
 export interface RecoveryEntry {
   readonly id: string;
   /** Null once the account was deleted. */
   readonly account: Named | null;
+  /** Null for a link made on the server host, or once the issuer was deleted. */
   readonly issued_by: Named | null;
   readonly issued_at: string;
   readonly used_at: string | null;
+}
+
+/** An item of `GET /api/v1/admin/identity-providers`; the client secret is never sent. */
+export interface IdentityProvider {
+  readonly id: string;
+  readonly slug: string;
+  readonly display_name: string;
+  readonly issuer: string;
+  readonly client_id: string;
+  readonly has_client_secret: boolean;
+  readonly scopes: readonly string[];
+  readonly enabled: boolean;
+  readonly allow_account_creation: boolean;
+  readonly trusted_for_auto_join: boolean;
 }

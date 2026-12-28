@@ -35,6 +35,21 @@ const rows = (el: HTMLElement): string[] =>
   );
 
 describe("Link mode", () => {
+  it("file_only_link_host_hides_zip", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      session: { kind: "link" },
+      intent: { kind: "open", objects: [{id:TRIP.id,type:"files/folder"}] },
+      api: folder(TRIP,[BEACH]),
+      save: () => Promise.resolve({saved:true}),
+    });
+    const handle = mount(el,ctx);
+    cleanup.push(() => handle.unmount());
+    await waitFor(() => {expect(rows(el)).toEqual([BEACH.id]);});
+    expect(el.textContent).not.toContain("Download folder");
+  });
+
   it("link_mode_is_read_only_rooted_at_link", async () => {
     const el = document.createElement("div");
     document.body.append(el);
@@ -75,10 +90,12 @@ describe("Link mode", () => {
 
     // The folder downloads as one ZIP named after it.
     const saved: string[] = [];
+    const from: string[] = [];
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
       this: HTMLAnchorElement,
     ) {
       saved.push(this.download);
+      from.push(new URL(this.href).protocol);
     });
     const download = [...el.querySelectorAll("button")].find(
       (b) => b.textContent.trim() === "Download folder",
@@ -89,6 +106,8 @@ describe("Link mode", () => {
       expect(saved).toEqual(["Trip.zip"]);
     });
     expect(ctx.calls.api).toContain(archive(TRIP.id));
+    // A link signs its requests in the page, which a browser's own download would not.
+    expect(from).toEqual(["blob:"]);
 
     // Opening a subfolder stays inside the link; the trail starts at its root.
     const listbox = el.querySelector<HTMLElement>("[role=listbox]");

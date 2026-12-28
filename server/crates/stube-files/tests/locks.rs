@@ -63,11 +63,22 @@ impl World {
     }
 
     async fn file(&self, name: &str) -> Uuid {
-        let (space, _) = common::home(&self.ctx, &self.owner).await;
-        let mut tx = begin(self.db.db(), self.household).await;
-        let id = linked_file(&mut tx, &self.owner, space, self.root, name).await;
-        tx.commit().await.unwrap();
-        id
+        let body = Box::pin(futures_util::stream::iter([Ok(bytes::Bytes::from_static(
+            b"original",
+        ))]));
+        let (status, item) = stube_files::uploads::write(
+            &self.ctx,
+            &self.owner,
+            self.root,
+            name,
+            None,
+            stube_files::tree::OnConflict::Fail,
+            body,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::CREATED);
+        item.id.parse::<stube_sdk::GlobalId>().unwrap().uuid()
     }
 
     async fn shared_space(&self, role: SpaceRole) -> stube_files::spaces::Space {

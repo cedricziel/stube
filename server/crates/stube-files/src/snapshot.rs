@@ -82,6 +82,7 @@ type SnapshotRow = (
     String,
     Uuid,
     Option<Uuid>,
+    Option<String>,
 );
 
 /// Reads the live files with an id above `after`, `limit + 1` of them so a full page knows
@@ -95,14 +96,14 @@ async fn page_rows(
         "WITH RECURSIVE tree AS ( \
            SELECT n.id, n.parent_id, n.kind, n.name, n.space_id, n.size, n.media_type, \
                   n.modified_at, n.origin, n.blob_hash, n.mount_id, n.content_version, \
-                  n.version, n.id AS root_id, ''::text AS path, \
+                  n.version, n.written_by, n.id AS root_id, ''::text AS path, \
                   n.trashed_at IS NOT NULL AS trashed, 0 AS depth \
              FROM m_files.nodes n \
             WHERE n.household_id = core.current_household() AND n.parent_id IS NULL \
            UNION ALL \
            SELECT n.id, n.parent_id, n.kind, n.name, n.space_id, n.size, n.media_type, \
                   n.modified_at, n.origin, n.blob_hash, n.mount_id, n.content_version, \
-                  n.version, t.root_id, \
+                  n.version, n.written_by, t.root_id, \
                   CASE WHEN t.depth = 0 THEN n.name::text ELSE t.path || '/' || n.name END, \
                   t.trashed OR n.trashed_at IS NOT NULL, t.depth + 1 \
              FROM tree t JOIN m_files.nodes n \
@@ -113,7 +114,8 @@ async fn page_rows(
                 t.root_id, \
                 (SELECT s.account_id FROM m_files.spaces s \
                   WHERE s.household_id = core.current_household() AND s.id = t.space_id \
-                    AND s.kind = 'home') \
+                    AND s.kind = 'home'), \
+                t.written_by \
            FROM tree t \
           WHERE t.kind = 'file' AND NOT t.trashed AND t.id > $1 \
           ORDER BY t.id LIMIT $2",
@@ -145,6 +147,7 @@ fn record(row: SnapshotRow) -> Result<SnapshotRecord, Problem> {
         path,
         root,
         account,
+        written_by,
     ) = row;
     let data = NodeData {
         id,
@@ -164,6 +167,7 @@ fn record(row: SnapshotRow) -> Result<SnapshotRecord, Problem> {
         content_version,
         version,
         live: true,
+        written_by,
     };
     let subject: GlobalId = GlobalId::from_parts(crate::MODULE_ID, Kind::File.segment(), id)
         .map_err(|_| Problem::core(CoreProblem::Internal))?;

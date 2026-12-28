@@ -91,6 +91,21 @@ describe("Settings: app passwords", () => {
     expect((await list()).getByText("Phone music app")).toBeTruthy();
   });
 
+  it("shows the mounted CalDAV home including its trailing slash", async () => {
+    const user = userEvent.setup();
+    openSettings({
+      route: "/app-passwords",
+      api: { ...api, "POST /api/v1/me/app-passwords": create([]) },
+    });
+    const dialog = await fillCreate(user);
+    await user.click(dialog.getByRole("checkbox", { name: "Music" }));
+    await user.click(dialog.getByRole("checkbox", { name: "Calendar" }));
+    await user.click(dialog.getByRole("button", { name: "Create" }));
+    expect(
+      await dialog.findByText("https://home.example/dav/calendar/"),
+    ).toBeTruthy();
+  });
+
   it("offers_only_apps_with_protocols", async () => {
     const user = userEvent.setup();
     openSettings({ route: "/app-passwords", api });

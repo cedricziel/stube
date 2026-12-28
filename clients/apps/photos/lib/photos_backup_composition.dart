@@ -24,6 +24,7 @@ import 'backup/backup_registration.dart';
 import 'backup/backup_run.dart';
 import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
+import 'backup/backup_status_reader.dart' show BackupLedgerStatus;
 import 'backup/covered_library.dart';
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
@@ -34,12 +35,18 @@ import 'backup/foreground_backup.dart'
         backupLockFile,
         backupStagingDirectory,
         deviceLibrarySource;
+import 'backup/foreground_run.dart';
 import 'backup/ledger_file.dart';
 import 'backup/library_scan.dart';
 import 'backup/library_source.dart';
 import 'backup/native_uploads.dart';
+import 'backup/open_check.dart';
 import 'backup/pending_continue.dart';
 import 'backup/phone_albums.dart';
+import 'backup/phone_albums_run.dart';
+import 'backup/restore_check.dart';
+import 'backup/restore_run.dart';
+import 'backup/run_card.dart';
 import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
 import 'backup/staged_copies.dart';
@@ -159,7 +166,12 @@ base class PhotosBackup {
     this._tasks,
     this._offerAutomatic = false,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId),
+       _httpClient = httpClient,
+       _onAuthenticationFailure = onAuthenticationFailure,
        _isCurrent = isCurrent,
+       _openLedger = openLedger,
+       _stagingSpace =
+           device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
        _clock = clock ?? DateTime.now,
        _sleep = sleep ?? Future<void>.delayed,
        _conditions = device.conditions ?? deviceConditionsFrom(),
@@ -202,8 +214,7 @@ base class PhotosBackup {
       offerContinue: true,
       admitFirstRun: _admitSetupLaunch,
       openLedger: openLedger,
-      stagingSpace:
-          device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
+      stagingSpace: _stagingSpace,
       nativeUploads: native,
       clock: clock,
       sleep: sleep,
@@ -217,6 +228,7 @@ base class PhotosBackup {
         _endedByTurnOff = false;
       }
       last = state.phase;
+      if (state.phase == FirstRunPhase.ended) _runEnded.add(null);
       _keep();
     });
     _startWait.addListener(_keep);
@@ -246,9 +258,17 @@ base class PhotosBackup {
   AutomaticBackupControl? _automatic;
   final RunKeeper _keeper;
   StreamSubscription<FirstRunState>? _runs;
+  final _runEnded = StreamController<void>.broadcast();
+  final _openRunning = ValueNotifier<bool>(false);
+
+  /// Whether the run that opening started goes. It reports to what [attach] was given.
+  ValueListenable<bool> get openRunning => _openRunning;
+
+  /// One event for each backup run that ended, whoever started it.
+  Stream<void> get runEnds => _runEnded.stream;
   var _holding = false;
   var _kept = false;
-  (int, int?, int, int?)? _shown;
+  late final _card = RunCard(_keeper);
 
   /// Whether the run that goes is held by the phone, so leaving the app need not end it.
   bool get keptAlive => _kept;
@@ -267,6 +287,7 @@ base class PhotosBackup {
     final waits = _startWait.value;
     if (launcher.running || waits != null && !waits.ended) {
       _hold();
+      if (_kept && waits != null && !waits.ended) _card.waitFor(waits.hold);
     } else if (_starting == null) {
       _letGo();
     }
@@ -277,7 +298,7 @@ base class PhotosBackup {
   void _hold() {
     if (_holding) return;
     _holding = _kept = true;
-    _shown = null;
+    _card.clear();
     unawaited(
       _keeper.hold().then((held) {
         // The person may have left while the phone was asked.
@@ -293,12 +314,14 @@ base class PhotosBackup {
   void _letGo() {
     if (!_holding) return;
     _holding = _kept = false;
+    _card.clear();
     unawaited(_keeper.release());
   }
 
   // Without the hold a run that is out of sight would be cut off unsaid, so it ends here.
   void _lost() {
     _kept = false;
+    _card.clear();
     _endsWhenLeft.value = true;
     final AppLifecycleState? state;
     try {
@@ -314,6 +337,13 @@ base class PhotosBackup {
   }
 
   final bool Function() _isCurrent;
+  final OpenBackupLedger _openLedger;
+  final StagingSpaceBridge _stagingSpace;
+  final http.Client _httpClient;
+  final Future<void> Function(AccountSession session) _onAuthenticationFailure;
+  Future<void>? _looking;
+  // Set while a check of this screen holds the run's lock.
+  Future<void>? _checking;
   final DateTime Function() _clock;
   final Future<void> Function(Duration) _sleep;
   final Future<DeviceConditions> Function() _conditions;
@@ -324,6 +354,10 @@ base class PhotosBackup {
   var _closed = false;
   Future<PhotosBackUpNow>? _starting;
   var _stopping = false;
+  // The run that opening started, while it goes, and when the last one did.
+  Completer<void>? _openCancel;
+  Future<void>? _openOver;
+  DateTime? _openedAt;
 
   // Counts the stops. A launch that began before a stop is refused instead of started after it.
   var _epoch = 0;
@@ -364,8 +398,48 @@ base class PhotosBackup {
     );
   }
 
+  /// How many items the system has delivered whole and this app has not confirmed yet: the last
+  /// chunk of the item was accepted (`2xx`) and is still in the system's journal, so neither the
+  /// offset nor the Files link was looked at. Null where there is no system uploader. Never
+  /// throws: a journal that cannot be read counts nothing.
+  Future<int?> sentConfirming(BackupLedger ledger, String deviceId) async {
+    final uploads = _nativeUploads;
+    if (uploads == null) return null;
+    try {
+      final reach = <String, int>{};
+      for (final chunk in await uploads.list(nativeAccountKey(scope))) {
+        final result = chunk.result;
+        if (chunk.running || result is! NativeAccepted) continue;
+        final end = result.offset ?? chunk.offset + chunk.length;
+        if (end > (reach[chunk.itemKey] ?? 0)) reach[chunk.itemKey] = end;
+      }
+      if (reach.isEmpty) return 0;
+      final sizes = await ledger.sizesOf(deviceId, reach.keys);
+      return [
+        for (final MapEntry(:key, value: end) in reach.entries)
+          if (sizes[key] case final size? when end >= size) key,
+      ].length;
+    } on Object {
+      return 0;
+    }
+  }
+
   Directory get _durable =>
       directories.durableFor(session.record.server, session.record.accountId);
+
+  // The choice the person confirmed with the button that sets the backup up. The setup is saved
+  // by now, so the control reads the policy it will schedule under. A failure leaves the backup
+  // set up and the choice as it was: the switch on the Backup screen is where to try again.
+  Future<void> _keepAutomatic(BackupSetupChoice choice) async {
+    final control = automatic;
+    final on = choice.automatic;
+    if (control == null || on == null) return;
+    try {
+      await control.setAutomatic(on: on);
+    } on Object {
+      // See above.
+    }
+  }
 
   /// The ports of the setup flow (opt-in, from the Backup screen).
   PhotosBackupOnboardingPorts get ports => _ports ??= _guarded(host.ports);
@@ -392,9 +466,13 @@ base class PhotosBackup {
       countItems: inner.countItems,
       albums: inner.albums,
       suggestedDeviceName: inner.suggestedDeviceName,
+      automaticPhone: _offered
+          ? (defaultTargetPlatform == TargetPlatform.iOS ? 'iPhone' : 'phone')
+          : null,
       registerDevice: (submission) async {
         _setupEpoch = _epoch;
         await inner.registerDevice(submission);
+        await _keepAutomatic(submission.choice);
       },
       startFirstRun: (submission) async {
         try {
@@ -412,6 +490,7 @@ base class PhotosBackup {
               prepareContinue: (submission) async {
                 _setupEpoch = _epoch;
                 await continuing.prepareContinue(submission);
+                await _keepAutomatic(submission.choice);
               },
               startContinue: continuing.startContinue == null
                   ? null
@@ -424,7 +503,16 @@ base class PhotosBackup {
                         rethrow;
                       }
                     },
-              pending: continuing.pending,
+              pending: continuing.pending == null
+                  ? null
+                  : PhotosBackupPendingPorts(
+                      read: continuing.pending!.read,
+                      currentHousehold: continuing.pending!.currentHousehold,
+                      isCurrent: continuing.pending!.isCurrent,
+                      automaticChoice:
+                          continuing.pending!.automaticChoice ??
+                          automatic?.switchFile.saved,
+                    ),
             ),
     );
   }
@@ -446,24 +534,73 @@ base class PhotosBackup {
 
   void _relay(RunProgress progress) {
     _startWait.value = null;
-    final shown = (
-      progress.itemsDone,
-      progress.itemsTotal,
-      progress.bytesDone + progress.bytesActive,
-      progress.bytesTotal,
-    );
-    if (_kept && !progress.isFinal && shown != _shown) {
-      _shown = shown;
-      unawaited(
-        _keeper.show(
-          done: shown.$1,
-          total: shown.$2,
-          bytes: shown.$3,
-          bytesTotal: shown.$4,
-        ),
-      );
-    }
+    if (_kept) _card.show(progress);
     _attached?.call(progress);
+  }
+
+  /// The albums of Stube that backup on this phone puts new photos into.
+  Future<Set<String>> filledAlbums(Directory durable) =>
+      albumsFedByBackup(durable, scope, source: _source);
+
+  /// The albums backup fills that are shared, with who sees each.
+  Future<List<SharedPhoneAlbum>> _sharedPhoneAlbums(Directory durable) async =>
+      _sharedAmong(await filledAlbums(durable));
+
+  // The shared albums that filling [chosen] and [shared] adds to those filled now.
+  Future<List<SharedPhoneAlbum>> _newlySharedAlbums(
+    Directory durable,
+    Set<String>? chosen,
+    Set<String> shared,
+  ) async {
+    try {
+      await PhoneAlbumRecord.of(durable).choice();
+    } on PhoneAlbumsUnreadable {
+      // Nothing is filled while it cannot be read.
+      return const [];
+    }
+    final before = await filledAlbums(durable);
+    final after = await albumsFilledWith(
+      durable,
+      source: _source,
+      chosen: chosen,
+      shared: shared,
+    );
+    return _sharedAmong(after.difference(before));
+  }
+
+  Future<List<SharedPhoneAlbum>> _sharedAmong(Set<String> fed) async {
+    if (fed.isEmpty) return const [];
+    final albums = PhotosAlbumsClient.forSession(
+      session,
+      httpClient: _httpClient,
+      isCurrent: _isCurrent,
+      onAuthenticationFailure: _onAuthenticationFailure,
+    );
+    final sharing = SharingClient.forSession(
+      session,
+      httpClient: _httpClient,
+      isCurrent: _isCurrent,
+      onAuthenticationFailure: _onAuthenticationFailure,
+    );
+    final shared = <SharedPhoneAlbum>[];
+    String? cursor;
+    do {
+      final page = await albums.listPage(cursor: cursor);
+      for (final album in page.items) {
+        if (!album.shared || !fed.contains(album.id)) continue;
+        final shares = await sharing.shares(album.id);
+        if (shares.isEmpty) continue;
+        shared.add((
+          title: album.title,
+          people: shares.length,
+          household: shares.any(
+            (share) => share.subject.startsWith('stube:core:household:'),
+          ),
+        ));
+      }
+      cursor = page.nextCursor;
+    } while (cursor != null);
+    return shared;
   }
 
   /// The settings of this phone's backup, or null where there are none to offer. [ledger] and
@@ -475,8 +612,14 @@ base class PhotosBackup {
       session.record.server,
       session.record.accountId,
     );
-    Future<bool> wanted(String itemKey) =>
-        ForegroundBackup.stillUploading(ledger, deviceId, itemKey);
+    Future<bool> wanted(String itemKey) async =>
+        ForegroundBackup.stillUploading(
+          ledger,
+          deviceId,
+          itemKey,
+          // As saved now: what was just unticked is not wanted.
+          (await readBackupSetup(durable, scope))?.sharedAlbums,
+        );
     void requireCurrent() {
       if (_closed || !_isCurrent()) throw const OnboardingSessionChanged();
     }
@@ -487,6 +630,7 @@ base class PhotosBackup {
 
     // Whether a run was going; it is over when this completes.
     Future<bool> endRun() async {
+      await _endOpenRun();
       final running = busy;
       if (running) {
         _endedByChoice = true;
@@ -496,8 +640,62 @@ base class PhotosBackup {
       return running;
     }
 
+    // Ends a run, writes with [write], and lets schedule and run follow what was written.
+    Future<bool> changed(Future<bool> Function() write) async {
+      requireCurrent();
+      launcher.stopLooking();
+      final running = await endRun();
+      final tidied = await write();
+      final applied = await _control.apply(wanted: wanted);
+      // The run that was going goes on, under the new choice.
+      if (running) await _resume();
+      return tidied && applied.uploadsSettled;
+    }
+
+    // False when something of what was taken out could not be tidied away.
+    Future<bool> chooseAlbums(
+      Set<String>? albums,
+      Set<String> sharedAlbums,
+    ) async {
+      final before = await setup();
+      var tidied = true;
+      if (!setEquals(before.albums, albums) ||
+          !setEquals(before.sharedAlbums ?? const {}, sharedAlbums)) {
+        final copies = StagedCopies(
+          backupStagingDirectory(durable, deviceId),
+          deviceId: deviceId,
+        );
+        tidied = await saveAlbumChoice(
+          durable: durable,
+          scope: scope,
+          albums: albums,
+          sharedAlbums: sharedAlbums,
+          ledger: ledger,
+          assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
+          assetsOfSharedAlbums: (ids) => assetsOfSharedAlbums(_source, ids),
+          discard: (row) async {
+            final blake3 = row.blake3;
+            if (blake3 == null) return;
+            await copies.discard(
+              AssetKey(
+                deviceId: deviceId,
+                localId: row.localId,
+                resource: row.resource,
+              ),
+              blake3,
+            );
+          },
+        );
+      }
+      return tidied;
+    }
+
     return PhotosBackupSettings(
-      albums: albums,
+      scheduleFailure: () => _control.scheduleFailure.value,
+      sharedWith: () => _sharedPhoneAlbums(durable),
+      newlyShared: (chosen, shared) =>
+          _newlySharedAlbums(durable, chosen, shared),
+      albums: albums.withUnread(() => ledger.unreadSharedByAlbum(deviceId)),
       read: () async {
         final saved = await setup();
         bool? phoneAlbums;
@@ -510,47 +708,21 @@ base class PhotosBackup {
         return PhotosBackupChoices(
           phoneAlbums: phoneAlbums,
           albums: saved.albums,
+          sharedAlbums: saved.sharedAlbums ?? const {},
           cellular: saved.policy.cellular,
           onlyWhileCharging: saved.policy.onlyWhileCharging,
+          includeVideos: saved.policy.includeVideos,
           off: saved.off,
         );
       },
-      save: (choices) async {
-        requireCurrent();
-        launcher.stopLooking();
-        final running = await endRun();
-        final before = await setup();
-        var tidied = true;
-        if (!setEquals(before.albums, choices.albums)) {
-          final copies = StagedCopies(
-            backupStagingDirectory(durable, deviceId),
-            deviceId: deviceId,
-          );
-          tidied = await saveAlbumChoice(
-            durable: durable,
-            scope: scope,
-            albums: choices.albums,
-            ledger: ledger,
-            assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
-            discard: (row) async {
-              final blake3 = row.blake3;
-              if (blake3 == null) return;
-              await copies.discard(
-                AssetKey(
-                  deviceId: deviceId,
-                  localId: row.localId,
-                  resource: row.resource,
-                ),
-                blake3,
-              );
-            },
-          );
-        }
+      save: (choices) => changed(() async {
+        final tidied = await chooseAlbums(choices.albums, choices.sharedAlbums);
         await writeBackupRules(
           durable,
           scope,
           cellular: choices.cellular,
           onlyWhileCharging: choices.onlyWhileCharging,
+          includeVideos: choices.includeVideos,
         );
         // Kept only where it is not what the album choice says by itself.
         final phoneAlbums = choices.phoneAlbums;
@@ -566,12 +738,25 @@ base class PhotosBackup {
             await record.setEnabled(on: phoneAlbums);
           }
         }
-        // The schedule and what the system holds follow the new choice now.
-        final applied = await _control.apply(wanted: wanted);
-        // The run that was going goes on, under the new choice.
-        if (running) await _resume();
-        return tidied && applied.inEffect;
-      },
+        return tidied;
+      }),
+      saveAlbums: (albums, sharedAlbums) =>
+          changed(() => chooseAlbums(albums, sharedAlbums)),
+      saveRules:
+          ({
+            required cellular,
+            required onlyWhileCharging,
+            required includeVideos,
+          }) => changed(() async {
+            await writeBackupRules(
+              durable,
+              scope,
+              cellular: cellular,
+              onlyWhileCharging: onlyWhileCharging,
+              includeVideos: includeVideos,
+            );
+            return true;
+          }),
       turnOff: () async {
         requireCurrent();
         launcher.stopLooking();
@@ -590,7 +775,7 @@ base class PhotosBackup {
         );
         await endRun();
         final applied = await _control.setAutomatic(on: false, wanted: wanted);
-        return applied.inEffect;
+        return applied.uploadsSettled;
       },
       turnOn: () async {
         requireCurrent();
@@ -608,6 +793,23 @@ base class PhotosBackup {
       await backUpNow();
     } on Object {
       // The settings are saved; "Back up now" says what keeps a run from starting.
+    }
+  }
+
+  /// What the set-up backup takes of the library; null when the setup cannot be read.
+  Future<PhotosBackupRange?> range() async {
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      if (setup == null) return null;
+      return PhotosBackupRange(
+        selectedAlbums: setup.albums != null,
+        videosLeftOut: !setup.policy.includeVideos,
+      );
+    } on Object {
+      return null;
     }
   }
 
@@ -699,6 +901,7 @@ base class PhotosBackup {
           since: setup.since,
           includeVideos: setup.policy.includeVideos,
           albums: setup.albums,
+          sharedAlbums: setup.sharedAlbums,
         ),
       );
       return _selected = count > 0 ? count : null;
@@ -727,7 +930,12 @@ base class PhotosBackup {
         return null;
       }
       return await countNotRecorded(
-        coveredLibrary(_source, since: setup.since, albums: setup.albums),
+        coveredLibrary(
+          _source,
+          since: setup.since,
+          albums: setup.albums,
+          sharedAlbums: setup.sharedAlbums,
+        ),
         ledger,
         deviceId,
         includeVideos: setup.policy.includeVideos,
@@ -736,6 +944,98 @@ base class PhotosBackup {
     } on Object {
       return null;
     }
+  }
+
+  /// Where the check of [deviceId] after a restore of the server stands, from what is kept.
+  RestoreCheck restoreCheck(BackupLedger ledger, String deviceId) =>
+      RestoreCheck.of(_durable, ledger: ledger, deviceId: deviceId);
+
+  /// Checks what a restored server still has, as a run of the backup does. The server is asked
+  /// about restores first; only a pending check takes the run's lock, and while a run holds it
+  /// nothing is checked here: the run checks by itself. A call while one goes waits for that
+  /// one. It never throws and never prompts. [noted] is told when the files are about to be
+  /// asked about.
+  Future<void> checkRestore(
+    BackupLedger ledger,
+    String deviceId, {
+    void Function(RestoreStatus status)? noted,
+  }) => _looking ??= _checkRestore(
+    ledger,
+    deviceId,
+    noted,
+  ).whenComplete(() => _looking = null);
+
+  Future<void> _checkRestore(
+    BackupLedger ledger,
+    String deviceId,
+    void Function(RestoreStatus status)? noted,
+  ) async {
+    bool current() => !_closed && _isCurrent();
+    if (!current() || busy) return;
+    try {
+      final setup = await readBackupSetup(_durable, scope);
+      if (setup == null) return;
+      final check = restoreCheck(ledger, deviceId);
+      await noteRestores(
+        check,
+        serverRestores(
+          session: session,
+          httpClient: _httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: _onAuthenticationFailure,
+        ),
+      );
+      final status = await check.status();
+      if (!status.pending || busy) return;
+      final lock = await BackupRun.tryStart(backupLockFile(_durable));
+      if (lock == null) return;
+      final done = Completer<void>();
+      _checking = done.future;
+      try {
+        noted?.call(status);
+        await checkRestoreOf(
+          session: session,
+          httpClient: _httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: _onAuthenticationFailure,
+          files: FilesBackupClient.forSession(
+            session,
+            httpClient: _httpClient,
+            isCurrent: current,
+            onAuthenticationFailure: _onAuthenticationFailure,
+          ),
+          ledger: ledger,
+          deviceId: deviceId,
+          durable: _durable,
+          phone: () => readPhoneContents(
+            _source,
+            includeVideos: setup.policy.includeVideos,
+            since: setup.since,
+            albums: setup.albums,
+            sharedAlbums: setup.sharedAlbums,
+          ),
+        );
+      } finally {
+        await lock.finish();
+        _checking = null;
+        done.complete();
+      }
+    } on Object {
+      // Stays pending; the next run or the next look checks again.
+    }
+  }
+
+  /// The names of the shared albums [ids], null for one the phone no longer names.
+  Future<List<String?>> sharedAlbumNames(Set<String> ids) async {
+    var albums = const <LibraryAlbum>[];
+    try {
+      albums = await _library.listSharedAlbums(scope) ?? const [];
+    } on Object {
+      // Said without a name.
+    }
+    return [
+      for (final id in ids) albums.where((a) => a.id == id).firstOrNull?.name,
+    ];
   }
 
   /// Where this phone's backup starts; unknown when its setup cannot be read.
@@ -844,8 +1144,14 @@ base class PhotosBackup {
     void Function() refuseIfStopped,
   ) async {
     await launcher.settled;
+    // The person's press goes first.
+    await _endOpenRun();
     if (_closed || !_isCurrent()) {
       throw const FirstRunRefused(FirstRunRefusal.sessionEnded);
+    }
+    // A check the Backup screen makes holds the run's lock until it is done.
+    if (_checking case final checking?) {
+      await Future.any([checking, _calledOff.future]);
     }
     final access = await _library.readAccess(scope);
     // A Continue that no run has finished yet runs as confirmed, from its saved record.
@@ -922,8 +1228,139 @@ base class PhotosBackup {
     }
   }
 
+  /// The name the account's server gives itself.
+  String get serverName => session.server.info.name.trim();
+
+  /// What the phone's network and power are now.
+  Future<DeviceConditions> conditions() => _conditions();
+
+  /// What opening the app backs up: with automatic backup on, the run the schedule would make,
+  /// under all its rules, sent by the open app so that leaving ends it and the schedule takes up
+  /// the rest. Nothing starts beside a run that goes, nor within [_openEvery] of the last one.
+  /// With nothing new and nothing waiting it does not read the library. Never fails: what keeps
+  /// it from running is on the Backup screen.
+  Future<void> backUpOnOpen() async {
+    if (!_mayBackUpOnOpen) return;
+    final cancel = Completer<void>();
+    final over = Completer<void>();
+    _openCancel = cancel;
+    _openOver = over.future;
+    void endIfTurnedOff() {
+      if (_control.on.value == false) _complete(cancel);
+    }
+
+    _control.on.addListener(endIfTurnedOff);
+    try {
+      await _runOnOpen(cancel.future);
+    } on Object {
+      // See above.
+    } finally {
+      _control.on.removeListener(endIfTurnedOff);
+      _openCancel = null;
+      over.complete();
+    }
+  }
+
+  static const _openEvery = Duration(minutes: 1);
+
+  bool get _mayBackUpOnOpen {
+    if (_closed || !_isCurrent() || !_offered || busy) return false;
+    if (_openCancel != null) return false;
+    final last = _openedAt;
+    return last == null || _clock().difference(last) >= _openEvery;
+  }
+
+  Future<void> _runOnOpen(Future<void> cancel) async {
+    if (!await AutomaticBackupSwitch(_durable, scope).isOn()) return;
+    // Asks nothing: a run that opening started must not bring up the system's question.
+    final access = (await _library.readAccess(scope)).media;
+    if (access != LibraryAccess.full && access != LibraryAccess.limited) return;
+    final setup = await readBackupSetup(_durable, scope);
+    if (setup == null) return;
+    final started = _openedAt = _clock();
+    final source = _source;
+    final library = source is ChangeStampSource
+        ? await source.changeStamp({...?setup.albums, ...?setup.sharedAlbums})
+        : null;
+    final stamp = library == null ? null : OpenCheck.stampOf(setup, library);
+    final check = OpenCheck(_durable);
+    if (stamp != null &&
+        await check.covers(stamp, started) &&
+        await _nothingWaits()) {
+      return;
+    }
+    final run = BackupRunStart(
+      session: session,
+      directories: directories,
+      source: _source,
+      conditions: _conditions,
+      isCurrent: () => !_closed && _isCurrent(),
+      sessionEnded: _ended.future,
+      onAuthenticationFailure: _onAuthenticationFailure,
+      httpClient: _httpClient,
+      uploadClient: _httpClient,
+      currentHousehold: host.currentHousehold,
+      openLedger: _openLedger,
+      stagingSpace: _stagingSpace,
+      nativeUploads: _nativeUploads,
+      handOver: false,
+      clock: _clock,
+      sleep: _sleep,
+    );
+    final ForegroundRunResult result;
+    _openRunning.value = true;
+    try {
+      result = await run.run(
+        origin: RunOrigin.scheduled,
+        observer: _relay,
+        cancel: cancel,
+      );
+    } finally {
+      _openRunning.value = false;
+      _runEnded.add(null);
+    }
+    if (stamp != null &&
+        result is RunEnded &&
+        result.stopReason == null &&
+        await _nothingWaits()) {
+      await check.remember(stamp, started);
+    }
+  }
+
+  // Whether the ledger holds nothing that a run still has to send or add to Files.
+  Future<bool> _nothingWaits() async {
+    final found = await resolveBackupEnrollment(
+      durable: _durable,
+      scope: scope,
+      openLedger: _openLedger,
+    );
+    if (found is! BackupEnrolled) return false;
+    try {
+      final status = await found.ledger.readStatus(
+        found.deviceId,
+        listLimit: 0,
+      );
+      return status.queued == 0;
+    } finally {
+      await found.ledger.close();
+    }
+  }
+
+  // Ends the run that opening started, and waits until it has let the backup lock go.
+  Future<void> _endOpenRun() async {
+    final cancel = _openCancel;
+    if (cancel == null) return;
+    _complete(cancel);
+    await _openOver;
+  }
+
+  static void _complete(Completer<void> completer) {
+    if (!completer.isCompleted) completer.complete();
+  }
+
   /// Ends a run that goes (or a launch that is being prepared). It resumes nothing by itself.
   void stop() {
+    if (_openCancel case final open?) _complete(open);
     _epoch++;
     if (!_calledOff.isCompleted) _calledOff.complete();
     if (launcher.running) {
@@ -944,6 +1381,7 @@ base class PhotosBackup {
       _letGo();
       _keeper.onLost = null;
     }
-    return host.close();
+    if (_openCancel == null) return host.close();
+    return _endOpenRun().then((_) => host.close());
   }
 }

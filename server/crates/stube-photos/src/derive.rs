@@ -14,7 +14,8 @@ use stube_sdk::scope::TxScope;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
 use uuid::Uuid;
 
-mod output;
+use crate::extract::effective_sidecar;
+
 mod sandbox;
 
 pub(crate) const DERIVE_KIND: &str = "photos.derive";
@@ -249,7 +250,7 @@ async fn derive(
         let output_dir = output_dir
             .canonicalize()
             .map_err(|error| scratch_failure("output-canonicalize", io_error_kind(error.kind())))?;
-        let output_directory = output::OutputDirectory::open(&output_dir)
+        let output_directory = stube_sandbox::output::OutputDirectory::open(&output_dir)
             .map_err(|error| scratch_failure("output-open", io_error_kind(error.kind())))?;
         process_outputs(ProcessContext {
             ctx,
@@ -331,22 +332,12 @@ async fn derive(
     // derivative rows or blob references are written. If the pairing changed since extraction
     // was enqueued, discard this job and re-enqueue extraction so the new sidecar drives
     // the next derive.
-    let current_sidecar: Option<(Uuid, i64)> = sqlx::query_as(
-        "SELECT sidecar.file_id, sidecar.content_version \
-         FROM m_photos.sidecar_files AS sidecar \
-         JOIN m_photos.assets AS asset \
-           ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
-         WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
-           AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
-           AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
-         ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
-                  sidecar.file_id LIMIT 1",
-    )
-    .bind(tx.household())
-    .bind(payload.asset)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|_| DeriveFailure::Retry("database"))?;
+    let current_sidecar: Option<(Uuid, i64)> = sqlx::query_as(effective_sidecar!())
+        .bind(tx.household())
+        .bind(payload.asset)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
     let (current_sidecar_id, current_sidecar_version) = match current_sidecar {
         Some((id, v)) => (Some(id), Some(v)),
         None => (None, None),
@@ -487,6 +478,14 @@ async fn derive(
     tx.commit()
         .await
         .map_err(|_| DeriveFailure::Retry("database"))?;
+    if row.kind == "photo"
+        && let Some(grant) = original.grant.as_ref()
+        && let Some((thumb, ..)) = stored
+            .iter()
+            .find(|(output, ..)| output.variant == "thumb" && output.format == "webp")
+    {
+        crate::thumbnails::offer(ctx, scope, grant, thumb.bytes.clone()).await;
+    }
     Ok(())
 }
 
@@ -681,7 +680,7 @@ struct ProcessContext<'a> {
     row: &'a AssetRow,
     input: &'a Path,
     output_dir: &'a Path,
-    output_directory: &'a output::OutputDirectory,
+    output_directory: &'a stube_sandbox::output::OutputDirectory,
     scratch: &'a dyn stube_sdk::scratch::Scratch,
     verified_poster_rel: &'a str,
 }
@@ -866,7 +865,7 @@ struct RenderContext<'a> {
     vips: &'a Path,
     source: &'a Path,
     output_dir: &'a Path,
-    output_directory: &'a output::OutputDirectory,
+    output_directory: &'a stube_sandbox::output::OutputDirectory,
     displayed: (u32, u32),
 }
 
@@ -967,6 +966,13 @@ async fn render_format(
         .read_regular_file(&file_name, OUTPUT_LIMIT)
         .await
         .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+    // `strip` does not keep every libvips from writing EXIF or XMP into a WebP.
+    let bytes = if format_name == "webp" {
+        stube_image_size::webp::without_metadata(&bytes)
+            .ok_or(DeriveFailure::Permanent("decode-failed"))?
+    } else {
+        bytes
+    };
     let thumbhash = if primary_thumb {
         Some(
             context
@@ -1038,28 +1044,18 @@ async fn fail_asset(
     // Guard with the sidecar identity so a stale derive (mismatched sidecar) can never
     // override state='ready' set by a fresh derive, nor permanently fail an asset whose
     // pairing changed since it was enqueued.
-    let revision: Option<i64> = sqlx::query_scalar(
+    let revision: Option<i64> = sqlx::query_scalar(concat!(
         "UPDATE m_photos.assets SET state = 'failed', error_code = $4, \
          revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $3 AND state = 'pending' \
-           AND (SELECT sidecar.file_id FROM m_photos.sidecar_files AS sidecar \
-                JOIN m_photos.assets AS asset \
-                  ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
-                WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
-                  AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
-                  AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
-                ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
-                         sidecar.file_id LIMIT 1) IS NOT DISTINCT FROM $5 \
-           AND (SELECT sidecar.content_version FROM m_photos.sidecar_files AS sidecar \
-                JOIN m_photos.assets AS asset \
-                  ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
-                WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
-                  AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
-                  AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
-                ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
-                         sidecar.file_id LIMIT 1) IS NOT DISTINCT FROM $6 \
-         RETURNING revision",
-    )
+           AND (SELECT effective.file_id FROM (",
+        effective_sidecar!(),
+        ") AS effective) IS NOT DISTINCT FROM $5 \
+           AND (SELECT effective.content_version FROM (",
+        effective_sidecar!(),
+        ") AS effective) IS NOT DISTINCT FROM $6 \
+         RETURNING revision"
+    ))
     .bind(tx.household())
     .bind(payload.asset)
     .bind(payload.content_version)
@@ -1784,22 +1780,13 @@ mod db_tests {
         // Returns early (Ok) before any DELETE on m_photos.derivatives.
         let mut tx = ctx.begin(&scope).await.unwrap();
         crate::sidecar::lock_pairing(&mut tx).await.unwrap();
-        let current_sidecar: Option<(Uuid, i64)> = sqlx::query_as(
-            "SELECT sidecar.file_id, sidecar.content_version \
-             FROM m_photos.sidecar_files AS sidecar \
-             JOIN m_photos.assets AS asset \
-               ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
-             WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
-               AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
-               AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
-             ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
-                      sidecar.file_id LIMIT 1",
-        )
-        .bind(tx.household())
-        .bind(asset)
-        .fetch_optional(tx.conn())
-        .await
-        .unwrap();
+        let current_sidecar: Option<(Uuid, i64)> =
+            sqlx::query_as(crate::extract::effective_sidecar!())
+                .bind(tx.household())
+                .bind(asset)
+                .fetch_optional(tx.conn())
+                .await
+                .unwrap();
         let (current_id, current_ver) = match current_sidecar {
             Some((id, v)) => (Some(id), Some(v)),
             None => (None, None),

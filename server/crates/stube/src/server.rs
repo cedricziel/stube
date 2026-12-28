@@ -53,6 +53,7 @@ pub struct Loaded {
     /// Filled with the blob store once the core started; the blob routes
     /// answer `not-ready` until then.
     blobs_api: stube_blobs::api::BlobsApiHandle,
+    thumbnails: stube_thumbnails::ThumbnailsHandle,
     /// Filled with the household-module services once the core started; the
     /// module routes answer `not-ready` until then.
     household_modules: crate::household_modules::ApiHandle,
@@ -102,6 +103,8 @@ pub struct Loaded {
     source_types: Vec<String>,
     /// The search service's handle, filled once the core started.
     search: stube_search::ApiHandle,
+    /// The notification inbox's handle, filled once the core started.
+    notify: stube_notify::http::ApiHandle,
     /// Every contributed MCP tool, by its full name.
     mcp_catalog: McpCatalog,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
@@ -167,6 +170,7 @@ impl Loaded {
             web,
             blobs,
             blobs_api,
+            thumbnails,
             scratch: scratch_config,
             search_config,
             jobs,
@@ -224,6 +228,7 @@ impl Loaded {
         );
         // Core jobs release blobs here too, such as the module purge's.
         blobs_api.set(services.blobs.clone());
+        crate::thumbnails::start(&thumbnails, &services, sections.get("photos")).await;
 
         let mut handlers = Vec::new();
         for (manifest, module) in order.iter().filter(|(m, _)| context_modules.contains(m.id)) {
@@ -350,6 +355,18 @@ pub enum LoadError {
     Search(#[from] stube_search::SpacesError),
 }
 
+/// The queues only the server runs, never `stube worker`, and what their jobs need.
+pub(crate) const SERVER_ONLY_QUEUES: [(&str, &str); 2] = [
+    (
+        stube_jobs::backfill::QUEUE,
+        "snapshot backfill needs server module contexts and must run in the server",
+    ),
+    (
+        stube_blobs::expiry::QUEUE,
+        "upload expiry needs the locks of running uploads and must run in the server",
+    ),
+];
+
 /// Loads the configuration from `sources` for the core and `modules`, runs every enabled
 /// module's `validate_config`, reports unknown keys, then resolves the startup order and
 /// validates every contribution. Nothing is bound.
@@ -408,6 +425,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         identity_api,
         manifest,
         blobs_api,
+        thumbnails,
         household_modules,
         household_jobs,
         module_purge,
@@ -416,6 +434,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         authz_http,
         objects,
         search,
+        notify,
     ) = handles;
     let scratch_modules: Vec<&'static str> = registry
         .manifests()
@@ -456,29 +475,35 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         key: error.key,
         reason: error.reason.to_owned(),
     })?;
-    if has_backfill
-        && jobs.queue(stube_jobs::backfill::QUEUE).run_in != stube_jobs::config::RunIn::Serve
-    {
-        let key = format!("jobs.queues.{}.run_in", stube_jobs::backfill::QUEUE);
-        return Err(ConfigError::Invalid {
-            origin: config.origin(&key, None),
-            key,
-            reason: "snapshot backfill needs server module contexts and must run in the server"
-                .into(),
+    for (queue, reason) in SERVER_ONLY_QUEUES {
+        if jobs.queue(queue).run_in != stube_jobs::config::RunIn::Serve {
+            let key = format!("jobs.queues.{queue}.run_in");
+            return Err(ConfigError::Invalid {
+                origin: config.origin(&key, None),
+                key,
+                reason: reason.into(),
+            }
+            .into());
         }
-        .into());
     }
     // The table's own checks across kinds: a well-known claim needs a protocol route.
     let table = stube_gateway::RouteTable::build(&collected.contributions)
         .map_err(LoadError::Contributions)?;
     let openapi = stube_gateway::compose(&table, |_| true, env!("CARGO_PKG_VERSION"))
         .map_err(LoadError::Contributions)?;
-    let mcp_catalog = Arc::new(stube_mcp::catalog::Catalog::new(
-        collected
-            .contributions
-            .get::<stube_sdk::mcp::ToolSpec>()
-            .map(|(module, tool)| (format!("{module}_{}", tool.action), tool.clone())),
-    ));
+    let mcp_catalog = Arc::new(
+        stube_mcp::catalog::Catalog::new(
+            collected
+                .contributions
+                .get::<stube_sdk::mcp::ToolSpec>()
+                .map(|(module, tool)| (format!("{module}_{}", tool.action), tool.clone())),
+        )
+        .with_resources(
+            collected
+                .contributions
+                .get::<stube_sdk::mcp::ResourceSpec>(),
+        ),
+    );
     let search_spaces = stube_search::Spaces::from_contributions(&collected.contributions)
         .map_err(LoadError::Search)?;
     let query_spaces = collected
@@ -503,6 +528,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         identity_api,
         manifest,
         blobs_api,
+        thumbnails,
         household_modules,
         household_jobs,
         module_purge,
@@ -524,6 +550,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         query_spaces,
         source_types,
         search,
+        notify,
         mcp_catalog,
         openapi,
         schemas,
@@ -690,6 +717,7 @@ type CoreHandles = (
     stube_identity::api::ApiHandle,
     stube_web::manifest::ManifestHandle,
     stube_blobs::api::BlobsApiHandle,
+    stube_thumbnails::ThumbnailsHandle,
     crate::household_modules::ApiHandle,
     crate::household_jobs::InstanceApiHandle,
     crate::module_purge::ApiHandle,
@@ -698,6 +726,7 @@ type CoreHandles = (
     stube_authz::http::ApiHandle,
     crate::objects::ApiHandle,
     stube_search::ApiHandle,
+    stube_notify::http::ApiHandle,
 );
 
 /// A registry with the core's capabilities provided and its pseudo-module registered,
@@ -711,15 +740,18 @@ pub(crate) fn registry_with_core(
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
     registry.provide(Capability::Blobs);
+    registry.provide(Capability::Thumbnails);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Mcp);
+    registry.provide(Capability::Notify);
     registry.provide(Capability::Search);
     registry.provide(Capability::Activity);
     registry.provide(Capability::Scratch);
     let identity_api = stube_identity::api::ApiHandle::default();
     let manifest = stube_web::manifest::ManifestHandle::default();
     let blobs_api = stube_blobs::api::BlobsApiHandle::default();
+    let thumbnails = stube_thumbnails::ThumbnailsHandle::default();
     let household_modules = crate::household_modules::ApiHandle::default();
     let household_jobs = crate::household_jobs::InstanceApiHandle::default();
     let module_purge = crate::module_purge::ApiHandle::default();
@@ -728,10 +760,12 @@ pub(crate) fn registry_with_core(
     let authz_http = stube_authz::http::ApiHandle::default();
     let objects = crate::objects::ApiHandle::default();
     let search = stube_search::ApiHandle::default();
+    let notify = stube_notify::http::ApiHandle::default();
     registry.register_core(Box::new(core_module(
         &identity_api,
         &manifest,
         &blobs_api,
+        &thumbnails,
         &household_modules,
         &household_jobs,
         &module_purge,
@@ -740,6 +774,7 @@ pub(crate) fn registry_with_core(
         &authz_http,
         &objects,
         &search,
+        &notify,
         blobs_max,
         public_url,
     )))?;
@@ -752,6 +787,7 @@ pub(crate) fn registry_with_core(
             identity_api,
             manifest,
             blobs_api,
+            thumbnails,
             household_modules,
             household_jobs,
             module_purge,
@@ -760,6 +796,7 @@ pub(crate) fn registry_with_core(
             authz_http,
             objects,
             search,
+            notify,
         ),
     ))
 }
@@ -835,6 +872,7 @@ pub(crate) fn core_module(
     identity_api: &stube_identity::api::ApiHandle,
     manifest: &stube_web::manifest::ManifestHandle,
     blobs_api: &stube_blobs::api::BlobsApiHandle,
+    thumbnails: &stube_thumbnails::ThumbnailsHandle,
     household_modules: &crate::household_modules::ApiHandle,
     household_jobs: &crate::household_jobs::InstanceApiHandle,
     module_purge: &crate::module_purge::ApiHandle,
@@ -843,6 +881,7 @@ pub(crate) fn core_module(
     authz_http: &stube_authz::http::ApiHandle,
     objects: &crate::objects::ApiHandle,
     search: &stube_search::ApiHandle,
+    notify: &stube_notify::http::ApiHandle,
     blobs_max: u64,
     public_url: Option<&url::Url>,
 ) -> CoreModule {
@@ -856,6 +895,7 @@ pub(crate) fn core_module(
         .with_part("authz-purge", crate::authz_purge::contribute(authz_http))
         .with_part("blobs", stube_blobs::contribute(blobs_api, blobs_max))
         .with_part("blob-purge", crate::blob_purge::contribute(blobs_api))
+        .with_part("thumbnails", stube_thumbnails::contribute(thumbnails))
         .with_part("jobs", stube_jobs::events::contribute)
         .with_part("jobs-purge", stube_jobs::module_purge::contribute)
         .with_part(
@@ -868,6 +908,7 @@ pub(crate) fn core_module(
                 crate::household_jobs::contribute(contributions, &handle)
             }
         })
+        .with_part("system", crate::system::contribute(household_jobs))
         .with_part(
             "module-purge",
             crate::module_purge::contribute(module_purge),
@@ -882,10 +923,14 @@ pub(crate) fn core_module(
             crate::activity::contribute(search, activity_public_url.clone()),
         )
         .with_part("mcp", stube_mcp::contribute)
+        .with_part("notify", stube_notify::http::contribute(notify))
         .with_tools(crate::core_module::CoreTools::new(
+            authz_http.clone(),
             identity_api.clone(),
             objects.clone(),
             search.clone(),
+            household_jobs.clone(),
+            notify.clone(),
             activity_public_url,
         ))
 }
@@ -989,6 +1034,7 @@ pub async fn serve(
         identity_api,
         manifest,
         blobs_api,
+        thumbnails,
         household_modules,
         household_jobs,
         module_purge,
@@ -1011,6 +1057,7 @@ pub async fn serve(
         query_spaces,
         source_types,
         search,
+        notify,
         mcp_catalog,
         schemas,
         ..
@@ -1113,7 +1160,9 @@ pub async fn serve(
         &search_config,
     );
     blobs_api.set(services.blobs.clone());
+    crate::thumbnails::start(&thumbnails, &services, sections.get("photos")).await;
     household_jobs.set(services.db.clone());
+    household_jobs.set_update_record(core.server.update_record_file());
     set_household_modules_api(&household_modules, &services);
     set_module_purge_api(
         &module_purge,
@@ -1128,6 +1177,12 @@ pub async fn serve(
     }
     objects.set(services.objects.clone());
     search.set(Arc::clone(&services.search));
+    notify.set(
+        Arc::new(ObjectCatalog(services.objects.clone())),
+        services.db.clone(),
+        stube_notify::Catalog::from_contributions(&contributions),
+        Arc::clone(&services.kind_registry),
+    );
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let snapshot_contexts = Arc::new(OnceLock::new());
@@ -1168,7 +1223,7 @@ pub async fn serve(
     if let Some((identity, _)) = &identity {
         authz_http.set(
             stube_authz::http::Api::new(Arc::clone(&services.authz_engine))
-                .with_objects(Arc::new(ShareCatalog(services.objects.clone())))
+                .with_objects(Arc::new(ObjectCatalog(services.objects.clone())))
                 .with_events(Arc::new(ModuleEvents::new(
                     stube_sdk::CORE_ID,
                     Arc::clone(&services.event_types),
@@ -1222,10 +1277,20 @@ pub async fn serve(
     outcome
 }
 
-/// The object resolver service the share routes show and validate objects with.
-struct ShareCatalog(crate::objects::Api);
+/// The object resolver service for the share routes and the questions of the MCP host.
+struct ObjectCatalog(crate::objects::Api);
 
-impl stube_authz::shares::ShareObjects for ShareCatalog {
+impl stube_mcp::confirm::Names for ObjectCatalog {
+    fn resolve<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+        ids: &'a [stube_sdk::GlobalId],
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
+        stube_authz::shares::ShareObjects::resolve(self, principal, ids)
+    }
+}
+
+impl stube_authz::shares::ShareObjects for ObjectCatalog {
     fn resolve<'a>(
         &'a self,
         principal: &'a stube_sdk::Principal,
@@ -1234,6 +1299,28 @@ impl stube_authz::shares::ShareObjects for ShareCatalog {
         Box::pin(async move {
             let (summaries, _) = self.0.resolve_summaries(principal, ids).await?;
             Ok(summaries)
+        })
+    }
+}
+
+impl stube_notify::http::Subjects for ObjectCatalog {
+    fn summaries<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+        ids: &'a [stube_sdk::GlobalId],
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<(stube_sdk::GlobalId, Value)>, stube_sdk::Problem>>
+    {
+        Box::pin(async move {
+            let (summaries, _) = self.0.resolve_summaries(principal, ids).await?;
+            summaries
+                .into_iter()
+                .map(|summary| {
+                    let id = summary.id.clone();
+                    serde_json::to_value(crate::objects::SummaryDto::from(summary))
+                        .map(|summary| (id, summary))
+                        .map_err(|error| stube_sdk::Problem::internal(&error))
+                })
+                .collect()
         })
     }
 }
@@ -1378,6 +1465,29 @@ async fn register_recurring_jobs(
     Ok(())
 }
 
+/// The audit of tool calls, with its background flusher running.
+fn tool_audit(services: &SharedServices) -> Arc<stube_mcp::audit::Audit> {
+    let audit = Arc::new(stube_mcp::audit::Audit::new(
+        Arc::new(stube_mcp::audit::PgAuditStore::new(services.db.clone())),
+        services.sealer.as_ref(),
+    ));
+    // Throttled and scope-denied calls become rows once their minute closes.
+    stube_mcp::audit::Audit::spawn_flusher(&audit);
+    audit
+}
+
+/// Asks the person before a destructive tool runs, and cleans up used answers.
+fn tool_confirmation(services: &SharedServices) -> Arc<stube_mcp::confirm::Confirm> {
+    let confirm = Arc::new(stube_mcp::confirm::Confirm::new(
+        Arc::clone(&services.sealer),
+        Arc::new(stube_mcp::confirm::PgNonces::new(services.db.clone())),
+        Arc::new(stube_mcp::approvals::PgApprovals::new(services.db.clone())),
+        Arc::new(ObjectCatalog(services.objects.clone())),
+    ));
+    stube_mcp::confirm::Confirm::spawn_sweeper(&confirm, services.db.clone());
+    confirm
+}
+
 /// Starts identity, then the modules of `order` (recording each in
 /// `started`), registers the declared recurring jobs, and checks that module metric names are unique; `Some`
 /// identity and the web session sweeper, which the caller keeps until
@@ -1412,9 +1522,13 @@ async fn start_identity_and_modules<'a>(
     let (identity, bff) =
         start_identity(services, core, identity_config, identity_pages, modules).await?;
     identity_api.set(identity.api_services());
+    let approvals = Arc::new(stube_mcp::approvals::Cache::new(Arc::new(
+        stube_mcp::approvals::PgApprovals::new(services.db.clone()),
+    )));
     if let Some((_, _, _, catalog)) = mcp {
         // Without it no consent grant records an approval, and `/mcp` answers every
-        // token with 401. Approvals are read live, never through the request path's cache.
+        // token with 401. Approvals are read live, never through the request path's cache,
+        // which only learns that one changed.
         identity.set_consent_extensions(vec![Arc::new(
             stube_mcp::consent::Consent::for_catalog(
                 catalog,
@@ -1423,7 +1537,8 @@ async fn start_identity_and_modules<'a>(
             .with_events(Arc::new(ModuleEvents::new(
                 stube_sdk::CORE_ID,
                 Arc::clone(&services.event_types),
-            ))),
+            )))
+            .with_cache(Arc::clone(&approvals)),
         )]);
     }
     let sweeper = stube_web::WebSessionSweeper::spawn(&bff);
@@ -1477,16 +1592,10 @@ async fn start_identity_and_modules<'a>(
                 config.rate_limit.requests_per_minute,
                 config.rate_limit.tool_call_burst,
             )),
-            Arc::new(stube_mcp::approvals::Cache::new(Arc::new(
-                stube_mcp::approvals::PgApprovals::new(services.db.clone()),
-            ))),
+            approvals,
         );
-        let audit = Arc::new(stube_mcp::audit::Audit::new(
-            Arc::new(stube_mcp::audit::PgAuditStore::new(services.db.clone())),
-            services.sealer.as_ref(),
-        ));
-        // Throttled and scope-denied calls become rows once their minute closes.
-        stube_mcp::audit::Audit::spawn_flusher(&audit);
+        let audit = tool_audit(services);
+        let dispatch = crate::mcp_dispatch::McpDispatch::new(order.handles(), services);
         // The gateway's per-IP limits first: they must run before any credential work.
         late.set(stube_gateway::ip_limited(
             stube_mcp::auth::with_auth(
@@ -1497,9 +1606,11 @@ async fn start_identity_and_modules<'a>(
                     Arc::new(stube_mcp::catalog::Enablement::new(Arc::clone(
                         &services.household_modules,
                     ))),
-                    Arc::new(crate::mcp_dispatch::McpDispatch::new(order.handles())),
+                    Arc::new(dispatch),
                     Arc::clone(&audit),
-                ),
+                )
+                .layer(axum::Extension(idempotency))
+                .layer(axum::Extension(tool_confirmation(services))),
                 state,
             ),
             limits.clone(),
@@ -1569,12 +1680,10 @@ fn route_table_and_authz(
         &collected.contributions,
         &versions,
     );
-    // No `notify` provider or semantic search exists yet: every feature off.
-    let manifest = stube_web::manifest::ManifestBuild::new(
-        shell,
-        manifest_modules,
-        stube_web::manifest::Features::default(),
-    );
+    // The core provides `notify`. No Web Push or semantic search exists yet.
+    let mut features = stube_web::manifest::Features::default();
+    features.notifications = true;
+    let manifest = stube_web::manifest::ManifestBuild::new(shell, manifest_modules, features);
     let event_types = stube_jobs::events::EventTypes::from_contributions(&collected.contributions);
     let contributions = Arc::new(collected.contributions);
     (
@@ -1638,6 +1747,10 @@ fn discovery(
             query_spaces,
             source_types,
         ),
+    )?;
+    builder = builder.capability(
+        "notifications",
+        serde_json::json!({"href": "/api/v1/notifications"}),
     )?;
     Ok(builder.build()?)
 }

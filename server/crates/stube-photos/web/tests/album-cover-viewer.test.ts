@@ -107,7 +107,7 @@ describe("Set as album cover in the viewer", () => {
     expect(coverButton(view).getAttribute("aria-busy")).toBe("true");
     await fireEvent.click(coverButton(view));
     await fireEvent.click(within(view).getByRole("button", { name: "Next photo" }));
-    await screen.findByRole("dialog", { name: /photo from/ });
+    await screen.findByRole("dialog", { name: /^Photo from/ });
     await fireEvent.click(coverButton(view));
     await settle();
 

@@ -1,15 +1,22 @@
 //! The photos of an album (photo-albums, design D11), owner-only phase: the caller's own album
 //! lists the items they still hold, in the album's sort order.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
-    FieldError, HouseholdTx, ModuleCtx, Page, PageRequest, Principal, Problem, query_fingerprint,
+    FieldError, HouseholdTx, ModuleCtx, PageRequest, Principal, Problem, query_fingerprint,
 };
+use time::format_description::well_known::Rfc3339;
+use time::{OffsetDateTime, PrimitiveDateTime};
 use uuid::Uuid;
 
-use crate::album_items::readable_album;
+use crate::album_items::{Readable, readable_album};
 use crate::album_viewer;
+use crate::album_viewer::Shown;
+use crate::albums::account_id;
+use crate::albums_rest::PhotosAlbumTotals;
 use crate::http::{
     PhotosTimelineBucketItem, PhotosTimelineBucketItemRow, item_of, playable_stills,
 };
@@ -17,11 +24,29 @@ use crate::library::library_ids;
 
 const OP: &str = "photos.albums.assets";
 
+fn invalid_since(detail: &str) -> Problem {
+    Problem::validation([FieldError::new("/new_since", detail)])
+}
+
+fn parse_since(text: &str) -> Result<OffsetDateTime, Problem> {
+    OffsetDateTime::parse(text, &Rfc3339).map_err(|_| invalid_since("expected an RFC 3339 time"))
+}
+
+/// The exact time, to the microsecond the database keeps.
+fn format_since(at: OffsetDateTime) -> Result<String, Problem> {
+    at.format(&Rfc3339)
+        .map_err(|error| Problem::internal(&error))
+}
+
 /// Where the previous page ended: the sort column of its last item as text, and its id.
 #[derive(Serialize, Deserialize)]
 struct ItemCursor {
     key: String,
     id: Uuid,
+    /// The look new items are counted from, the same for every page of one read; `None` marks
+    /// nothing, also in a cursor sealed before there were marks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new_since: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -29,21 +54,87 @@ struct Row {
     #[sqlx(flatten)]
     item: PhotosTimelineBucketItemRow,
     sort_key: String,
+    added_by: Uuid,
 }
 
-/// [`list_assets`] in its own household transaction, as the route and the tool call it.
+/// One page of [`list_assets_since`].
+#[derive(Debug)]
+pub(crate) struct AlbumAssets {
+    pub(crate) items: Vec<PhotosTimelineBucketItem>,
+    pub(crate) next_cursor: Option<String>,
+    /// On the first page only.
+    pub(crate) totals: Option<PhotosAlbumTotals>,
+}
+
+/// [`list_assets_since`] in its own household transaction, as the route and the tool call it.
 pub(crate) async fn list_album_assets(
     ctx: &ModuleCtx,
     scope: &TxScope,
     principal: &Principal,
     album: Uuid,
     page: &PageRequest,
-) -> Result<Page<PhotosTimelineBucketItem>, Problem> {
+    new_since: Option<&str>,
+) -> Result<AlbumAssets, Problem> {
     let max_set = crate::http::config(ctx)?.max_library_set;
     let mut tx = ctx.begin(scope).await?;
-    let items = list_assets(ctx, &mut tx, principal, album, page, max_set).await?;
+    let items = list_assets_since(ctx, &mut tx, principal, album, page, new_since, max_set).await?;
     tx.commit().await?;
     Ok(items)
+}
+
+/// What a listing pages over.
+struct Entries {
+    shown: Shown,
+    /// The assets a listed still may take its clip from.
+    playable_among: Vec<Uuid>,
+    /// For each of `shown`, whether the caller added it.
+    mine: Vec<bool>,
+    /// Rows that must not give a photo its adder; see [`crate::curation::failing_rows`].
+    failing: Vec<(Uuid, Uuid)>,
+}
+
+async fn entries(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    readable: &Readable,
+    album: Uuid,
+    max_set: u32,
+) -> Result<Entries, Problem> {
+    let account = readable.account;
+    // Someone who added nothing sees what is passed on, and their library is not read.
+    let reads = readable.mine() || album_viewer::added_to(tx, album, account).await?;
+    let (listed, mut playable_among) = if reads {
+        let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
+        let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
+        (Some(listed), library)
+    } else {
+        (None, Vec::new())
+    };
+    let shown = album_viewer::shown_to(tx, album, account, listed.as_deref()).await?;
+    playable_among.extend(album_viewer::granted(tx, album).await?);
+    let mine = (0..shown.ids.len()).map(|at| at < shown.own).collect();
+    let failing =
+        crate::curation::failing_rows(tx, ctx.authz()?, album, readable.owner, &shown.ids).await?;
+    Ok(Entries {
+        shown,
+        playable_among,
+        mine,
+        failing,
+    })
+}
+
+/// [`list_assets_since`] counting from the caller's last look.
+#[cfg(test)]
+pub(crate) async fn list_assets(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    page: &PageRequest,
+    max_set: u32,
+) -> Result<AlbumAssets, Problem> {
+    list_assets_since(ctx, tx, principal, album, page, None, max_set).await
 }
 
 /// The photos of an album: of the caller's own, those they hold, that are not in the trash and
@@ -54,16 +145,20 @@ pub(crate) async fn list_album_assets(
 /// The gate is that of [`readable_album`]. The owner's library is listed once and bounds the
 /// page, so `max_set` caps it and the answer past it is `503 library-too-large`. Clips that
 /// belong to a listed still are not entries of their own, as in the timeline.
-pub(crate) async fn list_assets(
+///
+/// What is new counts from `new_since`, a `totals.new_since` of an earlier read, or else from the
+/// caller's last look. It applies to the first page; later pages keep what their cursor carries.
+pub(crate) async fn list_assets_since(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
     album: Uuid,
     page: &PageRequest,
+    new_since: Option<&str>,
     max_set: u32,
-) -> Result<Page<PhotosTimelineBucketItem>, Problem> {
-    let readable = readable_album(ctx, tx, principal, album, false).await?;
-    let sort = readable.sort.clone();
+) -> Result<AlbumAssets, Problem> {
+    let opened = Opened::new(ctx, tx, principal, album, max_set).await?;
+    let sort = opened.readable.sort.clone();
     let fingerprint = query_fingerprint(&serde_json::json!({ "album": album, "sort": sort }))?;
     let after: Option<ItemCursor> = page
         .cursor
@@ -75,60 +170,44 @@ pub(crate) async fn list_assets(
             })
         })
         .transpose()?;
-    // A viewer's own library never adds to a shared album, so it is not read.
-    let (shown, playable_among) = if readable.mine() {
-        let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
-        let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
-        let members: Vec<(Uuid, bool)> = sqlx::query_as(
-            "SELECT a.id, a.state = 'failed' FROM album_items i JOIN m_photos.assets a \
-               ON a.household_id = i.household_id AND a.id = i.asset_id \
-             WHERE i.album_id = $1 AND a.trashed_at IS NULL",
-        )
-        .bind(album)
-        .fetch_all(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-        let shown = listed.among(members);
-        ((shown.ids, shown.favourite, shown.archived), library)
-    } else {
-        let granted = album_viewer::granted(tx, album).await?;
-        let ids = album_viewer::visible(tx, album, &granted).await?.ids;
-        let flags = vec![false; ids.len()];
-        ((ids, flags.clone(), flags), granted)
+    let (reference, never_opened) = match &after {
+        Some(after) => (
+            after.new_since.as_deref().map(parse_since).transpose()?,
+            false,
+        ),
+        None => opened.reference(ctx, tx, album, new_since).await?,
     };
-    let (ids, favourite, archived) = shown;
+    let sealed_since = reference.map(format_since).transpose()?;
+    // Only once: a later page is of the same album.
+    let totals = match after {
+        None => {
+            let mut totals = opened.totals(tx, album).await?;
+            if let Some(since) = reference {
+                totals.new = crate::album_visits::added_since(
+                    tx,
+                    album,
+                    opened.readable.account,
+                    Some(since),
+                    opened.others(),
+                )
+                .await?;
+            }
+            totals.never_opened = never_opened;
+            totals.new_since.clone_from(&sealed_since);
+            Some(totals)
+        }
+        Some(_) => None,
+    };
     let limit = i64::from(page.limit());
-    let (column, cast, direction, comparison) = match sort.as_str() {
-        "taken_asc" => ("a.taken_local", "timestamp", "ASC", ">"),
-        "added_desc" => ("i.added_at", "timestamptz", "DESC", "<"),
-        _ => ("a.taken_local", "timestamp", "DESC", "<"),
-    };
-    let statement = format!(
-        "SELECT a.id, a.taken_local, a.width, a.height, a.kind, a.duration_ms, \
-           shown.favourite, shown.archived, \
-           a.thumbhash, \
-           COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
-                     WHERE d.household_id = a.household_id AND d.asset_id = a.id \
-                       AND d.variant = 'thumb' ORDER BY d.format LIMIT 1), a.revision::text) AS thumb_v, \
-           {column}::text AS sort_key \
-         FROM unnest($1::uuid[], $2::bool[], $7::bool[]) AS shown(id, favourite, archived) \
-         JOIN album_items i ON i.asset_id = shown.id AND i.album_id = $3 \
-         JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
-         WHERE a.trashed_at IS NULL \
-           AND ($4::text IS NULL OR ({column}, a.id) {comparison} ($4::{cast}, $5)) \
-         ORDER BY {column} {direction}, a.id {direction} LIMIT $6"
-    );
-    let mut rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(statement))
-        .bind(&ids)
-        .bind(&favourite)
-        .bind(album)
-        .bind(after.as_ref().map(|after| after.key.clone()))
-        .bind(after.as_ref().map(|after| after.id))
-        .bind(limit + 1)
-        .bind(&archived)
-        .fetch_all(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+    let mut rows: Vec<Row> = opened
+        .rows(
+            tx,
+            &statement(&sort, PAGED),
+            album,
+            after.as_ref(),
+            limit + 1,
+        )
+        .await?;
     let has_more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit;
     if has_more {
         rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
@@ -138,24 +217,251 @@ pub(crate) async fn list_assets(
             let keyset = serde_json::to_value(ItemCursor {
                 key: last.sort_key.clone(),
                 id: last.item.id,
+                new_since: sealed_since.clone(),
             })
             .map_err(|error| Problem::internal(&error))?;
             Some(ctx.cursors().seal(principal, OP, fingerprint, &keyset)?)
         }
         _ => None,
     };
-    let items: Vec<PhotosTimelineBucketItemRow> = rows.into_iter().map(|row| row.item).collect();
-    let playable = playable_stills(tx, principal, &playable_among, &items).await?;
+    let (items, adders): (Vec<PhotosTimelineBucketItemRow>, Vec<Uuid>) =
+        rows.into_iter().map(|row| (row.item, row.added_by)).unzip();
+    let playable = playable_stills(tx, principal, &opened.entries.playable_among, &items).await?;
+    let new = match reference {
+        Some(since) => opened.new_in(tx, album, since, &items).await?,
+        None => HashSet::new(),
+    };
     let items = items
         .into_iter()
-        .map(|row| item_of(row, &playable))
+        .zip(adders)
+        .map(|(row, adder)| {
+            let marked = new.contains(&row.id).then_some(true);
+            let mut item = item_of(row, &playable)?;
+            item.is_new = marked;
+            item.added_by = Some(account_id(adder)?);
+            Ok(item)
+        })
         .collect::<Result<Vec<_>, Problem>>()?;
-    Ok(Page { items, next_cursor })
+    Ok(AlbumAssets {
+        items,
+        next_cursor,
+        totals,
+    })
+}
+
+/// The ids of every photo the album shows the caller, in the album's `sort`: the listing of
+/// [`list_assets_since`] in one read, without paging. The access work of [`Opened::new`] is done once,
+/// so a download of a large album does not repeat it for each page.
+pub(crate) async fn list_ids(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    max_set: u32,
+) -> Result<Vec<Uuid>, Problem> {
+    let opened = Opened::new(ctx, tx, principal, album, max_set).await?;
+    let sort = opened.readable.sort.clone();
+    let rows: Vec<(Uuid,)> = opened
+        .rows(tx, &statement(&sort, IDS), album, None, i64::MAX)
+        .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
+/// An album opened for its reader: the gate passed and what it shows worked out once.
+struct Opened {
+    readable: Readable,
+    entries: Entries,
+}
+
+/// What a statement of [`statement`] selects.
+const PAGED: &str = "a.id, a.taken_local, a.width, a.height, a.kind, a.duration_ms, \
+     shown.favourite, shown.archived, a.thumbhash, \
+     COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
+               WHERE d.household_id = a.household_id AND d.asset_id = a.id \
+                 AND d.variant = 'thumb' ORDER BY d.format LIMIT 1), a.revision::text) AS thumb_v, \
+     {column}::text AS sort_key, i.added_by";
+const IDS: &str = "a.id";
+
+/// The statement that lists what an album shows, in the album's order, from the cursor on.
+fn statement(sort: &str, select: &str) -> String {
+    let (column, cast, direction, comparison) = match sort {
+        "taken_asc" => ("a.taken_local", "timestamp", "ASC", ">"),
+        "added_desc" => ("i.added_at", "timestamptz", "DESC", "<"),
+        _ => ("a.taken_local", "timestamp", "DESC", "<"),
+    };
+    let select = select.replace("{column}", column);
+    format!(
+        "SELECT {select} \
+         FROM unnest($1::uuid[], $2::bool[], $7::bool[], $9::bool[]) \
+              AS shown(id, favourite, archived, mine) \
+         CROSS JOIN LATERAL (SELECT i.household_id, i.asset_id, i.added_at, i.added_by FROM album_items i \
+           WHERE i.asset_id = shown.id AND i.album_id = $3 \
+           ORDER BY (i.added_by = $8 AND shown.mine) DESC, \
+             EXISTS (SELECT 1 FROM unnest($10::uuid[], $11::uuid[]) AS f(asset, adder) \
+                      WHERE f.asset = i.asset_id AND f.adder = i.added_by), \
+             i.added_at, i.added_by LIMIT 1) i \
+         JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
+         WHERE a.trashed_at IS NULL \
+           AND ($4::text IS NULL OR ({column}, a.id) {comparison} ($4::{cast}, $5)) \
+         ORDER BY {column} {direction}, a.id {direction} LIMIT $6"
+    )
+}
+
+impl Opened {
+    /// The counts and dates of everything the listing shows: the rows [`statement`] keeps,
+    /// those of an item that is not in the trash, without what only a page needs.
+    async fn totals(
+        &self,
+        tx: &mut HouseholdTx,
+        album: Uuid,
+    ) -> Result<PhotosAlbumTotals, Problem> {
+        let (photos, videos, first, last): (
+            i64,
+            i64,
+            Option<PrimitiveDateTime>,
+            Option<PrimitiveDateTime>,
+        ) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE a.kind <> 'video'), \
+             count(*) FILTER (WHERE a.kind = 'video'), min(a.taken_local), max(a.taken_local) \
+             FROM m_photos.assets a \
+             WHERE a.household_id = core.current_household() AND a.id = ANY($1) \
+               AND a.trashed_at IS NULL \
+               AND a.id IN (SELECT i.asset_id FROM album_items i WHERE i.album_id = $2)",
+        )
+        .bind(&self.entries.shown.ids)
+        .bind(album)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        Ok(PhotosAlbumTotals {
+            photos,
+            videos,
+            first_taken: first.map(|at| at.to_string()),
+            last_taken: last.map(|at| at.to_string()),
+            new: 0,
+            never_opened: false,
+            new_since: None,
+        })
+    }
+
+    /// The photos of the album somebody else added.
+    fn others(&self) -> &[Uuid] {
+        &self.entries.shown.ids[self.entries.shown.own..]
+    }
+
+    /// The look to count new items from, and whether the album was never opened by its reader.
+    /// Nothing is new in an album never opened, or one of the reader's own that nobody else sees,
+    /// as on the album list.
+    async fn reference(
+        &self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        album: Uuid,
+        asked: Option<&str>,
+    ) -> Result<(Option<OffsetDateTime>, bool), Problem> {
+        let asked = asked.map(parse_since).transpose()?;
+        if let Some(asked) = asked {
+            let future: bool = sqlx::query_scalar("SELECT $1 > clock_timestamp()")
+                .bind(asked)
+                .fetch_one(tx.conn())
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+            if future {
+                return Err(invalid_since("the time is after now"));
+            }
+        }
+        let account = self.readable.account;
+        let looked = crate::album_visits::visits(tx, account, &[album])
+            .await?
+            .remove(&album);
+        let mine = self.readable.mine();
+        if !mine && looked.is_none() {
+            return Ok((None, true));
+        }
+        if mine && !crate::curation::shared(tx, ctx.authz()?, album, self.readable.owner).await? {
+            return Ok((None, false));
+        }
+        // An owner who never looked counts from the start of time, as the list does.
+        let since = asked.or(looked).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+        Ok((Some(since), false))
+    }
+
+    /// Which of `page` are new since `since`.
+    async fn new_in(
+        &self,
+        tx: &mut HouseholdTx,
+        album: Uuid,
+        since: OffsetDateTime,
+        page: &[PhotosTimelineBucketItemRow],
+    ) -> Result<HashSet<Uuid>, Problem> {
+        let others: HashSet<Uuid> = self.others().iter().copied().collect();
+        let among: Vec<Uuid> = page
+            .iter()
+            .map(|row| row.id)
+            .filter(|id| others.contains(id))
+            .collect();
+        let new = crate::album_visits::new_among(
+            tx,
+            album,
+            self.readable.account,
+            Some(since),
+            &among,
+            i64::MAX,
+        )
+        .await?;
+        Ok(new.into_iter().collect())
+    }
+
+    async fn new(
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        album: Uuid,
+        max_set: u32,
+    ) -> Result<Self, Problem> {
+        let readable = readable_album(ctx, tx, principal, album, false).await?;
+        let entries = entries(ctx, tx, principal, &readable, album, max_set).await?;
+        Ok(Self { readable, entries })
+    }
+
+    async fn rows<O>(
+        &self,
+        tx: &mut HouseholdTx,
+        statement: &str,
+        album: Uuid,
+        after: Option<&ItemCursor>,
+        limit: i64,
+    ) -> Result<Vec<O>, Problem>
+    where
+        O: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin,
+    {
+        let Entries {
+            shown,
+            mine,
+            failing,
+            ..
+        } = &self.entries;
+        sqlx::query_as(sqlx::AssertSqlSafe(statement.to_owned()))
+            .bind(&shown.ids)
+            .bind(&shown.favourite)
+            .bind(album)
+            .bind(after.map(|after| after.key.clone()))
+            .bind(after.map(|after| after.id))
+            .bind(limit)
+            .bind(&shown.archived)
+            .bind(self.readable.account)
+            .bind(mine)
+            .bind(failing.iter().map(|(asset, _)| *asset).collect::<Vec<_>>())
+            .bind(failing.iter().map(|(_, adder)| *adder).collect::<Vec<_>>())
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use stube_sdk::PageRequest;
+pub(crate) mod tests {
+    use stube_sdk::{Page, PageRequest};
 
     use stube_sdk::principal::{Jti, PrincipalKind, Role};
 
@@ -165,6 +471,21 @@ mod tests {
     use crate::test_support::{begin, household, member, migrated};
 
     const MAX_SET: u32 = 1000;
+
+    /// `cursor` as it was sealed before a cursor carried the look new items are counted from.
+    pub(crate) fn without_reference(
+        h: &Harness,
+        who: &Principal,
+        album: Uuid,
+        cursor: &str,
+    ) -> String {
+        let fingerprint =
+            query_fingerprint(&serde_json::json!({ "album": album, "sort": "taken_desc" }))
+                .unwrap();
+        let mut keyset = h.ctx.cursors().open(who, OP, fingerprint, cursor).unwrap();
+        keyset.as_object_mut().unwrap().remove("new_since");
+        h.ctx.cursors().seal(who, OP, fingerprint, &keyset).unwrap()
+    }
 
     fn page(limit: Option<u32>, cursor: Option<String>) -> PageRequest {
         PageRequest { cursor, limit }
@@ -640,7 +961,7 @@ mod tests {
     }
 
     /// Every page of the album at `limit`, as the ids in order and the size of each page.
-    async fn walk(
+    pub(crate) async fn walk(
         h: &Harness,
         tx: &mut HouseholdTx,
         who: &Principal,

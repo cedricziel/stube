@@ -153,6 +153,36 @@ void main() {
     expect(_note, findsNothing);
   });
 
+  testWidgets('a_refused_schedule_warns_after_setup_and_clears_on_retry', (
+    tester,
+  ) async {
+    final automatic = control();
+    systemFailure = PlatformException(code: 'unavailable');
+    await tester.runAsync(() => automatic.setAutomatic(on: true));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(body: AutomaticBackupSwitchTile(control: automatic)),
+      ),
+    );
+    await realIo(tester);
+
+    expect(shownOn(tester), isTrue);
+    expect(
+      find.textContaining('could not schedule automatic backup'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Back up now'), findsOneWidget);
+    expect(find.textContaining('decides when'), findsNothing);
+
+    systemFailure = null;
+    await flip(tester);
+    expect(_note, findsNothing);
+    await flip(tester);
+    expect(shownOn(tester), isTrue);
+    expect(_note, findsNothing);
+  });
+
   testWidgets('turning_it_off_stops_what_the_system_sends_now', (tester) async {
     await tester.runAsync(() async {
       await file.write(on: true);
@@ -168,6 +198,27 @@ void main() {
     expect(uploads.chunks, isEmpty, reason: 'stopped and dropped at once');
     expect(chunks.listSync(), isEmpty);
     expect(asked, contains('cancel'), reason: 'the next runs are taken back');
+  });
+
+  testWidgets('a_refused_cancel_and_a_running_upload_are_both_visible', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await file.write(on: true);
+      await submitChunk();
+    });
+    uploads.quiet = false;
+    systemFailure = PlatformException(code: 'unavailable');
+    await show(tester);
+
+    await flip(tester);
+
+    expect(shownOn(tester), isFalse);
+    expect(
+      find.textContaining('could not cancel scheduled work'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Still stopping: one upload'), findsOneWidget);
   });
 
   testWidgets('a_task_that_does_not_stop_is_said_on_the_screen', (

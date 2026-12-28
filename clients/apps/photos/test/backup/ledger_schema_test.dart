@@ -29,7 +29,7 @@ void main() {
   });
   tearDown(() => ledger.close());
 
-  test('schema_v2_creates_device_asset_run', () async {
+  test('schema_v3_creates_device_asset_run', () async {
     final tables = await _select(
       ledger,
       "SELECT name FROM sqlite_master WHERE type = 'table' "
@@ -38,7 +38,7 @@ void main() {
     expect([for (final t in tables) t['name']], ['asset', 'device', 'run']);
     expect(
       (await _select(ledger, 'PRAGMA user_version')).single['user_version'],
-      2,
+      3,
     );
     expect(await _columns(ledger, 'device'), [
       'id', 'server', 'account', 'household', 'name', 'root_folder_id',
@@ -54,7 +54,8 @@ void main() {
       'file_blake3',
       'file_size',
       'taken_at',
-      'retry_not_before', //
+      'retry_not_before',
+      'shared_album_ids', //
     ]);
     expect(await _columns(ledger, 'run'), [
       'id', 'started_at', 'ended_at', 'trigger', 'uploaded', 'skipped',
@@ -137,7 +138,7 @@ void main() {
 
       expect(
         (await _select(upgraded, 'PRAGMA user_version')).single['user_version'],
-        2,
+        3,
       );
       final device = (await upgraded.devices()).single;
       expect(device.name, 'Pixel');
@@ -201,7 +202,7 @@ void main() {
 
       expect(
         (await _select(upgraded, 'PRAGMA user_version')).single['user_version'],
-        2,
+        3,
       );
       expect(
         await _columns(upgraded, 'device'),
@@ -248,7 +249,7 @@ void main() {
 
         expect(
           (await _select(again, 'PRAGMA user_version')).single['user_version'],
-          2,
+          3,
         );
         expect(
           (await again.asset(key))!.retryNotBefore,
@@ -282,7 +283,7 @@ void main() {
   });
 
   test('newer_ledger_schema_is_refused', () async {
-    final raw = sqlite3.openInMemory()..execute('PRAGMA user_version = 3');
+    final raw = sqlite3.openInMemory()..execute('PRAGMA user_version = 4');
     await expectLater(
       BackupLedger.open(
         NativeDatabase.opened(raw, closeUnderlyingOnClose: false),
@@ -290,12 +291,12 @@ void main() {
       ),
       throwsA(
         isA<LedgerSchemaTooNew>()
-            .having((e) => e.found, 'found', 3)
-            .having((e) => e.supported, 'supported', 2),
+            .having((e) => e.found, 'found', 4)
+            .having((e) => e.supported, 'supported', 3),
       ),
     );
     // No silent reset: the newer file keeps its version and stays empty of ours.
-    expect(raw.select('PRAGMA user_version').single['user_version'], 3);
+    expect(raw.select('PRAGMA user_version').single['user_version'], 4);
     expect(
       raw.select("SELECT name FROM sqlite_master WHERE type = 'table'"),
       isEmpty,

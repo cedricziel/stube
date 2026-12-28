@@ -1,0 +1,708 @@
+use super::{Book, Card, Contacts};
+use std::sync::Arc;
+use stube_db::{
+    ModuleTxSource,
+    households::Households,
+    migrate::{MigrationSource, migrate},
+    testing::TestDb,
+};
+use stube_sdk::{
+    AccountId, Capability, HouseholdId, Module, ModuleCtx, Principal, PrincipalKind, SharedMetrics,
+    TxScope,
+    authz::Authz,
+    ctx::{ModuleCtxBuilder, ModuleMetrics},
+    principal::{Jti, Role, Scopes},
+};
+use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
+
+const CARD: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:shop\r\nFN:Café\r\nN:Shop;;;;\r\nitem1.TEL;TYPE=WORK:+15550100\r\nX-NOTE:unchanged\r\n text\r\nEND:VCARD\r\n";
+
+async fn setup() -> (TestDb, ModuleCtx) {
+    let db = TestDb::new().await.unwrap();
+    migrate(
+        db.db(),
+        &[
+            stube_db::core_migrations(),
+            stube_identity::migrations(),
+            stube_authz::migrations(),
+            MigrationSource::module("contacts", Contacts::default().migrations()),
+        ],
+    )
+    .await
+    .unwrap();
+    let schema = stube_authz::schema::compile(
+        stube_authz::builtins::builtins()
+            .iter()
+            .map(|def| ("core", def)),
+    )
+    .unwrap();
+    let ctx = ModuleCtxBuilder::new(
+        &Contacts::default().manifest(),
+        ().into(),
+        ModuleMetrics::new("contacts", Arc::new(SharedMetrics::default())),
+    )
+    .tx_source(Arc::new(
+        ModuleTxSource::new(db.db().clone(), "contacts").unwrap(),
+    ))
+    .service::<()>(Capability::Mcp, Arc::new(()))
+    .service::<dyn Authz>(
+        Capability::Authz,
+        Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+    )
+    .sealer(Arc::new(NoSealer))
+    .household_modules(Arc::new(AllModulesOn))
+    .cursors(Arc::new(NoCursors))
+    .build()
+    .unwrap();
+    (db, ctx)
+}
+
+fn user(household: HouseholdId, role: Role) -> Principal {
+    let scopes = Scopes::from_iter(["contacts:read", "contacts:write"]);
+    Principal::mint(PrincipalKind::User, Jti::new("phone"), scopes)
+        .with_account_id(AccountId::new())
+        .with_household_id(household)
+        .with_membership_role(role)
+}
+
+#[tokio::test]
+async fn guest_cannot_open_book() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let denied = Book::open(&ctx, &user(h, Role::Guest), true)
+        .await
+        .unwrap_err();
+    assert_eq!(denied.status().as_u16(), 403);
+}
+
+#[tokio::test]
+async fn household_card_isolation() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    for name in ["North", "South"] {
+        let h = homes.create(name).await.unwrap().id;
+        let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+            .await
+            .unwrap();
+        assert!(book.get("shop.vcf").await.unwrap().is_none());
+        let tag = book
+            .create("shop.vcf", &Card::parse(CARD).unwrap())
+            .await
+            .unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM cards")
+            .fetch_one(book.tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        let card = book.get("shop.vcf").await.unwrap().unwrap();
+        assert_eq!(card, (tag, CARD.to_owned()));
+        book.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn stale_phone_cannot_overwrite() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+        .await
+        .unwrap();
+    let card = Card::parse(CARD).unwrap();
+    let old = book.create("shop.vcf", &card).await.unwrap();
+    assert_eq!(
+        book.create("shop.vcf", &card)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        412
+    );
+    assert_eq!(
+        book.create("other.vcf", &card)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        409
+    );
+    let other = CARD.replace("UID:shop", "UID:other");
+    assert_eq!(
+        book.replace("shop.vcf", old, &Card::parse(&other).unwrap())
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        409
+    );
+    let updated = CARD.replace("0100", "0101");
+    let new = book
+        .replace("shop.vcf", old, &Card::parse(&updated).unwrap())
+        .await
+        .unwrap();
+    book.commit().await.unwrap();
+
+    let mut second = Book::open(&ctx, &user(h, Role::Member), true)
+        .await
+        .unwrap();
+    assert_eq!(
+        second
+            .replace("shop.vcf", old, &card)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        412
+    );
+    assert_eq!(
+        second
+            .delete("shop.vcf", old)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        412
+    );
+    assert_eq!(second.get("shop.vcf").await.unwrap(), Some((new, updated)));
+    second.delete("shop.vcf", new).await.unwrap();
+    assert_eq!(
+        second
+            .delete("shop.vcf", new)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        412
+    );
+    second.commit().await.unwrap();
+}
+
+use axum::{
+    Extension, Router,
+    body::{Body, to_bytes},
+    response::Response,
+};
+use http::{
+    Request,
+    header::{ETAG, IF_MATCH, IF_NONE_MATCH},
+};
+use tower::ServiceExt;
+
+fn app(ctx: &ModuleCtx, principal: Principal) -> Router {
+    let mut router = Router::new();
+    for spec in crate::dav::routes() {
+        router = router.route(spec.path, spec.handler);
+    }
+    router.layer(Extension(principal)).with_state(ctx.clone())
+}
+
+const SHOP: &str = "/dav/contacts/household/shop.vcf";
+
+async fn send(
+    app: &Router,
+    method: &str,
+    path: &str,
+    condition: Option<(http::HeaderName, &str)>,
+    body: &str,
+) -> Response {
+    let mut request = Request::builder().method(method).uri(path);
+    if let Some((header, value)) = condition {
+        request = request.header(header, value);
+    }
+    app.clone()
+        .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn conditional_card_transfer() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let phone = app(&ctx, user(h, Role::Member));
+    let created = send(&phone, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD).await;
+    assert_eq!(created.status(), 201);
+    let duplicate = send(
+        &phone,
+        "PUT",
+        "/dav/contacts/household/other.vcf",
+        Some((IF_NONE_MATCH, "*")),
+        CARD,
+    )
+    .await;
+    assert_eq!(duplicate.status(), 403);
+    let xml = to_bytes(duplicate.into_body(), 65536).await.unwrap();
+    assert!(std::str::from_utf8(&xml).unwrap().contains(SHOP));
+    let tag = created.headers()[ETAG].to_str().unwrap();
+    let get = send(&phone, "GET", SHOP, None, "").await;
+    assert_eq!(get.headers()[ETAG], tag);
+    assert_eq!(to_bytes(get.into_body(), 65536).await.unwrap(), CARD);
+    assert_eq!(
+        send(&phone, "GET", SHOP, Some((IF_NONE_MATCH, tag)), "")
+            .await
+            .status(),
+        304
+    );
+    for condition in [None, Some((IF_MATCH, "*"))] {
+        assert_eq!(
+            send(&phone, "DELETE", SHOP, condition, "").await.status(),
+            428
+        );
+    }
+    let edited = send(
+        &phone,
+        "PUT",
+        SHOP,
+        Some((IF_MATCH, tag)),
+        &CARD.replace("0100", "0101"),
+    )
+    .await;
+    assert_eq!(edited.status(), 204);
+    assert_eq!(
+        send(&phone, "DELETE", SHOP, Some((IF_MATCH, tag)), "")
+            .await
+            .status(),
+        412
+    );
+    assert_eq!(
+        send(
+            &phone,
+            "DELETE",
+            SHOP,
+            Some((IF_MATCH, edited.headers()[ETAG].to_str().unwrap())),
+            ""
+        )
+        .await
+        .status(),
+        204
+    );
+    assert_eq!(send(&phone, "GET", SHOP, None, "").await.status(), 404);
+}
+
+#[tokio::test]
+async fn denied_card_transfer() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let guest = app(&ctx, user(h, Role::Guest));
+    for method in ["PUT", "DELETE", "HEAD", "GET"] {
+        assert_eq!(send(&guest, method, SHOP, None, CARD).await.status(), 403);
+    }
+}
+
+async fn discover(phone: &Router, path: &str) -> String {
+    let request = Request::builder()
+        .method("PROPFIND")
+        .uri(path)
+        .header("depth", "1")
+        .body(Body::empty())
+        .unwrap();
+    let response = phone.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 207);
+    String::from_utf8(
+        to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn discover_household_book() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let a = app(&ctx, user(h, Role::Member));
+    let b = app(&ctx, user(h, Role::Member));
+    assert_eq!(
+        send(&a, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD)
+            .await
+            .status(),
+        201
+    );
+    let home = discover(&b, "/dav/contacts/").await;
+    assert!(home.contains("current-user-principal"));
+    assert!(home.contains("/dav/contacts/household/"));
+    assert!(home.contains("addressbook"));
+    let principal = discover(&b, "/dav/contacts/me/").await;
+    assert!(principal.contains("addressbook-home-set"));
+    let listing = discover(&b, "/dav/contacts/household/").await;
+    assert!(listing.contains(SHOP));
+    assert!(listing.contains("getetag"));
+    assert!(!listing.contains("15550100"));
+}
+
+#[tokio::test]
+async fn guest_cannot_discover() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let guest = app(&ctx, user(h, Role::Guest));
+    for method in ["PROPFIND", "OPTIONS"] {
+        assert_eq!(
+            send(&guest, method, "/dav/contacts/", None, "")
+                .await
+                .status(),
+            403
+        );
+    }
+}
+
+#[tokio::test]
+async fn capacity_preserves_export() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), $2 FROM generate_series(1,10000) AS i")
+        .bind(h.uuid()).bind(CARD).execute(book.tx.conn()).await.unwrap();
+    assert_eq!(
+        book.create("shop.vcf", &Card::parse(CARD).unwrap())
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        507
+    );
+    assert_eq!(book.listing().await.unwrap().len(), 10_000);
+}
+const MULTIGET: &str = r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">
+<D:prop><D:getetag/><C:address-data/></D:prop>
+<D:href>/dav/contacts/household/shop.vcf</D:href>
+<D:href>/dav/contacts/household/missing.vcf</D:href>
+</C:addressbook-multiget>"#;
+
+#[tokio::test]
+async fn second_member_multiget() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let a = app(&ctx, user(h, Role::Member));
+    let b = app(&ctx, user(h, Role::Member));
+    let created = send(&a, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD).await;
+    let tag = created.headers()[ETAG].to_str().unwrap();
+    let edited = CARD.replace("0100", "0101").replace("Café", "Café & Co.");
+    assert_eq!(
+        send(&a, "PUT", SHOP, Some((IF_MATCH, tag)), &edited)
+            .await
+            .status(),
+        204
+    );
+    let response = send(&b, "REPORT", "/dav/contacts/household/", None, MULTIGET).await;
+    assert_eq!(response.status(), 207);
+    let xml = String::from_utf8(
+        to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(xml.contains("Café &amp; Co."));
+    assert!(xml.contains("+15550101"));
+    assert!(!xml.contains("+15550100"));
+    assert!(xml.contains("404 Not Found"));
+    let exported = send(&b, "GET", SHOP, None, "").await;
+    assert_eq!(
+        to_bytes(exported.into_body(), 65536)
+            .await
+            .unwrap()
+            .as_ref(),
+        edited.as_bytes()
+    );
+    for bad in [
+        MULTIGET.replace("shop.vcf", "../private.vcf"),
+        format!("<!DOCTYPE x>{MULTIGET}"),
+        MULTIGET.repeat(2),
+    ] {
+        assert_eq!(
+            send(&b, "REPORT", "/dav/contacts/household/", None, &bad)
+                .await
+                .status(),
+            400
+        );
+    }
+}
+
+#[tokio::test]
+async fn revoked_member_multiget() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let former = user(h, Role::Member).with_membership_role(Role::Guest);
+    let response = send(
+        &app(&ctx, former),
+        "REPORT",
+        "/dav/contacts/household/",
+        None,
+        MULTIGET,
+    )
+    .await;
+    assert_eq!(response.status(), 403);
+}
+
+#[tokio::test]
+async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), replace($2, 'UID:shop', 'UID:' || i) FROM generate_series(100,199) AS i")
+        .bind(h.uuid()).bind(CARD.replace("unchanged", &"x".repeat(400_000)))
+        .execute(book.tx.conn()).await.unwrap();
+    book.commit().await.unwrap();
+    let phone = app(&ctx, user(h, Role::Member));
+
+    let mut wanted: Vec<String> = (100..200).map(|i| i.to_string()).collect();
+    let mut answers = 0;
+    let mut arrived = Vec::new();
+    while !wanted.is_empty() {
+        let hrefs: Vec<_> = wanted
+            .iter()
+            .map(|name| format!("<D:href>/dav/contacts/household/{name}</D:href>"))
+            .collect();
+        let hrefs = hrefs.concat();
+        let query = format!(
+            r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:prop><C:address-data/></D:prop>{hrefs}</C:addressbook-multiget>"#
+        );
+        let response = send(&phone, "REPORT", "/dav/contacts/household/", None, &query).await;
+        assert_eq!(response.status(), 207);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(body.len() < 18 << 20, "{}", body.len());
+        let body = String::from_utf8_lossy(&body);
+        let before = wanted.len();
+        for part in body.split("</D:response>") {
+            if !part.contains("BEGIN:VCARD") {
+                continue;
+            }
+            let name = part
+                .split("/dav/contacts/household/")
+                .nth(1)
+                .and_then(|rest| rest.split('<').next())
+                .unwrap();
+            assert!(part.contains("200 OK"), "{name}");
+            assert!(part.contains(&format!("UID:{name}")), "{name}");
+            assert!(part.contains(&"x".repeat(400_000)), "{name}");
+            arrived.push(name.to_owned());
+        }
+        wanted = body
+            .split("</D:response>")
+            .filter(|part| part.contains("507 Insufficient Storage"))
+            .filter_map(|part| part.split("/dav/contacts/household/").nth(1))
+            .filter_map(|rest| rest.split('<').next())
+            .map(str::to_owned)
+            .collect();
+        assert!(wanted.len() < before, "asking again brought nothing");
+        answers += 1;
+    }
+    assert_eq!(answers, 3);
+    arrived.sort();
+    let all: Vec<_> = (100..200).map(|i| i.to_string()).collect();
+    assert_eq!(arrived, all, "every card exactly once");
+}
+
+#[derive(Default)]
+struct Archive(std::collections::BTreeMap<String, Vec<u8>>);
+
+impl stube_sdk::exports::ExportSink for Archive {
+    fn file<'a>(
+        &'a mut self,
+        path: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::exports::FileWriter<'a>, stube_sdk::Problem>>
+    {
+        let file = self.0.entry(path.to_owned()).or_default();
+        Box::pin(async move { Ok(stube_sdk::exports::FileWriter::new(file)) })
+    }
+}
+
+#[tokio::test]
+async fn household_export_keeps_its_own_cards_and_an_account_export_none() {
+    use stube_sdk::exports::{ExportTarget, Exporter as _};
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    // A card without a final newline must still end where the next one begins.
+    let second = CARD.replace("UID:shop", "UID:school").trim_end().to_owned();
+    let mut members = Vec::new();
+    for (name, cards) in [
+        ("A", vec![("b.vcf", CARD), ("a.vcf", second.as_str())]),
+        ("B", vec![("other.vcf", CARD)]),
+    ] {
+        let member = user(homes.create(name).await.unwrap().id, Role::Member);
+        let mut book = Book::open(&ctx, &member, true).await.unwrap();
+        for (href, card) in cards {
+            book.create(href, &Card::parse(card).unwrap())
+                .await
+                .unwrap();
+        }
+        book.commit().await.unwrap();
+        members.push(member);
+    }
+    let scope = TxScope::from_principal(&members[0]).unwrap();
+    let mut archive = Archive::default();
+    Contacts::default()
+        .export(&ctx, &scope, ExportTarget::Household, &mut archive)
+        .await
+        .unwrap();
+    assert_eq!(
+        archive.0.into_iter().collect::<Vec<_>>(),
+        [(
+            "contacts/household.vcf".to_owned(),
+            format!("{second}\r\n{CARD}").into_bytes()
+        )]
+    );
+    let mut own = Archive::default();
+    let account = ExportTarget::Account(members[0].account_id().unwrap());
+    Contacts::default()
+        .export(&ctx, &scope, account, &mut own)
+        .await
+        .unwrap();
+    assert!(own.0.is_empty());
+}
+
+async fn put(ctx: &ModuleCtx, h: HouseholdId, href: &str, source: &str) {
+    let mut book = Book::open(ctx, &user(h, Role::Member), true).await.unwrap();
+    book.create(href, &Card::parse(source).unwrap())
+        .await
+        .unwrap();
+    book.commit().await.unwrap();
+}
+
+async fn sql(ctx: &ModuleCtx, h: HouseholdId, statement: &'static str) {
+    let mut book = Book::open(ctx, &user(h, Role::Member), true).await.unwrap();
+    sqlx::query(statement)
+        .execute(book.tx.conn())
+        .await
+        .unwrap();
+    book.commit().await.unwrap();
+}
+
+async fn names(ctx: &ModuleCtx, h: HouseholdId, q: &str) -> Vec<String> {
+    let found = super::summaries::find(ctx, &user(h, Role::Member), q).await;
+    found
+        .unwrap()
+        .into_iter()
+        .map(|row| row.summary.name)
+        .collect()
+}
+
+#[tokio::test]
+async fn lists_older_cards_before_they_have_a_summary() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    for n in 0..40 {
+        let source = CARD.replace("shop", &format!("shop-{n}"));
+        put(&ctx, h, &format!("{n}.vcf"), &source).await;
+    }
+    sql(&ctx, h, "UPDATE cards SET summary=NULL WHERE href<>'7.vcf'").await;
+    assert_eq!(names(&ctx, h, "").await.len(), 40);
+    // Two people can open the list at once, and the revisions stay.
+    sql(&ctx, h, "UPDATE cards SET summary=NULL").await;
+    let (one, two) = tokio::join!(names(&ctx, h, "cafe"), names(&ctx, h, "5550100"));
+    assert_eq!((one.len(), two.len()), (40, 40));
+}
+
+#[tokio::test]
+async fn a_slow_book_shows_what_is_read_so_far() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    for n in 0..20 {
+        let source = CARD.replace("shop", &format!("shop-{n}"));
+        put(&ctx, h, &format!("{n}.vcf"), &source).await;
+    }
+    sql(&ctx, h, "UPDATE cards SET summary=NULL").await;
+    let member = user(h, Role::Member);
+    for shown in [15, 20] {
+        let none = std::time::Duration::ZERO;
+        let found = super::summaries::find_within(&ctx, &member, "", none).await;
+        assert_eq!(found.unwrap().len(), shown);
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_card_never_stops_the_list() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    // The version before took this line.
+    let odd = CARD
+        .replace("X-NOTE", "\"x:y\".NOTE")
+        .replace("shop", "odd");
+    put(&ctx, h, "odd.vcf", &odd).await;
+    put(&ctx, h, "shop.vcf", CARD).await;
+    sql(&ctx, h, "UPDATE cards SET summary=NULL").await;
+    sql(
+        &ctx,
+        h,
+        "UPDATE cards SET payload='no card' WHERE href='shop.vcf'",
+    )
+    .await;
+    assert_eq!(names(&ctx, h, "").await, ["Café", "Unreadable contact"]);
+}
+
+#[tokio::test]
+async fn list_does_not_read_photos() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    put(&ctx, h, "shop.vcf", CARD).await;
+    // Reading this card would fail.
+    sql(&ctx, h, "UPDATE cards SET payload='not a card'").await;
+    assert_eq!(names(&ctx, h, "").await, ["Café"]);
+}
+
+#[tokio::test]
+async fn searches_ten_thousand_contacts() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    put(&ctx, h, "shop.vcf", CARD).await;
+    sql(
+        &ctx,
+        h,
+        "INSERT INTO cards SELECT household_id,n||'.vcf',n::text,etag,payload,
+                jsonb_set(summary,'{name}',to_jsonb('Contact '||n))
+         FROM cards, generate_series(1,9999) AS n WHERE href='shop.vcf'",
+    )
+    .await;
+    let started = std::time::Instant::now();
+    assert_eq!(names(&ctx, h, "contact 999").await.len(), 19);
+    assert!(started.elapsed().as_secs() < 10);
+}

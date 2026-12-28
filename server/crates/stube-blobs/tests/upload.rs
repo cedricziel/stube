@@ -18,7 +18,8 @@ const SETTINGS: StoreSettings = StoreSettings {
     max_size: 1 << 30,
     claim_ttl: std::time::Duration::from_secs(86_400),
     upload_expiry: std::time::Duration::from_secs(86_400),
-    staging_available: u64::MAX,
+    gc_grace: std::time::Duration::from_secs(7 * 86_400),
+    gc_delete: false,
     quotas: DefaultQuotas {
         household: stube_blobs::config::Quota::Unlimited,
         account: stube_blobs::config::Quota::Unlimited,

@@ -132,18 +132,13 @@ The scenario SHALL start the stack from the previous release's images (`SMOKE_PR
 - **WHEN** `deploy/upgrade-from.txt` names an oldest supported release that differs from the previous one
 - **THEN** the same upgrade scenario runs from it on the nightly schedule
 
-### Requirement: The upgrade guard and rollback are exercised
+### Requirement: Going back is exercised
 
-A second pass SHALL start the images under test alone against the old database and expect the server to refuse with the guard error. A third pass SHALL restore the pre-upgrade set, start the previous images and confirm the data written before the upgrade is intact.
-
-#### Scenario: Guard
-
-- **WHEN** `stube` is started alone on the new image against the old database
-- **THEN** it exits 1 with the message naming `stube upgrade` and applies no migration
+A second pass SHALL restore the newest `pre-upgrade` set with `stube restore --keep-files` into a new empty database, start the previous images on the untouched file store and confirm the data written before the upgrade is intact.
 
 #### Scenario: Rollback
 
-- **WHEN** the pre-upgrade set is restored and the previous images started
+- **WHEN** the pre-upgrade set is restored with `--keep-files` and the previous images started
 - **THEN** the previous release is healthy and data written before the upgrade downloads unchanged
 
 ### Requirement: Key loss and misconfiguration fail loudly
@@ -177,3 +172,14 @@ CI SHALL run the quick tier on every pull request selected for an image build by
 
 - **WHEN** the verify skill's stack mode is followed on a clean checkout with Docker
 - **THEN** it ends with `smoke: ok` and no container, network or volume with the run label remains
+
+### Requirement: A household can recover after losing the source machine
+
+The portable drill SHALL remove the disposable source database, data and
+keys before provision on the replacement, retaining the scheduled set and
+a separate key copy. The drill SHALL use only synthetic data.
+
+#### Scenario: An invited member still sees only shared originals
+
+- **WHEN** the administrator restores a household with two members, a shared file, a private file and a photo album
+- **THEN** the owner can download identical originals and see the same album contents, and the invited member can read the shared file but receives 404 for the private one

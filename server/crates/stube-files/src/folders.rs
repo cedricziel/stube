@@ -1,10 +1,12 @@
 //! Folder listing (files task 7.1, design D5 and D27): live children the caller may view,
 //! sorted, with sealed cursors.
 
-use axum::Json;
+use std::collections::HashMap;
+
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
+use axum::{Extension, Json};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
@@ -18,7 +20,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::items::{NODE_COLUMNS, NodeItem, NodeRow};
+use crate::items::{ChildCount, NODE_COLUMNS, NodeItem, NodeRow};
 use crate::names::Name;
 use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, resolve_name};
 
@@ -128,13 +130,67 @@ pub async fn children_in(
         .map(|row| stube_sdk::authz::ObjectRef::new(format!("files/{}", row.1), row.0))
         .collect();
     let visible = view.can_view(tx, &objects).await?;
-    let items = rows
+    let mut items = rows
         .into_iter()
         .zip(visible)
         .filter(|(_, shown)| *shown)
-        .map(|(row, _)| NodeItem::from_row(row))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|(row, _)| Ok((row.0, NodeItem::from_row(row)?)))
+        .collect::<Result<Vec<_>, Problem>>()?;
+    count_children(tx, &mut items).await?;
+    let items = items.into_iter().map(|(_, item)| item).collect();
     Ok(Page { items, next_cursor })
+}
+
+/// Sets [`NodeItem::child_count`] on the folders among `items`, in one query.
+///
+/// The caller has checked that each is visible. View is inherited downward, so whoever may
+/// view a folder may view everything a count includes. An empty external folder gets no
+/// count: the mount may not have been read yet.
+async fn count_children(
+    tx: &mut HouseholdTx,
+    items: &mut [(Uuid, NodeItem)],
+) -> Result<(), Problem> {
+    let folders: Vec<Uuid> = items
+        .iter()
+        .filter(|(_, item)| item.kind == "folder")
+        .map(|(id, _)| *id)
+        .collect();
+    if folders.is_empty() {
+        return Ok(());
+    }
+    let counts: Vec<(Uuid, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT p.id, s.shown, \
+           CASE WHEN s.shown < $2 THEN \
+             (SELECT count(*) FROM (SELECT 1 FROM m_files.nodes n \
+                WHERE n.household_id = core.current_household() AND n.parent_id = p.id \
+                  AND n.trashed_at IS NULL AND n.name_key LIKE '.%' LIMIT $2) h) \
+           END \
+         FROM unnest($1::uuid[]) AS p(id) \
+         CROSS JOIN LATERAL (SELECT count(*) AS shown FROM (SELECT 1 FROM m_files.nodes n \
+              WHERE n.household_id = core.current_household() AND n.parent_id = p.id \
+                AND n.trashed_at IS NULL AND n.name_key NOT LIKE '.%' LIMIT $2) l) s",
+    )
+    .bind(&folders)
+    .bind(i64::from(ChildCount::CAP))
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let counts: HashMap<Uuid, (i64, Option<i64>)> = counts
+        .into_iter()
+        .map(|(id, shown, hidden)| (id, (shown, hidden)))
+        .collect();
+    let capped = |n: i64| u32::try_from(n).unwrap_or(ChildCount::CAP);
+    for (id, item) in items {
+        if let Some(&(shown, hidden)) = counts.get(id)
+            && (item.origin != "external" || shown + hidden.unwrap_or(0) > 0)
+        {
+            item.child_count = Some(ChildCount {
+                shown: capped(shown),
+                hidden: hidden.map(capped),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// One page of child rows after the cursor, and the cursor of the row after it.
@@ -289,6 +345,14 @@ async fn children_route(
 pub fn routes() -> Vec<RouteSpec> {
     let op = OperationBuilder::new()
         .operation_id(Some("listFolderChildren"))
+        .description(Some(
+            "The live children of a folder. A folder among them carries `child_count`: \
+             `shown` counts its entries whose name does not start with a dot, `hidden` those \
+             whose name does, both without the trash. Each stops at 1000, which means 1000 \
+             or more; `hidden` is left out when `shown` is 1000. Add them for a total that \
+             includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no \
+             `child_count`.",
+        ))
         .tag("files")
         .build();
     vec![
@@ -306,9 +370,10 @@ pub fn routes() -> Vec<RouteSpec> {
             post(create_route),
             OperationBuilder::new()
                 .operation_id(Some("createFolder"))
+                .description(Some("Set private_home_only to true to require a fresh folder under the caller’s private Home. Incompatible with ensure."))
                 .tag("files")
                 .build(),
-        ),
+        ).with_meta(stube_sdk::RouteMeta::rest(&Method::POST).with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized)),
     ]
 }
 
@@ -316,6 +381,9 @@ pub fn routes() -> Vec<RouteSpec> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewFolder {
+    /// Require a fresh creation in the caller's private Home.
+    #[serde(default)]
+    pub private_home_only: bool,
     /// The parent folder's global ID; with `name`, creates one folder.
     pub parent: Option<String>,
     /// The new folder's name; with `parent`, creates one folder.
@@ -359,6 +427,9 @@ pub async fn create_in(
     principal: &stube_sdk::Principal,
     request: NewFolder,
 ) -> Result<(StatusCode, NodeItem), Problem> {
+    if request.private_home_only && request.ensure {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
     if request.ensure {
         let space = request.space.as_deref().ok_or_else(|| {
             Problem::validation([stube_sdk::FieldError::new(
@@ -410,13 +481,16 @@ pub async fn create_in(
         .parent
         .as_deref()
         .ok_or_else(|| Problem::validation([stube_sdk::FieldError::new("/parent", "required")]))
-        .and_then(crate::nodes::node_id)?;
+        .and_then(|raw| crate::nodes::creation_parent(raw, request.private_home_only))?;
     let name = Name::parse(
         request.name.as_deref().ok_or_else(|| {
             Problem::validation([stube_sdk::FieldError::new("/name", "required")])
         })?,
         "/name",
     )?;
+    if request.private_home_only {
+        crate::nodes::require_private(ctx, tx, principal, parent).await?;
+    }
     let Some(chain) = Chain::load(tx, parent).await? else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
@@ -593,10 +667,34 @@ struct UnexpectedReplace;
 async fn create_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
+    completion: Option<Extension<stube_sdk::IdempotencyCompletion>>,
+    replay: Option<Extension<stube_sdk::StoredResponse>>,
     body: axum::body::Bytes,
 ) -> Result<axum::response::Response, Problem> {
     let request: NewFolder = serde_json::from_slice(&body)
         .map_err(|e| Problem::validation([stube_sdk::FieldError::new("", e.to_string())]))?;
-    let (status, item) = create(&ctx, &principal, request).await?;
+    let scope = TxScope::from_principal(&principal)?;
+    if let Some(Extension(stored)) = replay {
+        if request.private_home_only && stored.status == 201 {
+            let saved: serde_json::Value =
+                serde_json::from_slice(&stored.body).map_err(|e| Problem::internal(&e))?;
+            let id = crate::nodes::node_id(saved["id"].as_str().unwrap_or_default())?;
+            let mut tx = ctx.begin(&scope).await?;
+            crate::nodes::require_private(&ctx, &mut tx, &principal, id).await?;
+            let item = crate::nodes::item_in(&ctx, &mut tx, &principal, id).await?;
+            if serde_json::to_value(item).map_err(|e| Problem::internal(&e))? != saved {
+                return Err(Problem::core(CoreProblem::Conflict));
+            }
+            tx.commit().await?;
+        }
+        return crate::nodes::original(stored);
+    }
+    let private = request.private_home_only;
+    let mut tx = ctx.begin(&scope).await?;
+    let (status, item) = create_in(&ctx, &mut tx, &principal, request).await?;
+    if private && let Some(Extension(ticket)) = completion {
+        crate::nodes::save_creation(&mut tx, &ticket, &item).await?;
+    }
+    tx.commit().await?;
     Ok((status, Json(item)).into_response())
 }

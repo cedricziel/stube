@@ -32,6 +32,7 @@ Map<String, String> emitOperations(
       final operation = raw.map(
         (key, value) => MapEntry(key.toString(), value),
       );
+      if (exceptions[operation['operationId']]?.omitMethod ?? false) continue;
       final parsedOperation = _parse(
         parsed,
         method,
@@ -86,6 +87,8 @@ class _Operation {
   /// The Dart name of the generated method.
   String get name => _camel(operationId);
 }
+
+const _family = '.<key>';
 
 class _Parameter {
   const _Parameter(
@@ -181,6 +184,20 @@ _Operation _parse(
     }
     final name = parameter['name'];
     if (name is! String) continue;
+    // `facet.<key>` stands for a family of parameters: the caller names each key.
+    if (name.endsWith(_family)) {
+      final prefix = name.substring(0, name.length - _family.length);
+      resolved.add(
+        _Parameter(
+          name,
+          _camel(prefix),
+          'query',
+          'Map<String, List<String>>',
+          false,
+        ),
+      );
+      continue;
+    }
     final schema = _schema(
       parameter['schema'],
       '$pointer/parameters/$name/schema',
@@ -351,8 +368,10 @@ _Response _response(
         type: 'bool',
         decode: '(json) => json as bool',
       ),
-      'object' ||
-      'array' => const _Response(type: 'Object', decode: '(json) => json'),
+      'object' || 'array' => const _Response(
+        type: 'Object',
+        decode: '(json) => json as Object',
+      ),
       _ => const _Response(isVoid: true),
     };
   }
@@ -472,7 +491,8 @@ void _emitMethod(StringBuffer body, _Operation operation) {
   body
     ..writeln('  /// ${operation.operationId}')
     ..writeln('  Future<$returnType> ${operation.name}($signature) => $call;');
-  if (operation.pageItem != null) {
+  // Pages are fetched with GET, so only a GET can be continued at its own path.
+  if (operation.pageItem != null && operation.method == 'get') {
     _emitPages(body, operation, operation.pageItem!);
   }
 }
@@ -546,7 +566,14 @@ String? _query(_Operation operation) {
   if (query.isEmpty) return null;
   final entries = [
     for (final parameter in query)
-      "'${parameter.name}': ${parameter.dartName}?.toString()",
+      if (parameter.name.endsWith(_family))
+        'for (final entry in ${parameter.dartName}?.entries ?? '
+            'const <MapEntry<String, List<String>>>[]) '
+            "'${parameter.dartName}.\${entry.key}': entry.value"
+      else
+        "'${parameter.name}': ${parameter.dartName}"
+            "${parameter.required && !parameter.type.endsWith('?') ? '' : '?'}"
+            '.toString()',
   ];
   return '{${entries.join(', ')}}';
 }

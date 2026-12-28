@@ -28,6 +28,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 class BackupWorker(context: Context, parameters: WorkerParameters) :
     CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
+        if (ShareWork.NAME in tags) {
+            val result = doShareWork()
+            if (result == Result.success()) ShareWork.finished(applicationContext)
+            return result
+        }
         // The watch of the library does not outlive a restart of the phone.
         BackgroundBackup.watchLibrary(applicationContext)
         var yielded = false
@@ -35,7 +40,10 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         val done =
             oneAtATime.withLock {
                 withContext(Dispatchers.Main) {
-                    runEngine(BackgroundBackup.isChangeRun(tags)) { yielded = true }
+                    val media = BackgroundBackup.isChangeRun(tags)
+                    runEngine(
+                        if (media) "dev.stube.photos.refresh" else "dev.stube.photos.backup",
+                    ) { yielded = true }
                 }
             }
         // A run that yielded to "Back up now" may have left items: it is asked for again, and finds
@@ -49,23 +57,36 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         }
     }
 
+    // Goes on with unfinished shares. While the app lives it has them: the run only stays beside
+    // it, which keeps the process awake to send, and takes over once the app is gone. It is asked
+    // for again until nothing is left that goes on by itself; there is no last attempt.
+    private suspend fun doShareWork(): Result =
+        withContext(Dispatchers.Main) {
+            var asked = 0
+            while (MainActivity.isAlive) {
+                if (MainActivity.sharesUnfinished() == false) return@withContext Result.success()
+                if (++asked > ASKS) return@withContext Result.retry()
+                delay(ASK_EVERY_MILLIS)
+            }
+            var yielded = false
+            val done =
+                oneAtATime.withLock { runEngine(ShareWork.NAME) { yielded = true } }
+            if (done && !yielded) Result.success() else Result.retry()
+        }
+
     // On the main thread, as an engine and its channels must be.
-    private suspend fun runEngine(media: Boolean, onYield: () -> Unit): Boolean = coroutineScope {
+    private suspend fun runEngine(identifier: String, onYield: () -> Unit): Boolean = coroutineScope {
+        val share = identifier == ShareWork.NAME
         val engine = FlutterEngine(applicationContext)
+        ShareNotice.listen(applicationContext, engine.dartExecutor.binaryMessenger)
         val finished = CompletableDeferred<Boolean>()
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, BackgroundBackup.CHANNEL)
-        val task =
-            Task(
-                channel,
-                if (media) "dev.stube.photos.refresh" else "dev.stube.photos.backup",
-                ++launches,
-                onYield,
-            )
+        val task = Task(channel, identifier, ++launches, onYield)
         val notice =
             launch {
                 // Most runs find nothing to do; only one that takes a while says so.
                 delay(NOTICE_AFTER_MILLIS)
-                showNotice()
+                showNotice(if (share) "Adding shared photos" else "Backing up your photos")
             }
         try {
             engine.plugins.add(MediaStoreBridgePlugin())
@@ -75,8 +96,14 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
                 when (call.method) {
                     "ready" -> {
                         result.success(null)
-                        active.add(task)
-                        channel.invokeMethod("launch", task.arguments())
+                        // The app was opened while this engine started: the share is the app's.
+                        if (share && MainActivity.isAlive) {
+                            onYield()
+                            finished.complete(false)
+                        } else {
+                            active.add(task)
+                            channel.invokeMethod("launch", task.arguments())
+                        }
                     }
                     "finished" -> {
                         result.success(null)
@@ -111,7 +138,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         }
     }
 
-    private fun showNotice() {
+    private fun showNotice(title: String) {
         notifications()
             .createNotificationChannel(
                 NotificationChannel(NOTICE_CHANNEL, "Backup", NotificationManager.IMPORTANCE_LOW),
@@ -121,7 +148,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
                 NOTICE,
                 Notification.Builder(applicationContext, NOTICE_CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_sys_upload)
-                    .setContentTitle("Backing up your photos")
+                    .setContentTitle(title)
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
                     // Gone by itself should the process die before it is taken back.
@@ -135,7 +162,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
 
     private class Task(
         private val channel: MethodChannel,
-        private val identifier: String,
+        val identifier: String,
         private val launch: Int,
         private val onYield: () -> Unit,
     ) {
@@ -157,6 +184,10 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         private const val NOTICE_AFTER_MILLIS = 5_000L
         private const val NOTICE_LIMIT_MILLIS = 15 * 60 * 1000L
         private const val STOP_MILLIS = 5_000L
+        private const val ASK_EVERY_MILLIS = 10_000L
+
+        // Under the ten minutes Android gives a worker.
+        private const val ASKS = 54
 
         private val oneAtATime = Mutex()
 
@@ -166,8 +197,14 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
 
         // The person asked for a run now: the one that is going stops at a file boundary.
         fun yieldRuns(): Boolean {
-            active.forEach { it.expire("yield") }
-            return active.isNotEmpty()
+            val backups = active.filter { it.identifier != ShareWork.NAME }
+            backups.forEach { it.expire("yield") }
+            return backups.isNotEmpty()
+        }
+
+        // The app is opened: it takes its shares itself.
+        fun yieldShares() {
+            active.filter { it.identifier == ShareWork.NAME }.forEach { it.expire("yield") }
         }
     }
 }

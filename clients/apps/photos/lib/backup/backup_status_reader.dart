@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import 'backup_ledger.dart';
 import 'ledger_database.dart';
+import 'ledger_upload_state_store.dart' show ItemKeyCodec;
 
 /// What the ledger knows about one device's backup, read in one transaction (mobile-apps 18.1b).
 ///
@@ -21,7 +22,11 @@ final class LedgerStatusSnapshot {
     required this.lastCompletedRun,
     required this.lastRunCompleted,
     required this.storagePause,
+    this.unreadShared = 0,
   });
+
+  /// Items of shared albums that wait because they could not be read.
+  final int unreadShared;
 
   /// Every resource the ledger holds for the device.
   final int total;
@@ -136,36 +141,65 @@ extension BackupLedgerStatus on BackupLedger {
             latest.endedAt != null &&
             latest.stopReason == null,
         storagePause: await storagePause(deviceId),
+        unreadShared: (await unreadSharedIds(deviceId)).length,
       );
     }),
   );
 
-  /// When a run of any kind last succeeded, and why the newest run that ended after it stopped. A
-  /// scheduled run that gave the system all it takes (`system-full`) did what it could and counts.
-  Future<({DateTime? success, String? stopReason})> lastOutcome() =>
-      _guard((type) => LedgerReadFailed(causeType: type), () async {
-        final db = database;
-        final ended = db.select(db.runs)
-          ..where((r) => r.endedAt.isNotNull())
-          ..orderBy([(r) => OrderingTerm.desc(r.id)])
-          ..limit(1);
-        final good = db.select(db.runs)
-          ..where(
-            (r) =>
-                r.endedAt.isNotNull() &
-                (r.stopReason.isNull() | r.stopReason.equals('system-full')),
-          )
-          ..orderBy([(r) => OrderingTerm.desc(r.id)])
-          ..limit(1);
-        final newest = await ended.getSingleOrNull();
-        final success = await good.getSingleOrNull();
-        return (
-          success: success == null
-              ? null
-              : DateTime.fromMillisecondsSinceEpoch(success.endedAt!),
-          stopReason: newest?.id == success?.id ? null : newest?.stopReason,
-        );
-      });
+  /// The size in bytes of each resource of [deviceId] that [itemKeys] name and the ledger knows
+  /// the size of. A key that is not an item key, or names nothing here, is left out.
+  Future<Map<String, int>> sizesOf(
+    String deviceId,
+    Iterable<String> itemKeys,
+  ) => _guard((type) => LedgerReadFailed(causeType: type), () async {
+    final sizes = <String, int>{};
+    for (final key in itemKeys) {
+      final ({String localId, String resource}) id;
+      try {
+        id = ItemKeyCodec.decode(key);
+      } on FormatException {
+        continue;
+      }
+      final row =
+          await (database.select(database.assets)..where(
+                (a) =>
+                    a.deviceId.equals(deviceId) &
+                    a.localId.equals(id.localId) &
+                    a.resource.equals(id.resource),
+              ))
+              .getSingleOrNull();
+      final size = row?.size;
+      if (size != null) sizes[key] = size;
+    }
+    return sizes;
+  });
+
+  /// The last completion and latest stop since automatic backup was enabled.
+  /// As on the Backup screen, a partial handoff still has a stop reason.
+  Future<({DateTime? success, String? stopReason})> lastOutcome({
+    required DateTime since,
+  }) => _guard(
+    (type) => LedgerReadFailed(causeType: type),
+    () => database.transaction(() async {
+      final db = database;
+      final cutoff = since.millisecondsSinceEpoch;
+      final ended = db.select(db.runs)
+        ..where((r) => r.endedAt.isBiggerOrEqualValue(cutoff))
+        ..orderBy([(r) => OrderingTerm.desc(r.id)])
+        ..limit(1);
+      final newest = await ended.getSingleOrNull();
+      final success = newest?.stopReason == null
+          ? newest
+          : await (ended..where((r) => r.stopReason.isNull()))
+                .getSingleOrNull();
+      return (
+        success: success == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(success.endedAt!),
+        stopReason: newest?.stopReason,
+      );
+    }),
+  );
 
   /// Puts the failed rows of [deviceId] back to `pending` with a fresh attempt count and no
   /// problem, in one statement, and returns how many it moved.
@@ -212,12 +246,13 @@ Future<void> _requireDevice(LedgerDatabase db, String deviceId) async {
 }
 
 // A driver error can carry a statement and its values; only a fixed code and the type leave.
+// Every body here is one statement or one transaction, or only reads, so it can be tried again.
 Future<T> _guard<T>(
   LedgerException Function(String causeType) failure,
   Future<T> Function() body,
 ) async {
   try {
-    return await body();
+    return await whenLedgerUnlocked(body);
   } on LedgerException {
     rethrow;
   } on Object catch (cause, stack) {

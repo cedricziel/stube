@@ -343,6 +343,7 @@ fn extract(root: &Node) -> Metadata {
             .unwrap_or_default(),
         document_id: property(root, ns::XMP_MM, "DocumentID"),
         revision: property(root, ns::STUBE, "revision").and_then(|value| value.parse().ok()),
+        supplement: property(root, ns::STUBE, "supplement").as_deref() == Some("True"),
     }
 }
 
@@ -552,6 +553,29 @@ mod tests {
  </rdf:RDF>
 </x:xmpmeta>
 <?xpacket end="w"?>"#;
+
+    #[test]
+    fn reads_the_supplement_mark() {
+        let marked = |value: &str| {
+            let xml = format!(
+                r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:stube="https://stube.dev/ns/1.0/"><stube:supplement>{value}</stube:supplement></rdf:Description></rdf:RDF>"#
+            );
+            parse(xml.as_bytes()).unwrap().supplement
+        };
+        assert!(marked("True"));
+        assert!(!marked("False"));
+        assert!(!parse(LIGHTROOM.as_bytes()).unwrap().supplement);
+
+        let metadata = Metadata {
+            supplement: true,
+            ..Metadata::default()
+        };
+        assert!(
+            parse(crate::render(&metadata).as_bytes())
+                .unwrap()
+                .supplement
+        );
+    }
 
     /// A darktable sidecar: the same fields as elements, `photoshop:DateCreated`, and a
     /// `Seq` region list with an unnamed face and a non-face region.

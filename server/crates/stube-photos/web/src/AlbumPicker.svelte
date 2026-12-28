@@ -3,7 +3,18 @@
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, Icon, ProblemView, Spinner } from "@stube/ui";
-  import { countLabel, listAlbums, type AlbumSummary, type PickerOutcome } from "./albums.ts";
+  import {
+    countLabel,
+    listAlbums,
+    listContributable,
+    mayContribute,
+    SHARED_WITH_ME,
+    sharedCaption,
+    type AlbumSummary,
+    type PickerOutcome,
+  } from "./albums.ts";
+  import AudienceNote from "./AudienceNote.svelte";
+  import { memberNames } from "./members.ts";
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
 
   let {
@@ -27,6 +38,12 @@
   let list: HTMLElement | undefined = $state();
   let items: readonly AlbumSummary[] = $state([]);
   let nextCursor: string | null = $state(null);
+  /** The albums others let the member add to, and the names of who shares them. */
+  let shared: readonly AlbumSummary[] = $state.raw([]);
+  let names: ReadonlyMap<string, string> = $state.raw(new Map());
+  let sharedFailed = $state(false);
+  /** Whether the people who will see the photos are on screen, for an album someone shares. */
+  let audienceKnown = $state(false);
   let status: "loading" | "ready" | "error" = $state("loading");
   let problem: ProblemError | null = $state(null);
   let more: "idle" | "loading" | "error" = $state("idle");
@@ -60,6 +77,7 @@
   /** The session whose add is running. */
   let pending: number | null = $state(null);
   const submitting = $derived(pending === session);
+  const ready = $derived(chosen !== null && (!mayContribute(chosen) || audienceKnown));
 
   let wasOpen = false;
   $effect(() => {
@@ -128,7 +146,24 @@
     (form?.querySelector<HTMLElement>("input[data-album-id]") ?? list)?.focus();
   }
 
+  /** The albums others let the member add to; without them the member's own are still there. */
+  async function loadShared(): Promise<void> {
+    const mine = session;
+    shared = [];
+    sharedFailed = false;
+    try {
+      const found = await listContributable(api, signal);
+      const known = found.length > 0 ? await memberNames(api, signal) : names;
+      if (mine !== session) return;
+      names = known;
+      shared = found;
+    } catch {
+      if (!signal.aborted && mine === session) sharedFailed = true;
+    }
+  }
+
   async function load(refocus: boolean): Promise<void> {
+    void loadShared();
     const mine = session;
     const read = ++reads;
     status = "loading";
@@ -199,7 +234,7 @@
   }
 
   async function submit(album: AlbumSummary | null = chosen): Promise<void> {
-    if (submitting || !album) return;
+    if (submitting || !album || (mayContribute(album) && !audienceKnown)) return;
     const mine = session;
     pending = mine;
     message = null;
@@ -260,6 +295,29 @@
   }
 </script>
 
+{#snippet row(album: AlbumSummary, caption: string)}
+  <label class="row" class:stacked={mayContribute(album)}>
+    <input
+      type="radio"
+      name={group}
+      data-album-id={album.id}
+      checked={chosen?.id === album.id}
+      {@attach busy}
+      onclick={(event) => {
+        if (submitting) event.preventDefault();
+      }}
+      onkeydown={(event) => {
+        if (submitting && event.key.startsWith("Arrow")) event.preventDefault();
+      }}
+      onchange={() => {
+        choose(album);
+      }}
+    />
+    <span class="title">{album.title}</span>
+    <span class="count">{caption}</span>
+  </label>
+{/snippet}
+
 <Dialog bind:open title="Add to album" onclose={closed}>
   <form
     bind:this={form}
@@ -285,28 +343,7 @@
       {:else}
         <fieldset class="albums">
           <legend class="legend">Choose an album</legend>
-          {#each items as album (album.id)}
-            <label class="row">
-              <input
-                type="radio"
-                name={group}
-                data-album-id={album.id}
-                checked={chosen?.id === album.id}
-                {@attach busy}
-                onclick={(event) => {
-                  if (submitting) event.preventDefault();
-                }}
-                onkeydown={(event) => {
-                  if (submitting && event.key.startsWith("Arrow")) event.preventDefault();
-                }}
-                onchange={() => {
-                  choose(album);
-                }}
-              />
-              <span class="title">{album.title}</span>
-              <span class="count">{countLabel(album.count)}</span>
-            </label>
-          {/each}
+          {#each items as album (album.id)}{@render row(album, countLabel(album.count))}{/each}
         </fieldset>
         <div role="status">
           {#if more === "error"}<p class="count">More albums could not be loaded.</p>{/if}
@@ -317,7 +354,20 @@
           </div>
         {/if}
       {/if}
+      {#if shared.length > 0}
+        <fieldset class="albums">
+          <legend class="legend">{SHARED_WITH_ME}</legend>
+          {#each shared as album (album.id)}{@render row(album, sharedCaption(album, names))}{/each}
+        </fieldset>
+      {:else if sharedFailed}
+        <p class="count" role="status">Shared albums could not be loaded.</p>
+      {/if}
     </div>
+    {#if chosen && mayContribute(chosen)}
+      {#key chosen.id}
+        <AudienceNote {api} {signal} id={chosen.id} bind:ready={audienceKnown} />
+      {/key}
+    {/if}
     <div role="alert">
       {#if message}<p class="message"><Icon name="error" size="sm" />{message}</p>{/if}
     </div>
@@ -335,7 +385,7 @@
     <Button
       variant="primary"
       data-add
-      disabled={chosen === null}
+      disabled={!ready}
       loading={submitting}
       onclick={() => void submit()}
     >
@@ -408,6 +458,14 @@
     padding: var(--space-2);
     min-height: var(--space-10);
     cursor: pointer;
+  }
+  /* Who shares it makes the caption long, so it goes under the title. */
+  .row.stacked {
+    display: grid;
+    grid-template-columns: auto 1fr;
+  }
+  .row.stacked .count {
+    grid-column: 2;
   }
   .title {
     flex: 1;

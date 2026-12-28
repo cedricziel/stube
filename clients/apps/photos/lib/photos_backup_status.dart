@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/foundation.dart' show TargetPlatform;
 
 /// Why the backup is not sending, or why one item is not backed up yet.
@@ -67,6 +69,14 @@ enum PhotosBackupHold {
   /// The item has not had its turn yet. Not a reason to worry; it is what "not backed up"
   /// means for most of a new library.
   queued('queued', 'Waiting for its turn', needsPerson: false),
+
+  /// The system took as many uploads as it takes at once: the run ended on purpose and the rest
+  /// goes with the next run. The normal end of a scheduled run on a big library.
+  systemFull(
+    'system-full',
+    'More photos go out with the next backup',
+    needsPerson: false,
+  ),
 
   /// The item had a problem and is tried again by itself.
   retrying(
@@ -141,6 +151,13 @@ enum PhotosBackupHold {
     'unreadable-original',
     'Could not be read from this phone or iCloud',
     needsPerson: true,
+  ),
+
+  /// One item of a shared album could not be read; it is tried again after a wait.
+  unreadableShared(
+    'unreadable-shared',
+    'Couldn’t be read from iCloud',
+    needsPerson: false,
   ),
 
   /// The sign-in was rejected.
@@ -306,8 +323,8 @@ enum PhotosBackupPhase {
 
 /// How far the run in progress is.
 final class PhotosBackupProgress {
-  /// A run that has sent [doneItems] of [totalItems] ([totalItems] is null while the run is
-  /// still reading the library, so the total is not known). [doneBytes] of [totalBytes] are the
+  /// A run that has sent [doneItems] of [totalItems] ([totalItems] is null until the library was
+  /// listed, so the total is not known). [doneBytes] of [totalBytes] are the
   /// sizes of the items made done and of all the run's items. [currentName] is the item under
   /// way and [currentBytesSent] of [currentBytesTotal] its bytes, when known.
   const PhotosBackupProgress({
@@ -318,18 +335,34 @@ final class PhotosBackupProgress {
     this.currentName,
     this.currentBytesSent,
     this.currentBytesTotal,
+    this.endedItems = 0,
+    this.failedItems = 0,
   });
 
-  /// Items sent in this run.
+  /// Those of [endedItems] that failed.
+  final int failedItems;
+
+  /// Items of this run that will not be sent in it: failed, unreadable, or never taken by the
+  /// server.
+  final int endedItems;
+
+  /// Items still to go, or null while the total is not known.
+  int? get leftItems => switch (totalItems) {
+    final total? => max(0, total - doneItems - endedItems),
+    null => null,
+  };
+
+  /// Items sent in this run, or found on the server already.
   final int doneItems;
 
-  /// Items in this run, or null while the run has not read the whole library yet.
+  /// Items in this run, or null while the run has not listed the library yet or finds nothing to
+  /// do.
   final int? totalItems;
 
   /// Bytes of the items made done in this run. An item under way adds nothing until it is done.
   final int doneBytes;
 
-  /// Bytes of all items of this run, or null while [totalItems] is not known.
+  /// Bytes of all items of this run, or null until the whole library has been read.
   final int? totalBytes;
 
   /// The file the run is sending now.
@@ -409,6 +442,8 @@ final class PhotosBackupStatus {
     this.retryingFailed = false,
     this.retryError = false,
     this.lastRunError = false,
+    this.sentCount = 0,
+    this.unreadSharedCount = 0,
   }) : waitingCount = waitingCount ?? waiting.length,
        failedCount = failedCount ?? failed.length,
        assert(
@@ -464,6 +499,15 @@ final class PhotosBackupStatus {
   /// Items the server has and is still processing (`GET /api/photos/v1/status`).
   final int serverProcessing;
 
+  /// Items whose bytes the system delivered and the app has not confirmed yet ("Sent,
+  /// confirming"). They are not backed up: they stay in [waitingCount] until the offset and the
+  /// Files link are confirmed.
+  final int sentCount;
+
+  /// Items of shared albums that could not be read from iCloud. They are not backed up and are
+  /// among [waitingCount].
+  final int unreadSharedCount;
+
   /// Whether "Retry failed" was asked for and is being carried out.
   final bool retryingFailed;
 
@@ -487,6 +531,8 @@ final class PhotosBackupStatus {
     retryingFailed: retrying,
     retryError: error,
     lastRunError: lastRunError,
+    sentCount: sentCount,
+    unreadSharedCount: unreadSharedCount,
   );
 
   /// This status as the run that is going, or that has just ended, makes it: [phase] with its
@@ -515,6 +561,8 @@ final class PhotosBackupStatus {
     retryingFailed: retryingFailed,
     retryError: retryError,
     lastRunError: lastRunError,
+    sentCount: sentCount,
+    unreadSharedCount: unreadSharedCount,
   );
 
   /// Whether the last run ended with an error of its own (not a hold the screen has words for).
@@ -524,8 +572,13 @@ final class PhotosBackupStatus {
   /// Whether the last "Retry failed" could not be carried out.
   final bool retryError;
 
-  /// Whether the backup can truthfully be called up to date: nothing is running or held, and
-  /// no item failed or waits. Only then does the screen say so.
+  /// Whether the backup can truthfully be called up to date: it is clean, and nothing is
+  /// still to be confirmed or could not be read.
+  bool get isAllConfirmed =>
+      isClean && sentCount == 0 && unreadSharedCount == 0;
+
+  /// Whether nothing is running or held, and no item failed or waits. See [isAllConfirmed]
+  /// before calling anything backed up.
   bool get isClean =>
       phase == PhotosBackupPhase.idle &&
       failedCount == 0 &&
@@ -547,4 +600,19 @@ final class PhotosBackupSelection {
 
   /// Whether the person is known to have selected the items.
   final bool known;
+}
+
+/// What a set-up backup takes of the library.
+final class PhotosBackupRange {
+  /// Everything, unless said otherwise.
+  const PhotosBackupRange({
+    this.selectedAlbums = false,
+    this.videosLeftOut = false,
+  });
+
+  /// Only the albums the person picked.
+  final bool selectedAlbums;
+
+  /// No videos.
+  final bool videosLeftOut;
 }

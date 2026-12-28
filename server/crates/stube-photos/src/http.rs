@@ -84,6 +84,12 @@ struct PhotosTimelineBucketContents {
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct PhotosTimelineBucketItem {
     pub(crate) id: String,
+    /// In an album, who added it: `stube:core:account:<uuid>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) added_by: Option<String>,
+    /// In an album, true when somebody else added it since the caller's last look; else absent.
+    #[serde(rename = "new", skip_serializing_if = "Option::is_none")]
+    pub(crate) is_new: Option<bool>,
     pub(crate) taken_local: String,
     pub(crate) w: Option<i32>,
     pub(crate) h: Option<i32>,
@@ -201,6 +207,9 @@ pub fn routes() -> Vec<RouteSpec> {
     ]
     .into_iter()
     .chain(crate::albums_rest::routes())
+    .chain(crate::downloads::routes())
+    .chain(crate::download_stream::routes())
+    .chain(crate::phone_backups::routes())
     .collect()
 }
 
@@ -641,7 +650,7 @@ async fn motion_route(
 }
 
 /// The CSP of every streamed file: the bytes are a document no origin may run.
-const SANDBOX: &str = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'";
+pub(crate) const SANDBOX: &str = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'";
 
 /// `GET /assets/{id}/original`: the asset's own file, with byte ranges.
 ///
@@ -698,7 +707,7 @@ fn inline_allowed(media_type: &str) -> bool {
 
 /// The RFC 6266 `Content-Disposition` with the file's name only, never a path: an ASCII
 /// `filename` fallback and the RFC 8187 `filename*` percent-encoded.
-fn content_disposition(inline: bool, file_name: &str) -> Result<HeaderValue, Problem> {
+pub(crate) fn content_disposition(inline: bool, file_name: &str) -> Result<HeaderValue, Problem> {
     let kind = if inline { "inline" } else { "attachment" };
     let fallback: String = file_name
         .chars()
@@ -807,10 +816,12 @@ async fn stream_file(
     Ok(response)
 }
 
-struct PairedClip {
-    id: Uuid,
-    file_id: Uuid,
-    file_etag: Option<String>,
+pub(crate) struct PairedClip {
+    pub(crate) id: Uuid,
+    pub(crate) file_id: Uuid,
+    pub(crate) file_etag: Option<String>,
+    /// The clip's own file name, for its extension.
+    pub(crate) file_name: String,
 }
 
 /// The range the request selects. `If-Range` (RFC 9110 §13.1.5) keeps it only when it is
@@ -847,6 +858,7 @@ struct PairingRow {
     taken_at: OffsetDateTime,
     duration_ms: Option<i32>,
     content_identifier: Option<String>,
+    link_id: Option<Uuid>,
     file_etag: Option<String>,
     state: String,
     hidden: bool,
@@ -867,6 +879,7 @@ impl PairingRow {
             taken_at: self.taken_at,
             duration_ms: self.duration_ms.and_then(|ms| u32::try_from(ms).ok()),
             content_identifier: self.content_identifier.clone(),
+            link_id: self.link_id,
         }
     }
 }
@@ -875,7 +888,7 @@ macro_rules! pairing_select {
     ($filter:literal) => {
         concat!(
             "SELECT a.id, a.file_id, a.kind, a.space_id, a.folder_path, a.file_name, a.taken_at, \
-             a.duration_ms, a.content_identifier, a.file_etag, a.state, COALESCE(s.hidden, false) AS hidden \
+             a.duration_ms, a.content_identifier, a.link_id, a.file_etag, a.state, COALESCE(s.hidden, false) AS hidden \
              FROM m_photos.assets a LEFT JOIN m_photos.asset_account_state s \
                ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
              WHERE a.household_id = $1 AND a.trashed_at IS NULL AND ",
@@ -886,7 +899,7 @@ macro_rules! pairing_select {
 
 /// The clip paired with still `still_id` that the caller may see, revalidated now: the
 /// recorded `motion_of` alone never serves a clip.
-async fn paired_clip(
+pub(crate) async fn paired_clip(
     ctx: &ModuleCtx,
     scope: &TxScope,
     principal: &Principal,
@@ -949,6 +962,7 @@ async fn paired_clip(
         id: clip.id,
         file_id: clip.file_id,
         file_etag: clip.file_etag,
+        file_name: clip.file_name,
     })
 }
 
@@ -962,7 +976,7 @@ const RETRY_AFTER_SECONDS: &str = "30";
 /// `problem`, or `photos:source-unavailable` with `Retry-After` for an offline mount. It
 /// maps only what `read_for` answers after its own access checks, so a denied caller
 /// never learns the source is offline.
-fn source_unavailable(problem: Problem) -> Problem {
+pub(crate) fn source_unavailable(problem: Problem) -> Problem {
     if problem.type_uri() != FILES_MOUNT_UNAVAILABLE {
         return problem;
     }
@@ -978,7 +992,7 @@ fn source_unavailable(problem: Problem) -> Problem {
     )
 }
 
-fn global_asset_id(id: Uuid) -> Result<stube_sdk::GlobalId, Problem> {
+pub(crate) fn global_asset_id(id: Uuid) -> Result<stube_sdk::GlobalId, Problem> {
     stube_sdk::GlobalId::from_parts("photos", "asset", id)
         .map_err(|error| Problem::internal(&error))
 }
@@ -1045,7 +1059,14 @@ async fn select_authorized_derivative(
     };
     check_hidden_access(principal, hidden, include_hidden, config.hidden_reauth)?;
     if state != "ready" {
-        return Err(derivative_unavailable());
+        // Only a pending asset is worth asking about again.
+        if state != "pending" {
+            return Err(derivative_unavailable().with_extension("state", "failed"));
+        }
+        // The answer is about to change, so nothing may keep it.
+        return Err(derivative_unavailable()
+            .with_extension("state", "pending")
+            .with_header(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
     }
     let rows = sqlx::query_as::<_, (String, String)>(
         "SELECT format, blob_hash FROM m_photos.derivatives \
@@ -1058,7 +1079,7 @@ async fn select_authorized_derivative(
     .await
     .map_err(|error| Problem::internal(&error))?;
     let Some(row) = select_derivative(&rows, accept, variant) else {
-        return Err(derivative_unavailable());
+        return Err(derivative_unavailable().with_extension("state", "failed"));
     };
     let selected = SelectedDerivative {
         library: authz.check(&mut tx, principal, "library", &object).await?,
@@ -1527,6 +1548,8 @@ pub(crate) fn item_of(
         .map_err(|error| Problem::internal(&error))?;
     Ok(PhotosTimelineBucketItem {
         id: global_id.to_string(),
+        added_by: None,
+        is_new: None,
         taken_local: row.taken_local.to_string(),
         w: row.width,
         h: row.height,
@@ -1667,7 +1690,7 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    struct TestBlobs;
+    pub(crate) struct TestBlobs;
 
     impl Blobs for TestBlobs {
         fn put<'a>(
@@ -2131,10 +2154,16 @@ pub(crate) mod tests {
         let viewer = member(db.db(), home, "member").await;
         let mut tx = begin(db.db(), home).await;
         let id = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        // Someone who may not see it learns nothing about whether it is still being made.
+        sqlx::query("UPDATE m_photos.assets SET state = 'pending' WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let app = gateway_app(db.db(), viewer);
 
-        let (status, _, body) = get_with_auth(
+        let (status, headers, body) = get_with_auth(
             &app,
             &format!("/api/photos/v1/assets/{id}/thumbnail/thumb"),
             None,
@@ -2144,6 +2173,8 @@ pub(crate) mod tests {
 
         assert_eq!(status, http::StatusCode::NOT_FOUND);
         assert_eq!(body["type"], "urn:stube:problem:not-found");
+        assert_eq!(body.get("state"), None);
+        assert!(!headers.contains_key(http::header::CACHE_CONTROL));
     }
 
     #[tokio::test]
@@ -2161,7 +2192,7 @@ pub(crate) mod tests {
         tx.commit().await.unwrap();
         let app = gateway_app(db.db(), owner);
 
-        let (status, _, body) = get_with_auth(
+        let (status, headers, body) = get_with_auth(
             &app,
             &format!("/api/photos/v1/assets/{id}/thumbnail/thumb"),
             None,
@@ -2171,6 +2202,24 @@ pub(crate) mod tests {
 
         assert_eq!(status, http::StatusCode::NOT_FOUND);
         assert_eq!(body["type"], "urn:stube:problem:derivative-unavailable");
+        assert_eq!(body["state"], "pending");
+        assert_eq!(headers[http::header::CACHE_CONTROL], "no-store");
+
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query("UPDATE m_photos.assets SET state = 'failed' WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (_, _, body) = get_with_auth(
+            &app,
+            &format!("/api/photos/v1/assets/{id}/thumbnail/thumb"),
+            None,
+            Some("timeline-test"),
+        )
+        .await;
+        assert_eq!(body["state"], "failed");
     }
 
     async fn stored_thumbnail() -> (stube_db::testing::TestDb, Router, Uuid, String) {
@@ -3549,7 +3598,12 @@ pub(crate) mod tests {
                 "/albums/{id}",
                 "/albums/{id}/assets",
                 "/albums/{id}/assets",
-                "/albums/{id}/assets/remove"
+                "/albums/{id}/assets/remove",
+                "/albums/{id}/seen",
+                "/downloads",
+                "/downloads/{token}",
+                "/phone-backups",
+                "/phone-backups",
             ]
         );
     }

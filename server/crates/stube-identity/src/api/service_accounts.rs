@@ -1,6 +1,6 @@
 //! `/household/service-accounts` (the `accounts` spec, "Service accounts"): owners and
 //! admins create a non-interactive account, rotate its secret and delete it. The secret is
-//! shown once.
+//! shown once and outlives the sign-in that asked for it, so getting one needs step-up.
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -65,6 +65,7 @@ async fn create(
     body: Bytes,
 ) -> Result<(StatusCode, Json<CreatedBody>), Problem> {
     let household = authorize(&ctx, &principal, "manage_service_accounts").await?;
+    handle.get()?.stepped_up(&principal).await?;
     let new: NewServiceAccount = json(&body)?;
     let role = match new.role.as_str() {
         "member" => Role::Member,
@@ -98,6 +99,7 @@ async fn rotate(
     Path(id): Path<AccountId>,
 ) -> Result<Json<RotatedBody>, Problem> {
     let household = authorize(&ctx, &principal, "manage_service_accounts").await?;
+    handle.get()?.stepped_up(&principal).await?;
     let rotated = service(&handle)?
         .rotate(household, id)
         .await

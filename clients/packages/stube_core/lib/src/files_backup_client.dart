@@ -88,6 +88,9 @@ final class FilesNode {
     required this.hasParent,
     required this.parent,
     required this.blake3,
+    required this.managed,
+    required this.contentVersion,
+    required this.size,
   });
 
   /// Reads a node answered by [operation]; [FilesAnswerMalformed] when it is not one.
@@ -114,6 +117,9 @@ final class FilesNode {
       hasParent: json.containsKey('parent'),
       parent: parent as String?,
       blake3: blake3 as String?,
+      managed: json['origin'] == 'managed',
+      contentVersion: json['content_version'] as int?,
+      size: json['size'] as int?,
     );
   }
 
@@ -134,6 +140,15 @@ final class FilesNode {
 
   /// The BLAKE3 in hex of a file, when the server told.
   final String? blake3;
+
+  /// Whether this node is explicitly in managed storage.
+  final bool managed;
+
+  /// Content validator for replacement, independent of metadata edits.
+  final int? contentVersion;
+
+  /// Content length for regular files, if known.
+  final int? size;
 }
 
 /// One page of a folder's children, as `GET /folders/{id}/children` lists them: folders first,
@@ -179,6 +194,27 @@ final class FilesBackupClient {
 
   final StubeClient _client;
 
+  /// `POST /nodes/exists`: which of at most 100 [ids] the server still has, in the trash or
+  /// not, and which it has not. An id in neither set is not told.
+  Future<({Set<String> exists, Set<String> gone})> existingNodes(
+    List<String> ids,
+  ) async {
+    final body = await _client.post<Object?>(
+      '$_filesApi/nodes/exists',
+      body: {'ids': ids},
+    );
+    if (body case {
+      'exists': final List<Object?> exists,
+      'gone': final List<Object?> gone,
+    }) {
+      return (
+        exists: exists.whereType<String>().toSet(),
+        gone: gone.whereType<String>().toSet(),
+      );
+    }
+    throw const FilesAnswerMalformed('existingNodes');
+  }
+
   /// `POST /folders` with `ensure`: the folder at [path] below the home space, with every
   /// missing folder of the path made (`mkdir -p`).
   Future<FilesNode> ensureHomeFolder(String path) async {
@@ -197,8 +233,11 @@ final class FilesBackupClient {
   /// listing is not paged and also holds shared and handed-over spaces; exactly one item is
   /// the caller's `home`, anything else is [FilesAnswerMalformed]. The root folder's name is
   /// `Home`, not an empty one, so a root is told by this id and never by its name.
-  Future<String> homeRoot() async {
-    final body = await _client.get<Object?>('$_filesApi/spaces');
+  Future<String> homeRoot({Future<void>? abortTrigger}) async {
+    final body = await _client.get<Object?>(
+      '$_filesApi/spaces',
+      abortTrigger: abortTrigger,
+    );
     final items = body is Map ? body['items'] : null;
     if (items is! List) throw const FilesAnswerMalformed('homeRoot');
     String? root;
@@ -326,6 +365,7 @@ final class FilesBackupClient {
     String folder, {
     String? cursor,
     int? limit,
+    Future<void>? abortTrigger,
   }) async {
     final match = _globalId.firstMatch(folder);
     if (match == null || match.group(1) != 'folder') {
@@ -333,6 +373,7 @@ final class FilesBackupClient {
     }
     final body = await _client.get<Object?>(
       '$_filesApi/folders/${match.group(2)}/children',
+      abortTrigger: abortTrigger,
       query: {'cursor': ?cursor, if (limit != null) 'limit': '$limit'},
     );
     final items = body is Map ? body['items'] : null;
@@ -356,13 +397,16 @@ final class FilesBackupClient {
   /// `GET /nodes/{id}`: the node with the global id [id]; a [StubeProblem] with status 404
   /// when it is gone or not visible. An [id] that is not a Files global id is an
   /// [ArgumentError] before any request.
-  Future<FilesNode> getNode(String id) async {
+  Future<FilesNode> getNode(String id, {Future<void>? abortTrigger}) async {
     final match = _globalId.firstMatch(id);
     if (match == null) {
       throw ArgumentError.value(id, 'id', 'not a Files node id');
     }
     final node = FilesNode.parse(
-      await _client.get<Object?>('$_filesApi/nodes/${match.group(2)}'),
+      await _client.get<Object?>(
+        '$_filesApi/nodes/${match.group(2)}',
+        abortTrigger: abortTrigger,
+      ),
       'getNode',
     );
     if (node.id != id) throw const FilesAnswerMalformed('getNode');

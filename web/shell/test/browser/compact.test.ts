@@ -1,6 +1,8 @@
+import "@stube/tokens/tokens.css";
 import { createRawSnippet, flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import BottomBar from "../../src/dock/BottomBar.svelte";
 import CompactDesktop from "./CompactDesktop.svelte";
 import { filesFixture, windowsFixture } from "../fixtures.ts";
 
@@ -37,6 +39,27 @@ const frames = (): HTMLElement[] => [
 const visible = (): HTMLElement[] => frames().filter((f) => !f.hidden);
 
 describe("compact mode", () => {
+  it("a_switch_in_a_bottom_bar_popover_keeps_its_shape", async () => {
+    await page.viewport(390, 844);
+    const view = mount(BottomBar, {
+      target: document.body,
+      props: {
+        windows: windowsFixture(),
+        onhome: vi.fn(),
+        end: createRawSnippet(() => ({
+          render: () =>
+            '<button type="button" role="switch" style="width: 40px; height: 24px"></button>',
+        })),
+      },
+    });
+    cleanup.push(() => unmount(view));
+    flushSync();
+
+    const box = document.querySelector("[role='switch']");
+
+    expect(box?.getBoundingClientRect().height).toBe(24);
+  });
+
   it("only_one_app_visible", async () => {
     await page.viewport(390, 844);
     const { ids, target } = show();
@@ -58,7 +81,7 @@ describe("compact mode", () => {
     });
     const contents = [...document.querySelectorAll("[data-window] p")];
 
-    await page.viewport(900, 800);
+    await page.viewport(1200, 800);
     await vi.waitFor(() => {
       expect(visible()).toHaveLength(2);
     });
@@ -68,6 +91,6 @@ describe("compact mode", () => {
       "same content",
     ).toBe(true);
     const widths = frames().map((f) => f.getBoundingClientRect().width);
-    expect(Math.max(...widths), "placed as windows").toBeLessThan(900);
+    expect(Math.max(...widths), "placed as windows").toBeLessThan(1200);
   });
 });

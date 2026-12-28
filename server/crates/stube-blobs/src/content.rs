@@ -11,7 +11,7 @@ use prometheus_client::metrics::family::Family;
 use stube_db::{Db, ModuleTxSource};
 use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
-use stube_sdk::content::{Content, ContentRead, ContentSource};
+use stube_sdk::content::{Content, ContentGrant, ContentRead, ContentSource};
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::events::{EventSubscriber, EventType, SubscriberScope};
 use stube_sdk::household_modules::HouseholdModules;
@@ -280,7 +280,13 @@ impl Bound {
                 .is_some_and(|types| types.contains(&object_type)) => {}
             _ => return Err(Problem::core(CoreProblem::Forbidden)),
         }
-        self.open(scope, owner, source, object, range).await
+        let mut read = self.open(scope, owner, source, object, range).await?;
+        // Whatever the source set, only the host's own grant is handed on.
+        read.grant = read
+            .meta
+            .hash
+            .map(|hash| ContentGrant::mint(scope.household(), self.module, object.clone(), hash));
+        Ok(read)
     }
 
     async fn read_for_checked(

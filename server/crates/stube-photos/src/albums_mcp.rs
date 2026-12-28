@@ -17,13 +17,13 @@ use crate::album_items::{
     PhotosRemoveSkipped, PhotosRemovedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
 use crate::album_listing;
-use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
-use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage};
+use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumAudience, PhotosAlbumSummary};
+use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage, PhotosAlbumTotals};
 use crate::http::PhotosTimelineBucketItem;
 
 /// The album tools.
 pub(crate) fn tools() -> Result<[ToolSpec; 7], IncompleteTool> {
-    let output = serde_json::to_value(Album::schema()).unwrap_or_default();
+    let output = album_schema();
     let create = ToolSpec::builder(
         "create_album",
         "Create album",
@@ -134,7 +134,7 @@ fn update_tool() -> Result<ToolSpec, IncompleteTool> {
         "required": ["album", "revision"],
         "additionalProperties": false,
     }))
-    .output_schema(serde_json::to_value(Album::schema()).unwrap_or_default())
+    .output_schema(album_schema())
     // Idempotent in effect: the same call again is `precondition-failed` once it has changed
     // the album, and changes nothing if it did not.
     .annotations(ToolAnnotations::new(false, false, true, false))
@@ -153,7 +153,10 @@ fn list_assets_tool() -> Result<ToolSpec, IncompleteTool> {
          hidden; in one shared with them, the photos they may see. A clip that belongs to a \
          listed still is not an entry of its own. An album that is unknown, or neither the \
          caller's nor shared with them, is `not-found`, whatever the reason. Pass `next_cursor` \
-         as `cursor` for the next page.",
+         as `cursor` for the next page. The first page also says in `totals` how many photos and \
+         videos all pages hold and their first and last date. An item somebody else added since \
+         the caller's last look has `new`; `totals.new` counts them and `totals.new_since` may \
+         be passed back as `new_since` to count from the same look again.",
     )
     .input_schema(serde_json::json!({
         "type": "object",
@@ -161,6 +164,7 @@ fn list_assets_tool() -> Result<ToolSpec, IncompleteTool> {
             "id": {"type": "string", "description": "The global album id, `stube:photos:album:<uuid>`."},
             "cursor": {"type": "string", "description": "The `next_cursor` of the previous page."},
             "limit": {"type": "integer", "description": "The page size; 1 to 200, default 50."},
+            "new_since": {"type": "string", "description": "A `totals.new_since` of an earlier read."},
         },
         "required": ["id"],
         "additionalProperties": false,
@@ -227,6 +231,7 @@ fn remove_tool() -> Result<ToolSpec, IncompleteTool> {
             "id": {"type": "string", "description": "The global album id, `stube:photos:album:<uuid>`."},
             "assets": {
                 "type": "array",
+                "title": "photos",
                 "items": {"type": "string"},
                 "description": "Global asset ids, `stube:photos:asset:<uuid>`, 1 to 500.",
             },
@@ -243,6 +248,16 @@ fn remove_tool() -> Result<ToolSpec, IncompleteTool> {
     .build()
 }
 
+/// The schema of one album, with its audience inlined: a tool schema has no components to
+/// resolve a `$ref` against.
+fn album_schema() -> serde_json::Value {
+    let mut root = serde_json::to_value(Album::schema()).unwrap_or_default();
+    if let Some(audience) = root.pointer_mut("/properties/audience/oneOf/0") {
+        *audience = serde_json::to_value(PhotosAlbumAudience::schema()).unwrap_or_default();
+    }
+    root
+}
+
 /// The schema of a page, with the album entry inlined: a tool schema has no components to
 /// resolve a `$ref` against.
 fn page_schema() -> serde_json::Value {
@@ -256,6 +271,9 @@ fn page_schema() -> serde_json::Value {
 /// The schema of a page of photos, with the item inlined for the same reason.
 fn asset_page_schema() -> serde_json::Value {
     let mut root = serde_json::to_value(PhotosAlbumAssetPage::schema()).unwrap_or_default();
+    if let Some(totals) = root.pointer_mut("/properties/totals/oneOf/0") {
+        *totals = serde_json::to_value(PhotosAlbumTotals::schema()).unwrap_or_default();
+    }
     if let Some(items) = root.pointer_mut("/properties/items/items") {
         *items = serde_json::to_value(PhotosTimelineBucketItem::schema()).unwrap_or_default();
     }
@@ -311,11 +329,21 @@ pub(crate) async fn call_tool(
         }
         "list_album_assets" => {
             let id = album_id(&args, "id")?;
+            let new_since = args
+                .get("new_since")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
             let page: PageRequest = serde_json::from_value(args)
                 .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
-            let page =
-                album_listing::list_album_assets(ctx, tool.scope(), tool.principal(), id, &page)
-                    .await?;
+            let page = album_listing::list_album_assets(
+                ctx,
+                tool.scope(),
+                tool.principal(),
+                id,
+                &page,
+                new_since.as_deref(),
+            )
+            .await?;
             return serde_json::to_value(PhotosAlbumAssetPage::from(page))
                 .map_err(|error| Problem::internal(&error));
         }
@@ -389,4 +417,22 @@ fn album_id(args: &serde_json::Value, name: &str) -> Result<Uuid, Problem> {
         .ok_or_else(|| {
             Problem::validation([FieldError::new(format!("/{name}"), "not a photos album id")])
         })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn no_tool_schema_refers_to_a_component() {
+        for tool in super::tools().unwrap() {
+            let schemas = format!("{}{}", tool.input_schema, tool.output_schema);
+            assert!(!schemas.contains("$ref"), "{}: {schemas}", tool.action);
+        }
+    }
+
+    /// The question before a removal calls the listed objects what the schema calls them.
+    #[test]
+    fn removal_names_its_list() {
+        let tool = super::remove_tool().unwrap();
+        assert_eq!(tool.input_schema["properties"]["assets"]["title"], "photos");
+    }
 }

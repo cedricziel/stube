@@ -59,6 +59,7 @@ pub(crate) fn content_security_policy(import_map: Option<&str>, dev: &[String]) 
 pub(crate) fn router(state: Arc<ShellState>) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/s/", get(share))
         .route("/app", get(index))
         .route("/app/", get(index))
         .route("/app/{*path}", get(index))
@@ -70,6 +71,18 @@ pub(crate) fn router(state: Arc<ShellState>) -> Router {
 pub(crate) fn base_headers(headers: &mut HeaderMap) {
     headers.insert(X_CONTENT_TYPE_OPTIONS, NOSNIFF);
     headers.insert(CORP, SAME_ORIGIN);
+}
+
+async fn share(state: State<Arc<ShellState>>) -> Response {
+    let mut response = index(state).await;
+    response
+        .headers_mut()
+        .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    // A shared link is for the people it was sent to, not for search engines.
+    response
+        .headers_mut()
+        .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+    response
 }
 
 async fn index(State(state): State<Arc<ShellState>>) -> Response {
@@ -241,6 +254,16 @@ mod tests {
             assert_eq!(header(&headers, "cache-control"), "no-cache", "{path}");
             assert_eq!(header(&headers, "content-type"), "text/html; charset=utf-8");
         }
+    }
+
+    #[tokio::test]
+    async fn public_share_page_has_no_referrer() {
+        let (status, headers, body) = get(app(&[]), "/s/").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, FILES[0].1);
+        assert_eq!(header(&headers, "referrer-policy"), "no-referrer");
+        assert_eq!(header(&headers, "x-robots-tag"), "noindex");
+        assert!(header(&headers, "content-security-policy").contains("frame-ancestors 'none'"));
     }
 
     #[tokio::test]

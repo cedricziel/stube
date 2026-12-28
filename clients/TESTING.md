@@ -12,21 +12,30 @@ Everything below needs a person with a device.
 
 **Prerequisite:** the checks under "Sign-in" need a sign-in entrypoint: General's connect page (mobile-apps group 40) or Photos' onboarding (group 17). The automated tests cover the client and the platform declarations.
 
+## Release build (Android)
+
+- [ ] **A release build starts** — tests and debug builds are not shrunk, so only a release
+      build shows a class or constructor that shrinking removed. Run
+      `flutter build apk --release --target-platform android-arm64` in `clients/apps/photos`,
+      install it, clear old entries with `adb logcat -b crash -c` and open it: the app starts,
+      and `adb logcat -b crash -d` names no `dev.stube.photos`.
+
 ## App storage and backups (mobile-apps design D3)
 
 The Photos and General apps each keep their server list and the accounts' records in the
 application support directory's `stube/` folder. A record holds the issuer, the
 subject, the household and the identity session id: not secrets (refresh tokens
-are in the keystore), but private, so they must not leave the device. The
+are in secure storage), but private, so they must not leave the device. The
 accounts' sub-folder (`stube/accounts-root/`) is handed to the app only when the
-exclusion from backups is verified: an explicit yes from the iOS Runner, or the
-Android manifest rules. On any failure, a missing handler, an unexpected error
-or an unsupported platform the app refuses account storage and keeps only the
-server list.
+exclusion from backups is verified: an explicit yes from the iOS or macOS
+Runner, or the Android manifest rules. On any failure, a missing handler, an
+unexpected error or an unsupported platform the app refuses account storage and
+keeps only the server list.
 
-Automated tests check that logic, the Android rule files, the manifest and the
-iOS Runner source. They do not run a real backup, compile the Swift or exercise
-a device. Everything below is manual and untested until someone does it:
+Automated tests check that logic, the Android rule files, the manifest and both
+Apple Runner sources. The macOS target is built locally, but the checks do not
+run a real backup or exercise a device. Everything below is manual and untested
+until someone does it:
 
 - [ ] **iOS: the exclusion flag is set** — run the app once on a device or
       simulator, then check the folder's `NSURLIsExcludedFromBackupKey` (for
@@ -37,6 +46,13 @@ a device. Everything below is manual and untested until someone does it:
 - [ ] **iOS: a failed exclusion refuses accounts** — make the Runner answer
       `false` (a debug build) and confirm the app shows no sign-in and writes no
       account file, and that a retry after fixing it enables it.
+- [ ] **macOS: launch and backup exclusion** — run `flutter run -d macos` from
+      `clients/apps/general`, confirm the signed-out Hub connect page appears,
+      then inspect `NSURLIsExcludedFromBackupKey` on the app's support `stube/`
+      directory. The native Runner must set it before account records are opened.
+- [ ] **macOS: a failed exclusion refuses accounts** — in a debug build make
+      the Runner answer `false` and confirm no account file is read or written;
+      after fixing the answer, Retry should enable the shared sign-in screen.
 - [ ] **Android 12+: cloud backup and device transfer leave the folder out** —
       `android:allowBackup` is `false`. With a debug build that sets it to
       `true`, run `adb shell bmgr backupnow dev.stube.photos` and inspect the
@@ -183,6 +199,107 @@ verification remains **PENDING**.
   as the app's external cache. Kill the app during a copy, wait past the sweep's age (or
   set it to a minute in a debug build), run `sweepStagingOrphans` and confirm that only
   the orphaned `<16 hex>.part` file goes, and that a copy still queued for upload stays.
+
+## Automatic camera backup on physical phones ([#1599](https://github.com/cedricziel/stube/issues/1599))
+
+**Pending on both platforms.** Run the steps in order on a dedicated iPhone
+and again on a dedicated Android phone. Start with an empty, local-only
+library. Keep the same library, account and server state between steps on
+that phone. Stop if personal media
+or a synced account is present. Use a throwaway server and fresh test account
+per phone, a private device folder and a second account with no shares.
+Keep the source files until comparison is complete. A host test, a simulator
+or a successful manual retry cannot establish automatic recovery.
+
+### Prepare synthetic media
+
+On a test computer with Bash and FFmpeg including libx264, in an empty folder,
+make three distinct stills and two silent clips.
+
+```bash
+for color in red blue green; do
+  ffmpeg -loglevel error -f lavfi -i "color=$color:s=640x480" -frames:v 1 -threads 1 "$color.jpg"
+done
+for seconds in 20 60; do
+  ffmpeg -loglevel error -f lavfi -i testsrc2=s=1280x720:r=25 -t "$seconds" \
+    -c:v libx264 -threads 1 -preset ultrafast -crf 20 "$seconds.mp4"
+done
+wc -c *.jpg *.mp4
+```
+
+Set `[blobs]` `max_upload_size = "32MiB"` on the disposable server.
+Check the shorter clip is below that limit and the longer above it. Adjust
+the limit between their measured sizes if needed. Import without conversion
+only when asked below. Verify the phone's unmodified exports against the
+fixtures first. A converted input invalidates the comparison.
+
+### Run and record
+
+1. **Limited access.** Import red and blue. In Account → Backup → Set up
+   backup allow only red, select All photos, All time, Wi-Fi only and
+   Keep backing up automatically. Confirm only red arrives and Backup
+   distinguishes the selection from the whole library. Revoke access, try
+   again and verify no new bytes arrive. Grant full access including Android
+   media location if requested. Verify blue arrives once. Record OS versions
+   without a limited picker as unsupported.
+2. **Interruption and lock.** With Photos in the background import the short
+   clip. Observe upload progress on the test server. Throttle test Wi-Fi if
+   necessary. Cut connectivity mid-transfer, lock the phone and restore Wi-Fi
+   after two minutes while still locked. Leave it locked for 30 more minutes,
+   then unlock for five minutes before opening Photos. Record when progress
+   resumes and when the file arrives, including whether either required
+   unlocking or reopening. Check for incomplete or duplicate files and false
+   completion at each step. If no run starts within a day of import or the
+   transfer remains incomplete a day after reconnecting, record that outcome
+   before trying **Back up now** to diagnose foreground recovery.
+3. **Stale and recovered.** After a completed run, block only the test server
+   and import green. Leave automatic backup enabled and the clock unchanged.
+   Reopen Backup just before and after 24 hours since completion. Expect the
+   warning after a day, also on Library unless the latest wait is for phone
+   network or power conditions. Record the displayed reason and time.
+   Restore access, record whether green arrives automatically within a day,
+   and verify completion clears the warning. Log any manual retry separately.
+4. **Skipped item.** Import the long clip. Check **Not backed up** for
+   “Too large for the server”. Confirm the clip is absent in Files. Repeat
+   a run and check that all four eligible originals still appear exactly once.
+   Verify the second account cannot list the folder or download an original.
+
+Download the contents of `Photos/<device name>` from Files as individual
+originals into an empty sibling folder named `received`. From the fixture
+folder compare byte counts and SHA-256 digests, including multiplicity even
+when the phone renamed a file. Keep the comparison local.
+
+```bash
+python3 - <<'PY'
+from collections import Counter
+from hashlib import sha256
+from pathlib import Path
+
+def manifest(files):
+    return Counter((p.stat().st_size, sha256(p.read_bytes()).digest()) for p in files)
+
+expected = manifest(map(Path, ['red.jpg', 'blue.jpg', 'green.jpg', '20.mp4']))
+actual = manifest(Path('../received').iterdir())
+if expected != actual:
+    raise SystemExit('Missing, changed or extra originals')
+print('Four matching originals')
+PY
+```
+
+Record model, OS, app and server revisions, power and network settings,
+elapsed times, automatic versus manual recovery, counts, comparison result
+and platform limits per row. Share no identifiers, hashes, media or raw logs.
+On iPhone distinguish queued background transfers from confirmed Files links
+and record whether leaving the app ends a foreground run. On Android record
+whether the progress notification appears and work continues under lock.
+Keep an unobserved background launch marked unverified.
+
+| Check | Physical iPhone | Physical Android |
+| --- | --- | --- |
+| Limited, revoked and restored access | Pending | Pending |
+| Interrupted transfer and lock | Pending | Pending |
+| 24-hour warning and recovery | Pending | Pending |
+| Skip, byte comparison and private access | Pending | Pending |
 
 ## Share to Photos (Android, photos-share-import group 4)
 
@@ -486,13 +603,19 @@ The widget tests cover the shell with a fake server (`scheme_link_test.dart`, gr
 
 ## Getting an internal Hub or Photos build
 
-Open Actions, choose "iOS signed archives" and Run workflow on `main`. Set app
-to `general` for Stube Hub or `photos` for Stube Photos. Choose one app, tick the TestFlight input and enter a version as
-`MAJOR.MINOR.PATCH`. For Hub, run this from a terminal. For Photos, use `app=photos` instead.
+Open Actions, choose "Apple signed archives" and Run workflow on `main`. Set app
+to `general` for iOS Hub, `mac` for native macOS Hub or `photos` for Stube Photos. Choose one app, tick the TestFlight input and enter a version as
+`MAJOR.MINOR.PATCH`. For iOS Hub, run this from a terminal. For Photos, use `app=photos` instead.
 
 ```sh
 gh workflow run ios-signing.yml --ref main -f app=general -f testflight=true -f version=0.1.0
 ```
+
+For Mac Hub on Apple silicon use the same command with `-f app=mac`. This requires TestFlight
+and a Mac App Store profile for `dev.stube.general` in match, along with the
+distribution and installer identities. Check the processed build under macOS
+in App Store Connect. Install it through TestFlight on Mac and look for
+Settings → Offline folder in Hub.
 
 The build goes to internal testers only. It is never sent to external groups or
 to review. With the TestFlight box unticked the workflow only archives and

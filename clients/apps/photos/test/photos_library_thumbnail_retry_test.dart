@@ -150,8 +150,6 @@ class _World {
   final _Transport transport;
   final PhotosLibraryClient client;
   DateTime clock;
-  final removed = <PhotosTimelineBucketItem>[];
-  var reauthentications = 0;
   late final PhotosLibraryThumbnailLoader loader;
 
   static Future<_World> create(
@@ -255,13 +253,16 @@ class _World {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const [Locale('en', 'US')],
     home: Scaffold(
-      body: PhotosLibraryMonthThumbnails(
-        bucketKey: '2026-01',
-        items: items,
+      body: PhotosLibraryTimelineThumbnails(
+        months: [
+          PhotosLibraryTimelineMonth(
+            '2026-01',
+            count: items.length,
+            items: items,
+          ),
+        ],
         loader: loader,
         now: () => clock,
-        onRemoved: removed.add,
-        onReauthenticate: () => reauthentications++,
       ),
     ),
   );
@@ -417,11 +418,9 @@ void main() {
       _key(items[2], 'v1'): _problem(_unauthenticated, 401),
     });
 
-    expect(_tile(items[0]), findsNothing);
-    expect(_tile(items[1]), findsNothing);
-    expect(_tile(items[2]), findsOneWidget);
+    expect(w.loader.failureFor(items[0]), isA<PhotosThumbnailRemoved>());
+    expect(w.loader.failureFor(items[1]), isA<PhotosThumbnailRemoved>());
+    expect(w.loader.failureFor(items[2]), isA<PhotosThumbnailReauthenticate>());
     expect(_retry, findsNothing);
-    expect(w.reauthentications, 1);
-    expect(w.removed.length, 2);
   });
 }

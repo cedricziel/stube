@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
   import type { ApiAccess } from "@stube/sdk";
   import { Icon } from "@stube/ui";
@@ -6,6 +7,7 @@
     assetLabel,
     PREVIEW_UNAVAILABLE,
     PREVIEW_UNAVAILABLE_SUFFIX,
+    thumbnailPath,
     thumbnailUrl,
     thumbHashDataUrl,
     tileId,
@@ -29,6 +31,8 @@
     active = false,
     picked = false,
     selecting = false,
+    fresh = false,
+    corners,
   }: {
     asset: TimelineAsset;
     api: ApiAccess;
@@ -44,22 +48,93 @@
     active?: boolean;
     picked?: boolean;
     selecting?: boolean;
+    /** New to the member: marked, and said in the tile's name. */
+    fresh?: boolean;
+    /** Set in rows, which space the tiles themselves: the corners this tile rounds. */
+    corners?: string;
   } = $props();
+
+  const length = $derived.by(() => {
+    if (asset.kind !== "video" || !asset.duration_ms) return null;
+    const seconds = Math.max(1, Math.round(asset.duration_ms / 1000));
+    const two = (n: number): string => String(n).padStart(2, "0");
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    return hours
+      ? `${String(hours)}:${two(minutes)}:${two(seconds % 60)}`
+      : `${String(minutes)}:${two(seconds % 60)}`;
+  });
 
   const placeholder = $derived(thumbHashDataUrl(asset.thumbhash));
   const thumbnail = $derived(thumbnailUrl(api, asset));
   const unavailable = $derived(failed.has(thumbnail));
+  /** The thumbnail that has arrived: a picture with holes must not show its blurred copy through them. */
+  let arrived: string | null = $state(null);
+
+  /** Why the thumbnail did not load is being asked, or the server is still making it. */
+  let waiting: "asking" | "pending" | null = $state(null);
+  /** The server had it, so one more failure is the browser's and final. */
+  let again = false;
+  let stop: (() => void) | undefined;
+  /** The tile left the grid: nothing may start asking for it any more. */
+  let gone = false;
+  let element: HTMLElement | undefined = $state();
+  onDestroy(() => {
+    gone = true;
+  });
+
+  $effect(() => {
+    // A new thumbnail starts over, and a tile that leaves stops asking.
+    if (!thumbnail) return undefined;
+    return () => {
+      stop?.();
+      waiting = null;
+      again = false;
+    };
+  });
+
+  async function broke(url: string): Promise<void> {
+    if (again) {
+      failed.add(url);
+      return;
+    }
+    waiting = "asking";
+    const path = thumbnailPath(asset);
+    const gaveUp = (): void => {
+      waiting = null;
+      failed.add(url);
+    };
+    try {
+      const { awaitPreview } = await import("./preview-wait.ts");
+      if (gone || url !== thumbnail || !element) return;
+      stop = awaitPreview(api, path, element, {
+        pending: () => (waiting = "pending"),
+        ready: () => {
+          again = true;
+          waiting = null;
+        },
+        none: gaveUp,
+      });
+    } catch {
+      gaveUp();
+    }
+  }
 </script>
 
 <div
+  bind:this={element}
   id={tileId(asset)}
   class="tile"
   class:active
   class:selected={picked}
+  class:flush={corners !== undefined}
+  style:--corners={corners}
   role="option"
   aria-selected={picked}
   tabindex="-1"
-  aria-label="{assetLabel(asset)}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
+  aria-label="{assetLabel(asset)}{length ? `, ${length}` : ''}{asset.favourite
+    ? ', favourite'
+    : ''}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : waiting === 'pending' ? ', preview not ready yet' : ''}{fresh ? ', New' : ''}"
   style:top="{top}px"
   style:left="{left}%"
   style:width="{width}%"
@@ -72,8 +147,14 @@
         <span class="unavailable-label">{PREVIEW_UNAVAILABLE}</span>
       </span>
     </div>
-  {:else}
+  {:else if waiting}
     {#if placeholder}
+      <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+    {:else}
+      <div class="unavailable" aria-hidden="true"><Icon name="photos" /></div>
+    {/if}
+  {:else}
+    {#if placeholder && arrived !== thumbnail}
       <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
     {/if}
     <img
@@ -81,9 +162,23 @@
       src={thumbnail}
       alt={assetLabel(asset)}
       loading="lazy"
-      onload={() => failed.delete(thumbnail)}
-      onerror={() => failed.add(thumbnail)}
+      onload={() => {
+        arrived = thumbnail;
+        failed.delete(thumbnail);
+      }}
+      onerror={() => void broke(thumbnail)}
     />
+  {/if}
+  {#if asset.favourite}
+    <span class="badge favourite" aria-hidden="true"><Icon name="favourite" size="sm" /></span>
+  {/if}
+  {#if fresh}
+    <span class="badge new" data-new aria-hidden="true">New</span>
+  {/if}
+  {#if asset.kind === "video"}
+    <span class="badge video" aria-hidden="true">
+      <Icon name="play" size="sm" />{#if length}<span>{length}</span>{/if}
+    </span>
   {/if}
   {#if selecting}
     <span class="mark" aria-hidden="true">{#if picked}<Icon name="check" size="sm" />{/if}</span>
@@ -92,6 +187,9 @@
 
 <style>
   .tile {
+    /* A long press asks for the menu, not for the browser's own sheet over the picture. */
+    -webkit-touch-callout: none;
+    user-select: none;
     position: absolute;
     box-sizing: border-box;
     padding: var(--space-1);
@@ -153,12 +251,79 @@
   }
   .unavailable-label {
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+  .badge {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-sm);
+    background: var(--media);
+    color: var(--on-media);
+    font: var(--type-meta);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .badge.favourite {
+    inset-block-start: var(--space-2);
+    inset-inline-end: var(--space-2);
+    z-index: 1;
+  }
+  .badge.video {
+    inset-block-end: var(--space-2);
+    inset-inline-end: var(--space-2);
+    z-index: 1;
+  }
+  .badge.new {
+    inset-block-end: var(--space-2);
+    inset-inline-start: var(--space-2);
+    z-index: 1;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .tile.flush {
+    padding: 0;
+  }
+  .tile.flush img,
+  .tile.flush .unavailable {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: var(--corners);
+  }
+  .tile.flush.selected {
+    box-shadow: none;
+  }
+  /* The frame lies over the picture: accent outside, a light line inside it. */
+  .tile.flush.selected::before {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    border: 2px solid var(--accent);
+    border-radius: var(--corners);
+    box-shadow: inset 0 0 0 1px var(--surface-raised);
+    pointer-events: none;
+  }
+  .tile.flush .mark {
+    z-index: 2;
+  }
+  .tile.flush.active::after {
+    inset: 0;
+    border-radius: var(--corners);
+    z-index: 2;
   }
   .tile .placeholder {
     filter: blur(var(--space-1));
+    /* A blur reaches past its picture: cut it to the picture's own shape. */
+    clip-path: inset(0 round var(--corners, var(--radius-md)));
+  }
+  /* Until the thumbnail is drawn, the placeholder behind it is what shows. */
+  .tile .placeholder + .thumbnail {
+    background: none;
   }
   .tile .thumbnail {
     transition: opacity var(--duration-fast) var(--easing-standard);

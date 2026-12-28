@@ -37,7 +37,11 @@ import 'photo_library_platform.dart';
 ///   fetch excludes them (`includeHiddenAssets` is the plugin's switch). Hidden
 ///   photos are therefore not backed up until a product decision is made.
 final class PhotoManagerPlatform
-    implements ListingPhotoLibraryPlatform, AlbumPhotoLibraryPlatform {
+    implements
+        ListingPhotoLibraryPlatform,
+        AlbumPhotoLibraryPlatform,
+        SharedAlbumPhotoLibraryPlatform,
+        StampingPhotoLibraryPlatform {
   /// The system photo library.
   const PhotoManagerPlatform({this.titleLookup, this.kit = const PhotoKit()});
 
@@ -58,7 +62,10 @@ final class PhotoManagerPlatform
   /// Every photo and video, whatever its dates, size or duration. A new group
   /// per call: the plugin stamps "now" into its date conditions when it is
   /// built, and a kept instance would carry that moment forever.
-  static FilterOptionGroup _filter({bool titles = true}) {
+  static FilterOptionGroup _filter({
+    bool titles = true,
+    OrderOptionType order = OrderOptionType.createDate,
+  }) {
     final anyDate = DateTimeCond.def().copyWith(ignore: true);
     const anySize = SizeConstraint(ignoreSize: true);
     return FilterOptionGroup(
@@ -73,7 +80,7 @@ final class PhotoManagerPlatform
       ),
       createTimeCond: anyDate,
       updateTimeCond: anyDate,
-      orders: const [OrderOption(type: OrderOptionType.createDate)],
+      orders: [OrderOption(type: order)],
     );
   }
 
@@ -106,6 +113,45 @@ final class PhotoManagerPlatform
     ),
   );
 
+  static const _sharedPaths = PMPathFilter(
+    darwin: PMDarwinPathFilter(
+      type: [PMDarwinAssetCollectionType.album],
+      subType: [PMDarwinAssetCollectionSubtype.albumCloudShared],
+    ),
+  );
+
+  static Future<List<AssetPathEntity>> _sharedPathList(PMFilter filterOption) =>
+      PhotoManager.getAssetPathList(
+        hasAll: false,
+        type: RequestType.common,
+        filterOption: filterOption,
+        pathFilterOption: _sharedPaths,
+      );
+
+  // Only an iPhone has them; Android would answer every folder.
+  Future<List<AssetPathEntity>> _sharedAlbumPaths() async =>
+      defaultTargetPlatform == TargetPlatform.iOS
+      ? _sharedPathList(_filter(titles: false))
+      : const [];
+
+  @override
+  Future<List<LibraryAlbum>> sharedAlbums() async =>
+      _libraryAlbums(await _sharedAlbumPaths());
+
+  @override
+  Future<List<PlatformAsset>> sharedAlbumPage(
+    String albumId, {
+    required int page,
+    required int size,
+  }) async {
+    final path = (await _sharedAlbumPaths())
+        .where((p) => p.id == albumId)
+        .firstOrNull;
+    if (path == null) return const [];
+    final entities = await path.getAssetListPaged(page: page, size: size);
+    return [for (final entity in entities) await _asset(entity, named: false)];
+  }
+
   Future<List<AssetPathEntity>> _albumPathList() =>
       PhotoManager.getAssetPathList(
         hasAll: false,
@@ -120,9 +166,12 @@ final class PhotoManagerPlatform
       path.albumTypeEx?.darwin?.type == PMDarwinAssetCollectionType.smartAlbum;
 
   @override
-  Future<List<LibraryAlbum>> albums() async {
+  Future<List<LibraryAlbum>> albums() async =>
+      _libraryAlbums(await _albumPathList());
+
+  Future<List<LibraryAlbum>> _libraryAlbums(List<AssetPathEntity> paths) async {
     final albums = <LibraryAlbum>[];
-    for (final path in await _albumPathList()) {
+    for (final path in paths) {
       final count = await path.assetCountAsync;
       final cover = count == 0
           ? const <AssetEntity>[]
@@ -182,6 +231,21 @@ final class PhotoManagerPlatform
       PermissionState.authorized => PlatformPermission.authorized,
       PermissionState.limited => PlatformPermission.limited,
     };
+  }
+
+  @override
+  Future<String> newestChange() async {
+    final paths = await PhotoManager.getAssetPathList(
+      onlyAll: true,
+      type: RequestType.common,
+      filterOption: _filter(titles: false, order: OrderOptionType.updateDate),
+    );
+    if (paths.isEmpty) return '0';
+    final count = await paths.first.assetCountAsync;
+    if (count == 0) return '0';
+    final newest = await paths.first.getAssetListRange(start: 0, end: 1);
+    return '$count:${newest.firstOrNull?.id}:'
+        '${newest.firstOrNull?.modifiedDateSecond}';
   }
 
   @override

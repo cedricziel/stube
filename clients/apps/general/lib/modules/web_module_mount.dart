@@ -58,6 +58,7 @@ final class WebModuleMount extends ChangeNotifier {
     required this.onAuthenticationFailure,
     this.openProgress,
     this.saveDialog,
+    this.onConnectPhone,
     this.isBusy,
   }) : expectedHouseholdId = session.tokens.household;
 
@@ -96,6 +97,9 @@ final class WebModuleMount extends ChangeNotifier {
 
   /// Where `ctx.objects.save` puts a file the person chose; null answers it `unavailable`.
   final SaveDialog? saveDialog;
+
+  /// Shows how to connect a phone to [moduleId] and answers whether it did; null leaves `ctx.openModule` unavailable.
+  final bool Function()? onConnectPhone;
 
   /// Whether the module is running a task that a new page would end, such as an upload it
   /// reports through `ctx.progress`; null means it never is.
@@ -215,6 +219,14 @@ final class WebModuleMount extends ChangeNotifier {
       return;
     }
     await host.retry();
+  }
+
+  /// Ask a retained page to recheck access when it becomes visible again.
+  Future<void> refreshRoute() async {
+    final host = _host;
+    if (!_retired && host != null && host.state == ModuleWebViewState.mounted) {
+      await _sendRoute(host, _routes.last);
+    }
   }
 
   /// Shows the module-relative [path] as a step after the route the person is on, so Back returns
@@ -346,17 +358,21 @@ final class WebModuleMount extends ChangeNotifier {
       isCurrent: () => _live(run),
       onAuthenticationFailure: endAccount,
     );
+    Future<Stream<List<int>>> Function(String) opener({bool archive = false}) =>
+        sessionContentOpener(
+          session,
+          httpClient: httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: endAccount,
+          archive: archive,
+        );
     final dialog = saveDialog;
     final saver = dialog == null
         ? null
         : ObjectSaver(
             resolve: resolve,
-            openContent: sessionContentOpener(
-              session,
-              httpClient: httpClient,
-              isCurrent: () => _live(run),
-              onAuthenticationFailure: endAccount,
-            ),
+            openContent: opener(),
+            openArchive: opener(archive: true),
             dialog: dialog,
             isCurrent: current,
           );
@@ -387,8 +403,20 @@ final class WebModuleMount extends ChangeNotifier {
       onToast: (message, kind) {
         if (_live(run)) onToast(message, kind);
       },
+      openModule: (id, path) {
+        final connect = onConnectPhone;
+        // The one place outside its own page that a hosted module may open.
+        if (connect == null ||
+            !_live(run) ||
+            id != 'system:settings' ||
+            path != '/app-passwords?connect=$moduleId') {
+          return false;
+        }
+        return connect();
+      },
       resolveObjects: resolve,
       saveObject: saver?.save,
+      folderArchives: saver?.openArchive != null,
       progress: openProgress?.call(moduleId, household),
       uploads: _pendingUploads,
     );
@@ -427,7 +455,9 @@ final class WebModuleMount extends ChangeNotifier {
   void _navigated(int run, String path, bool replace) {
     if (!_live(run)) return;
     if (replace) {
-      _routes[_routes.length - 1] = path;
+      _routes.removeLast();
+      // Back to the route before is a step back, so a view that closed leaves nothing behind.
+      if (_routes.lastOrNull != path) _routes.add(path);
     } else if (_routes.last != path) {
       _routes.add(path);
     }

@@ -5,6 +5,17 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/automatic_backup.dart';
 
+/// What to do about the phone's background schedule after saving a choice.
+extension ScheduleFailureMessage on ScheduleFailure {
+  /// Shown on both Backup and Backup settings.
+  String get message => switch (this) {
+    ScheduleFailure.schedule =>
+      'Your phone could not schedule automatic backup. Use “Back up now”. '
+          'Photos will try scheduling again next time it starts.',
+    ScheduleFailure.cancel => 'Your phone could not cancel scheduled work. Photos will try again next time it starts.',
+  };
+}
+
 /// The switch "Keep backing up automatically" (mobile-apps 16.4, amendment A34), on the Backup
 /// screen. The choice lives in [AutomaticBackupControl]; this only shows it and saves it, and says
 /// in words when the system has not caught up: an upload that does not stop at once, or a system
@@ -98,9 +109,10 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final on = _on;
     final applied = _applied;
-    final note = _notSaved
-        ? "Couldn't save this. Try again."
-        : applied == null || applied.inEffect
+    final failure = _saving || on == null
+        ? null
+        : widget.control.scheduleFailure.value;
+    final uploads = applied == null || applied.uploadsSettled
         ? null
         : applied.failed
         ? 'Saved, but the ${widget.phone} could not be reached just now. '
@@ -110,6 +122,11 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
               'ended yet.'
         : 'Still stopping: ${applied.stillRunning} uploads the '
               '${widget.phone} started have not ended yet.';
+    final note = _notSaved
+        ? "Couldn't save this. Try again."
+        : failure == null
+        ? uploads
+        : [failure.message, ?uploads].join(' ');
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -118,9 +135,10 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
           key: const ValueKey('photos-backup-automatic'),
           flush: true,
           title: 'Keep backing up automatically',
-          subtitle:
-              'Your ${widget.phone} decides when; it can take hours. '
-              'Photos need not be open.',
+          subtitle: failure != null
+              ? null
+              : 'Your ${widget.phone} decides when; it can take hours. '
+                    'Photos need not be open.',
           value: on ?? false,
           onChanged: on == null || _saving ? null : _change,
         ),

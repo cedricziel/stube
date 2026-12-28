@@ -1,12 +1,14 @@
 //! The per-agent approvals of design D4/D2: the row a person granted for `/mcp`, and the
-//! 30-second cache the request path reads it through (a revocation takes effect within
-//! that window).
+//! 30-second cache the request path reads it through. A change made in this process drops
+//! its entry at once; one made by another process takes effect within that window.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use stube_db::ModuleTxSource;
+use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
+use stube_sdk::jobs::ErrorCode;
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::{AccountId, BoxFuture, ClientId, HouseholdId, Problem};
 
@@ -24,8 +26,8 @@ pub struct Approval {
     pub unattended_writes: bool,
     /// The row's approval time in milliseconds, which changes when a grant replaces it.
     ///
-    /// A cached answer is served for up to [`CACHE_TTL`], so a replacement is reflected
-    /// after that window and not sooner.
+    /// A replacement is seen at once in the process that stored it ([`Cache::forget`]) and
+    /// after [`CACHE_TTL`] at the latest in any other.
     pub version: u64,
 }
 
@@ -43,10 +45,20 @@ pub trait Approvals: Send + Sync {
 /// The cache key: one approval per household, account and client.
 type Key = (HouseholdId, AccountId, String);
 
+/// What a [`Cache`] holds.
+#[derive(Default)]
+struct Entries {
+    /// When each approval was read, and what was found.
+    read: HashMap<Key, (Instant, Option<Approval>)>,
+    /// How often an entry was dropped. A lookup that began before the latest drop may have
+    /// read what the drop was about, so its answer is not kept.
+    drops: u64,
+}
+
 /// A cache of lookups, one per (household, account, client), valid for [`CACHE_TTL`].
 pub struct Cache {
     source: Arc<dyn Approvals>,
-    entries: Mutex<HashMap<Key, (Instant, Option<Approval>)>>,
+    entries: Mutex<Entries>,
 }
 
 impl std::fmt::Debug for Cache {
@@ -61,8 +73,22 @@ impl Cache {
     pub fn new(source: Arc<dyn Approvals>) -> Self {
         Self {
             source,
-            entries: Mutex::new(HashMap::new()),
+            entries: Mutex::default(),
         }
+    }
+
+    fn entries(&self) -> MutexGuard<'_, Entries> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Forgets the approval of `client` for `account` in `household`, after a change to it
+    /// was committed: the next lookup reads the stored one.
+    pub fn forget(&self, household: HouseholdId, account: AccountId, client: &ClientId) {
+        let mut entries = self.entries();
+        entries.drops += 1;
+        entries
+            .read
+            .remove(&(household, account, client.as_str().to_owned()));
     }
 
     /// The approval, from the cache while it is younger than [`CACHE_TTL`].
@@ -78,20 +104,22 @@ impl Cache {
         now: Instant,
     ) -> Result<Option<Approval>, Problem> {
         let key = (household, account, client.as_str().to_owned());
-        if let Some((_, approval)) = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&key)
-            .filter(|(read, _)| now.saturating_duration_since(*read) < CACHE_TTL)
-        {
-            return Ok(approval.clone());
-        }
+        let drops = {
+            let entries = self.entries();
+            if let Some((_, approval)) = entries
+                .read
+                .get(&key)
+                .filter(|(read, _)| now.saturating_duration_since(*read) < CACHE_TTL)
+            {
+                return Ok(approval.clone());
+            }
+            entries.drops
+        };
         let approval = self.source.lookup(household, account, client).await?;
-        self.entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(key, (now, approval.clone()));
+        let mut entries = self.entries();
+        if entries.drops == drops {
+            entries.read.insert(key, (now, approval.clone()));
+        }
         Ok(approval)
     }
 }
@@ -148,6 +176,56 @@ impl Approvals for PgApprovals {
                     version: u64::try_from(version).unwrap_or(0),
                 },
             ))
+        })
+    }
+}
+
+/// A member's role changed.
+const MEMBERSHIP_UPDATED: &str = "dev.stube.core.membership.updated";
+/// A membership ended.
+const MEMBERSHIP_REMOVED: &str = "dev.stube.core.membership.removed";
+
+/// The subscriber that ends the unattended choice with the membership it was made in.
+#[must_use]
+pub fn choice_subscriber() -> EventSubscriber {
+    EventSubscriber::new(
+        "core.mcp-unattended-choice",
+        [MEMBERSHIP_UPDATED, MEMBERSHIP_REMOVED],
+        Arc::new(ClearChoice),
+    )
+}
+
+/// Clears the unattended choice of an account that became a guest or left, so a later
+/// promotion or return does not bring it back. Calls meanwhile are held by the live role.
+#[derive(Debug)]
+struct ClearChoice;
+
+impl EventHandler for ClearChoice {
+    fn handle<'a>(
+        &'a self,
+        tx: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            // Judged by the event: the person may already be a member again.
+            let guest = event.data.get("role").and_then(|role| role.as_str()) == Some("guest");
+            if event.type_ != MEMBERSHIP_REMOVED && !guest {
+                return Ok(());
+            }
+            sqlx::query(
+                "UPDATE core.mcp_approvals SET unattended_writes = false \
+                 WHERE household_id = $1 AND account_id = $2 AND unattended_writes \
+                   AND revoked_at IS NULL",
+            )
+            .bind(event.household.uuid())
+            .bind(event.subject.uuid())
+            .execute(tx.conn())
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "could not clear the unattended choice");
+                ErrorCode::new("mcp-approvals").unwrap_or(ErrorCode::PANICKED)
+            })?;
+            Ok(())
         })
     }
 }
@@ -221,6 +299,62 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    /// A source whose first lookup reads the approval, then waits to be let go.
+    struct Slow {
+        approval: Mutex<Option<Approval>>,
+        reading: tokio::sync::Notify,
+        go: tokio::sync::Notify,
+        first: std::sync::atomic::AtomicBool,
+    }
+
+    impl Approvals for Slow {
+        fn lookup(
+            &self,
+            _: HouseholdId,
+            _: AccountId,
+            _: &ClientId,
+        ) -> BoxFuture<'_, Result<Option<Approval>, Problem>> {
+            Box::pin(async move {
+                let approval = self.approval.lock().unwrap().clone();
+                if self.first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    self.reading.notify_one();
+                    self.go.notified().await;
+                }
+                Ok(approval)
+            })
+        }
+    }
+
+    /// A lookup that read the old approval before the change does not bring it back.
+    #[tokio::test]
+    async fn a_late_lookup_does_not_restore_a_forgotten_approval() {
+        let source = Arc::new(Slow {
+            approval: Mutex::new(Some(approval())),
+            reading: tokio::sync::Notify::new(),
+            go: tokio::sync::Notify::new(),
+            first: true.into(),
+        });
+        let cache = Cache::new(source.clone());
+        let (household, account) = (HouseholdId::new(), AccountId::new());
+        let client = ClientId::new("agent");
+        let now = Instant::now();
+
+        let (late, ()) = tokio::join!(cache.lookup(household, account, &client, now), async {
+            source.reading.notified().await;
+            *source.approval.lock().unwrap() = None;
+            cache.forget(household, account, &client);
+            source.go.notify_one();
+        });
+
+        assert_eq!(
+            late.unwrap(),
+            Some(approval()),
+            "it began before the change"
+        );
+        let next = cache.lookup(household, account, &client, now).await;
+        assert_eq!(next.unwrap(), None);
     }
 
     #[tokio::test]

@@ -274,6 +274,17 @@ async fn complete_in_after_cancellation_rolls_back_handler_tx() {
     );
 }
 
+/// The updates of `core.jobs` this connection counts, and how many of them were HOT.
+async fn job_updates(conn: &mut sqlx::PgConnection) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT n_tup_upd, n_tup_hot_upd FROM pg_stat_xact_user_tables \
+         WHERE schemaname = 'core' AND relname = 'jobs'",
+    )
+    .fetch_one(conn)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn heartbeat_update_is_hot() {
     let fx = Fixture::new().await;
@@ -282,23 +293,24 @@ async fn heartbeat_update_is_hot() {
     let job = fx.claim("default", 1).await.remove(0);
 
     let mut tx = fx.db().instance_tx().await.unwrap();
+    // The view also counts what this pooled connection did earlier and has not yet
+    // reported to the server, such as the claim.
+    let (updates_before, hot_before) = job_updates(tx.conn()).await;
     for _ in 0..5 {
         heartbeat(tx.conn(), id, job.claim_token, Duration::from_secs(60))
             .await
             .unwrap()
             .unwrap();
     }
-    let (updates, hot): (i64, i64) = sqlx::query_as(
-        "SELECT n_tup_upd, n_tup_hot_upd FROM pg_stat_xact_user_tables \
-         WHERE schemaname = 'core' AND relname = 'jobs'",
-    )
-    .fetch_one(tx.conn())
-    .await
-    .unwrap();
+    let (updates, hot) = job_updates(tx.conn()).await;
     tx.commit().await.unwrap();
 
-    assert_eq!(updates, 5);
-    assert_eq!(hot, 5, "heartbeats must not touch indexed columns");
+    assert_eq!(updates - updates_before, 5);
+    assert_eq!(
+        hot - hot_before,
+        5,
+        "heartbeats must not touch indexed columns"
+    );
 }
 
 #[tokio::test]

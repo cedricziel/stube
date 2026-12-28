@@ -193,6 +193,14 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   Timer? _hold;
   DateTime? _holdUntil;
 
+  /// While true, requests not sent yet wait.
+  set held(bool value) {
+    _held = value;
+    if (!value) _pump();
+  }
+
+  bool _held = false;
+
   /// Live requests, including cancelled ones whose cancel has not finished.
   int get inFlight => _inFlight;
 
@@ -245,6 +253,28 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
 
   /// Binds this loader to its screen's account and accepted-month ownership.
   void bindScopeGuard(PhotosThumbnailScopeGuard guard) => _scopeGuard = guard;
+
+  /// Moves what is loaded from a replaced month body to the one that replaced
+  /// it, for the renditions both hold, so that their tiles keep their picture.
+  void carry(
+    Map<PhotosLibraryAcceptedMonth, PhotosLibraryAcceptedMonth> replaced,
+  ) {
+    if (_disposed) return;
+    for (final MapEntry(key: id, value: entry) in _entries.entries.toList()) {
+      final scope = replaced[entry.scope];
+      if (scope == null || !scope.containsRendition(id, entry.thumbV)) continue;
+      // A request under way belongs to the old body: the tile asks again.
+      if (entry.job != null) {
+        _drop(id);
+        continue;
+      }
+      _entries[id] = _Entry(entry.item, null, scope, entry.ownerGeneration)
+        ..image = entry.image
+        ..failure = entry.failure
+        ..failureHandled = entry.failureHandled
+        ..wanted = entry.wanted;
+    }
+  }
 
   /// Cancels and evicts work outside the month loader's retained window.
   /// A denied row remains as a tombstone until its accepted body is replaced,
@@ -382,6 +412,18 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     return entry;
   }
 
+  /// The earliest Retry-After still ahead of [now], if any thumbnail waits.
+  DateTime? nextRetryAt(DateTime now) {
+    DateTime? earliest;
+    for (final entry in _entries.values) {
+      final failure = entry.failure;
+      final at = failure is PhotosThumbnailRetryable ? failure.retryAt : null;
+      if (at == null || !at.isAfter(now)) continue;
+      if (earliest == null || at.isBefore(earliest)) earliest = at;
+    }
+    return earliest;
+  }
+
   /// Forgets [assetId]: its image, failure and queued or active work.
   void evict(String assetId) {
     if (_drop(assetId)) _notify();
@@ -457,6 +499,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
 
   void _pump() {
     while (!_disposed &&
+        !_held &&
         _hold == null &&
         _inFlight < maxInFlight &&
         _queue.isNotEmpty) {

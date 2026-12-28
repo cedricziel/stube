@@ -20,13 +20,22 @@ use serde_json::json;
 use stube_sdk::time::OffsetDateTime;
 
 /// Every tool the parity cases drive.
-const CASES: [&str; 6] = [
+const CASES: &[&str] = &[
     "demo_get",
+    "core_backup_status", // system_backup::backup_health_matches_across_first_party_sessions
     "core_whoami",
     "core_list_households",
+    "core_list_household_members",
     "core_resolve",
     "core_search",
     "core_activity",
+    "core_list_notifications",
+    "core_list_shares",
+    "core_share",
+    "core_update_share",
+    "core_unshare",
+    "core_list_my_links",
+    "core_revoke_share_link",
 ];
 
 /// The tools covered by another case or by `tests/api_*` instead.
@@ -165,6 +174,115 @@ async fn households_match_rest() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn household_members_match_rest() {
+    use stube_sdk::db::sqlx;
+
+    let f = fixture().await;
+    let manager = f.new_member().await;
+    f.approve_account(manager).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.accounts SET email = 'private@example.test' WHERE id = $1")
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE core.memberships SET role = 'admin' WHERE household_id = $1 AND account_id = $2",
+    )
+    .bind(f.home)
+    .bind(manager)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let rest = f.rest(&user(&f), "GET", "/api/v1/household/members", None);
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    let members = rest.body["items"].as_array().unwrap();
+    assert_eq!(members.len(), 2);
+    assert!(members.iter().all(|member| member["email"].is_null()));
+    let mcp = f.mcp_call(&agent(&f), "core_list_household_members", &json!({}));
+    assert_eq!(mcp.structured(), &rest.body);
+    assert_eq!(
+        mcp.body["result"]["_meta"]["dev.stube/provenance"]["trust"],
+        "untrusted"
+    );
+    // MCP grants the declared read to an approved core writer (mcp-auth).
+    let write = f.token("agent", "core:write", "/mcp", f.home);
+    let reply = f.mcp_call(&write, "core_list_household_members", &json!({}));
+    assert_eq!(reply.structured(), &rest.body);
+    let rest = f.rest(
+        &f.token_for(manager, "user", "core:read", "/api"),
+        "GET",
+        "/api/v1/household/members",
+        None,
+    );
+    assert!(
+        rest.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["email"] == "private@example.test")
+    );
+    let mcp = f.mcp_call(
+        &f.token_for(manager, "agent", "core:read", "/mcp"),
+        "core_list_household_members",
+        &json!({}),
+    );
+    assert_eq!(mcp.structured(), &rest.body);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn household_members_denied_matches_rest() {
+    let f = fixture().await;
+    let unapproved = f.new_member().await;
+    let reply = f.mcp_call(
+        &f.token_for(unapproved, "agent", "core:read", "/mcp"),
+        "core_list_household_members",
+        &json!({}),
+    );
+    assert_eq!(reply.status, 401, "{}", reply.text);
+    assert!(reply.body.get("result").is_none());
+    let user = f.token("user", "demo:read", "/api", f.home);
+    let agent = f.token("agent", "demo:read", "/mcp", f.home);
+    let rest = f.rest(&user, "GET", "/api/v1/household/members", None);
+    let mcp = f.mcp_call(&agent, "core_list_household_members", &json!({}));
+    for reply in [rest, mcp] {
+        assert_eq!(reply.status, 403, "{}", reply.text);
+        assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn household_members_require_new_approval() {
+    use stube_db::ModuleTxSource;
+    use stube_sdk::scope::{TxScope, TxSource as _};
+
+    let f = fixture().await;
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "roster.test"))
+        .await
+        .unwrap();
+    stube_sdk::db::sqlx::query(
+        "UPDATE core.mcp_approvals SET tool_snapshot = array_remove(tool_snapshot, $1)
+         WHERE household_id = $2 AND account_id = $3",
+    )
+    .bind("core_list_household_members")
+    .bind(f.home)
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let reply = f.mcp_call(&agent(&f), "core_list_household_members", &json!({}));
+    assert_eq!(reply.body["error"]["code"], -32602, "{}", reply.text);
+    assert!(reply.body.get("result").is_none());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn resolve_matches_rest() {
     let f = fixture().await;
     let item = create_item(&f, &user(&f), "Box");
@@ -233,6 +351,54 @@ async fn core_search_denied_returns_no_items() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn owner_link_parity() {
+    use stube_db::ModuleTxSource;
+    use stube_sdk::scope::{TxScope, TxSource as _};
+    let f = fixture().await;
+    let item = item_id(&create_item(&f, &user(&f), "Collection"));
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "links.test"))
+        .await
+        .unwrap();
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+          token_hash, expires_at, created_by, created_at) \
+         VALUES ($1, $2, 'demo/item', $3, 'viewer', $4, now() + interval '1 day', $5, now())",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(f.home)
+    .bind(item.uuid())
+    .bind(&[1_u8; 32][..])
+    .bind(f.account.uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut rest = f.rest(&user(&f), "GET", "/api/v1/share-links?mine=true", None);
+    let mut mcp = f
+        .mcp_call(&agent(&f), "core_list_my_links", &json!({}))
+        .structured()
+        .clone();
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(rest.body["items"][0]["object"]["id"], item.to_string());
+    project(&mut rest.body);
+    project(&mut mcp);
+    assert_eq!(mcp, rest.body);
+    let restricted = f.token("agent", "core:read", "/mcp", f.home);
+    assert_eq!(
+        f.mcp_call(&restricted, "core_list_my_links", &json!({}))
+            .structured(),
+        &json!({"items":[], "next_cursor":null})
+    );
+    let denied = f.token("agent", "demo:read", "/mcp", f.home);
+    let reply = f.mcp_call(&denied, "core_list_my_links", &json!({}));
+    assert_eq!(reply.status, 403, "{}", reply.text);
+    assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn core_activity_matches_rest() {
     let f = Fixture::new().await;
     let item = create_item(&f, &user(&f), "Activity item");
@@ -251,6 +417,86 @@ async fn core_activity_matches_rest() {
     rest_body.as_object_mut().unwrap().remove("id");
     project(&mut mcp_body);
     project(&mut rest_body);
+    assert_eq!(mcp_body, rest_body);
+    f.stop().await;
+}
+
+/// The actor of the newest activity, over REST and over MCP.
+fn activity_actors(f: &Fixture) -> [serde_json::Value; 2] {
+    let rest = f.rest(&user(f), "GET", "/api/v1/activity", None);
+    let mcp = f.mcp_call(&agent(f), "core_activity", &json!({}));
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    [
+        rest.body["orderedItems"][0]["actor"].clone(),
+        mcp.structured()["orderedItems"][0]["actor"].clone(),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn core_activity_names_members_and_nobody_else() {
+    let f = Fixture::new().await;
+    let item = create_item(&f, &user(&f), "Activity item");
+    let object = item_id(&item);
+    let now = OffsetDateTime::now_utc();
+    let member = f.new_member().await;
+    f.seed_activity_by(member, &object, now).await;
+    for actor in activity_actors(&f) {
+        assert_eq!(actor["name"], "Other", "{actor}");
+    }
+
+    f.leave_home(member).await;
+    for actor in activity_actors(&f) {
+        assert_eq!(actor.get("name"), None, "a former member: {actor}");
+    }
+
+    let stranger = f.stranger().await;
+    f.seed_activity_by(stranger, &object, now + time::Duration::seconds(1))
+        .await;
+    for actor in activity_actors(&f) {
+        assert!(
+            actor["id"]
+                .as_str()
+                .unwrap()
+                .contains(&stranger.to_string())
+        );
+        assert_eq!(actor.get("name"), None, "another household: {actor}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn core_list_notifications_matches_rest() {
+    let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+    let note = f.seed_search_note("Seen", "body").await;
+    for subject in [Some(&note), None] {
+        notify(&f, f.account, subject).await;
+    }
+    let token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+
+    let reader = f.token("user", "core:read notes:read", "/api", f.home);
+    let rest = f.rest(&reader, "GET", "/api/v1/notifications?unread=true", None);
+    let mcp = f.mcp_call(&token, "core_list_notifications", &json!({"unread": true}));
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert_eq!(
+        rest.body["items"].as_array().unwrap().len(),
+        2,
+        "{}",
+        rest.text
+    );
+    assert_eq!(rest.body["unread_count"], 2);
+    let mut mcp_body = mcp.structured().clone();
+    let mut rest_body = rest.body;
+    // The note resolver stamps the time of the call.
+    for body in [&mut mcp_body, &mut rest_body] {
+        for item in body["items"].as_array_mut().unwrap() {
+            if let Some(subject) = item["subject"].as_object_mut() {
+                subject.remove("updated_at");
+            }
+        }
+    }
     assert_eq!(mcp_body, rest_body);
     f.stop().await;
 }
@@ -307,8 +553,49 @@ async fn no_search_admin_tools_listed() {
     f.stop().await;
 }
 
+/// One unread notice of kind `notes.new` for `recipient`, as a module would have sent it.
+async fn notify(
+    f: &Fixture,
+    recipient: stube_sdk::AccountId,
+    subject: Option<&stube_sdk::GlobalId>,
+) -> uuid::Uuid {
+    f.seed_notification(recipient, "notes.new", subject).await
+}
+
 mod mcp {
     mod tests {
+        #[tokio::test(flavor = "multi_thread")]
+        async fn agent_sees_only_its_accounts_notifications() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            super::super::notify(&f, f.account, None).await;
+            let other = f
+                .other_member_agent_token("core:read notes:read", "/mcp")
+                .await;
+
+            let response = f.mcp_call(&other, "core_list_notifications", &json!({}));
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.structured()["items"], json!([]));
+            assert_eq!(response.structured()["unread_count"], 0);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn agent_does_not_see_a_hidden_item() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let note = f.seed_search_note("Private", "body").await;
+            super::super::notify(&f, f.account, Some(&note)).await;
+            f.unshare_note(&note).await;
+            let token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+
+            let response = f.mcp_call(&token, "core_list_notifications", &json!({}));
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.structured()["items"], json!([]));
+            assert_eq!(response.structured()["unread_count"], 0);
+            f.stop().await;
+        }
+
         use super::super::parity::{Fixture, SearchNotes, create_item, item_id};
         use serde_json::json;
         use stube_sdk::time::Duration;

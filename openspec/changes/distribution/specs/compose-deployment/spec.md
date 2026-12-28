@@ -46,7 +46,7 @@ Services SHALL declare `depends_on` with conditions: `upgrade` waits for `db` `s
 
 ### Requirement: Every long-running service has a health check
 
-`db` SHALL use `pg_isready`; `stube` SHALL use `stube healthcheck`; `ml` SHALL use `stube-ml healthcheck`; `backup` SHALL use `stube backup healthcheck`. Each SHALL set `interval`, `timeout`, `retries` and a `start_period` that covers the service's slowest normal start (60 seconds for `stube`, 120 seconds for `ml`).
+`db` SHALL use `pg_isready` over TCP, because the first-run server of the image listens on its socket only; `stube` SHALL use `stube healthcheck`; `ml` SHALL use `stube-ml healthcheck`; `backup` SHALL use `stube backup healthcheck`. Each SHALL set `interval`, `timeout`, `retries` and a `start_period` that covers the service's slowest normal start (60 seconds for `stube`, 120 seconds for `ml`).
 
 #### Scenario: Healthy stack
 
@@ -100,9 +100,9 @@ Every Stube service (`upgrade`, `stube`, `ml-models`, `ml`, `backup`, `geo-data`
 - **WHEN** `docker compose stop stube` runs while a request is in flight and `server.shutdown_timeout` is 30 seconds
 - **THEN** the container exits with status 0 and not 137
 
-### Requirement: State lives in five named volumes
+### Requirement: State and backup credentials live in separate named volumes
 
-The stack SHALL declare the volumes `db` (`/var/lib/postgresql/data`), `data` (`/data`: blob tree, staging, scratch, setup token), `keys` (`/keys`: `master.key` and the generated credentials under `/keys/db`), `backups` (`/backups`) and `models` (`/models`). `server.data_dir` SHALL be `/data`, `blobs.path` `/data/blobs` and `blobs.staging_dir` `/data/staging` (one file system, as blob-storage requires for atomic publish), and `server.master_key_file` `/keys/master.key`.
+The stack SHALL declare the volumes `db` (`/var/lib/postgresql/data`), `data` (`/data`: blob tree, staging, scratch, setup token), `keys` (`/keys`: `master.key` and application login in `/keys/db`), `backups` (`/backups`), `models` (`/models`) and `backup_keys`. `server.data_dir` SHALL be `/data`, `blobs.path` `/data/blobs` and `blobs.staging_dir` `/data/staging` (one file system, as blob-storage requires for atomic publish), and `server.master_key_file` `/keys/master.key`.
 
 #### Scenario: Volume ownership from the image
 
@@ -126,7 +126,7 @@ The stack SHALL declare the volumes `db` (`/var/lib/postgresql/data`), `data` (`
 
 ### Requirement: Volumes are mounted with the least access each service needs
 
-`ml` SHALL mount `models` read-only. `backup` SHALL mount `data` and `keys` read-only. `stube` SHALL mount `backups` read-only so it can read backup manifests for the upgrade guard and the admin status, and SHALL be unable to write there.
+`ml` SHALL mount `models` read-only. `backup` SHALL mount `data` and `backup_keys` read-only. Only upgrade and backup SHALL mount `backup_keys`. The scheduler SHALL NOT mount `keys`. `stube` SHALL mount `backups` read-only so it can read backup manifests for the admin status, and SHALL be unable to write there.
 
 #### Scenario: Model volume read-only for the worker
 
@@ -233,12 +233,34 @@ The published port SHALL bind `${STUBE_BIND:-127.0.0.1}:${STUBE_PORT:-8080}`. `s
 
 ### Requirement: Upgrading a Compose host is pull and up
 
-An operator SHALL upgrade by changing `STUBE_VERSION` (or the pinned digests) in `.env` and running `docker compose pull && docker compose up -d`; the `upgrade` one-shot then performs the pre-upgrade backup and migration (see the upgrades capability). Downgrading by tag alone SHALL be refused by the server with the "database newer than binary" error.
+An operator SHALL upgrade by changing `STUBE_VERSION` (or the pinned digests) in `.env` and running `docker compose pull && docker compose up -d`. The `upgrade` one-shot provisions the database roles and runs `stube upgrade` before the server migrates (see the upgrades capability). Downgrading by tag alone SHALL be refused by the server with the "database newer than binary" error.
 
 #### Scenario: Upgrade
 
 - **WHEN** an operator bumps the version and runs `pull` and `up -d`
-- **THEN** `upgrade` runs, writes a pre-upgrade backup set, migrates and exits 0, then `stube` starts on the new image
+- **THEN** `upgrade` writes a database-only pre-upgrade set to the destination and exits 0, then `stube` starts on the new image and migrates
+
+#### Scenario: Where the copy step finds its inputs
+
+- **WHEN** `compose.backup.yaml` is applied
+- **THEN** the destination is mounted into `upgrade` at `/destination` with `STUBE_BACKUP__DIR` naming it, and without the overlay no destination is configured
+- **AND** the backup login is read from `backup_keys` for that command alone, because the recovery overlay runs `restore` on the same service with the application login
+- **AND** `STUBE_UPGRADE__WITHOUT_COPY` reaches the command from `.env`
+
+#### Scenario: Upgrade without a destination
+
+- **WHEN** no destination is configured and an operator runs `up -d` on a newer image
+- **THEN** `upgrade` logs that the update runs without a copy and exits 0, and `stube` starts
+
+#### Scenario: Destination that cannot take the copy
+
+- **WHEN** the destination is configured but its marker is missing, it is full or unreachable
+- **THEN** `upgrade` exits 2 naming the cause, `stube` never starts, the database and files are unchanged, and the server may be down because Compose replaces its container when the image changed, unless `STUBE_UPGRADE__WITHOUT_COPY=true` is set
+
+#### Scenario: The step run on its own before `up`
+
+- **WHEN** the destination cannot take the copy and an operator runs `docker compose run --rm --no-deps upgrade` before `up -d`
+- **THEN** the step exits 2 naming the cause, the running server's container is untouched and keeps answering, and `up -d` is never run
 
 #### Scenario: Tag downgrade
 

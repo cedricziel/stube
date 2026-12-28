@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from "svelte";
+  import { keepFresh, LIST_MS } from "./fresh.ts";
+  import { onMount, tick, untrack, type Snippet } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
@@ -7,19 +8,27 @@
   import {
     albumPath,
     ALBUMS_PATH,
-    countLabel,
     listAlbums,
+    listEvery,
+    LIST_PAGE,
+    listShared,
     MY_ALBUMS,
+    newLabel,
+    ownCaption,
+    readProblem,
     SHARED_WITH_ME,
     stamp,
     type AlbumDetail,
     type AlbumRoute,
     type AlbumSummary,
   } from "./albums.ts";
-  import AlbumDetailScreen from "./AlbumDetail.svelte";
+  import NewCount from "./NewCount.svelte";
   import AlbumGrid from "./AlbumGrid.svelte";
-  import NewAlbumDialog from "./NewAlbumDialog.svelte";
+  import { offersDownload } from "./save-original.ts";
+  import Lazy from "./Lazy.svelte";
+  import NewAlbum from "./NewAlbum.svelte";
   import SharedAlbums from "./SharedAlbums.svelte";
+  import { formerNames, listLeftBehind, type LeftBehindAlbum } from "./left-behind.ts";
 
   let {
     ctx,
@@ -29,6 +38,9 @@
     onnavigate,
     openFile,
     onannounce,
+    onchange,
+    phones,
+    phonesFirst = false,
   }: {
     /** The window's context, for what the shared components need of it. */
     ctx: ModuleContext;
@@ -42,12 +54,39 @@
     openFile: (fileId: string) => Promise<void>;
     /** Says something through the page's status region. */
     onannounce: (message: string) => void;
+    /** Something that the lists show may have changed. */
+    onchange?: () => void;
+    /** The way to the phone backups, where the window has no sidebar to hold it. */
+    phones?: Snippet | undefined;
+    /** Puts `phones` above the covers instead of after them. */
+    phonesFirst?: boolean;
   } = $props();
 
   let section: HTMLElement | undefined = $state();
   let creating = $state(false);
+  let detailPart = $state.raw<typeof import("./AlbumDetail.svelte")>();
   /** Which list the list screen shows; it stays while an album is open, so Back returns to it. */
-  let listing: "mine" | "shared" = $state("mine");
+  let listing: "mine" | "shared" | "left" = $state("mine");
+  /** The member picked a list; where they start is then no longer decided for them. */
+  let chosen = false;
+
+  /**
+   * Whether a member without an album of their own has one shared with them, which is what they
+   * came for. A failure says nothing, and they stay.
+   */
+  async function onlyShared(): Promise<boolean> {
+    await sharedReading;
+    // Not once they picked a list while this was read.
+    return (shared.items?.length ?? 0) > 0 && !chosen;
+  }
+
+  /** Shared albums of people who left; only a household owner asks, and only they can end them. */
+  const householdOwner = untrack(
+    () => ctx.session.kind === "user" && ctx.session.role === "owner",
+  );
+  let leftBehind: readonly LeftBehindAlbum[] = $state([]);
+  let formers: ReadonlyMap<string, string> = $state(new Map());
+  let leftEntry: HTMLElement | undefined = $state();
 
   let items: readonly AlbumSummary[] = $state([]);
   let nextCursor: string | null = $state(null);
@@ -58,6 +97,119 @@
   let heading: HTMLElement | undefined = $state();
   let moreArea: HTMLElement | undefined = $state();
 
+  /** When the member saw an album in this window, on the clock of `stamp`. */
+  const seenAt = new SvelteMap<string, number>();
+  /**
+   * The albums shared with the member, as of the read sent at `sentAt`: the tiles and the switch's
+   * number both come from it, so they cannot disagree.
+   */
+  let shared: { items: readonly AlbumSummary[] | null; sentAt: number } = $state.raw({
+    items: null,
+    sentAt: 0,
+  });
+  let sharedProblem: ProblemError | null = $state(null);
+  let sharedReading: Promise<unknown> = Promise.resolve();
+  /** Every album of the member, for the switch's number: the list on screen holds only some. */
+  let mine: { items: readonly AlbumSummary[]; sentAt: number } = $state.raw({ items: [], sentAt: 0 });
+  /** An album of their own, against the read that listed it last. */
+  const ownMarker = (album: AlbumSummary, readAt: number): string | null =>
+    (seenAt.get(album.id) ?? 0) > readAt ? null : newLabel(album);
+  const newMineCount = $derived.by(() => {
+    const marks = new SvelteMap(mine.items.map((album) => [album.id, ownMarker(album, mine.sentAt)]));
+    for (const album of items) {
+      const readAt = seen[album.id]?.readAt ?? 0;
+      if (!marks.has(album.id) || readAt >= mine.sentAt) marks.set(album.id, ownMarker(album, readAt));
+    }
+    return [...marks.values()].filter((mark) => mark !== null).length;
+  });
+  /** A failure keeps the last number: the list itself says what is wrong. */
+  async function readMine(): Promise<boolean> {
+    const sentAt = stamp();
+    try {
+      const found = await listEvery(api, controller.signal, "owned", LIST_PAGE);
+      if (sentAt > mine.sentAt) mine = { items: found, sentAt };
+      return true;
+    } catch {
+      return controller.signal.aborted;
+    }
+  }
+
+  const sharedMarker = (album: AlbumSummary): string | null =>
+    (seenAt.get(album.id) ?? 0) > shared.sentAt ? null : newLabel(album);
+  const newSharedCount = $derived(
+    shared.items?.filter((album) => sharedMarker(album) !== null).length ?? 0,
+  );
+
+  /** Reads what the list on screen shows again, for what others did meanwhile. */
+  async function check(): Promise<boolean> {
+    if (route.kind !== "list" || listing === "left") return true;
+    const [own, all, others] = await Promise.all([
+      listing === "mine" ? refreshOwn() : true,
+      readMine(),
+      readShared(),
+    ]);
+    return own && all && others;
+  }
+
+  /**
+   * Reads the pages the member has loaded again. Left alone while anything else is at work on the
+   * list, and dropped when something was meanwhile. It brings the counts too, also those that
+   * could not be read before.
+   */
+  async function refreshOwn(): Promise<boolean> {
+    const settled = () => status === "ready" && more !== "loading" && pending.size === 0;
+    if (!settled()) return true;
+    const before = items;
+    const sentAt = stamp();
+    const found = new SvelteMap<string, AlbumSummary>();
+    let cursor: string | null = null;
+    let pages = 0;
+    try {
+      do {
+        const page = await listAlbums(api, cursor, controller.signal);
+        for (const item of page.items) found.set(item.id, item);
+        cursor = page.nextCursor;
+        pages += 1;
+      } while (cursor !== null && pages < pagesLoaded);
+    } catch {
+      return false;
+    }
+    if (controller.signal.aborted || items !== before || !settled()) return true;
+    const fresh = [...found.values()];
+    read(fresh);
+    items = fresh;
+    nextCursor = cursor;
+    pagesLoaded = Math.max(1, pages);
+    for (const item of fresh) {
+      if (sentAt <= (dirty.get(item.id) ?? sentAt)) continue;
+      dirty.delete(item.id);
+      unavailable.delete(item.id);
+    }
+    // An album this read listed first may have changed while it was out.
+    distrust(fresh, sentAt);
+    return true;
+  }
+
+  /** A failure keeps what is there; with nothing there, the list says so. */
+  async function readShared(): Promise<boolean> {
+    const sentAt = stamp();
+    try {
+      const items = await listShared(api, controller.signal);
+      if (sentAt > shared.sentAt) shared = { items, sentAt };
+      sharedProblem = null;
+      return true;
+    } catch (error) {
+      if (controller.signal.aborted) return true;
+      if (shared.items === null)
+        sharedProblem ??= readProblem(error, "The albums could not be loaded");
+      return false;
+    }
+  }
+
+  const refreshShared = (): void => {
+    sharedReading = readShared();
+  };
+
   const controller = new AbortController();
   const stop = () => {
     controller.abort();
@@ -66,19 +218,44 @@
   let listStarted = false;
   onMount(() => {
     signal.addEventListener("abort", stop);
+    const stopFresh = keepFresh(check, LIST_MS);
     return () => {
+      stopFresh();
       signal.removeEventListener("abort", stop);
       stop();
     };
   });
+
+  /** Nobody asked for them, so a failure only leaves their entry out. */
+  async function loadLeftBehind(): Promise<void> {
+    try {
+      const found = await listLeftBehind(api, controller.signal);
+      if (found.length > 0) formers = await formerNames(api, controller.signal);
+      leftBehind = found;
+    } catch {
+      leftBehind = [];
+    }
+  }
+
+  async function backFromLeftBehind(): Promise<void> {
+    listing = "mine";
+    await tick();
+    (
+      leftEntry?.querySelector<HTMLElement>("button") ??
+      section?.querySelector<HTMLElement>("[data-albums-heading]")
+    )?.focus();
+  }
 
   $effect(() => {
     if (route.kind !== "list") {
       returnTo = route.kind === "detail" ? route.id : "";
       return;
     }
+    untrack(refreshShared);
+    void untrack(readMine);
     if (!listStarted) {
       listStarted = true;
+      if (householdOwner) void loadLeftBehind();
       untrack(() => {
         void load();
       });
@@ -136,6 +313,7 @@
       items = page.items;
       nextCursor = page.nextCursor;
       pagesLoaded = 1;
+      if (page.items.length === 0 && !chosen && (await onlyShared())) listing = "shared";
       status = "ready";
       distrust(page.items, sentAt);
     } catch (error) {
@@ -254,14 +432,31 @@
     const outstanding = (pending.get(albumId) ?? 1) - 1;
     if (outstanding > 0) pending.set(albumId, outstanding);
     else pending.delete(albumId);
-    // Whether or not the list holds the album yet: a page that was sent before this is stale.
-    if (changed) changedAt[albumId] = stamp();
-    if (changed && items.some((item) => item.id === albumId)) {
+    if (changed) outdated(albumId);
+    // The last removal out for an album that is still unknown ends the wait, whatever it did: it
+    // may have been the one that kept an earlier change from being read.
+    if (dirty.has(albumId) && route.kind === "list") void refreshCounts();
+  }
+
+  /**
+   * What the list shows of `albumId` is no longer current. Noted whether or not the list holds the
+   * album yet: a page that was sent before this is stale.
+   */
+  function outdated(albumId: string): void {
+    if (controller.signal.aborted) return;
+    changedAt[albumId] = stamp();
+    if (items.some((item) => item.id === albumId)) {
       dirty.set(albumId, changedAt[albumId] ?? stamp());
       unavailable.delete(albumId);
     }
-    // The last removal out for an album that is still unknown ends the wait, whatever it did: it
-    // may have been the one that kept an earlier change from being read.
+  }
+
+  /**
+   * A share of `albumId` changed, or photos were added to it; the answer can arrive after the member
+   * is back on the list.
+   */
+  function albumChanged(albumId: string): void {
+    outdated(albumId);
     if (dirty.has(albumId) && route.kind === "list") void refreshCounts();
   }
 
@@ -329,12 +524,16 @@
     if (behind && route.kind === "list" && !controller.signal.aborted) void refreshCounts();
   }
 
-  /** The fresh entry's count goes in place; its words too, when the read is newer than the entry. */
+  /**
+   * The fresh entry's count goes in place, and whether it is shared: both come from list reads alone,
+   * and `refreshCounts` lets no read through that was sent before the last change to them settled.
+   * Its words go in place too, when the read is newer than the entry.
+   */
   function countRead(fresh: AlbumSummary, sentAt: number): void {
     const entry = seen[fresh.id];
     const newer = entry !== undefined && sentAt > entry.readAt;
     items = items.map((held) =>
-      held.id !== fresh.id ? held : newer ? fresh : { ...held, count: fresh.count },
+      held.id !== fresh.id ? held : newer ? fresh : { ...held, count: fresh.count, shared: fresh.shared },
     );
     if (newer) seen[fresh.id] = { revision: null, readAt: stamp() };
   }
@@ -391,20 +590,49 @@
 {/snippet}
 
 {#if route.kind !== "list"}
-  <AlbumDetailScreen
-    {ctx}
-    {api}
-    signal={controller.signal}
-    id={route.kind === "detail" ? route.id : null}
+  <!-- Its own download: the timeline and the list have no use for it. -->
+  <Lazy
+    load={async () => (detailPart = await import("./AlbumDetail.svelte"))}
+    loaded={detailPart}
     onback={() => {
       onnavigate(ALBUMS_PATH);
     }}
-    {openFile}
-    {onannounce}
-    onedited={edited}
-    onremovalstart={removalStart}
-    onremovalsettled={removalSettled}
-  />
+  >
+    {#snippet children({ default: AlbumDetailScreen })}
+        <AlbumDetailScreen
+          {ctx}
+          {api}
+          signal={controller.signal}
+          id={route.kind === "detail" ? route.id : null}
+          onback={() => {
+            onnavigate(ALBUMS_PATH);
+          }}
+          {openFile}
+          {onannounce}
+          onedited={(album: AlbumDetail, sentAt: number) => {
+            edited(album, sentAt);
+            onchange?.();
+          }}
+          onremovalstart={removalStart}
+          onremovalsettled={(id: string, changed: boolean) => {
+            removalSettled(id, changed);
+            onchange?.();
+          }}
+          onsharechange={(id: string) => {
+            albumChanged(id);
+            onchange?.();
+          }}
+          onadded={(id: string) => {
+            albumChanged(id);
+            onchange?.();
+          }}
+          onseen={(id: string) => {
+            seenAt.set(id, stamp());
+            onchange?.();
+          }}
+        />
+    {/snippet}
+  </Lazy>
 {:else}
 <section
   bind:this={section}
@@ -412,30 +640,72 @@
   aria-label="Albums"
   aria-busy={status === "loading" || undefined}
 >
+  {#if listing === "left"}
+    <Lazy load={() => import("./LeftBehindAlbums.svelte")} onback={backFromLeftBehind}>
+      {#snippet children({ default: LeftBehindAlbums })}
+      <LeftBehindAlbums
+        {api}
+        signal={controller.signal}
+        albums={leftBehind}
+        names={formers}
+        onback={backFromLeftBehind}
+        ondeleted={(id: string) => {
+          leftBehind = leftBehind.filter((album) => album.id !== id);
+        }}
+        {onannounce}
+      />
+      {/snippet}
+    </Lazy>
+  {:else}
   <div class="head">
     <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
-    {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
+    <div class="actions">
+      {#if offersDownload(ctx)}
+        <Lazy load={() => import("./AlbumReview.svelte")}>
+          {#snippet children({ default: AlbumReview })}
+            <AlbumReview {ctx} signal={controller.signal} {onnavigate} />
+          {/snippet}
+        </Lazy>
+      {/if}
+      {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
+    </div>
   </div>
   <div class="switch" role="group" aria-label="Albums to show">
     <Button
       variant={listing === "mine" ? "secondary" : "quiet"}
       aria-pressed={listing === "mine"}
       onclick={() => {
+        chosen = true;
         listing = "mine";
-      }}>{MY_ALBUMS}</Button
+        void readMine();
+        void refreshOwn();
+      }}
+      >{MY_ALBUMS}<NewCount count={newMineCount} /></Button
     >
     <Button
       variant={listing === "shared" ? "secondary" : "quiet"}
       aria-pressed={listing === "shared"}
       onclick={() => {
+        chosen = true;
         listing = "shared";
-      }}>{SHARED_WITH_ME}</Button
+        refreshShared();
+      }}
+      >{SHARED_WITH_ME}<NewCount count={newSharedCount} /></Button
     >
   </div>
+  {#if phones && phonesFirst}<div class="phones">{@render phones()}</div>{/if}
+
   {#if listing === "shared"}
     <SharedAlbums
       {api}
       signal={controller.signal}
+      items={shared.items}
+      problem={sharedProblem}
+      onretry={() => {
+        sharedProblem = null;
+        refreshShared();
+      }}
+      marker={sharedMarker}
       onopen={(id: string) => {
         onnavigate(albumPath(id));
       }}
@@ -465,7 +735,9 @@
           ? "Count unavailable"
           : dirty.has(album.id) || pending.has(album.id)
             ? "Updating count…"
-            : countLabel(album.count)}
+            : ownCaption(album)}
+      marker={(album: AlbumSummary) =>
+        ownMarker(album, seen[album.id]?.readAt ?? 0)}
     />
     {#if more === "error" && moreProblem}
       <p class="more-problem">{moreProblem.title}</p>
@@ -476,14 +748,29 @@
       </div>
     {/if}
   {/if}
+  {#if listing === "mine" && status === "ready" && leftBehind.length > 0}
+    <div class="more" bind:this={leftEntry}>
+      <Button
+        variant="quiet"
+        onclick={() => {
+          listing = "left";
+        }}>Albums left behind ({leftBehind.length})</Button
+      >
+    </div>
+  {/if}
+  {#if phones && !phonesFirst}<div class="phones">{@render phones()}</div>{/if}
+  {/if}
 </section>
 {/if}
 
-<NewAlbumDialog
+<NewAlbum
   bind:open={creating}
   {api}
   signal={controller.signal}
-  oncreated={inserted}
+  oncreated={(album: AlbumSummary) => {
+    inserted(album);
+    onchange?.();
+  }}
   onfocus={focusAlbum}
   onfailed={onannounce}
 />
@@ -499,14 +786,36 @@
     overflow-y: auto;
   }
   .head {
+    container: head / inline-size;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
   }
-  .switch {
+  .actions {
     display: flex;
     gap: var(--space-2);
+    margin-inline-start: auto;
+    white-space: nowrap;
+  }
+  /* Flush with the album titles. */
+  .phones :global(.line) {
+    padding-inline: 0;
+  }
+  /* A label and its number stay on one line; on a phone the buttons give up padding to fit. */
+  .switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .switch :global(button) {
+    white-space: nowrap;
+  }
+  @media (max-width: 480px) {
+    .switch :global(button) {
+      padding-inline: var(--space-2);
+    }
   }
   .heading {
     margin: 0;

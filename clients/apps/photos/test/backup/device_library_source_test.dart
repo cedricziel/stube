@@ -1,6 +1,7 @@
 // The library source a real phone gets, over its method channels mocked at the
 // binary messenger: what it lists, it must be able to read.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
@@ -44,6 +45,7 @@ final class _Item {
 final kitCalls = <String>[];
 var exportFails = false;
 var unrendered = false;
+var exportProgress = 0;
 
 /// PhotoKit as the plugin serves it, over the same items as the channel.
 final class _Kit implements PhotoKit {
@@ -59,7 +61,14 @@ final class _Kit implements PhotoKit {
   Future<bool> isEdited(AssetEntity entity) async => _item(entity).edit != null;
 
   @override
-  Future<File?> originalFile(AssetEntity entity) async {
+  Future<File?> originalFile(
+    AssetEntity entity, {
+    void Function()? onProgress,
+  }) async {
+    for (var i = 0; i < exportProgress; i++) {
+      await Future<void>.delayed(Duration.zero);
+      onProgress?.call();
+    }
     if (exportFails) throw PlatformException(code: 'iCloud');
     final item = _item(entity);
     return _export(item.name, item.original);
@@ -69,6 +78,7 @@ final class _Kit implements PhotoKit {
   Future<File?> currentFile(
     AssetEntity entity, {
     required bool pairedVideo,
+    void Function()? onProgress,
   }) async {
     if (exportFails) throw PlatformException(code: 'iCloud');
     final item = _item(entity);
@@ -113,6 +123,7 @@ void main() {
     kitCalls.clear();
     exportFails = false;
     unrendered = false;
+    exportProgress = 0;
     messenger.setMockMethodCallHandler(_plugin, (call) async {
       final arguments = call.arguments is Map
           ? call.arguments as Map
@@ -233,6 +244,27 @@ void main() {
     library = [_Item('A/L0/001', 'IMG_1.HEIC')..original = 'x' * 200000];
 
     await source().open('A/L0/001', 'photo').first;
+
+    expect(exports.listSync(), isEmpty);
+  });
+
+  test('download_progress_comes_through_as_empty_chunks', () async {
+    library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+    exportProgress = 3;
+
+    final chunks = await source().open('A/L0/001', 'photo').toList();
+
+    expect(chunks.take(3), everyElement(isEmpty));
+    expect(utf8.decode(chunks.expand((c) => c).toList()), 'original');
+    expect(exports.listSync(), isEmpty);
+  });
+
+  test('a_read_given_up_while_downloading_deletes_the_late_file', () async {
+    library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+    exportProgress = 3;
+
+    await source().open('A/L0/001', 'photo').first;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
 
     expect(exports.listSync(), isEmpty);
   });

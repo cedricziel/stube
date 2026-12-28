@@ -103,9 +103,21 @@ async fn setup_creates_admin_and_household_once() {
     let file = fx.data_dir.path().join("setup-token");
     let token = std::fs::read_to_string(&file).unwrap().trim().to_owned();
 
-    assert_eq!(
-        get(&pages, &format!("/setup?token={token}")).await,
-        StatusCode::OK
+    let form = pages
+        .clone()
+        .oneshot(
+            request(Method::GET, &format!("/setup?token={token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(form.status(), StatusCode::OK);
+    let form = form.into_body().collect().await.unwrap().to_bytes();
+    let form = std::str::from_utf8(&form).unwrap();
+    assert!(
+        form.contains(r#"<p class="intro">Create the first account for this Stube.</p>"#),
+        "{form}"
     );
     let response = pages
         .clone()

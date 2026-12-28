@@ -13,6 +13,7 @@ import 'package:photos/main.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
 
+import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
 
@@ -206,7 +207,7 @@ void main() {
     writes = 0;
     await tester.pumpWidget(
       StubeApp(
-        httpClient: httpClient ?? silentNetwork(),
+        httpClient: NoNewCounts(httpClient ?? silentNetwork()),
         browser: browser,
         openStorage: phone.open,
         secrets: phone.secrets,
@@ -448,6 +449,8 @@ void main() {
     expect(stored()['account'], bea.record.accountKey);
     await tester.pumpWidget(const SizedBox());
     // The closed app runs on the test clock: without this its refresh keeps the account's lock.
+    await elapse(tester);
+    // The count of new albums asks for a token of its own, after the screen's.
     await elapse(tester);
     await start(
       tester,
@@ -2390,6 +2393,8 @@ void main() {
     );
     await albums(tester);
     await settle(tester);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await settle(tester);
     expect(find.text('Retry in 30 s'), findsOneWidget);

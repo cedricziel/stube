@@ -120,6 +120,10 @@ export function isModulePath(path) {
  * `receive` is what `window.__stubeBridgeReply` calls.
  */
 export function createTransport(channel) {
+  // Taken before a module runs, so that it cannot put its own in their place and read along.
+  // For the same reason a message has no prototype: a `toJSON` there would see it.
+  const { stringify } = JSON;
+  const post = channel.postMessage.bind(channel);
   let next = 0;
   const pending = new Map();
   const warned = new Set();
@@ -134,7 +138,7 @@ export function createTransport(channel) {
       const id = ++next;
       return new Promise((resolve, reject) => {
         pending.set(id, { method, resolve, reject });
-        channel.postMessage(JSON.stringify({ id, method, args }));
+        post(stringify({ __proto__: null, id, method, args }));
       });
     },
     /** For calls whose contract has no result: reports a refusal instead of dropping it. */
@@ -158,12 +162,24 @@ export function createTransport(channel) {
 }
 
 /** `ctx.api` (design D16): same-origin requests with the session cookie, CSRF and idempotency. */
-export function createApi({ origin, fetch, csrfToken, newKey, onUnauthenticated }) {
+export function createApi({ origin, fetch, accountId, householdId, newKey, onUnauthenticated }) {
   async function send(path, init, method) {
     const unsafe = !SAFE_METHODS.has(method);
     const headers = new Headers(init.headers);
     if (unsafe) {
-      headers.set("X-Stube-CSRF", csrfToken());
+      // Another webview's handoff replaces the shared cookie. Bind this write to the
+      // current cookie only if it still represents the identity verified at mount.
+      const response = await fetch("/bff/session", { credentials: "same-origin", signal: init.signal });
+      if (!response.ok) return response;
+      const current = await response.json();
+      if (
+        current?.account_id !== accountId ||
+        current.household_id !== householdId ||
+        typeof current.csrf_token !== "string" ||
+        !current.csrf_token
+      )
+        throw new Error("The web session no longer matches this module");
+      headers.set("X-Stube-CSRF", current.csrf_token);
       if (!headers.has("Idempotency-Key")) headers.set("Idempotency-Key", newKey());
     }
     const request = { ...init, method, headers, credentials: "same-origin" };
@@ -307,6 +323,7 @@ export function createContext(deps) {
       resolve: (ids) => transport.send("objects.resolve", { ids: [...ids] }),
       // Only the id crosses: the app looks the object up, reads its bytes with its own session and
       // owns the dialog. A save asked without a tap or click is refused before it leaves the page.
+      folderArchives: deps.folderArchives === true,
       save: (idOrRef) => {
         if (globalThis.navigator?.userActivation?.isActive === false)
           return Promise.reject(Object.assign(new Error("A save needs a tap"), { code: "not-allowed" }));
@@ -499,7 +516,8 @@ export async function startHost(env) {
   const api = createApi({
     origin: env.origin ?? location.origin,
     fetch,
-    csrfToken: () => info.csrf_token,
+    accountId: info.account_id,
+    householdId: info.household_id,
     newKey: () => `"${crypto.randomUUID()}"`,
     onUnauthenticated: () => {
       transport.notify("unauthenticated");
@@ -510,6 +528,7 @@ export async function startHost(env) {
     signal: abort.signal,
     module: config.module,
     contractVersion: config.contractVersion,
+    folderArchives: config.folderArchives,
     windowId: `w_${crypto.randomUUID()}`,
     session: () => session,
     api,
@@ -571,7 +590,10 @@ export async function startHost(env) {
 
 /** Wires the page to the app: the channel, the push entry point and the reply entry point. */
 export async function boot(global = globalThis) {
-  const config = JSON.parse(global.document.getElementById("stube-host").textContent);
+  const source = global.document.getElementById("stube-host");
+  const { linkKey, ...config } = JSON.parse(source.textContent);
+  // The module must not find the key: with it, a script could call or write without a tap.
+  source.remove();
   const transport = createTransport(global.StubeBridge);
   global.__stubeBridgeReply = (id, reply) => {
     transport.receive(id, reply);
@@ -594,6 +616,22 @@ export async function boot(global = globalThis) {
       else if (type === "unmount") await host.unmount();
     });
   };
+  // The app has one page. A link that asks for a new window opens where the app sends any other
+  // link out, and a request for a second window would be refused on some phones.
+  // A navigation does not tell the app whether a person or a script asked for it, so the app
+  // refuses calls and mails there. Only a real tap or key press on a link asks for them here.
+  global.addEventListener(
+    "click",
+    (event) => {
+      const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
+      link?.removeAttribute("target");
+      if (!link || !/^(?:tel|mailto):/i.test(link.href)) return;
+      event.preventDefault();
+      if (!event.isTrusted) return;
+      transport.notify("links.open", { __proto__: null, url: link.href, key: linkKey });
+    },
+    true,
+  );
   global.addEventListener("pagehide", () => {
     void starting.then((host) => host?.unmount());
   });

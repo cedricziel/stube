@@ -479,6 +479,21 @@ fn tool_call(tool: &str) -> Request<Body> {
 struct ItemDispatch;
 
 impl stube_mcp::pipeline::Dispatch for ItemDispatch {
+    fn read_resource<'a>(
+        &'a self,
+        _: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        id: stube_sdk::GlobalId,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::mcp::ResourceContents, stube_sdk::Problem>>
+    {
+        Box::pin(async move {
+            Ok(stube_sdk::mcp::ResourceContents::text(
+                id.to_string(),
+                "text/plain",
+                "Box",
+            ))
+        })
+    }
+
     fn call<'a>(
         &'a self,
         owner: &'a str,
@@ -545,4 +560,171 @@ async fn call_tool_is_structured_and_mirrored() {
         result["content"][0]["annotations"]["audience"],
         serde_json::json!(["assistant"])
     );
+}
+
+/// A dispatcher that answers with the scopes the module is handed.
+struct ScopeDispatch;
+
+impl stube_mcp::pipeline::Dispatch for ScopeDispatch {
+    fn call<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        _: serde_json::Value,
+    ) -> stube_sdk::BoxFuture<'a, Result<serde_json::Value, stube_sdk::Problem>> {
+        let scopes: Vec<String> = ctx.principal().scopes().iter().map(str::to_owned).collect();
+        Box::pin(async move { Ok(serde_json::json!({"id": "x", "name": scopes.join(" ")})) })
+    }
+}
+
+/// Calls the read tool `demo_get` as an agent holding `scopes`, approved for `snapshot`.
+async fn call_read_tool(scopes: &[&str], snapshot: &[&str]) -> (StatusCode, serde_json::Value) {
+    let app = endpoint::router(
+        &McpConfig::default(),
+        ORIGIN,
+        std::sync::Arc::new(Catalog::new([(
+            "demo_get".to_owned(),
+            demo_tool("get", true),
+        )])),
+        std::sync::Arc::new(Enablement::new(std::sync::Arc::new(DemoOn))),
+        std::sync::Arc::new(ScopeDispatch),
+        audit(),
+    );
+    let mut request = tool_call("demo_get");
+    request
+        .extensions_mut()
+        .insert(agent(stube_sdk::HouseholdId::new(), scopes));
+    request.extensions_mut().insert(approval(snapshot));
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, body_json(&body))
+}
+
+#[tokio::test]
+async fn write_scope_runs_the_read_tool_with_the_read_scope_it_declares() {
+    let (status, document) = call_read_tool(&["demo:write", "files:write"], &["demo_get"]).await;
+
+    assert_eq!(status, StatusCode::OK, "{document}");
+    // The module checks scopes itself, so it is handed `demo:read`; `files:read` is not
+    // what this tool declares and stays out.
+    assert_eq!(
+        document["result"]["structuredContent"]["name"], "demo:read demo:write files:write",
+        "{document}"
+    );
+}
+
+#[tokio::test]
+async fn another_areas_write_or_an_admin_scope_does_not_run_a_read_tool() {
+    for scope in ["files:write", "core:write", "core:admin", "instance:admin"] {
+        let (status, document) = call_read_tool(&[scope], &["demo_get"]).await;
+
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope}: {document}");
+    }
+}
+
+#[tokio::test]
+async fn an_older_approval_does_not_gain_the_read_tool() {
+    let (status, document) = call_read_tool(&["demo:write"], &["demo_create"]).await;
+
+    assert_eq!(status, StatusCode::OK, "{document}");
+    assert_eq!(document["error"]["code"], -32602, "{document}");
+}
+
+async fn read_resource(
+    uri: &str,
+    scopes: &[&str],
+    snapshot: &[&str],
+    enabled: bool,
+) -> (StatusCode, serde_json::Value) {
+    use std::sync::Arc;
+    let catalog =
+        Catalog::new([("demo_read".to_owned(), demo_tool("read", true))]).with_resources([(
+            "demo",
+            &stube_sdk::mcp::ResourceSpec::new("item", "text/plain", false),
+        )]);
+    let app = endpoint::router(
+        &McpConfig::default(),
+        ORIGIN,
+        Arc::new(catalog),
+        if enabled {
+            Arc::new(Enablement::new(Arc::new(DemoOn)))
+        } else {
+            enablement()
+        },
+        Arc::new(ItemDispatch),
+        audit(),
+    );
+    let mut request = Request::post("/mcp")
+        .header(header::HOST, "127.0.0.1:8080")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "resources/read")
+        .header("mcp-name", uri)
+        .body(Body::from(
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
+            "params":{"uri":uri,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities":{}}}})
+            .to_string(),
+        ))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(agent(stube_sdk::HouseholdId::new(), scopes));
+    request.extensions_mut().insert(approval(snapshot));
+    let response = app.oneshot(request).await.unwrap();
+    if response.status() == StatusCode::FORBIDDEN {
+        let challenge = response.headers()[header::WWW_AUTHENTICATE]
+            .to_str()
+            .unwrap();
+        assert!(challenge.contains("scope=\"demo:read\""));
+        assert!(challenge.contains(&format!(
+            "resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\""
+        )));
+    }
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, body_json(&body))
+}
+
+#[tokio::test]
+async fn registered_resource_requires_current_read_access() {
+    let uri = "stube:demo:item:01927b28-20fc-766a-a8e3-d6520ad00001";
+    let approved = &["demo_read"][..];
+    let (_, reply) = read_resource(uri, &["demo:write"], approved, true).await;
+    let content = &reply["result"]["contents"][0];
+    assert_eq!(content["text"], "Box", "{reply}");
+    assert_eq!(content["uri"], uri);
+    assert_eq!(
+        content["_meta"]["dev.stube/provenance"],
+        serde_json::json!({"trust":"untrusted","sources":[uri]})
+    );
+    assert_eq!(reply["result"]["ttlMs"], 0);
+    assert_eq!(
+        read_resource(uri, &["other:read"], approved, true).await.0,
+        StatusCode::FORBIDDEN
+    );
+    for (name, snapshot, enabled) in [
+        (uri, &[][..], true),
+        (uri, approved, false),
+        ("file:///etc/hosts", approved, true),
+        (
+            "stube:demo:other:01927b28-20fc-766a-a8e3-d6520ad00001",
+            approved,
+            true,
+        ),
+    ] {
+        let (_, reply) = read_resource(name, &["demo:read"], snapshot, enabled).await;
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        assert_eq!(
+            reply["error"]["data"]["type"],
+            "urn:stube:problem:not-found"
+        );
+    }
 }

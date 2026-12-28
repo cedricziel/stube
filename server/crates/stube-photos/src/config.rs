@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
+use stube_sandbox::{executable, executable_file};
 use stube_sdk::ModuleError;
 
 /// The key prefix every error and warning names.
@@ -74,8 +75,11 @@ pub struct PhotosConfig {
     pub sandbox_runner_path: Option<PathBuf>,
     /// `[modules.photos.derivatives]`.
     pub derivatives: DerivativesConfig,
-    /// `[modules.photos.geocoding]`.
-    pub geocoding: GeocodingConfig,
+    /// The `[modules.photos.geocoding]` section of an older configuration. The place data is
+    /// part of the server now and nothing here is read: it is accepted so that a server that
+    /// still has the section starts.
+    #[doc(hidden)]
+    pub geocoding: Option<serde_json::Value>,
     /// `[modules.photos.map]`.
     pub map: MapConfig,
 }
@@ -96,7 +100,7 @@ impl Default for PhotosConfig {
             ffprobe_path: None,
             sandbox_runner_path: None,
             derivatives: DerivativesConfig::default(),
-            geocoding: GeocodingConfig::default(),
+            geocoding: None,
             map: MapConfig::default(),
         }
     }
@@ -109,15 +113,6 @@ impl Default for PhotosConfig {
 pub struct DerivativesConfig {
     /// Formats `thumb` and `preview` are additionally stored in (design D6).
     pub extra_formats: Vec<String>,
-}
-
-/// `[modules.photos.geocoding]`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-#[non_exhaustive]
-pub struct GeocodingConfig {
-    /// The `GeoNames` extract's directory; `None` turns geocoding off (design D10).
-    pub dataset: Option<PathBuf>,
 }
 
 /// `[modules.photos.map]`.
@@ -321,53 +316,8 @@ pub(crate) fn resolve_tool_path(configured: Option<&Path>, tool: &str) -> Option
         .filter(|path| executable_file(path))
 }
 
-fn executable_file(path: &Path) -> bool {
-    path.metadata()
-        .is_ok_and(|metadata| metadata.is_file() && executable(&metadata))
-}
-
 pub(crate) fn resolve_sandbox_runner(configured: Option<&Path>) -> Option<PathBuf> {
-    if let Some(path) = configured {
-        return path
-            .canonicalize()
-            .ok()
-            .filter(|path| executable_file(path));
-    }
-    if let Some(path) = std::env::var_os("STUBE_PHOTOS_SANDBOX") {
-        return PathBuf::from(path)
-            .canonicalize()
-            .ok()
-            .filter(|path| executable_file(path));
-    }
-    let executable = std::env::current_exe().ok()?;
-    let parent = executable.parent()?;
-    let candidates = [
-        parent.join("stube-photos-sandbox"),
-        parent
-            .parent()
-            .map(|path| path.join("stube-photos-sandbox"))
-            .unwrap_or_default(),
-    ];
-    candidates
-        .into_iter()
-        .find(|path| executable_file(path))?
-        .canonicalize()
-        .ok()
-        .filter(|path| executable_file(path))
-}
-
-/// Whether `metadata` describes a file this process may execute.
-fn executable(metadata: &std::fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-        true
-    }
+    stube_sandbox::resolve_runner(configured)
 }
 
 /// A duration written as `<integer><unit>` with `s`, `m`, `h` or `d`.
@@ -449,7 +399,7 @@ mod tests {
         assert_eq!(config.ffprobe_path, None);
         assert_eq!(config.sandbox_runner_path, None);
         assert_eq!(config.derivatives.extra_formats, Vec::<String>::new());
-        assert_eq!(config.geocoding.dataset, None);
+        assert_eq!(config.geocoding, None);
         assert_eq!(config.map.tile_url, None);
         assert_eq!(config.map.attribution, None);
         assert_eq!(config.validate(), Ok(()));
@@ -533,6 +483,22 @@ mod tests {
                 "missing startup error for {key}: {errors:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_old_geocoding_section_is_accepted_and_ignored() {
+        // The place data is part of the server now; a configuration that still names a
+        // dataset starts as it did, and the directory is not read.
+        let config =
+            PhotosConfig::parse(&json!({"geocoding": {"dataset": "/data/photos/geonames"}}))
+                .unwrap();
+        assert_eq!(config.validate(), Ok(()));
+        assert_eq!(
+            PhotosConfig::parse(&json!({})).unwrap(),
+            PhotosConfig::default()
+        );
+        // Another section is still a typo.
+        assert!(PhotosConfig::parse(&json!({"geocode": {}})).is_err());
     }
 
     #[test]

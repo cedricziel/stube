@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::{
     Failure, Granted, Issued, TokenEndpoint, insert_refresh, invalid_grant, mark_used, may_use,
-    standing,
+    standing_since,
 };
 use crate::oauth::clients::{APP_CLIENT_ID, Client, GRANT_TOKEN_EXCHANGE};
 
@@ -26,6 +26,7 @@ struct Parent {
     auth_time: OffsetDateTime,
     absolute_expires_at: OffsetDateTime,
     revoked_at: Option<OffsetDateTime>,
+    retried_at: Option<OffsetDateTime>,
     amr: Vec<String>,
 }
 
@@ -33,7 +34,7 @@ impl Parent {
     async fn lock(tx: &mut InstanceTx, sid: Uuid) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as(
             "SELECT client_id, account_id, household_id, resource, scopes, auth_time, \
-               absolute_expires_at, revoked_at, amr \
+               absolute_expires_at, revoked_at, retried_at, amr \
              FROM core.refresh_families WHERE id = $1 FOR UPDATE",
         )
         .bind(sid)
@@ -48,32 +49,36 @@ fn not_valid() -> Failure {
 
 impl TokenEndpoint {
     /// Begins a `stube-web` refresh family linked to the live `stube-app`
-    /// family `parent`, for the `account` and `household` it is bound to
-    /// and at most the `requested` scopes. The family inherits the parent's
-    /// `auth_time` and absolute expiry; `instance:admin` is never handed
-    /// down, and `core:admin` follows the live role. The parent's row stays
-    /// locked until the child is stored, so a concurrent revocation of the
-    /// parent finds the child and revokes it too.
+    /// family `parent`, for the `account` and `household` it is bound to and
+    /// at most the `requested` scopes. The family inherits the parent's
+    /// `auth_time` and absolute expiry; a handoff asked for with an access
+    /// token answered (`token_answered_at`) before the app's last refresh
+    /// retry is refused, as that token is, whenever it was asked for;
+    /// `instance:admin` is never handed down, and `core:admin` follows the
+    /// live role. The parent's row stays locked until the child is stored, so
+    /// a concurrent revocation of the parent finds the child and revokes it
+    /// too.
     pub(crate) async fn handoff_grant(
         &self,
         client: &Client,
         parent: Uuid,
-        account: AccountId,
-        household: HouseholdId,
+        (account, household): (AccountId, HouseholdId),
         requested: &[String],
+        token_answered_at: OffsetDateTime,
     ) -> Result<Granted, Failure> {
         may_use(client, GRANT_TOKEN_EXCHANGE)?;
-        let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
         let Some(held) = Parent::lock(&mut tx, parent).await? else {
             return Err(not_valid());
         };
+        let now = self.0.clock.now();
         if held.client_id != APP_CLIENT_ID
             || held.account_id != account
             || held.household_id != Some(household)
             || held.resource != self.api_resource()
             || held.revoked_at.is_some()
             || held.absolute_expires_at <= now
+            || held.retried_at.is_some_and(|at| token_answered_at < at)
         {
             return Err(not_valid());
         }
@@ -86,7 +91,9 @@ impl TokenEndpoint {
                 scopes.push(scope.clone());
             }
         }
-        let Some(standing) = standing(&mut tx, account, Some(household)).await? else {
+        let Some(standing) =
+            standing_since(&mut tx, account, Some(household), Some(held.auth_time)).await?
+        else {
             return Err(invalid_grant("the account may no longer use this grant"));
         };
         let scopes = standing.allowed(scopes);
@@ -127,7 +134,7 @@ impl TokenEndpoint {
                     amr: held.amr,
                     nonce: None,
                     at: now,
-                    not_after: None,
+                    answered_at: now,
                     refresh: Some(refresh),
                     standing,
                 },

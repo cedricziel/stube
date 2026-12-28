@@ -83,16 +83,24 @@ impl BlobStore {
         hash: &BlobHash,
     ) -> Result<(BlobMeta, String, Option<OffsetDateTime>), BlobError> {
         let mut tx = self.begin(scope).await?;
+        let result = Self::metadata_in(&mut tx, hash).await?;
+        tx.commit().await.map_err(crate::store::problem)?;
+        Ok(result)
+    }
+
+    pub(crate) async fn metadata_in(
+        tx: &mut stube_sdk::HouseholdTx,
+        hash: &BlobHash,
+    ) -> Result<(BlobMeta, String, Option<OffsetDateTime>), BlobError> {
         let row: Option<MetaRow> = sqlx::query_as(
             "SELECT size, sha256, media_type, created_at, state, last_verified_at \
              FROM core.blobs WHERE household_id = $1 AND hash = $2",
         )
-        .bind(scope.household().uuid())
+        .bind(tx.household().uuid())
         .bind(hash.as_bytes().as_slice())
         .fetch_optional(tx.conn())
         .await
         .map_err(crate::usage::backend)?;
-        tx.commit().await.map_err(crate::store::problem)?;
         let (size, sha256, media_type, created_at, state, verified_at) =
             row.ok_or(BlobError::NotFound)?;
         let sha256 = <[u8; 32]>::try_from(sha256.as_slice())
@@ -195,7 +203,7 @@ fn verified(
         done: false,
         corrupt,
     };
-    Box::pin(futures_util::stream::unfold(
+    let stream = futures_util::stream::unfold(
         (source, state, hash, size),
         |(mut source, mut state, hash, size)| async move {
             if state.done {
@@ -253,7 +261,9 @@ fn verified(
                 }
             }
         },
-    ))
+    );
+    // Response compression polls past the end, where a bare `unfold` panics.
+    Box::pin(stream.fuse())
 }
 
 #[cfg(test)]
@@ -269,6 +279,17 @@ mod tests {
             produced.fetch_add(1, Ordering::SeqCst);
             Ok(bytes::Bytes::from(vec![7; size]))
         })))
+    }
+
+    /// Response compression polls a body again after it has ended.
+    #[tokio::test]
+    async fn a_read_polled_after_its_end_stays_ended() {
+        let content: Vec<u8> = vec![7; 64];
+        let hash = BlobHash::from_bytes(*blake3::hash(&content).as_bytes());
+        let source = counting(4, 16, Arc::new(AtomicUsize::new(0)));
+        let mut body = verified(source, hash, 64, || Box::pin(async {}));
+        while body.next().await.is_some() {}
+        assert!(body.next().await.is_none());
     }
 
     #[tokio::test]

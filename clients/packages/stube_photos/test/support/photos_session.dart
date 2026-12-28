@@ -96,6 +96,12 @@ class FakeContext implements host.NativeModuleContext {
   /// Ends the mount, as sign-out or a household switch does.
   void end() => _done.complete();
 
+  /// Every count the module put on its window.
+  final badges = <int?>[];
+
+  @override
+  host.WindowHandle get window => _FakeWindow(badges);
+
   @override
   host.ModuleInfo get module => host.ModuleInfo(id: moduleId, version: '0.1.0');
 
@@ -125,10 +131,26 @@ class FakeContext implements host.NativeModuleContext {
       throw UnimplementedError('${invocation.memberName} is not used here');
 }
 
+class _FakeWindow implements host.WindowHandle {
+  _FakeWindow(this.badges);
+
+  final List<int?> badges;
+
+  @override
+  void setBadge(int? count) => badges.add(count);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} is not used here');
+}
+
 /// The Photos routes the Library reads, answered for one household.
 class PhotosServer {
   final requests = <http.Request>[];
   final heldMonth = <String, Completer<void>>{};
+
+  /// How many albums of the account's own have something new.
+  var newAlbums = 0;
 
   http.Client get client => _Client(this);
 }
@@ -164,6 +186,27 @@ class _Client extends http.BaseClient {
             'thumb_v': 'v1',
           },
         ],
+      });
+    } else if (path == '/api/photos/v1/albums') {
+      answer = _json({
+        'items': [
+          if (request.url.queryParameters['filter'] == 'owned')
+            for (var i = 1; i <= server.newAlbums; i++)
+              {
+                'count': 1,
+                'description': '',
+                'id':
+                    'stube:photos:album:00000000-0000-7000-8000-00000000000$i',
+                'new_count': i,
+                'owner':
+                    'stube:core:account:00000000-0000-7000-8000-00000000000a',
+                'role': 'owner',
+                'shared': true,
+                'title': 'Album $i',
+                'updated_at': '2026-01-01T00:00:00Z',
+              },
+        ],
+        'next_cursor': null,
       });
     } else {
       answer = http.Response('', 404);

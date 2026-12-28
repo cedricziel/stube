@@ -107,6 +107,15 @@ async fn a_worker_runs_the_module_purge() {
     turn_off(&db, household).await;
     env.push(("STUBE_MODULES__NOTES__ENABLED", "false".to_owned()));
     let loaded = load(&env);
+    // The upload expiry is the server's: this worker must never claim it.
+    let expiry = stube_blobs::expiry::EXPIRE_UPLOADS_JOB;
+    assert!(!loaded.kinds().kinds_on("default").contains_key(expiry));
+    assert!(
+        loaded
+            .kinds()
+            .kinds_on(stube_blobs::expiry::QUEUE)
+            .contains_key(expiry)
+    );
     let mut tx = ModuleTxSource::core(db.clone())
         .begin(&TxScope::for_job(household, "test"))
         .await

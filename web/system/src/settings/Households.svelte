@@ -5,6 +5,7 @@
   import { asProblem, call, explain, listAll, RetryKey } from "../api.ts";
   import type { Household } from "../admin/api.ts";
   import { ROLE_LABELS, type Role } from "../admin/roles.ts";
+  import Members from "../admin/Members.svelte";
   import Loaded from "../Loaded.svelte";
   import type { Me, MyHousehold } from "./api.ts";
   import type { SettingsContext } from "./appearance.ts";
@@ -19,6 +20,7 @@
   let failure: string | null = $state(null);
   let switching: string | null = $state(null);
 
+  let reviewing = $state(false);
   let leaving = $state(false);
   let busy = $state(false);
   let refusal: string | null = $state(null);
@@ -114,44 +116,65 @@
 </script>
 
 <h2 class="type-title">Households</h2>
+<p class="intro type-body">The homes you belong to.</p>
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
-  <ul class="list" aria-label="Your households">
-    {#each households as household (household.id)}
-      <li class="row">
-        <div class="text">
-          <span class="type-body-strong">{household.name}</span>
-          <span class="type-meta muted">{roleLabel(household.role)}</span>
-        </div>
-        {#if household.current}
-          <span class="badge type-label">Current</span>
+  <div class="card">
+    <ul class="list" aria-label="Your households">
+      {#each households as household (household.id)}
+        <li class="row">
+          <div class="text">
+            <span class="type-body-strong">{household.name}</span>
+            <span class="type-meta muted">{roleLabel(household.role)}</span>
+          </div>
+          {#if household.current}
+            <span class="badge type-label">Current</span>
+          {:else if account}
+            <Button
+              aria-label="Switch to {household.name}"
+              loading={switching === household.id}
+              disabled={switching !== null}
+              onclick={() => void switchTo(household)}
+            >
+              Switch
+            </Button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+
+    {#if current}
+      <Button
+        disabled={switching !== null}
+        onclick={() => {
+          reviewing = true;
+        }}
+      >
+        Members of {current.name}
+      </Button>
+      <Dialog
+        bind:open={reviewing}
+        title="Members of {current.name}"
+        description="These roles apply to this household only. Server administration is separate."
+      >
+        <Members {ctx} readOnly />
+        {#snippet actions()}
           <Button
-            aria-label="Leave {household.name}"
             onclick={() => {
-              leaving = true;
-              refusal = null;
+              reviewing = false;
             }}
           >
-            Leave
+            Close
           </Button>
-        {:else if account}
-          <Button
-            aria-label="Switch to {household.name}"
-            loading={switching === household.id}
-            disabled={switching !== null}
-            onclick={() => void switchTo(household)}
-          >
-            Switch
-          </Button>
-        {/if}
-      </li>
-    {/each}
-  </ul>
+        {/snippet}
+      </Dialog>
+    {/if}
+  </div>
 
   {#if mayCreate}
-    <form class="form" onsubmit={create}>
+    <form class="form card" onsubmit={create}>
       <h3 class="type-heading">New household</h3>
       <TextField label="Household name" bind:value={name} required />
       {#if createFailure}
@@ -168,6 +191,26 @@
         </Button>
       </div>
     </form>
+  {/if}
+
+  {#if current}
+    <div class="card danger">
+      <p class="type-body">
+        Leaving ends your access to what {current.name} holds.
+      </p>
+      <div>
+        <Button
+          variant="danger"
+          aria-label="Leave {current.name}"
+          onclick={() => {
+            leaving = true;
+            refusal = null;
+          }}
+        >
+          Leave
+        </Button>
+      </div>
+    </div>
   {/if}
 </Loaded>
 
@@ -196,6 +239,10 @@
 </Dialog>
 
 <style>
+  .card :global(> button) {
+    justify-self: start;
+  }
+
   .list {
     display: grid;
     margin: 0;
@@ -227,8 +274,6 @@
   .form {
     display: grid;
     gap: var(--space-4);
-    max-inline-size: 32rem;
-    margin-block-start: var(--space-8);
   }
 
   h3,

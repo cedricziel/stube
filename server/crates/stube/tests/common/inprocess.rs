@@ -60,13 +60,15 @@ impl Running {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        tokio::select! {
-            ready = ready => assert!(ready.is_ok(), "the server did not become ready"),
-            () = ended => panic!(
-                "the server ended before it was ready: {}",
-                self.failed.get().map_or("no error", String::as_str)
-            ),
-        }
+        let became_ready = tokio::select! {
+            ready = ready => ready.is_ok(),
+            () = ended => false,
+        };
+        assert!(
+            became_ready,
+            "the server did not become ready: {}",
+            self.failed.get().map_or("no error", String::as_str)
+        );
     }
 
     pub(crate) async fn shutdown(mut self) -> Result<(), server::ServeError> {

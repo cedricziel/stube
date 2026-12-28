@@ -75,6 +75,7 @@ struct Row {
     content_identifier: Option<String>,
     file_etag: Option<String>,
     motion_of: Option<Uuid>,
+    link_id: Option<Uuid>,
 }
 
 impl Row {
@@ -103,6 +104,7 @@ impl Row {
             taken_at: self.taken_at,
             duration_ms: self.duration_ms.and_then(|ms| u32::try_from(ms).ok()),
             content_identifier: self.content_identifier.clone(),
+            link_id: self.link_id,
         }
     }
 }
@@ -111,7 +113,7 @@ macro_rules! rows {
     ($filter:literal) => {
         concat!(
             "SELECT a.id, a.file_id, a.kind, a.state, a.trashed_at, a.space_id, a.folder_path, a.file_name, \
-             a.taken_at, a.duration_ms, a.content_identifier, a.file_etag, a.motion_of \
+             a.taken_at, a.duration_ms, a.content_identifier, a.file_etag, a.motion_of, a.link_id \
              FROM m_photos.assets a WHERE a.household_id = $1 AND ",
             $filter
         )
@@ -204,9 +206,10 @@ async fn plan_capped_guarded(
     }
 
     // Clips that never enter the closure yet still hold a closure still: non-candidates, and
-    // clips in another space or folder than their still. The latter can never be eligible, so
-    // clearing them is safe even on overflow, and it frees the still for a new pair. A
-    // candidate clip of the still's own space and folder outside the closure cannot exist
+    // clips in another space or folder than their still or from another upload link. The
+    // latter can never be eligible, so clearing them is safe even on overflow, and it frees
+    // the still for a new pair. A candidate clip of the still's own space, folder and link
+    // outside the closure cannot exist
     // without overflow, and with overflow no pair is set, so it conflicts with nothing and
     // must keep its pair.
     let ids: Vec<Uuid> = closure.keys().copied().collect();
@@ -216,7 +219,8 @@ async fn plan_capped_guarded(
          WHERE v.household_id = $1 AND v.motion_of = ANY($2) AND NOT v.id = ANY($2) \
            AND (v.state <> 'ready' OR v.trashed_at IS NOT NULL OR v.space_id IS NULL \
                 OR v.file_etag IS NULL OR v.kind <> 'video' \
-                OR v.space_id IS DISTINCT FROM p.space_id OR v.folder_path <> p.folder_path)",
+                OR v.space_id IS DISTINCT FROM p.space_id OR v.folder_path <> p.folder_path \
+                OR v.link_id IS DISTINCT FROM p.link_id)",
     )
     .bind(household)
     .bind(&ids)
@@ -258,8 +262,8 @@ async fn plan_capped_guarded(
     Ok((plan, guards))
 }
 
-/// The rows that are only the stale, cross-space or cross-folder partner of a seed: they
-/// stay out of the closure, so they cannot pull in a group of another space or folder, and
+/// The rows that are only the stale partner of a seed, in another space or folder or from
+/// another upload link: they stay out of the closure, so they cannot pull in their group, and
 /// the clear step releases the pair. A seed itself always stays.
 fn stale_partners(touching: &[Row], seeds: &[Uuid]) -> HashSet<Uuid> {
     let by_id: HashMap<Uuid, &Row> = touching.iter().map(|row| (row.id, row)).collect();
@@ -268,7 +272,10 @@ fn stale_partners(touching: &[Row], seeds: &[Uuid]) -> HashSet<Uuid> {
         let Some(photo) = video.motion_of.and_then(|photo| by_id.get(&photo)) else {
             continue;
         };
-        if video.space_id == photo.space_id && video.folder_path == photo.folder_path {
+        if video.space_id == photo.space_id
+            && video.folder_path == photo.folder_path
+            && video.link_id == photo.link_id
+        {
             continue;
         }
         stale.extend(
@@ -296,8 +303,8 @@ fn guards_for(set: &[(Uuid, Uuid)], closure: &HashMap<Uuid, Row>) -> Guards {
         .collect()
 }
 
-/// Matches `candidates`, refuses the new pairs whose files have different editors and
-/// matches again without them, until no pair is refused. A refused better match therefore
+/// Matches `candidates`, refuses the new pairs whose files have different editors and matches
+/// again without them, until no pair is refused. A refused better match therefore
 /// never releases the still or the clip it would have displaced.
 async fn match_authorized(
     tx: &mut HouseholdTx,
@@ -305,7 +312,7 @@ async fn match_authorized(
     closure: &HashMap<Uuid, Row>,
     candidates: &[Candidate],
 ) -> Result<BTreeSet<(Uuid, Uuid)>, PairError> {
-    let mut excluded: HashSet<(Uuid, Uuid)> = HashSet::new();
+    let mut excluded = HashSet::new();
     loop {
         let matched: BTreeSet<(Uuid, Uuid)> =
             pairing::match_motion_excluding(candidates, &excluded)
@@ -369,63 +376,67 @@ impl<'a> Editors<'a> {
     }
 }
 
-/// The candidates one step away from `closure`: those sharing a space and identifier, or a
-/// space, folder and lower-cased stem, with a member, or stored as the pair of a member in
-/// the same space and folder. A stored pair across spaces or folders is stale and never
-/// widens the group. Members are left out, and at most `limit` rows are read.
+/// The candidates one step away from `closure`: those sharing a space, folder and identifier,
+/// or a space, folder and lower-cased stem, with a member, or stored as the pair of a member in
+/// the same space and folder, and always through the same upload link or none, so a crowd from
+/// a link never counts for another photo. A stored pair across any of these is stale and never
+/// widens the group. The nil UUID stands for no link: `IN` never finds a null. Members are
+/// left out, and at most `limit` rows are read.
 async fn expand(
     tx: &mut HouseholdTx,
     closure: &HashMap<Uuid, Row>,
     limit: usize,
 ) -> Result<Vec<Row>, sqlx::Error> {
-    let mut identifiers: BTreeSet<(Uuid, &str, &str)> = BTreeSet::new();
-    let mut stems: BTreeSet<(Uuid, &str, String)> = BTreeSet::new();
+    let mut identifiers: BTreeSet<(Uuid, Uuid, &str, &str)> = BTreeSet::new();
+    let mut stems: BTreeSet<(Uuid, Uuid, &str, String)> = BTreeSet::new();
     for row in closure.values() {
         let Some(space) = row.space_id else {
             continue;
         };
+        let link = row.link_id.unwrap_or(Uuid::nil());
         if let Some(identifier) = row.content_identifier.as_deref() {
-            identifiers.insert((space, row.folder_path.as_str(), identifier));
+            identifiers.insert((space, link, row.folder_path.as_str(), identifier));
         }
         let lower = row.file_name.to_lowercase();
         let stem = lower
             .rsplit_once('.')
             .map_or(lower.as_str(), |(stem, _)| stem);
-        stems.insert((space, row.folder_path.as_str(), stem.to_owned()));
+        stems.insert((space, link, row.folder_path.as_str(), stem.to_owned()));
     }
     let ids: Vec<Uuid> = closure.keys().copied().collect();
-    let (id_spaces, id_folders, id_values) = identifiers.into_iter().fold(
-        (Vec::new(), Vec::new(), Vec::new()),
-        |(mut spaces, mut folders, mut values), (space, folder, identifier)| {
-            spaces.push(space);
-            folders.push(folder);
-            values.push(identifier);
-            (spaces, folders, values)
-        },
-    );
-    let (stem_spaces, stem_folders, stem_values) = stems.into_iter().fold(
-        (Vec::new(), Vec::new(), Vec::new()),
-        |(mut spaces, mut folders, mut values), (space, folder, stem)| {
-            spaces.push(space);
-            folders.push(folder);
-            values.push(stem);
-            (spaces, folders, values)
-        },
-    );
+    let (mut id_spaces, mut id_links, mut id_folders, mut id_values) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (space, link, folder, identifier) in identifiers {
+        id_spaces.push(space);
+        id_links.push(link);
+        id_folders.push(folder);
+        id_values.push(identifier);
+    }
+    let (mut stem_spaces, mut stem_links, mut stem_folders, mut stem_values) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (space, link, folder, stem) in stems {
+        stem_spaces.push(space);
+        stem_links.push(link);
+        stem_folders.push(folder);
+        stem_values.push(stem);
+    }
     sqlx::query_as(rows!(
         "NOT a.id = ANY($2) AND a.state = 'ready' AND a.trashed_at IS NULL \
          AND a.space_id IS NOT NULL \
          AND (a.kind = 'photo' OR (a.kind = 'video' AND a.file_etag IS NOT NULL)) \
          AND (EXISTS (SELECT 1 FROM m_photos.assets s \
                       WHERE s.household_id = $1 AND s.id = ANY($2) AND s.id = a.motion_of \
-                        AND s.space_id = a.space_id AND s.folder_path = a.folder_path) \
+                        AND s.space_id = a.space_id AND s.folder_path = a.folder_path \
+                        AND s.link_id IS NOT DISTINCT FROM a.link_id) \
               OR EXISTS (SELECT 1 FROM m_photos.assets s \
                          WHERE s.household_id = $1 AND s.id = ANY($2) AND s.motion_of = a.id \
-                           AND s.space_id = a.space_id AND s.folder_path = a.folder_path) \
-              OR (a.space_id, a.folder_path, a.content_identifier) IN \
-                 (SELECT * FROM unnest($3::uuid[], $4::text[], $5::text[])) \
-              OR (a.space_id, a.folder_path, lower(regexp_replace(a.file_name, '\\.[^.]*$', ''))) \
-                 IN (SELECT * FROM unnest($6::uuid[], $7::text[], $8::text[]))) \
+                           AND s.space_id = a.space_id AND s.folder_path = a.folder_path \
+                        AND s.link_id IS NOT DISTINCT FROM a.link_id) \
+              OR (a.space_id, COALESCE(a.link_id, $10), a.folder_path, a.content_identifier) IN \
+                 (SELECT * FROM unnest($3::uuid[], $11::uuid[], $4::text[], $5::text[])) \
+              OR (a.space_id, COALESCE(a.link_id, $10), a.folder_path, \
+                  lower(regexp_replace(a.file_name, '\\.[^.]*$', ''))) \
+                 IN (SELECT * FROM unnest($6::uuid[], $12::uuid[], $7::text[], $8::text[]))) \
          LIMIT $9"
     ))
     .bind(tx.household())
@@ -437,6 +448,9 @@ async fn expand(
     .bind(&stem_folders)
     .bind(&stem_values)
     .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+    .bind(Uuid::nil())
+    .bind(&id_links)
+    .bind(&stem_links)
     .fetch_all(tx.conn())
     .await
 }
@@ -563,6 +577,128 @@ pub(crate) mod tests {
                 overflow: false
             }
         );
+    }
+
+    #[tokio::test]
+    async fn plan_pairs_only_halves_that_came_the_same_way() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let (link, other) = (Some(Uuid::now_v7()), Some(Uuid::now_v7()));
+        for (of_still, of_clip, paired) in [
+            (None, None, true),
+            (link, link, true),
+            (None, link, false),
+            (link, None, false),
+            (link, other, false),
+        ] {
+            let mut tx = begin(db, home).await;
+            let space = Uuid::now_v7();
+            let same = Some("SAME");
+            let still = Spec {
+                identifier: same,
+                ..photo("IMG_1.HEIC", space)
+            };
+            let still = insert(&mut tx, &still).await;
+            let video = Spec {
+                identifier: same,
+                ..clip("IMG_1.MOV", space)
+            };
+            let video = insert(&mut tx, &video).await;
+            for (asset, link) in [(still, of_still), (video, of_clip)] {
+                sqlx::query("UPDATE m_photos.assets SET link_id = $2 WHERE id = $1")
+                    .bind(asset)
+                    .bind(link)
+                    .execute(tx.conn())
+                    .await
+                    .unwrap();
+            }
+
+            plan_for(&mut tx, &[still]).await;
+            let stored = motion_of(&mut tx, video).await;
+            assert_eq!(stored, paired.then_some(still), "{of_still:?} {of_clip:?}");
+
+            // A pair stored before the mark changed ends too.
+            pair(&mut tx, still, video).await;
+            plan_for(&mut tx, &[video]).await;
+            let stored = motion_of(&mut tx, video).await;
+            assert_eq!(stored, paired.then_some(still), "{of_still:?} {of_clip:?}");
+        }
+    }
+
+    /// `count` rows of `spec`, all through one upload link.
+    async fn from_guests(tx: &mut HouseholdTx, spec: &Spec, count: usize) {
+        let mut ids = Vec::new();
+        for _ in 0..count {
+            ids.push(insert(tx, spec).await);
+        }
+        sqlx::query("UPDATE m_photos.assets SET link_id = $2 WHERE id = ANY($1)")
+            .bind(&ids)
+            .bind(Uuid::now_v7())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_crowd_from_a_link_changes_no_pair_it_did_not_bring() {
+        type Make = fn(&'static str, Uuid) -> Spec;
+
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let named = |spec| Spec {
+            identifier: Some("SAME"),
+            ..spec
+        };
+        let crowds: [(Make, &str, usize); 3] = [
+            (photo, "IMG_1.AVIF", 17),
+            (clip, "IMG_1.MP4", 17),
+            (clip, "IMG_1.MP4", MAX_PLAN_CANDIDATES + 2),
+        ];
+        for (make, name, count) in crowds {
+            for stored in [true, false] {
+                let mut tx = begin(db, home).await;
+                let space = Uuid::now_v7();
+                let still = insert(&mut tx, &named(photo("IMG_1.HEIC", space))).await;
+                let video = insert(&mut tx, &named(clip("IMG_1.MOV", space))).await;
+                if stored {
+                    pair(&mut tx, still, video).await;
+                }
+                from_guests(&mut tx, &named(make(name, space)), count).await;
+
+                let plan = plan_for(&mut tx, &[still, video]).await;
+
+                assert!(!plan.overflow, "{name} {count}");
+                let kept = motion_of(&mut tx, video).await;
+                assert_eq!(kept, Some(still), "{name} {count} stored: {stored}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_frees_a_still_from_a_clip_that_came_another_way() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+        from_guests(&mut tx, &clip("OLD.MOV", space), 1).await;
+        let theirs: Uuid = sqlx::query_scalar(
+            "SELECT id FROM m_photos.assets WHERE space_id = $1 AND kind = 'video'",
+        )
+        .bind(space)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        pair(&mut tx, still, theirs).await;
+        let mine = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+
+        let plan = plan_for(&mut tx, &[mine]).await;
+
+        assert_eq!(plan.clear, [theirs]);
+        assert_eq!(motion_of(&mut tx, mine).await, Some(still));
     }
 
     #[tokio::test]

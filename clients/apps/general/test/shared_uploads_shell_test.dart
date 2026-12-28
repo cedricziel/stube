@@ -21,6 +21,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'share_review_test.dart' show FakeSource, filesTarget, pdf;
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 import 'support/household_server.dart';
 import 'support/webview_platform.dart';
 
@@ -141,6 +142,7 @@ void main() {
         done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
         what: 'the signed-in shell',
       );
+      await leaveHome(tester);
     }
 
     HostController page() => platform.page;
@@ -280,14 +282,14 @@ void main() {
         int selected() => tester
             .widget<NavigationBar>(find.byType(NavigationBar))
             .selectedIndex;
-        expect(selected(), 0, reason: 'Archive is open, not Files');
+        expect(selected(), 1, reason: 'Archive is open, not Files');
         await mount(tester);
         await ready(tester);
 
         await share(tester);
         await send(tester);
 
-        expect(selected(), 1, reason: 'Files is shown');
+        expect(selected(), 2, reason: 'Files is shown');
         await mount(tester);
         expect(page().pages.last.html, contains('"uploads":"pending"'));
         expect((await take(tester))!['result'], isNotNull);
@@ -359,7 +361,7 @@ void main() {
       await tester.tap(button('Send'));
       await settle(tester, done: () => uploads.isNotEmpty);
 
-      server.modulesStatus = 401;
+      server.left = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await settle(
         tester,

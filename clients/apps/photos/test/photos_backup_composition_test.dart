@@ -4,13 +4,17 @@
 // Nothing here touches a platform, a prompt, a device or a real photo.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
-import 'package:flutter/foundation.dart' show VoidCallback;
+import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/automatic_backup.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run_start.dart';
@@ -23,6 +27,7 @@ import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/overdue_backup.dart';
 import 'package:photos/backup/pending_continue.dart';
+import 'package:photos/backup/phone_albums.dart';
 import 'package:photos/backup/run_keeper.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_onboarding.dart';
@@ -50,6 +55,8 @@ final class _CountingKeeper implements RunKeeper {
     required int? total,
     int bytes = 0,
     int? bytesTotal,
+    String? words,
+    int? bar,
   }) async {}
 
   @override
@@ -70,6 +77,230 @@ void main() {
 
   setUp(() async => w = await BackupWorld.create());
   tearDown(() => w.close());
+
+  group('the choice to keep backing up automatically, at setup', () {
+    const channel = MethodChannel(BackgroundTasks.channelName);
+    late List<String> asked;
+    Object? failure;
+    late Directory chunks;
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      asked = [];
+      failure = null;
+      chunks = Directory('${w.dir.path}/chunks')..createSync();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            asked.add(call.method);
+            if (failure != null) throw failure!;
+            return null;
+          });
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    PhotosBackup offering() => w.makeBackup(
+      offerAutomatic: true,
+      nativeUploads: FakeNativeUploads(chunks),
+      tasks: BackgroundTasks(),
+    );
+
+    Future<bool> isOn(PhotosBackup backup) =>
+        backup.automatic!.switchFile.isOn();
+
+    group('items sent and not confirmed yet', () {
+      late BackupLedger ledger;
+      late FakeNativeUploads uploads;
+      late String key;
+
+      setUp(() async {
+        key = nativeAccountKey(w.scope);
+        ledger = await BackupLedger.open(NativeDatabase.memory(), w.scope);
+        await ledger.registerDevice(
+          id: 'dev-1',
+          owner: w.scope,
+          household: 'h1',
+          name: 'iPhone',
+          createdAt: DateTime.utc(2026, 3, 1),
+        );
+        await ledger.recordScan('dev-1', [
+          for (final id in ['A', 'B'])
+            ScannedResource(
+              localId: id,
+              resource: 'photo',
+              modifiedAt: DateTime.utc(2026, 3, 1),
+              takenAt: DateTime.utc(2026, 3, 1),
+            ),
+        ]);
+        for (final id in ['A', 'B']) {
+          final asset = AssetKey(
+            deviceId: 'dev-1',
+            localId: id,
+            resource: 'photo',
+          );
+          await ledger.markHashing(asset);
+          await ledger.recordHash(asset, blake3: id * 64, size: 10);
+        }
+        uploads = FakeNativeUploads(chunks);
+      });
+      tearDown(() => ledger.close());
+
+      Future<void> chunk(
+        String id, {
+        required int offset,
+        required int length,
+        NativeChunkResult? result,
+      }) async {
+        File('${chunks.path}/$id-$offset')
+            .writeAsBytesSync(List.filled(length, 1));
+        await uploads.submit(
+          key,
+          NativeTransferPolicy.wifiOnly,
+          id: '$id-$offset',
+          itemKey: ItemKeyCodec.encode(id, 'photo'),
+          file: '$id-$offset',
+          url: 'https://home.example.org/api/v1/uploads/$id',
+          offset: offset,
+          length: length,
+          headers: const {},
+          authorization: 'Bearer t',
+        );
+        if (result != null) await uploads.finish(uploads.chunks.last, result);
+      }
+
+      PhotosBackup backup() => w.makeBackup(
+        offerAutomatic: true,
+        nativeUploads: uploads,
+        tasks: BackgroundTasks(),
+      );
+
+      test('counts an item whose last chunk the server accepted', () async {
+        await chunk(
+          'A',
+          offset: 0,
+          length: 10,
+          result: const NativeAccepted(10),
+        );
+
+        expect(await backup().sentConfirming(ledger, 'dev-1'), 1);
+      });
+
+      test('does not count an item that still has bytes to go, or a chunk '
+          'that runs or failed', () async {
+        await chunk('A', offset: 0, length: 4, result: const NativeAccepted(4));
+        await chunk('B', offset: 0, length: 10);
+
+        expect(await backup().sentConfirming(ledger, 'dev-1'), 0);
+
+        await uploads.finish(uploads.chunks.last, const NativeNetwork(-1009));
+        expect(await backup().sentConfirming(ledger, 'dev-1'), 0);
+      });
+
+      test(
+        'counts nothing, not an error, when the journal cannot be read',
+        () async {
+          uploads.failing['list'] = StateError('no channel');
+
+          expect(await backup().sentConfirming(ledger, 'dev-1'), 0);
+        },
+      );
+
+      test('is null where the system has no uploader', () async {
+        expect(await w.makeBackup().sentConfirming(ledger, 'dev-1'), isNull);
+      });
+    });
+
+    test('is named by the ports only when it is offered', () {
+      expect(offering().ports.automaticPhone, isNotNull);
+      expect(w.makeBackup().ports.automaticPhone, isNull);
+    });
+
+    test('the button that sets the backup up turns it on and asks the system '
+        'for the next runs', () async {
+      final backup = offering();
+
+      await w.register(backup);
+
+      expect(await isOn(backup), isTrue);
+      expect(asked, contains('schedule'));
+    });
+
+    test('a person who turned it off at setup keeps it off', () async {
+      final backup = offering();
+
+      await w.register(backup, automatic: false);
+
+      expect(await isOn(backup), isFalse);
+      expect(asked, isNot(contains('schedule')));
+    });
+
+    for (final saved in <bool>[false, true]) {
+      test('a setup that asked nothing leaves a choice saved as '
+          '${saved ? 'on' : 'off'} as it is', () async {
+        final backup = offering();
+        await backup.automatic!.switchFile.write(on: saved);
+
+        await w.register(backup, automatic: null);
+
+        expect(await isOn(backup), saved);
+        expect(await backup.automatic!.switchFile.saved(), saved);
+        expect(asked, isNot(contains('schedule')));
+      });
+    }
+
+    test(
+      'the saved setup is asked what the person chose, not the default',
+      () async {
+        final backup = offering();
+        final pending = backup.ports.continuing!.pending!;
+        expect(await pending.automaticChoice!(), isNull);
+
+        await backup.automatic!.switchFile.write(on: false);
+
+        expect(await pending.automaticChoice!(), isFalse);
+      },
+    );
+
+    test('what was saved is told apart from nothing saved', () async {
+      final backup = offering();
+      expect(await backup.automatic!.switchFile.saved(), isNull);
+
+      await backup.automatic!.switchFile.write(on: false);
+
+      expect(await backup.automatic!.switchFile.saved(), isFalse);
+    });
+
+    test('a system that cannot be reached does not undo the setup', () async {
+      failure = PlatformException(code: 'unavailable');
+      final backup = offering();
+
+      await w.register(backup);
+
+      expect(await isOn(backup), isTrue, reason: 'the choice is saved anyway');
+      final setup = await readBackupSetup(
+        w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+        w.scope,
+      );
+      expect(setup?.state, BackupSetupState.complete);
+    });
+
+    test('where it is not offered nothing is written or asked', () async {
+      final backup = w.makeBackup(tasks: BackgroundTasks());
+
+      await w.register(backup);
+
+      expect(asked, isEmpty);
+      expect(
+        await AutomaticBackupSwitch(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+        ).isOn(),
+        isFalse,
+      );
+    });
+  });
 
   test(
     'building it touches nothing: no prompt, library read, request or file',
@@ -112,8 +343,13 @@ void main() {
   Future<(PhotosBackup, PhotosBackupSettings)> setUpPhone({
     FakeNativeUploads? native,
     RunKeeper? keeper,
+    bool offerAutomatic = false,
   }) async {
-    final backup = w.makeBackup(keeper: keeper, nativeUploads: native);
+    final backup = w.makeBackup(
+      keeper: keeper,
+      nativeUploads: native,
+      offerAutomatic: offerAutomatic,
+    );
     await w.register(backup);
     final setup = (await readBackupSetup(durableOfAccount(), w.scope))!;
     final ledger = await openExistingBackupLedger(
@@ -123,6 +359,83 @@ void main() {
     addTearDown(ledger.close);
     return (backup, backup.settings(ledger, setup.deviceId)!);
   }
+
+  test('the settings name the albums backup fills that are shared', () async {
+    const camera = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d1';
+    const trips = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d2';
+    const other = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d3';
+    final (_, settings) = await setUpPhone();
+    File('${durableOfAccount().path}/phone-albums.json').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'albums': {
+          for (final (phone, album) in [('camera', camera), ('trips', trips)])
+            phone: {
+              'key': phone,
+              'title': phone,
+              'album': album,
+              'gone': false,
+              'added': <String>[],
+              'assets': <String>[],
+            },
+        },
+      }),
+    );
+    await PhoneAlbumRecord.of(durableOfAccount()).setEnabled(on: true);
+    // With all photos, the albums the phone lists are the ones filled.
+    w.source.members = {'camera': const {}, 'trips': const {}};
+    w.routes = (url) => switch (url.path) {
+      '/api/photos/v1/albums' => {
+        'items': [
+          for (final (id, title, shared) in [
+            (camera, 'Camera', true),
+            (trips, 'Trips', false),
+            // Shared, but not one this phone fills.
+            (other, 'Old', true),
+          ])
+            {'id': id, 'title': title, 'role': 'owner', 'shared': shared},
+        ],
+        'next_cursor': null,
+      },
+      '/api/v1/shares' => {
+        'items': [
+          {
+            'id': 's1',
+            'object': {
+              'id': url.queryParameters['object'],
+              'type': 'photos/album',
+              'title': 'Camera',
+              'icon': 'album',
+              'updated_at': '2026-01-01T00:00:00Z',
+              'deep_link': '/photos/albums/x',
+            },
+            'subject':
+                'stube:core:household:00000000-0000-7000-8000-0000000000ff',
+            'role': 'viewer',
+            'created_at': '2026-01-01T00:00:00Z',
+          },
+        ],
+        'next_cursor': null,
+      },
+      _ => null,
+    };
+
+    const camera1 = (title: 'Camera', people: 1, household: true);
+    expect(await settings.sharedWith!(), [camera1]);
+    // All photos fills it already, so nothing is new.
+    expect(await settings.newlyShared!({'camera'}, const {}), isEmpty);
+
+    await settings.saveAlbums({'trips'}, const {});
+
+    expect(await settings.newlyShared!({'trips', 'camera'}, const {}), [
+      camera1,
+    ]);
+    expect(await settings.newlyShared!(null, const {}), [camera1]);
+    w.routes = (url) => throw StateError('offline');
+    // Nothing shared can be newly filled, so nothing needs asking.
+    expect(await settings.newlyShared!({'trips'}, const {}), isEmpty);
+    await expectLater(settings.newlyShared!(null, const {}), throwsA(anything));
+  });
 
   Future<void> automaticOn() =>
       AutomaticBackupSwitch(durableOfAccount(), w.scope).write(on: true);
@@ -190,6 +503,59 @@ void main() {
 
     // Handled at the save, not at the next scheduled run.
     expect((await native.list(key)).where((c) => c.running), isEmpty);
+  });
+
+  test('a_refused_schedule_does_not_leave_uploads_running', () async {
+    final (backup, settings) = await setUpPhone(offerAutomatic: true);
+    await automaticOn();
+    const channel = MethodChannel('test/background_tasks');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => throw PlatformException(code: 'no'),
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final settled = await settings.save(
+      const PhotosBackupChoices(onlyWhileCharging: true),
+    );
+
+    expect(settled, isTrue);
+    expect(backup.automatic!.scheduleFailure.value, ScheduleFailure.schedule);
+    expect((await settings.read()).onlyWhileCharging, isTrue);
+  });
+
+  test('leaving_videos_out_is_saved_and_can_be_undone', () async {
+    final (backup, settings) = await setUpPhone();
+    expect((await settings.read()).includeVideos, isTrue);
+
+    await settings.save(const PhotosBackupChoices(includeVideos: false));
+
+    expect((await settings.read()).includeVideos, isFalse);
+    expect((await backup.range())!.videosLeftOut, isTrue);
+
+    await settings.save(const PhotosBackupChoices());
+
+    expect((await backup.range())!.videosLeftOut, isFalse);
+  });
+
+  test('a_rule_change_leaves_an_unreadable_album_choice_as_it_is', () async {
+    final (_, settings) = await setUpPhone();
+    final record = PhoneAlbumRecord.of(
+      w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+    );
+    // Neither on nor off.
+    await File('${record.file.path}.choice').writeAsString('?');
+
+    await settings.saveRules(
+      cellular: CellularUse.never,
+      onlyWhileCharging: true,
+      includeVideos: true,
+    );
+
+    expect((await settings.read()).onlyWhileCharging, isTrue);
+    await expectLater(record.choice(), throwsA(isA<PhoneAlbumsUnreadable>()));
   });
 
   test('changed_network_rule_applies_to_the_next_request', () async {
@@ -320,6 +686,20 @@ void main() {
 
     expect(await automatic.isOn(), isTrue);
     expect(w.scheduled.last.method, 'schedule');
+  });
+
+  test('turning backup off and on again brings back the automatic backup chosen at setup', () async {
+    final (_, settings) = await setUpPhone(offerAutomatic: true);
+    final automatic = AutomaticBackupSwitch(durableOfAccount(), w.scope);
+    expect(await automatic.isOn(), isTrue, reason: 'chosen in the setup');
+
+    await settings.turnOff();
+    expect(await automatic.isOn(), isFalse);
+    w.scheduled.clear();
+    await settings.turnOn();
+
+    expect(await automatic.isOn(), isTrue);
+    expect(w.scheduled.map((call) => call.method), contains('schedule'));
   });
 
   test('turning backup on leaves an automatic backup that was off', () async {

@@ -11,13 +11,20 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
+import 'package:photos/backup/backup_start.dart';
+import 'package:photos/backup/restore_check.dart';
+import 'package:photos/photos_backup_status.dart';
+import 'package:photos/photos_backup_status_screen.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/src/album_cover_header.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
+import 'support/bundled_font.dart';
+import 'support/edit_album.dart';
 import 'support/library_capture_fixture.dart';
 import 'support/search_capture_fixture.dart';
 import 'support/search_session.dart';
@@ -28,11 +35,16 @@ final _screens = {
   'connected-sign-in',
   'albums',
   'album-contents',
+  'album-selection',
+  'album-share-several',
   'album-still-preview',
   'albums-empty',
   'shared-albums',
   'shared-album',
+  'shared-album-photo',
   'album-share',
+  'album-new',
+  'album-edit',
   'album-save',
   'albums-tab',
   'albums-tab-loading',
@@ -40,6 +52,7 @@ final _screens = {
   'albums-tab-left-behind',
   'albums-tab-left-behind-page',
   'albums-tab-left-behind-delete',
+  'backup-restored',
   for (final capture in LibraryCapture.values) capture.screen,
   for (final capture in SearchCapture.all) capture.screen,
 };
@@ -47,12 +60,20 @@ const _forcePreviewUnavailable = bool.fromEnvironment(
   'PHOTOS_PREVIEW_EXPORT_FAIL',
 );
 const _dark = bool.fromEnvironment('PHOTOS_SCREEN_DARK');
-const _size = Size(393, 852);
+
+/// Another window for the album screens, as width x height, and its text size.
+const _window = String.fromEnvironment('PHOTOS_SCREEN_SIZE');
+final _size = switch (_window.split('x')) {
+  [final width, final height] => Size(
+    double.parse(width),
+    double.parse(height),
+  ),
+  _ => const Size(393, 852),
+};
+final _textScale = double.parse(
+  const String.fromEnvironment('PHOTOS_SCREEN_TEXT', defaultValue: '1'),
+);
 const _pixelRatio = 3.0;
-const _fontFamily = 'Atkinson Hyperlegible Next';
-final _fontPath =
-    Platform.environment['PHOTOS_SCREEN_EXPORT_FONT'] ??
-    '/System/Library/Fonts/Supplemental/Arial.ttf';
 const _syntheticThumbnailColors = {
   '00000000-0000-7000-8000-000000000001': 0xffb5122f,
   '00000000-0000-7000-8000-000000000002': 0xff99c62c,
@@ -68,12 +89,7 @@ void main() {
   setUp(() async {
     phone = await Phone.create();
     locks = await Directory.systemTemp.createTemp('photos-screen-locks');
-    final font = await File(_fontPath).readAsBytes();
-    for (final family in [_fontFamily, 'Roboto']) {
-      await (FontLoader(
-        family,
-      )..addFont(Future.value(ByteData.sublistView(font)))).load();
-    }
+    await loadBundledFont();
     final flutterRoot = Platform.environment['FLUTTER_ROOT'];
     if (flutterRoot == null) {
       fail('Run this exporter through flutter so FLUTTER_ROOT is set.');
@@ -92,6 +108,20 @@ void main() {
 
   testWidgets('exports a settled production Photos screen', (tester) async {
     expect(_screens, contains(screen));
+    if (screen == 'backup-restored') {
+      tester.view.physicalSize = _size * _pixelRatio;
+      tester.view.devicePixelRatio = _pixelRatio;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: const ValueKey('photos-screen-capture'),
+          child: _restoredBackup(),
+        ),
+      );
+      await tester.pump();
+      await _export(tester, screen, _size, output!);
+      return;
+    }
     final searchCapture = SearchCapture.named(screen);
     if (searchCapture != null) {
       final app = (await tester.runAsync(SignedInSearch.create))!;
@@ -124,7 +154,7 @@ void main() {
     final size = libraryCapture?.size ?? _size;
     tester.view.physicalSize = size * _pixelRatio;
     tester.view.devicePixelRatio = _pixelRatio;
-    tester.platformDispatcher.textScaleFactorTestValue = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = _textScale;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
@@ -167,6 +197,11 @@ void main() {
             },
         ]);
       }
+      if (request.url.path == '/api/v1/household/former-members') {
+        return _json([
+          {'id': _sam, 'display_name': 'Sam'},
+        ]);
+      }
       if (request.url.path == '/api/v1/shares') {
         return _json([_shareWithSam]);
       }
@@ -190,7 +225,7 @@ void main() {
           screen == 'albums-empty'
               ? []
               : [
-                  _album(_family, 'Family'),
+                  {..._album(_family, 'Family'), 'shared': true},
                   _album('22222222-2222-7222-8222-222222222222', 'Garden'),
                 ],
         );
@@ -204,6 +239,8 @@ void main() {
             'sort': 'taken_desc',
             'created_at': '2026-01-01T00:00:00Z',
             'not_shown_to_others': 1,
+            if (screen == 'album-share')
+              'audience': {'everyone': false, 'accounts': <String>[]},
           }),
           200,
           headers: {'content-type': 'application/json'},
@@ -244,6 +281,10 @@ void main() {
     } else if (screen == 'albums' ||
         screen.startsWith('albums-tab') ||
         screen == 'album-contents' ||
+        screen == 'album-selection' ||
+        screen == 'album-share-several' ||
+        screen == 'album-new' ||
+        screen == 'album-edit' ||
         screen == 'album-still-preview' ||
         screen == 'album-save' ||
         screen == 'albums-empty' ||
@@ -281,53 +322,44 @@ void main() {
             : MaterialApp(
                 debugShowCheckedModeBanner: false,
                 theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
-                // The app does not offer sharing yet, so the section stands alone here.
-                home: screen == 'album-share'
-                    ? Scaffold(
-                        appBar: AppBar(title: const Text('Photos')),
-                        body: SingleChildScrollView(
-                          padding: EdgeInsets.all(
-                            StubeTheme.light().extension<StubeTokens>()!.space4,
-                          ),
-                          child: OwnerAlbumsSection(
-                            session: activeSession,
-                            httpClient: client,
-                            isSessionActive: (_) => true,
-                            onAuthenticationFailure: (_) async {},
-                            canShare: true,
-                            retryDeadline: (_) => null,
-                            onRetryAfter: (_, _) {},
-                          ),
-                        ),
-                      )
-                    : SignedInScreen(
-                        session: activeSession,
-                        httpClient: client,
-                        copies: screen == 'album-save'
-                            ? PhotosSendCopyService(
-                                sharer: FakeSharer(),
-                                saver: FakeSaver(),
-                                tempRoot: () async => locks,
-                                sweepsShareCache: false,
-                              )
-                            : null,
-                        isSessionActive: (_) => true,
-                        onAuthenticationFailure: (_) async {},
-                        onReauthenticate: (_) {},
-                        libraryContentBuilder: screen.startsWith('albums-tab')
-                            ? (_) => const SizedBox.shrink()
-                            : null,
-                        onSignOut: (_) async {},
-                      ),
+                home: SignedInScreen(
+                  session: activeSession,
+                  httpClient: client,
+                  copies:
+                      screen == 'album-save' ||
+                          screen == 'album-still-preview' ||
+                          screen == 'album-selection' ||
+                          screen == 'album-share-several' ||
+                          screen == 'shared-album-photo'
+                      ? PhotosSendCopyService(
+                          sharer: FakeSharer(),
+                          saver: FakeSaver(),
+                          tempRoot: () async => locks,
+                          sweepsShareCache: false,
+                        )
+                      : null,
+                  isSessionActive: (_) => true,
+                  onAuthenticationFailure: (_) async {},
+                  onReauthenticate: (_) {},
+                  libraryContentBuilder: _onTab(screen)
+                      ? (_) => const SizedBox.shrink()
+                      : null,
+                  onSignOut: (_) async {},
+                ),
               ),
       ),
     );
     await (library?.settleScreen(tester) ?? settle(tester));
+    if (_onTab(screen) && !screen.startsWith('albums-tab')) {
+      await tester.tap(find.text('Albums'));
+      await tester.pump();
+      await settle(tester);
+    }
 
     switch (screen) {
       case 'library':
         expect(find.byType(StubeMediaTile), findsWidgets);
-        expect(find.text('Older'), findsOneWidget);
+        expect(find.text('July 2026'), findsOneWidget);
         break;
       case 'library-320-short':
         expect(find.byType(StubeMediaTile), findsWidgets);
@@ -414,16 +446,14 @@ void main() {
         break;
       case 'shared-albums':
       case 'shared-album':
+      case 'shared-album-photo':
         await tester.pump();
         await settle(tester);
-        tester
-            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-            .onSelectionChanged!
-            .call({true});
+        await tester.tap(find.text('Shared with me'));
         await tester.pump();
         await settle(tester);
-        expect(find.text('Shared by Sam · 3 photos'), findsNWidgets(2));
-        if (screen == 'shared-album') {
+        expect(find.text('Shared by Sam · 3 items'), findsNWidgets(2));
+        if (screen.startsWith('shared-album') && screen != 'shared-albums') {
           tester
               .widget<ListTile>(
                 find.widgetWithText(ListTile, 'Summer by the lake'),
@@ -435,19 +465,50 @@ void main() {
             tester,
             done: () => find.byType(RawImage).evaluate().length >= 3,
           );
-          expect(find.text('Shared by Sam'), findsOneWidget);
-          await tester.ensureVisible(find.text('Leave album'));
-          await tester.pump();
+          expect(find.text('Shared by Sam · 3 items'), findsOneWidget);
         }
+        if (screen == 'shared-album-photo') {
+          await _openFirstPhoto(tester);
+          expect(find.byTooltip('Save to device'), findsOneWidget);
+          expect(find.byTooltip('Photo info'), findsNothing);
+          expect(find.byTooltip('More actions'), findsNothing);
+        }
+        break;
+      case 'album-new':
+      case 'album-edit':
+        await tester.pump();
+        if (screen == 'album-new') {
+          final named = find.text('New album');
+          await tester.tap(
+            named.evaluate().isEmpty ? find.byTooltip('New album') : named,
+          );
+          await tester.pump();
+          await settle(tester);
+        } else {
+          await openAlbumEditor(tester, 'Family', () async {
+            await tester.pump();
+            await settle(tester);
+          });
+        }
+        expect(find.byType(StubePageBar), findsOneWidget);
         break;
       case 'album-share':
       case 'album-contents':
+      case 'album-selection':
+      case 'album-share-several':
       case 'album-still-preview':
       case 'album-save':
         await tester.pump();
         await settle(tester);
         tester
-            .widget<ListTile>(find.widgetWithText(ListTile, 'Family'))
+            .widget<InkWell>(
+              find
+                  .ancestor(
+                    of: find.text('Family'),
+                    matching: find.byType(InkWell),
+                  )
+                  .first,
+            )
             .onTap!
             .call();
         await tester.pump();
@@ -490,33 +551,40 @@ void main() {
           expect(find.text('Who can see it'), findsOneWidget);
           expect(find.text('Sam'), findsOneWidget);
           expect(find.text('Robin'), findsOneWidget);
+          expect(find.textContaining('Can view'), findsWidgets);
         }
-        if (screen == 'album-still-preview' || screen == 'album-save') {
+        if (screen == 'album-selection' || screen == 'album-share-several') {
+          // Called directly: the capture has no asset for the tap ripple.
+          tester
+              .widget<AlbumCoverHeader>(find.byType(AlbumCoverHeader))
+              .menu
+              .singleWhere((action) => action.label == 'Select photos')
+              .onPressed!
+              .call();
+          await settle(tester);
           final grid = tester.widget<StubeMediaGrid>(
             find.byType(StubeMediaGrid),
           );
-          grid.onOpen!(grid.sections.first.items.first);
-          await tester.pump();
-          final decodedPreview = await _waitForDecodedPreviewImage(tester);
-          expect(
-            decodedPreview,
-            isNotNull,
-            reason: 'the still-preview image must decode before export',
-          );
-          expect(find.text('Still preview'), findsOneWidget);
-          expect(find.text('Back to album contents'), findsOneWidget);
+          for (final item in grid.sections.single.items.take(2)) {
+            grid.onTap!(item);
+          }
+          await settle(tester);
+          expect(find.text('2 selected'), findsOneWidget);
         }
-        if (screen == 'album-save') {
-          await tester.ensureVisible(find.text('Save to device'));
+        if (screen == 'album-share-several') {
           tester
-              .widget<TextButton>(
-                find.ancestor(
-                  of: find.text('Save to device'),
-                  matching: find.bySubtype<TextButton>(),
-                ),
-              )
+              .widget<TextButton>(find.widgetWithText(TextButton, 'Share'))
               .onPressed!
               .call();
+          await settle(tester);
+          expect(find.text('Choose where to send'), findsOneWidget);
+        }
+        if (screen == 'album-still-preview' || screen == 'album-save') {
+          await _openFirstPhoto(tester);
+          expect(find.byTooltip('More actions'), findsOneWidget);
+        }
+        if (screen == 'album-save') {
+          await tester.tap(find.byTooltip('Save to device'));
           await tester.pump();
           await settle(tester);
           expect(
@@ -536,6 +604,55 @@ void main() {
     );
   }, skip: output == null);
 }
+
+/// The Backup screen of a phone whose server was restored from an older backup.
+Widget _restoredBackup() => MaterialApp(
+  debugShowCheckedModeBanner: false,
+  theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
+  home: PhotosBackupStatusScreen(
+    status: ValueNotifier(
+      PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        waitingCount: 2,
+        waiting: [
+          for (final (i, name) in ['IMG_2041.HEIC', 'IMG_2042.HEIC'].indexed)
+            PhotosBackupWaitingItem(
+              id: 'w$i',
+              name: name,
+              hold: PhotosBackupHold.waitingForWifi,
+            ),
+        ],
+      ),
+    ),
+    onRetryFailed: () {},
+    now: () => DateTime(2026, 6, 12, 9),
+    start: const BackupStartsAllTime(),
+    restore: RestoreNotice(
+      status: const RestoreStatus(
+        pending: false,
+        restored: true,
+        resent: 2,
+        notOnPhone: 1,
+        notCovered: 0,
+        report: true,
+      ),
+      onDismiss: () {},
+    ),
+  ),
+);
+
+/// The screens of an open album are captured on the Albums tab, where people see them.
+bool _onTab(String screen) => const [
+  'albums-tab',
+  'album-contents',
+  'album-selection',
+  'album-new',
+  'album-edit',
+  'album-still-preview',
+  'album-save',
+  'shared-album',
+  'album-share',
+].any(screen.startsWith);
 
 /// Writes the settled capture boundary of [screen] as a PNG into [output].
 Future<void> _export(
@@ -574,10 +691,22 @@ Future<void> _export(
   image.dispose();
 }
 
-Future<ui.Image?> _waitForDecodedPreviewImage(WidgetTester tester) async {
-  final preview = find.byWidgetPredicate(
-    (widget) => widget is Image && widget.semanticLabel == 'Photo preview',
+/// Opens the first photo of the open album and waits for its picture and the page turn.
+Future<void> _openFirstPhoto(WidgetTester tester) async {
+  final grid = tester.widget<StubeMediaGrid>(find.byType(StubeMediaGrid));
+  grid.onOpen!(grid.sections.first.items.first);
+  await tester.pump();
+  expect(
+    await _waitForDecodedPreviewImage(tester),
+    isNotNull,
+    reason: 'the photo must decode before export',
   );
+  await tester.pump(const Duration(seconds: 1));
+  expect(find.byTooltip('Back to album contents'), findsOneWidget);
+}
+
+Future<ui.Image?> _waitForDecodedPreviewImage(WidgetTester tester) async {
+  final preview = find.byKey(const ValueKey('photos-library-still-image'));
   final rawImages = find.descendant(
     of: preview,
     matching: find.byType(RawImage),
@@ -686,13 +815,21 @@ Future<Uint8List> _thumbnail(String seed) async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder);
   final id = _syntheticThumbnailColors.keys.firstWhere(seed.contains);
+  final large = seed.endsWith('/preview');
+  if (large) {
+    canvas
+      ..scale(16)
+      ..translate(8, 0);
+  }
   canvas.drawColor(ui.Color(_syntheticThumbnailColors[id]!), ui.BlendMode.src);
   // The synthetic scene's light shapes take the theme's surface, not a literal colour.
   final paint = ui.Paint()..color = StubeTheme.light().colorScheme.surface;
   canvas.drawCircle(const ui.Offset(22, 24), 12, paint);
   canvas.drawRect(const ui.Rect.fromLTWH(34, 30, 22, 25), paint);
   final picture = recorder.endRecording();
-  final image = await picture.toImage(64, 64);
+  final image = await (large
+      ? picture.toImage(1280, 960)
+      : picture.toImage(64, 64));
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   final result = bytes!.buffer.asUint8List();
   image.dispose();

@@ -222,6 +222,7 @@ final class ImportItemLine {
     this.canRetry = false,
     this.canDiscard = false,
     this.mayBeInFiles = false,
+    this.held = false,
   });
 
   /// The item's id.
@@ -251,6 +252,9 @@ final class ImportItemLine {
   /// Whether the file may already be in Files although the app could not confirm it
   /// (`unconfirmed`): a discard of it deletes only the app's copy.
   final bool mayBeInFiles;
+
+  /// Whether the file is held for the person.
+  final bool held;
 
   /// What the line is called: the name, or "Photo 2 of 5" when there is none.
   String get label {
@@ -300,6 +304,7 @@ Future<List<ImportItemLine>> readImportItemLines(
         total: rows.length,
         canDiscard: canAct && _discardable(rows[i]),
         mayBeInFiles: rows[i].reason == 'unconfirmed',
+        held: rows[i].state == 'held',
         canRetry:
             canAct &&
             _discardable(rows[i]) &&

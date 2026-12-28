@@ -445,3 +445,55 @@ fn space_routes_are_mounted_and_the_create_route_replays() {
         assert_eq!(route.meta.idempotency, idempotency, "{}", route.path);
     }
 }
+
+#[tokio::test]
+async fn a_shared_space_says_who_it_is_for() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let admin = member(db.db(), h, "admin").await;
+    let ctx = context(db.db());
+    let made = spaces::create(
+        &ctx,
+        &admin,
+        new_space("Family", Audience::Members, SpaceRole::Editor),
+    )
+    .await
+    .unwrap();
+    assert_eq!(made.audience, Some(Audience::Members));
+    spaces::create(
+        &ctx,
+        &admin,
+        new_space("Public", Audience::Everyone, SpaceRole::Viewer),
+    )
+    .await
+    .unwrap();
+    let renamed = spaces::rename(
+        &ctx,
+        &admin,
+        made.id,
+        RenameSpace {
+            name: "Grown-ups".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed.audience, Some(Audience::Members));
+
+    let listed = list(&ctx, &admin).await;
+    let said: Vec<(&str, Option<Audience>)> = labels(&listed)
+        .into_iter()
+        .zip(listed.iter().map(|s| s.audience))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("Grown-ups", Some(Audience::Members)),
+            ("Public", Some(Audience::Everyone)),
+            ("Home", None),
+        ]
+    );
+    let body = serde_json::to_value(&listed).unwrap();
+    assert_eq!(body[0]["audience"], "members");
+    assert_eq!(body[1]["audience"], "everyone");
+    assert!(body[2].get("audience").is_none(), "{body}");
+}

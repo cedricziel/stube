@@ -122,11 +122,24 @@ void main() {
     expect(overdue.stopReason, isNull);
   });
 
-  test('a_run_that_gave_the_system_all_it_takes_is_a_success', () async {
+  test('partial_handoffs_do_not_reset_the_day_since_completion', () async {
     await choose(on: true, hours: 100);
-    await ran([(50, 'sign-in-required'), (3, 'system-full')]);
+    await ran([(24, null), (12, 'system-full'), (3, 'system-full')]);
 
-    expect(await read(), isNull);
+    final overdue = await read();
+    expect(overdue, isNotNull);
+    expect(overdue!.since.isAtSameMomentAs(_ago(24)), isTrue);
+    expect(overdue.stopReason, 'system-full');
+  });
+
+  test('an_old_wifi_wait_cannot_hide_a_new_overdue_backup', () async {
+    await choose(on: true, hours: 30);
+    await ran([(50, 'waiting-for-wifi')]);
+
+    final overdue = await read();
+    expect(overdue!.since.isAtSameMomentAs(_ago(30)), isTrue);
+    expect(overdue.stopReason, isNull);
+    expect(overdue.waitsForPhone, isFalse);
   });
 
   test('only_a_wait_for_the_phone_itself_needs_nobody', () {

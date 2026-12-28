@@ -14,16 +14,15 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/app_fixture.dart';
 import 'support/jpeg_metadata_fixture.dart';
 import 'support/send_copy_fixture.dart';
+import 'support/server_preview.dart';
 
 const _assetUuid = '018f0f3e-8b2a-7c11-9a4d-000000000001';
 const _thumbnailPath = '/api/photos/v1/assets/$_assetUuid/thumbnail/preview';
 const _originalPath = '/api/photos/v1/assets/$_assetUuid/original';
 
+// A 1x1 WebP, the form the server stores thumbnails in.
 final _pixel = Uint8List.fromList(
-  base64.decode(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
-    '60e6kgAAAABJRU5ErkJggg==',
-  ),
+  base64.decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='),
 );
 
 /// An original that starts like a JPEG and carries location-looking bytes, so a send that
@@ -82,7 +81,7 @@ void main() {
     requests.add(request);
     if (request.url.path == _originalPath) return original(request);
     if (denyPreview) return http.StreamedResponse(const Stream.empty(), 403);
-    return http.StreamedResponse(Stream.value(_pixel), 200);
+    return http.StreamedResponse(Stream.value(serverPreview()), 200);
   });
 
   Future<void> open(
@@ -149,7 +148,7 @@ void main() {
     await settleOrFail(
       tester,
       done: () =>
-          find.text('Still preview').evaluate().isNotEmpty &&
+          find.byType(PhotosLibraryStillPreview).evaluate().isNotEmpty &&
           find.byType(StubeLoading).evaluate().isEmpty,
       what: 'the still preview to show its image',
     );
@@ -189,7 +188,9 @@ void main() {
           !File(sharer.shared.single.file.path).existsSync(),
       what: 'preview cleanup',
     );
-    expect(sharer.shared.single.bytes, _pixel);
+    expect(sharer.shared.single.bytes, serverPreview());
+    expect(sharer.shared.single.file.name, 'Photo.jpg');
+    expect(sharer.shared.single.file.mimeType, 'image/jpeg');
     expect(requests.last.url.path, _thumbnailPath);
     expect(requests.last.headers['authorization'], 'Bearer $accessToken');
     expect(requests.where((r) => r.url.path == _thumbnailPath), hasLength(2));
@@ -228,7 +229,7 @@ void main() {
     await open(tester, withSendCopy: false);
     await tester.pumpAndSettle();
 
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(find.byTooltip('Send copy'), findsNothing);
   });
 
@@ -292,7 +293,7 @@ void main() {
       final fetched = requests.firstWhere((r) => r.url.path == _originalPath);
       expect(fetched.headers['authorization'], 'Bearer $accessToken');
       expect(fetched.url.queryParameters, isEmpty);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(
         find.byKey(const ValueKey('photos-send-copy-dismiss')),
         findsNothing,
@@ -397,7 +398,7 @@ void main() {
       );
 
       expect(sharer.shared, isEmpty);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     },
   );
 
@@ -418,7 +419,7 @@ void main() {
       await choose(tester);
       await settleOrFail(
         tester,
-        done: () => find.text('Still preview').evaluate().isEmpty,
+        done: () => find.byType(PhotosLibraryStillPreview).evaluate().isEmpty,
         what: 'the viewer to close',
       );
 
@@ -448,7 +449,7 @@ void main() {
       unawaited(body.close());
       await elapse(tester);
 
-      expect(find.text('Still preview'), findsNothing);
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
       expect(sharer.shared, isEmpty);
       expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
     },
@@ -795,7 +796,7 @@ void main() {
       expect(sharer.shared, isEmpty);
       expect(originalRequests(), 1);
       expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('photos-send-copy-dismiss')));
       await tester.pump();
@@ -848,7 +849,7 @@ void main() {
       expect(find.textContaining('Nothing was saved'), findsOneWidget);
       expect(find.text(photosSavedMessage), findsNothing);
       expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     });
 
     testWidgets(
@@ -921,7 +922,7 @@ void main() {
         saver.gate!.complete();
         await elapse(tester);
 
-        expect(find.text('Still preview'), findsNothing);
+        expect(find.byType(PhotosLibraryStillPreview), findsNothing);
         expect(find.textContaining('Nothing was saved'), findsNothing);
         expect(saver.saved, hasLength(1));
         expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);

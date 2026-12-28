@@ -438,7 +438,17 @@ A pending server that no saved server names, and a selected account that restore
 
 ### Requirement: The last explicit action wins
 
-Every explicit action (Try again, Open, a different address, Don't follow) SHALL end what an earlier action started: a restore or save that finishes late SHALL show nothing. Opening an account SHALL show it at once and save the choice after that; when the save fails the account stays open and a quiet notice says the phone could not remember the choice.
+Every explicit action (Try again, Open, a different address, Don't follow) SHALL end what an earlier action started: a restore or save that finishes late SHALL show nothing. Opening an account SHALL show it at once and save the choice after that. A newly signed-in account that is not on screen SHALL be saved as chosen before it shows, waiting at most 5 seconds. A failed save SHALL leave the account open with a quiet notice.
+
+#### Scenario: The app is closed right after signing in
+
+- **WHEN** a sign-in succeeded and the signed-in screen shows
+- **THEN** the selection file already names that account
+
+#### Scenario: The save hangs after signing in
+
+- **WHEN** a sign-in succeeded and the save takes longer than 5 seconds
+- **THEN** the account shows while the save goes on, and a notice appears only if it fails
 
 #### Scenario: Late result after a newer choice
 

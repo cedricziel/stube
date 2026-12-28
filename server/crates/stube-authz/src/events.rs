@@ -19,6 +19,9 @@ pub const SHARE_UPDATED: &str = "dev.stube.core.share.updated";
 /// A share was removed.
 pub const SHARE_DELETED: &str = "dev.stube.core.share.deleted";
 
+/// A member left a share with the household: the share stands, and grants them nothing.
+pub const SHARE_LEFT: &str = "dev.stube.core.share.left";
+
 /// The data of a share event: the share as it is after the change, or was before its
 /// removal.
 #[derive(Debug, serde::Serialize)]
@@ -28,6 +31,13 @@ pub(crate) struct Share {
     pub(crate) audience: Option<Audience>,
     pub(crate) role: String,
     pub(crate) expires_at: Option<String>,
+    /// Who made a new share; only `share.created` carries it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) actor: Option<String>,
+    /// The accounts that gained `view` through a new share; only `share.created`
+    /// carries it. Server-side: share events are not client-visible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) newly_viewing: Option<Vec<String>>,
 }
 
 /// Publishes `share`, whose tuple is `id`, as `type_` in `tx`.
@@ -66,7 +76,7 @@ mod tests {
     use super::{SHARE_CREATED, SHARE_DELETED, SHARE_UPDATED};
     use crate::http::{Api, ApiHandle};
     use crate::shares::tests::{Catalog, account, engine, folder, owner, request};
-    use crate::shares::{create, revoke};
+    use crate::shares::{ShareUpdate, create, revoke, update};
     use crate::test_support::{Fixture, context};
 
     /// An outbox that records what it is given, or refuses everything.
@@ -172,6 +182,8 @@ mod tests {
                     "audience": null,
                     "role": "viewer",
                     "expires_at": null,
+                    "actor": account(&owner),
+                    "newly_viewing": [account(&bob)],
                 }),
             )]
         );
@@ -233,6 +245,49 @@ mod tests {
                 (SHARE_UPDATED.to_owned(), made.id.clone(), "editor".into()),
                 (SHARE_DELETED.to_owned(), made.id.clone(), "editor".into()),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_changed_share_emits_share_updated_once() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let bob = fx.member(h, "member").await;
+        let ctx = context(&fx, &[]);
+        let outbox = Arc::new(Outbox::default());
+        let handle = api(&outbox, Catalog::knowing(&[&f]));
+        let api = handle.get().unwrap();
+        let made = create(&ctx, api, &owner, &request(&f, &account(&bob), "viewer"))
+            .await
+            .unwrap();
+        let editor = ShareUpdate {
+            role: Some("editor".to_owned()),
+            ..ShareUpdate::default()
+        };
+        let any = crate::shares::tests::if_match("*").await;
+
+        // The second changes nothing, so it says nothing.
+        for _ in 0..2 {
+            update(&ctx, api, &owner, &made.id, &any, &editor)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(
+            outbox.published()[1..],
+            [(
+                SHARE_UPDATED.to_owned(),
+                made.id,
+                serde_json::json!({
+                    "object": f.to_string(),
+                    "subject": account(&bob),
+                    "audience": null,
+                    "role": "editor",
+                    "expires_at": null,
+                }),
+            )]
         );
     }
 }

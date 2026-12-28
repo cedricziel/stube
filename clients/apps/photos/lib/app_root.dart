@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kDebugMode, visibleForTesting;
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/platform_save_dialog.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -16,13 +18,16 @@ import 'backup/account_scope.dart' show AccountScope;
 import 'backup/automatic_backup.dart' show keepScheduledFor, reapplyOff;
 import 'backup/background_tasks.dart';
 import 'backup/backup_enrollment.dart';
+import 'backup/backup_news.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
-import 'backup/first_run_launcher.dart' show FirstRunPhase;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/native_account_cleanup.dart';
 import 'backup/native_uploads.dart';
 import 'backup/overdue_backup.dart';
+import 'backup/restore_attention.dart';
+import 'backup/run_keeper.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
+import 'backup_pill.dart';
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
 import 'import/foreground_import.dart' show ForegroundImport;
@@ -42,10 +47,13 @@ import 'import/imports_offer.dart';
 import 'import/inbox_takeover.dart' show ShareInboxOf;
 import 'import/share_flow.dart';
 import 'import/share_import_setup.dart';
+import 'import/share_notice.dart';
+import 'import/share_run_hold.dart';
 import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
 import 'import/share_snapshot_feed.dart'
     show SnapshotAccountInput, shareSignInId;
 import 'import/share_snapshot_setup.dart';
+import 'import/share_work_schedule.dart';
 import 'overdue_backup_notice.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
@@ -240,13 +248,12 @@ bool isCurrentSignOutSession(
 /// How long to wait before asking again for the token that gives a cold start its household, after
 /// a refresh that gave none; null when asking again would not help or would do harm.
 ///
-/// No answer at all (offline) is cheap to ask again, every [every]. An answer that is not a token
-/// (an error, 401, 403, 5xx) and a request that timed out wait twice as long each time, up to
-/// [longest]: a server that is failing is not helped by being asked every few seconds. (A timed
-/// out request may have been answered and the token rotated, and the server accepts the old token
-/// no more, so the next try can sign the person out whenever it comes; waiting longer does not
-/// change that, see design A12.) A refresh token the server declared dead, or none
-/// stored, is not asked again: the sign-in is over.
+/// No answer at all (offline) is cheap to ask again, every [every]. A request that timed out is asked
+/// again after a quarter of that: the server may have rotated the token, and it accepts the old one
+/// for only 60 s after that, of which the time-out took 30 (design A12). An answer that is not a
+/// token (an error, 401, 403, 5xx) waits twice as long each time, up to [longest]: a server that is
+/// failing is not helped by being asked every few seconds. A refresh token the server declared
+/// dead, or none stored, is not asked again: the sign-in is over.
 @visibleForTesting
 Duration? bindingRetryDelay({
   required RefreshFailure failure,
@@ -261,6 +268,7 @@ Duration? bindingRetryDelay({
     case RefreshFailure.unreachable:
       return every;
     case RefreshFailure.timedOut:
+      return every ~/ 4;
     case RefreshFailure.refused:
     case RefreshFailure.busy:
       var wait = every;
@@ -311,7 +319,9 @@ class AppRoot extends StatefulWidget {
     this.now,
     this.sendCopy,
     this.libraryContentBuilder,
+    this.countNewAlbums = true,
     this.openBackupLedger,
+    this.openPillLedger,
     this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
@@ -397,12 +407,20 @@ class AppRoot extends StatefulWidget {
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
 
+  /// Whether the Albums tab counts albums with something new. Tests that time the token
+  /// requests of something else turn it off.
+  final bool countNewAlbums;
+
   /// Optional Library slot used by an integrating signed-in Photos shell.
   final Widget Function(AccountSession session)? libraryContentBuilder;
 
   /// Opens an account's existing backup ledger file for the Backup screen; none means
   /// `openExistingBackupLedger` (production). Tests inject a recorder or a failing opener.
   final OpenBackupLedger? openBackupLedger;
+
+  /// How the backup pill reads the ledger, apart from the Backup screen's; [openBackupLedger]
+  /// when null.
+  final OpenBackupLedger? openPillLedger;
 
   /// Builds the account's backup for the Backup screen; none means the real one (the phone's own
   /// library, permissions, network and free space). Tests inject one over fakes. [isCurrent] says
@@ -537,6 +555,23 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   final Map<String, DateTime> _ownerAlbumRetryDeadlines = {};
   AccountSession? _libraryRefreshSession;
   var _libraryRefreshRequest = 0;
+  var _newPhotosRequest = 0;
+
+  /// The accounts told of since the last look: a look is only for the Library on screen.
+  final _newPhotosFor = <String>{};
+  late final _newPhotosPacer = NewPhotosPacer(_lookForNewPhotos);
+  BackupNews? _backupNews;
+
+  void _lookForNewPhotos() {
+    final page = _page;
+    if (!mounted || page is! _SignedIn) return;
+    if (!_newPhotosFor.contains(page.session.record.accountKey)) return;
+    setState(() => _newPhotosRequest++);
+  }
+
+  /// How many times the Library was told of new photos, for tests.
+  @visibleForTesting
+  int get newPhotosRequests => _newPhotosRequest;
   var _libraryRequestGeneration = 0;
   var _libraryReauthenticationOpen = false;
 
@@ -551,6 +586,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       PhotosSendCopyService(
         sharer: const SharePlusCopySharer(),
         saver: const PlatformCopySaver(),
+        archiveDialog: defaultTargetPlatform == TargetPlatform.iOS
+            ? const PlatformSaveDialog()
+            : null,
       );
 
   late final SignInFlow _flow = SignInFlow(
@@ -757,6 +795,83 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   // The composition of `_shareImport` while it is published, for the tray above the navigation; it
   // follows the import's own `published` and is only ever set outside a build.
   final _shareComposition = ValueNotifier<ImportComposition?>(null);
+
+  // Holds the phone's foreground service while a share of the published import runs.
+  ShareRunHold? _shareHold;
+  ShareWorkSchedule? _shareWork;
+  ForegroundImport? _heldImport;
+  VoidCallback? _stopShareNotices;
+  static const _shareNotices = MethodChannelShareNotices();
+
+  bool get _tellsShares =>
+      widget.shareImport != null &&
+      defaultTargetPlatform == TargetPlatform.android;
+
+  /// Tells the person of the shown account's shares that a week did not finish.
+  void _followShareNotices(ForegroundImport? engine) {
+    _stopShareNotices?.call();
+    _stopShareNotices = null;
+    final session = _shareImportSession;
+    final directories = _services?.directories;
+    if (engine == null ||
+        session == null ||
+        directories == null ||
+        !_tellsShares) {
+      return;
+    }
+    final record = session.record;
+    _stopShareNotices = followShareNotices(
+      engine,
+      ShareNotices(
+        record: shareNoticesFileFor(
+          directories.durableFor(record.server, record.accountId),
+        ),
+        account: record.accountKey,
+        poster: _shareNotices,
+      ),
+    );
+  }
+
+  static const _shareWorkChannel = MethodChannel('dev.stube.photos/share_work');
+
+  // Android's share work, while the app is alive, asks whether it is still needed. Unknown is yes:
+  // no import is open yet, or another account may have a share the app does not show.
+  Future<Object?> _shareWorkAsks(MethodCall call) async {
+    if (call.method != 'unfinished') return null;
+    final work = _shareWork;
+    return work == null || work.unfinished || _restoredSessions.length > 1;
+  }
+
+  void _followShareRun() {
+    final engine = _shareComposition.value?.engine;
+    if (identical(engine, _heldImport)) return;
+    _shareHold?.dispose();
+    _shareWork?.dispose();
+    _heldImport = engine;
+    _followShareNotices(engine);
+    final queue = _shareImport?.queue;
+    _shareWork =
+        engine == null ||
+            queue == null ||
+            defaultTargetPlatform != TargetPlatform.android
+        ? null
+        : ShareWorkSchedule(
+            progress: engine.progress,
+            readings: engine.readings,
+            usesMobileData: (batches) async => (await queue.batches()).any(
+              (b) => batches.contains(b.id) && b.cellularOk,
+            ),
+            ask: BackgroundTasks().scheduleShares,
+          );
+    _shareHold = engine == null
+        ? null
+        : ShareRunHold(
+            progress: engine.progress,
+            readings: engine.readings,
+            keeper: MethodChannelRunKeeper.share(),
+          );
+  }
+
   VoidCallback? _shareCompositionRelay;
   AccountSession? _shareImportSession;
   ImportSessionStamp? _shareImportBound;
@@ -838,8 +953,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(_libraryChanges?.cancel());
     _libraryChanges = composition.engine.libraryChanged.listen((_) {
       final session = _shareImportSession;
-      if (mounted && identical(_shareImport, made) && session != null) {
-        _onLibraryReturned(session);
+      if (mounted &&
+          identical(_shareImport, made) &&
+          session != null &&
+          _isActiveSession(session)) {
+        setState(() => _newPhotosRequest++);
       }
     });
   }
@@ -1156,6 +1274,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _backupNews = BackupNews((accountKey) {
+      _newPhotosFor.add(accountKey);
+      _newPhotosPacer.added();
+    });
+    _shareComposition.addListener(_followShareRun);
+    if (widget.shareImport != null) {
+      _shareWorkChannel.setMethodCallHandler(_shareWorkAsks);
+    }
     final setup = widget.shareImport;
     if (setup != null) {
       _shareFlow = ShareFlow(
@@ -1185,16 +1311,26 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void dispose() {
     _bindingRetry?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _backupNews?.dispose();
+    _newPhotosPacer.dispose();
     // The coordinator has no dispose; unbinding abandons the round in flight, so no late reply is
     // applied and nothing is left to send.
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _savedLibrary?.$2.dispose();
+    // Signing in again starts on the whole Library.
+    _libraryFilter = null;
     _searchScope?.dispose();
     _searchScope = null;
     _shareFlow?.dispose();
     _shareFlow = null;
     _endShareImport();
     _stopWatchingLibrary();
+    _shareHold?.dispose();
+    _shareWork?.dispose();
+    _stopShareNotices?.call();
+    if (widget.shareImport != null) {
+      _shareWorkChannel.setMethodCallHandler(null);
+    }
     _shareComposition.dispose();
     final live = _importsLive;
     _retireImportsRoute();
@@ -1202,6 +1338,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(_imports?.dispose());
     _imports = null;
     _retireBackup();
+    _openRunChanges.dispose();
     _importsOffer.dispose();
     _recoveryOffer.dispose();
     unawaited(_gateIdleWatch?.cancel());
@@ -1214,8 +1351,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Unless the phone holds the run (Android), going to the background ends it, and nothing
-    // resumes it by itself when the app comes back (the person presses "Back up now").
+    // Unless the phone holds the run (Android), going to the background ends it. Coming back
+    // does not resume it: the person presses "Back up now", or automatic backup is on.
     if (state == AppLifecycleState.paused && !(_backup?.keptAlive ?? false)) {
       _backup?.stop();
     }
@@ -1235,6 +1372,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _reevaluateShareImport(poll: true);
       _publishShareSnapshot();
       _lookAgainAtOwedImport();
+      if (_page case _SignedIn(:final session)) _backUpOnOpen(session);
       unawaited(_foregroundReturn());
     }
   }
@@ -1463,6 +1601,32 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
   }
 
+  // The account whose opening was already backed up for.
+  AccountSession? _openedFor;
+
+  /// Opening backs up once the first screen is drawn; a return to the front does at once.
+  void _backUpAfterFirstFrame(_Page page) {
+    if (page is! _SignedIn || identical(_openedFor, page.session)) return;
+    final session = _openedFor = page.session;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _backUpOnOpen(session));
+  }
+
+  /// On an iPhone the system decides when an automatic backup runs, so opening the app makes the
+  /// same run ([PhotosBackup.backUpOnOpen]). An Android phone runs it when a photo is added.
+  void _backUpOnOpen(AccountSession session) {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
+    final directories = _services?.directories;
+    if (!mounted || directories == null || !_isActiveSession(session)) return;
+    // The system also starts the app out of sight; nobody opened it then.
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null &&
+        state != AppLifecycleState.resumed &&
+        state != AppLifecycleState.inactive) {
+      return;
+    }
+    unawaited(_backupFor(session, directories).backUpOnOpen());
+  }
+
   NativeUploads? get _uploads =>
       widget.nativeUploads ??
       (defaultTargetPlatform == TargetPlatform.iOS
@@ -1483,6 +1647,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void _retainNativeUploads(RestoreResult result) {
     final kept = NativeAccountCleanup.keptBy(result);
     final cleanup = _nativeCleanup;
+    // Notices of accounts that are gone end too.
+    if (kept != null && _tellsShares) {
+      unawaited(
+        _shareNotices.retain({
+          for (final s in result.sessions) s.record.accountKey,
+          for (final u in result.unavailable) u.record.accountKey,
+        }),
+      );
+    }
     if (_nativeRetained || kept == null || cleanup == null) return;
     _nativeRetained = true;
     unawaited(cleanup.retain(kept));
@@ -1508,6 +1681,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   ) async {
     // Whatever the system still holds of this account's photos goes first: no copy may stay or go up.
     await _nativeCleanup?.signedOut(account);
+    if (_tellsShares) await _shareNotices.forget(account.accountKey);
     // Bound to the very record the SDK hands the hook (the session being signed out), never to
     // the account key: a newer session or attempt of the same account is not this one.
     Future<void> stopImport() async {
@@ -2565,10 +2739,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     ];
   }
 
+  static const _saveWait = Duration(seconds: 5);
+
   /// Opens an account the person chose from a page, straight away. The choice is saved after
   /// that, best effort: a failed save never stops the person or sends them anywhere, says so
   /// quietly on the screen, and says so in the log with its own code. Nothing else starts while
   /// the save runs.
+  ///
+  /// After a new sign-in of an account that is not on screen the order is the other way round:
+  /// it is saved as the chosen one before it is shown, so closing the app once it shows does not
+  /// lose the choice. A save that takes longer than [_saveWait] goes on behind the account.
   Future<void> _openAccount(
     AccountSession session, {
     int? turn,
@@ -2582,7 +2762,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (_saving && turn == null) {
       return;
     }
-    _saving = true;
+    // Signing in again for the account on screen changes nothing about which one opens next.
+    final onScreen = switch (_page) {
+      _SignedIn(session: final shown) => shown.record.accountKey == key,
+      _ => false,
+    };
+    final saveFirst = reauthenticated && !onScreen;
     if (reauthenticated) {
       _authenticatedThisRun.add(key);
       _suppressedAccounts = {..._suppressedAccounts}..remove(key);
@@ -2597,34 +2782,54 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       for (final account in _signedOutAccounts)
         if (account.accountKey != session.record.accountKey) account,
     ];
-    setState(() => _page = _signedIn(session));
-    _publishShareSnapshot();
-    _hideSignInNotice();
-    final store = _services!.selection;
-    var saved = true;
-    try {
-      if (reauthenticated) {
-        await store.selectAfterSignIn(key);
-      } else {
-        await store.select(key);
-      }
-    } on Object {
-      store.noteUnusable('selection_write_failed');
-      saved = false;
-    } finally {
-      _setSaving(false);
+    if (saveFirst) {
+      // The sign-in step stays on screen while the choice is saved, with its button held.
+      _setSaving(true);
+    } else {
+      _saving = true;
+      setState(() => _page = _signedIn(session));
+      _publishShareSnapshot();
+      _hideSignInNotice();
     }
-    if (!saved) {
+    final store = _services!.selection;
+    final save = () async {
+      try {
+        if (reauthenticated) {
+          await store.selectAfterSignIn(key);
+        } else {
+          await store.select(key);
+        }
+        return true;
+      } on Object {
+        store.noteUnusable('selection_write_failed');
+        return false;
+      }
+    }();
+    var shown = !saveFirst;
+    if (saveFirst) {
+      final inTime = await save
+          .then((_) => true)
+          .timeout(_saveWait, onTimeout: () => false);
+      if (!inTime) {
+        _show(turn, _signedIn(session));
+        shown = true;
+      }
+    }
+    final saved = await save;
+    _setSaving(false);
+    if (!shown || !saved) {
       _show(
         turn,
         _signedIn(
           session,
-          notice:
-              "Signed in. This phone couldn't save which account to open next "
-              'time.',
+          notice: saved
+              ? null
+              : "Signed in. This phone couldn't save which account to open next "
+                    'time.',
         ),
       );
-    } else if (reauthenticated) {
+    }
+    if (saved && reauthenticated) {
       // A genuine new sign-in may have released an authentication failure that kept this
       // account's import work waiting: the gate is asked again, and the work resumes only if it
       // is clean and every ordinary condition of a resume holds.
@@ -3091,6 +3296,17 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             snapshots: view.snapshots,
             now: widget.now,
             gate: _searchGate,
+            albums: PhotosSearchAlbumsHost(
+              session: session,
+              httpClient: widget.httpClient,
+              isSessionActive: _isActiveSession,
+              onAuthenticationFailure: _authenticationFailure,
+              retryDeadline: _ownerAlbumRetryDeadline,
+              onRetryAfter: _rememberOwnerAlbumRetryDeadline,
+              copies: _sendCopy,
+              filledByBackup: (album) => _filledByBackup(session, album),
+              now: widget.now,
+            ),
             focusLoadingOnOpen: current.rebound,
             focusQueryOnOpen: focusQuery && !current.rebound,
             foregroundStarted: _foregroundStarted.stream,
@@ -3193,6 +3409,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           tasks: _tasks,
           offerAutomatic: widget.offerAutomaticBackup,
         );
+    made.openRunning.addListener(_openRunChanged);
     _backup = made;
     _backupSession = session;
     return made;
@@ -3211,6 +3428,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final old = _backup;
     _backup = null;
     _backupSession = null;
+    old?.openRunning.removeListener(_openRunChanged);
     if (old != null) unawaited(old.close());
   }
 
@@ -3243,6 +3461,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       }
       if (_isOpenAgain(session)) return;
       await cleanup?.signedOut(session.record);
+      if (_tellsShares) await _shareNotices.forget(session.record.accountKey);
     }());
   }
 
@@ -3368,6 +3587,18 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  Future<bool> _filledByBackup(AccountSession session, String album) async {
+    final services = _services;
+    if (services == null || !_backupAllowed || !_isActiveSession(session)) {
+      return false;
+    }
+    final record = session.record;
+    final albums = await _backupFor(session, services.directories).filledAlbums(
+      services.directories.durableFor(record.server, record.accountId),
+    );
+    return albums.contains(album);
+  }
+
   /// Pushes the Backup screen of the active [session]'s account on this phone and says when the
   /// person left it.
   void _openBackup(AccountSession session, {VoidCallback? onLeft}) {
@@ -3391,6 +3622,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.backup'),
       builder: (_) => PhotosBackupPage(
+        readReports: OwnerAlbumContentsClient(
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: () => _isActiveSession(session),
+          onAuthenticationFailure: _authenticationFailure,
+        ).listPhoneBackups,
         key: ValueKey<String>(record.accountKey),
         resolve: () => resolveBackupEnrollment(
           durable: durable,
@@ -3401,9 +3638,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         backup: backup,
         overdueNotice: OverdueBackupNotice(
           read: () => _readOverdueBackup(session),
-          changes: backup?.launcher.states.where(
-            (state) => state.phase == FirstRunPhase.ended,
-          ),
+          changes: backup?.runEnds,
           choice: backup?.automatic?.on,
         ),
       ),
@@ -3434,7 +3669,49 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  bool _backupRunning(AccountSession session) =>
+      identical(_backupSession, session) &&
+      ((_backup?.launcher.running ?? false) ||
+          (_backup?.openRunning.value ?? false));
+
+  // Counts the starts and ends of the runs that opening makes, for the pill to read again.
+  final _openRunChanges = ValueNotifier<int>(0);
+
+  void _openRunChanged() => _openRunChanges.value++;
+
+  Future<BackupSummary?> _readBackupSummary(AccountSession session) async {
+    final services = _services;
+    if (services == null || !_isActiveSession(session)) return null;
+    final record = session.record;
+    return readBackupSummary(
+      durable: services.directories.durableFor(record.server, record.accountId),
+      scope: backupScopeFor(record.server, record.accountId),
+      openLedger:
+          widget.openPillLedger ??
+          widget.openBackupLedger ??
+          openExistingBackupLedger,
+      now: (widget.now ?? DateTime.now)(),
+      running: _backupRunning(session),
+    );
+  }
+
+  Future<RestoreAttention?> _readRestoreAttention(
+    AccountSession session,
+  ) async {
+    final services = _services;
+    if (services == null || !_isActiveSession(session)) return null;
+    final record = session.record;
+    return readRestoreAttention(
+      durable: services.directories.durableFor(record.server, record.accountId),
+      scope: backupScopeFor(record.server, record.accountId),
+      openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
+    );
+  }
+
   (AccountSession, SavedPhotosLibrary)? _savedLibrary;
+
+  /// The chosen Library filter: it stays while the app runs, one account at a time.
+  (AccountSession, ValueNotifier<PhotosLibraryFilter>)? _libraryFilter;
 
   Widget _buildLibraryContent(AccountSession session) {
     final activeSession = session;
@@ -3462,16 +3739,30 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       );
     }
     final library = saved.$2;
+    var chosen = _libraryFilter;
+    if (chosen == null || !identical(chosen.$1, session)) {
+      chosen?.$2.dispose();
+      chosen = _libraryFilter = (
+        session,
+        ValueNotifier(PhotosLibraryFilter.all),
+      );
+    }
+    final filter = chosen.$2;
     return PhotosLibraryScreen(
       session: session,
+      filter: filter,
       offline: library.offline,
-      createLoader: (activeSession) => PhotosLibraryMonthLoader(
-        readBuckets: library.listTimelineBuckets,
-        readMonth: library.getTimelineBucket,
-        isSessionCurrent: () =>
-            identical(activeSession, session) && _isActiveSession(session),
-        refreshGeneration: () => _libraryRequestGenerationFor(session),
-      ),
+      createLoader: (activeSession) {
+        // A loader reads one filter for as long as it lives.
+        final shown = filter.value;
+        return PhotosLibraryMonthLoader(
+          readBuckets: () => library.listTimelineBuckets(filter: shown),
+          readMonth: (key) => library.getTimelineBucket(key, filter: shown),
+          isSessionCurrent: () =>
+              identical(activeSession, session) && _isActiveSession(session),
+          refreshGeneration: () => _libraryRequestGenerationFor(session),
+        );
+      },
       isSessionActive: _isActiveSession,
       createThumbnailLoader: (activeSession, _) => PhotosLibraryThumbnailLoader(
         accountKey: activeSession.record.accountId,
@@ -3495,6 +3786,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       readSucceeded: _searchScopeOf(session)?.libraryRead,
       refreshRequest: _libraryRefreshRequestFor(session),
       currentRefreshRequest: () => _libraryRefreshRequestFor(session),
+      newPhotosRequest: _newPhotosRequest,
       onRefreshStarted: () => _beginLibraryRefresh(session),
       onDestinationVisibilityChanged: (visible) =>
           _libraryDestinationVisibilityChanged(session, visible),
@@ -3998,6 +4290,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _closeBackupRouteIfSessionEnded();
     _retireBackupIfStale();
     _keepSchedule(page);
+    _backUpAfterFirstFrame(page);
     return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(
@@ -4070,6 +4363,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           retryDeadline: _ownerAlbumRetryDeadline,
           onRetryAfter: _rememberOwnerAlbumRetryDeadline,
           copies: _sendCopy,
+          filledByBackup: _filledByBackup,
           now: widget.now ?? DateTime.now,
           onSignOut: _signOut,
           notice: notice,
@@ -4077,11 +4371,22 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           busy: _saving,
           libraryContentBuilder:
               widget.libraryContentBuilder ?? _buildLibraryContent,
+          countNewAlbums: widget.countNewAlbums,
           onLibraryReturned: _onLibraryReturned,
           onLibraryWillHide: _beginLibraryRefresh,
           searchOffered: (session) => _searchScopeOf(session)?.offer,
           onSearch: _openSearch,
           onBackup: _openBackup,
+          backupPill: !_backupAllowed
+              ? null
+              : (session) => BackupPill(
+                  key: ObjectKey(session),
+                  read: () => _readBackupSummary(session),
+                  running: () => _backupRunning(session),
+                  changes: _openRunChanges,
+                  onOpen: () => _openBackup(session),
+                  now: widget.now ?? DateTime.now,
+                ),
           importsOffered: (session) {
             _importsOf(session);
             return _importsOffer;
@@ -4099,6 +4404,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                       ? null
                       : overdue;
                 },
+                restore: () => _readRestoreAttention(session),
                 onOpen: () => _openBackup(session),
               ),
               if (widget.shareImport != null)

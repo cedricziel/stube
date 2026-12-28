@@ -544,8 +544,8 @@ struct AudioColumns {
 }
 
 fn audio_columns(audio: Option<crate::tags::AudioProps>) -> AudioColumns {
-    audio.map_or_else(
-        || AudioColumns {
+    audio.map_or(
+        AudioColumns {
             duration_ms: None,
             bitrate_kbps: None,
             sample_rate: None,

@@ -5,9 +5,11 @@ import 'package:general/main.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
+import 'package:stube_ui/stube_ui.dart' show StubeScaffold;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 
 void main() {
   late Phone phone;
@@ -27,11 +29,15 @@ void main() {
     required Finder waitFor,
     required String what,
     Future<AppStorage> Function()? openStorage,
+    List<Map<String, Object?>>? notifications,
   }) async {
+    final server = FakeServer(JsonWebKey.generate('RS256', keyBitLength: 2048))
+      ..notifications = notifications;
+    // A household with a module has the tabs and their top bar.
+    if (notifications != null) server.modules = [module('files')];
     await tester.pumpWidget(
       StubeApp(
-        httpClient: FakeServer(JsonWebKey.generate('RS256', keyBitLength: 2048))
-            .client,
+        httpClient: server.client,
         openStorage: openStorage ?? phone.open,
         secrets: phone.secrets,
         browser: browser,
@@ -47,9 +53,12 @@ void main() {
     );
   }
 
-  /// An iPhone whose Runner counts the backup-exclusion checks and answers [answer].
-  int Function() runner(bool Function() answer) {
-    platform(TargetPlatform.iOS);
+  /// An Apple Runner that counts backup-exclusion checks and answers [answer].
+  int Function() runner(
+    bool Function() answer, {
+    TargetPlatform targetPlatform = TargetPlatform.iOS,
+  }) {
+    platform(targetPlatform);
     var checks = 0;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -75,20 +84,98 @@ void main() {
     );
   });
 
+  testWidgets('macos_launch_shows_server_entry', (tester) async {
+    final checks = runner(() => true, targetPlatform: TargetPlatform.macOS);
+
+    await launch(
+      tester,
+      waitFor: find.text('Find your Stube'),
+      what: 'the macOS Hub connect page',
+    );
+
+    await tester.tap(find.text('Send a file as a guest'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paste request link'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(checks(), 1);
+    expect(find.text('Find your Stube'), findsOneWidget);
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).title,
+      'Stube Hub',
+    );
+  });
+
+  testWidgets('macos_account_storage_requests_native_exclusion', (
+    tester,
+  ) async {
+    final checks = runner(() => true, targetPlatform: TargetPlatform.macOS);
+
+    await launch(
+      tester,
+      waitFor: find.text('Find your Stube'),
+      what: 'the macOS Hub connect page',
+    );
+
+    expect(checks(), 1);
+    expect(phone.accounts.existsSync(), isTrue);
+  });
+
+  testWidgets('macos_account_storage_refuses_unconfirmed_exclusion', (
+    tester,
+  ) async {
+    final checks = runner(() => false, targetPlatform: TargetPlatform.macOS);
+
+    await launch(
+      tester,
+      waitFor: find.text('Try again'),
+      what: 'the retry page',
+    );
+
+    expect(checks(), 1);
+    expect(phone.accountsFile.existsSync(), isFalse);
+    expect(phone.accounts.existsSync(), isFalse);
+    expect(phone.secrets.reads, 0);
+  });
+
   testWidgets('a_live_session_opens_the_signed_in_page', (tester) async {
     platform(TargetPlatform.android);
     await real(tester, phone.seed);
 
     await launch(
       tester,
-      waitFor: find.text('Signed in as Alex'),
-      what: 'the signed-in page',
+      waitFor: find.byType(StubeScaffold),
+      what: 'the signed-in shell',
     );
+    await leaveHome(tester);
 
     expect(find.text('Signed in as Alex'), findsOneWidget);
-    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Home'), findsWidgets);
     expect(find.text('https://home.example.org'), findsOneWidget);
     expect(find.text('Sign in'), findsNothing, reason: 'no sign-in is asked');
+  });
+
+  testWidgets('a_server_with_the_list_gets_a_bell_with_its_count', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    await real(tester, phone.seed);
+
+    await launch(
+      tester,
+      notifications: [
+        {
+          'id': 'stube:core:notification:1',
+          'kind': 'photos.album-added',
+          'category': 'photos-albums',
+          'title': 'New photos',
+          'body': '',
+          'created_at': '2026-03-02T10:00:00Z',
+        },
+      ],
+      waitFor: find.byTooltip('Notifications, 1 unread'),
+      what: 'the bell with its count',
+    );
   });
 
   testWidgets('a_refused_folder_creates_no_account_and_offers_retry', (
@@ -153,9 +240,10 @@ void main() {
     await tester.tap(find.text('Try again'));
     await settleOrFail(
       tester,
-      done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+      done: () => find.byType(StubeScaffold).evaluate().isNotEmpty,
       what: 'the signed-in page',
     );
+    await leaveHome(tester);
     expect(find.text('Signed in as Alex'), findsOneWidget);
   });
 

@@ -8,12 +8,16 @@ abstract interface class RunKeeper {
   Future<bool> hold();
 
   /// Says in the phone's notification how far the run is: [done] of [total] items, and [bytes] of
-  /// [bytesTotal] inside them, which moves while one large item goes.
+  /// [bytesTotal] inside them, which moves while one large item goes. With [words] the notification
+  /// says those instead of the count, and its bar stands at [bar] of a million, or has no measure
+  /// while that is null.
   Future<void> show({
     required int done,
     required int? total,
     int bytes = 0,
     int? bytesTotal,
+    String? words,
+    int? bar,
   });
 
   /// Lets go: the run is over.
@@ -27,17 +31,27 @@ abstract interface class RunKeeper {
 /// continued processing task (iOS 26 and later). Elsewhere, and on a phone that refuses, nothing
 /// holds the run; nothing is thrown.
 final class MethodChannelRunKeeper implements RunKeeper {
-  /// The app's channel.
-  MethodChannelRunKeeper();
+  /// The hold of a backup run.
+  MethodChannelRunKeeper() : _owner = 'backup';
+
+  /// The hold of a share that is being added, on Android only. The service and its notification
+  /// are one: it stays up while either owner holds it.
+  MethodChannelRunKeeper.share() : _owner = 'share';
 
   static const _channel = MethodChannel('dev.stube.photos/run');
 
-  bool get _supported => switch (defaultTargetPlatform) {
-    TargetPlatform.android || TargetPlatform.iOS => true,
-    _ => false,
-  };
+  // One channel has one handler, so every keeper that wants to hear of a loss is told from here.
+  static final _listening = <MethodChannelRunKeeper>{};
 
   VoidCallback? _lost;
+
+  final String _owner;
+
+  bool get _supported => switch (defaultTargetPlatform) {
+    TargetPlatform.android => true,
+    TargetPlatform.iOS => _owner == 'backup',
+    _ => false,
+  };
 
   @override
   Future<bool> hold() async => await _call<bool>('hold') ?? false;
@@ -48,27 +62,43 @@ final class MethodChannelRunKeeper implements RunKeeper {
     required int? total,
     int bytes = 0,
     int? bytesTotal,
+    String? words,
+    int? bar,
   }) => _call<void>('show', {
     'done': done,
     'total': total,
     'bytes': bytes,
     'bytesTotal': bytesTotal,
+    'words': words,
+    'bar': bar,
   });
 
   @override
   Future<void> release() => _call<void>('release');
 
   @override
-  set onLost(VoidCallback? callback) => _lost = callback;
+  set onLost(VoidCallback? callback) {
+    _lost = callback;
+    callback == null ? _listening.remove(this) : _listening.add(this);
+  }
 
-  Future<T?> _call<T>(String method, [Object? arguments]) async {
+  Future<T?> _call<T>(
+    String method, [
+    Map<String, Object?> arguments = const {},
+  ]) async {
     if (!_supported) return null;
     try {
       // Listened from the first call on: there is an app, and so a channel, only then.
       _channel.setMethodCallHandler((call) async {
-        if (call.method == 'lost') _lost?.call();
+        if (call.method != 'lost') return;
+        for (final keeper in _listening.toList()) {
+          keeper._lost?.call();
+        }
       });
-      return await _channel.invokeMethod<T>(method, arguments);
+      return await _channel.invokeMethod<T>(method, {
+        ...arguments,
+        'owner': _owner,
+      });
     } on Object {
       // No activity, no app around the run, or a phone that refuses: nothing holds it.
       return null;

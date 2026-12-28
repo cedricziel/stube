@@ -14,15 +14,18 @@ typedef SwitchHousehold = Future<HouseholdSwitch> Function(MyHousehold target);
 /// The households are read from the server each time Settings opens, so the name and the
 /// choices are never older than that visit. With one household there is nothing to choose and
 /// the row is only a name. A choice that the server refuses because the account left that
-/// household says so, takes it off the list and keeps the current household.
+/// household says so, takes it off the list and keeps the current household. One that the
+/// server opens only after a new sign-in offers that sign-in and keeps the current one too.
 class HouseholdSwitcher extends StatefulWidget {
   /// Creates the row for [session]; [switchTo] runs the switch the person chose.
   const HouseholdSwitcher({
     required this.session,
     required this.httpClient,
     required this.switchTo,
+    required this.openMembers,
     required this.onSignInAgain,
     required this.onAuthenticationFailure,
+    this.compact = false,
     super.key,
   });
 
@@ -35,11 +38,18 @@ class HouseholdSwitcher extends StatefulWidget {
   /// Switches to the chosen household.
   final SwitchHousehold switchTo;
 
+  /// Opens the active household's roster.
+  final ValueChanged<MyHousehold> openMembers;
+
   /// Starts sign-in again, when the token may not read the households.
   final VoidCallback onSignInAgain;
 
   /// Ends the session once the server confirms its sign-in was revoked.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// Only the household's name, as a button when there is another to choose, for a top line.
+  /// Nothing shows while the households can't be read; Settings says why.
+  final bool compact;
 
   @override
   State<HouseholdSwitcher> createState() => _HouseholdSwitcherState();
@@ -50,6 +60,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
   StubeProblem? _problem;
   MyHousehold? _failedTarget;
   String? _notice;
+
+  /// [_failedTarget] opens only after a new sign-in, so trying again is no use.
+  bool _signInRequired = false;
   bool _switching = false;
   int _generation = 0;
 
@@ -175,6 +188,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       _switching = true;
       _notice = null;
       _failedTarget = null;
+      _signInRequired = false;
     });
     final HouseholdSwitch outcome;
     try {
@@ -191,6 +205,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       case HouseholdSwitch.notAMember:
         setState(() => _removeTarget(target));
         unawaited(_load(refusedId: target.id));
+      case HouseholdSwitch.signInRequired:
+        _signInRequired = true;
+        _failedSwitch(target);
       case HouseholdSwitch.failed:
         _failedSwitch(target);
     }
@@ -213,9 +230,34 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     final stay = _current?.name;
     _switching = false;
     _failedTarget = target;
-    _notice = stay == null
-        ? "Couldn't switch to ${target.name}."
-        : "Couldn't switch to ${target.name}. You're still in $stay.";
+    final reason = _signInRequired
+        ? '${target.name} needs you to sign in again before you can open it.'
+        : "Couldn't switch to ${target.name}.";
+    _notice = stay == null ? reason : "$reason You're still in $stay.";
+  }
+
+  Widget _name(List<MyHousehold>? households) {
+    final name = _current?.name;
+    if (name == null) return const SizedBox.shrink();
+    final text = Text(name, maxLines: 1, overflow: TextOverflow.ellipsis);
+    if ((households?.length ?? 0) < 2) return text;
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Tooltip(
+        message: 'Switch household',
+        child: TextButton(
+          onPressed: _switching ? null : _choose,
+          style: touchTarget(),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Flexible(child: text),
+              const StubeIcon('chevron-down'),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -226,7 +268,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     final notice = _notice;
     final retrying = _failedTarget;
     final Widget row;
-    if (households == null && problem != null) {
+    if (widget.compact) {
+      row = _name(households);
+    } else if (households == null && problem != null) {
       row = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -273,6 +317,13 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         row,
+        if (_current case final current?
+            when !widget.compact && _problem == null && !_switching)
+          StubeValueTile(
+            title: 'Household members',
+            value: 'People and roles',
+            onTap: () => widget.openMembers(current),
+          ),
         if (notice != null) ...<Widget>[
           SizedBox(height: tokens.space2),
           Semantics(
@@ -283,9 +334,11 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
             TextButton(
               onPressed: _switching
                   ? null
+                  : _signInRequired
+                  ? widget.onSignInAgain
                   : () => unawaited(_switch(retrying.id)),
               style: touchTarget(),
-              child: const Text('Try again'),
+              child: Text(_signInRequired ? 'Sign in again' : 'Try again'),
             ),
         ],
       ],

@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' show MockClient;
@@ -15,7 +16,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/app_root.dart' show AppRoot, AppRootState;
 import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_news.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/run_progress.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
@@ -42,6 +45,7 @@ import 'package:stube_core/stube_core.dart';
 import 'import/composition_support.dart' show CompositionWire, Req;
 import 'import/other_engine_support.dart';
 import 'import/share_intake_support.dart' show FakeBridge, isRoot, lock, unlock;
+import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 
 const _secondServer = 'https://second.example.org';
@@ -57,6 +61,7 @@ final class _Net extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (countsNewAlbums(request)) return Future.value(noNewAlbums());
     if (request.url.path.startsWith('/api/')) return wire.send(request);
     return Future.value(http.StreamedResponse(const Stream.empty(), 404));
   }
@@ -102,11 +107,28 @@ class _Sessions extends AccountSessions {
 
 const _wifi = DeviceConditions(network: NetworkState(link: NetworkLink.wifi));
 
+const _oneDone = RunProgress(
+  runId: 1,
+  phase: RunPhase.transferring,
+  itemsFound: 1,
+  itemsTotal: null,
+  itemsDone: 1,
+  itemsSkipped: 0,
+  itemsFailed: 0,
+  itemsWaiting: 0,
+  itemsActive: 0,
+  alreadyBackedUp: 0,
+  bytesDone: 0,
+  bytesTotal: null,
+  stopReason: null,
+);
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
   late Phone phone;
   late AccountSession alex;
+  var countNewAlbums = true;
   late AccountSession bea;
   late FakeBridge bridge;
   late CompositionWire wire;
@@ -191,6 +213,7 @@ void main() {
   );
 
   Widget app({ShareImportSetup? shareImport}) => StubeApp(
+    countNewAlbums: countNewAlbums,
     httpClient: _Net(wire),
     openStorage: phone.open,
     secrets: phone.secrets,
@@ -243,6 +266,9 @@ void main() {
     http.Client? tokenClient,
     bool expired = false,
   }) async {
+    // A count of new albums asks for a token too; where a test times the token
+    // requests of the share, it is the only other asker.
+    countNewAlbums = tokenClient == null;
     platform(TargetPlatform.android);
     phone = (await tester.runAsync(Phone.create))!;
     addTearDown(phone.dispose);
@@ -443,6 +469,95 @@ void main() {
     );
 
     testWidgets(
+      'a running share holds the foreground service, and a finished one lets it go',
+      (tester) async {
+        const run = MethodChannel('dev.stube.photos/run');
+        final held = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(run, (
+          call,
+        ) async {
+          if (call.method != 'show') {
+            held.add('${call.method} ${(call.arguments as Map)['owner']}');
+          }
+          return call.method == 'hold' ? true : null;
+        });
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            run,
+            null,
+          ),
+        );
+        await arrange(tester);
+        await start(tester, armed: setup());
+        final release = wire.upload.hold((s) => s.method == 'PATCH');
+        await openSheet(tester, items: 1);
+        // Nothing runs while the sheet asks.
+        expect(held, isEmpty);
+
+        await addAndWait(tester);
+        await until(
+          tester,
+          () => wire.upload.held?.isCompleted ?? false,
+          'the upload to be held on the server',
+        );
+        expect(held, ['hold share']);
+
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await until(
+          tester,
+          () => held.contains('release share'),
+          'the share to let the service go',
+        );
+        expect(held, ['hold share', 'release share']);
+        release();
+        await elapse(tester);
+      },
+    );
+
+    testWidgets('a running share asks Android to go on with it', (
+      tester,
+    ) async {
+      const tasks = MethodChannel('dev.stube.photos/background_tasks');
+      final asked = <Object?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(tasks, (
+        call,
+      ) async {
+        if (call.method == 'scheduleShares') asked.add(call.arguments);
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          tasks,
+          null,
+        ),
+      );
+      await arrange(tester);
+      await start(tester, armed: setup());
+      await openSheet(tester, items: 1);
+      expect(asked, isEmpty);
+
+      await addAndWait(tester);
+      await until(tester, () => asked.isNotEmpty, 'the work to be asked for');
+
+      expect(asked.first, {'anyNetwork': false});
+
+      // Android's work asks the live app whether it is still needed.
+      Future<Object?> unfinished() async {
+        const codec = StandardMethodCodec();
+        final reply = Completer<ByteData?>();
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'dev.stube.photos/share_work',
+          codec.encodeMethodCall(const MethodCall('unfinished')),
+          reply.complete,
+        );
+        return codec.decodeEnvelope((await reply.future)!);
+      }
+
+      // Two accounts are signed in here, so the other's share is not known.
+      expect(await unfinished(), isTrue);
+    });
+
+    testWidgets(
       'a type that is only a family never reaches the server as a media type',
       (tester) async {
         await arrange(tester);
@@ -471,6 +586,7 @@ void main() {
           tester,
           () => wire.fileBodies.length >= 3,
           'the three files to be created',
+          timeout: const Duration(seconds: 30),
         );
 
         final byName = {
@@ -3424,6 +3540,40 @@ void main() {
     });
   });
 
+  group('the Library is told of what a backup added', () {
+    AppRootState root(WidgetTester tester) =>
+        tester.state<AppRootState>(find.byType(AppRoot));
+
+    testWidgets('after a run of the account on screen told of it', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+      final account = alex.record.accountKey;
+
+      await tester.runAsync(() async {
+        tellingBackupNews(null, account)(_oneDone);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump(NewPhotosPacer.settle);
+
+      expect(root(tester).newPhotosRequests, 1);
+    });
+
+    testWidgets('not after a run of another account', (tester) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+
+      await tester.runAsync(() async {
+        tellingBackupNews(null, 'another')(_oneDone);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump(NewPhotosPacer.late);
+
+      expect(root(tester).newPhotosRequests, 0);
+    });
+  });
+
   group('the Library looks again when a share has changed it (4.14)', () {
     AppRootState root(WidgetTester tester) =>
         tester.state<AppRootState>(find.byType(AppRoot));
@@ -3438,15 +3588,15 @@ void main() {
         await addAndWait(tester);
         final engine = root(tester).shareEngine;
         expect(engine, isNotNull, reason: 'the share made the import');
-        final before = root(tester).libraryRefreshRequests;
+        final before = root(tester).newPhotosRequests;
 
         engine!.tellLibraryForTest('b1');
         await tester.pump();
 
-        expect(root(tester).libraryRefreshRequests, before + 1);
+        expect(root(tester).newPhotosRequests, before + 1);
         engine.tellLibraryForTest('b1');
         await tester.pump();
-        expect(root(tester).libraryRefreshRequests, before + 2);
+        expect(root(tester).newPhotosRequests, before + 2);
       },
     );
 
@@ -3455,7 +3605,7 @@ void main() {
       await start(tester, armed: setup());
 
       expect(root(tester).shareEngine, isNull);
-      expect(root(tester).libraryRefreshRequests, 0);
+      expect(root(tester).newPhotosRequests, 0);
     });
 
     testWidgets('after the import ended, a late telling changes nothing', (
@@ -3467,7 +3617,7 @@ void main() {
       wire.upload.holdForTheTest((s) => s.method == 'PATCH');
       await addAndWait(tester);
       final engine = root(tester).shareEngine!;
-      final before = root(tester).libraryRefreshRequests;
+      final before = root(tester).newPhotosRequests;
 
       bindingGone = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -3476,7 +3626,7 @@ void main() {
       engine.tellLibraryForTest('b1');
       await tester.pump();
 
-      expect(root(tester).libraryRefreshRequests, before);
+      expect(root(tester).newPhotosRequests, before);
       expect(tester.takeException(), isNull);
     });
   });

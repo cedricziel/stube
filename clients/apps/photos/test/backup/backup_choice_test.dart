@@ -9,6 +9,8 @@ import 'package:photos/backup/backup_choice.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/foreground_backup.dart';
+import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/library_source.dart';
 
 const _scope = AccountScope(server: 'https://home.example', account: 'ada');
@@ -135,4 +137,131 @@ void main() {
     expect((await readBackupSetup(dir, _scope))!.albums, {'camera'});
     expect(await rows(), {'kept', 'out', 'linked'});
   });
+
+  test('unticking_a_shared_album_drops_what_it_left', () async {
+    Future<bool> tick(Set<String>? shared) => saveAlbumChoice(
+      durable: dir,
+      scope: _scope,
+      albums: null,
+      sharedAlbums: shared,
+      ledger: ledger,
+      assetsOfAlbums: (_) async => {},
+      assetsOfSharedAlbums: (ids) async => {
+        if (ids.contains('trip')) ...{'out', 'linked'},
+      },
+      discard: (row) async => discarded.add(row.localId),
+      wait: Duration.zero,
+    );
+    await ledger.recordScan('dev-1', [
+      _shared('out', {'trip'}),
+    ]);
+    await tick({'trip'});
+    expect(await rows(), {'kept', 'out', 'linked'});
+
+    expect(await tick(null), isTrue);
+
+    // The one with a Files link stays: it is the evidence of an earlier backup.
+    expect(await rows(), {'kept', 'linked'});
+  });
+
+  test('shared_albums_that_cannot_be_read_drop_nothing', () async {
+    final done = await saveAlbumChoice(
+      durable: dir,
+      scope: _scope,
+      albums: {'camera'},
+      sharedAlbums: {'trip'},
+      ledger: ledger,
+      assetsOfAlbums: (_) async => {'kept'},
+      assetsOfSharedAlbums: (_) async =>
+          throw const LibraryPlatformFailed('SharedAlbumsUnreadable'),
+      discard: (row) async => discarded.add(row.localId),
+      wait: Duration.zero,
+    );
+
+    expect(done, isFalse);
+    expect(await rows(), {'kept', 'out', 'linked'});
+    expect(discarded, isEmpty);
+  });
+
+  test('unticking_stops_waiting_items_without_listing', () async {
+    Future<bool> untick(
+      Future<Set<String>> Function(Set<String>) listed,
+    ) async {
+      await writeAlbumChoice(
+        dir,
+        _scope,
+        null,
+        sharedAlbums: {'trip', 'beach'},
+      );
+      return saveAlbumChoice(
+        durable: dir,
+        scope: _scope,
+        albums: null,
+        sharedAlbums: {'beach'},
+        ledger: ledger,
+        assetsOfAlbums: listed,
+        assetsOfSharedAlbums: listed,
+        discard: (row) async => discarded.add(row.localId),
+        wait: Duration.zero,
+      );
+    }
+
+    for (final (name, listed) in [
+      ('the album is gone', (Set<String> _) async => <String>{}),
+      (
+        'it cannot be listed',
+        (Set<String> _) async =>
+            throw const LibraryPlatformFailed('SharedAlbumsUnreadable'),
+      ),
+    ]) {
+      await ledger.recordScan('dev-1', [
+        _shared('unread', {'trip'}),
+        _shared('staged', {'trip'}),
+        _shared('uploading', {'trip'}),
+        _shared('linking', {'trip'}),
+        _shared('both', {'trip', 'beach'}),
+        _shared('other', {'beach'}),
+      ]);
+      await ledger.holdShared(key('unread'), now: _t0);
+      for (final id in ['staged', 'uploading', 'linking']) {
+        await ledger.markHashing(key(id));
+        await ledger.recordHash(key(id), blake3: 'b' * 64, size: 1);
+      }
+      await ledger.markUploading(key('uploading'));
+      await ledger.markLinking(key('linking'));
+      discarded.clear();
+
+      expect(await untick(listed), isTrue, reason: name);
+
+      for (final id in ['unread', 'staged', 'uploading', 'linking']) {
+        expect(await ledger.asset(key(id)), isNull, reason: '$name: $id');
+      }
+      // Nothing of it is left to be counted as unread.
+      expect(await ledger.unreadSharedByAlbum('dev-1'), isEmpty, reason: name);
+      expect(await ledger.asset(key('both')), isNotNull, reason: name);
+      expect(await ledger.asset(key('other')), isNotNull, reason: name);
+      expect(discarded.toSet(), {'unread', 'staged', 'uploading', 'linking'});
+    }
+  });
+
+  test('a_locked_ledger_still_says_an_unticked_item_is_not_wanted', () async {
+    await ledger.recordScan('dev-1', [
+      _shared('out', {'trip'}),
+    ]);
+    await ledger.markUploading(key('out'));
+    final item = ItemKeyCodec.encode('out', 'photo');
+    Future<bool> wanted(Set<String>? ticked) =>
+        ForegroundBackup.stillUploading(ledger, 'dev-1', item, ticked);
+
+    expect(await wanted({'trip'}), isTrue);
+    expect(await wanted(null), isFalse);
+    expect(await wanted({'beach'}), isFalse);
+  });
 }
+
+ScannedResource _shared(String id, Set<String> albums) => ScannedResource(
+  localId: id,
+  resource: 'photo',
+  modifiedAt: _t0,
+  sharedAlbums: albums,
+);

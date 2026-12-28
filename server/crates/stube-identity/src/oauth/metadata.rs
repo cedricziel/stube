@@ -155,15 +155,21 @@ pub fn router(public_url: &Url, keys: SigningKeys) -> Router {
     Router::new()
         .route(
             "/.well-known/oauth-authorization-server",
-            get(|State(d): State<Docs>| async move { public_json(d.authorization_server.to_string(), "application/json") }),
+            get(|State(d): State<Docs>| async move {
+                public_json(d.authorization_server.to_string(), "application/json")
+            }),
         )
         .route(
             "/.well-known/openid-configuration",
-            get(|State(d): State<Docs>| async move { public_json(d.openid_configuration.to_string(), "application/json") }),
+            get(|State(d): State<Docs>| async move {
+                public_json(d.openid_configuration.to_string(), "application/json")
+            }),
         )
         .route(
             "/.well-known/oauth-protected-resource/api",
-            get(|State(d): State<Docs>| async move { public_json(d.api_resource.to_string(), "application/json") }),
+            get(|State(d): State<Docs>| async move {
+                public_json(d.api_resource.to_string(), "application/json")
+            }),
         )
         .route("/oauth/jwks.json", get(jwks))
         .with_state(docs)

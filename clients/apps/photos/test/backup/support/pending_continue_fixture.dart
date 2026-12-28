@@ -174,6 +174,7 @@ final class PendingContinueFixture {
     ExistingDeviceFolder folder, {
     BackupPolicy policy = const BackupPolicy(),
     DateTime? since,
+    Set<String>? albums,
   }) async {
     await _registrar().prepareContinue(
       BackupContinueRequest(
@@ -181,6 +182,7 @@ final class PendingContinueFixture {
         folder: folder,
         policy: policy,
         since: since,
+        albums: albums,
         access: const BackupAccess(media: LibraryAccess.full, location: true),
       ),
     );

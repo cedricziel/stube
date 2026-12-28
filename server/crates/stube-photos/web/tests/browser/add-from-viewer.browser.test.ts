@@ -326,7 +326,7 @@ describe.each([1280, 414])("Add to album from the viewer at %i px", (width) => {
     });
     await openViewer(2);
     // Archiving the photo takes it out of this view; the write is still on its way.
-    await userEvent.click(screen.getByRole("button", { name: "Archive" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Archive" }));
     addButton().focus();
     await userEvent.keyboard("{Enter}");
     await userEvent.click(await screen.findByRole("radio", { name: /Album 1/ }));

@@ -267,11 +267,11 @@ Result `{ all_objects, items, next_cursor }`:
 1. If a satisfied `Household(p)` term is reachable from `permission` through `Ref` terms only on the target type, return `all_objects: true` and no items: the principal holds the permission on every object of that type, and the module enumerates its own table. Example: an admin listing `files/folder#share`.
 2. Otherwise reverse-walk. Seeds: objects with a `direct` tuple naming an element of S (`authz_tuples_by_subject`), plus, for each type U on which step 1 holds for permission c, a wildcard "every U holds c". Propagate along the compiled reverse graph: `Ref(p)` on the same object; `Arrow(ts, c)` on X means find objects with a `ts` tuple pointing at an object already holding `c`, batched with `subject_id = ANY($ids)`, or, for a wildcard, all `ts` tuples whose subject type is U (`authz_tuples_by_relation`). Continue to a fixpoint or depth 32.
 3. Sort the IDs of the target type and cache the set under `(household, type_revision(target), membership_revision, S_hash, permission)`. The type revision changes only when tuples of types the target's permissions read are written, so a photo sync does not invalidate an album listing. The shared `moka` set cache is weighed by bytes (64 MiB) and stores sets up to 100 000 IDs. A clean transaction may also retain candidate sets up to 4 MiB total, including larger sets. That memo is cleared when the authz revision changes or the transaction writes tuples.
-4. Page by `object_id > last_id` and re-verify each candidate with `check`, which guards against reverse-graph bugs and changes between pages. Cursors are sealed by the gateway's cursor helper (R30) and bound to (principal, household, endpoint, query). They carry `last_id`, an ID the caller was shown. A changed type revision recomputes the set and continues after `last_id`.
+4. Page by `object_id > last_id` and re-verify the candidates, which guards against reverse-graph bugs and changes between pages. They are verified a page at a time, a few tuple queries per level of the schema, and answer as `check` does: the same rules, subject set, snapshot and check cache. A candidate whose walk could be cut (a cycle, the depth limit or the node limit) is walked on its own with `check`, so a limit never grants. Cursors are sealed by the gateway's cursor helper (R30) and bound to (principal, household, endpoint, query). They carry `last_id`, an ID the caller was shown. A changed type revision recomputes the set and continues after `last_id`.
 
 ### D8. `list_subjects`
 
-Forward expansion (Zanzibar `Expand`): collect direct subjects of every relation reached through `Ref` and `Arrow`. Expand `core/group#member` recursively. Expand household usersets and `Household(p)` terms through `core.memberships`, read in an `InstanceTx`. Return accounts and links, deduplicated.
+Forward expansion (Zanzibar `Expand`): collect direct subjects of every relation reached through `Ref` and `Arrow`. Expand `core/group#member` recursively. Expand household usersets and `Household(p)` terms through `core.memberships`, read in an `InstanceTx`. Return accounts and links, deduplicated. A link is returned only while it is neither revoked nor expired: a revoked link keeps its tuple when its creator leaves the household, and `check` already gives it nothing.
 
 ### D9. Principals
 
@@ -297,7 +297,13 @@ The object's own deleted tuples (those with the object as object, not those nami
   2. Check `access(share)`, then `check(role.implies)`.
   3. Replace any other share-role tuple for the same (object, subject), reusing its id.
   4. Upsert.
-- **Revoking a share.** `DELETE /shares/{id}` accepts only tuples whose relation is a share role and whose subject is not `core/link`. Anything else returns 404, so `parent`, `owner` and group-membership tuples cannot be deleted through it.
+- **Changing a share.** `PATCH /shares/{id}` with `If-Match`. Sharing again also changes a role, but it grants whether or not the share still exists, so it can bring back a share that was removed after the client read it.
+  1. Resolve the object and check `access(share)`, as for creating.
+  2. Take the household's tuple lock and read the share again. Gone is 404; an `etag` other than the one sent is 412.
+  3. Check the permission the resulting role implies and that the subject still belongs to the household.
+  4. Update the tuple in place: id, `created_at` and `created_by` stay. A subject with another share on the object is 409, since the two would become one.
+  - The `etag` is a digest of id, role, audience and expiry, so it needs no column. A client can tell from its presence that the server takes the change.
+- **Revoking a share.** The role is read under the same lock, so a role change that commits first does not save the share. `DELETE /shares/{id}` accepts only tuples whose relation is a share role and whose subject is not `core/link`. Anything else returns 404, so `parent`, `owner` and group-membership tuples cannot be deleted through it.
 - **Shared with me.** `?subject=me` returns share-role tuples whose subject is in S(principal). It omits objects of modules disabled for the household (D14).
 - **Groups.**
   - Creation needs household `manage_groups`. It writes the row and a `manager` tuple for the creator.
@@ -350,7 +356,8 @@ Groups 1–12 in tasks.md need only changes 1–3. Groups 13–14 depend on jobs
 MCP tools:
 
 - `core_authz_check` is read-only.
-- `core_share`, `core_unshare` and `core_revoke_share_link` are destructive. They require confirmation and an `idempotency_key`.
+- `core_share`, `core_update_share`, `core_unshare` and `core_revoke_share_link` are destructive. They require confirmation and an `idempotency_key`.
+- A Files account confirmation for `core_share` authorizes creation only. Roll back any replacement under the household lock so a concurrent or expiring grant survives unchanged.
 - No `core_create_share_link` tool. A share link's token is an anonymous bearer (RFC 6750) that makes household data reachable outside the household for up to 365 days, and the create response is the only place it appears. Confirmation protects honest clients only, so an MCP client that ignores it would walk away with that bearer. Creating links is REST-only (R43), like household export and module toggling in core-foundation (D14, D17). Revoking a link narrows access, so `core_revoke_share_link` stays.
 - `core_list_shares` is read-only.
 - Each tool has a `ParityCase` (R42). Confirmation protects honest clients from model mistakes, not against a malicious client. Object titles are never put into confirmation messages.

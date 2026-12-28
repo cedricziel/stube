@@ -1,0 +1,60 @@
+# Organize household tasks
+
+Open **Tasks** on the web. Everyone in the household except guests can read and edit all lists. Shopping and Chores keep their existing tasks. You can rename either one.
+
+1. Choose **New list**, type a name such as **Summer trip** and select **Create**.
+2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
+3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**.
+4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Edit list** to change the current list’s name.
+
+## Finish a task
+
+Select **Complete**. A one-time task moves to **Completed**. Choose **Undo** to put it back.
+
+A weekly task stays on the list. Its due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the task says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you.
+
+Changes appear when you return to the window or select **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed what you are editing, the form keeps what you typed and shows the current value: select **Save** again, or **Cancel**. After any other conflict, check the refreshed list before acting again. If refresh fails, reconnect and select **Refresh** before relying on the list.
+
+## Correct or remove a task
+
+These steps are for the web. For Stube Hub, see [Use Tasks in Stube Hub](#use-tasks-in-stube-hub).
+
+- To fix a mistake, select the **…** button beside a task (**Edit** and the task’s name). Change the name and select **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
+- To remove a task, open it the same way and select **Delete**. **Undo delete** puts it back where it was.
+- To remove every completed one-time task in a list, select **Clear completed**. **Undo clear** puts them back.
+- To remove a list, select **Edit list**, then **Delete list**. A list must hold no open or completed tasks first. Shopping and Chores, the original two, stay.
+
+Undo is offered until your next change. The server keeps deleted tasks for 30 days, and the Tasks API and MCP tools can restore them by their deletion ID. Undoing a task from a list you have since deleted brings the list back too.
+
+## Find a task
+
+Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results, and deleted tasks do not appear.
+
+## Browser checks
+
+Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, editing, deleting and undoing, deleting a list, and retrying after a lost reply.
+
+The same Chromium command above exercises two simulated sessions. Alex assigned Bins to Sam for 2026-12-29. Sam completed it and both views showed Sam and 2027-01-05 after refresh. A separate denial test cleared the member picker. These are browser fixtures, with no physical device or deployment involved.
+
+## Use Tasks in Stube Hub
+
+Sign in on a server with Tasks enabled. If you signed in before Hub supported Tasks, sign out and sign back in to request access. Select **Tasks** in Hub.
+
+Named lists require a server build with [the Tasks list API (#1921)](https://github.com/cedricziel/stube/pull/1921). On older servers, Hub shows the original shopping items and weekly tasks together. You can still add and complete tasks.
+
+On a server with named lists, choose a list at the top. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
+
+- Tap **New list**, enter up to 80 characters and tap **Create**. Use **Edit list** and **Save** to change the selected list’s name.
+- Enter a task and tap **Add**. Tap **Done** to move it to **Completed** below the open and weekly tasks. Tap **Undo** to return it to its original position.
+- For a weekly task, enter the task, select **Repeat weekly**, tap **Choose first due date**, pick a day and choose **Assigned to**. The date is shown in your device’s language. Tap **Add**. The next task starts without a repeat schedule. Tap **Complete** beside a weekly task to see its next date.
+- To fix a mistake, tap **…** beside a task, change it and tap **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
+- To remove a task, tap **…** and then **Delete**. **Undo delete** puts it back where it was.
+- **Clear completed** removes a list’s completed one-time tasks, and **Undo clear** puts them back.
+- To remove a list, tap **Edit list**, then **Delete list**. A list must hold no open or completed tasks first. The original two lists stay.
+- A server without these corrections shows no **…** buttons, and the button for a list is **Rename**.
+- Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
+- If Hub cannot refresh, for example without a connection, the last tasks stay on screen with **Could not refresh. These tasks may be out of date.** Tap **Retry** when you are back online. If your access ends, the tasks are removed.
+
+For a device check, use distinct members on two phones. Create a list called Home, add Milk, then select Home on the other phone and mark Milk done. Refresh the first and confirm **Undo**. Assign Bins to Sam for 2026-12-29 in Home. Rename Home to Household, refresh the second phone and complete Bins there. Check that both show Sam and 2027-01-05 after refresh. Remove the second account’s access and refresh there. Check that names and items disappear. Compare with the web list and authorized Tasks tools for the first member. Record the device versions and results separately.
+
+From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tasks_corrections_test.dart` for the native Hub checks. It uses the real module shell and a simulated server, including lost responses, a stale purchase and revoked access. The two-phone check above still needs physical devices.

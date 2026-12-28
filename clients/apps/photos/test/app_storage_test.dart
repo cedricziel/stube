@@ -114,6 +114,29 @@ void main() {
       expect(storage.serversFile.path, '${support.path}/stube/servers.json');
     });
 
+    test('macos_true_from_the_runner_after_the_folder_exists', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final seen = <String>[];
+      handler = (call) async {
+        calls.add(call);
+        final directory = Directory(
+          (call.arguments as Map<Object?, Object?>)['path']! as String,
+        );
+        seen.add('exists=${directory.existsSync()}');
+        return true;
+      };
+
+      final storage = await open();
+
+      expect(calls, hasLength(1));
+      expect(calls.single.method, excludeFromBackupMethod);
+      expect(calls.single.arguments, {'path': '${support.path}/stube'});
+      expect(seen, ['exists=true']);
+      expect(storage.exclusion, BackupExclusion.excluded);
+      expect(granted(storage).existsSync(), isTrue);
+      expect(reports, isEmpty);
+    });
+
     test(
       'android_manifest_rules_are_the_verification_and_call_nothing',
       () async {
@@ -191,7 +214,6 @@ void main() {
 
     for (final platform in [
       TargetPlatform.linux,
-      TargetPlatform.macOS,
       TargetPlatform.windows,
       TargetPlatform.fuchsia,
     ]) {

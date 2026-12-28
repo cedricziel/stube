@@ -48,23 +48,25 @@ class FakeSecrets implements SecretStore {
 }
 
 /// A server with validated sign-in configuration, as the registry stores it.
-Server serverAt(String origin, {String name = 'Home'}) => Server(
-  origin: Uri.parse(origin),
-  info: ServerInfo(
-    name: name,
-    version: '0.1.0',
-    modules: {
-      for (final id in ['files', 'photos', 'music'])
-        id: ModuleInfo(id: id, version: '0.1.0', apiBase: '/api/$id/v1'),
-    },
-  ),
-  metadata: OpenIdMetadata(
-    issuer: Uri.parse(origin),
-    authorizationEndpoint: Uri.parse('$origin/oauth/authorize'),
-    tokenEndpoint: Uri.parse('$origin/oauth/token'),
-    jwksUri: Uri.parse('$origin/.well-known/jwks.json'),
-  ),
-);
+Server serverAt(String origin, {String name = 'Home', bool revokes = false}) =>
+    Server(
+      origin: Uri.parse(origin),
+      info: ServerInfo(
+        name: name,
+        version: '0.1.0',
+        modules: {
+          for (final id in ['files', 'photos', 'music'])
+            id: ModuleInfo(id: id, version: '0.1.0', apiBase: '/api/$id/v1'),
+        },
+      ),
+      metadata: OpenIdMetadata(
+        issuer: Uri.parse(origin),
+        authorizationEndpoint: Uri.parse('$origin/oauth/authorize'),
+        tokenEndpoint: Uri.parse('$origin/oauth/token'),
+        jwksUri: Uri.parse('$origin/.well-known/jwks.json'),
+        revocationEndpoint: revokes ? Uri.parse('$origin/oauth/revoke') : null,
+      ),
+    );
 
 SignInSucceeded signedIn({String name = 'Alex'}) => SignInSucceeded(
   tokens: TokenSet(
@@ -197,6 +199,20 @@ String _base64Url(List<int> bytes) =>
 String _segment(Map<String, Object?> json) =>
     _base64Url(utf8.encode(jsonEncode(json)));
 
+/// An ID token of [home] for [account], as the token endpoint signs it.
+String signedIdToken(
+  JsonWebKey key, {
+  required String? nonce,
+  String account = subject,
+}) {
+  final expiry = DateTime.now().add(const Duration(minutes: 10));
+  final input =
+      '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'
+      '${_segment({'iss': home, 'aud': appClientId, 'sub': account, 'sid': 'session-1', 'name': 'Alex', 'exp': expiry.millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
+  final signature = key.sign(utf8.encode(input), algorithm: 'RS256');
+  return '$input.${_base64Url(signature)}';
+}
+
 /// The browser: records the authorization request and answers with a callback.
 class FakeBrowser implements BrowserAuthenticator {
   /// Answers a callback built from the request, as the server's page would.
@@ -230,6 +246,9 @@ class FakeServer {
 
   final JsonWebKey key;
 
+  /// The notices `GET /api/v1/notifications` lists. Null is a server without the list.
+  List<Map<String, Object?>>? notifications;
+
   /// The browser whose last request holds the `nonce` the ID token must echo.
   late FakeBrowser browser;
 
@@ -256,6 +275,8 @@ class FakeServer {
           'name': 'Home',
           'version': '0.1.0',
           'public_url': origin,
+          if (notifications != null)
+            'notifications': {'href': '/api/v1/notifications'},
           'modules': [
             {'id': 'files', 'version': '0.1.0', 'api': '/api/files/v1'},
             {'id': 'photos', 'version': '0.1.0', 'api': '/api/photos/v1'},
@@ -288,6 +309,11 @@ class FakeServer {
             },
           ],
         });
+      case '/api/v1/notifications':
+        return _json({
+          'items': notifications,
+          'unread_count': notifications!.length,
+        });
       case '/api/v1/household/modules':
         moduleAuthorizations.add(request.headers['authorization']);
         if (modulesDelay != null) await modulesDelay;
@@ -311,17 +337,12 @@ class FakeServer {
 
   Map<String, Object?> _tokens() {
     final nonce = browser.opened.last.queryParameters['nonce'];
-    final input =
-        '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'
-        '${_segment({'iss': home, 'aud': appClientId, 'sub': subject, 'sid': 'session-1', 'name': 'Alex', 'exp': DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
-    final signature = _base64Url(
-      key.sign(utf8.encode(input), algorithm: 'RS256'),
-    );
+    final idToken = signedIdToken(key, nonce: nonce);
     return {
       'access_token':
           'e30.${_segment({'sub': subject, 'sid': 'session-1', 'hh': 'stube:identity:household:h1'})}.sig',
       'refresh_token': refreshToken,
-      'id_token': '$input.$signature',
+      'id_token': idToken,
       'token_type': 'Bearer',
       'expires_in': 3600,
       'scope': 'openid profile offline_access core:read core:write',
@@ -359,13 +380,66 @@ Map<String, Object?> module(
 
 /// The server's module list, changed by a test between two refreshes.
 class ModuleList {
+  bool instanceAdmin = false;
+  Map<String, Object?>? backupReport;
   List<Map<String, Object?>> items = [];
   int status = 200;
+
+  /// What [status] becomes once a module was turned on.
+  int statusAfterTurnOn = 200;
   String problem = 'forbidden';
   final requests = <http.Request>[];
 
   http.Client get client => MockClient((request) async {
+    // Hub's own count of new albums, the only read that asks for 100 to a page:
+    // it stays out of [requests], which follow the module list.
+    if (request.url.path == '/api/photos/v1/albums' &&
+        request.url.queryParameters['limit'] == '100') {
+      return http.Response(
+        '{"items":[],"next_cursor":null}',
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
     requests.add(request);
+    if (request.url.path == '/api/v1/me') {
+      return http.Response(
+        jsonEncode({'instance_admin': instanceAdmin}),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    if (request.url.path == '/api/v1/system/backup') {
+      return http.Response(
+        jsonEncode(
+          backupReport ??
+              {
+                'type': 'urn:stube:problem:forbidden',
+                'title': 'Forbidden',
+                'status': 403,
+              },
+        ),
+        backupReport == null ? 403 : 200,
+        headers: {
+          'content-type': backupReport == null
+              ? 'application/problem+json'
+              : 'application/json',
+        },
+      );
+    }
+    // Turning a module on answers with the module as it is now.
+    const toggle = '/api/v1/household/modules/';
+    if (request.method == 'PUT' && request.url.path.startsWith(toggle)) {
+      final id = request.url.path.substring(toggle.length);
+      final on = module(id, name: '${id[0].toUpperCase()}${id.substring(1)}');
+      items = [for (final item in items) item['id'] == id ? on : item];
+      status = statusAfterTurnOn;
+      return http.Response(
+        jsonEncode(on),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
     if (status != 200) {
       return http.Response(
         jsonEncode({

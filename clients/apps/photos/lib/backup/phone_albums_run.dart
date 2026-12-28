@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'backup_ledger.dart';
 import 'backup_registration.dart';
 import 'backup_run.dart';
+import 'covered_library.dart';
 import 'foreground_backup.dart' show backupLockFile;
 import 'library_source.dart';
 import 'phone_albums.dart';
@@ -27,6 +28,7 @@ Future<Set<String>> appearPhoneAlbums({
   final setup = await readBackupSetup(durable, scope);
   if (setup == null || source is! LibraryAlbumSource) return const {};
   final chosen = setup.albums;
+  final ticked = setup.sharedAlbums;
   final record = PhoneAlbumRecord.of(durable);
   Future<bool> wanted() async {
     if (stopped()) return false;
@@ -34,6 +36,7 @@ Future<Set<String>> appearPhoneAlbums({
     return now != null &&
         !now.off &&
         setEquals(now.albums, chosen) &&
+        setEquals(now.sharedAlbums, ticked) &&
         await record.enabled(selected: chosen != null);
   }
 
@@ -53,12 +56,76 @@ Future<Set<String>> appearPhoneAlbums({
       ),
     );
   }
+  final shared = <LibraryAlbum>[
+    if (ticked != null)
+      if (source case final SharedAlbumSource cloud)
+        ...await cloud.sharedAlbums(),
+  ];
+  for (final album in shared) {
+    if (album.count == 0 || !ticked!.contains(album.id)) continue;
+    albums.add(
+      PhoneAlbumContents(
+        id: album.id,
+        name: album.name,
+        assetIds: await assetsOfSharedAlbums(source, {album.id}),
+      ),
+    );
+  }
   return PhoneAlbumSync(
     record: record,
     remote: remote,
     deviceName: deviceName,
     wanted: wanted,
   ).sync(albums, await uploaded());
+}
+
+/// The albums of Stube that backup on this phone puts new photos into, by their ids. Another
+/// phone's are not known here. With all photos, those are the phone albums [source] lists and
+/// the ticked shared ones: the record keeps an album that was unticked. Where [source] cannot
+/// list, every album of the record counts, so that the warning is not lost.
+Future<Set<String>> albumsFedByBackup(
+  Directory durable,
+  AccountScope scope, {
+  required LibrarySource source,
+}) async {
+  final setup = await readBackupSetup(durable, scope);
+  if (setup == null || setup.off) return const {};
+  return albumsFilledWith(
+    durable,
+    source: source,
+    chosen: setup.albums,
+    shared: setup.sharedAlbums ?? const {},
+  );
+}
+
+/// The albums in Stube a set-up backup fills when [chosen] (null for all photos) and the
+/// iCloud Shared Albums [shared] are what it backs up.
+Future<Set<String>> albumsFilledWith(
+  Directory durable, {
+  required LibrarySource source,
+  required Set<String>? chosen,
+  required Set<String> shared,
+}) async {
+  final record = PhoneAlbumRecord.of(durable);
+  if (!await record.enabled(selected: chosen != null)) return const {};
+  final made = await record.made();
+  final filled = chosen ?? await _ordinaryAlbums(source);
+  return {
+    for (final MapEntry(key: phone, value: album) in made.entries)
+      if ((filled?.contains(phone) ?? true) || shared.contains(phone)) album,
+  };
+}
+
+Future<Set<String>?> _ordinaryAlbums(LibrarySource source) async {
+  if (source is! LibraryAlbumSource) return null;
+  try {
+    return {
+      for (final album in await source.albums())
+        if (!album.automatic) album.id,
+    };
+  } on Exception {
+    return null;
+  }
 }
 
 /// The waits before each further look for what the server had not processed yet.

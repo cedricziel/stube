@@ -25,7 +25,7 @@ Core REST (`/api/v1`, RFC 9457 errors):
 - Account: `GET|PATCH|DELETE /me`, `GET /me/session`, `GET|POST|DELETE /me/app-passwords[/{id}]`, `GET /me/export`, `GET|DELETE /me/sessions[/{id}]`, `GET|DELETE /me/passkeys[/{id}]`, `POST /me/passkeys/registration` + `/me/passkeys/registration/finish`, `PUT|DELETE /me/password`, `POST /me/recovery-codes`, `GET|POST|DELETE /me/tokens[/{id}]`, `GET|DELETE /me/federated-identities[/{id}]`, `GET /me/households`, `POST /invitations/accept`.
 - Current household (from the token's `hh`): `GET|PATCH|DELETE /household`, `GET /household/members`, `PATCH|DELETE /household/members/{account}`, `GET|POST /household/invitations`, `DELETE /household/invitations/{id}`, `GET|POST|DELETE /household/join-rules[/{id}]`, `GET|POST|DELETE /household/service-accounts[/{id}]`, `POST /household/service-accounts/{id}/secret`, `GET /household/audit/recoveries`.
 - Households: `POST /households`.
-- Instance admin: `GET /admin/accounts`, `PATCH /admin/accounts/{id}`, `POST /admin/accounts/{id}/recovery-link`, `GET|POST /admin/households`, `PATCH /admin/households/{id}`, `GET|POST|PATCH|DELETE /admin/identity-providers[/{id}]`, `GET /admin/join-rules`, `PATCH /admin/join-rules/{id}`, `GET|DELETE /admin/clients[/{id}]`.
+- Instance admin: `GET /admin/accounts`, `PATCH /admin/accounts/{id}`, `POST|DELETE /admin/accounts/{id}/recovery-link`, `GET|POST /admin/households`, `PATCH /admin/households/{id}`, `GET|POST|PATCH|DELETE /admin/identity-providers[/{id}]`, `GET /admin/join-rules`, `PATCH /admin/join-rules/{id}`, `GET|DELETE /admin/clients[/{id}]`.
 
 MCP: this change adds no MCP tools or resources. `core_whoami` (served by `mcp-host`) returns the same object as `GET /api/v1/me/session`; `core_list_households` mirrors `GET /api/v1/me/households`. The consent step renders `mcp-host`'s `ConsentExtension` sections for `/mcp`. Credential, token, federation and instance-admin operations are deliberately never exposed over MCP.
 
@@ -63,5 +63,5 @@ None.
 
 - New crate `server/crates/stube-identity`; the `stube` binary mounts its router and runs its bootstrap at startup.
 - New tables in schema `core` (see design.md); new `[identity]` configuration section and master key secret.
-- New dependencies: `webauthn-rs`, `argon2`, `totp-rs`, `jsonwebtoken`, `ed25519-dalek`, `openidconnect`, `reqwest` (rustls), `askama`, `chacha20poly1305`.
+- New dependencies: `webauthn-rs`, `argon2`, `totp-rs`, `jsonwebtoken`, `ed25519-dalek`, `p256`, `reqwest` (rustls), `askama`, `chacha20poly1305`.
 - `api-gateway` and `mcp-host` verify bearer tokens through this crate's `TokenVerifier`; `authorization` reads `core.memberships` live for household roles; the Dart client gains the `/api/v1` identity endpoints.

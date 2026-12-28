@@ -150,7 +150,7 @@ describe("Photos Archive in a real browser", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("radio", { name: "All photos" }));
+      expect(document.activeElement).toBe(screen.getByRole("radio", { name: "All" }));
     });
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("Archived");

@@ -11,6 +11,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_session.dart';
 import 'app_fixture.dart';
 
 /// The production Library screens that are exported and asserted together.
@@ -104,6 +105,19 @@ class LibraryCaptureFixture {
   final LibraryCapture capture;
   final paths = <String>[];
 
+  /// The query of every timeline request, in order.
+  final timelineQueries = <Map<String, String>>[];
+
+  /// Set to answer as a library that holds no video.
+  bool noVideos = false;
+
+  bool _matches(String id, Map<String, String> query) {
+    if (noVideos && id == _julyVideo) return false;
+    if (query['kind'] == 'video') return !noVideos && id == _julyVideo;
+    if (query['kind'] == 'photo') return id != _julyVideo;
+    return query['view'] != 'favourites' || _julyFavourites.contains(id);
+  }
+
   /// What the app's own public discovery request looked like; it is no Library request, so it is
   /// kept out of [paths].
   final discovery = <LibraryDiscoveryRequest>[];
@@ -133,6 +147,9 @@ class LibraryCaptureFixture {
         'expires_in': 3600,
       });
     }
+    if (path.startsWith('/api/photos/v1/timeline/buckets')) {
+      timelineQueries.add(request.url.queryParameters);
+    }
     if (path == '/api/photos/v1/timeline/buckets') {
       _indexReads++;
       if (capture == LibraryCapture.error && _indexReads == 1) {
@@ -150,14 +167,31 @@ class LibraryCaptureFixture {
         'buckets': capture == LibraryCapture.empty
             ? <Object>[]
             : [
-                {'count': _july.length, 'etag': 'july', 'key': '2026-07'},
-                {'count': _june.length, 'etag': 'june', 'key': '2026-06'},
+                for (final (key, ids, etag) in [
+                  ('2026-07', _july, 'july'),
+                  ('2026-06', _june, 'june'),
+                ])
+                  if (ids.any(
+                    (id) => _matches(id, request.url.queryParameters),
+                  ))
+                    {
+                      'count': ids
+                          .where(
+                            (id) => _matches(id, request.url.queryParameters),
+                          )
+                          .length,
+                      'etag': etag,
+                      'key': key,
+                    },
               ],
       });
     }
     if (path.startsWith('/api/photos/v1/timeline/buckets/')) {
       final key = request.url.pathSegments.last;
-      final ids = key == '2026-07' ? _july : _june;
+      final ids = [
+        for (final id in key == '2026-07' ? _july : _june)
+          if (_matches(id, request.url.queryParameters)) id,
+      ];
       return _json({
         'items': [
           for (var i = 0; i < ids.length; i++)
@@ -168,7 +202,8 @@ class LibraryCaptureFixture {
               'has_motion': ids[i] == _id(2),
               'id': 'stube:photos:asset:${ids[i]}',
               'kind': ids[i] == _julyVideo ? 'video' : 'photo',
-              'taken_local': '$key-${i < 4 ? '05' : '04'}T12:00:00',
+              'taken_local':
+                  '$key-${int.parse(ids[i].substring(ids[i].length - 2), radix: 16) % 10 <= 4 ? '05' : '04'}T12:00:00',
               'thumb_v': 'synthetic-v1',
             },
         ],
@@ -198,7 +233,7 @@ class LibraryCaptureFixture {
                 : StubeTheme.light())
             .copyWith(splashFactory: NoSplash.splashFactory),
     home: AppRoot(
-      httpClient: client,
+      httpClient: NoNewCounts(client),
       openStorage: phone.open,
       secrets: phone.secrets,
       browser: _NoBrowser(),
@@ -267,7 +302,14 @@ class LibraryCaptureFixture {
             LibraryCapture.error => find.text('Retry').evaluate().isNotEmpty,
           },
     );
-    if (decodes) await phase('decoded', () => _decodedPictures() >= 3);
+    if (decodes) {
+      // Every built tile has its picture, so no export shows a blank one.
+      await phase(
+        'decoded',
+        () =>
+            _decodedPictures() >= find.byType(StubeMediaTile).evaluate().length,
+      );
+    }
     switch (capture) {
       case LibraryCapture.library ||
           LibraryCapture.compact ||
@@ -282,9 +324,15 @@ class LibraryCaptureFixture {
         expect(find.text('Retry'), findsOneWidget);
     }
     if (capture.opensViewer) {
-      await tester.tap(find.byType(StubeMediaTile).at(2));
+      final third = tester
+          .widget<StubeMediaTile>(find.byType(StubeMediaTile).at(2))
+          .item;
+      final tile = find.byKey(ValueKey('photos-library-item-${third.id}'));
+      await tester.ensureVisible(tile);
+      await tester.pump();
+      await tester.tap(tile);
       await phase('viewer', _viewerPictureShown);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(find.text('Photo 3 of 7'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('photos-library-still-reset')),

@@ -51,9 +51,10 @@ Server serverAt(
   String? issuer,
   String? tokenEndpoint,
   String? revocation,
+  Map<String, ModuleInfo> modules = const {},
 }) => Server(
   origin: Uri.parse(origin),
-  info: ServerInfo(name: name, version: '0.1.0', modules: const {}),
+  info: ServerInfo(name: name, version: '0.1.0', modules: modules),
   metadata: OpenIdMetadata(
     issuer: Uri.parse(issuer ?? origin),
     authorizationEndpoint: Uri.parse('$origin/oauth/authorize'),
@@ -219,9 +220,14 @@ Future<void> settleOrFail(
     if (clock.elapsed > timeout) {
       fail('timed out after ${timeout.inSeconds} s waiting for $what');
     }
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 25)),
-    );
+    // File and database work started by the app resumes one step for each turn here, and a backup
+    // takes well over a hundred. A frame is slow on a loaded machine: take several steps for each.
+    for (var step = 0; step < 8 && !done(); step++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 3)),
+      );
+      await tester.idle();
+    }
     await tester.pump(const Duration(milliseconds: 50));
   }
   await tester.pump(const Duration(milliseconds: 400));

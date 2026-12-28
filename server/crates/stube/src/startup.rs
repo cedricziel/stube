@@ -22,6 +22,7 @@ use stube_db::{Db, DbError, DbSettings};
 use stube_sdk::{CoreProblem, Problem};
 
 use crate::config::CoreConfig;
+use crate::update_record;
 
 const STARTING: u8 = 0;
 const READY: u8 = 1;
@@ -253,9 +254,20 @@ pub async fn start(
     let db = connect(core, health).await?;
     let mut sources = core_migration_sources();
     sources.extend(module_sources);
+    let record_file = core.server.update_record_file();
+    // What becomes of the copy step is decided and written before the first migration: they
+    // commit one by one, and a start that dies half-way must not lose the decision.
+    if let Ok(ledger) = update_record::before(&db, &sources).await {
+        update_record::prepare(&record_file, ledger);
+    }
     migrate::migrate(&db, &sources).await?;
+    update_record::finish(&record_file);
     health.migrations_current();
     invariants::check_schema(&db).await?;
+    // Before anything serves or runs a job.
+    stube_db::versions::raise_floor(&db).await?;
+    // A restored database lacks the trigram index; this builds it where the role may.
+    stube_search::ensure_trigram(&db).await;
 
     open_services(db, core, blobs).await
 }
@@ -269,11 +281,7 @@ async fn open_services(
     let data_dir = &core.server.data_dir;
     std::fs::create_dir_all(data_dir)
         .map_err(|e| StartupError::DataDir(data_dir.display().to_string(), e.kind()))?;
-    let key_file = core
-        .server
-        .master_key_file
-        .clone()
-        .unwrap_or_else(|| data_dir.join("master.key"));
+    let key_file = core.server.key_file();
     let ring = master_key::open_key_ring(&db, &key_file).await?;
     let backend = stube_blobs::Backend::open(blobs, data_dir).await?;
     Ok(Started {
@@ -316,6 +324,7 @@ pub async fn connect(core: &CoreConfig, health: &Health) -> Result<Db, StartupEr
     let _ = health.db.set(db.clone());
     wait_for_database(&db, core.database.connect_timeout).await?;
     invariants::check_role(&db).await?;
+    invariants::check_restore_finished(&db).await?;
     Ok(db)
 }
 
@@ -332,8 +341,26 @@ fn core_migration_sources() -> Vec<migrate::MigrationSource> {
         stube_search::migrations(),
         stube_gateway::migrations(),
         stube_blobs::migrations(),
+        stube_thumbnails::migrations(),
         stube_mcp::migrations(),
+        // After identity: `send` reads `core.memberships`.
+        stube_notify::migrations(),
     ]
+}
+
+/// The newest migration this binary has of each source: what `stube restore` can serve.
+#[must_use]
+pub fn known_migrations(
+    module_sources: Vec<migrate::MigrationSource>,
+) -> std::collections::BTreeMap<String, u32> {
+    core_migration_sources()
+        .into_iter()
+        .chain(module_sources)
+        .map(|source| {
+            let (key, version) = source.latest();
+            (key.to_owned(), version)
+        })
+        .collect()
 }
 
 /// Connects to the database and checks that its schema is current, without migrating it:
@@ -356,6 +383,7 @@ pub async fn connect_current(
     migrate::require_current(&db, &sources).await?;
     health.migrations_current();
     invariants::check_schema(&db).await?;
+    stube_db::versions::raise_floor(&db).await?;
     Ok(db)
 }
 

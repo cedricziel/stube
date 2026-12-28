@@ -14,6 +14,7 @@
     label,
     anchor,
     focus = "first",
+    at,
     ontoggle,
   }: {
     /** The popover's id; a `MenuButton` points `popovertarget` at it. */
@@ -25,6 +26,11 @@
     anchor?: string | undefined;
     /** The item that takes focus when the menu opens. */
     focus?: "first" | "last";
+    /**
+     * A point of the window: the menu is a context menu, open there while this is set. It closes on
+     * a press outside, a scroll or a resize; clear it then, in `ontoggle`.
+     */
+    at?: { x: number; y: number } | null | undefined;
     /** After the menu opens or closes; `restore` is true when focus should return to the opener. */
     ontoggle?: (open: boolean, restore: boolean) => void;
   } = $props();
@@ -45,8 +51,43 @@
 
   function close(focusOpener: boolean): void {
     restore = focusOpener;
+    // At a point there is no invoker for the browser to give focus back to.
+    if (at && focusOpener) opener?.focus({ preventScroll: true });
     if (menu?.matches(":popover-open")) menu.hidePopover();
   }
+
+  let opener: HTMLElement | null = null;
+
+  // Not `popover="auto"`: that one closes again when the button that asked for it is let go.
+  $effect(() => {
+    const point = at;
+    const node = menu;
+    if (!node || !point) return;
+    const active = (node.getRootNode() as Document | ShadowRoot).activeElement;
+    if (!node.contains(active)) opener = active as HTMLElement | null;
+    if (node.matches(":popover-open")) node.hidePopover();
+    node.style.left = `${String(point.x)}px`;
+    node.style.top = `${String(point.y)}px`;
+    node.showPopover();
+    const { width, height } = node.getBoundingClientRect();
+    node.style.left = `${String(Math.max(0, Math.min(point.x, window.innerWidth - width)))}px`;
+    node.style.top = `${String(Math.max(0, Math.min(point.y, window.innerHeight - height)))}px`;
+    entries()[0]?.focus({ preventScroll: true });
+    const away = (event: Event): void => {
+      if (!event.composedPath().includes(node)) close(false);
+    };
+    const moved = (): void => {
+      close(true);
+    };
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("wheel", away, true);
+    window.addEventListener("resize", moved);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("wheel", away, true);
+      window.removeEventListener("resize", moved);
+    };
+  });
 
   function onkeydown(event: KeyboardEvent): void {
     const list = entries();
@@ -80,7 +121,8 @@
   bind:this={menu}
   {id}
   class="menu"
-  popover="auto"
+  class:at={at !== undefined}
+  popover={at === undefined ? "auto" : "manual"}
   role="menu"
   tabindex="-1"
   aria-label={label}
@@ -88,7 +130,7 @@
   {onkeydown}
   ontoggle={(event) => {
     const open = event.newState === "open";
-    if (open)
+    if (open && !at)
       entries()
         .at(focus === "first" ? 0 : -1)
         ?.focus();
@@ -107,6 +149,7 @@
       type="button"
       role="menuitem"
       tabindex="-1"
+      aria-keyshortcuts={item.hint}
       class:danger={item.danger}
       disabled={item.disabled}
       onclick={() => {
@@ -117,6 +160,9 @@
       {#if item.icon}<Icon name={item.icon} size="sm" />
       {:else if iconed}<span class="no-icon"></span>{/if}
       {item.label}
+      {#if item.hint}<span class="hint" aria-hidden="true">
+          {item.hint}
+        </span>{/if}
     </button>
   {/each}
 </div>
@@ -132,14 +178,37 @@
     inset: auto;
     top: anchor(bottom);
     left: anchor(left);
-    position-try-fallbacks: flip-block, flip-inline;
+    /* Both flips together for a button in a corner, where one flip alone still overflows. */
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
     min-width: 10rem;
+    /* A long menu scrolls instead of leaving the window. */
+    max-height: min(24rem, 70vh);
+    overflow-y: auto;
     margin: var(--space-1) 0;
     padding: var(--space-1);
     border: 1px solid var(--edge);
     border-radius: var(--radius-md);
     background: var(--surface-raised);
     box-shadow: var(--shadow-overlay);
+  }
+  .menu.at {
+    position: fixed;
+    margin: 0;
+    position-try-fallbacks: none;
+  }
+  .hint {
+    margin-inline-start: auto;
+    padding-inline-start: var(--space-4);
+    color: var(--ink-muted);
+  }
+  /* A key says nothing on a touch screen. */
+  @media (hover: none) {
+    .hint {
+      display: none;
+    }
   }
   [role="menuitem"] {
     display: flex;

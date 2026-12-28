@@ -8,12 +8,17 @@ use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{
-    AdditionalProperties, Array, ObjectBuilder, OneOfBuilder, Schema, SchemaType, Type,
+    AdditionalProperties, Array, ArrayBuilder, ObjectBuilder, OneOfBuilder, Schema, SchemaType,
+    Type,
 };
 use stube_sdk::openapi::openapi::{Components, Ref, RefOr, Required};
 
 /// Adds the documented bodies and responses of the routes `documents` lists.
 pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) -> OperationBuilder {
+    let operation = match path_id(path) {
+        Some(description) => operation.parameter(id_parameter(description)),
+        None => operation,
+    };
     match (method, path) {
         ("GET", "/me/households") => operation.response(
             "200",
@@ -22,6 +27,10 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
         ("GET", "/household/members") => {
             operation.response("200", json("The household's members", "HouseholdMembers"))
         }
+        ("GET", "/household/former-members") => operation.response(
+            "200",
+            json("Those who left or were removed", "FormerHouseholdMembers"),
+        ),
         ("GET", "/household/join-rules") => operation.response(
             "200",
             json("The household's rules and trusted providers", "JoinRules"),
@@ -29,9 +38,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
         ("POST", "/household/join-rules") => operation
             .request_body(Some(body("JoinRuleRequest")))
             .response("201", json("The pending rule", "JoinRule")),
-        ("DELETE", "/household/join-rules/{id}") => operation
-            .parameter(path_id())
-            .response("204", Response::new("The rule is gone")),
+        ("DELETE", "/household/join-rules/{id}") => {
+            operation.response("204", Response::new("The rule is gone"))
+        }
         ("POST", "/household/service-accounts") => operation
             .request_body(Some(body("ServiceAccountRequest")))
             .response(
@@ -41,12 +50,12 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
                     "CreatedServiceAccount",
                 ),
             ),
-        ("POST", "/household/service-accounts/{id}/secret") => operation
-            .parameter(path_id())
-            .response("200", json("The new secret", "RotatedSecret")),
-        ("DELETE", "/household/service-accounts/{id}") => operation
-            .parameter(path_id())
-            .response("204", Response::new("The account is gone")),
+        ("POST", "/household/service-accounts/{id}/secret") => {
+            operation.response("200", json("The new secret", "RotatedSecret"))
+        }
+        ("DELETE", "/household/service-accounts/{id}") => {
+            operation.response("204", Response::new("The account is gone"))
+        }
         ("GET", "/household/audit/recoveries") => operation.response(
             "200",
             json(
@@ -54,6 +63,44 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
                 "RecoveryAudit",
             ),
         ),
+        ("GET", "/me/recovery-codes") => operation.response(
+            "200",
+            json(
+                "Whether a recovery code is left to use",
+                "RecoveryCodeStatus",
+            ),
+        ),
+        ("POST", "/me/sign-out") => operation
+            .request_body(Some(body("SignOutRequest")))
+            .response("204", Response::new("The other sign-ins have ended")),
+        ("POST", "/household/members/{id}/sign-out") => operation
+            .request_body(Some(body("MemberSignOutRequest")))
+            .response("204", Response::new("The member has to sign in again")),
+        ("GET", "/identity-providers") => {
+            operation.response("200", json("The sign-in providers", "IdentityProviders"))
+        }
+        ("POST", "/identity-providers") => operation
+            .request_body(Some(body("IdentityProviderRequest")))
+            .response("201", json("The added provider", "IdentityProvider")),
+        ("GET", "/identity-providers/{id}") => {
+            operation.response("200", json("The provider", "IdentityProvider"))
+        }
+        ("PUT", "/identity-providers/{id}") => operation
+            .request_body(Some(body("IdentityProviderChange")))
+            .response("200", json("The changed provider", "IdentityProvider")),
+        ("DELETE", "/identity-providers/{id}") => {
+            operation.response("204", Response::new("The provider is gone"))
+        }
+        ("GET", "/accounts") => {
+            operation.response("200", json("The people with an account", "AdminAccounts"))
+        }
+        ("POST", "/accounts/{id}/recovery-link") => operation.response(
+            "201",
+            json("The link, sent only this once", "CreatedRecoveryLink"),
+        ),
+        ("DELETE", "/accounts/{id}/recovery-link") => {
+            operation.response("204", Response::new("The link no longer works"))
+        }
         _ => operation,
     }
 }
@@ -61,9 +108,16 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 9] = [
+    const ROUTES: [(&str, &str); 21] = [
+        ("GET", "/accounts"),
+        ("POST", "/accounts/{id}/recovery-link"),
+        ("DELETE", "/accounts/{id}/recovery-link"),
+        ("POST", "/household/members/{id}/sign-out"),
+        ("POST", "/me/sign-out"),
         ("GET", "/me/households"),
+        ("GET", "/me/recovery-codes"),
         ("GET", "/household/members"),
+        ("GET", "/household/former-members"),
         ("GET", "/household/join-rules"),
         ("POST", "/household/join-rules"),
         ("DELETE", "/household/join-rules/{id}"),
@@ -71,6 +125,11 @@ pub(super) fn documents(method: &str, path: &str) -> bool {
         ("POST", "/household/service-accounts/{id}/secret"),
         ("DELETE", "/household/service-accounts/{id}"),
         ("GET", "/household/audit/recoveries"),
+        ("GET", "/identity-providers"),
+        ("POST", "/identity-providers"),
+        ("GET", "/identity-providers/{id}"),
+        ("PUT", "/identity-providers/{id}"),
+        ("DELETE", "/identity-providers/{id}"),
     ];
     ROUTES.contains(&(method, path))
 }
@@ -79,7 +138,7 @@ pub(super) fn documents(method: &str, path: &str) -> bool {
 #[must_use]
 pub(super) fn components() -> Components {
     let mut components = Components::new();
-    for (name, schema) in [
+    for (name, schema) in vec![
         ("JoinRule", rule()),
         ("JoinRuleRequest", rule_request()),
         ("JoinRuleProvider", provider()),
@@ -87,13 +146,26 @@ pub(super) fn components() -> Components {
         ("ServiceAccountRequest", account_request()),
         ("CreatedServiceAccount", created_account()),
         ("RotatedSecret", secret()),
+        ("RecoveryCodeStatus", recovery_code_status()),
         ("RecoveryNamed", named()),
         ("RecoveryEntry", recovery()),
         ("RecoveryAudit", recovery_list()),
         ("HouseholdMember", household_member()),
         ("HouseholdMembers", household_members()),
+        ("FormerHouseholdMember", former_member()),
+        ("FormerHouseholdMembers", former_members()),
+        ("SignOutRequest", sign_out_request()),
+        ("MemberSignOutRequest", member_sign_out_request()),
         ("MyHousehold", my_household()),
+        ("Restore", restore()),
         ("MyHouseholds", my_households()),
+        ("AdminAccount", admin_account()),
+        ("AdminAccounts", admin_accounts()),
+        ("CreatedRecoveryLink", created_recovery_link()),
+        ("IdentityProvider", identity_provider()),
+        ("IdentityProviders", identity_providers()),
+        ("IdentityProviderRequest", identity_provider_request()),
+        ("IdentityProviderChange", identity_provider_change()),
     ] {
         components.schemas.insert(name.to_owned(), RefOr::T(schema));
     }
@@ -268,10 +340,14 @@ fn flag() -> Schema {
 
 /// One member of the household, as `GET /household/members` lists it. `email` is always there and
 /// null unless the caller manages the household's members.
+///
+/// `kind` is `person` or `service`. It is not required, so that a client of a newer
+/// version still reads the list of a server that does not send it yet.
 fn household_member() -> Schema {
     object(
         &[
             ("id", inline(text())),
+            ("kind", inline(text())),
             ("username", inline(text())),
             ("display_name", inline(text())),
             ("email", inline(nullable_text())),
@@ -292,6 +368,25 @@ fn household_members() -> Schema {
     )
 }
 
+/// One of those who left, as `GET /household/former-members` names them.
+fn former_member() -> Schema {
+    object(
+        &[("id", inline(text())), ("display_name", inline(text()))],
+        &["id", "display_name"],
+    )
+}
+
+/// Those who left or were removed. The list is not paged: `next_cursor` is always null.
+fn former_members() -> Schema {
+    object(
+        &[
+            ("items", array_of("FormerHouseholdMember")),
+            ("next_cursor", inline(nullable_text())),
+        ],
+        &["items", "next_cursor"],
+    )
+}
+
 /// One household of the caller, as `GET /me/households` lists it.
 fn my_household() -> Schema {
     object(
@@ -300,8 +395,27 @@ fn my_household() -> Schema {
             ("name", inline(text())),
             ("role", inline(text())),
             ("current", inline(flag())),
+            ("restores", inline(restores())),
         ],
         &["id", "name", "role", "current"],
+    )
+}
+
+/// The restores of the instance, oldest first; `null` when it was never restored.
+fn restores() -> Schema {
+    Schema::Array(
+        ArrayBuilder::new()
+            .schema_type(SchemaType::Array(vec![Type::Array, Type::Null]))
+            .items(reference("Restore"))
+            .build(),
+    )
+}
+
+/// One restore of the instance.
+fn restore() -> Schema {
+    object(
+        &[("id", inline(text())), ("backup_taken_at", inline(text()))],
+        &["id", "backup_taken_at"],
     )
 }
 
@@ -314,6 +428,143 @@ fn my_households() -> Schema {
         ],
         &["items", "next_cursor"],
     )
+}
+
+/// An array of strings.
+fn texts() -> Schema {
+    Schema::Array(Array::new(text()))
+}
+
+/// A sign-in provider as the API returns it: never its client secret.
+fn identity_provider() -> Schema {
+    object(
+        &[
+            ("id", inline(text())),
+            ("slug", inline(text())),
+            ("display_name", inline(text())),
+            ("issuer", inline(text())),
+            ("client_id", inline(text())),
+            ("has_client_secret", inline(flag())),
+            ("scopes", inline(texts())),
+            ("enabled", inline(flag())),
+            ("allow_account_creation", inline(flag())),
+            ("trusted_for_auto_join", inline(flag())),
+        ],
+        &[
+            "id",
+            "slug",
+            "display_name",
+            "issuer",
+            "client_id",
+            "has_client_secret",
+            "scopes",
+            "enabled",
+            "allow_account_creation",
+            "trusted_for_auto_join",
+        ],
+    )
+}
+
+/// The sign-in providers.
+fn identity_providers() -> Schema {
+    object(&[("items", array_of("IdentityProvider"))], &["items"])
+}
+
+/// The settings a provider's creation and change share.
+fn provider_settings() -> Vec<(&'static str, RefOr<Schema>)> {
+    vec![
+        ("display_name", inline(text())),
+        ("client_id", inline(text())),
+        ("client_secret", inline(nullable_text())),
+        ("scopes", inline(texts())),
+        ("enabled", inline(flag())),
+        ("allow_account_creation", inline(flag())),
+        ("trusted_for_auto_join", inline(flag())),
+    ]
+}
+
+/// The provider-creation body.
+fn identity_provider_request() -> Schema {
+    let mut properties = provider_settings();
+    properties.push(("slug", inline(text())));
+    properties.push(("issuer", inline(text())));
+    object(
+        &properties,
+        &["slug", "display_name", "issuer", "client_id"],
+    )
+}
+
+/// The provider-change body: an absent client secret stays, a `null` one is
+/// removed.
+fn identity_provider_change() -> Schema {
+    object(
+        &provider_settings(),
+        &[
+            "display_name",
+            "client_id",
+            "scopes",
+            "enabled",
+            "allow_account_creation",
+            "trusted_for_auto_join",
+        ],
+    )
+}
+
+/// A person as the instance admin sees them.
+fn admin_account() -> Schema {
+    object(
+        &[
+            ("id", inline(text())),
+            ("username", inline(text())),
+            ("display_name", inline(text())),
+            ("status", inline(text())),
+            ("instance_admin", inline(flag())),
+            ("recovery_link_expires_at", inline(nullable_text())),
+        ],
+        &["id", "username", "display_name", "status", "instance_admin"],
+    )
+}
+
+/// The people with an account.
+fn admin_accounts() -> Schema {
+    object(
+        &[
+            ("items", array_of("AdminAccount")),
+            ("next_cursor", inline(nullable_text())),
+        ],
+        &["items"],
+    )
+}
+
+/// A recovery link, in the one answer that carries it.
+fn created_recovery_link() -> Schema {
+    object(
+        &[("url", inline(text())), ("expires_at", inline(text()))],
+        &["url", "expires_at"],
+    )
+}
+
+/// Whether a recovery code is left to use.
+fn recovery_code_status() -> Schema {
+    object(&[("unused", inline(flag()))], &["unused"])
+}
+
+/// The sign-out body: which device stays, and whether app passwords and
+/// personal access tokens go too.
+fn sign_out_request() -> Schema {
+    object(
+        &[
+            ("keep_current", inline(flag())),
+            ("revoke_app_credentials", inline(flag())),
+        ],
+        &[],
+    )
+}
+
+/// The body of signing a member out: whether their app passwords and personal
+/// access tokens for the household go too.
+fn member_sign_out_request() -> Schema {
+    object(&[("revoke_app_credentials", inline(flag()))], &[])
 }
 
 /// A required JSON body carrying the component `name`.
@@ -337,10 +588,37 @@ fn json(description: &str, name: &str) -> Response {
     response
 }
 
+/// What the `{id}` in `path` is. Accounts are named by their full ID and everything else
+/// by its UUID, and the wrong form is refused.
+fn path_id(path: &str) -> Option<&'static str> {
+    let (collection, _) = path.split_once("/{id}")?;
+    Some(match collection {
+        "/accounts" => {
+            "The person's full ID, `stube:core:account:<uuid>`; the UUID alone is not found"
+        }
+        "/household/members" => {
+            "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found"
+        }
+        "/household/service-accounts" => {
+            "The service account's full ID, `stube:core:account:<uuid>`; the UUID alone is refused"
+        }
+        "/household/invitations" => "The invitation's UUID",
+        "/household/join-rules" => "The rule's UUID",
+        "/identity-providers" => "The provider's UUID",
+        "/me/app-passwords" => "The app password's UUID",
+        "/me/federated-identities" => "The linked identity's UUID",
+        "/me/passkeys" => "The passkey's UUID",
+        "/me/sessions" => "The session's UUID",
+        "/me/tokens" => "The token's UUID",
+        _ => return None,
+    })
+}
+
 /// The `{id}` path parameter.
-fn path_id() -> Parameter {
+fn id_parameter(description: &str) -> Parameter {
     let mut parameter = Parameter::new("id");
     parameter.parameter_in = ParameterIn::Path;
+    parameter.description = Some(description.to_owned());
     parameter.schema = Some(text().into());
     parameter
 }

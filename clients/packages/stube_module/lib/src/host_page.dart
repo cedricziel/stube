@@ -61,6 +61,8 @@ final class HostPageConfig {
     this.route = '/',
     this.theme = const HostTheme(),
     this.uploadsPending = false,
+    this.folderArchives = false,
+    this.linkKey,
   });
 
   /// The module id, such as `files`.
@@ -88,9 +90,19 @@ final class HostPageConfig {
   /// (`uploads.take`). Only this marker is in the page; the claims never are.
   final bool uploadsPending;
 
-  /// The JSON the page reads: nothing in it is a secret.
+  /// Whether this mount can save folder ZIPs in the platform dialog.
+  final bool folderArchives;
+
+  /// Proves to the bridge that the page's own script, and not the module, asks
+  /// for a call or a mail (`links.open`). The script takes it out of the page
+  /// before it loads the bundle.
+  final String? linkKey;
+
+  /// The JSON the page reads. Nothing in it but [linkKey] is a secret.
   Map<String, Object?> toJson() => {
     'contractVersion': webContractVersion,
+    if (folderArchives) 'folderArchives': true,
+    'linkKey': ?linkKey,
     'module': {'id': moduleId, 'version': moduleVersion},
     'bundle': {
       'entry': bundleEntry,

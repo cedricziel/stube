@@ -30,7 +30,8 @@ const SETTINGS: StoreSettings = StoreSettings {
     max_size: 1 << 30,
     claim_ttl: std::time::Duration::from_secs(86_400),
     upload_expiry: std::time::Duration::from_secs(86_400),
-    staging_available: u64::MAX,
+    gc_grace: std::time::Duration::from_secs(7 * 86_400),
+    gc_delete: false,
     quotas: DefaultQuotas {
         household: Quota::Unlimited,
         account: Quota::Unlimited,
@@ -886,4 +887,344 @@ async fn release_locks_account_usage_in_account_order() {
     holder.commit().await.unwrap();
     assert_eq!(release.await.unwrap(), 2);
     assert_eq!((fx.used(&first).await, fx.used(&second).await), (0, 0));
+}
+
+/// Lets every claim run out.
+async fn lapse(fx: &Fixture) {
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    sqlx::query("UPDATE core.blob_claims SET expires_at = clock_timestamp()")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn claims(fx: &Fixture) -> i64 {
+    fx.scalar("SELECT count(*) FROM core.blob_claims").await
+}
+
+#[tokio::test]
+async fn expired_claim_drops_charge_without_reference() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let kept = fx.upload(&m, b"in a file").await;
+    let owner = file();
+    fx.reference(&m, &kept, &owner, Grant::Claim).await.unwrap();
+    fx.upload(&m, b"never used").await;
+    lapse(&fx).await;
+    fx.upload(&m, b"just sent").await;
+
+    assert_eq!(fx.store.expire_claims().await.unwrap(), 2);
+
+    // The referenced blob and the one with a valid claim are still paid for.
+    assert_eq!(claims(&fx).await, 1);
+    assert_eq!(fx.used(&m).await, 9 + 9);
+    assert_eq!(fx.refs().await.len(), 1);
+    // Blobs are the garbage collection's to delete, and the household pays until then.
+    assert_eq!(fx.household_used().await, 9 + 10 + 9);
+    let blobs: i64 = fx
+        .scalar("SELECT count(*) FROM core.blobs WHERE state = 'present'")
+        .await;
+    assert_eq!(blobs, 3);
+    assert_eq!(fx.store.expire_claims().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_expired_claim_ends_only_its_own_accounts_charge() {
+    let fx = Fixture::new().await;
+    let (m1, m2, m3) = (fx.member(), fx.member(), fx.member());
+    let hash = fx.upload(&m1, b"the same photo").await;
+    fx.upload(&m2, b"the same photo").await;
+    fx.upload(&m3, b"the same photo").await;
+    let owner = file();
+    fx.reference(&m1, &hash, &owner, Grant::Claim)
+        .await
+        .unwrap();
+    for lapsed in [&m1, &m2] {
+        fx.exec(
+            "UPDATE core.blob_claims SET expires_at = now() WHERE account_id = $1",
+            lapsed.account_id().unwrap().uuid(),
+        )
+        .await;
+    }
+
+    assert_eq!(fx.store.expire_claims().await.unwrap(), 2);
+
+    assert_eq!(fx.used(&m1).await, 14, "holds a reference");
+    assert_eq!(fx.used(&m2).await, 0, "held only the lapsed claim");
+    assert_eq!(fx.used(&m3).await, 14, "holds a valid claim");
+    assert_eq!(fx.household_used().await, 14);
+    // The third account can still use its claim.
+    fx.reference(&m3, &hash, &file(), Grant::Claim)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_claim_that_expires_while_its_blob_is_being_referenced_keeps_the_photo() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"a photo").await;
+    let owner = file();
+    let mut creating = common::tx(fx.db(), fx.household).await;
+    fx.blobs("files")
+        .reference(&mut creating, &m, &hash, &owner, Grant::Claim, None)
+        .await
+        .unwrap();
+    lapse(&fx).await;
+
+    // The reference is not committed yet: nobody can say whether the charge ends.
+    assert_eq!(fx.store.expire_claims().await.unwrap(), 0);
+    assert_eq!(claims(&fx).await, 1);
+
+    creating.commit().await.unwrap();
+    assert_eq!(fx.store.expire_claims().await.unwrap(), 1);
+    assert_eq!(fx.refs().await.len(), 1);
+    assert_eq!(fx.used(&m).await, 7);
+    let referenced: bool = fx
+        .scalar("SELECT unreferenced_since IS NULL FROM core.blobs")
+        .await;
+    assert!(referenced);
+}
+
+#[tokio::test]
+async fn a_claim_that_expires_just_before_its_blob_is_referenced_refuses_the_reference() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"a photo").await;
+    // The claim is still valid when this transaction starts, and by its clock stays so.
+    let mut creating = common::tx(fx.db(), fx.household).await;
+    lapse(&fx).await;
+    let valid: bool = sqlx::query_scalar("SELECT expires_at > now() FROM core.blob_claims")
+        .fetch_one(creating.conn())
+        .await
+        .unwrap();
+    assert!(valid);
+    assert_eq!(fx.store.expire_claims().await.unwrap(), 1);
+
+    let result = fx
+        .blobs("files")
+        .reference(&mut creating, &m, &hash, &file(), Grant::Claim, None)
+        .await;
+    creating.commit().await.unwrap();
+
+    assert!(matches!(result, Err(BlobError::NotFound)), "{result:?}");
+    assert_eq!(fx.refs().await.len(), 0);
+    assert_eq!(fx.used(&m).await, 0);
+}
+
+/// A phone that sent the bytes and comes back a day later: the server says it has to send
+/// them again, and once it has, the photo is there.
+#[tokio::test]
+async fn a_photo_registered_after_its_claim_expired_is_sent_again() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let scope = TxScope::from_principal(&m).unwrap();
+    let account = m.account_id().unwrap();
+    let hash = fx.upload(&m, b"a photo").await;
+    lapse(&fx).await;
+    fx.store.expire_claims().await.unwrap();
+
+    let owner = file();
+    let late = fx.reference(&m, &hash, &owner, Grant::Claim).await;
+    assert!(matches!(late, Err(BlobError::NotFound)), "{late:?}");
+    let held = fx.store.check(&scope, account, &[hash]).await.unwrap();
+    assert!(held.is_empty(), "the check must ask for the bytes");
+
+    assert_eq!(fx.upload(&m, b"a photo").await, hash);
+    fx.reference(&m, &hash, &owner, Grant::Claim).await.unwrap();
+
+    assert_eq!(fx.refs().await.len(), 1);
+    assert_eq!(fx.used(&m).await, 7);
+    assert_eq!(fx.household_used().await, 7);
+}
+
+#[tokio::test]
+async fn claims_whose_accounts_usage_is_locked_stay_for_the_next_run() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    fx.upload(&m, b"a photo").await;
+    lapse(&fx).await;
+    let mut request = common::tx(fx.db(), fx.household).await;
+    sqlx::query("SELECT 1 FROM core.storage_usage FOR NO KEY UPDATE")
+        .execute(request.conn())
+        .await
+        .unwrap();
+
+    let result = fx.store.expire_claims().await;
+
+    assert!(matches!(result, Err(BlobError::Backend(_))), "{result:?}");
+    // The request that held the row is not the one that failed.
+    request.commit().await.unwrap();
+    assert_eq!(claims(&fx).await, 1);
+    assert_eq!(fx.used(&m).await, 7);
+    assert_eq!(fx.store.expire_claims().await.unwrap(), 1);
+    assert_eq!(fx.used(&m).await, 0);
+}
+
+#[tokio::test]
+async fn a_long_list_of_expired_claims_goes_in_one_run() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    fx.exec(
+        "WITH b AS ( \
+           INSERT INTO core.blobs (household_id, hash, size, sha256, state) \
+           SELECT h.id, sha256(n::text::bytea), 1, sha256(n::text::bytea), 'present' \
+             FROM core.households h, generate_series(1, 1001) n \
+           RETURNING household_id, hash), \
+         c AS ( \
+           INSERT INTO core.blob_charges SELECT household_id, hash, $1 FROM b), \
+         u AS ( \
+           INSERT INTO core.storage_usage (household_id, account_id, used_bytes) \
+           SELECT household_id, $1, count(*) FROM b GROUP BY household_id) \
+         INSERT INTO core.blob_claims (household_id, hash, account_id, expires_at) \
+         SELECT household_id, hash, $1, now() FROM b",
+        m.account_id().unwrap().uuid(),
+    )
+    .await;
+
+    assert_eq!(fx.store.expire_claims().await.unwrap(), 1001);
+
+    assert_eq!(fx.used(&m).await, 0);
+}
+
+#[tokio::test]
+async fn retention_charges_only_the_authorized_owner() {
+    let fx = Fixture::new().await;
+    let (writer, owner) = (fx.member(), fx.member());
+    let account = owner.account_id().unwrap();
+    let creator = fx.member();
+    let hash = fx.upload(&creator, b"budget").await;
+    let source = file();
+    let target = file();
+    let blobs = fx.blobs("files");
+    let mut tx = common::tx(fx.db(), fx.household).await;
+
+    fx.views.set_owner(account);
+    let missing = file();
+    fx.views.grant(&missing);
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &missing, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    tx.rollback().await.unwrap();
+
+    fx.reference(&creator, &hash, &source, Grant::Claim)
+        .await
+        .unwrap();
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    let wrong = writer.account_id().unwrap();
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    fx.views.grant(&source);
+    fx.views.hide_from_owner(true);
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    fx.views.hide_from_owner(false);
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, wrong)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    let meta = blobs
+        .retain(&mut tx, &writer, &hash, &source, &target, account)
+        .await
+        .unwrap();
+    assert_eq!(meta.size, 6);
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    tx.commit().await.unwrap();
+    assert_eq!(fx.used(&owner).await, 6);
+    let held = fx
+        .store
+        .check(&TxScope::from_principal(&writer).unwrap(), wrong, &[hash])
+        .await
+        .unwrap();
+    assert_eq!(held, Vec::new());
+}
+
+#[tokio::test]
+async fn keep_charges_the_actor_and_grants_no_claim() {
+    let fx = Fixture::new().await;
+    let (creator, editor) = (fx.member(), fx.member());
+    let hash = fx.upload(&creator, b"budget").await;
+    let (source, target) = (file(), file());
+    let blobs = fx.blobs("files");
+    fx.reference(&creator, &hash, &source, Grant::Claim)
+        .await
+        .unwrap();
+
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    assert!(matches!(
+        blobs.keep(&mut tx, &editor, &hash, &source, &target).await,
+        Err(BlobError::NotFound)
+    ));
+    fx.views.grant(&source);
+    assert!(matches!(
+        blobs.keep(&mut tx, &editor, &hash, &file(), &target).await,
+        Err(BlobError::NotFound)
+    ));
+    blobs
+        .keep(&mut tx, &editor, &hash, &source, &target)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(fx.used(&editor).await, 6);
+    let held = |p: &Principal| {
+        let (scope, account) = (TxScope::from_principal(p).unwrap(), p.account_id().unwrap());
+        let store = fx.store.clone();
+        async move { store.check(&scope, account, &[hash]).await.unwrap() }
+    };
+    assert_eq!(held(&editor).await, Vec::new(), "paying is not holding");
+
+    assert_eq!(fx.release(&target, None).await, 1);
+    assert_eq!(fx.used(&editor).await, 0);
+    assert_eq!(held(&editor).await, Vec::new());
+}
+
+#[tokio::test]
+async fn keep_past_the_actors_quota_fails_and_changes_nothing() {
+    let fx = Fixture::new().await;
+    let (creator, editor) = (fx.member(), fx.member());
+    let hash = fx.upload(&creator, b"budget").await;
+    let (source, target) = (file(), file());
+    fx.reference(&creator, &hash, &source, Grant::Claim)
+        .await
+        .unwrap();
+    fx.views.grant(&source);
+    fx.exec(
+        "INSERT INTO core.storage_quotas (household_id, account_id, limit_bytes, updated_by) \
+         SELECT household_id, $1, 5, $1 FROM core.blobs",
+        editor.account_id().unwrap().uuid(),
+    )
+    .await;
+
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    assert!(matches!(
+        fx.blobs("files")
+            .keep(&mut tx, &editor, &hash, &source, &target)
+            .await,
+        Err(BlobError::InsufficientStorage {
+            scope: stube_sdk::QuotaScope::Account
+        })
+    ));
+    tx.commit().await.unwrap();
+    assert_eq!(fx.used(&editor).await, 0);
+    assert_eq!(fx.refs().await.len(), 1);
 }

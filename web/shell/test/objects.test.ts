@@ -249,7 +249,7 @@ describe("ctx.openModule", () => {
       await openModule("files", undefined, { newWindow: true });
     await expect(
       openModule("files", undefined, { newWindow: true }),
-    ).rejects.toThrow("limit");
+    ).rejects.toMatchObject({ name: "QuotaExceededError" });
   });
 
   it("unknown_module_rejects", async () => {

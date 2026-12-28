@@ -37,4 +37,4 @@ Lands before the feature is announced. Needs groups 3 and 4.
 ## 6. Search shows each photo once (scope `photos`)
 
 - [x] 6.1 Leave out a copy whose older held twin has the same searchable text; prove with `summaries::tests::a_twin_is_left_out`, `a_differently_named_copy_stays`, `another_members_copy_changes_nothing`.
-- [ ] 6.2 Run the `verify` skill; every applicable required CI check passes.
+- [x] 6.2 Run the `verify` skill; every applicable required CI check passes.

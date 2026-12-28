@@ -160,6 +160,61 @@ describe("ctx.api.fetch", () => {
     expect(requests[1]?.headers.get("idempotency-key")).toBe("key-2");
   });
 
+  it("a_lost_reply_after_step_up_repeats_the_key_that_was_used", async () => {
+    let attempt = 0;
+    const reauth = vi.fn(() => Promise.resolve(true));
+    const { api: access, requests } = api(
+      () => {
+        attempt++;
+        if (attempt === 1)
+          return problem(401, "urn:stube:problem:step-up-required");
+        if (attempt < 5) throw new TypeError("reply lost");
+        return new Response(null, { status: 201 });
+      },
+      { reauth },
+    );
+    const create = () =>
+      access.fetch("/api/v1/me/app-passwords", {
+        method: "POST",
+        headers: { "Idempotency-Key": '"mine"' },
+      });
+    await expect(create()).rejects.toThrow("reply lost");
+    // The caller knows only its own key; the server may have answered under the new one.
+    expect((await create()).status).toBe(201);
+    expect(requests.map((r) => r.headers.get("idempotency-key"))).toEqual([
+      '"mine"',
+      "key-1",
+      "key-1",
+      "key-1",
+      "key-1",
+    ]);
+    expect(reauth).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_stored_refusal_is_never_replayed_after_reauth", async () => {
+    let attempt = 0;
+    const { api: access, requests } = api(
+      () =>
+        ++attempt < 4
+          ? problem(401, "urn:stube:problem:step-up-required")
+          : new Response(null, { status: 201 }),
+      { reauth: () => Promise.resolve(true) },
+    );
+    const create = () =>
+      access.fetch("/api/v1/me/app-passwords", {
+        method: "POST",
+        headers: { "Idempotency-Key": '"mine"' },
+      });
+    expect((await create()).status).toBe(401);
+    expect((await create()).status).toBe(201);
+    expect(requests.map((r) => r.headers.get("idempotency-key"))).toEqual([
+      '"mine"',
+      "key-1",
+      "key-1",
+      "key-2",
+    ]);
+  });
+
   it("retries_after_reauth_only_once", async () => {
     const reauth = vi.fn(() => Promise.resolve(true));
     const { api: access, requests } = api(
@@ -198,6 +253,39 @@ describe("ctx.api.fetch", () => {
     reauth.mockClear();
     await access.fetch("/api/v1/household");
     expect(reauth).not.toHaveBeenCalled();
+  });
+
+  it("stale_admin_sign_in_asks_for_admin", async () => {
+    // `step_up` would renew the household sign-in, and the retry would fail again.
+    const reauth = vi.fn(() => Promise.resolve(true));
+    const { api: access, requests } = api(
+      () =>
+        requests.length === 1
+          ? problem(401, "urn:stube:problem:step-up-required")
+          : new Response(null, { status: 201 }),
+      { reauth },
+    );
+    const response = await access.fetch(
+      "/api/v1/admin/accounts/a/recovery-link",
+      { method: "POST" },
+    );
+    expect(response.status).toBe(201);
+    expect(reauth).toHaveBeenCalledExactlyOnceWith("admin");
+  });
+
+  it("admin_path_with_the_household_token_asks_for_admin", async () => {
+    // Without an admin sign-in the server uses the household token there.
+    const reauth = vi.fn(() => Promise.resolve(false));
+    const { api: access } = api(
+      () =>
+        problem(403, "urn:stube:problem:forbidden", {
+          "www-authenticate":
+            'Bearer error="insufficient_scope", scope="instance:admin"',
+        }),
+      { reauth },
+    );
+    await access.fetch("/api/v1/admin/accounts");
+    expect(reauth).toHaveBeenCalledExactlyOnceWith("admin");
   });
 
   it("insufficient_scope_of_a_listed_module_asks_for_scope", async () => {
@@ -256,11 +344,15 @@ class FakeChannel {
 function reauthEnv(overrides: Partial<ReauthEnv> = {}) {
   const order: string[] = [];
   const popup = { closed: false };
+  const focus = new Set<() => void>();
   const openPopup = vi.fn((url: string) => {
     order.push(`popup ${url}`);
     return popup;
   });
+  const hidden = vi.fn();
+  const waiting = vi.fn<ReauthEnv["waiting"]>(() => hidden);
   const env: ReauthEnv = {
+    waiting,
     confirm: () => Promise.resolve(true),
     openPopup,
     channel: (name) => new FakeChannel(name),
@@ -270,10 +362,14 @@ function reauthEnv(overrides: Partial<ReauthEnv> = {}) {
     },
     assign: (url) => order.push(`assign ${url}`),
     deepLink: () => "/app/settings/security",
-    pollMs: 5,
+    onFocus: (cb) => {
+      focus.add(cb);
+      return () => focus.delete(cb);
+    },
+    graceMs: 5,
     ...overrides,
   };
-  return { env, order, popup, openPopup };
+  return { env, order, popup, openPopup, focus, waiting, hidden };
 }
 
 describe("re-authentication", () => {
@@ -299,29 +395,66 @@ describe("re-authentication", () => {
     expect(order).toEqual([]);
   });
 
-  it("closed_popup_resolves_false", async () => {
-    const { env, popup } = reauthEnv();
-    const done = createReauth(env)("step_up");
-    popup.closed = true;
-    await expect(done).resolves.toBe(false);
-  });
-
-  it("stops_polling_once_answered", async () => {
-    FakeChannel.all.length = 0;
-    const clear = vi.spyOn(globalThis, "clearInterval");
-    const { env } = reauthEnv();
+  it("closed_popup_asks_the_person_who_is_back_whether_to_cancel", async () => {
+    const { env, popup, focus, waiting, hidden } = reauthEnv({ graceMs: 1 });
     const done = createReauth(env)("step_up");
     await vi.waitFor(() => {
-      expect(FakeChannel.all).toHaveLength(1);
+      expect(focus.size).toBe(1);
+    });
+    for (const cb of focus) cb();
+    popup.closed = true;
+    for (const cb of focus) cb();
+    for (const cb of focus) cb();
+    await vi.waitFor(() => {
+      expect(waiting).toHaveBeenCalledTimes(1);
+    });
+    expect(waiting.mock.calls[0]?.[0]).toBe("step_up");
+    waiting.mock.calls[0]?.[2]();
+    await expect(done).resolves.toBe(false);
+    expect(hidden).toHaveBeenCalledTimes(1);
+    expect(focus.size).toBe(0);
+  });
+
+  it("popup_cut_off_by_an_opener_policy_still_answers_after_a_look_back", async () => {
+    FakeChannel.all.length = 0;
+    const { env, popup, focus, waiting, hidden } = reauthEnv({ graceMs: 1 });
+    popup.closed = true;
+    const done = createReauth(env)("admin");
+    await vi.waitFor(() => {
+      expect(focus.size).toBe(1);
+    });
+    for (const cb of focus) cb();
+    await vi.waitFor(() => {
+      expect(waiting).toHaveBeenCalledTimes(1);
     });
     FakeChannel.all[0]?.deliver({
       type: "stube-bff",
-      purpose: "step_up",
+      purpose: "admin",
       ok: true,
     });
-    await done;
-    expect(clear).toHaveBeenCalled();
-    clear.mockRestore();
+    await expect(done).resolves.toBe(true);
+    expect(hidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("popup_cut_off_by_an_opener_policy_still_answers", async () => {
+    FakeChannel.all.length = 0;
+    const { env, popup, focus } = reauthEnv({ graceMs: 1 });
+    // The browser reports it as closed although the person is signing in there.
+    popup.closed = true;
+    const settled = vi.fn();
+    const done = createReauth(env)("admin").finally(settled);
+    await vi.waitFor(() => {
+      expect(FakeChannel.all).toHaveLength(1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).not.toHaveBeenCalled();
+    FakeChannel.all[0]?.deliver({
+      type: "stube-bff",
+      purpose: "admin",
+      ok: true,
+    });
+    await expect(done).resolves.toBe(true);
+    expect(focus.size).toBe(0);
   });
 
   it("concurrent_requests_share_one_popup", async () => {

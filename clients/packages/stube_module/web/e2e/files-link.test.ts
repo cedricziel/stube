@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type Api, type Backend, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
-import { filesHostPage, openFilesHost } from "./files-host.ts";
+import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 
 const WIDE = { width: 1024, height: 768 };
 const COMPACT = { width: 390, height: 844, hasTouch: true };
@@ -30,10 +30,13 @@ const HOME = node(id("folder", 1), "Home");
 const REPORTS = node(id("folder", 2), "Reports");
 const MINE = node(id("file", 10), "Mine.pdf");
 const OTHER = node(id("file", 11), "Other.pdf");
-const NODES = [HOME, REPORTS, MINE, OTHER];
+const NOTE = { ...node(id("file", 12), "Trip.md"), media_type: "text/markdown" };
+const NODES = [HOME, REPORTS, MINE, OTHER, NOTE];
 
 const api: Api = ({ path }) => {
   const { pathname } = new URL(path, "http://stube.test");
+  if (pathname === `/api/files/v1/files/${local(NOTE.id)}/content`)
+    return { type: "text/markdown", body: "# Route" };
   if (pathname === "/api/files/v1/spaces")
     return { body: { items: [{ id: "sp_home", kind: "home", name: null, root: HOME.id, state: "s1" }] } };
   const stat = /^\/api\/files\/v1\/nodes\/([^/]+)(\/path)?$/.exec(pathname);
@@ -45,7 +48,7 @@ const api: Api = ({ path }) => {
   const children = /^\/api\/files\/v1\/folders\/([^/]+)\/children$/.exec(pathname);
   if (children) {
     const folder = NODES.find((n) => local(n.id) === children[1]);
-    const items = folder === HOME ? [REPORTS] : folder === REPORTS ? [MINE, OTHER] : [];
+    const items = folder === HOME ? [REPORTS] : folder === REPORTS ? [MINE, OTHER, NOTE] : [];
     return { body: { items, next_cursor: null, state: "s1" } };
   }
   if (pathname === "/api/v1/settings/files") return { body: { account: {} } };
@@ -132,9 +135,8 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     expect(errors).toEqual([]);
   });
 
-  it("phone_actions_details_copy_link", async () => {
-    await openReports(COMPACT);
-    const row = option(MINE.name);
+  async function actions(name: string) {
+    const row = option(name);
     await row.evaluate((el) => {
       const target = el.querySelector("[data-node]") ?? el;
       const box = target.getBoundingClientRect();
@@ -149,6 +151,225 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
         new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }),
       );
     });
+    return sheet;
+  }
+
+  it.each([COMPACT, {width: 820, height: 1180, hasTouch: true}])("edits a shared note by touch at $width", async (size) => {
+    await openReports(size);
+    const sheet = await actions(NOTE.name);
+    await sheet.getByRole("button", {name: "Edit note"}).tap();
+    const editor = page.getByRole("textbox", {name: "Markdown"});
+    await editor.waitFor();
+    expect(await editor.inputValue()).toBe("# Route");
+    await page.context().setOffline(true);
+    await editor.fill("# Detour");
+    await page.getByRole("button", {name:"Close", exact:true}).tap();
+    await toolbar(page, "Resume note");
+    expect(await editor.inputValue()).toBe("# Detour");
+    const box = (await editor.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+    expect(errors).toEqual([]);
+  });
+
+  /** Serves the note with a version, and takes a save once `reachable`. */
+  async function serveNote() {
+    const server = {
+      reachable: false,
+      puts: [] as { ifMatch: string | undefined; key: string | undefined }[],
+    };
+    await page.route("**/api/v1/uploads", (route) =>
+      route.fulfill({ status: 201, headers: { location: "/api/v1/uploads/u1", "upload-offset": "0" } }),
+    );
+    await page.route("**/api/v1/uploads/u1", (route) =>
+      route.fulfill({ status: 201, json: { blake3: "0".repeat(64) } }),
+    );
+    await page.route(`**/files/${local(NOTE.id)}/content`, (route) => {
+      const headers = route.request().headers();
+      if (route.request().method() === "GET")
+        return route.fulfill({ body: "# Route", contentType: "text/markdown", headers: { etag: '"1"' } });
+      server.puts.push({ ifMatch: headers["if-match"], key: headers["idempotency-key"] });
+      return server.reachable
+        ? route.fulfill({ json: { ...NOTE, parent: REPORTS.id }, headers: { etag: '"2"' } })
+        : route.abort();
+    });
+    return server;
+  }
+
+  it("saves a locked draft over its own version after a reload", async () => {
+    await openReports(COMPACT);
+    const server = await serveNote();
+    server.reachable = true;
+    await (await actions(NOTE.name)).getByRole("button", { name: "Edit note" }).tap();
+    const editor = page.getByRole("textbox", { name: "Markdown" });
+    await editor.fill("# Kept detour");
+    await page.getByRole("button", { name: "Keep on device" }).tap({ timeout: 3000 });
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Lock draft" }).tap();
+    await page.getByText("Locked copy saved on this device.").waitFor();
+    await page.reload();
+    await page.getByText("Reports").first().dblclick();
+    await option(NOTE.name).waitFor();
+    await toolbar(page, "Edit offline note");
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Unlock draft" }).tap();
+    await page.getByRole("button", { name: "Save note" }).tap();
+    await page.getByText("Saved Trip.md.").waitFor();
+    expect(server.puts.map((put) => put.ifMatch)).toEqual(['"1"']);
+  }, 60000);
+
+  it("saves a shared note in place by touch", async () => {
+    await openReports(COMPACT);
+    const server = await serveNote();
+    await (await actions(NOTE.name)).getByRole("button", { name: "Edit note" }).tap();
+    await page.getByRole("textbox", { name: "Markdown" }).fill("# Detour");
+    const save = page.getByRole("button", { name: "Save note" });
+    await save.tap();
+    await page.getByText("Stube didn't confirm the save.", { exact: false }).waitFor();
+    server.reachable = true;
+    await save.tap();
+    await page.getByText("Saved Trip.md.").waitFor();
+    expect(new Set(server.puts.map((put) => `${put.ifMatch} ${put.key}`)).size).toBe(1);
+    expect(server.puts[0]?.ifMatch).toBe('"1"');
+    const box = (await save.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(COMPACT.width);
+  });
+
+  it("retries_recovery without losing edits and notices removal in another tab", async () => {
+    await openReports(COMPACT);
+    await page.route("**/DraftCopy-*.js", route => route.abort(), { times: 1 });
+    await page.reload();
+    await page.getByText("Reports").first().dblclick();
+    await option(NOTE.name).waitFor();
+    await (await actions(NOTE.name)).getByRole("button", { name: "Edit note" }).tap();
+    const editor = page.getByRole("textbox", { name: "Markdown" });
+    await editor.fill("# Detour");
+    await page.getByRole("button", { name: "Retry device storage" }).tap({ timeout: 3000 });
+    await page.getByRole("button", { name: "Keep on device" }).tap({ timeout: 3000 });
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Lock draft" }).tap();
+    const saved = page.getByText("Locked copy saved on this device.");
+    await saved.waitFor();
+    await page.getByRole("button", { name: "Update locked copy" }).tap();
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("replacement test phrase");
+    await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException("Full"); }; });
+    await page.getByRole("button", { name: "Confirm replacement" }).tap();
+    await page.getByText("Replacement failed.", { exact: false }).waitFor();
+    expect(await saved.isVisible()).toBe(false);
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await toolbar(page, "Resume note");
+    await saved.waitFor();
+    const opened = page.waitForEvent("popup");
+    await page.evaluate(() => { window.open("about:blank"); });
+    const peer = await opened;
+    await peer.evaluate(async () => {
+      const key = Object.keys(localStorage).find(key => key.startsWith("stube.files.note."))!;
+      await new Promise<void>(ready => {
+        void navigator.locks.request(key, async () => {
+          ready();
+          while (!(await navigator.locks.query()).pending?.some(lock => lock.name === key))
+            await new Promise(resolve => setTimeout(resolve, 20));
+          localStorage.removeItem(key);
+        });
+      });
+    });
+    await page.getByRole("button", { name: "Update locked copy" }).tap();
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("replacement test phrase");
+    await page.getByRole("button", { name: "Confirm replacement" }).tap();
+    await page.getByText("Working on device copy…").waitFor({ state: "hidden" });
+    await peer.close();
+    await page.getByText("Device copy changed. Close and reopen the editor.").waitFor();
+    expect(await saved.isVisible()).toBe(false);
+    expect(await editor.inputValue()).toBe("# Detour");
+  }, 30000);
+
+  it("recovers_encrypted_draft", async () => {
+    await openReports(COMPACT);
+    const sheet = await actions(NOTE.name);
+    await sheet.getByRole("button", { name: "Edit note" }).tap();
+    const editor = page.getByRole("textbox", { name: "Markdown" });
+    await editor.fill("# Private detour");
+    await page.context().setOffline(true);
+    await page.getByRole("button", { name: "Keep on device" }).tap({ timeout: 3000 });
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Lock draft" }).tap();
+    await page.getByText("Locked copy saved on this device.").waitFor();
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await toolbar(page, "Resume note");
+    await editor.fill("# Private detour updated");
+    await page.getByText("Later edits are unsaved.").waitFor();
+    await page.getByRole("button", { name: "Update locked copy" }).tap();
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Confirm replacement" }).tap();
+    await page.getByText("Locked copy saved on this device.").waitFor();
+    const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+    expect(stored).toContain("AGE ENCRYPTED FILE");
+    for (const secret of ["Private detour", NOTE.name, "separate synthetic test phrase"])
+      expect(stored).not.toContain(secret);
+    await page.context().setOffline(false);
+    await page.reload();
+    await page.getByText("Reports").first().dblclick();
+    await option(NOTE.name).waitFor();
+    await toolbar(page, "Edit offline note");
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Unlock draft" }).tap();
+    await editor.waitFor();
+    expect(await editor.inputValue()).toBe("# Private detour updated");
+    await page.getByRole("button", { name: "Remove locked copy" }).tap();
+    await page.getByRole("button", { name: "Confirm removal" }).tap();
+    await page.getByText("Locked copy removed.").waitFor();
+    expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("AGE ENCRYPTED FILE");
+    expect(await editor.inputValue()).toBe("# Private detour updated");
+    expect(errors).toEqual([]);
+  }, 60000);
+
+  it("dismisses_note_actions_when_hub_changes_folders", async () => {
+    await openReports(COMPACT);
+    const sheet = await actions(NOTE.name);
+    await page.evaluate((path) => (window as any).__stubeBridgePush("route", { path }), `/folder/${HOME.id}`);
+    await page.locator(`[data-node="${REPORTS.id}"]`).waitFor();
+    expect(await sheet.count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it("touch_member_role", async () => {
+    await openReports(COMPACT);
+    const subject = "stube:core:account:0190aa00-0000-7000-8000-000000000033";
+    const grant = {
+      id: "stube:core:share:0190aa00-0000-7000-8000-000000000034",
+      subject,
+      object: MINE,
+      role: "editor",
+      etag: '"1"',
+    };
+    await page.route("**/api/v1/household/members?*", (route) =>
+      route.fulfill({ json: { items: [{ id: subject, display_name: "Grace", role: "member" }], next_cursor: null } }),
+    );
+    await page.route("**/api/v1/shares?object=*", (route) =>
+      route.fulfill({ json: { items: [grant], next_cursor: null } }),
+    );
+    await page.route(`**/api/v1/shares/${grant.id}`, (route) => {
+      grant.role = "viewer";
+      grant.etag = '"2"';
+      return route.fulfill({ json: grant });
+    });
+    const sheet = await actions(MINE.name);
+    await sheet.getByRole("button", { name: "Details" }).tap();
+    const role = detailsPane().getByRole("combobox", { name: "Access for Grace" });
+    await role.tap();
+    const patch = page.waitForRequest((request) => request.method() === "PATCH");
+    await page.getByRole("option", { name: "Can view", exact: true }).tap();
+    const request = await patch;
+    expect(request.headers()["if-match"]).toBe('"1"');
+    expect(request.postDataJSON()).toEqual({ role: "viewer" });
+    await detailsPane().getByRole("button", { name: "Remove access" }).and(page.locator(":enabled")).waitFor();
+    expect(await role.innerText()).toContain("Can view");
+    expect(page.url()).toBe(`${backend.origin}/__host`);
+    expect(errors).toEqual([]);
+  });
+
+  it("phone_actions_details_copy_link", async () => {
+    await openReports(COMPACT);
+    const sheet = await actions(MINE.name);
     await sheet.getByRole("button", { name: "Details" }).tap();
     const copy = detailsPane().getByRole("button", { name: "Copy link" });
     await copy.scrollIntoViewIfNeeded();
@@ -166,7 +387,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
   it("refused_clipboard_shows_the_link_to_select", async () => {
     await openReports(COMPACT, true);
     await option(MINE.name).click();
-    await page.getByRole("button", { name: "Details" }).click();
+    await toolbar(page, "Details");
     await detailsPane().getByRole("button", { name: "Copy link" }).click();
     const field = detailsPane().getByLabel("Link to Mine.pdf");
     await field.waitFor();

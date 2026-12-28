@@ -3,6 +3,7 @@
   import { Button, TextField } from "@stube/ui";
   import { asProblem, call, formMessage } from "../api.ts";
   import Loaded from "../Loaded.svelte";
+  import Backups from "./Backups.svelte";
   import type { Household } from "./api.ts";
   import { ROLE_LABELS, type Role } from "./roles.ts";
 
@@ -75,6 +76,7 @@
     </div>
   </form>
 </Loaded>
+<Backups {ctx} />
 
 <style>
   .form {

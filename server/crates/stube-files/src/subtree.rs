@@ -117,7 +117,7 @@ pub async fn step(
     // The versions the pump committed, not `row.version + 1`: a concurrent writer may have
     // bumped the row between the batch's `SELECT` and this `UPDATE`.
     let bumped: Vec<(Uuid, i64)> = sqlx::query_as(
-        "UPDATE m_files.nodes SET version = version + 1 \
+        "UPDATE m_files.nodes SET version = core.next_version(version) \
           WHERE household_id = core.current_household() AND id = ANY($1) \
           RETURNING id, version",
     )
@@ -202,6 +202,7 @@ struct SubtreeRow {
     version: i64,
     trashed: bool,
     rel: String,
+    written_by: Option<String>,
 }
 
 impl SubtreeRow {
@@ -230,6 +231,7 @@ impl SubtreeRow {
             content_version: self.content_version,
             version,
             live,
+            written_by: self.written_by.clone(),
         }
     }
 }
@@ -251,6 +253,7 @@ type Row = (
     i64,
     bool,
     String,
+    Option<String>,
 );
 
 /// The nodes below `folder` after `after`, `limit` of them in id order, each with its path
@@ -275,7 +278,8 @@ async fn batch(
             WHERE s.depth < $2) \
          SELECT n.id, n.kind, n.space_id, n.parent_id, n.name, n.size, n.media_type, \
                 n.modified_at, n.origin, n.blob_hash, n.mount_id, n.content_version, \
-                n.version, s.trashed, s.rel \
+                n.version, s.trashed, s.rel, \
+                n.written_by \
            FROM sub s JOIN m_files.nodes n ON n.id = s.id \
           WHERE n.id > $3 \
           ORDER BY n.id LIMIT $4",
@@ -305,6 +309,7 @@ async fn batch(
                 version,
                 trashed,
                 rel,
+                written_by,
             )| {
                 Ok(SubtreeRow {
                     id,
@@ -322,6 +327,7 @@ async fn batch(
                     version,
                     trashed,
                     rel,
+                    written_by,
                 })
             },
         )

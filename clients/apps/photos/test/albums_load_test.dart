@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
@@ -114,7 +115,7 @@ void main() {
         theme: StubeTheme.light(),
         home: SignedInScreen(
           session: session,
-          httpClient: server.client,
+          httpClient: NoNewCounts(server.client),
           isSessionActive: (AccountSession _) => active,
           onAuthenticationFailure: (_) async => ended++,
           onReauthenticate: (_) => signInsOffered++,
@@ -225,6 +226,8 @@ void main() {
     await start(tester);
     await open(tester, 'Albums');
     await settle(tester);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await settle(tester);
 
@@ -239,6 +242,8 @@ void main() {
     expect(find.text('Family'), findsOneWidget);
     expect(find.text('Boat'), findsNothing);
     expect(server.asked, ['owned', 'owned@1', 'owned', 'owned@1']);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await settle(tester);
     expect(find.text('Boat'), findsOneWidget);
@@ -250,15 +255,17 @@ void main() {
       await start(tester);
       await open(tester, 'Albums');
       await settle(tester);
+      await tester.ensureVisible(find.text('Family'));
+      await tester.pump();
       await tester.tap(find.text('Family'));
       await settle(tester);
 
       server.pages['owned']!.single.add('Phone album');
       await resume(tester);
-      expect(find.text('Back to Albums'), findsOneWidget);
+      expect(find.byTooltip('Back to Albums'), findsOneWidget);
       expect(server.asked, ['owned']);
 
-      await tester.tap(find.text('Back to Albums'));
+      await tester.tap(find.byTooltip('Back to Albums'));
       await tester.pump();
       expect(find.text('Family'), findsOneWidget);
       await settleOrFail(
@@ -342,14 +349,17 @@ void main() {
   });
 
   testWidgets('the_filter_starts_where_the_albums_do', (tester) async {
-    server.pages['owned']!.single.add('Garden');
+    // Enough albums to have a filter.
+    server.pages['owned']!.single.addAll([
+      for (var i = 1; i < 12; i++) 'Garden $i',
+    ]);
     await start(tester);
     await open(tester, 'Albums');
     await settle(tester);
 
     expect(
       tester.getRect(find.byType(StubeFilterField)).left,
-      tester.getRect(find.byIcon(Icons.photo_album_outlined).first).left,
+      tester.getRect(find.byType(PhotosAlbumCover).first).left,
     );
   });
 }

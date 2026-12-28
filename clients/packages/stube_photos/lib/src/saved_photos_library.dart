@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
+import 'photos_library_filter.dart';
+
 /// Keeps what the Library has shown on this phone and answers with it when the server can't be
 /// reached.
 ///
@@ -76,7 +78,16 @@ class SavedPhotosLibrary {
   bool get needsLook => _offline.value || _indexUnreachable || _tokenBusy;
 
   /// Reads the month index, or the saved months when the server can't be reached.
-  Future<PhotosTimelineBucketList> listTimelineBuckets() async {
+  ///
+  /// Only the whole Library is saved: a filtered one is read from the server alone.
+  Future<PhotosTimelineBucketList> listTimelineBuckets({
+    PhotosLibraryFilter filter = PhotosLibraryFilter.all,
+  }) async {
+    if (filter != PhotosLibraryFilter.all) {
+      return _filtered(
+        () => _client.listTimelineBuckets(view: filter.view, kind: filter.kind),
+      );
+    }
     final generation = _client.refreshGeneration();
     try {
       final list = await _answerInTime(_client.listTimelineBuckets());
@@ -110,13 +121,44 @@ class SavedPhotosLibrary {
     }
   }
 
+  Future<T> _filtered<T>(Future<T> Function() read) async {
+    try {
+      final result = await read();
+      _offline.value = false;
+      return result;
+    } on StubeProblem catch (error) {
+      if (error.type == 'urn:stube:problem:not-found') {
+        _write(() => _delete(_base));
+      }
+      rethrow;
+    }
+  }
+
   /// Reads one month, or its saved copy while the Library is offline.
-  Future<PhotosTimelineBucketContents> getTimelineBucket(String key) async {
+  Future<PhotosTimelineBucketContents> getTimelineBucket(
+    String key, {
+    PhotosLibraryFilter filter = PhotosLibraryFilter.all,
+  }) async {
+    if (filter != PhotosLibraryFilter.all) {
+      return _filtered(
+        () async => _remember(
+          key,
+          await _client.getTimelineBucket(
+            key: key,
+            view: filter.view,
+            kind: filter.kind,
+          ),
+        ),
+      );
+    }
     if (_offline.value) {
       final generation = _client.refreshGeneration();
       final saved = await _read(() => _savedMonth(key));
       _check(generation);
-      if (saved != null) return _remember(key, saved.$2);
+      if (saved != null) {
+        tagPhotosTimelineBucket(saved.$2, saved.$1);
+        return _remember(key, saved.$2);
+      }
     }
     final etag = _etags[key];
     final generation = _client.refreshGeneration();
@@ -135,8 +177,12 @@ class SavedPhotosLibrary {
       _check(generation);
       if (saved == null || saved.$1 != etag) rethrow;
       _offline.value = true;
+      tagPhotosTimelineBucket(saved.$2, saved.$1);
       return _remember(key, saved.$2);
     }
+    // Saved under the body's own tag, so that a body newer than the index is
+    // not taken for the one the index names.
+    final bodyEtag = photosTimelineBucketEtag(contents) ?? etag;
     if (etag != null) {
       _write(() async {
         // A newer index may have replaced this month since.
@@ -144,7 +190,9 @@ class SavedPhotosLibrary {
         await _add(
           key,
           _monthFile(key),
-          utf8.encode(jsonEncode({'etag': etag, 'body': contents.toJson()})),
+          utf8.encode(
+            jsonEncode({'etag': bodyEtag, 'body': contents.toJson()}),
+          ),
         );
       });
     }

@@ -4,7 +4,7 @@
 //! writes it only while the album's owner may pass the photo on (`curate`) and removes it
 //! once they may not. `album_grants` mirrors the tuples, so a check changes only what differs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -18,18 +18,33 @@ use stube_sdk::jobs::{
 };
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::time::OffsetDateTime;
-use stube_sdk::{AccountId, BoxFuture, Contributions, ModuleCtx, Principal, Problem};
+use stube_sdk::{AccountId, BoxFuture, Contributions, GlobalId, ModuleCtx, Principal, Problem};
 use uuid::Uuid;
 
 use crate::extract::{permanent, retry};
 
 const CHECK_KIND: &str = "photos.curation-check";
 
+/// The check of one album that a person just shared or added to.
+const NOW_KIND: &str = "photos.curation-now";
+
+/// How long that check waits, so that photos added one after the other are checked together.
+const SOON: Duration = Duration::from_secs(1);
+
 /// How long a check waits, so that a burst of changes is checked once.
 const DEBOUNCE: Duration = Duration::from_secs(30);
 
 /// The most tuples one job writes or removes; the rest continues in another job.
 pub(crate) const BUDGET: usize = 2000;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct NowPayload {
+    album: Uuid,
+}
+
+impl JobPayload for NowPayload {
+    const KIND: &'static str = NOW_KIND;
+}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CheckPayload {}
@@ -51,6 +66,19 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
         .lease(Duration::from_secs(300))
         .max_attempts(5),
     );
+    // Not on the photos queue, where a backup's work would hold it up.
+    contributions.add(
+        JobKind::new(
+            NOW_KIND,
+            Arc::new(NowJob {
+                context: context.clone(),
+                budget: BUDGET,
+            }),
+        )
+        .priority(1)
+        .lease(Duration::from_secs(300))
+        .max_attempts(5),
+    );
     // For what publishes no event: an expiring share, a membership change.
     contributions.add(RecurringJob::new(CHECK_KIND, CHECK_KIND, "41 * * * *").per_household());
     contributions.add(EventSubscriber::new(
@@ -59,6 +87,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
             "dev.stube.core.share.created",
             "dev.stube.core.share.updated",
             "dev.stube.core.share.deleted",
+            "dev.stube.core.share.left",
             "dev.stube.files.file.updated",
             "dev.stube.files.file.moved",
             "dev.stube.files.file.trashed",
@@ -87,6 +116,36 @@ pub(crate) async fn enqueue_check(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Resu
     }
 }
 
+/// Queues a check of `album` alone, due almost at once. Its key keeps it apart from a
+/// household's waiting check, which would otherwise swallow it.
+async fn enqueue_now(ctx: &ModuleCtx, tx: &mut HouseholdTx, album: Uuid) -> Result<(), ErrorCode> {
+    let request = EnqueueRequest::typed(&NowPayload { album })
+        .map_err(|_| ErrorCode::PAYLOAD_INVALID)?
+        .run_at(OffsetDateTime::now_utc() + SOON)
+        .dedup_key(format!("album:{album}"));
+    let jobs = ctx.jobs().map_err(|_| code("jobs-unavailable"))?;
+    match jobs.enqueue(tx, request).await {
+        Ok(_) | Err(JobError::ModuleDisabled) => Ok(()),
+        Err(_) => Err(code("curation-enqueue")),
+    }
+}
+
+/// The album a new, changed or removed share is on, if it is on one. An expiring share
+/// publishes nothing and waits for the recurring check.
+fn shared_album(event: &EventEnvelope) -> Option<Uuid> {
+    if !matches!(
+        event.type_.as_str(),
+        "dev.stube.core.share.created"
+            | "dev.stube.core.share.updated"
+            | "dev.stube.core.share.deleted"
+            | "dev.stube.core.share.left"
+    ) {
+        return None;
+    }
+    let object: GlobalId = event.data["object"].as_str()?.parse().ok()?;
+    (object.module() == crate::MODULE_ID && object.type_name() == "album").then(|| object.uuid())
+}
+
 fn code(code: &'static str) -> ErrorCode {
     ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
 }
@@ -111,7 +170,10 @@ impl EventHandler for Changes {
                 return Ok(());
             }
             let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
-            enqueue_check(ctx, tx).await
+            match shared_album(event) {
+                Some(album) => enqueue_now(ctx, tx, album).await,
+                None => enqueue_check(ctx, tx).await,
+            }
         })
     }
 }
@@ -137,9 +199,10 @@ pub(crate) async fn after_add(
     owner: Uuid,
 ) -> Result<(), Problem> {
     if shared(tx, ctx.authz()?, album, owner).await? {
-        enqueue_check(ctx, tx)
+        enqueue_now(ctx, tx, album)
             .await
             .map_err(|error| Problem::internal(&JobFailed(error)))?;
+        crate::album_notices::schedule(ctx, tx, album).await?;
     }
     Ok(())
 }
@@ -158,6 +221,26 @@ pub(crate) async fn after_remove(
     album: Uuid,
     removed: &[Uuid],
 ) -> Result<(), Problem> {
+    // Someone else's row may hold a removed photo, or an identical one, in the album still.
+    let stays: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM album_items i JOIN assets a \
+           ON a.household_id = i.household_id AND a.id = i.asset_id \
+          WHERE i.album_id = $1 AND (a.id = ANY($2) OR a.content_blake3 IN ( \
+            SELECT content_blake3 FROM assets WHERE id = ANY($2))))",
+    )
+    .bind(album)
+    .bind(removed)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if stays {
+        let owner: Uuid = sqlx::query_scalar("SELECT owner_account FROM albums WHERE id = $1")
+            .bind(album)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        return judge_again(ctx, tx, principal, album, owner).await;
+    }
     let granted: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM album_grants g WHERE g.album_id = $1 AND (g.asset_id = ANY($2) OR ( \
            g.asset_id IN (SELECT id FROM m_photos.assets WHERE motion_of = ANY($2)) \
@@ -272,6 +355,85 @@ impl JobHandler for CheckJob {
     }
 }
 
+/// The check that follows a share, for tests elsewhere in the crate.
+#[cfg(test)]
+pub(crate) async fn check_now(
+    context: Arc<OnceLock<ModuleCtx>>,
+    home: stube_sdk::HouseholdId,
+    album: Uuid,
+) {
+    let job = JobCtx::new(
+        stube_sdk::jobs::JobId::new(),
+        NOW_KIND,
+        Some(home),
+        1,
+        Arc::new(crate::extract::tests::JobControl),
+    );
+    let payload = serde_json::json!({ "album": album }).to_string();
+    let outcome = NowJob {
+        context,
+        budget: BUDGET,
+    }
+    .run(job, payload)
+    .await;
+    assert_eq!(outcome, JobOutcome::Done);
+}
+
+struct NowJob {
+    context: Arc<OnceLock<ModuleCtx>>,
+    budget: usize,
+}
+
+impl JobHandler for NowJob {
+    fn run(&self, job: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+        let context = self.context.clone();
+        let budget = self.budget;
+        Box::pin(async move {
+            let Some(ctx) = context.get() else {
+                return retry("not-ready");
+            };
+            let Some(scope) = job.scope() else {
+                return permanent("wrong-scope");
+            };
+            let Ok(NowPayload { album }) = serde_json::from_str(&payload) else {
+                return permanent("payload");
+            };
+            match check_one(ctx, &job, &scope, album, budget).await {
+                Ok(()) => JobOutcome::Done,
+                Err(problem) => {
+                    tracing::warn!(?problem, "photos.curation-now failed");
+                    retry("curation-check")
+                }
+            }
+        })
+    }
+}
+
+/// Checks `album`, and queues the rest of a large one to follow without delay.
+async fn check_one(
+    ctx: &ModuleCtx,
+    job: &JobCtx,
+    scope: &TxScope,
+    album: Uuid,
+    budget: usize,
+) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    if check_album(ctx, &mut tx, scope, album, budget).await? == budget {
+        let next = EnqueueRequest::typed(&NowPayload { album })
+            .map_err(|error| Problem::internal(&error))?;
+        ctx.jobs()
+            .map_err(|error| Problem::internal(&error))?
+            .enqueue(&mut tx, next)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Checks every album that is shared or still grants something, one transaction each.
 async fn check(
     ctx: &ModuleCtx,
@@ -335,6 +497,57 @@ pub(crate) async fn check_album(
     let Some(owner) = owner else {
         return Ok(0);
     };
+    let authz = ctx.authz()?;
+    crate::album_visits::prune(tx, authz, album, owner).await?;
+    let Change {
+        mut remove,
+        mut add,
+    } = change(tx, authz, album, owner).await?;
+    remove.truncate(budget);
+    add.truncate(budget - remove.len());
+    if remove.is_empty() && add.is_empty() {
+        return Ok(0);
+    }
+    let (writes, keys) = mirror(tx, album, &add, &remove).await?;
+    authz.write_scoped(tx, scope, &writes, &keys).await?;
+    crate::album_visits::first_shown(tx, album, &add).await?;
+    Ok(remove.len() + add.len())
+}
+
+/// Brings `album`'s grants up to date in a request's own transaction, so that a photo which
+/// stays in the album never leaves its viewers in between. The caller took the pairing lock
+/// before the album row.
+async fn judge_again(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<(), Problem> {
+    let authz = ctx.authz()?;
+    let Change { remove, add } = change(tx, authz, album, owner).await?;
+    let (writes, keys) = mirror(tx, album, &add, &remove).await?;
+    for chunk in keys.chunks(BUDGET) {
+        authz.write(tx, principal, &[], chunk).await?;
+    }
+    for chunk in writes.chunks(BUDGET) {
+        authz.write(tx, principal, chunk, &[]).await?;
+    }
+    crate::album_visits::first_shown(tx, album, &add).await
+}
+
+/// The grants `album` is to lose and to gain.
+struct Change {
+    remove: Vec<Uuid>,
+    add: Vec<Uuid>,
+}
+
+async fn change(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<Change, Problem> {
     let granted: BTreeSet<Uuid> =
         sqlx::query_scalar("SELECT asset_id FROM m_photos.album_grants WHERE album_id = $1")
             .bind(album)
@@ -343,26 +556,31 @@ pub(crate) async fn check_album(
             .map_err(|error| Problem::internal(&error))?
             .into_iter()
             .collect();
-    let authz = ctx.authz()?;
     let wanted = if crate::members::settle(tx, authz, album, owner).await? {
-        crate::members::kept(tx, album, owner).await?
+        // The leaver's rights cannot be judged any more; those of the others still can.
+        let kept = crate::members::kept(tx, album, owner).await?;
+        passed_on(tx, authz, album, owner, Some(&kept)).await?
     } else if shared(tx, authz, album, owner).await? {
-        passed_on(tx, authz, album, owner).await?
+        passed_on(tx, authz, album, owner, None).await?
     } else {
         BTreeSet::new()
     };
-    let remove: Vec<Uuid> = granted.difference(&wanted).copied().take(budget).collect();
-    let add: Vec<Uuid> = wanted
-        .difference(&granted)
-        .copied()
-        .take(budget - remove.len())
-        .collect();
-    if remove.is_empty() && add.is_empty() {
-        return Ok(0);
-    }
+    Ok(Change {
+        remove: granted.difference(&wanted).copied().collect(),
+        add: wanted.difference(&granted).copied().collect(),
+    })
+}
+
+/// Records the change in `album_grants` and returns the tuples that carry it out.
+async fn mirror(
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    add: &[Uuid],
+    remove: &[Uuid],
+) -> Result<(Vec<TupleWrite>, Vec<TupleKey>), Problem> {
     sqlx::query("DELETE FROM m_photos.album_grants WHERE album_id = $1 AND asset_id = ANY($2)")
         .bind(album)
-        .bind(&remove)
+        .bind(remove)
         .execute(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -371,47 +589,164 @@ pub(crate) async fn check_album(
          SELECT core.current_household(), $1, unnest($2::uuid[])",
     )
     .bind(album)
-    .bind(&add)
+    .bind(add)
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let writes: Vec<TupleWrite> = add
+    let writes = add
         .iter()
         .map(|id| TupleWrite::permanent(grant(album, *id)))
         .collect();
-    let keys: Vec<TupleKey> = remove.iter().map(|id| grant(album, *id)).collect();
-    authz.write_scoped(tx, scope, &writes, &keys).await?;
-    Ok(remove.len() + add.len())
+    let keys = remove.iter().map(|id| grant(album, *id)).collect();
+    Ok((writes, keys))
 }
 
-/// The photos of `album` that its owner may pass on: of identical copies the listed one only,
-/// with the paired clip of a Live Photo.
+/// The photos `album` shows other people, each judged by who added it (change
+/// `photos-album-contributors`, decision 2), with the paired clip of a Live Photo. Of
+/// identical photos the one added first is shown.
+///
+/// `left` is what a left-behind album keeps of its owner's photos; their rights are not
+/// asked then.
 pub(crate) async fn passed_on(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     album: Uuid,
     owner: Uuid,
+    left: Option<&BTreeSet<Uuid>>,
 ) -> Result<BTreeSet<Uuid>, Problem> {
-    let members: Vec<(Uuid, bool)> = sqlx::query_as(
-        "SELECT a.id, true FROM m_photos.album_items i JOIN m_photos.assets a \
-           ON a.household_id = i.household_id AND a.id = i.asset_id \
-          WHERE i.album_id = $1 \
-         UNION SELECT clip.id, false FROM m_photos.album_items i JOIN m_photos.assets clip \
-           ON clip.household_id = i.household_id AND clip.motion_of = i.asset_id \
-          WHERE i.album_id = $1 \
-            AND clip.id NOT IN (SELECT asset_id FROM m_photos.album_items WHERE album_id = $1)",
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT asset_id, added_by FROM m_photos.album_items WHERE album_id = $1 \
+         ORDER BY added_at, asset_id, added_by",
     )
     .bind(album)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let ids: Vec<Uuid> = members.iter().map(|(id, _)| *id).collect();
-    let items: BTreeSet<Uuid> = members
-        .iter()
-        .filter(|(_, item)| *item)
-        .map(|(id, _)| *id)
-        .collect();
-    let account = AccountId::from_uuid(owner).map_err(|error| Problem::internal(&error))?;
+    let mut by_adder: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+    for &(asset, adder) in &rows {
+        by_adder.entry(adder).or_default().insert(asset);
+    }
+    let mut passing: HashMap<(Uuid, Uuid), Vec<Uuid>> = HashMap::new();
+    for (adder, items) in by_adder {
+        let (shown, allowed) = match left {
+            Some(kept) if adder == owner => {
+                let shown: Vec<Uuid> = items.intersection(kept).copied().collect();
+                (shown, kept.iter().copied().collect())
+            }
+            _ => may_pass_on(tx, authz, album, owner, adder, &items).await?,
+        };
+        let clips = clips_of(tx, &shown, &allowed).await?;
+        for id in shown {
+            let clip = clips.iter().filter(|(still, _)| *still == id);
+            passing.insert((id, adder), clip.map(|(_, clip)| *clip).collect());
+        }
+    }
+    let ids: Vec<Uuid> = passing.keys().map(|(id, _)| *id).collect();
+    let content = content_of(tx, &ids).await?;
+    let mut taken = HashSet::new();
+    let mut wanted = BTreeSet::new();
+    for row in rows {
+        let Some(clips) = passing.get(&row) else {
+            continue;
+        };
+        if content.get(&row.0).is_none_or(|key| taken.insert(key)) {
+            wanted.insert(row.0);
+            wanted.extend(clips);
+        }
+    }
+    Ok(wanted)
+}
+
+/// Of the `ids` that more than one person holds in `album`, the rows whose adder cannot pass
+/// the asset on now, so that the list names one who can.
+pub(crate) async fn failing_rows(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>, Problem> {
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT asset_id, added_by FROM m_photos.album_items i \
+         WHERE album_id = $1 AND asset_id = ANY($2) AND EXISTS ( \
+           SELECT 1 FROM m_photos.album_items o WHERE o.album_id = i.album_id \
+              AND o.asset_id = i.asset_id AND o.added_by <> i.added_by)",
+    )
+    .bind(album)
+    .bind(ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut by_adder: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+    for (asset, adder) in rows {
+        by_adder.entry(adder).or_default().insert(asset);
+    }
+    let mut failing = Vec::new();
+    for (adder, items) in by_adder {
+        let (shown, _) = may_pass_on(tx, authz, album, owner, adder, &items).await?;
+        let shown: HashSet<Uuid> = shown.into_iter().collect();
+        failing.extend(
+            items
+                .into_iter()
+                .filter(|asset| !shown.contains(asset))
+                .map(|asset| (asset, adder)),
+        );
+    }
+    Ok(failing)
+}
+
+/// What `adder`'s own photos in `album` would show, whatever others added: what their count
+/// of photos not shown to others is taken from.
+pub(crate) async fn passed_on_by(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+    adder: Uuid,
+) -> Result<Vec<Uuid>, Problem> {
+    let items: BTreeSet<Uuid> = sqlx::query_scalar(
+        "SELECT asset_id FROM m_photos.album_items WHERE album_id = $1 AND added_by = $2",
+    )
+    .bind(album)
+    .bind(adder)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .into_iter()
+    .collect();
+    let (mut shown, allowed) = may_pass_on(tx, authz, album, owner, adder, &items).await?;
+    let clips = clips_of(tx, &shown, &allowed).await?;
+    shown.extend(clips.into_iter().map(|(_, clip)| clip));
+    Ok(shown)
+}
+
+/// Of the photos `adder` put into `album`, those they may still pass on, and every asset of
+/// those and their clips that they hold `curate` on.
+async fn may_pass_on(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+    adder: Uuid,
+    items: &BTreeSet<Uuid>,
+) -> Result<(Vec<Uuid>, Vec<Uuid>), Problem> {
+    let account = AccountId::from_uuid(adder).map_err(|error| Problem::internal(&error))?;
+    // Whoever cannot see the album could not take the photo back. An owner made a guest
+    // sees nothing for a while and is still the owner.
+    if adder != owner {
+        let object = [ObjectRef::new("photos/album", album)];
+        if authz.check_batch_as(tx, account, "view", &object).await? != [true] {
+            return Ok((Vec::new(), Vec::new()));
+        }
+    }
+    let own: Vec<Uuid> = items.iter().copied().collect();
+    let clips: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM m_photos.assets WHERE motion_of = ANY($1)")
+            .bind(&own)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    let ids: Vec<Uuid> = items.iter().copied().chain(clips).collect();
     let mut curated = Vec::new();
     for chunk in ids.chunks(MAX_BATCH) {
         let objects: Vec<ObjectRef> = chunk
@@ -429,28 +764,57 @@ pub(crate) async fn passed_on(
                 .map(|(id, _)| *id),
         );
     }
-    let listed = crate::copies::resolve(tx, &curated, Some(owner)).await?;
-    let mut wanted: BTreeSet<Uuid> = listed
+    let listed = crate::copies::resolve(tx, &curated, Some(adder)).await?;
+    let shown = listed
         .ids
         .iter()
         .zip(&listed.hidden)
         .filter(|(id, hidden)| !**hidden && items.contains(*id))
         .map(|(id, _)| *id)
         .collect();
-    let stills: Vec<Uuid> = wanted.iter().copied().collect();
-    let clips: Vec<Uuid> = sqlx::query_scalar(concat!(
-        "SELECT c.id FROM m_photos.assets c JOIN m_photos.assets s \
+    Ok((shown, curated))
+}
+
+/// The `(still, clip)` pairs among `stills` whose clip is one of `allowed`.
+async fn clips_of(
+    tx: &mut HouseholdTx,
+    stills: &[Uuid],
+    allowed: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>, Problem> {
+    sqlx::query_as(concat!(
+        "SELECT s.id, c.id FROM m_photos.assets c JOIN m_photos.assets s \
            ON s.household_id = c.household_id AND s.id = c.motion_of \
           WHERE s.id = ANY($1) AND c.id = ANY($2) AND c.trashed_at IS NULL AND ",
         crate::timeline::pair_holds!("c", "s")
     ))
-    .bind(&stills)
-    .bind(&curated)
+    .bind(stills)
+    .bind(allowed)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+/// What makes two of `ids` the same photo: the content, and for a Live Photo both halves.
+/// An asset whose content is not read yet is the same as no other.
+pub(crate) async fn content_of(
+    tx: &mut HouseholdTx,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, (Vec<u8>, Option<Vec<u8>>)>, Problem> {
+    let rows: Vec<(Uuid, Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(concat!(
+        "SELECT s.id, s.content_blake3, c.content_blake3 FROM m_photos.assets s \
+           LEFT JOIN m_photos.assets c ON c.household_id = s.household_id \
+            AND c.motion_of = s.id AND c.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("c", "s"),
+        " WHERE s.id = ANY($1) AND s.content_blake3 IS NOT NULL"
+    ))
+    .bind(ids)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    wanted.extend(clips);
-    Ok(wanted)
+    Ok(rows
+        .into_iter()
+        .map(|(id, content, motion)| (id, (content, motion)))
+        .collect())
 }
 
 #[cfg(test)]
@@ -460,13 +824,16 @@ mod tests {
     use serde_json::json;
     use stube_sdk::authz::Authz;
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+    use stube_sdk::events::EventId;
     use stube_sdk::jobs::{JobId, Jobs};
-    use stube_sdk::{Capability, HouseholdId, Manifest};
+    use stube_sdk::{Capability, GlobalId, HouseholdId, Manifest};
 
     use super::*;
     use crate::extract::tests::{JobControl, JobsRecorder};
     use crate::http::tests::{account, asset};
-    use crate::test_support::{begin, engine, household, member, migrated, wait_for_lock_waiter};
+    use crate::test_support::{
+        begin, begin_event, engine, household, member, migrated, wait_for_lock_waiter,
+    };
 
     /// Alice's album, shared with Bob; Carol owns files of her own.
     struct World {
@@ -614,6 +981,23 @@ mod tests {
             assert_eq!(outcome, JobOutcome::Done);
         }
 
+        async fn run_now(&self, payload: &str, budget: usize) {
+            let job = JobCtx::new(
+                JobId::new(),
+                NOW_KIND,
+                Some(self.home),
+                1,
+                Arc::new(JobControl),
+            );
+            let outcome = NowJob {
+                context: self.context.clone(),
+                budget,
+            }
+            .run(job, payload.to_owned())
+            .await;
+            assert_eq!(outcome, JobOutcome::Done);
+        }
+
         async fn check(&self) {
             self.check_with(BUDGET).await;
         }
@@ -642,6 +1026,132 @@ mod tests {
             tx.commit().await.unwrap();
             seen
         }
+    }
+
+    impl World {
+        /// Lets `who` add to the album, as the share role will.
+        async fn contributor(&self, who: &Principal) -> TupleKey {
+            let album = ObjectRef::new("photos/album", self.album);
+            let key = TupleKey::new(album, "contributor", account(who));
+            let mut tx = begin(self.db.db(), self.home).await;
+            let write = [TupleWrite::permanent(key.clone())];
+            engine()
+                .write(&mut tx, &self.alice, &write, &[])
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            key
+        }
+
+        async fn end(&self, key: TupleKey) {
+            let mut tx = begin(self.db.db(), self.home).await;
+            engine()
+                .write(&mut tx, &self.alice, &[], &[key])
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// Records that `who` put `photo` into the album.
+        async fn set_adder(&self, photo: Uuid, who: &Principal) {
+            let mut tx = begin(self.db.db(), self.home).await;
+            sqlx::query("UPDATE m_photos.album_items SET added_by = $2 WHERE asset_id = $1")
+                .bind(photo)
+                .bind(who.account_id().unwrap().uuid())
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// A photo `who` holds and may edit, in the album as added by them.
+        async fn added_by(&self, who: &Principal, content: u8) -> (Uuid, Uuid) {
+            let (id, file_id) = self.photo(who, content).await;
+            self.set_adder(id, who).await;
+            self.grant_file(who, file_id, "editor", who).await;
+            (id, file_id)
+        }
+    }
+
+    #[tokio::test]
+    async fn contributed_photo_needs_the_contributors_right() {
+        let world = World::new("member").await;
+        world.contributor(&world.carol).await;
+        let (carols, _) = world.added_by(&world.carol, 1).await;
+        // Alice may pass this one on, but Carol, who adds it, may only look at it.
+        let (theirs, file_id) = world.photo(&world.alice, 2).await;
+        world
+            .grant_file(&world.alice, file_id, "editor", &world.alice)
+            .await;
+        world
+            .grant_file(&world.alice, file_id, "viewer", &world.carol)
+            .await;
+        world.set_adder(theirs, &world.carol).await;
+
+        world.check().await;
+
+        assert_eq!(world.bob_sees([carols, theirs]).await, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn photo_is_hidden_while_its_adder_cannot_view() {
+        let world = World::new("member").await;
+        let (carols, _) = world.added_by(&world.carol, 1).await;
+
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [false]);
+
+        let may_add = world.contributor(&world.carol).await;
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [true]);
+
+        world.end(may_add).await;
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [false]);
+    }
+
+    #[tokio::test]
+    async fn viewer_again_keeps_their_photos() {
+        let world = World::new("member").await;
+        let (bobs, _) = world.added_by(&world.bob, 1).await;
+
+        world.check().await;
+
+        // Bob holds `viewer` only: what was added stays.
+        let mut tx = begin(world.db.db(), world.home).await;
+        let granted: Vec<Uuid> = sqlx::query_scalar("SELECT asset_id FROM m_photos.album_grants")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(granted, [bobs]);
+    }
+
+    #[tokio::test]
+    async fn identical_photos_are_granted_once() {
+        let world = World::new("member").await;
+        world.contributor(&world.carol).await;
+        // Carol's copy is the older asset; Alice added hers to the album first.
+        let (carols, _) = world.added_by(&world.carol, 1).await;
+        let alices = world.mine(1).await;
+        world
+            .sql(
+                "UPDATE m_photos.album_items SET added_at = now() - interval '1 hour' \
+                  WHERE asset_id = $1",
+                alices,
+            )
+            .await;
+
+        world.check().await;
+
+        assert_eq!(world.bob_sees([alices, carols]).await, [true, false]);
+        world
+            .sql(
+                "DELETE FROM m_photos.album_items WHERE asset_id = $1",
+                alices,
+            )
+            .await;
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [true]);
     }
 
     #[tokio::test]
@@ -815,6 +1325,11 @@ mod tests {
         world.check().await;
         let ctx = world.context.get().unwrap();
         let mut tx = begin(world.db.db(), world.home).await;
+        sqlx::query("DELETE FROM m_photos.album_items WHERE asset_id = $1")
+            .bind(photo)
+            .execute(tx.conn())
+            .await
+            .unwrap();
 
         after_remove(ctx, &mut tx, &world.alice, world.album, &[photo])
             .await
@@ -1200,20 +1715,163 @@ mod tests {
         assert_eq!(world.bob_sees([still, clip]).await, [true, false]);
     }
 
+    /// Delivers a share event on `object` to the subscriber, in a transaction of its own.
+    async fn shared_event(world: &World, type_: &str, object: &str) {
+        let subject = GlobalId::from_parts("core", "share", Uuid::now_v7()).unwrap();
+        let event = EventEnvelope::new(
+            EventId::new(),
+            world.home,
+            "core",
+            type_,
+            subject,
+            json!({ "object": object }),
+            OffsetDateTime::now_utc(),
+        );
+        let (tx, scope) = begin_event(world.db.db(), world.home, type_).await;
+        let mut delivery = DeliveryTx::household(tx, scope);
+        Changes(world.context.clone())
+            .handle(&mut delivery, &event)
+            .await
+            .unwrap();
+        delivery.into_household().unwrap().commit().await.unwrap();
+    }
+
+    /// Whether `job` checks `album` alone, within a second or so.
+    fn assert_at_once(job: &EnqueueRequest, album: Uuid) {
+        assert_eq!(job.kind, NOW_KIND);
+        assert_eq!(job.dedup_key, Some(format!("album:{album}")));
+        let wait = job.run_at.unwrap() - OffsetDateTime::now_utc();
+        assert!(wait <= Duration::from_secs(1), "{wait}");
+    }
+
     #[tokio::test]
-    async fn adding_to_a_shared_album_queues_one_debounced_check() {
+    async fn left_household_contributor_loses_the_album_and_others_their_photos() {
+        let world = World::new("member").await;
+        let everyone = SubjectRef::new("core/household", world.home.uuid()).with_relation("edit");
+        let object = ObjectRef::new("photos/album", world.album);
+        let share = TupleKey::new(object.clone(), "contributor", everyone);
+        let mut tx = begin(world.db.db(), world.home).await;
+        engine()
+            .write(&mut tx, &world.alice, &[TupleWrite::permanent(share)], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (carols, _) = world.added_by(&world.carol, 1).await;
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [true]);
+        world
+            .sql(
+                "INSERT INTO m_photos.album_visits (household_id, album_id, account_id, looked_at) \
+                 SELECT core.current_household(), id, $1, now() FROM m_photos.albums",
+                world.carol.account_id().unwrap().uuid(),
+            )
+            .await;
+
+        // What the core's leave route records; its own tests cover the route.
+        world
+            .sql(
+                "INSERT INTO core.share_declines (household_id, tuple_id, account_id) \
+                 SELECT household_id, id, $1 FROM core.authz_tuples \
+                  WHERE subject_type = 'core/household' AND relation = 'contributor'",
+                world.carol.account_id().unwrap().uuid(),
+            )
+            .await;
+        world.check().await;
+
+        assert_eq!(world.bob_sees([carols]).await, [false]);
+        let mut tx = begin(world.db.db(), world.home).await;
+        let carol = &world.carol;
+        assert!(
+            !engine()
+                .check(&mut tx, carol, "view", &object)
+                .await
+                .unwrap()
+        );
+        let owner = &world.alice;
+        assert!(
+            engine()
+                .check(&mut tx, owner, "view", &object)
+                .await
+                .unwrap()
+        );
+        // A later share is new to Carol again.
+        let visits: i64 = sqlx::query_scalar("SELECT count(*) FROM m_photos.album_visits")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(visits, 0);
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn left_household_share_is_checked_at_once() {
+        let world = World::new("member").await;
+        let album = format!("stube:photos:album:{}", world.album);
+
+        shared_event(&world, "dev.stube.core.share.left", &album).await;
+
+        let jobs = world.jobs.0.lock().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_at_once(&jobs[0], world.album);
+    }
+
+    #[tokio::test]
+    async fn a_share_passes_photos_on_while_a_debounced_check_waits() {
+        let world = World::new("member").await;
+        let id = world.mine(1).await;
+        let folder = format!("stube:files:folder:{}", Uuid::now_v7());
+        shared_event(&world, "dev.stube.core.share.created", &folder).await;
+        let album = format!("stube:photos:album:{}", world.album);
+
+        shared_event(&world, "dev.stube.core.share.created", &album).await;
+
+        let now = {
+            let jobs = world.jobs.0.lock().unwrap();
+            assert_eq!(jobs.len(), 2);
+            // A Files share keeps the delay, under a key of its own.
+            assert_eq!(jobs[0].kind, CHECK_KIND);
+            assert_at_once(&jobs[1], world.album);
+            jobs[1].payload.clone()
+        };
+        world.run_now(&now, BUDGET).await;
+        assert_eq!(world.bob_sees([id]).await, [true]);
+    }
+
+    #[tokio::test]
+    async fn the_check_at_once_continues_a_large_album() {
+        let world = World::new("member").await;
+        let ids = [world.mine(1).await, world.mine(2).await];
+        let payload = json!({ "album": world.album }).to_string();
+
+        world.run_now(&payload, 1).await;
+
+        let next = {
+            let jobs = world.jobs.0.lock().unwrap();
+            assert_eq!(jobs.len(), 1);
+            assert_eq!(jobs[0].kind, NOW_KIND);
+            assert_eq!(jobs[0].run_at, None);
+            jobs[0].payload.clone()
+        };
+        world.run_now(&next, 1).await;
+        assert_eq!(world.bob_sees(ids).await, [true, true]);
+    }
+
+    #[tokio::test]
+    async fn adding_to_a_shared_album_queues_a_check_of_that_album_at_once() {
         let world = World::new("member").await;
         let ctx = world.context.get().unwrap();
         let owner = world.alice.account_id().unwrap().uuid();
         let mut tx = begin(world.db.db(), world.home).await;
 
         after_add(ctx, &mut tx, world.album, owner).await.unwrap();
+        after_add(ctx, &mut tx, world.album, owner).await.unwrap();
         tx.commit().await.unwrap();
 
+        // Both carry one key and lie ahead, so the job system keeps one of them.
         let jobs = world.jobs.0.lock().unwrap();
-        assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs[0].kind, CHECK_KIND);
-        assert_eq!(jobs[0].dedup_key.as_deref(), Some("household"));
-        assert!(jobs[0].run_at.unwrap() > OffsetDateTime::now_utc());
+        for job in jobs.iter().filter(|job| job.kind == NOW_KIND) {
+            assert_at_once(job, world.album);
+            assert!(job.run_at.unwrap() > OffsetDateTime::now_utc());
+        }
     }
 }

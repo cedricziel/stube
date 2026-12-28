@@ -182,6 +182,45 @@ Tracks SHALL be grouped into albums by MusicBrainz release id when present, else
 - **WHEN** `CD1/` and `CD2/` hold tracks with the same album title and album artist
 - **THEN** the library lists one album with two discs
 
+### Requirement: Tracks from an upload link join an album
+
+A track that came through an upload link SHALL join the album its tags name and count in its number of tracks and duration. While the album has a live track through no link, it SHALL change nothing else the album or its artists show, such as titles, dates, genres, artists and disc names. An album with tracks from several links only SHALL show what the tracks of the oldest link say. A track with an unknown writer SHALL count as one through no link.
+
+#### Scenario: Guest's track with the tags of a household album
+
+- **WHEN** a guest who may only upload sends a track to another folder whose tags name an album of the household, with another spelling, year, genre and disc name
+- **THEN** the album lists one track more, and its title, year, artists and disc names stay as they were
+
+#### Scenario: Guest's track with the album's release id
+
+- **WHEN** a guest's track carries the MusicBrainz release id of a household album, another title and a compilation flag
+- **THEN** the album keeps its title and album artist and is no compilation
+
+#### Scenario: Guest credits a household artist
+
+- **WHEN** a guest sends another album whose album artist is an artist of the household in other capitals and with a MusicBrainz artist id
+- **THEN** the album appears under that artist, and the artist keeps its name and has no identifier
+
+#### Scenario: Guest had the album first
+
+- **WHEN** a guest sent an album and the household then adds a track of it
+- **THEN** the album shows what the household's track says
+
+#### Scenario: Genre of a guest's track
+
+- **WHEN** a guest's `Pop` track is in a household album that shows `Rock`
+- **THEN** the genre list counts the track under `Pop` and the album only under `Rock`
+
+#### Scenario: Refresh without a change
+
+- **WHEN** a guest's track credits a household artist with a MusicBrainz artist id and the library is refreshed twice
+- **THEN** the second refresh changes no revision and publishes no event
+
+#### Scenario: Guest reads no album
+
+- **WHEN** a guest with an upload link requests the album that the track joined
+- **THEN** the request is refused
+
 ### Requirement: Compilations
 
 An album SHALL be a compilation when a track carries a compilation flag, its MusicBrainz release type contains `compilation`, its album artist is in `various_artists_names`, or it is grouped by folder and its tracks have different artists and no album artist. Compilations SHALL have the synthetic artist `Various Artists` as album artist and SHALL appear under each track artist.
@@ -218,6 +257,54 @@ An album's artwork SHALL be the front-cover picture of its lowest-numbered track
 
 - **WHEN** no track of an album embeds a picture and its folder holds `Folder.PNG`
 - **THEN** the album's artwork is derived from `Folder.PNG`
+
+### Requirement: Pictures from an upload link
+
+A picture that came through an upload link SHALL count only for an album or artist whose tracks came through that link. One that also has tracks through no link SHALL take pictures only from those tracks and from images through no link; one with tracks from several links only SHALL take them from the oldest link. A file with an unknown writer SHALL count as one through no link. A move, rename, copy, trash, restore or repeated snapshot SHALL keep the link; new content SHALL set it.
+
+#### Scenario: Cover from an upload link beside the household's tracks
+
+- **WHEN** an album's folder holds the household's tracks and `folder.png`, and a guest who may only upload sends `cover.png` there through an upload link
+- **THEN** the album keeps the artwork from `folder.png`, and `cover.png` stays in Files
+
+#### Scenario: Tracks and cover through the same link
+
+- **WHEN** a guest sends the tracks of an album and `cover.png` through one upload link
+- **THEN** the album's artwork is derived from `cover.png`
+
+#### Scenario: Cover through another link
+
+- **WHEN** the tracks of an album came through one upload link and `cover.png` through another
+- **THEN** the album has no artwork
+
+#### Scenario: Newer album from a guest
+
+- **WHEN** the household has an album by an artist, and a guest sends a newer album by that artist with an `artist.jpg` in its parent folder
+- **THEN** the guest's album shows its own artwork, and the artist keeps the artwork of the household's album
+
+#### Scenario: Cover from an upload link gets new content
+
+- **WHEN** someone who may edit the folder replaces the content of a cover that came through an upload link
+- **THEN** the cover counts for the household's album, and restoring the guest's version takes it away again
+
+#### Scenario: Files from before the update
+
+- **WHEN** an album's tracks and cover were stored before Files recorded who wrote them
+- **THEN** the album keeps the artwork it shows
+
+### Requirement: Albums while a track waits to be read again
+
+A track with new content from the origin that wrote the old one SHALL keep its place in its album until Music has read it again. While a track that decides the album waits, the album and its artists SHALL keep their artwork. A track in the trash SHALL count again for its album once it is restored.
+
+#### Scenario: Household track gets new content
+
+- **WHEN** a household album also has a guest's track and cover, someone in the household replaces the household's track, and Music has not read it yet
+- **THEN** the album keeps its artwork, its details and its number of tracks
+
+#### Scenario: Household track comes back from the trash
+
+- **WHEN** the only household track of an album that also has a guest's track goes to the trash and is restored, alone or with its folder
+- **THEN** the album shows the household's artwork and details again
 
 ### Requirement: Artwork storage and limits
 
@@ -271,6 +358,13 @@ The module SHALL serve tracks, albums, artists, genres and lyrics under `/api/mu
 - **WHEN** member B requests a track in A's private folder over REST and over MCP
 - **THEN** REST answers 404 `urn:stube:problem:not-found` and the MCP tool returns an error result with the same problem type
 
+#### Scenario: Reopen a selection after source access changes
+
+- **WHEN** a member lists artists, albums and tracks and opens each global ID over REST and MCP
+- **THEN** the corresponding lists and details agree for that member
+- **WHEN** the member loses access to the only source file
+- **THEN** both lists for each kind are empty and both detail reads return `urn:stube:problem:not-found` (HTTP 404) without the old metadata
+
 #### Scenario: Missing scope
 
 - **WHEN** a token with only `files:read` calls `GET /api/music/v1/tracks`
@@ -285,6 +379,12 @@ The module SHALL serve tracks, albums, artists, genres and lyrics under `/api/mu
 
 - **WHEN** a client calls `GET /api/music/v1/tracks?file=stube:files:file:<uuid>` for an indexed audio file the caller can view
 - **THEN** the response lists exactly the track built from that file
+
+#### Scenario: Find a track by title
+
+- **WHEN** a member supplies `q` to `GET /api/music/v1/tracks` or `music_list_tracks`
+- **THEN** both page only visible tracks whose normalized title contains the normalized query as literal text, with cursors bound to the query
+- **AND** hidden or revoked matches contribute neither items nor a continuation
 
 #### Scenario: Invalid sort
 

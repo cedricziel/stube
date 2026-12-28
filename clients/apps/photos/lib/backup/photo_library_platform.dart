@@ -98,3 +98,25 @@ abstract interface class AlbumPhotoLibraryPlatform
   /// nothing.
   Future<Set<String>> assetsInAlbums(Set<String> albumIds, {required int size});
 }
+
+/// A platform with iCloud Shared Albums, which [AlbumPhotoLibraryPlatform] leaves out.
+abstract interface class SharedAlbumPhotoLibraryPlatform
+    implements PhotoLibraryPlatform {
+  /// The shared albums, as far as the app may see.
+  Future<List<LibraryAlbum>> sharedAlbums();
+
+  /// Page [page] (from 0) of [size] items of the shared album [albumId], without names; an empty
+  /// list past the end and for an unknown id.
+  Future<List<PlatformAsset>> sharedAlbumPage(
+    String albumId, {
+    required int page,
+    required int size,
+  });
+}
+
+/// A platform that can tell from a few calls whether the library changed.
+abstract interface class StampingPhotoLibraryPlatform
+    implements PhotoLibraryPlatform {
+  /// The number of items with the id and time of the one changed last.
+  Future<String> newestChange();
+}

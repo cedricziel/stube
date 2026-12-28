@@ -46,15 +46,16 @@
 </script>
 
 <h2 class="type-title">My data</h2>
+<p class="intro type-body">Take a copy of your data, or delete your account.</p>
 {#if deleted}
-  <div class="part">
+  <div class="card">
     <p class="type-body" role="status">Your account was deleted.</p>
     <p class="type-body">
       You are signed out everywhere. <a href="/">Go to sign-in</a>
     </p>
   </div>
 {:else}
-  <section class="part">
+  <section class="card">
     <h3 class="type-heading">Export</h3>
     <p class="type-meta muted">
       A ZIP archive of your account and of what you stored in this household,
@@ -62,7 +63,7 @@
     </p>
     <Export {ctx} scope="account" label="Export my data" />
   </section>
-  <section class="part">
+  <section class="card danger">
     <h3 class="type-heading">Delete account</h3>
     <p class="type-meta muted">
       Deletes your account and signs you out everywhere. You leave every
@@ -117,12 +118,6 @@
 </Dialog>
 
 <style>
-  .part {
-    display: grid;
-    gap: var(--space-2);
-    margin-block-end: var(--space-8);
-  }
-
   p {
     margin: 0;
   }

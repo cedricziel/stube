@@ -1,0 +1,459 @@
+<script lang="ts">
+  import { onMount, tick } from "svelte";
+  import { ProblemError, type ModuleContext } from "@stube/sdk";
+  import { Button, Dialog, IconButton, ProblemView, Spinner } from "@stube/ui";
+  import { asked, FORM, read, request, signedOut, type Opened } from "./api.ts";
+  import Day from "./Day.svelte";
+  import EventForm from "./EventForm.svelte";
+  import type { Result } from "./form.ts";
+  import Month from "./Month.svelte";
+  import {
+    addDays,
+    addMonths,
+    byDay,
+    dateFormat,
+    today as todayIn,
+    weeks,
+    weekStart,
+    type Occurrence,
+  } from "./month.ts";
+  let { ctx }: { ctx: ModuleContext } = $props();
+
+  const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const locale = $derived(ctx.session.locale);
+  const firstDay = $derived(weekStart(locale));
+  let zone = $state(deviceZone());
+  let today = $state(todayIn(deviceZone()));
+  let selected = $state(todayIn(deviceZone()));
+  const name = $derived(
+    dateFormat(locale, { month: "long", year: "numeric" })(selected),
+  );
+
+  let events = $state.raw<Map<string, Occurrence[]>>();
+  /** The first day in view that `events` is about. */
+  let loaded = $state<string>();
+  let incomplete = $state(false);
+  let problem = $state.raw<ProblemError>();
+  /** The form is open, for a new event or for this one. */
+  let form = $state.raw<{ opened?: Opened }>();
+  /** Asked again after a wait, in which it may have opened. */
+  const isOpen = () => form !== undefined;
+  /** A repeating event that was chosen: one day of it, or all? */
+  let choosing = $state.raw<Occurrence>();
+  let opening = $state(false);
+  /** A background load found that the sign-in ended while the form is open. */
+  let out = $state(false);
+  /** The route behind the form. */
+  let home = "/";
+  let root = $state<HTMLElement>();
+  let notice = $state<string>();
+  let generation = 0;
+
+  /** Everything that a person without access must not see any more. */
+  function clear() {
+    generation++;
+    if (form) void leaveForm();
+    events = undefined;
+    loaded = undefined;
+    incomplete = false;
+    form = undefined;
+    choosing = undefined;
+    opening = false;
+    notice = undefined;
+  }
+
+  async function load(from: string, to: string) {
+    const found: Occurrence[] = [];
+    let missing = false;
+    let cursor: string | null = null;
+    // Six weeks with more days than this are not readable anyway.
+    for (let page = 0; page < 20; page++) {
+      const query = new URLSearchParams({
+        from,
+        to,
+        time_zone: zone,
+        limit: "200",
+        ...(cursor ? { cursor } : {}),
+      });
+      const answer = (await (
+        await request(ctx, "/api/calendar/v1/occurrences?" + query.toString())
+      ).json()) as {
+        items: Occurrence[];
+        next_cursor: string | null;
+        incomplete: boolean;
+      };
+      found.push(...answer.items);
+      missing ||= answer.incomplete;
+      cursor = answer.next_cursor;
+      if (!cursor) break;
+    }
+    return {
+      days: byDay(found, from, to),
+      missing: missing || cursor !== null,
+    };
+  }
+
+  /** Loads the month of the chosen day. What was loaded before stays until the answer. */
+  async function refresh() {
+    // What a person has typed is not thrown away by a refresh.
+    if (form || ctx.signal.aborted) return;
+    const now = deviceZone();
+    if (now !== zone) {
+      zone = now;
+      loaded = undefined;
+    }
+    today = todayIn(zone);
+    const current = ++generation;
+    const view = weeks(selected, firstDay).flat();
+    const from = view[0] ?? selected;
+    if (from !== loaded) events = undefined;
+    problem = undefined;
+    notice = undefined;
+    try {
+      const { days, missing } = await load(
+        from,
+        addDays(view.at(-1) ?? from, 1),
+      );
+      if (current !== generation) return;
+      events = days;
+      loaded = from;
+      incomplete = missing;
+    } catch (error) {
+      if (current !== generation) return;
+      const status = error instanceof ProblemError ? error.status : 0;
+      // What was typed outlives a lost connection. The month loads again afterwards.
+      if (isOpen() && (signedOut(error) || ![403, 404].includes(status))) {
+        out = signedOut(error);
+        return;
+      }
+      clear();
+      problem =
+        error instanceof ProblemError
+          ? error
+          : new ProblemError(
+              { title: "Could not load calendar" },
+              new Response(null, { status: 503 }),
+            );
+    }
+  }
+  /** Settings owns app passwords, so this window never handles one. */
+  function connectPhone() {
+    ctx
+      .openModule("system:settings", "/app-passwords?connect=calendar")
+      .catch((error: unknown) => {
+        // The host already told the person about its window limit.
+        if ((error as Error).name === "QuotaExceededError") return;
+        ctx.toast(
+          "Open Settings on the web and choose App passwords and tokens.",
+          { kind: "error" },
+        );
+      });
+  }
+
+  function choose(day: string) {
+    const moved = day.slice(0, 7) !== selected.slice(0, 7);
+    selected = day;
+    if (moved) void refresh();
+  }
+
+  async function open(row: Occurrence, whole: boolean) {
+    choosing = undefined;
+    notice = undefined;
+    const current = ++generation;
+    opening = true;
+    try {
+      const opened = await read(ctx, asked(row, whole));
+      if (current === generation) openForm({ opened });
+    } catch (error) {
+      if (current !== generation) return;
+      const problem = error instanceof ProblemError ? error : undefined;
+      if (problem && [401, 403].includes(problem.status)) {
+        clear();
+        show(problem);
+      } else if (problem?.status === 404) {
+        await refresh();
+        notice = gone(asked(row, whole));
+      } else
+        notice =
+          (problem?.status === 400 ? problem.errors[0]?.detail : undefined) ??
+          `Could not open “${row.title}”. Refresh and try again.`;
+    } finally {
+      opening = false;
+    }
+  }
+
+  function openForm(what: { opened?: Opened }) {
+    const { path, query } = ctx.route;
+    home = path + (query.size ? "?" + query.toString() : "");
+    out = false;
+    form = what;
+    ctx.navigate(FORM);
+  }
+
+  /**
+   * The form listens for Back until it is gone from the page. The host takes the route behind it
+   * as a step back.
+   */
+  async function leaveForm() {
+    form = undefined;
+    await tick();
+    if (ctx.signal.aborted || isOpen() || ctx.route.path !== FORM) return;
+    ctx.navigate(home, { replace: true });
+  }
+
+  const show = (denied: ProblemError) => (problem = denied);
+  const gone = ({ title, recurrence }: Pick<Opened, "title" | "recurrence">) =>
+    recurrence === null
+      ? `“${title}” is not in the calendar any more.`
+      : `“${title}” is not on that day any more.`;
+
+  /** Back to where the person came from: the event, New event, or the chosen day. */
+  function focusOn(opened: Opened | undefined) {
+    const rows = [
+      ...(root?.querySelectorAll<HTMLElement>("[data-event]") ?? []),
+    ];
+    const named = (row: HTMLElement) => row.dataset["event"] ?? "";
+    const target = opened
+      ? (rows.find(
+          (row) => named(row) === `${opened.id} ${opened.recurrence ?? ""}`,
+        ) ??
+        rows.find((row) => named(row).startsWith(opened.id + " ")) ??
+        root?.querySelector<HTMLElement>('[role="gridcell"] [tabindex="0"]'))
+      : root?.querySelector<HTMLElement>("[data-new] button");
+    target?.focus();
+  }
+
+  async function closed(result: Result, about?: string | ProblemError) {
+    const opened = form?.opened;
+    if (about instanceof ProblemError) {
+      clear();
+      show(about);
+      return;
+    }
+    if (about) selected = about;
+    await leaveForm();
+    const loading = refresh();
+    await tick();
+    focusOn(opened);
+    await loading;
+    await tick();
+    // The row may be another one now. A person who moved on is left alone.
+    const place = root?.getRootNode() as Document | ShadowRoot | undefined;
+    if (opened && !root?.contains(place?.activeElement ?? null))
+      focusOn(opened);
+    if (problem) return;
+    if (result === "gone" && opened) notice = gone(opened);
+    else if (result !== "closed") ctx.toast(`Event ${result}`);
+  }
+
+  onMount(() => {
+    let focused = ctx.window.focused;
+    const stop = ctx.window.onStateChange((win) => {
+      if (win.focused && !focused) void refresh();
+      focused = win.focused;
+    });
+    function end() {
+      clear();
+      problem = undefined;
+    }
+    ctx.signal.addEventListener("abort", end);
+    // A form that was open before a reload is empty now.
+    if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
+    const offRoute = ctx.onRouteChange(({ path }) => {
+      // Forward leads to a form that is closed.
+      if (path === FORM && !form) void leaveForm();
+    });
+    void refresh();
+    return () => {
+      stop();
+      offRoute();
+      ctx.signal.removeEventListener("abort", end);
+      end();
+    };
+  });
+</script>
+
+<svelte:document
+  onvisibilitychange={() => {
+    if (!document.hidden) void refresh();
+  }}
+/>
+<section bind:this={root} aria-label="Household calendar">
+  {#if form}
+    <EventForm
+      {ctx}
+      day={selected}
+      {zone}
+      opened={form.opened}
+      lost={out}
+      done={(result: Result, about?: string | ProblemError) =>
+        void closed(result, about)}
+    />
+  {:else}
+    <header>
+      <h2 aria-live="polite">{name}</h2>
+      <div class="actions">
+        <IconButton
+          icon="chevron-left"
+          label="Previous month"
+          onclick={() => {
+            choose(addMonths(selected, -1));
+          }}
+        />
+        <Button
+          onclick={() => {
+            today = todayIn(zone);
+            choose(today);
+          }}
+        >
+          Today
+        </Button>
+        <IconButton
+          icon="chevron-right"
+          label="Next month"
+          onclick={() => {
+            choose(addMonths(selected, 1));
+          }}
+        />
+      </div>
+      <div class="actions">
+        {#if !problem}
+          <Button variant="quiet" onclick={connectPhone}>
+            Connect a phone
+          </Button>
+        {/if}
+        <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
+        {#if !problem}
+          <span data-new>
+            <Button
+              variant="primary"
+              onclick={() => {
+                openForm({});
+              }}
+            >
+              New event
+            </Button>
+          </span>
+        {/if}
+      </div>
+    </header>
+    {#if problem}
+      <ProblemView {problem} />
+    {:else}
+      <p class="about">Household · Local time · {zone}</p>
+      {#if notice}<p role="alert">{notice}</p>{/if}
+      {#if incomplete}
+        <p role="status">
+          Some events are missing here. They need too much work or cannot be
+          read. Nothing in the calendar was changed.
+        </p>
+      {/if}
+      <div class="view" aria-busy={!events}>
+        <Month
+          {selected}
+          {today}
+          {firstDay}
+          {locale}
+          {events}
+          {choose}
+          label={name}
+        />
+        <div class="day">
+          <h3>{dateFormat(locale, { dateStyle: "full" })(selected)}</h3>
+          {#if opening}<Spinner label="Opening event" />{/if}
+          {#if !events}
+            <Spinner label="Loading calendar" />
+          {:else}
+            <Day
+              day={selected}
+              {locale}
+              {zone}
+              events={events.get(selected) ?? []}
+              open={(event: Occurrence) => {
+                // Too many days to name one, or only one there is.
+                if (event.repeats && !event.too_often && event.recurrence_id)
+                  choosing = event;
+                else void open(event, event.too_often);
+              }}
+            />
+          {/if}
+        </div>
+      </div>
+    {/if}
+  {/if}
+  {#if choosing}
+    {@const event = choosing}
+    <Dialog
+      bind:open={
+        () => true,
+        (open) => {
+          if (!open) choosing = undefined;
+        }
+      }
+      title={event.title || "Untitled"}
+      description="This event repeats. What do you want to open?"
+    >
+      {#snippet actions()}
+        <Button onclick={() => (choosing = undefined)}>Cancel</Button>
+        <Button onclick={() => void open(event, true)}>All days</Button>
+        <Button variant="primary" onclick={() => void open(event, false)}>
+          Only this day
+        </Button>
+      {/snippet}
+    </Dialog>
+  {/if}
+</section>
+
+<style>
+  section {
+    container: calendar / inline-size;
+    box-sizing: border-box;
+    height: 100%;
+    overflow: auto;
+    padding: var(--space-4);
+    color: var(--ink);
+    background: var(--surface);
+    font: var(--type-body);
+  }
+  header,
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+  h2,
+  h3 {
+    margin: 0;
+  }
+  h2 {
+    flex: 1 1 auto;
+    font: var(--type-title);
+  }
+  h3 {
+    margin-bottom: var(--space-2);
+    font: var(--type-heading);
+  }
+  p {
+    margin-block: var(--space-2);
+  }
+  .about {
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
+  .view {
+    display: grid;
+    gap: var(--space-4);
+  }
+  @container calendar (inline-size >= 860px) {
+    .view {
+      grid-template-columns: minmax(0, 1fr) 18rem;
+      align-items: start;
+    }
+  }
+  @container calendar (inline-size < 560px) {
+    header {
+      justify-content: space-between;
+    }
+  }
+</style>

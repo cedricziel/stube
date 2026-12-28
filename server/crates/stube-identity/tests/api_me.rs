@@ -3,6 +3,7 @@
 pub mod common;
 
 use common::Fixture;
+use common::upstream::MockUpstream;
 use http::{Method, StatusCode};
 use serde_json::json;
 use stube_identity::authn::totp::TotpSecret;
@@ -218,8 +219,10 @@ async fn current_household_flagged() {
     assert_eq!(
         items,
         [
-            json!({"id": a.to_string(), "name": "A", "role": "admin", "current": true}),
-            json!({"id": b.to_string(), "name": "B", "role": "guest", "current": false}),
+            json!({"id": a.to_string(), "name": "A", "role": "admin", "current": true,
+                   "restores": null}),
+            json!({"id": b.to_string(), "name": "B", "role": "guest", "current": false,
+                   "restores": null}),
         ]
     );
 }
@@ -274,7 +277,10 @@ async fn households_openapi_matches_wire() {
         .map(|name| name.as_str().unwrap().to_owned())
         .collect();
     required.sort();
-    assert_eq!(required, keys(item));
+    // `restores` is optional: a client may talk to a server that does not send it.
+    let mut always = keys(item);
+    always.retain(|key| key != "restores");
+    assert_eq!(required, always);
 }
 
 #[tokio::test]
@@ -601,4 +607,136 @@ async fn export_names_the_resource_of_each_consent_grant() {
     // Another account's export holds none of them.
     let theirs = api.get(&other, "/me/export").await;
     assert_eq!(theirs.body["consent_grants"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn unlinking_only_sign_in_conflicts() {
+    let f = Fixture::new().await;
+    let upstream = MockUpstream::new();
+    let provider = f.kanidm(&upstream).await;
+    let api = f
+        .api_from(f.api_services().with_federation(f.federation(&upstream)))
+        .await;
+    let alice = f.account("alice").await;
+    let bob = f.account("bob").await;
+    let home = f.household("Home").await;
+    f.member(home, alice, "owner").await;
+    f.member(home, bob, "member").await;
+    f.linked(&provider, alice, "alice").await;
+    let scopes = ["openid", "core:read", "core:write"];
+    let me = f.principal(alice, Some((home, Role::Owner)), &scopes);
+    let other = f.principal(bob, Some((home, Role::Member)), &scopes);
+
+    let listed = api.get(&me, "/me/federated-identities").await;
+    let item = &listed.body["items"][0];
+    assert_eq!(item["provider_name"], "Kanidm", "{}", listed.text);
+    assert_eq!(item["sub"], "alice");
+    let export = api.get(&me, "/me/export").await;
+    assert_eq!(export.body["federated_identities"][0]["sub"], "alice");
+    let theirs = api.get(&other, "/me/federated-identities").await;
+    assert_eq!(theirs.body["items"], json!([]));
+
+    let path = format!("/me/federated-identities/{}", item["id"].as_str().unwrap());
+    let unlink = async |who| api.send(who, Method::DELETE, &path, None, &[]).await;
+    let foreign = unlink(&other).await;
+    assert_eq!(foreign.problem(), "urn:stube:problem:not-found");
+    let only = unlink(&me).await;
+    assert_eq!(only.status, StatusCode::CONFLICT);
+    assert_eq!(only.problem(), "urn:stube:problem:conflict");
+
+    f.linked(&provider, alice, "alice-too").await;
+    assert_eq!(unlink(&me).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(unlink(&me).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn only_a_stube_app_ends_a_session() {
+    let f = Fixture::new().await;
+    common::oauth::app_client(&f).await;
+    common::oauth::dynamic_client(&f).await;
+    let api = f.api().await;
+    let home = f.household("Home").await;
+    let alice = f.account("alice").await;
+    f.member(home, alice, "member").await;
+    let mut browser = common::oauth::Browser::new(&f);
+    browser.sign_in(&f, alice).await;
+    let me = f.principal(
+        alice,
+        Some((home, Role::Member)),
+        &["openid", "core:read", "core:write"],
+    );
+    let listed = api.get(&me, "/me/sessions").await;
+    let id = listed.body["items"][0]["id"].as_str().unwrap().to_owned();
+    let path = format!("/me/sessions/{id}");
+    // Another OAuth client, and a personal access token as the gateway names it.
+    let token = format!("pat:{}", uuid::Uuid::now_v7());
+    for client in [common::oauth::TOOL, token.as_str()] {
+        let other = me.clone().with_client_id(ClientId::new(client));
+        let refused = api.send(&other, Method::DELETE, &path, None, &[]).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{client}");
+        assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+    }
+    let ended = api.send(&me, Method::DELETE, &path, None, &[]).await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.text);
+}
+
+#[tokio::test]
+async fn an_account_tag_from_before_a_restore_is_412_after_it() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let alice = f.account("alice").await;
+    let me = f.principal(alice, None, &["openid", "core:read", "core:write"]);
+    let rename = async |tag: &str, name: &str| {
+        let body = Some(json!({"display_name": name}));
+        api.send(&me, Method::PATCH, "/me", body, &[("if-match", tag)])
+            .await
+    };
+    let held = rename("\"1\"", "After the backup").await.headers["etag"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    // The restore: the account is back at the backup, and the floor is raised.
+    let admin = sqlx::PgPool::connect(f.test_db.admin_url()).await.unwrap();
+    let mut admin = admin.acquire().await.unwrap();
+    sqlx::query("UPDATE core.accounts SET version = 1")
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    stube_db::versions::record_floor(&mut admin).await.unwrap();
+    stube_db::versions::raise_floor(f.test_db.db())
+        .await
+        .unwrap();
+
+    assert_eq!(rename("\"1\"", "Since").await.status, StatusCode::OK);
+    let stale = rename(&held, "Old client").await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+}
+
+#[tokio::test]
+async fn recovery_code_status_says_whether_one_is_left() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let bob = f.account("bob").await;
+    let home = f.household("Home").await;
+    f.member(home, bob, "member").await;
+    let me = f.principal(bob, Some((home, Role::Member)), &["openid", "core:read"]);
+
+    let before = api.get(&me, "/me/recovery-codes").await;
+    assert_eq!(before.status, StatusCode::OK, "{}", before.text);
+    assert_eq!(before.body, json!({ "unused": false }));
+
+    f.recovery_codes().regenerate(bob).await.unwrap();
+    let after = api.get(&me, "/me/recovery-codes").await;
+    assert_eq!(after.body, json!({ "unused": true }));
+
+    let carol = f.account("carol").await;
+    f.member(home, carol, "member").await;
+    let other = f.principal(carol, Some((home, Role::Member)), &["openid", "core:read"]);
+    let theirs = api.get(&other, "/me/recovery-codes").await;
+    assert_eq!(
+        theirs.body,
+        json!({ "unused": false }),
+        "another account's codes"
+    );
 }

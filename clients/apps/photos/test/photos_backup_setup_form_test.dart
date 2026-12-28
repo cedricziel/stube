@@ -67,6 +67,7 @@ void main() {
     ValueChanged<BackupSetupChoice>? onBack,
     BackupSetupChoice? initialChoice,
     List<String> takenNames = const [],
+    String? automaticPhone,
     BackupSetupAlbums? albums,
   }) => MaterialApp(
     theme: StubeTheme.light(),
@@ -83,6 +84,7 @@ void main() {
         onBack: onBack,
         initialChoice: initialChoice,
         takenNames: takenNames,
+        automaticPhone: automaticPhone,
         albums: albums,
       ),
     ),
@@ -625,6 +627,96 @@ void main() {
     });
   });
 
+  group('keep backing up automatically', () {
+    final row = find.byKey(const ValueKey('photos-backup-setup-automatic'));
+    Future<void> showWith(WidgetTester tester, {String? phone}) async {
+      tall(tester);
+      await tester.pumpWidget(form(automaticPhone: phone));
+    }
+
+    testWidgets('is preselected, names the phone and Wi-Fi only', (
+      tester,
+    ) async {
+      await showWith(tester, phone: 'iPhone');
+
+      expect(tester.widget<StubeSwitchTile>(row).value, isTrue);
+      expect(find.text('Keep backing up automatically'), findsOneWidget);
+      expect(
+        find.text('Your iPhone decides when; it can take hours. Wi-Fi only.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the button that sets the backup up confirms it', (
+      tester,
+    ) async {
+      await showWith(tester, phone: 'iPhone');
+
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(caller.submits.single.automatic, isTrue);
+    });
+
+    testWidgets('can be turned off before the backup is set up', (
+      tester,
+    ) async {
+      await showWith(tester, phone: 'iPhone');
+
+      await tester.tap(find.descendant(of: row, matching: find.byType(Switch)));
+      await tester.pump();
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(caller.submits.single.automatic, isFalse);
+    });
+
+    testWidgets('says so when the network is not Wi-Fi only', (tester) async {
+      await showWith(tester, phone: 'iPhone');
+
+      await tester.tap(find.text('Wi-Fi and mobile data for photos'));
+      await tester.pump();
+
+      expect(
+        find.text(
+          'Your iPhone decides when; it can take hours. '
+          'On the networks chosen above.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('is not shown, and not asked for, where it is not offered', (
+      tester,
+    ) async {
+      await showWith(tester);
+
+      expect(row, findsNothing);
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(caller.submits.single.automatic, isNull);
+    });
+
+    testWidgets('a form shown again keeps what the person chose', (
+      tester,
+    ) async {
+      tall(tester);
+      await tester.pumpWidget(
+        form(
+          automaticPhone: 'iPhone',
+          initialChoice: const BackupSetupChoice(
+            deviceName: 'x',
+            policy: BackupPolicy(),
+            since: null,
+            automatic: false,
+          ),
+        ),
+      );
+
+      expect(tester.widget<StubeSwitchTile>(row).value, isFalse);
+    });
+  });
+
   group('skip', () {
     testWidgets('leaves without a count, a submit or any choice', (
       tester,
@@ -954,8 +1046,10 @@ void main() {
       List<LibraryAlbum> albums, {
       List<String>? covers,
       Future<List<LibraryAlbum>> Function()? list,
+      List<LibraryAlbum>? shared,
     }) => BackupSetupAlbums(
       list: list ?? () async => albums,
+      shared: shared == null ? null : () async => shared,
       cover: (localId) async {
         covers?.add(localId);
         return null;
@@ -991,6 +1085,30 @@ void main() {
       await tester.tap(_submit);
       await tester.pump();
       expect(caller.submits.single.albums, isNull);
+    });
+
+    testWidgets('only_a_shared_album_is_a_choice', (tester) async {
+      await open(
+        tester,
+        phone(
+          [camera],
+          shared: const [LibraryAlbum(id: 'party', name: 'Party', count: 2)],
+        ),
+      );
+      await tester.tap(selected);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(_submit).onPressed, isNull);
+
+      await tester.tap(find.text('Shared'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Party'));
+      await tester.pumpAndSettle();
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(caller.counts.last.sharedAlbums, {'party'});
+      expect(caller.submits.single.albums, isEmpty);
+      expect(caller.submits.single.sharedAlbums, {'party'});
     });
 
     testWidgets('no_album_cannot_be_saved', (tester) async {

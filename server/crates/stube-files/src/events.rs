@@ -142,6 +142,9 @@ pub struct NodeData {
     pub version: i64,
     /// Whether the node and every ancestor are outside the trash.
     pub live: bool,
+    /// Who wrote the content, as a global ID: an account or an upload link. `None` where
+    /// that is unknown.
+    pub written_by: Option<String>,
 }
 
 impl NodeData {
@@ -165,7 +168,8 @@ impl NodeData {
                     blob_hash, mount_id, content_version, version, \
                     (SELECT s.account_id FROM m_files.spaces s \
                       WHERE s.household_id = n.household_id AND s.id = n.space_id \
-                        AND s.kind = 'home') \
+                        AND s.kind = 'home'), \
+                    written_by \
                FROM m_files.nodes n \
               WHERE household_id = core.current_household() AND id = $1",
         )
@@ -199,6 +203,7 @@ impl NodeData {
             content_version,
             version,
             account,
+            written_by,
         ) = row;
         Ok(Self {
             id,
@@ -218,6 +223,7 @@ impl NodeData {
             content_version,
             version,
             live,
+            written_by,
         })
     }
 
@@ -285,6 +291,10 @@ impl NodeData {
                 "content_version".to_owned(),
                 Value::from(self.content_version),
             );
+            data.insert(
+                "written_by".to_owned(),
+                self.written_by.clone().map_or(Value::Null, Value::String),
+            );
         }
         data.insert(
             "changed".to_owned(),
@@ -314,6 +324,7 @@ type Row = (
     i64,
     i64,
     Option<Uuid>,
+    Option<String>,
 );
 
 /// The account whose home `space` is, if it is one.

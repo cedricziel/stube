@@ -47,7 +47,16 @@ impl NewAlbum {
     }
 }
 
-/// An album as its owner sees it.
+/// Who can view an album.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub(crate) struct PhotosAlbumAudience {
+    /// Whether everyone in the household, guests aside, can.
+    pub(crate) everyone: bool,
+    /// The accounts that can, without the caller, `stube:core:account:<uuid>`.
+    pub(crate) accounts: Vec<String>,
+}
+
+/// An album as the caller sees it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub(crate) struct Album {
     /// The global album id, `stube:photos:album:<uuid>`.
@@ -56,16 +65,31 @@ pub(crate) struct Album {
     pub(crate) description: String,
     /// The global id of the cover asset, a photo the caller may see.
     pub(crate) cover: Option<String>,
+    /// Whether `cover` is one the owner chose. False while the album shows its newest photo,
+    /// also while a chosen one is out of sight. Always sent; optional so that a client can
+    /// read an older server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cover_chosen: Option<bool>,
     /// `taken_desc`, `taken_asc` or `added_desc`.
     pub(crate) sort: String,
     /// Counts every change to the album.
     pub(crate) revision: i64,
-    /// The caller's role: `owner`, or `viewer` of an album shared with them.
+    /// The caller's role: `owner`; of an album shared with them, `contributor` if they may
+    /// add to it, else `viewer`.
     pub(crate) role: &'static str,
     /// The owner, `stube:core:account:<uuid>`; their name is in the household's member list.
     /// Optional for clients, which may meet a server that does not send it yet.
     pub(crate) owner: Option<String>,
-    /// For the owner of a shared album, how many of its photos others do not see.
+    /// The server's time of this read, what `POST …/seen` takes once the album was shown.
+    /// Optional for clients, which may meet a server that does not send it yet.
+    #[serde(with = "stube_sdk::time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) read_at: Option<OffsetDateTime>,
+    /// Who can view the album, told to whoever may add to it, so that they know whom they
+    /// add for. Absent for everyone else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) audience: Option<PhotosAlbumAudience>,
+    /// For who added photos to a shared album, how many of theirs others do not see.
     pub(crate) not_shown_to_others: Option<i64>,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
@@ -191,6 +215,7 @@ pub(crate) async fn create(
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    crate::album_search::sync(ctx, tx, id).await?;
 
     let global = global_id(id)?;
     let owner = TupleWrite::permanent(TupleKey::new(
@@ -228,11 +253,18 @@ pub(crate) async fn create(
         title,
         description,
         cover: None,
+        cover_chosen: Some(false),
         sort: "taken_desc".to_owned(),
         revision: 1,
         role: "owner",
         owner: Some(account_id(account)?),
+        // Nobody else sees an album that was just made.
+        audience: Some(PhotosAlbumAudience {
+            everyone: false,
+            accounts: Vec::new(),
+        }),
         not_shown_to_others: None,
+        read_at: Some(created_at),
         created_at,
         updated_at,
     })
@@ -252,37 +284,216 @@ pub(crate) async fn get(
     }
     let readable = readable_album(ctx, tx, principal, id, false).await?;
     let row: AlbumRow = sqlx::query_as(
-        "SELECT title, description, sort, revision, created_at, updated_at \
+        "SELECT title, description, sort, revision, created_at, updated_at, now() AS read_at \
          FROM albums WHERE id = $1",
     )
     .bind(id)
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let (cover, not_shown_to_others) = if readable.mine() {
-        let not_shown = not_shown(ctx, tx, principal, id, readable.owner).await?;
-        (cover_of(ctx, tx, principal, id).await?, not_shown)
-    } else {
-        let granted = album_viewer::granted(tx, id).await?;
-        (album_viewer::visible(tx, id, &granted).await?.cover(), None)
-    };
+    let account = readable.account;
+    let choice = visible_choices(ctx, tx, principal, &[id], account)
+        .await?
+        .remove(&id);
+    let (cover, not_shown_to_others) =
+        if readable.mine() || album_viewer::added_to(tx, id, account).await? {
+            let not_shown = not_shown(ctx, tx, principal, id, readable.owner, account).await?;
+            let own = cover_of(ctx, tx, principal, id, choice).await?;
+            let others = album_viewer::from_others(tx, id, account).await?;
+            (cover_among(tx, choice, own, &others).await?, not_shown)
+        } else {
+            let seen = album_viewer::from_others(tx, id, account).await?;
+            (seen.first().copied(), None)
+        };
+    let role = role(ctx, tx, principal, id, account, readable.owner).await?;
     Ok(Album {
         id: global_id(id)?.to_string(),
         title: row.title,
         description: row.description,
         cover: cover.map(asset_id).transpose()?,
+        cover_chosen: Some(is_chosen(tx, choice, cover).await?),
         sort: row.sort,
         revision: row.revision,
-        role: role(readable.mine()),
+        role,
         owner: Some(account_id(readable.owner)?),
+        audience: match role {
+            "viewer" => None,
+            _ => Some(audience(ctx, tx, id, account).await?),
+        },
         not_shown_to_others,
+        read_at: Some(row.read_at),
         created_at: row.created_at,
         updated_at: row.updated_at,
     })
 }
 
-fn role(mine: bool) -> &'static str {
-    if mine { "owner" } else { "viewer" }
+async fn role(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    account: Uuid,
+    owner: Uuid,
+) -> Result<&'static str, Problem> {
+    if account == owner {
+        return Ok("owner");
+    }
+    let authz = ctx.authz()?;
+    let object = ObjectRef::new("photos/album", album);
+    let adds = authz.check(tx, principal, "add", &object).await?
+        && !crate::members::owner_gone(tx, authz, album, owner).await?;
+    Ok(if adds { "contributor" } else { "viewer" })
+}
+
+/// Who can view `album`, without `caller`. A share whose account has since become a guest or
+/// left gives no view, so each is asked.
+async fn audience(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    caller: Uuid,
+) -> Result<PhotosAlbumAudience, Problem> {
+    let authz = ctx.authz()?;
+    let object = ObjectRef::new("photos/album", album);
+    let household = SubjectRef::new("core/household", tx.household().uuid());
+    let everyone = authz
+        .has_subject(tx, &object, &household.clone().with_relation("edit"))
+        .await?
+        || authz
+            .has_subject(tx, &object, &household.with_relation("view"))
+            .await?;
+    let named: std::collections::BTreeSet<Uuid> = authz
+        .list_subjects(tx, &object, "view")
+        .await?
+        .into_iter()
+        .filter(|subject| subject.type_name == "core/account" && subject.id != caller)
+        .map(|subject| subject.id)
+        .collect();
+    let asked = std::slice::from_ref(&object);
+    let mut accounts = Vec::with_capacity(named.len());
+    for id in named {
+        let account =
+            stube_sdk::AccountId::from_uuid(id).map_err(|error| Problem::internal(&error))?;
+        if authz.check_batch_as(tx, account, "view", asked).await? == [true] {
+            accounts.push(account_id(id)?);
+        }
+    }
+    Ok(PhotosAlbumAudience { everyone, accounts })
+}
+
+/// The cover of an album whose caller has photos of their own in it (`own` is the cover
+/// among those) beside what others added: the [`visible_choices`] one if there is one, else
+/// the one taken last.
+async fn cover_among(
+    tx: &mut HouseholdTx,
+    chosen: Option<Uuid>,
+    own: Option<Uuid>,
+    others: &[Uuid],
+) -> Result<Option<Uuid>, Problem> {
+    if others.is_empty() {
+        return Ok(own);
+    }
+    if let Some(chosen) = chosen {
+        // The caller's copy first: the album lists it in place of the one someone else added.
+        if let Some(own) = own {
+            let content = crate::curation::content_of(tx, &[own, chosen]).await?;
+            let copy = content
+                .get(&own)
+                .is_some_and(|key| content.get(&chosen) == Some(key));
+            if own == chosen || copy {
+                return Ok(Some(own));
+            }
+        }
+        if others.contains(&chosen) {
+            return Ok(Some(chosen));
+        }
+    }
+    let candidates: Vec<Uuid> = own.into_iter().chain(others.iter().copied()).collect();
+    sqlx::query_scalar(
+        "SELECT id FROM assets WHERE id = ANY($1) ORDER BY taken_local DESC, id DESC LIMIT 1",
+    )
+    .bind(candidates)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+/// The chosen cover of each of `albums`, only while that photo itself is in the album for
+/// this caller: one they added, hold and have not hidden, or one passed on to them, not in the
+/// trash either way. Any other choice counts as none, so that nothing is read from a photo
+/// they cannot see, its content included.
+async fn visible_choices(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    albums: &[Uuid],
+    account: Uuid,
+) -> Result<HashMap<Uuid, Uuid>, Problem> {
+    // Each choice, whether it is theirs to see as its adder, and the still that withholds it.
+    let chosen: Vec<(Uuid, Uuid, bool, Option<Uuid>)> = sqlx::query_as(concat!(
+        "SELECT al.id, x.id, \
+                EXISTS (SELECT 1 FROM album_items i \
+                         WHERE i.album_id = al.id AND i.asset_id = x.id AND i.added_by = $2) \
+                AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
+                      JOIN m_photos.assets h \
+                        ON h.household_id = s.household_id AND h.id = s.asset_id \
+                     WHERE s.household_id = x.household_id AND s.account_id = $2 AND s.hidden \
+                       AND (h.id = x.id OR h.content_blake3 = x.content_blake3)), \
+                (SELECT still.id FROM m_photos.assets still \
+                  WHERE still.household_id = x.household_id AND still.id = x.motion_of \
+                    AND still.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("x", "still"),
+        ") \
+           FROM albums al \
+           JOIN assets x ON x.household_id = al.household_id AND x.id = al.cover_asset_id \
+          WHERE al.id = ANY($1) AND x.trashed_at IS NULL"
+    ))
+    .bind(albums)
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if chosen.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let asked: Vec<Uuid> = chosen.iter().map(|(album, ..)| *album).collect();
+    let passed = album_viewer::from_others_in(tx, &asked, account).await?;
+    let authz = ctx.authz()?;
+    let mut visible = HashMap::new();
+    for (album, photo, own, still) in chosen {
+        let mut seen = passed.get(&album).is_some_and(|ids| ids.contains(&photo));
+        if !seen && own {
+            let holds = |id| ObjectRef::new("photos/asset", id);
+            seen = authz.check(tx, principal, "library", &holds(photo)).await?
+                && match still {
+                    Some(still) => !authz.check(tx, principal, "library", &holds(still)).await?,
+                    None => true,
+                };
+        }
+        if seen {
+            visible.insert(album, photo);
+        }
+    }
+    Ok(visible)
+}
+
+/// Whether the photo shown as the cover is the chosen one, or an identical copy that stands in
+/// for it. `chosen` is one of [`visible_choices`].
+async fn is_chosen(
+    tx: &mut HouseholdTx,
+    chosen: Option<Uuid>,
+    shown: Option<Uuid>,
+) -> Result<bool, Problem> {
+    let (Some(chosen), Some(shown)) = (chosen, shown) else {
+        return Ok(false);
+    };
+    if chosen == shown {
+        return Ok(true);
+    }
+    let content = crate::curation::content_of(tx, &[shown, chosen]).await?;
+    Ok(content
+        .get(&shown)
+        .is_some_and(|key| content.get(&chosen) == Some(key)))
 }
 
 pub(crate) fn account_id(account: Uuid) -> Result<String, Problem> {
@@ -291,18 +502,19 @@ pub(crate) fn account_id(account: Uuid) -> Result<String, Problem> {
         .map_err(|error| Problem::internal(&error))
 }
 
-/// How many photos the owner of a shared album sees that its viewers do not, worked out from
-/// their rights now rather than the grants the curation check has written so far. Nothing for
-/// an album nobody else can see, or a library too large to list.
+/// How many of the photos `account` added and sees in a shared album others do not, worked
+/// out from their rights now rather than the grants the curation check has written so far.
+/// Nothing for an album nobody else can see, or a library too large to list.
 async fn not_shown(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
     album: Uuid,
     owner: Uuid,
+    account: Uuid,
 ) -> Result<Option<i64>, Problem> {
     let authz = ctx.authz()?;
-    if !crate::curation::shared(tx, authz, album, owner).await? {
+    if account == owner && !crate::curation::shared(tx, authz, album, owner).await? {
         return Ok(None);
     }
     let library = match library_ids(tx, authz, principal, library_limit(ctx)?).await {
@@ -311,14 +523,11 @@ async fn not_shown(
         Err(problem) => return Err(problem),
     };
     let listed = crate::copies::listed(tx, authz, principal, &library).await?;
-    let own = held_items(tx, &[album], &listed)
+    let own = held_items(tx, &[album], account, &listed, &HashMap::new())
         .await?
         .remove(&album)
         .map_or(0, |held| held.count);
-    let passed: Vec<Uuid> = crate::curation::passed_on(tx, authz, album, owner)
-        .await?
-        .into_iter()
-        .collect();
+    let passed = crate::curation::passed_on_by(tx, authz, album, owner, account).await?;
     let seen = album_viewer::visible(tx, album, &passed).await?.count();
     Ok(Some((own - seen).max(0)))
 }
@@ -343,6 +552,7 @@ async fn cover_of(
     tx: &mut HouseholdTx,
     principal: &Principal,
     album: Uuid,
+    chosen: Option<Uuid>,
 ) -> Result<Option<Uuid>, Problem> {
     let authz = ctx.authz()?;
     let account = principal
@@ -357,10 +567,11 @@ async fn cover_of(
                    AND still.trashed_at IS NULL AND ",
         crate::timeline::pair_holds!("x", "still"),
         ") THEN x.motion_of END AS pair_still, COALESCE(x.id = a.cover_asset_id, false) \
-         FROM album_items i JOIN albums a \
-           ON a.household_id = i.household_id AND a.id = i.album_id \
+         FROM (SELECT household_id, album_id, asset_id FROM album_items \
+                WHERE album_id = $1 AND added_by = $3) i \
+         JOIN albums a ON a.household_id = i.household_id AND a.id = i.album_id \
          JOIN assets x ON x.household_id = i.household_id AND x.id = i.asset_id \
-         WHERE i.album_id = $1 AND x.trashed_at IS NULL \
+         WHERE x.trashed_at IS NULL \
            AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
                             WHERE s.household_id = x.household_id AND s.asset_id = x.id \
                               AND s.account_id = $3 AND s.hidden) \
@@ -373,6 +584,12 @@ async fn cover_of(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    if let Some(chosen) = chosen
+        && let Some(stand_in) =
+            stand_in_for_chosen(ctx, tx, principal, album, account, chosen).await?
+    {
+        return Ok(Some(stand_in));
+    }
     let mut checks = 0;
     let mut examined = true;
     'probe: for (id, pair_still, explicit) in &items {
@@ -406,7 +623,8 @@ async fn cover_of(
     match library_ids(tx, authz, principal, library_limit(ctx)?).await {
         Ok(library) => {
             let listed = crate::copies::listed(tx, authz, principal, &library).await?;
-            Ok(held_items(tx, &[album], &listed)
+            let choices = chosen.map(|chosen| (album, chosen)).into_iter().collect();
+            Ok(held_items(tx, &[album], account, &listed, &choices)
                 .await?
                 .remove(&album)
                 .and_then(|held| held.cover))
@@ -466,12 +684,18 @@ pub(crate) struct PhotosAlbumSummary {
     pub(crate) count: i64,
     /// The global id of the cover asset; see [`held_items`].
     pub(crate) cover: Option<String>,
-    /// The caller's role: `owner`, or `viewer`.
+    /// The caller's role: `owner`, `contributor` or `viewer`.
     pub(crate) role: &'static str,
     /// The owner, `stube:core:account:<uuid>`; optional as on [`Album`].
     pub(crate) owner: Option<String>,
     /// Whether anyone but the owner can see the album.
     pub(crate) shared: bool,
+    /// Whether an album shared with the caller was never opened by them.
+    /// Optional for clients, as on [`Album::owner`].
+    pub(crate) never_opened: Option<bool>,
+    /// How many photos others added that the caller has not seen, up to 100. Optional for
+    /// clients, as on [`Album::owner`].
+    pub(crate) new_count: Option<i64>,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub(crate) updated_at: OffsetDateTime,
@@ -593,34 +817,56 @@ async fn summaries_of(
     rows: Vec<ListRow>,
     max_set: u32,
 ) -> Result<Vec<PhotosAlbumSummary>, Problem> {
-    let own: Vec<Uuid> = rows
-        .iter()
-        .filter(|row| row.owner_account == account)
-        .map(|row| row.id)
-        .collect();
-    let mut held = if own.is_empty() {
-        HashMap::new()
+    // Albums the caller's library counts towards: their own and those they added to.
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let added = album_viewer::added_among(tx, &ids, account).await?;
+    let (reads, others_only): (Vec<Uuid>, Vec<Uuid>) =
+        rows.iter().map(|row| row.id).partition(|id| {
+            added.contains(id)
+                || rows
+                    .iter()
+                    .any(|row| row.id == *id && row.owner_account == account)
+        });
+    let choices = visible_choices(ctx, tx, principal, &reads, account).await?;
+    let (listed, mut held) = if reads.is_empty() {
+        (None, HashMap::new())
     } else {
         let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
         let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
-        held_items(tx, &own, &listed).await?
+        let held = held_items(tx, &reads, account, &listed, &choices).await?;
+        (Some(listed), held)
     };
+    let visits = crate::album_visits::visits(tx, account, &ids).await?;
+    // The photos of the whole page at once: album by album is seconds with many albums.
+    let mut shown = album_viewer::shown_in(tx, &reads, account, listed.as_deref()).await?;
+    let mut viewed = album_viewer::from_others_in(tx, &others_only, account).await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let mine = row.owner_account == account;
-        let (held, shared) = if mine {
-            let held = held.remove(&row.id).unwrap_or_default();
-            let shared =
-                crate::curation::shared(tx, ctx.authz()?, row.id, row.owner_account).await?;
-            (held, shared)
+        let looked_at = visits.get(&row.id).copied();
+        let (held, shared, others) = if reads.contains(&row.id) {
+            let own = held.remove(&row.id).unwrap_or_default();
+            let shown = shown.remove(&row.id).unwrap_or_default();
+            let others = &shown.ids[shown.own..];
+            let chosen = choices.get(&row.id).copied();
+            let cover = cover_among(tx, chosen, own.cover, others).await?;
+            let count = i64::try_from(shown.ids.len()).unwrap_or(i64::MAX);
+            let shared = !mine
+                || crate::curation::shared(tx, ctx.authz()?, row.id, row.owner_account).await?;
+            (Held { count, cover }, shared, others.to_vec())
         } else {
-            let granted = album_viewer::granted(tx, row.id).await?;
-            let visible = album_viewer::visible(tx, row.id, &granted).await?;
+            let seen = viewed.remove(&row.id).unwrap_or_default();
             let held = Held {
-                count: visible.count(),
-                cover: visible.cover(),
+                count: i64::try_from(seen.len()).unwrap_or(i64::MAX),
+                cover: seen.first().copied(),
             };
-            (held, true)
+            (held, true, seen)
+        };
+        let never_opened = !mine && looked_at.is_none();
+        let new_count = if never_opened || !shared {
+            0
+        } else {
+            crate::album_visits::added_since(tx, row.id, account, looked_at, &others).await?
         };
         items.push(PhotosAlbumSummary {
             id: global_id(row.id)?.to_string(),
@@ -628,9 +874,11 @@ async fn summaries_of(
             description: row.description,
             count: held.count,
             cover: held.cover.map(asset_id).transpose()?,
-            role: role(mine),
+            role: role(ctx, tx, principal, row.id, account, row.owner_account).await?,
             owner: Some(account_id(row.owner_account)?),
             shared,
+            never_opened: Some(never_opened),
+            new_count: Some(new_count),
             updated_at: row.updated_at,
         });
     }
@@ -697,55 +945,112 @@ struct Members {
 /// The count and cover of each of `albums` over the photos the caller lists. An item counts
 /// if it is held, not in the trash, not a Live Photo clip that its still withholds and not a
 /// photo `listed` marks hidden (design D8), and copies of one photo count once, as in the
-/// timeline. The cover is the explicit `cover_asset_id`'s photo when it is one of those,
+/// timeline. The cover is the photo `choices` names for the album when it is one of those,
 /// and otherwise the one with the latest `taken_local`, the greater id breaking a tie; an
 /// album with none has no cover.
 async fn held_items(
     tx: &mut HouseholdTx,
     albums: &[Uuid],
+    account: Uuid,
     listed: &Listed,
+    choices: &HashMap<Uuid, Uuid>,
 ) -> Result<HashMap<Uuid, Held>, Problem> {
-    let rows: Vec<(Uuid, Option<Uuid>, Uuid, bool)> = sqlx::query_as(
-        "SELECT al.id, al.cover_asset_id, a.id, a.state = 'failed' \
+    let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "SELECT al.id, a.id, a.state = 'failed' \
            FROM albums al \
-           JOIN album_items i ON i.household_id = al.household_id AND i.album_id = al.id \
+           JOIN (SELECT household_id, album_id, asset_id FROM album_items \
+                  WHERE album_id = ANY($1) AND added_by = $2) i \
+             ON i.household_id = al.household_id AND i.album_id = al.id \
            JOIN assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
           WHERE al.id = ANY($1) AND a.trashed_at IS NULL \
           ORDER BY a.taken_local DESC, a.id DESC",
     )
     .bind(albums)
+    .bind(account)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
     let mut albums: HashMap<Uuid, Members> = HashMap::new();
-    for (album, cover, id, failed) in rows {
+    for (album, id, failed) in rows {
         let members = albums.entry(album).or_default();
-        members.cover = cover;
+        members.cover = choices.get(&album).copied();
         members.items.push((id, failed));
     }
-    Ok(albums
-        .into_iter()
-        .map(|(album, members)| {
-            let shown: HashSet<Uuid> = listed
-                .among(members.items.iter().copied())
-                .ids
-                .into_iter()
-                .collect();
-            let explicit = members.cover.and_then(|explicit| {
-                let wanted = listed.shown_of(explicit);
-                shown.iter().find(|id| listed.shown_of(**id) == wanted)
-            });
-            let cover = explicit.copied().or_else(|| {
-                members
-                    .items
-                    .iter()
-                    .map(|(id, _)| *id)
-                    .find(|id| shown.contains(id))
-            });
-            let count = i64::try_from(shown.len()).unwrap_or(i64::MAX);
-            (album, Held { count, cover })
-        })
-        .collect())
+    let mut held = HashMap::new();
+    for (album, members) in albums {
+        let shown: HashSet<Uuid> = listed
+            .among(members.items.iter().copied())
+            .ids
+            .into_iter()
+            .collect();
+        let mut explicit = members.cover.and_then(|explicit| {
+            let wanted = listed.shown_of(explicit);
+            shown
+                .iter()
+                .find(|id| listed.shown_of(**id) == wanted)
+                .copied()
+        });
+        if explicit.is_none()
+            && let Some(chosen) = members.cover
+        {
+            explicit = own_copy(tx, chosen, &members.items, &shown).await?;
+        }
+        let cover = explicit.or_else(|| {
+            members
+                .items
+                .iter()
+                .map(|(id, _)| *id)
+                .find(|id| shown.contains(id))
+        });
+        let count = i64::try_from(shown.len()).unwrap_or(i64::MAX);
+        held.insert(album, Held { count, cover });
+    }
+    Ok(held)
+}
+
+/// The caller's photo that stands for a chosen cover someone else added: the same content,
+/// picked as [`cover_for`] picks.
+async fn own_copy(
+    tx: &mut HouseholdTx,
+    chosen: Uuid,
+    items: &[(Uuid, bool)],
+    shown: &HashSet<Uuid>,
+) -> Result<Option<Uuid>, Problem> {
+    if items.iter().any(|(id, _)| *id == chosen) {
+        return Ok(None);
+    }
+    let ids: Vec<Uuid> = shown.iter().copied().chain([chosen]).collect();
+    let content = crate::curation::content_of(tx, &ids).await?;
+    let Some(wanted) = content.get(&chosen) else {
+        return Ok(None);
+    };
+    Ok(items
+        .iter()
+        .filter(|(id, _)| shown.contains(id) && content.get(id) == Some(wanted))
+        .min_by_key(|(id, failed)| (*failed, *id))
+        .map(|(id, _)| *id))
+}
+
+/// The caller's own copy of the chosen cover, when the chosen one is someone else's.
+/// `chosen` is one of [`visible_choices`].
+async fn stand_in_for_chosen(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    account: Uuid,
+    chosen: Uuid,
+) -> Result<Option<Uuid>, Problem> {
+    let copy = cover_for(ctx, tx, principal, album, account, chosen, true).await?;
+    let Some(copy) = copy.filter(|copy| *copy != chosen) else {
+        return Ok(None);
+    };
+    let object = ObjectRef::new("photos/asset", copy);
+    let held = ctx
+        .authz()?
+        .check(tx, principal, "library", &object)
+        .await?;
+    Ok(held.then_some(copy))
 }
 
 /// The cover `candidate` stands for in `album`, by the rules of [`held_items`] but looking
@@ -770,7 +1075,8 @@ async fn cover_for(
                          WHERE asset_id = ANY($2) AND account_id = $3 AND hidden), \
            (SELECT a.id FROM album_items i JOIN assets a \
               ON a.household_id = i.household_id AND a.id = i.asset_id \
-             WHERE i.album_id = $1 AND a.id = ANY($2) AND a.trashed_at IS NULL \
+             WHERE i.album_id = $1 AND i.added_by = $3 AND a.id = ANY($2) \
+               AND a.trashed_at IS NULL \
              ORDER BY a.state = 'failed', a.id LIMIT 1)",
     )
     .bind(album)
@@ -808,6 +1114,7 @@ struct AlbumRow {
     revision: i64,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
+    read_at: OffsetDateTime,
 }
 
 pub(crate) fn global_id(id: Uuid) -> Result<GlobalId, Problem> {
@@ -938,10 +1245,20 @@ pub(crate) mod tests {
         pub(crate) events: Arc<EventRecorder>,
         pub(crate) activity: Arc<ActivityRecorder>,
         pub(crate) changes: Arc<ChangesRecorder>,
+        /// The album documents and removals the index was asked to queue.
+        pub(crate) search: Arc<crate::search::tests::Queue>,
     }
 
     pub(crate) fn harness(db: &stube_db::Db) -> Harness {
         harness_with(db, serde_json::json!({}), |authz| authz)
+    }
+
+    /// The harness with `content` as the module's view of Files' bytes.
+    pub(crate) fn harness_content(
+        db: &stube_db::Db,
+        content: Arc<dyn stube_sdk::content::Content>,
+    ) -> Harness {
+        build_harness(db, serde_json::json!({}), |authz| authz, Some(content))
     }
 
     fn harness_with(
@@ -949,12 +1266,41 @@ pub(crate) mod tests {
         config: serde_json::Value,
         wrap: fn(Arc<dyn Authz>) -> Arc<dyn Authz>,
     ) -> Harness {
-        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
-            Capability::Db,
-            Capability::Events,
-            Capability::Authz,
-            Capability::Activity,
-        ]);
+        build_harness(db, config, wrap, None)
+    }
+
+    fn build_harness(
+        db: &stube_db::Db,
+        config: serde_json::Value,
+        wrap: fn(Arc<dyn Authz>) -> Arc<dyn Authz>,
+        content: Option<Arc<dyn stube_sdk::content::Content>>,
+    ) -> Harness {
+        let capabilities: &'static [Capability] = if content.is_some() {
+            &[
+                Capability::Db,
+                Capability::Events,
+                Capability::Authz,
+                Capability::Activity,
+                Capability::Jobs,
+                Capability::Search,
+                Capability::Blobs,
+                Capability::Notify,
+            ]
+        } else {
+            &[
+                Capability::Db,
+                Capability::Events,
+                Capability::Authz,
+                Capability::Activity,
+                Capability::Jobs,
+                Capability::Search,
+                Capability::Notify,
+            ]
+        };
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(capabilities);
+        let search = Arc::new(crate::search::tests::Queue::default());
+        let jobs: Arc<dyn stube_sdk::jobs::Jobs> =
+            Arc::new(crate::extract::tests::JobsRecorder::default());
         let authz: Arc<dyn Authz> = wrap(Arc::new(stube_authz::ModuleAuthz::new(
             Arc::new(crate::test_support::engine()),
             "photos",
@@ -966,11 +1312,23 @@ pub(crate) mod tests {
         let activity_service: Arc<dyn Activity> = activity.clone();
         let changes_service: Arc<dyn Changes> = changes.clone();
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
-        let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
+        let mut builder = ModuleCtxBuilder::new(&manifest, config, metrics);
+        if let Some(content) = content {
+            builder = builder
+                .service::<dyn stube_sdk::Blobs>(
+                    Capability::Blobs,
+                    Arc::new(crate::http::tests::TestBlobs),
+                )
+                .content(content);
+        }
+        let ctx = builder
             .service(Capability::Authz, Arc::clone(&authz))
             .service(Capability::Events, events_service)
+            .service(Capability::Jobs, jobs)
             .activity(activity_service)
             .changes(changes_service)
+            .search(search.clone())
+            .notify(Arc::new(crate::album_notices::tests::Inbox::default()))
             .tx_source(Arc::new(
                 stube_db::ModuleTxSource::new(db.clone(), crate::MODULE_ID).unwrap(),
             ))
@@ -987,6 +1345,7 @@ pub(crate) mod tests {
             events,
             activity,
             changes,
+            search,
         }
     }
 
@@ -2728,6 +3087,9 @@ pub(crate) mod tests {
                 SubjectRef::new("photos/album", album),
             )));
         }
+        crate::album_visits::first_shown(tx, album, passed)
+            .await
+            .unwrap();
         crate::test_support::engine()
             .write(tx, owner, &add, &[])
             .await
@@ -2910,13 +3272,427 @@ pub(crate) mod tests {
             },
         )
         .await
-        .unwrap_err();
+        .unwrap();
 
         assert_eq!(
             serde_json::to_value(&state).unwrap()["results"][0]["status"],
             "not-found"
         );
-        assert_eq!(status(&removed), 404);
+        // A removal takes out only what the caller added, and Bob added nothing.
+        assert_eq!(
+            serde_json::to_value(&removed).unwrap(),
+            serde_json::json!({
+                "removed": [],
+                "skipped": [{ "id": global_asset(photo), "reason": "not-found" }],
+            })
+        );
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM album_items WHERE album_id = $1")
+            .bind(album)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+
+    /// The owner's album with a photo of theirs and one of the contributor Bob, both passed
+    /// on, one more of Bob's that he may not pass on, and the viewer Carol.
+    struct Contributed {
+        test_db: stube_db::testing::TestDb,
+        home: HouseholdId,
+        h: Harness,
+        owner: Principal,
+        bob: Principal,
+        carol: Principal,
+        album: Uuid,
+        owners: Uuid,
+        bobs: Uuid,
+        unpassed: Uuid,
+    }
+
+    async fn contributed() -> Contributed {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let bob = member(db, home, "member").await;
+        let carol = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Trip").await;
+        let owners = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        let bobs = asset(&mut tx, &bob, Uuid::now_v7(), "2026-07-12 11:00:00").await;
+        let unpassed = asset(&mut tx, &bob, Uuid::now_v7(), "2026-07-12 09:00:00").await;
+        item(&mut tx, album, bobs, &bob).await;
+        item(&mut tx, album, unpassed, &bob).await;
+        share_album(&mut tx, &owner, album, &carol, &[owners, bobs]).await;
+        let may_add = TupleKey::new(
+            ObjectRef::new("photos/album", album),
+            "contributor",
+            SubjectRef::new("core/account", bob.account_id().unwrap().uuid()),
+        );
+        crate::test_support::engine()
+            .write(&mut tx, &owner, &[TupleWrite::permanent(may_add)], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        Contributed {
+            test_db,
+            home,
+            h,
+            owner,
+            bob,
+            carol,
+            album,
+            owners,
+            bobs,
+            unpassed,
+        }
+    }
+
+    /// An album without the time of the read, which no two reads share.
+    fn without_read_time(mut album: serde_json::Value) -> serde_json::Value {
+        assert!(album.as_object_mut().unwrap().remove("read_at").is_some());
+        album
+    }
+
+    /// The album as `who` reads it: itself, its card in the list, and `(id, added_by)` of
+    /// each photo.
+    async fn read_as(
+        w: &Contributed,
+        who: &Principal,
+    ) -> (serde_json::Value, serde_json::Value, Vec<(String, String)>) {
+        let scope = TxScope::for_job(w.home, "test");
+        let album = super::get_album(&w.h.ctx, &scope, who, w.album)
+            .await
+            .unwrap();
+        let every = AlbumsQuery {
+            filter: Some("all".to_owned()),
+            ..AlbumsQuery::default()
+        };
+        let cards = super::list_albums(&w.h.ctx, &scope, who, &every)
+            .await
+            .unwrap();
+        let items = crate::album_listing::list_album_assets(
+            &w.h.ctx,
+            &scope,
+            who,
+            w.album,
+            &PageRequest {
+                cursor: None,
+                limit: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let items = serde_json::to_value(items.items)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                (
+                    item["id"].as_str().unwrap().to_owned(),
+                    item["added_by"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        (
+            serde_json::to_value(album).unwrap(),
+            serde_json::to_value(&cards.items[0]).unwrap(),
+            items,
+        )
+    }
+
+    fn by(photo: Uuid, who: &Principal) -> (String, String) {
+        (
+            global_asset(photo),
+            super::account_id(who.account_id().unwrap().uuid()).unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn everyone_sees_contributed_photos_with_their_adder() {
+        let w = contributed().await;
+
+        for (who, role) in [(&w.owner, "owner"), (&w.carol, "viewer")] {
+            let (album, card, items) = read_as(&w, who).await;
+
+            assert_eq!(items, [by(w.bobs, &w.bob), by(w.owners, &w.owner)]);
+            assert_eq!(card["count"], 2);
+            assert_eq!(card["cover"], global_asset(w.bobs));
+            assert_eq!(album["cover"], global_asset(w.bobs));
+            assert_eq!(album["role"], role);
+            assert_eq!(card["role"], role);
+        }
+    }
+
+    #[tokio::test]
+    async fn contents_say_what_the_whole_list_shows_each_person() {
+        let w = contributed().await;
+        let db = w.test_db.db();
+        let (still, clip, _) = crate::http::tests::live_photo(db, w.home, &w.owner).await;
+        let mut tx = begin(db, w.home).await;
+        item(&mut tx, w.album, still, &w.owner).await;
+        item(&mut tx, w.album, clip, &w.owner).await;
+        let trashed = held(&mut tx, w.album, &w.owner, "2026-07-20 10:00:00").await;
+        let hidden = held(&mut tx, w.album, &w.owner, "2026-07-01 10:00:00").await;
+        let archived = held(&mut tx, w.album, &w.owner, "2026-07-02 09:00:00").await;
+        let twin = held(&mut tx, w.album, &w.owner, "2026-07-13 10:00:00").await;
+        let other = held(&mut tx, w.album, &w.owner, "2026-07-13 10:00:00").await;
+        hide(&mut tx, hidden, &w.owner).await;
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(trashed)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE m_photos.assets SET content_blake3 = $2 WHERE id = ANY($1)")
+            .bind([twin, other].as_slice())
+            .bind(vec![7u8; 32])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE m_photos.assets SET kind = 'video' WHERE id = $1")
+            .bind(w.bobs)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, archived) \
+             VALUES (core.current_household(), $1, $2, true)",
+        )
+        .bind(archived)
+        .bind(w.owner.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let scope = TxScope::for_job(w.home, "test");
+
+        let mut totals = Vec::new();
+        for who in [&w.owner, &w.bob, &w.carol] {
+            let mut page = PageRequest {
+                cursor: None,
+                limit: Some(1),
+            };
+            let mut walked = Vec::new();
+            let mut first = None;
+            loop {
+                let listed = crate::album_listing::list_album_assets(
+                    &w.h.ctx, &scope, who, w.album, &page, None,
+                )
+                .await
+                .unwrap();
+                let listed =
+                    serde_json::to_value(crate::albums_rest::PhotosAlbumAssetPage::from(listed))
+                        .unwrap();
+                if page.cursor.is_none() {
+                    first = Some(listed["totals"].clone());
+                } else {
+                    assert!(listed.get("totals").is_none());
+                }
+                walked.extend(listed["items"].as_array().unwrap().iter().cloned());
+                let Some(next) = listed["next_cursor"].as_str() else {
+                    break;
+                };
+                page.cursor = Some(next.to_owned());
+            }
+            let videos = walked.iter().filter(|item| item["kind"] == "video").count();
+            let mut taken: Vec<&str> = walked
+                .iter()
+                .map(|item| item["taken_local"].as_str().unwrap())
+                .collect();
+            // The hour is not padded, so the text alone does not sort.
+            taken.sort_unstable_by_key(|at| {
+                let (date, time) = at.split_once(' ').unwrap();
+                (date, format!("{time:0>10}"))
+            });
+
+            let mut first = first.unwrap();
+            // What is new is counted over every page: as many as are marked, fewer than a hundred.
+            let marked = walked.iter().filter(|item| item["new"] == true).count();
+            let fields = first.as_object_mut().unwrap();
+            assert_eq!(fields.remove("new").unwrap(), marked);
+            fields.remove("never_opened");
+            fields.remove("new_since");
+            assert_eq!(
+                first,
+                serde_json::json!({
+                    "photos": walked.len() - videos,
+                    "videos": videos,
+                    "first_taken": taken.first().unwrap(),
+                    "last_taken": taken.last().unwrap(),
+                })
+            );
+            totals.push(first);
+        }
+        // Each sees their own measure of it.
+        assert_ne!(totals[0], totals[1]);
+        assert_ne!(totals[1], totals[2]);
+    }
+
+    #[tokio::test]
+    async fn contributor_sees_what_they_added_and_hold() {
+        let w = contributed().await;
+
+        let (album, card, items) = read_as(&w, &w.bob).await;
+
+        assert_eq!(
+            items,
+            [
+                by(w.bobs, &w.bob),
+                by(w.owners, &w.owner),
+                by(w.unpassed, &w.bob)
+            ]
+        );
+        assert_eq!(card["count"], 3);
+        assert_eq!(album["role"], "contributor");
+        assert_eq!(card["role"], "contributor");
+        // Two of his own: both held without the right to pass them on.
+        assert_eq!(album["not_shown_to_others"], 2);
+        let (owners, _, _) = read_as(&w, &w.owner).await;
+        assert_eq!(owners["not_shown_to_others"], 1);
+        let (viewers, _, _) = read_as(&w, &w.carol).await;
+        assert_eq!(viewers["not_shown_to_others"], serde_json::Value::Null);
+        drop(w.test_db);
+    }
+
+    #[tokio::test]
+    async fn only_those_who_may_add_learn_the_audience() {
+        let w = contributed().await;
+        let id = |who: &Principal| super::account_id(who.account_id().unwrap().uuid()).unwrap();
+
+        let (owners, ..) = read_as(&w, &w.owner).await;
+        let (bobs, ..) = read_as(&w, &w.bob).await;
+        let (carols, ..) = read_as(&w, &w.carol).await;
+
+        let mut both = [id(&w.bob), id(&w.carol)];
+        both.sort_unstable();
+        assert_eq!(
+            owners["audience"],
+            serde_json::json!({ "everyone": false, "accounts": both })
+        );
+        let mut both = [id(&w.owner), id(&w.carol)];
+        both.sort_unstable();
+        assert_eq!(
+            bobs["audience"],
+            serde_json::json!({ "everyone": false, "accounts": both })
+        );
+        assert_eq!(carols.get("audience"), None);
+
+        // The owner learns it of an album nobody else sees, which says the server lets
+        // others add.
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        let alone = album_of(&w.h, &mut tx, &w.owner, "Alone").await;
+        let read = get(&w.h.ctx, &mut tx, &w.owner, alone).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(read).unwrap()["audience"],
+            serde_json::json!({ "everyone": false, "accounts": [] })
+        );
+    }
+
+    #[tokio::test]
+    async fn chosen_cover_is_the_same_in_the_list_and_the_opened_album() {
+        let w = contributed().await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        // The owner holds Bob's photo too, older than it, and one newer than both.
+        content_of(&mut tx, &[w.owners, w.bobs]).await;
+        let newest = held(&mut tx, w.album, &w.owner, "2026-07-12 12:00:00").await;
+        sqlx::query("UPDATE albums SET cover_asset_id = $2 WHERE id = $1")
+            .bind(w.album)
+            .bind(w.bobs)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        for passed_on in [true, false] {
+            if !passed_on {
+                let mut tx = begin(w.test_db.db(), w.home).await;
+                sqlx::query("DELETE FROM m_photos.album_grants")
+                    .execute(tx.conn())
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+            }
+            let (album, card, _) = read_as(&w, &w.owner).await;
+
+            // The owner's copy stands in while Bob's photo is shown to them; after that the
+            // choice does not count, and the copy it would have picked is one photo of many.
+            let cover = if passed_on { w.owners } else { newest };
+            assert_eq!(card["cover"], global_asset(cover), "{passed_on}");
+            assert_eq!(album["cover"], global_asset(cover), "{passed_on}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rest_and_mcp_agree_for_a_contributor() {
+        struct Call(Principal, TxScope);
+        impl stube_sdk::mcp::ToolCallCtx for Call {
+            fn principal(&self) -> &Principal {
+                &self.0
+            }
+            fn scope(&self) -> &TxScope {
+                &self.1
+            }
+            fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+            fn is_cancelled(&self) -> bool {
+                false
+            }
+        }
+        let w = contributed().await;
+        let scope = TxScope::for_job(w.home, "test");
+        let call = |who: &Principal| Call(who.clone(), TxScope::for_job(w.home, "test"));
+        let id = serde_json::json!({ "id": format!("stube:photos:album:{}", w.album) });
+        let named = serde_json::json!({
+            "id": format!("stube:photos:album:{}", w.album),
+            "assets": [global_asset(w.bobs)],
+        });
+        let tool = |who: &Principal, action: &'static str, args: serde_json::Value| {
+            let call = call(who);
+            let ctx = w.h.ctx.clone();
+            async move { crate::albums_mcp::call_tool(&ctx, &call, action, args).await }
+        };
+
+        let (rest, _, items) = read_as(&w, &w.bob).await;
+        let read = tool(&w.bob, "get_album", id.clone()).await.unwrap();
+        assert_eq!(without_read_time(read), without_read_time(rest));
+        let listed = tool(&w.bob, "list_album_assets", id.clone()).await.unwrap();
+        let listed: Vec<(String, String)> = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                (
+                    item["id"].as_str().unwrap().to_owned(),
+                    item["added_by"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(listed, items);
+
+        let removed = tool(&w.bob, "remove_from_album", named.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            removed["removed"],
+            serde_json::json!([global_asset(w.bobs)])
+        );
+        let added = tool(&w.bob, "add_to_album", named.clone()).await.unwrap();
+        // Bob holds it through a file he may not pass on.
+        assert_eq!(added["skipped"][0]["reason"], "forbidden");
+
+        let denied = tool(&w.carol, "add_to_album", named.clone())
+            .await
+            .unwrap_err();
+        let request =
+            crate::album_items::PhotosAddAssets::parse(br#"{"assets":["stube:photos:asset:x"]}"#)
+                .unwrap();
+        let rest =
+            crate::album_items::add_assets(&w.h.ctx, &scope, &w.carol, w.album, request, None)
+                .await
+                .unwrap_err();
+        assert_eq!((status(&denied), status(&rest)), (403, 403));
     }
 
     #[tokio::test]
@@ -2954,7 +3730,8 @@ pub(crate) mod tests {
         let tool = crate::albums_mcp::call_tool(&h.ctx, &call(&bob), "get_album", id.clone())
             .await
             .unwrap();
-        assert_eq!(tool, serde_json::to_value(&rest).unwrap());
+        let rest = serde_json::to_value(&rest).unwrap();
+        assert_eq!(without_read_time(tool), without_read_time(rest));
         let items =
             crate::albums_mcp::call_tool(&h.ctx, &call(&bob), "list_album_assets", id.clone())
                 .await
@@ -3006,5 +3783,663 @@ pub(crate) mod tests {
 
         assert_eq!(unshared.not_shown_to_others, None);
         assert_eq!(shared.not_shown_to_others, Some(1));
+    }
+
+    async fn seen(w: &Contributed, who: &Principal, through: time::OffsetDateTime) {
+        let scope = TxScope::for_job(w.home, "test");
+        crate::album_visits::mark_seen_in_own_tx(&w.h.ctx, &scope, who, w.album, through)
+            .await
+            .unwrap();
+    }
+
+    /// `(never_opened, new_count)` of the album on `who`'s list.
+    async fn marker(w: &Contributed, who: &Principal) -> (bool, i64) {
+        let (_, card, _) = read_as(w, who).await;
+        (
+            card["never_opened"].as_bool().unwrap(),
+            card["new_count"].as_i64().unwrap(),
+        )
+    }
+
+    fn later() -> time::OffsetDateTime {
+        time::OffsetDateTime::now_utc() + time::Duration::days(1)
+    }
+
+    /// The owner adds `count` new photos, which the album passes on.
+    async fn owner_adds(w: &Contributed, count: usize) -> Vec<Uuid> {
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        let mut added = Vec::new();
+        for _ in 0..count {
+            added.push(held(&mut tx, w.album, &w.owner, "2026-07-13 10:00:00").await);
+        }
+        share_album(&mut tx, &w.owner, w.album, &w.carol, &added).await;
+        tx.commit().await.unwrap();
+        added
+    }
+
+    #[tokio::test]
+    async fn a_shared_album_is_new_until_opened_and_then_counts_what_others_add() {
+        let w = contributed().await;
+
+        assert_eq!(marker(&w, &w.carol).await, (true, 0));
+        // The owner has nothing to open: what Bob added and the album shows is new to them.
+        assert_eq!(marker(&w, &w.owner).await, (false, 1));
+
+        seen(&w, &w.carol, later()).await;
+        seen(&w, &w.owner, later()).await;
+        seen(&w, &w.bob, later()).await;
+        assert_eq!(marker(&w, &w.carol).await, (false, 0));
+        assert_eq!(marker(&w, &w.owner).await, (false, 0));
+
+        owner_adds(&w, 2).await;
+
+        assert_eq!(marker(&w, &w.carol).await, (false, 2));
+        assert_eq!(marker(&w, &w.bob).await, (false, 2));
+        assert_eq!(marker(&w, &w.owner).await, (false, 0), "their own");
+    }
+
+    #[tokio::test]
+    async fn a_photo_removed_hidden_or_trashed_before_looking_does_not_count() {
+        let w = contributed().await;
+        seen(&w, &w.carol, later()).await;
+        let added = owner_adds(&w, 4).await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        sqlx::query("DELETE FROM m_photos.album_items WHERE asset_id = $1")
+            .bind(added[0])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        hide(&mut tx, added[1], &w.carol).await;
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(added[2])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(marker(&w, &w.carol).await, (false, 1));
+    }
+
+    #[tokio::test]
+    async fn the_count_stops_at_a_hundred() {
+        let w = contributed().await;
+        seen(&w, &w.carol, later()).await;
+        owner_adds(&w, 103).await;
+
+        assert_eq!(marker(&w, &w.carol).await, (false, 100));
+    }
+
+    async fn check(w: &Contributed) {
+        let scope = TxScope::for_job(w.home, "test");
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        crate::curation::check_album(&w.h.ctx, &mut tx, &scope, w.album, 1000)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Lets the owner pass `photo` on, as the curation check asks.
+    async fn may_pass_on(w: &Contributed, tx: &mut HouseholdTx, photo: Uuid) {
+        let file: Uuid = sqlx::query_scalar("SELECT file_id FROM m_photos.assets WHERE id = $1")
+            .bind(photo)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        let editor = TupleKey::new(
+            ObjectRef::new("files/file", file),
+            "editor",
+            SubjectRef::new("core/account", w.owner.account_id().unwrap().uuid()),
+        );
+        crate::test_support::engine()
+            .write(tx, &w.owner, &[TupleWrite::permanent(editor)], &[])
+            .await
+            .unwrap();
+    }
+
+    async fn granted_to_viewers(w: &Contributed) -> Vec<Uuid> {
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        crate::album_viewer::granted(&mut tx, w.album)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_photo_shown_only_after_the_look_counts() {
+        let w = contributed().await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        let photo = held(&mut tx, w.album, &w.owner, "2026-07-13 10:00:00").await;
+        may_pass_on(&w, &mut tx, photo).await;
+        tx.commit().await.unwrap();
+        // Carol looks before the curation check passes the photo on.
+        seen(&w, &w.carol, later()).await;
+        assert_eq!(marker(&w, &w.carol).await, (false, 0));
+
+        check(&w).await;
+
+        assert!(granted_to_viewers(&w).await.contains(&photo));
+        assert_eq!(marker(&w, &w.carol).await, (false, 1));
+    }
+
+    #[tokio::test]
+    async fn a_seen_photo_passed_on_again_is_not_new() {
+        let w = contributed().await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        may_pass_on(&w, &mut tx, w.owners).await;
+        tx.commit().await.unwrap();
+        check(&w).await;
+        seen(&w, &w.carol, later()).await;
+        for trashed in [true, false] {
+            let mut tx = begin(w.test_db.db(), w.home).await;
+            sqlx::query(
+                "UPDATE m_photos.assets SET trashed_at = CASE WHEN $2 THEN now() END WHERE id = $1",
+            )
+            .bind(w.owners)
+            .bind(trashed)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            check(&w).await;
+            assert_eq!(granted_to_viewers(&w).await.contains(&w.owners), !trashed);
+        }
+
+        assert_eq!(marker(&w, &w.carol).await, (false, 0));
+    }
+
+    #[tokio::test]
+    async fn looking_never_moves_back_or_into_the_future() {
+        let w = contributed().await;
+        seen(&w, &w.carol, later()).await;
+        // Clamped to now, so what comes next is still new; an older view changes nothing.
+        owner_adds(&w, 1).await;
+        assert_eq!(marker(&w, &w.carol).await, (false, 1));
+        seen(&w, &w.carol, later()).await;
+        seen(&w, &w.carol, time::OffsetDateTime::UNIX_EPOCH).await;
+        assert_eq!(marker(&w, &w.carol).await, (false, 0));
+    }
+
+    #[tokio::test]
+    async fn only_who_can_view_an_album_marks_it() {
+        let w = contributed().await;
+        let outsider = member(w.test_db.db(), w.home, "member").await;
+        let scope = TxScope::for_job(w.home, "test");
+
+        let refused =
+            crate::album_visits::mark_seen_in_own_tx(&w.h.ctx, &scope, &outsider, w.album, later())
+                .await;
+
+        assert_eq!(refused.unwrap_err().status(), http::StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn an_album_shared_again_is_new_again() {
+        let w = contributed().await;
+        seen(&w, &w.carol, later()).await;
+        let viewer = TupleKey::new(
+            ObjectRef::new("photos/album", w.album),
+            "viewer",
+            SubjectRef::new("core/account", w.carol.account_id().unwrap().uuid()),
+        );
+        let scope = TxScope::for_job(w.home, "test");
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        crate::test_support::engine()
+            .write(&mut tx, &w.owner, &[], std::slice::from_ref(&viewer))
+            .await
+            .unwrap();
+        crate::curation::check_album(&w.h.ctx, &mut tx, &scope, w.album, 1000)
+            .await
+            .unwrap();
+        share_album(&mut tx, &w.owner, w.album, &w.carol, &[w.owners]).await;
+        tx.commit().await.unwrap();
+
+        assert_eq!(marker(&w, &w.carol).await, (true, 0));
+    }
+    /// A photo the viewer hid is not listed, so the card neither counts nor shows it.
+    #[tokio::test]
+    async fn a_card_counts_and_covers_what_its_viewer_sees() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let carol = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let older = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-01 10:00:00").await;
+        let hidden = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-02 10:00:00").await;
+        let trip = album_of(&h, &mut tx, &owner, "Trip").await;
+        item(&mut tx, trip, older, &owner).await;
+        item(&mut tx, trip, hidden, &owner).await;
+        share_album(&mut tx, &owner, trip, &carol, &[older, hidden]).await;
+        hide(&mut tx, hidden, &carol).await;
+        tx.commit().await.unwrap();
+
+        let scope = TxScope::for_job(home, "test");
+        let every = AlbumsQuery {
+            filter: Some("all".to_owned()),
+            ..AlbumsQuery::default()
+        };
+        let page = super::list_albums(&h.ctx, &scope, &carol, &every)
+            .await
+            .unwrap();
+        let card = &page.items[0];
+        assert_eq!(card.count, 1);
+        assert_eq!(card.cover.as_deref(), Some(global_asset(older).as_str()));
+
+        let mut tx = begin(db, home).await;
+        let album = get(&h.ctx, &mut tx, &carol, trip).await.unwrap();
+        assert_eq!(album.cover.as_deref(), Some(global_asset(older).as_str()));
+    }
+
+    /// Every card and photo list of a household with all the kinds of album the list treats
+    /// differently. The expected lines were recorded from the list read album by album, so
+    /// that reading a page at once answers the same.
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one household with every kind of album"
+    )]
+    async fn a_page_of_mixed_albums_answers_as_each_album_alone_did() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let bob = member(db, home, "member").await;
+        let carol = member(db, home, "member").await;
+        let dave = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        // `p1`, `p2`, ... by the order the photos are made, which is also the order taken.
+        let mut photos: Vec<Uuid> = Vec::new();
+        for (n, who) in [
+            &owner, &owner, &owner, &owner, &bob, &bob, &bob, &owner, &owner, &owner, &owner,
+            &owner, &owner, &owner, &bob, &owner,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let taken = format!("2026-07-{:02} 10:00:00", n + 1);
+            photos.push(asset(&mut tx, who, Uuid::now_v7(), &taken).await);
+        }
+        let p = |n: usize| photos[n - 1];
+        // `p7` is Bob's copy of `p3`.
+        content_of(&mut tx, &[p(3), p(7)]).await;
+        // Two Live Photos: `p11` moves `p10`, and `p13` moves `p12`.
+        sqlx::query(
+            "UPDATE m_photos.assets SET space_id = $1, folder_path = 'Photos' WHERE id = ANY($2)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(vec![p(10), p(11), p(12), p(13)])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        for (still, clip) in [(p(10), p(11)), (p(12), p(13))] {
+            sqlx::query(
+                "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/quicktime', \
+                 file_etag = 'e', motion_of = $1 WHERE id = $2",
+            )
+            .bind(still)
+            .bind(clip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+
+        let private = album_of(&h, &mut tx, &owner, "Private").await;
+        for n in [1, 2] {
+            item(&mut tx, private, p(n), &owner).await;
+        }
+        let trip = album_of(&h, &mut tx, &owner, "Trip").await;
+        for n in [3, 4, 8, 9] {
+            item(&mut tx, trip, p(n), &owner).await;
+        }
+        for n in [5, 6, 7] {
+            item(&mut tx, trip, p(n), &bob).await;
+        }
+        share_album(
+            &mut tx,
+            &owner,
+            trip,
+            &carol,
+            &[p(3), p(4), p(5), p(7), p(8), p(9)],
+        )
+        .await;
+        share_album(&mut tx, &owner, trip, &bob, &[]).await;
+        let motion = album_of(&h, &mut tx, &owner, "Motion").await;
+        for n in [10, 11, 12, 13] {
+            item(&mut tx, motion, p(n), &owner).await;
+        }
+        share_album(&mut tx, &owner, motion, &carol, &[p(10), p(11), p(13)]).await;
+        let everyone = album_of(&h, &mut tx, &owner, "Everyone").await;
+        item(&mut tx, everyone, p(14), &owner).await;
+        share_album(&mut tx, &owner, everyone, &carol, &[p(14)]).await;
+        let empty = album_of(&h, &mut tx, &owner, "Empty").await;
+        share_album(&mut tx, &owner, empty, &carol, &[]).await;
+        let bobs = album_of(&h, &mut tx, &bob, "Bobs").await;
+        item(&mut tx, bobs, p(15), &bob).await;
+        item(&mut tx, bobs, p(16), &owner).await;
+        share_album(&mut tx, &bob, bobs, &owner, &[p(15), p(16)]).await;
+
+        let relation = |album, relation, subject| {
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("photos/album", album),
+                relation,
+                subject,
+            ))
+        };
+        let account =
+            |who: &Principal| SubjectRef::new("core/account", who.account_id().unwrap().uuid());
+        let household = SubjectRef::new("core/household", home.uuid()).with_relation("edit");
+        crate::test_support::engine()
+            .write(
+                &mut tx,
+                &owner,
+                &[relation(everyone, "viewer", household)],
+                &[],
+            )
+            .await
+            .unwrap();
+        crate::test_support::engine()
+            .write(
+                &mut tx,
+                &owner,
+                &[relation(trip, "contributor", account(&bob))],
+                &[],
+            )
+            .await
+            .unwrap();
+        for (album, cover) in [(trip, p(4)), (private, p(1))] {
+            sqlx::query("UPDATE m_photos.albums SET cover_asset_id = $2 WHERE id = $1")
+                .bind(album)
+                .bind(cover)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(p(8))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        hide(&mut tx, p(9), &carol).await;
+        // Carol and Bob opened `Trip` long ago, so the list counts for them.
+        for who in [&carol, &bob] {
+            sqlx::query(
+                "INSERT INTO m_photos.album_visits (household_id, account_id, album_id, \
+                 looked_at) VALUES (core.current_household(), $1, $2, 'epoch')",
+            )
+            .bind(who.account_id().unwrap().uuid())
+            .bind(trip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let label = |id: &str| {
+            let n = photos.iter().position(|photo| global_asset(*photo) == id);
+            format!("p{}", n.unwrap() + 1)
+        };
+        let scope = TxScope::for_job(home, "test");
+        let mut lines = Vec::new();
+        for (name, who) in [
+            ("owner", &owner),
+            ("bob", &bob),
+            ("carol", &carol),
+            ("dave", &dave),
+        ] {
+            let every = AlbumsQuery {
+                filter: Some("all".to_owned()),
+                ..AlbumsQuery::default()
+            };
+            let page = super::list_albums(&h.ctx, &scope, who, &every)
+                .await
+                .unwrap();
+            let mut cards: Vec<_> = page.items.iter().collect();
+            cards.sort_by(|a, b| a.title.cmp(&b.title));
+            for card in cards {
+                let id: Uuid = card.id.rsplit(':').next().unwrap().parse().unwrap();
+                let listed = crate::album_listing::list_album_assets(
+                    &h.ctx,
+                    &scope,
+                    who,
+                    id,
+                    &PageRequest {
+                        cursor: None,
+                        limit: None,
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+                let listed: Vec<String> = serde_json::to_value(listed.items)
+                    .unwrap()
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| label(item["id"].as_str().unwrap()))
+                    .collect();
+                lines.push(format!(
+                    "{name} {}: count {} cover {} shared {} {} never {:?} new {:?} [{}]",
+                    card.title,
+                    card.count,
+                    card.cover.as_deref().map_or("-".to_owned(), label),
+                    card.shared,
+                    card.role,
+                    card.never_opened.unwrap(),
+                    card.new_count.unwrap(),
+                    listed.join(" "),
+                ));
+            }
+        }
+        assert_eq!(lines.join("\n"), EXPECTED_MIXED);
+    }
+
+    const EXPECTED_MIXED: &str = "\
+        owner Bobs: count 2 cover p16 shared true viewer never true new 0 [p16 p15]\n\
+        owner Empty: count 0 cover - shared true owner never false new 0 []\n\
+        owner Everyone: count 1 cover p14 shared true owner never false new 0 [p14]\n\
+        owner Motion: count 2 cover p12 shared true owner never false new 0 [p12 p10]\n\
+        owner Private: count 2 cover p1 shared false owner never false new 0 [p2 p1]\n\
+        owner Trip: count 4 cover p4 shared true owner never false new 1 [p9 p5 p4 p3]\n\
+        bob Bobs: count 2 cover p16 shared true owner never false new 1 [p16 p15]\n\
+        bob Everyone: count 1 cover p14 shared true viewer never true new 0 [p14]\n\
+        bob Trip: count 5 cover p4 shared true contributor never false new 2 [p9 p7 p6 p5 p4]\n\
+        carol Empty: count 0 cover - shared true viewer never true new 0 []\n\
+        carol Everyone: count 1 cover p14 shared true viewer never true new 0 [p14]\n\
+        carol Motion: count 2 cover p13 shared true viewer never true new 0 [p13 p10]\n\
+        carol Trip: count 4 cover p4 shared true viewer never false new 4 [p7 p5 p4 p3]\n\
+        dave Everyone: count 1 cover p14 shared true viewer never true new 0 [p14]";
+
+    /// `who`'s page of the album: the ids marked new, `totals` and the next cursor.
+    async fn marks(
+        w: &Contributed,
+        who: &Principal,
+        limit: Option<u32>,
+        cursor: Option<String>,
+        since: Option<&str>,
+    ) -> Result<(Vec<String>, serde_json::Value, Option<String>), Problem> {
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        let page = crate::album_listing::list_assets_since(
+            &w.h.ctx,
+            &mut tx,
+            who,
+            w.album,
+            &PageRequest { cursor, limit },
+            since,
+            MAX_SET,
+        )
+        .await?;
+        tx.commit().await.unwrap();
+        let marked = page
+            .items
+            .into_iter()
+            .filter(|item| item.is_new == Some(true))
+            .map(|item| item.id)
+            .collect();
+        Ok((
+            marked,
+            serde_json::to_value(page.totals).unwrap(),
+            page.next_cursor,
+        ))
+    }
+
+    fn globals(ids: &[Uuid]) -> BTreeSet<String> {
+        ids.iter()
+            .map(|id| format!("stube:photos:asset:{id}"))
+            .collect()
+    }
+
+    fn set(ids: &[String]) -> BTreeSet<String> {
+        ids.iter().cloned().collect()
+    }
+
+    #[tokio::test]
+    async fn an_album_marks_as_many_photos_as_the_list_counts() {
+        let w = contributed().await;
+
+        let (marked, totals, _) = marks(&w, &w.carol, None, None, None).await.unwrap();
+        assert!(marked.is_empty(), "never opened marks nothing");
+        assert_eq!(
+            (totals["new"].as_i64(), totals["never_opened"].as_bool()),
+            (Some(0), Some(true))
+        );
+        assert!(totals.get("new_since").is_none());
+        let (marked, totals, _) = marks(&w, &w.owner, None, None, None).await.unwrap();
+        assert_eq!(
+            i64::try_from(marked.len()).unwrap(),
+            marker(&w, &w.owner).await.1
+        );
+        assert_eq!(
+            (totals["new"].as_i64(), totals["never_opened"].as_bool()),
+            (Some(1), Some(false))
+        );
+
+        seen(&w, &w.carol, later()).await;
+        seen(&w, &w.owner, later()).await;
+        seen(&w, &w.bob, later()).await;
+        let added = owner_adds(&w, 2).await;
+
+        for viewer in [&w.carol, &w.bob] {
+            let (marked, totals, _) = marks(&w, viewer, None, None, None).await.unwrap();
+            assert_eq!(set(&marked), globals(&added));
+            assert_eq!(totals["new"].as_i64(), Some(marker(&w, viewer).await.1));
+        }
+        let (marked, totals, _) = marks(&w, &w.owner, None, None, None).await.unwrap();
+        assert!(marked.is_empty(), "their own");
+        assert_eq!(totals["new"].as_i64(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn a_visit_keeps_its_marks_after_the_album_is_seen() {
+        let w = contributed().await;
+        seen(&w, &w.carol, later()).await;
+        // Back to now, so what follows is after the look.
+        looked_now(&w, &w.carol).await;
+        let added = owner_adds(&w, 2).await;
+
+        let (first, totals, cursor) = marks(&w, &w.carol, Some(1), None, None).await.unwrap();
+        let since = totals["new_since"].as_str().unwrap().to_owned();
+        seen(&w, &w.carol, later()).await;
+        let (second, _, _) = marks(&w, &w.carol, Some(1), cursor, None).await.unwrap();
+
+        assert_eq!(set(&[first, second].concat()), globals(&added));
+        // Another device, after the first one looked.
+        let (other, totals, _) = marks(&w, &w.carol, None, None, None).await.unwrap();
+        assert_eq!(other, Vec::<String>::new());
+        assert_eq!(totals["new"].as_i64(), Some(0));
+        // The open window reads again from the start.
+        let (again, totals, _) = marks(&w, &w.carol, None, None, Some(&since)).await.unwrap();
+        assert_eq!(set(&again), globals(&added));
+        assert_eq!(totals["new_since"].as_str(), Some(since.as_str()));
+    }
+
+    #[tokio::test]
+    async fn an_owner_who_never_looked_can_count_from_the_start_again() {
+        let w = contributed().await;
+        let (first, totals, _) = marks(&w, &w.owner, None, None, None).await.unwrap();
+        let since = totals["new_since"].as_str().unwrap().to_owned();
+        seen(&w, &w.owner, later()).await;
+
+        let (again, _, _) = marks(&w, &w.owner, None, None, Some(&since)).await.unwrap();
+
+        assert_eq!(first.len(), 1);
+        assert_eq!(again, first);
+    }
+
+    #[tokio::test]
+    async fn a_photo_added_during_a_visit_is_marked_and_a_gone_one_is_not() {
+        let w = contributed().await;
+        looked_now(&w, &w.carol).await;
+        let added = owner_adds(&w, 4).await;
+        let (_, totals, _) = marks(&w, &w.carol, None, None, None).await.unwrap();
+        let since = totals["new_since"].as_str().unwrap().to_owned();
+        seen(&w, &w.carol, later()).await;
+        let during = owner_adds(&w, 1).await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        sqlx::query("DELETE FROM m_photos.album_items WHERE asset_id = $1")
+            .bind(added[0])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        hide(&mut tx, added[1], &w.carol).await;
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(added[2])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let (marked, totals, _) = marks(&w, &w.carol, None, None, Some(&since)).await.unwrap();
+
+        assert_eq!(set(&marked), globals(&[added[3], during[0]]));
+        assert_eq!(totals["new"].as_i64(), Some(2));
+    }
+
+    #[tokio::test]
+    async fn the_number_stops_at_a_hundred_and_every_new_photo_is_marked() {
+        let w = contributed().await;
+        looked_now(&w, &w.carol).await;
+        owner_adds(&w, 103).await;
+
+        let (marked, totals, _) = marks(&w, &w.carol, Some(200), None, None).await.unwrap();
+
+        assert_eq!((marked.len(), totals["new"].as_i64()), (103, Some(100)));
+    }
+
+    #[tokio::test]
+    async fn a_cursor_from_before_there_were_marks_still_pages_without_them() {
+        let w = contributed().await;
+        looked_now(&w, &w.carol).await;
+        owner_adds(&w, 2).await;
+        let (_, _, cursor) = marks(&w, &w.carol, Some(1), None, None).await.unwrap();
+        let old = crate::album_listing::tests::without_reference(
+            &w.h,
+            &w.carol,
+            w.album,
+            &cursor.unwrap(),
+        );
+
+        let (marked, _, _) = marks(&w, &w.carol, Some(1), Some(old), None).await.unwrap();
+
+        assert_eq!(marked, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_new_since_that_is_no_past_time_is_refused() {
+        let w = contributed().await;
+        let future = later()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        for since in ["yesterday", future.as_str()] {
+            let refused = marks(&w, &w.carol, None, None, Some(since))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.status().as_u16(), 400, "{since}");
+        }
+    }
+
+    /// `who` looked just now, by the database's clock.
+    async fn looked_now(w: &Contributed, who: &Principal) {
+        seen(w, who, time::OffsetDateTime::now_utc()).await;
     }
 }

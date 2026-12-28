@@ -23,6 +23,27 @@ class FakeSharer implements PhotosCopySharer {
   /// Holds the sheet open until completed, when set.
   Completer<void>? gate;
 
+  /// Where a test keeps the temporary copies, when it needs to say.
+  Directory? root;
+
+  /// What each sheet for several copies was offered.
+  final sheets = <List<({PhotosCopyFile file, List<int> bytes})>>[];
+
+  @override
+  Future<PhotosCopyShareOutcome> shareAll(
+    List<PhotosCopyFile> files, {
+    Rect? origin,
+  }) async {
+    sheets.add([
+      for (final file in files)
+        (file: file, bytes: await File(file.path).readAsBytes()),
+    ]);
+    await gate?.future;
+    final failure = error;
+    if (failure != null) throw failure;
+    return outcome;
+  }
+
   @override
   Future<PhotosCopyShareOutcome> share(
     PhotosCopyFile file, {

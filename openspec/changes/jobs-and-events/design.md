@@ -322,7 +322,7 @@ Maintenance loop, every process, every 1 s, each step in its own `InstanceTx` in
 
 **Shutdown.** On SIGTERM: stop the claim loops, fire `cancelled()` on all running handlers, and wait `[jobs] shutdown_grace` (30 s) while heartbeats continue. Then `UPDATE … SET state='pending', attempt=attempt-1, claim_token=NULL WHERE claim_token = ANY($mine) AND state='running'`.
 
-**`stube worker --queues ml,media [--concurrency N]`** builds the same registry, runs claim loops for those queues only, and serves the admin listener (`/metrics`, `/healthz`) but no public API. It never runs the sequencer, the dispatcher or the SSE hub. The server skips queues configured `run_in = "worker"`. Job handlers may raise `statement_timeout` per transaction. They must not hold one transaction open for the whole job.
+**`stube worker --queues ml,media [--concurrency N]`** builds the same registry, runs claim loops for those queues only, and serves the admin listener (`/metrics`, `/healthz`) but no public API. It never runs the sequencer, the dispatcher or the SSE hub. The server skips queues configured `run_in = "worker"`. Two queues belong to the server: `core-events` (snapshot backfill) and `core-uploads` (upload expiry). Configuring either for a worker is a startup error in both processes. Job handlers may raise `statement_timeout` per transaction. They must not hold one transaction open for the whole job.
 
 ### D6. Job admin API
 

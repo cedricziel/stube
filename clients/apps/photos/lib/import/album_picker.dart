@@ -9,8 +9,8 @@ import 'destination_rules.dart';
 /// the album words, the warning and the "I understand" box are one thing.
 ///
 /// It reads nothing but the names in the warning of a shared album: [offer] is what the own-albums list said (null while it is being read),
-/// [broken] says the read failed. A chosen album shows its warning and asks for the acknowledgement
-/// again, whichever album it is.
+/// [broken] says the read failed. A chosen album shows its warning directly under itself, scrolled
+/// into view, and asks for the acknowledgement again, whichever album it is.
 class AlbumPicker extends StatelessWidget {
   /// A picker over [offer], with [destination] chosen now.
   const AlbumPicker({
@@ -70,38 +70,86 @@ class AlbumPicker extends StatelessWidget {
             ),
           ),
         for (final listing in offer?.albums ?? const <AlbumListing>[])
-          if (listing.id != without)
+          if (listing.id != without) ...<Widget>[
             ListTile(
               key: ValueKey('share-album-${listing.id}'),
               title: Text(listing.name ?? 'Album'),
+              subtitle: listing.role == 'owner'
+                  ? null
+                  : const Text('Shared with you'),
               selected: destination.albumId == listing.id,
               onTap: () => onChoose(offer!.choose(listing.id)!),
             ),
-        if (destination is AlbumDestination)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                AudienceMessage(
-                  key: ValueKey('share-audience-${destination.albumId}'),
-                  offer: offer!,
-                  destination: destination,
+            if (destination is AlbumDestination &&
+                destination.albumId == listing.id)
+              _InView(
+                key: ValueKey('share-warning-${listing.id}'),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      AudienceMessage(
+                        key: ValueKey('share-audience-${destination.albumId}'),
+                        offer: offer!,
+                        destination: destination,
+                      ),
+                      CheckboxListTile(
+                        key: const ValueKey('share-ack'),
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: const Text('I understand'),
+                        value: acknowledged,
+                        onChanged: (v) => onAcknowledged(v ?? false),
+                      ),
+                    ],
+                  ),
                 ),
-                CheckboxListTile(
-                  key: const ValueKey('share-ack'),
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('I understand'),
-                  value: acknowledged,
-                  onChanged: (v) => onAcknowledged(v ?? false),
-                ),
-              ],
-            ),
-          ),
+              ),
+          ],
       ],
     );
   }
+}
+
+/// Scrolls its [child] into view when it appears, and again when it grows, as a warning does
+/// once its names are read. One taller than the view shows its end, where the box is.
+class _InView extends StatefulWidget {
+  const _InView({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  State<_InView> createState() => _InViewState();
+}
+
+class _InViewState extends State<_InView> {
+  @override
+  void initState() {
+    super.initState();
+    _show();
+  }
+
+  void _show() => WidgetsBinding.instance.addPostFrameCallback((_) async {
+    // The start first: the warning of an album chosen before may have moved this one up.
+    for (final policy in const [
+      ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+    ]) {
+      if (!mounted) return;
+      await Scrollable.ensureVisible(context, alignmentPolicy: policy);
+    }
+  });
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<SizeChangedLayoutNotification>(
+        onNotification: (_) {
+          _show();
+          return true;
+        },
+        child: SizeChangedLayoutNotifier(child: widget.child),
+      );
 }
 
 /// The audience warning of a chosen album. For a shared one it starts with the plain words and

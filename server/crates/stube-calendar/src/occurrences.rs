@@ -1,0 +1,390 @@
+//! Which events happen in a time range, and on which days.
+use crate::{Store, database_error, postgres_seconds};
+use axum::{
+    Json,
+    extract::{Query, State, rejection::QueryRejection},
+    routing::get,
+};
+use futures_util::TryStreamExt as _;
+use http::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::time::Duration;
+use stube_ical::{Budget, Occurrence, Window};
+use stube_sdk::{
+    CoreProblem, FieldError, ModuleCtx, Principal, Problem, RouteSpec,
+    db::sqlx,
+    http::HouseholdPrincipal,
+    mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec},
+    openapi::{
+        PartialSchema as _,
+        openapi::{
+            Content, Ref, Required, Response as ApiResponse,
+            path::{OperationBuilder, ParameterIn},
+            schema::{ObjectBuilder, Schema, Type},
+        },
+    },
+    page::{PageRequest, query_fingerprint},
+};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+const PATH: &str = "/occurrences";
+const OP: &str = "occurrences";
+/// Events go to a blocking thread in groups, so that none waits for all the text.
+const GROUP_BYTES: usize = 1 << 20;
+const GROUP_EVENTS: usize = 100;
+/// More days than this are not useful in one answer, and have to stay in memory.
+const MAX_FOUND: usize = 20_000;
+
+/// A stored event as a range query sees it.
+#[derive(sqlx::FromRow)]
+pub(crate) struct Stored {
+    pub(crate) id: Uuid,
+    etag: Uuid,
+    pub(crate) payload: String,
+}
+
+/// What a range query found before it finished or ran out of budget.
+pub(crate) struct Scan<T> {
+    pub(crate) found: Vec<T>,
+    /// The last event that was read when others are left.
+    pub(crate) stopped_after: Option<Uuid>,
+}
+
+/// The work that one answer may cost.
+pub(crate) fn budget() -> Budget {
+    Budget::new(Duration::from_secs(2), 64 << 20)
+}
+
+impl Store {
+    /// Reads every event that can happen in the window, away from the request threads.
+    pub(crate) async fn scan<T: Send + 'static>(
+        &mut self,
+        window: &Window,
+        mut budget: Budget,
+        read: fn(&Stored, &Window, &Budget) -> Vec<T>,
+    ) -> Result<Scan<T>, Problem> {
+        let (from, to) = window.seconds();
+        let mut rows = sqlx::query_as::<_, Stored>(
+            "SELECT id,etag,payload FROM events
+             WHERE household_id=$1 AND (NOT indexed OR first_start IS NULL
+               OR (first_start < to_timestamp($3)
+                   AND (last_end IS NULL OR last_end > to_timestamp($2))))
+             ORDER BY id",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(postgres_seconds(from))
+        .bind(postgres_seconds(to))
+        .fetch(self.tx.conn());
+        let mut found = Vec::new();
+        let mut last = Uuid::nil();
+        loop {
+            let mut group = Vec::new();
+            let mut bytes = 0;
+            while bytes < GROUP_BYTES && group.len() < GROUP_EVENTS {
+                let Some(row) = rows.try_next().await.map_err(database_error)? else {
+                    break;
+                };
+                bytes += row.payload.len();
+                group.push(row);
+            }
+            if group.is_empty() {
+                return Ok(Scan {
+                    found,
+                    stopped_after: None,
+                });
+            }
+            let window = window.clone();
+            let complete;
+            (found, last, budget, complete) = tokio::task::spawn_blocking(move || {
+                for event in group {
+                    if found.len() >= MAX_FOUND || !budget.take(&event.payload) {
+                        return (found, last, budget, false);
+                    }
+                    found.extend(read(&event, &window, &budget));
+                    last = event.id;
+                }
+                (found, last, budget, true)
+            })
+            .await
+            .map_err(|_| Problem::core(CoreProblem::Internal))?;
+            if !complete {
+                return Ok(Scan {
+                    found,
+                    stopped_after: Some(last),
+                });
+            }
+        }
+    }
+}
+
+/// One day on which an event happens.
+#[derive(Debug, Serialize, ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one day, as the API names them"
+)]
+struct CalendarOccurrence {
+    /// The event's global ID. All days of a series share it.
+    id: String,
+    /// The global ID of its calendar.
+    calendar: String,
+    /// The revision to send in `If-Match`.
+    etag: String,
+    title: String,
+    #[schema(required)]
+    place: Option<String>,
+    /// A date for an all-day event, else a time with the offset in the requested zone.
+    start: String,
+    /// Not part of the event any more: for an all-day event, the day after its last.
+    end: String,
+    all_day: bool,
+    /// Whether the event has other days.
+    repeats: bool,
+    /// Whether this day differs from its series.
+    changed: bool,
+    /// Which day of the series this is. It stays the same when the day is moved.
+    #[schema(required)]
+    recurrence_id: Option<String>,
+    /// The event repeats too often to list its days. This is its first one, which can be
+    /// before the range.
+    too_often: bool,
+}
+
+/// The days in a time range, in order of start.
+#[derive(Debug, Serialize, ToSchema)]
+struct CalendarOccurrences {
+    items: Vec<CalendarOccurrence>,
+    #[schema(required)]
+    next_cursor: Option<String>,
+    /// Some events are missing: the range needs too much work, or an event cannot be read.
+    incomplete: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Selection {
+    from: String,
+    to: String,
+    time_zone: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calendar: Option<String>,
+    #[serde(flatten)]
+    page: PageRequest,
+}
+
+/// The place of a day between the others.
+type Key = (i64, bool, Uuid, Option<String>);
+
+fn read(
+    event: &Stored,
+    window: &Window,
+    budget: &Budget,
+) -> Vec<Option<(Key, CalendarOccurrence)>> {
+    let Some(days) = stube_ical::occurrences(&event.payload, window, budget) else {
+        return vec![None];
+    };
+    days.into_iter()
+        .map(|day| Some(describe(event, window, day)))
+        .collect()
+}
+
+fn describe(event: &Stored, window: &Window, day: Occurrence) -> (Key, CalendarOccurrence) {
+    let all_day = matches!(day.start, stube_ical::Moment::Day(_));
+    let key = (
+        day.at.as_millisecond(),
+        !all_day,
+        event.id,
+        day.recurrence_id.clone(),
+    );
+    let occurrence = CalendarOccurrence {
+        id: format!("stube:calendar:event:{}", event.id),
+        calendar: String::new(),
+        etag: format!("\"{}\"", event.etag),
+        title: day.title,
+        place: day.place,
+        start: window.show(day.start),
+        end: window.show(day.end),
+        all_day,
+        repeats: day.repeats,
+        changed: day.changed,
+        recurrence_id: day.recurrence_id,
+        too_often: day.too_often,
+    };
+    (key, occurrence)
+}
+
+fn invalid(error: &impl ToString) -> Problem {
+    Problem::validation([FieldError::new("", error.to_string())])
+}
+
+async fn occurrences(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    query: &Selection,
+) -> Result<CalendarOccurrences, Problem> {
+    let mut store = Store::open(ctx, principal, false).await?;
+    let window = Window::days(&query.from, &query.to, &query.time_zone).ok_or_else(|| {
+        invalid(&"from and to are dates, at most 400 days apart, and time_zone is an IANA name")
+    })?;
+    // Every event is in the shared calendar until members have one of their own.
+    let calendar = match &query.calendar {
+        Some(calendar) => store.calendar(ctx, principal, "view", calendar).await?,
+        None => store.shared_calendar(ctx, principal).await?,
+    };
+    let calendar = crate::calendars::global(calendar);
+    let fingerprint = query_fingerprint(query)?;
+    let after: Option<Key> = match &query.page.cursor {
+        Some(cursor) => {
+            let key = ctx.cursors().open(principal, OP, fingerprint, cursor)?;
+            Some(serde_json::from_value(key).map_err(|e| invalid(&e))?)
+        }
+        None => None,
+    };
+    let scan = store.scan(&window, budget(), read).await?;
+    store.commit().await?;
+    let mut incomplete = scan.stopped_after.is_some();
+    let mut days: Vec<_> = scan
+        .found
+        .into_iter()
+        .filter_map(|day| {
+            incomplete |= day.is_none();
+            day
+        })
+        .collect();
+    days.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let mut days = days
+        .into_iter()
+        .skip_while(|(key, _)| after.as_ref().is_some_and(|after| key <= after));
+    let limit = query.page.limit() as usize;
+    let mut last = None;
+    let items: Vec<_> = days
+        .by_ref()
+        .take(limit)
+        .map(|(key, mut day)| {
+            last = Some(key);
+            day.calendar.clone_from(&calendar);
+            day
+        })
+        .collect();
+    let next_cursor = match (days.next(), last) {
+        (Some(_), Some(last)) => {
+            Some(
+                ctx.cursors()
+                    .seal(principal, OP, fingerprint, &json!(last))?,
+            )
+        }
+        _ => None,
+    };
+    Ok(CalendarOccurrences {
+        items,
+        next_cursor,
+        incomplete,
+    })
+}
+
+async fn list(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    query: Result<Query<Selection>, QueryRejection>,
+) -> Result<Json<CalendarOccurrences>, Problem> {
+    // Access comes before the question, so that a guest learns nothing from errors.
+    let query = match query {
+        Ok(Query(query)) => query,
+        Err(error) => {
+            Store::open(&ctx, &p, false).await?;
+            return Err(invalid(&error));
+        }
+    };
+    occurrences(&ctx, &p, &query).await.map(Json)
+}
+
+pub(super) async fn call(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    args: Value,
+) -> Result<Value, Problem> {
+    let query = serde_json::from_value(args).map_err(|e| invalid(&e))?;
+    Ok(json!(occurrences(ctx, principal, &query).await?))
+}
+
+pub(super) fn route() -> RouteSpec {
+    let schemas = crate::api::components([
+        ("CalendarOccurrence", CalendarOccurrence::schema()),
+        ("CalendarOccurrences", CalendarOccurrences::schema()),
+    ]);
+    let mut response = ApiResponse::new("The days in order of start");
+    response.content.insert(
+        "application/json".into(),
+        Content::new(Some(Ref::from_schema_name("CalendarOccurrences"))).into(),
+    );
+    let mut operation = OperationBuilder::new()
+        .operation_id(Some("listCalendarOccurrences"))
+        .tag("calendar")
+        .description(Some("Each day on which a shared event happens"))
+        .response("200", response);
+    for (name, required, description) in [
+        ("from", Required::True, "The first day, as in 2027-03-01"),
+        (
+            "to",
+            Required::True,
+            "The day after the last one, at most 400 days later",
+        ),
+        (
+            "time_zone",
+            Required::True,
+            "The IANA time zone for days and all-day events",
+        ),
+        (
+            "calendar",
+            Required::False,
+            "The global ID of one calendar. All that the caller can read when left out",
+        ),
+        (
+            "cursor",
+            Required::False,
+            "The next_cursor of the page before",
+        ),
+        (
+            "limit",
+            Required::False,
+            "Days for each page, 50 by default, at most 200",
+        ),
+    ] {
+        let mut parameter = crate::api::parameter(name, ParameterIn::Query, required);
+        parameter.description = Some(description.into());
+        if name == "limit" {
+            let number = ObjectBuilder::new().schema_type(Type::Integer).build();
+            parameter.schema = Some(Schema::Object(number).into());
+        }
+        operation = operation.parameter(parameter);
+    }
+    RouteSpec::new(1, Method::GET, PATH, get(list), operation.build()).with_components(schemas)
+}
+
+pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "list_occurrences",
+        "List household events by day",
+        "List each day on which a shared event happens between two dates, in order of start, with title, place and times. Use this to answer what happens today, this week or this month. When incomplete is true, some events are missing.",
+    )
+    .input_schema(json!({"type":"object","properties":{
+        "from":{"type":"string","description":"The first day, as in 2027-03-01"},
+        "to":{"type":"string","description":"The day after the last one, at most 400 days later"},
+        "time_zone":{"type":"string","description":"The person's IANA time zone, as in Europe/Berlin"},
+        "calendar":{"type":"string","description":"The ID of one calendar from calendar_list_calendars. All when left out"},
+        "cursor":{"type":"string"},
+        "limit":{"type":"integer","minimum":1,"maximum":200}},
+        "required":["from","to","time_zone"],"additionalProperties":false}))
+    .output_schema(crate::api::inline(
+        "CalendarOccurrences",
+        &[
+            ("CalendarOccurrences", CalendarOccurrences::schema()),
+            ("CalendarOccurrence", CalendarOccurrence::schema()),
+        ],
+    ))
+    .output_trust(OutputTrust::UserControlled)
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .rest_counterpart("GET", PATH)
+    .build()
+}

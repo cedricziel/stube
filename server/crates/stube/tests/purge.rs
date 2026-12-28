@@ -101,6 +101,7 @@ async fn households() -> (TestDb, HouseholdId, HouseholdId) {
             stube_gateway::migrations(),
             stube_jobs::migrations(),
             stube_search::migrations(),
+            stube_notify::migrations(),
             MigrationSource::module("notes", NOTES_MIGRATIONS),
         ],
     )

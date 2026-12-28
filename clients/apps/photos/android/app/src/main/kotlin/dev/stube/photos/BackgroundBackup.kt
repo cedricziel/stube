@@ -220,6 +220,10 @@ object BackgroundBackup {
                 cancel(context)
                 result.success(null)
             }
+            "scheduleShares" -> {
+                ShareWork.schedule(context, call.argument<Boolean>("anyNetwork") ?: false)
+                result.success(null)
+            }
             "yield" -> result.success(BackupWorker.yieldRuns())
             else -> result.notImplemented()
         }

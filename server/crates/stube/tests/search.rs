@@ -36,6 +36,31 @@ mod http {
             item["id"].as_str().unwrap().parse().unwrap()
         }
 
+        /// The refold job reindexes a household that holds rows of an older index version, and
+        /// that sweep deletes rows no module lists; a seeded note must not look old to it.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_seeded_note_is_in_the_current_index_version() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            f.seed_search_note("Invoice", "household invoice text")
+                .await;
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+
+            let old: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM core.search_documents WHERE fold < $1")
+                    .bind(stube_search::INDEX_FOLD)
+                    .fetch_one(tx.conn())
+                    .await
+                    .unwrap();
+
+            assert_eq!(old, 0);
+            f.stop().await;
+        }
+
         #[tokio::test(flavor = "multi_thread")]
         async fn search_returns_visible_items() {
             let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
@@ -285,6 +310,771 @@ mod http {
 
         #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
+        async fn text_file_with_a_nul_character_is_found_by_name_and_content() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+
+            // A UTF-16 text file read as UTF-8 carries a NUL after every letter.
+            let german = create_markdown(
+                &f,
+                &token,
+                &root,
+                "Entwurf Mietvertrag.txt",
+                "K\0a\0u\0t\0i\0o\0n\0",
+            );
+            let english = create_markdown(
+                &f,
+                &token,
+                &root,
+                "Contract Rent.txt",
+                "d\0e\0p\0o\0s\0i\0t\0",
+            );
+            wait_for_document(&f, "files/file", german, true, "created").await;
+            wait_for_document(&f, "files/file", english, true, "created").await;
+
+            for (word, id) in [
+                ("entwurf", german),
+                ("kaution", german),
+                ("contract", english),
+                ("deposit", english),
+            ] {
+                let files = f.rest(
+                    &token,
+                    "GET",
+                    &format!("/api/files/v1/search?q={word}"),
+                    None,
+                );
+                assert_eq!(files.status, 200, "{word}: {}", files.text);
+                assert_eq!(
+                    files.body["items"][0]["id"],
+                    format!("stube:files:file:{id}"),
+                    "Files search for {word}: {}",
+                    files.text
+                );
+                let global = f.rest(&token, "GET", &format!("/api/v1/search?query={word}"), None);
+                assert_eq!(global.status, 200, "{word}: {}", global.text);
+                assert_eq!(
+                    global.body["items"][0]["id"],
+                    format!("stube:files:file:{id}"),
+                    "global search for {word}: {}",
+                    global.text
+                );
+            }
+            // A query with a NUL is a query, not a server error.
+            let nul_query = f.rest(&token, "GET", "/api/v1/search?query=entwurf%00", None);
+            assert_eq!(nul_query.status, 200, "{}", nul_query.text);
+            assert_eq!(nul_query.body["items"].as_array().map(Vec::len), Some(1));
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_household_with_nothing_old_gets_no_automatic_reindex() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let id = create_markdown(&f, &token, &root, "Notiz.txt", "Hinweis");
+            wait_for_document(&f, "files/file", id, true, "created").await;
+            promote_admin(&f, f.home).await;
+            let manager = f.token("user", "core:write core:admin", "/api", f.home);
+
+            // The refold job comes due while the household is new, as at a five-minute mark.
+            let job = enqueue_refold(&f).await;
+            wait_for_job_succeeded(&f, job).await;
+
+            assert_eq!(search_run_count(&f, f.home).await, 0);
+            let started = f.rest(&manager, "POST", "/api/v1/search/reindex", Some(json!({})));
+            assert_eq!(started.status, 202, "{}", started.text);
+            assert_eq!(search_run_count(&f, f.home).await, 1);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn files_that_never_got_indexed_come_back_without_a_manual_reindex() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let id = create_markdown(
+                &f,
+                &token,
+                &root,
+                "Entwurf Mietvertrag.txt",
+                "K\0a\0u\0t\0i\0o\0n\0",
+            );
+            wait_for_document(&f, "files/file", id, true, "created").await;
+            // What an instance upgraded from before the NUL fix holds: the file, and no
+            // search document, because its submission failed ten times.
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query("DELETE FROM core.search_documents WHERE object_id = $1")
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(hit_ids(&f, &token, "kaution"), Vec::<String>::new());
+            // And a document indexed the old way (`fold = 1`), which is what makes the
+            // refold job reindex the household.
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv) \
+                 SELECT $1, gen_random_uuid(), 'files/file', 1, 'Notiz.txt', 'Hinweis', \
+                        'simple', '{}', now(), now(), generation, \
+                        to_tsvector('simple', 'Notiz.txt Hinweis') \
+                 FROM core.search_settings WHERE household_id = core.current_household()",
+            )
+            .bind(f.home)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            enqueue_refold(&f).await;
+
+            wait_for_document(&f, "files/file", id, true, "reindexed after the upgrade").await;
+            let expected = vec![format!("stube:files:file:{id}")];
+            assert_eq!(hit_ids(&f, &token, "kaution"), expected);
+            assert_eq!(hit_ids(&f, &token, "entwurf"), expected);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        /// The recurring refold job coming due, as it does within five minutes of an
+        /// upgrade: one is enqueued beside the household's last index job.
+        async fn enqueue_refold(f: &Fixture) -> uuid::Uuid {
+            let job = uuid::Uuid::now_v7();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let queue: String = sqlx::query_scalar(
+                "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, \
+                                        priority, vstart, state, max_attempts) \
+                 SELECT $2, household_id, queue, 'core.search-refold', module, '{}', \
+                        priority, vstart, 'pending', max_attempts \
+                 FROM core.jobs WHERE household_id = $1 AND kind = 'core.search-index' \
+                 ORDER BY created_at DESC LIMIT 1 \
+                 RETURNING queue",
+            )
+            .bind(f.home)
+            .bind(job)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query("SELECT pg_notify('core_jobs', $1)")
+                .bind(queue)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            job
+        }
+
+        /// Enqueues the job that starts the reindexes of source versions that rose, as the
+        /// scheduler would.
+        #[cfg(feature = "files")]
+        async fn enqueue_versions_job(f: &Fixture) -> uuid::Uuid {
+            let job = uuid::Uuid::now_v7();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
+                 VALUES ($2, $1, 'default', 'core.search-versions', 'core', '{}', 'pending')",
+            )
+            .bind(f.home)
+            .bind(job)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query("SELECT pg_notify('core_jobs', 'default')")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            job
+        }
+
+        #[cfg(feature = "files")]
+        async fn wait_for_job_succeeded(f: &Fixture, job: uuid::Uuid) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let mut tx = f.db().instance_tx().await.unwrap();
+                let state: String =
+                    sqlx::query_scalar("SELECT state::text FROM core.jobs WHERE id = $1")
+                        .bind(job)
+                        .fetch_one(tx.conn())
+                        .await
+                        .unwrap();
+                tx.commit().await.unwrap();
+                if state == "succeeded" {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the refold job is still {state}"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+
+        #[cfg(feature = "files")]
+        /// The ids of the hits of `query` in Files search and in global search, in the
+        /// order each returns them; the two must agree.
+        fn hit_ids(f: &Fixture, token: &str, query: &str) -> Vec<String> {
+            let encoded: String = query
+                .bytes()
+                .map(|byte| {
+                    if byte.is_ascii_alphanumeric() {
+                        char::from(byte).to_string()
+                    } else {
+                        format!("%{byte:02X}")
+                    }
+                })
+                .collect();
+            let ids = |path: String| -> Vec<String> {
+                let response = f.rest(token, "GET", &path, None);
+                assert_eq!(response.status, 200, "{path}: {}", response.text);
+                response.body["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| item["id"].as_str().unwrap().to_owned())
+                    .collect()
+            };
+            let files = ids(format!("/api/files/v1/search?q={encoded}"));
+            let global = ids(format!("/api/v1/search?query={encoded}"));
+            assert_eq!(
+                files, global,
+                "Files and global search differ for {query:?}"
+            );
+            files
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_german_family_finds_names_by_any_spelling() {
+            // No search language is set: the household matches German and English together.
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let create = |name: &str| {
+                let id = create_markdown(&f, &token, &root, name, "");
+                (name.to_owned(), format!("stube:files:file:{id}"), id)
+            };
+            let bill = create("Müller Rechnung.pdf");
+            let greetings = create("Grüße aus Italien.txt");
+            let recipe = create("Rezept Käse.md");
+            let houses = create("Haeuser.jpg");
+            let tax = create("Steuern 2026.pdf");
+            let plan = create("House plan.txt");
+            for (name, _, id) in [&bill, &greetings, &recipe, &houses, &tax, &plan] {
+                wait_for_document(&f, "files/file", *id, true, name).await;
+            }
+            let id = |entry: &(String, String, uuid::Uuid)| entry.1.clone();
+
+            for (query, expected) in [
+                ("Rechnungen", &bill),
+                ("Mueller", &bill),
+                ("muller", &bill),
+                ("gruesse", &greetings),
+                ("grusse", &greetings),
+                ("Kaese", &recipe),
+                ("Käse", &recipe),
+                ("Häuser", &houses),
+                ("Haeuser", &houses),
+                ("Steuer", &tax),
+                ("houses", &plan),
+                // Typed so far.
+                ("Mue", &bill),
+                ("Haeu", &houses),
+            ] {
+                assert!(
+                    hit_ids(&f, &token, query).contains(&id(expected)),
+                    "search for {query:?} should find {}",
+                    expected.0
+                );
+            }
+            f.stop().await;
+        }
+
+        /// Waits until no Files index job of the household is waiting or running.
+        #[cfg(feature = "files")]
+        async fn wait_until_files_index_is_idle(f: &Fixture) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+            loop {
+                let mut tx = f.db().instance_tx().await.unwrap();
+                let open: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM core.jobs WHERE household_id = $1 \
+                       AND kind = 'files.search-index' AND state IN ('pending', 'running')",
+                )
+                .bind(f.home)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+                if open == 0 {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "Files index jobs stayed open"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+
+        /// A search document for `id`, as a version of Files from before helper files were
+        /// skipped left it.
+        #[cfg(feature = "files")]
+        async fn index_helper_document(f: &Fixture, id: uuid::Uuid, title: &str) {
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+            // The removal Files queued when it skipped the file left a tombstone; an
+            // older server never wrote it.
+            sqlx::query("DELETE FROM core.search_tombstones WHERE object_id = $1")
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv, fold) \
+                 VALUES ($1, $2, 'files/file', 1, $4, '', 'simple', '{}', now(), now(), 1, \
+                         core.search_tsv3('simple', $4, ''), $3)",
+            )
+            .bind(f.home)
+            .bind(id)
+            .bind(stube_search::INDEX_FOLD)
+            .bind(title)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        #[cfg(feature = "files")]
+        fn rename_node(f: &Fixture, token: &str, id: uuid::Uuid, name: &str) {
+            let node = f.rest(token, "GET", &format!("/api/files/v1/nodes/{id}"), None);
+            assert_eq!(node.status, 200, "{}", node.text);
+            let etag = node.headers["etag"].clone();
+            let renamed = f.rest_with_headers(
+                token,
+                "PATCH",
+                &format!("/api/files/v1/nodes/{id}"),
+                &[("If-Match", etag)],
+                Some(&json!({ "name": name }).to_string()),
+            );
+            assert_eq!(renamed.status, 200, "{}", renamed.text);
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn mac_helper_files_are_not_search_results() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let contract = create_markdown(&f, &token, &root, "Mietvertrag.txt", "");
+            let companion = create_markdown(&f, &token, &root, "._Mietvertrag.txt", "");
+            let finder = create_markdown(&f, &token, &root, ".DS_Store", "");
+            let dotfile = create_markdown(&f, &token, &root, ".gitignore.txt", "");
+            let draft = create_markdown(&f, &token, &root, "._Entwurf.txt", "");
+            let note = create_markdown(&f, &token, &root, "Notiz.txt", "");
+            for (name, id) in [
+                ("Mietvertrag", contract),
+                (".gitignore", dotfile),
+                ("Notiz", note),
+            ] {
+                wait_for_document(&f, "files/file", id, true, name).await;
+            }
+            wait_until_files_index_is_idle(&f).await;
+            let id = |id: uuid::Uuid| format!("stube:files:file:{id}");
+
+            // The companion and the Finder file are no results, the real file is, once.
+            assert_eq!(hit_ids(&f, &token, "Mietvertrag"), [id(contract)]);
+            assert_eq!(hit_ids(&f, &token, "DS_Store"), Vec::<String>::new());
+            for helper in [companion, finder, draft] {
+                assert!(!document_exists(&f, "files/file", helper).await);
+            }
+            // Another dotfile stays searchable.
+            assert_eq!(hit_ids(&f, &token, "gitignore"), [id(dotfile)]);
+
+            // A helper renamed to a name of its own is found, a file renamed to a helper
+            // name is not.
+            rename_node(&f, &token, draft, "Entwurf.txt");
+            wait_for_document(&f, "files/file", draft, true, "renamed to a normal name").await;
+            assert_eq!(hit_ids(&f, &token, "Entwurf"), [id(draft)]);
+            rename_node(&f, &token, note, "._Notiz.txt");
+            wait_for_document(&f, "files/file", note, false, "renamed to a helper name").await;
+            assert_eq!(hit_ids(&f, &token, "Notiz"), Vec::<String>::new());
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_reindex_drops_indexed_helper_files() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let contract = create_markdown(&f, &token, &root, "Mietvertrag.txt", "");
+            let companion = create_markdown(&f, &token, &root, "._Mietvertrag.txt", "");
+            wait_for_document(&f, "files/file", contract, true, "created").await;
+            wait_until_files_index_is_idle(&f).await;
+            index_helper_document(&f, companion, "._Mietvertrag.txt").await;
+            promote_admin(&f, f.home).await;
+            let manager = f.token("user", "core:write core:admin", "/api", f.home);
+
+            let started = f.rest(&manager, "POST", "/api/v1/search/reindex", Some(json!({})));
+            assert_eq!(started.status, 202, "{}", started.text);
+            wait_for_document(&f, "files/file", companion, false, "reindexed").await;
+
+            assert!(document_exists(&f, "files/file", contract).await);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn indexed_helper_files_go_when_files_raises_its_version_without_anyone_acting() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let contract = create_markdown(&f, &token, &root, "Mietvertrag.txt", "");
+            let companion = create_markdown(&f, &token, &root, "._Mietvertrag.txt", "");
+            wait_for_document(&f, "files/file", contract, true, "created").await;
+            wait_until_files_index_is_idle(&f).await;
+            // The household as it was before the upgrade: the companion indexed, and no
+            // version recorded for Files.
+            index_helper_document(&f, companion, "._Mietvertrag.txt").await;
+            let mut core = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+            sqlx::query("DELETE FROM core.search_source_versions WHERE kind LIKE 'files/%'")
+                .execute(core.conn())
+                .await
+                .unwrap();
+            core.commit().await.unwrap();
+            assert!(document_exists(&f, "files/file", companion).await);
+
+            // The job comes due; nobody starts a reindex.
+            let job = enqueue_versions_job(&f).await;
+            wait_for_job_succeeded(&f, job).await;
+            wait_for_document(&f, "files/file", companion, false, "version raised").await;
+            assert!(document_exists(&f, "files/file", contract).await);
+            assert_eq!(
+                hit_ids(&f, &token, "Mietvertrag"),
+                [format!("stube:files:file:{contract}")]
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn near_titles_come_after_word_hits() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let create = |name: &str| {
+                let id = create_markdown(&f, &token, &root, name, "");
+                (name.to_owned(), format!("stube:files:file:{id}"), id)
+            };
+            let word = create("Vertrag.pdf");
+            let compound = create("Mietvertrag.pdf");
+            let other = create("Urlaub.jpg");
+            for (name, _, id) in [&word, &compound, &other] {
+                wait_for_document(&f, "files/file", *id, true, name).await;
+            }
+
+            // The word first, then the compound; the unrelated name never.
+            assert_eq!(
+                hit_ids(&f, &token, "vertrag"),
+                [word.1.clone(), compound.1.clone()]
+            );
+            // A slipped key reaches the title; the same through the quotes does not.
+            assert_eq!(
+                hit_ids(&f, &token, "Mietvertag"),
+                std::slice::from_ref(&compound.1)
+            );
+            assert_eq!(hit_ids(&f, &token, "\"Mietvertag\""), Vec::<String>::new());
+            // The facet counts cover what is shown.
+            let response = f.rest(
+                &token,
+                "GET",
+                "/api/v1/search?query=vertrag&facets=kind",
+                None,
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+            let counted: u64 = response.body["facets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|facet| facet["key"] == "kind")
+                .flat_map(|facet| facet["values"].as_array().unwrap())
+                .map(|value| value["count"].as_u64().unwrap())
+                .sum();
+            assert_eq!(counted, 2, "{}", response.text);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_similar_title_is_left_out_when_a_title_contains_the_query() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let contract = create_markdown(&f, &token, &root, "Mietvertrag.pdf", "");
+            let talk = create_markdown(&f, &token, &root, "Vortrag.pdf", "");
+            for (name, id) in [("Mietvertrag", contract), ("Vortrag", talk)] {
+                wait_for_document(&f, "files/file", id, true, name).await;
+            }
+
+            // No word hit, one title that contains the query: that title alone, not the
+            // one that is merely similar.
+            assert_eq!(
+                hit_ids(&f, &token, "vertrag"),
+                [format!("stube:files:file:{contract}")]
+            );
+            // Nothing contains the slip, so the similar title is looked for.
+            assert_eq!(
+                hit_ids(&f, &token, "Mietvertag"),
+                [format!("stube:files:file:{contract}")]
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_year_does_not_make_a_short_word_a_misspelling() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let photo = create_markdown(&f, &token, &root, "Marienplatz 2026.jpg", "");
+            let bill = create_markdown(&f, &token, &root, "Rechnung 2026.pdf", "");
+            for (name, id) in [("Marienplatz 2026", photo), ("Rechnung 2026", bill)] {
+                wait_for_document(&f, "files/file", id, true, name).await;
+            }
+
+            // `März 2026` shares only the start of a word with one title and the year with
+            // the other: neither is a guess worth showing.
+            assert_eq!(hit_ids(&f, &token, "März 2026"), Vec::<String>::new());
+            assert_eq!(
+                hit_ids(&f, &token, "Rechnug 2026"),
+                [format!("stube:files:file:{bill}")]
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn enough_word_hits_add_nothing() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let mut words = Vec::new();
+            for number in 1..=5 {
+                let name = format!("Vertrag {number}.pdf");
+                let id = create_markdown(&f, &token, &root, &name, "");
+                wait_for_document(&f, "files/file", id, true, &name).await;
+                words.push(format!("stube:files:file:{id}"));
+            }
+            let compound = create_markdown(&f, &token, &root, "Mietvertrag.pdf", "");
+            wait_for_document(&f, "files/file", compound, true, "Mietvertrag.pdf").await;
+
+            let mut found = hit_ids(&f, &token, "vertrag");
+
+            found.sort();
+            words.sort();
+            assert_eq!(found, words);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_near_title_the_caller_may_not_see_is_not_found() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let visible = f.seed_search_note("Mietvertrag Wohnung", "").await;
+            // Indexed, but nobody holds a `viewer` tuple on it.
+            let hidden = uuid::Uuid::now_v7();
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv, fold) \
+                 VALUES ($1, $2, 'notes/note', 1, 'Mietvertrag Geheim', '', 'simple', '{}', \
+                         now(), now(), 1, core.search_tsv3('simple', 'Mietvertrag Geheim', ''), $3)",
+            )
+            .bind(f.home)
+            .bind(hidden)
+            .bind(stube_search::INDEX_FOLD)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let token = f.token("user", "core:read notes:read", "/api", f.home);
+
+            let response = f.rest(&token, "GET", "/api/v1/search?query=Mietvertag", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            let ids: Vec<&str> = response.body["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_str().unwrap())
+                .collect();
+            assert_eq!(ids, [visible.to_string()]);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn words_of_a_file_name_are_found_across_separators() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let create = |name: &str| {
+                let id = create_markdown(&f, &token, &root, name, "");
+                (name.to_owned(), format!("stube:files:file:{id}"), id)
+            };
+            let contract = create("Mietvertrag.txt");
+            let notes = create("Grüße & Notiz.txt");
+            let bill = create("Stromrechnung.pdf.txt");
+            let bill_pdf = create("Stromrechnung.pdf");
+            let tax = create("steuer_2026-final.txt");
+            let renamed = create("renamed.bin");
+            // Newer than `contract`, so only the name can put `contract` first.
+            let copy = create("Mietvertrag.txt.bak");
+            for (name, _, id) in [&contract, &notes, &bill, &bill_pdf, &tax, &renamed, &copy] {
+                wait_for_document(&f, "files/file", *id, true, name).await;
+            }
+            let id = |entry: &(String, String, uuid::Uuid)| entry.1.clone();
+            let sorted = |mut ids: Vec<String>| {
+                ids.sort();
+                ids
+            };
+
+            // A word of the name, without the extension and across `.`, `_`, `-`, `&`.
+            for (query, expected) in [
+                ("Mietvertrag", vec![id(&contract), id(&copy)]),
+                ("Notiz", vec![id(&notes)]),
+                ("Stromrechnung", vec![id(&bill), id(&bill_pdf)]),
+                ("steuer", vec![id(&tax)]),
+                ("2026", vec![id(&tax)]),
+                ("final", vec![id(&tax)]),
+                ("renamed", vec![id(&renamed)]),
+                ("steuer-2026", vec![id(&tax)]),
+            ] {
+                assert_eq!(
+                    sorted(hit_ids(&f, &token, query)),
+                    sorted(expected),
+                    "search for {query:?}"
+                );
+            }
+            // The full name keeps working and ranks first.
+            assert_eq!(
+                hit_ids(&f, &token, "Mietvertrag.txt"),
+                [id(&contract), id(&copy)]
+            );
+            assert_eq!(
+                hit_ids(&f, &token, "Stromrechnung.pdf"),
+                [id(&bill_pdf), id(&bill)]
+            );
+            assert_eq!(hit_ids(&f, &token, "steuer_2026-final.txt"), [id(&tax)]);
+            // Quoted text and `-word` exclusion treat separators like the index does.
+            for (query, expected) in [
+                ("\"steuer 2026\"", vec![id(&tax)]),
+                ("\"steuer_2026\"", vec![id(&tax)]),
+                ("\"2026 steuer\"", vec![]),
+                ("steuer -final", vec![]),
+                ("steuer -nothing", vec![id(&tax)]),
+                ("Stromrechnung -pdf.txt", vec![id(&bill_pdf)]),
+                ("Stromrechnung -txt", vec![id(&bill_pdf)]),
+            ] {
+                assert_eq!(
+                    sorted(hit_ids(&f, &token, query)),
+                    sorted(expected),
+                    "search for {query:?}"
+                );
+            }
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn the_beginning_of_the_last_word_finds_a_file() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let folder = create_folder(&f, &token, &root, "Wohnung");
+            let contract = create_markdown(&f, &token, &folder, "Mietvertrag.txt", "");
+            let bill = create_markdown(&f, &token, &folder, "Stromrechnung.txt", "");
+            let outside = create_markdown(&f, &token, &root, "Mietspiegel.txt", "");
+            for (name, id) in [
+                ("Mietvertrag", contract),
+                ("Stromrechnung", bill),
+                ("Mietspiegel", outside),
+            ] {
+                wait_for_document(&f, "files/file", id, true, name).await;
+            }
+            let id = |id: uuid::Uuid| format!("stube:files:file:{id}");
+            let sorted = |mut ids: Vec<String>| {
+                ids.sort();
+                ids
+            };
+
+            // Typing a name: from three characters on the last word is a prefix.
+            for (query, expected) in [
+                ("mietver", vec![id(contract)]),
+                ("Miet", vec![id(contract), id(outside)]),
+                ("mie", vec![id(contract), id(outside)]),
+                ("txt mietver", vec![id(contract)]),
+                ("mi", vec![]),
+                // A finished word is no prefix: with no word hit at all, the title that
+                // contains it comes, and the one that only starts alike does not. Query syntax,
+                // a quoted word and an excluded word are neither prefixes nor near titles.
+                ("mietver ", vec![id(contract)]),
+                ("\"mietver\"", vec![]),
+                ("txt -miet", vec![id(contract), id(bill), id(outside)]),
+                // Whatever is typed is a query, never an error.
+                ("miet:*", vec![]),
+                ("miet & | ! \\ ' \"", vec![]),
+            ] {
+                assert_eq!(
+                    sorted(hit_ids(&f, &token, query)),
+                    sorted(expected),
+                    "search for {query:?}"
+                );
+            }
+
+            // Below a folder, Files search gives the same answer as the whole household.
+            let response = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/search?q=mietver&folder={folder}"),
+                None,
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.body["items"].as_array().unwrap().len(), 1);
+            assert_eq!(response.body["items"][0]["id"], id(contract));
+
+            // The facet counts agree with the results.
+            let response = f.rest(&token, "GET", "/api/v1/search?query=miet&facets=kind", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            let hits = response.body["items"].as_array().unwrap().len() as u64;
+            let counted: u64 = response.body["facets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|facet| facet["key"] == "kind")
+                .flat_map(|facet| facet["values"].as_array().unwrap())
+                .map(|value| value["count"].as_u64().unwrap())
+                .sum();
+            assert_eq!((hits, counted), (2, 2), "{}", response.text);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
         async fn empty_text_file_is_searchable_by_title() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let (token, root) = files_session(&f);
@@ -394,7 +1184,9 @@ mod http {
             step.commit().await.unwrap();
 
             wait_for_document(&f, "files/folder", tree.c, true, "restored").await;
-            assert_eq!(document_revision(&f, tree.c).await, Some(bumped));
+            // A Files document spans 1,024 revisions per node version (the words of a PDF or a
+            // scan change at the same version); a folder has none, so it sits at the first.
+            assert_eq!(document_revision(&f, tree.c).await, Some(bumped * 1024));
             f.stop().await;
         }
 
@@ -585,7 +1377,8 @@ mod http {
             present: bool,
             phase: &str,
         ) {
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            // Long, because an open transaction of any other test on the server delays events (#1355).
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(40);
             while document_exists(f, kind, id).await != present {
                 assert!(
                     tokio::time::Instant::now() < deadline,
@@ -863,6 +1656,112 @@ mod http {
         }
 
         #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_hit_is_placed_from_the_folders_the_person_may_view_and_a_trashed_one_is_gone() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let trips = create_folder(&f, &token, &root, "Trips");
+            let shared = create_folder(&f, &token, &trips, "2026");
+            let kept = create_markdown(
+                &f,
+                &token,
+                &shared,
+                "Entwurf.md",
+                "die Kaution beträgt zwei Monate",
+            );
+            let gone = create_markdown(&f, &token, &shared, "Kaution alt.md", "alter Entwurf");
+            for (name, id) in [("kept", kept), ("gone", gone)] {
+                wait_for_document(&f, "files/file", id, true, name).await;
+            }
+            let trashed = f.rest(
+                &token,
+                "DELETE",
+                &format!("/api/files/v1/nodes/{gone}"),
+                None,
+            );
+            assert_eq!(trashed.status, 204, "{}", trashed.text);
+
+            // A hit found only by its text carries the text, with the marks around the words.
+            let response = f.rest(&token, "GET", "/api/files/v1/search?q=Kaution", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            let items = response.body["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1, "{}", response.text);
+            assert_eq!(items[0]["title"], "Entwurf.md");
+            assert!(
+                items[0]["snippet"]
+                    .as_str()
+                    .unwrap()
+                    .contains("<b>Kaution</b>"),
+                "{}",
+                response.text
+            );
+            // The trashed file is no hit, and its place is not found.
+            let path = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/nodes/{gone}/path"),
+                None,
+            );
+            assert_eq!(path.status, 404, "{}", path.text);
+
+            // The owner sees the whole chain, down to the file itself.
+            let path = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/nodes/{kept}/path"),
+                None,
+            );
+            assert_eq!(path.status, 200, "{}", path.text);
+            let names = |body: &Value| -> Vec<String> {
+                body["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| item["name"].as_str().unwrap().to_owned())
+                    .collect()
+            };
+            assert_eq!(names(&path.body), ["Home", "Trips", "2026", "Entwurf.md"]);
+
+            // A person who may view only `2026` gets a chain that starts there.
+            let trips_uuid = trips.rsplit(':').next().unwrap();
+            let shared_uuid = uuid::Uuid::parse_str(shared.rsplit(':').next().unwrap()).unwrap();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "DELETE FROM core.authz_tuples WHERE household_id = $1 AND object_type = 'files/folder' \
+                 AND object_id = $2 AND relation = 'owner'",
+            )
+            .bind(f.home)
+            .bind(uuid::Uuid::parse_str(root.rsplit(':').next().unwrap()).unwrap())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.authz_tuples \
+                 (id, household_id, object_type, object_id, relation, subject_type, subject_id, created_at) \
+                 VALUES ($1, $2, 'files/folder', $3, 'viewer', 'core/account', $4, now())",
+            )
+            .bind(uuid::Uuid::now_v7())
+            .bind(f.home)
+            .bind(shared_uuid)
+            .bind(f.account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let path = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/nodes/{kept}/path"),
+                None,
+            );
+            assert_eq!(path.status, 200, "{}", path.text);
+            assert_eq!(names(&path.body), ["2026", "Entwurf.md"]);
+            assert!(!path.text.contains("Trips"), "{}", path.text);
+            assert!(!path.text.contains(trips_uuid), "{}", path.text);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
         /// Seeds `hits` matching documents outside the `scope` folder and returns the
         /// `truncated` flag of a search scoped to it. Nothing matches inside the folder, so
         /// the flag reports only whether the scan budget was reached.
@@ -917,13 +1816,14 @@ mod http {
             .unwrap();
             sqlx::query(
                 "INSERT INTO core.search_documents \
-                 (household_id, object_id, kind, revision, title, body, lang, created_at, updated_at, generation, tsv) \
+                 (household_id, object_id, kind, revision, title, body, lang, created_at, updated_at, generation, tsv, fold) \
                  SELECT $1, id, 'files/folder', 1, 'outside-' || ord, '', 'simple'::regconfig, now(), now(), 1, \
-                        to_tsvector('simple', 'overflowtoken') \
+                        to_tsvector('simple', 'overflowtoken'), $3 \
                  FROM unnest($2::uuid[]) WITH ORDINALITY AS rows(id, ord)",
             )
             .bind(f.home)
             .bind(&node_ids)
+            .bind(stube_search::INDEX_FOLD)
             .execute(tx.conn())
             .await
             .unwrap();
@@ -1013,7 +1913,7 @@ mod http {
                 "POST",
                 "/api/files/v1/files",
                 Some(json!({"parent": parent, "name": name, "blob": upload.body["blake3"]})),
-                &format!("search-{name}"),
+                &format!("search-{}", uuid::Uuid::now_v7()),
             );
             assert_eq!(file.status, 201, "{}", file.text);
             uuid::Uuid::parse_str(
@@ -1391,7 +2291,7 @@ mod http {
         async fn invalid_music_sort_is_a_validation_problem() {
             let f = Fixture::with_modules(vec![
                 Box::new(stube_files::Files::default()),
-                Box::new(stube_music::Music),
+                Box::new(stube_music::Music::default()),
             ])
             .await;
             let token = f.token("user", "core:read music:read", "/api", f.home);
@@ -1416,7 +2316,7 @@ mod http {
             let f = Fixture::with_modules_and_env(
                 vec![
                     Box::new(stube_files::Files::default()),
-                    Box::new(stube_music::Music),
+                    Box::new(stube_music::Music::default()),
                 ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )
@@ -1445,7 +2345,7 @@ mod http {
             let f = Fixture::with_modules_and_env(
                 vec![
                     Box::new(stube_files::Files::default()),
-                    Box::new(stube_music::Music),
+                    Box::new(stube_music::Music::default()),
                 ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )
@@ -1541,7 +2441,7 @@ mod http {
             let f = Fixture::with_modules_and_env(
                 vec![
                     Box::new(stube_files::Files::default()),
-                    Box::new(stube_music::Music),
+                    Box::new(stube_music::Music::default()),
                 ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )

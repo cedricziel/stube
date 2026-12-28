@@ -1,0 +1,44 @@
+[package]
+name = "stube-contacts"
+description = "Shared household address book for CardDAV clients."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "module"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+quick-xml.workspace = true
+stube-dav.workspace = true
+stube-vcard.workspace = true
+caseless.workspace = true
+axum = { workspace = true, default-features = false, features = ["query"] }
+futures-util = { workspace = true, default-features = false, features = ["std"] }
+http.workspace = true
+stube-sdk.workspace = true
+stube-web-embed.workspace = true
+sqlx = { workspace = true, features = ["json", "postgres", "uuid"] }
+unicode-normalization.workspace = true
+utoipa.workspace = true
+uuid = { workspace = true, features = ["v7", "serde"] }
+
+[dev-dependencies]
+stube-identity.workspace = true
+tower = { workspace = true, features = ["util"] }
+stube-authz.workspace = true
+stube-db = { workspace = true, features = ["testing"] }
+stube-sdk = { workspace = true, features = ["core-mint"] }
+stube-testkit.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[build-dependencies]
+stube-web-embed.workspace = true

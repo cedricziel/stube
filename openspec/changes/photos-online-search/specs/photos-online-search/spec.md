@@ -22,11 +22,11 @@ Photos SHALL declare the `search` capability and contribute one `SearchSource` f
 
 ### Requirement: Documents hold only shipped, readable metadata
 
-A document SHALL hold only the title (the first non-empty line of the effective description, else the file name), the description, the file name and its words (split at `_`, `-` and `.`), camera make, model and lens, English month and year words and `video` for videos. It SHALL carry no facets and SHALL NOT hold person or face data or ids, embeddings, place names, folder or file paths, coordinates, Files identity or `source`, content hashes, ratings or per-account flags.
+A document SHALL hold only the title (first non-empty description line, else file name), the description, the file name and its words (split at `_`, `-` and `.`), camera make, model, lens, the capture month (German and English) and year, the city, region and country the detail shows (German and English), and `video`. It SHALL carry no facets and SHALL NOT hold person or face data, ids, embeddings, folder or file paths, coordinates, Files identity, `source`, hashes, ratings or per-account flags.
 
 #### Scenario: Fields outside the contract are not searchable
 
-- **WHEN** a member searches a folder name, a place name, a person's name or a coordinate that exists only in non-indexed fields of their own photo
+- **WHEN** a member searches a folder name, a person's name or a coordinate that exists only in non-indexed fields of their own photo
 - **THEN** no result matches and no snippet contains that text
 
 ### Requirement: Search authorizes the library permission at query time
@@ -69,7 +69,15 @@ Core search SHALL return a `photos/asset` result only to a caller who holds `lib
 
 ### Requirement: Photos summaries omit what a caller must not see
 
-Photos SHALL contribute no `photos/asset` `ObjectResolver`. Its search summaries SHALL cover only assets that are, at query time, not trashed, `ready` and without `motion_of`, and SHALL omit the calling account's hidden assets and every asset for a link principal or accountless principal. A summary SHALL carry no folder path, location or Files identity, and its `deep_link` SHALL be `/photos`, which opens because no per-asset route exists.
+Photos SHALL contribute no `photos/asset` `ObjectResolver`. Its search summaries SHALL cover only assets that are, at query time, not trashed, `ready` and without `motion_of`, and SHALL omit the calling account's hidden assets and every asset for a link principal or accountless principal. A summary SHALL carry no folder path, location or Files identity, and its `deep_link` SHALL be `/photos/asset/{id}` with the full global asset ID.
+
+#### Scenario: Open a photo from a trip search
+
+- **WHEN** a member finds a shared photo and document in one trip query over REST or `core_search`
+- **THEN** each result links to its own viewer and the member can read both objects
+- **WHEN** the owner revokes the document and then the photo without reindexing
+- **THEN** each revoked result disappears immediately from both responses, including its snippet and any facet counts, while the remaining share stays usable
+- **AND** opening either revoked object returns HTTP 404 `urn:stube:problem:not-found`
 
 #### Scenario: Hidden by the caller
 
@@ -193,6 +201,25 @@ The Photos app SHALL search through the active signed-in account's `AccountSessi
 - **WHEN** a page returns a `next_cursor`
 - **THEN** the next page is requested with that cursor as the person scrolls, and after the last page the screen ends without another request
 
+### Requirement: Search sends a typed query after a pause
+
+The Photos search field SHALL send what is typed 200 ms after the last edit, from two characters, never for unchanged text, one request in flight, closing a replaced one on the wire. Earlier results stay, marked as updating, until the answer replaces them in the same account, server and session; under two characters they go at once. Enter searches at once. A `429` while typing stays quiet: results stay, the latest text goes after `Retry-After`, and Enter shows it.
+
+#### Scenario: Typing a word
+
+- **WHEN** a member types `sunset` and stops, with results of `sun` on screen
+- **THEN** one request for `sunset` is sent 200 ms later, the `sun` results stay marked as updating until its answer replaces them, and a request for `sun` still in flight is closed
+
+#### Scenario: Wort tippen
+
+- **WHEN** ein Mitglied `Sonne` tippt und innehält, und die Ergebnisse von `Son` sind zu sehen
+- **THEN** wird 200 ms später genau eine Anfrage für `Sonne` gesendet, die alten Ergebnisse bleiben als aktualisierend markiert, und bei zu vielen Anfragen bleiben sie stumm stehen, bis die Wartezeit des Servers um ist
+
+#### Scenario: Under two characters
+
+- **WHEN** the field is cleared or holds one character
+- **THEN** the results go at once, the request in flight is closed and nothing is sent
+
 ### Requirement: Search reports empty, denied, disabled and retryable outcomes distinctly
 
 The search screen SHALL distinguish no matches, denied access, a disabled Photos module, a retryable failure and a rate limit, using RFC 9457 problem types and never inferring access from a status alone. It SHALL offer retry only for retryable failures.
@@ -234,7 +261,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 ### Requirement: Stale and revoked results are cleared
 
-The search screen SHALL clear results, decoded images, semantics and any preview, and ignore late responses, when the query changes, the active account, server or session changes, or access is lost, and SHALL accept a response only while its session and generation match. A new query or access loss SHALL NOT erase the text just submitted. Everything SHALL stay in memory only.
+The search screen SHALL clear results, decoded images, semantics and any preview, and ignore late responses, when a submitted query changes, the active account, server or session changes, or access is lost, and SHALL accept a response only while its session and generation match. A new query or access loss SHALL NOT erase the text just submitted. Everything SHALL stay in memory only.
 
 #### Scenario: New query
 

@@ -84,7 +84,7 @@ final class PhotosAlbumsMalformed implements Exception {
   String toString() => 'PhotosAlbumsMalformed';
 }
 
-/// One album of the caller's own list.
+/// One album of the caller's list.
 final class OwnedAlbum {
   /// An album.
   const OwnedAlbum({
@@ -103,8 +103,7 @@ final class OwnedAlbum {
   /// The caller's role, as the server states it (`owner` today); never interpreted here.
   final String role;
 
-  /// Whether the server says the album is shared (always `false` while albums are
-  /// owner-only: a constant, not a measurement).
+  /// Whether anyone but the owner can see the album.
   final bool shared;
 }
 
@@ -198,10 +197,15 @@ final class PhotosAlbumsClient {
   final AccountSession _session;
   final bool Function() _isCurrent;
 
-  /// One page of `GET /api/photos/v1/albums?filter=owned`, [limit] albums (1 to 200) after
+  /// One page of `GET /api/photos/v1/albums?filter=owned`, or with [shared] of `filter=all`
+  /// (the ones shared with the caller too), [limit] albums (1 to 200) after
   /// [cursor], the opaque `next_cursor` of the page before it, sent URL-encoded and never
   /// changed.
-  Future<OwnedAlbumsPage> listPage({String? cursor, int limit = 200}) async {
+  Future<OwnedAlbumsPage> listPage({
+    String? cursor,
+    int limit = 200,
+    bool shared = false,
+  }) async {
     if (limit < 1 || limit > _maxPageSize) {
       throw ArgumentError.value(limit, 'limit', 'must be 1 to 200');
     }
@@ -212,7 +216,7 @@ final class PhotosAlbumsClient {
     final path = Uri(
       path: _albumsPath,
       queryParameters: {
-        'filter': 'owned',
+        'filter': shared ? 'all' : 'owned',
         'limit': '$limit',
         'cursor': ?cursor,
       },

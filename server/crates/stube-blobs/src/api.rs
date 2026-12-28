@@ -28,6 +28,7 @@ use stube_sdk::{
 };
 use time::OffsetDateTime;
 
+use crate::declare::path_parameter;
 use crate::store::BlobStore;
 
 /// `Stube-Blake3`, the blob a response is for.
@@ -105,6 +106,10 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             let operation = OperationBuilder::new()
                 .operation_id(Some(operation_id))
                 .tag("blobs")
+                .parameter(path_parameter(
+                    "blake3",
+                    "The content's BLAKE3 hash in lowercase hex",
+                ))
                 .build();
             let meta = RouteMeta::rest(&method)
                 .with_extra_scope("core:read")
@@ -230,14 +235,11 @@ async fn allowed(
         Err(AuthzError::Undeclared { .. }) => false,
         Err(error) => return Err(Problem::internal(&error)),
     };
-    let referenced = if view {
-        store
+    let referenced = view
+        && store
             .referenced(&mut tx, hash, via)
             .await
-            .map_err(Problem::from)?
-    } else {
-        false
-    };
+            .map_err(Problem::from)?;
     tx.rollback().await?;
     if referenced { Ok(()) } else { Err(not_found()) }
 }

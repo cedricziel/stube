@@ -13,6 +13,8 @@ mod propfind;
 mod read;
 mod write;
 
+use std::time::Duration;
+
 use axum::Extension;
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
@@ -22,7 +24,9 @@ use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE};
 use http::uri::{Authority, Scheme};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use percent_encoding::percent_decode_str;
-use stube_sdk::{IfMatch, IfNoneMatch, ModuleCtx, Principal, PrincipalKind, ProtocolSpec};
+use stube_sdk::{
+    IfMatch, IfNoneMatch, ModuleCtx, Principal, PrincipalKind, ProtocolSpec, RouteMeta,
+};
 
 /// The mount prefix of the protocol routes.
 pub const PREFIX: &str = "/dav/files";
@@ -35,12 +39,22 @@ pub const STUBE_NS: &str = "https://stube.dev/ns";
 /// The protocol routes of `/dav/files/`.
 #[must_use]
 pub fn protocols() -> Vec<ProtocolSpec> {
+    // A `PUT` carries a whole file: blob storage holds it to `blobs.max_upload_size` as it
+    // streams, and it may take longer than a request's usual time. The gateway has one
+    // limit for all methods of a path, so the other bodies are capped where they are read
+    // and the time limit is applied in `handle`.
+    let meta = RouteMeta::protocol()
+        .with_body_limit(usize::MAX)
+        .streaming();
     vec![
-        ProtocolSpec::new("/dav/files/{*path}", any(handle)),
+        ProtocolSpec::new("/dav/files/{*path}", any(handle)).with_meta(meta.clone()),
         // `/dav/files/` itself has no wildcard remainder.
-        ProtocolSpec::new("/dav/files/", any(handle)),
+        ProtocolSpec::new("/dav/files/", any(handle)).with_meta(meta),
     ]
 }
+
+/// The time every method but `PUT` has to answer.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The methods this module serves.
 const ALLOWED: &str =
@@ -79,6 +93,25 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Conditions {
 async fn handle(
     State(ctx): State<ModuleCtx>,
     Extension(principal): Extension<Principal>,
+    method: Method,
+    target: (Uri, Option<Extension<Scheme>>),
+    headers: HeaderMap,
+    conditions: Conditions,
+    body: Body,
+) -> Response {
+    let upload = method == Method::PUT;
+    let answer = dispatch(ctx, principal, method, target, headers, conditions, body);
+    if upload {
+        return answer.await;
+    }
+    tokio::time::timeout(REQUEST_TIMEOUT, answer)
+        .await
+        .unwrap_or_else(|_| raw(StatusCode::INTERNAL_SERVER_ERROR))
+}
+
+async fn dispatch(
+    ctx: ModuleCtx,
+    principal: Principal,
     method: Method,
     (uri, scheme): (Uri, Option<Extension<Scheme>>),
     headers: HeaderMap,

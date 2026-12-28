@@ -2,6 +2,7 @@
  * Puts the shell's services together after boot: windows, toasts, `ctx.api` with
  * re-authentication, `ctx.objects`, and the context factory the window components use.
  */
+import { places } from "../desktop/places.ts";
 import type { ModuleContext, Unsubscribe } from "@stube/sdk";
 import { type Booted, returnTarget } from "../boot/boot.ts";
 import type { Session } from "../boot/types.ts";
@@ -9,7 +10,11 @@ import { type Account, createAccount } from "./account.ts";
 import { createApi } from "./api.ts";
 import { createModuleContext, type ModuleServices } from "./context.ts";
 import { createObjects } from "./objects.ts";
-import { createReauth, type ReauthRequest } from "./reauth.ts";
+import {
+  createReauth,
+  type ReauthPurpose,
+  type ReauthRequest,
+} from "./reauth.ts";
 import { Progress } from "./progress.ts";
 import { createServices, type ShellTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
@@ -37,10 +42,13 @@ export interface ShellEnv {
   readonly origin: string;
   readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
   readonly windowStorage: WindowLayoutStorage;
+  /** Outlives the tab; absent where the browser offers none. */
+  readonly deviceStorage?: Pick<Storage, "getItem" | "setItem"> | undefined;
   readonly compact: boolean;
   /** The system settings; the stored desktop preferences go on top once loaded. */
   readonly theme: ShellTheme;
   readonly openPopup: (url: string) => { readonly closed: boolean } | null;
+  readonly onFocus: (cb: () => void) => () => void;
   readonly channel: (name: string) => BroadcastChannel;
   readonly assign: (url: string) => void;
   readonly reload: () => void;
@@ -59,6 +67,8 @@ export interface ShellAppearance extends AppearanceAccess {
 }
 
 export interface Shell {
+  readonly api: ModuleContext["api"];
+  readonly objects: ModuleContext["objects"];
   readonly windows: Windows;
   readonly toasts: Toasts;
   /** The tasks modules report through `ctx.progress`. */
@@ -83,6 +93,12 @@ export interface Shell {
   openLocation(href: string): Promise<void>;
 }
 
+interface AskedFor {
+  readonly purpose: ReauthPurpose;
+  readonly module: string | undefined;
+  readonly waiting?: boolean;
+}
+
 export function createShell(booted: Booted, env: ShellEnv): Shell {
   const toasts = new Toasts();
   const progress = new Progress();
@@ -90,6 +106,8 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     area: env.area,
     compact: env.compact,
     newId: env.newId,
+    places:
+      env.deviceStorage && places(env.deviceStorage, booted.session.account_id),
     toasts,
   });
   const modules = () => booted.manifest.modules;
@@ -108,25 +126,39 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     for (const cb of listeners) cb();
   };
 
+  /** Puts a question in line; returns what takes it back unanswered. */
+  const ask = (
+    { purpose, module, waiting }: AskedFor,
+    answered: (ok: boolean) => void,
+  ): (() => void) => {
+    const app = modules().find((m) => m.id === module)?.surface.nav?.name;
+    const withdraw = (): boolean => {
+      const at = questions.indexOf(question);
+      if (at < 0) return false;
+      questions.splice(at, 1);
+      changed();
+      return true;
+    };
+    const question: ReauthRequest = {
+      purpose,
+      app: app ?? module,
+      waiting,
+      answer: (ok) => {
+        if (withdraw()) answered(ok);
+      },
+    };
+    questions.push(question);
+    changed();
+    return withdraw;
+  };
+
   const askAgain = createReauth({
     confirm: (purpose, module) =>
-      new Promise((resolve) => {
-        const app = modules().find((m) => m.id === module)?.surface.nav?.name;
-        const question: ReauthRequest = {
-          purpose,
-          app: app ?? module,
-          answer: (ok) => {
-            const at = questions.indexOf(question);
-            if (at < 0) return;
-            questions.splice(at, 1);
-            changed();
-            resolve(ok);
-          },
-        };
-        questions.push(question);
-        changed();
-      }),
+      new Promise((resolve) => ask({ purpose, module }, resolve)),
+    waiting: (purpose, module, cancel) =>
+      ask({ purpose, module, waiting: true }, cancel),
     openPopup: env.openPopup,
+    onFocus: env.onFocus,
     channel: env.channel,
     saveDesktop: () => persistence?.save() ?? Promise.resolve(),
     assign: env.assign,
@@ -156,7 +188,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   });
   const { objects, openModule } = createObjects({
     api,
-    modules,
+    modules: openable,
     windows,
     toasts,
   });
@@ -200,6 +232,8 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   });
 
   return {
+    api,
+    objects,
     windows,
     toasts,
     progress,

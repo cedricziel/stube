@@ -107,11 +107,15 @@ void main() {
     );
   }
 
-  Future<PhotosBackupStatus> read({int limit = 50}) async {
+  Future<PhotosBackupStatus> read({
+    int limit = 50,
+    Future<int?> Function()? sent,
+  }) async {
     final c = PhotosBackupStatusController(
       ledger: ledger,
       deviceId: 'dev-1',
       listLimit: limit,
+      sentConfirming: sent,
     );
     await c.refresh();
     final status = c.status.value!;
@@ -120,6 +124,16 @@ void main() {
   }
 
   group('what the ledger says', () {
+    test('an_unread_shared_item_does_not_blame_the_server', () async {
+      await scan(['A']);
+      await ledger.holdShared(_key('A'), now: DateTime.now().toUtc());
+
+      final status = await read();
+
+      expect(status.unreadSharedCount, 1);
+      expect(status.waiting.single.hold, PhotosBackupHold.unreadableShared);
+    });
+
     test('a ledger that never scanned is unknown, not up to date', () async {
       final status = await read();
 
@@ -214,6 +228,30 @@ void main() {
 
       expect(status.waitingCount, 1);
       expect(status.waiting.single.hold, PhotosBackupHold.notStarted);
+    });
+
+    test(
+      'items sent and not confirmed are counted apart, still waiting',
+      () async {
+        await scan(['A', 'B']);
+        await ledger.markHashing(_key('A'));
+
+        final status = await read(sent: () async => 1);
+
+        expect(status.sentCount, 1);
+        expect(status.waitingCount, 2, reason: 'sent is not backed up');
+        expect(status.isClean, isFalse);
+      },
+    );
+
+    test('a count that cannot be asked shows no sent items', () async {
+      await scan(['A']);
+
+      expect(
+        (await read(sent: () async => throw StateError('no'))).sentCount,
+        0,
+      );
+      expect((await read(sent: () async => null)).sentCount, 0);
     });
 
     test('a code the screen has no words for gets a plain sentence', () async {
@@ -942,7 +980,7 @@ void main() {
       );
       await show(tester);
 
-      expect(find.text('Backup is up to date'), findsOneWidget);
+      expect(find.text('All backed up'), findsOneWidget);
       expect(find.byType(TextButton), findsNothing);
       expect(find.byType(StubeMessageBlock), findsNothing);
     });

@@ -14,13 +14,16 @@
     Breadcrumbs,
     Button,
     IconButton,
+    Icon,
+    Tooltip,
     MenuButton,
     ProblemView,
     SharePanel,
     Spinner,
     Toolbar,
   } from "@stube/ui";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
+  import { createPreviews } from "./previews.ts";
   import { MediaQuery } from "svelte/reactivity";
   import {
     DEFAULT_SETTINGS,
@@ -28,6 +31,7 @@
     type FilesSettings,
     type Space,
     clientProblem,
+    allowed,
     createFolder,
     getNode,
     getPath,
@@ -42,7 +46,9 @@
     toProblem,
   } from "./api.ts";
   import ActionSheet from "./ActionSheet.svelte";
+  import FolderDownload from "./FolderDownload.svelte";
   import Details from "./Details.svelte";
+  import SyncReport from "./SyncReport.svelte";
   import {
     Formats,
     type SortKey,
@@ -51,6 +57,20 @@
     sortNodes,
   } from "./format.ts";
   import Items from "./Items.svelte";
+  import {
+    NOTHING_SHARED,
+    SharedColumn,
+    type SharedColumnState,
+  } from "./shared-column.ts";
+  import SearchHeader from "./SearchHeader.svelte";
+  import SearchPane from "./SearchPane.svelte";
+  import {
+    FileSearch,
+    type Row,
+    type SearchState,
+    parseSearchRoute,
+    searchPath,
+  } from "./search.ts";
   import { followSpace } from "./live.ts";
   import { MARKER, claim, hold, keepOnly, nameList } from "./clipboard.ts";
   import {
@@ -65,6 +85,9 @@
   import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
+  import Bills from "./Bills.svelte";
+  import ReadScans from "./ReadScans.svelte";
+  import Requests from "./Requests.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
   import {
@@ -79,6 +102,8 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
+  import NextcloudPreview from "./NextcloudPreview.svelte";
+  import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
@@ -97,8 +122,11 @@
   type Target =
     /** `id` null is the home folder. */
     | { readonly kind: "folder"; readonly id: string | null }
-    | { readonly kind: "place"; readonly place: PlaceTarget };
+    | { readonly kind: "place"; readonly place: PlaceTarget }
+    /** The search lists what it finds itself; the folder under it is left as it is. */
+    | { readonly kind: "search" };
   function targetOf(route: Route): Target {
+    if (parseSearchRoute(route)) return { kind: "search" };
     const place = placeOf(route.path);
     if (place) return { kind: "place", place };
     return {
@@ -109,6 +137,7 @@
   const admin = untrack(() => isAdmin(ctx.session));
   /** Lists `parent` again in place when it is the shown folder. */
   function refreshFolder(parent: string): void {
+    fileSearch.forgetPlaces();
     if (view.kind !== "folder" || view.folder.id !== parent) return;
     void listChildren(ctx.api, parent, ctx.signal)
       .then(({ items, state }) => {
@@ -127,9 +156,20 @@
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
-      completed: refreshFolder,
     });
   });
+
+  const uploadSource = Symbol();
+  onDestroy(
+    uploads.onCompleted(uploadSource, (parent, renamedTo) => {
+      if (ctx.signal.aborted) return false;
+      refreshFolder(parent);
+      if (renamedTo) {
+        ctx.toast(`Saved a separate copy as ${renamedTo}.`, { kind: "success" });
+      }
+      return true;
+    }),
+  );
 
   let route = $state(untrack(() => ctx.route));
   $effect(() =>
@@ -199,7 +239,7 @@
    * Each folder's list scroll, so going back shows it where it was left. The list binds this
    * folder's entry: it opens there and writes the position back as it scrolls.
    */
-  const scrolled: Record<string, number> = {};
+  const scrolled: Record<string, number> = $state({});
 
   async function load(
     folder: string | null,
@@ -235,6 +275,9 @@
   // Each target loads afresh; leaving it cancels its requests.
   $effect(() => {
     const { at } = target;
+    acting = null;
+    sheetOpen = false;
+    if (at.kind === "search") return;
     const leave = new AbortController();
     const { signal } = leave;
     const stop = (): void => {
@@ -258,6 +301,11 @@
         ctx.window.setTitle(
           next.kind === "folder" ? labelOf(next.folder) : next.title,
         );
+        // A hit shown in its folder is the selected one.
+        if (next.kind === "folder" && shownHit !== null) {
+          if (next.items.some((item) => item.id === shownHit)) selected = [shownHit];
+          shownHit = null;
+        }
         if (hadFocus) void tick().then(movedFocus);
       },
       (error: unknown) => {
@@ -297,6 +345,151 @@
     else if (ref) openObject(ref.id, entry.name, ref.mime ?? null);
   }
 
+  // Search: the query is in the route, so back from an opened file returns to it.
+  const searching = $derived(parseSearchRoute(route));
+  /** Stays the same while the query changes, so effects on it run only when the search opens or closes. */
+  const isSearching = $derived(searching !== null);
+  let found = $state.raw<SearchState>({
+    phase: "idle",
+    text: "",
+    folder: null,
+    rows: [],
+    more: false,
+    loadingMore: false,
+    moreFailed: false,
+    problem: null,
+    tryWholeWord: false,
+  });
+  const fileSearch = untrack(
+    () =>
+      new FileSearch({
+        api: ctx.api,
+        signal: ctx.signal,
+        spaces: () => spaces,
+        onChange: (state) => {
+          found = state;
+        },
+      }),
+  );
+  /** The text in the field; the route follows it, not the other way round. */
+  let draft = $state(untrack(() => parseSearchRoute(ctx.route)?.text ?? ""));
+  /** Texts put in the route by typing, whose echo must not rewrite the field. */
+  const typed: string[] = [];
+  /** The folder the search can be limited to: where it was opened, or the route's. */
+  let origin = $state<string | null>(
+    untrack(() => parseSearchRoute(ctx.route)?.folder ?? null),
+  );
+  let originName = $state<string | null>(null);
+  /** A hit shown in its folder, selected once the folder is listed. */
+  let shownHit: string | null = null;
+  let searchInput: HTMLInputElement | undefined = $state();
+
+  $effect(() => {
+    const text = searching?.text;
+    if (text === undefined) return;
+    // The route changed under the field (back, a link), not by typing.
+    const echo = typed.indexOf(text);
+    if (echo >= 0) {
+      // Routes can arrive coalesced: this echo also answers every text typed before it.
+      typed.splice(0, echo + 1);
+      return;
+    }
+    draft = text;
+  });
+  $effect(() => {
+    const scope = searching?.folder;
+    if (scope) origin = scope;
+  });
+  $effect(() => {
+    if (searching) fileSearch.query(draft, searching.folder);
+  });
+  // The name of the folder the search can be limited to.
+  $effect(() => {
+    const id = origin;
+    originName = null;
+    if (!searching || id === null) return;
+    if (view.kind === "folder" && view.folder.id === id) {
+      originName = labelOf(view.folder);
+      return;
+    }
+    const leave = new AbortController();
+    getNode(ctx.api, id, AbortSignal.any([ctx.signal, leave.signal])).then(
+      (node) => {
+        originName = labelOf(node);
+      },
+      () => undefined,
+    );
+    return () => {
+      leave.abort();
+    };
+  });
+  // Opening the search, or coming back to it, puts the cursor in the field; a new query does not.
+  $effect(() => {
+    if (isSearching) void tick().then(() => searchInput?.focus());
+  });
+  // What the folder underneath had open, such as its details, is not there to act on.
+  $effect(() => {
+    if (isSearching) details = false;
+  });
+
+  /** The place the search was opened from, where closing it returns. */
+  let returnTo: string | null = null;
+
+  function openSearch(): void {
+    origin = view.kind === "folder" ? view.folder.id : null;
+    returnTo = route.path;
+    ctx.navigate(searchPath(draft, null));
+  }
+
+  function closeSearch(): void {
+    draft = "";
+    typed.length = 0;
+    const back = returnTo ?? (origin ? fillRoute(FOLDER, { id: origin }) : "/");
+    returnTo = null;
+    ctx.navigate(back);
+  }
+
+  /** Down from the field goes to the first hit; false when there is none. */
+  function focusFirstHit(): boolean {
+    const first = filesEl?.querySelector<HTMLElement>(".search-results [data-open]");
+    first?.focus();
+    return first !== null && first !== undefined;
+  }
+
+  /** Enter in the field opens the first hit, once the hits are those of the text in the field. */
+  function openFirstHit(): void {
+    const row = found.rows[0];
+    if (
+      !row ||
+      found.phase !== "done" ||
+      found.text !== draft.trim() ||
+      found.folder !== (searching?.folder ?? null)
+    )
+      return;
+    openHit(row);
+  }
+
+  function typedText(text: string): void {
+    if (!searching) return;
+    typed.push(text);
+    ctx.navigate(searchPath(text, searching.folder), { replace: true });
+  }
+
+  function limitSearch(limited: boolean): void {
+    ctx.navigate(searchPath(draft, limited ? origin : null), { replace: true });
+  }
+
+  function openHit(row: Row): void {
+    if (row.kind === "folder") go(row.id);
+    else openObject(row.id, row.name, row.mime);
+  }
+
+  function showHit(row: Row): void {
+    shownHit = row.id;
+    if (row.parent) go(row.parent);
+    else ctx.navigate("/shared");
+  }
+
   /** Back on one pane: closes the details, else goes up a folder. */
   function back(): void {
     if (details) details = false;
@@ -318,6 +511,28 @@
   const trail = $derived(
     view.kind === "folder" ? [...view.ancestors, view.folder] : [],
   );
+  let shared = $state.raw<SharedColumnState>(NOTHING_SHARED);
+  const previews = untrack(() => createPreviews(ctx.api));
+  onDestroy(() => {
+    previews.destroy();
+  });
+  const sharedColumn = untrack(
+    () =>
+      new SharedColumn(ctx, (state) => {
+        shared = state;
+      }),
+  );
+  $effect(() => () => {
+    sharedColumn.close();
+  });
+  // Each listing asks again, as it may hold new items.
+  $effect(() => {
+    const path = trail;
+    const space = spaces.find((s) => s.root === path[0]?.id);
+    untrack(() => {
+      sharedColumn.open(path, space);
+    });
+  });
   const parent = $derived(trail.at(-2));
   /** On one pane the header offers Back, to the parent or out of the details. */
   const canGoBack = $derived(details || parent !== undefined);
@@ -389,6 +604,8 @@
     ctx
       .openModule(opener.module, toModulePath(opener.module, route) ?? undefined)
       .catch((error: unknown) => {
+        // The host already told the person about its window limit.
+        if ((error as Error).name === "QuotaExceededError") return;
         console.error(error);
         ctx.toast(`${file.name} could not be opened.`, { kind: "error" });
       });
@@ -422,11 +639,14 @@
         try {
           next = await load(id, signal);
         } catch (error) {
-          // The folder itself went away, or cannot be read any more.
-          if (!signal.aborted) view = { kind: "failed", problem: toProblem(error) };
+          // Keep the follower mounted for transient failures so it can retry.
+          const problem = toProblem(error);
+          if (!signal.aborted && problem.status < 500 && problem.status !== 429 && problem.status !== 408)
+            view = { kind: "failed", problem };
           throw error;
         }
         if (!signal.aborted) {
+          fileSearch.forgetPlaces();
           view = next;
           ctx.window.setTitle(labelOf(next.folder));
           const ids = new Set(next.items.map((i) => i.id));
@@ -446,10 +666,34 @@
   type UploadTarget =
     | { readonly folder: string; readonly refusal: null }
     | { readonly folder: null; readonly refusal: string };
+  /** Whether the person may add to each folder asked about; unasked and unanswered ones may. */
+  let editable = $state<Record<string, boolean>>({});
+  $effect(() => {
+    if (view.kind !== "folder") return;
+    const id = view.folder.id;
+    const leave = new AbortController();
+    const stop = AbortSignal.any([ctx.signal, leave.signal]);
+    allowed(ctx.api, "edit", id, stop).then(
+      (yes) => {
+        if (!stop.aborted) editable = { ...editable, [id]: yes };
+      },
+      // The server still refuses what it must.
+      () => undefined,
+    );
+    return () => {
+      leave.abort();
+    };
+  });
+  const viewOnly = $derived(
+    view.kind === "folder" && editable[view.folder.id] === false,
+  );
+
   const uploadTarget: UploadTarget = $derived(
     view.kind !== "folder"
       ? { folder: null, refusal: "Open a folder to upload into it." }
-      : view.folder.origin === "external"
+      : viewOnly
+        ? { folder: null, refusal: `You can only view ${labelOf(view.folder)}.` }
+        : view.folder.origin === "external"
         ? {
             folder: null,
             refusal: `${labelOf(view.folder)} is on an external disk, which is read-only here.`,
@@ -468,7 +712,7 @@
     }
     try {
       const { requests, folders, unreadable } = await pick(target.folder);
-      uploads.add(requests);
+      uploads.add(requests, uploadSource);
       void uploads.createFolders(target.folder, folders).then((failed) => {
         if (failed.length > 0)
           ctx.toast(`${formats.list(failed)} could not be created.`, {
@@ -526,6 +770,7 @@
         const skip = new Set([...ancestorsOf(folder), ...here]);
         void dropInto(ctx.api, folder, payload, effect, ctx.signal, skip).then(
           (failure) => {
+            fileSearch.forgetPlaces();
             if (failure) ctx.toast(failure, { kind: "error" });
           },
         );
@@ -580,8 +825,124 @@
     view.kind === "folder" && uploadTarget.refusal === null,
   );
 
+  let filesWidth = $state(0);
+  /** The pane the toolbar gets: the window less the sidebar and the details. */
+  let paneWidth = $state(0);
+  let paneEl: HTMLElement | undefined = $state();
+  /** A window too narrow for two panes shows one, with phone rows and Back. */
+  const compact = $derived(filesWidth > 0 && filesWidth < 560);
+  /** Details leave no room for the sidebar here, so its places move to More. */
+  const alone = $derived(
+    compact || (details && focus !== null && filesWidth > 0 && filesWidth < 720),
+  );
+  /** No room for named buttons beside the path: "+" and More. */
+  const menus = $derived(compact || (paneWidth > 0 && paneWidth < 600));
+  /** Room for the folder's own buttons, not for the selection's too: those sit in the footer. */
+  const tight = $derived(!menus && paneWidth > 0 && paneWidth < 920);
+  /** Too narrow to name New note beside New folder and still show the folder's name. */
+  const crowded = $derived(paneWidth > 0 && paneWidth < 660);
+  $effect(() => {
+    const files = filesEl;
+    const pane = paneEl;
+    if (!files || !pane) return;
+    const measure = () => {
+      filesWidth = files.clientWidth;
+      paneWidth = pane.clientWidth;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(files);
+    observer.observe(pane);
+    return () => {
+      observer.disconnect();
+    };
+  });
+
+  const summary = $derived.by(() => {
+    const count = `${String(shown.length)} ${shown.length === 1 ? "item" : "items"}`;
+    return selected.length > 0 ? `${count} · ${String(selected.length)} selected` : count;
+  });
+
+  function show(choice: "list" | "grid"): void {
+    chosen = true;
+    mode = choice;
+  }
+
+  function startNaming(): void {
+    naming = true;
+  }
+
   /** True while the New folder dialog is open. */
   let naming = $state(false);
+  let note = $state<{
+    parent: string;
+    label: string;
+    source?: FileNode;
+    created?: string;
+  } | null>(null);
+  let editing = $state(false);
+  // Loaded beside the window, while there is a connection: it works offline afterwards.
+  let NoteEditor = $state.raw<(typeof import("./NoteEditor.svelte"))["default"]>();
+  const loadEditor = () => {
+    import("./NoteEditor.svelte").then(
+      (module) => (NoteEditor = module.default),
+      (error: unknown) => {
+        console.error(error);
+      },
+    );
+  };
+  loadEditor();
+  $effect(() => {
+    if (editing && !NoteEditor) loadEditor();
+  });
+  /** True while the New note dialog asks for a name. */
+  let namingNote = $state(false);
+
+  /** Asks for a new note's name, or reopens the one draft this window holds. */
+  function startNote(): void {
+    if (!note) {
+      namingNote = true;
+      return;
+    }
+    editing = true;
+    ctx.toast("Discard this draft before starting another note.");
+  }
+
+  function nameNote(name: string): Promise<void> {
+    const parent = uploadTarget.folder;
+    if (parent === null) return Promise.resolve();
+    if (/[/\\]/.test(name))
+      return Promise.reject(
+        clientProblem("Invalid name", "A name can't contain / or \\."),
+      );
+    note = {
+      parent,
+      label: dropLabel,
+      created: /\.(md|markdown)$/i.test(name) ? name : `${name}.md`,
+    };
+    return Promise.resolve();
+  }
+  let bills = $state(false);
+  let requests = $state(false);
+  let scans = $state(false);
+
+  function noteAction(item: FileNode): MenuItem | null {
+    if (!uploadTarget.folder || !shown.some((entry) => entry.id === item.id) ||
+        item.kind !== "file" || item.origin !== "managed" ||
+        !item.available || !/\.(md|markdown)$/i.test(item.name)) return null;
+    const parent = uploadTarget.folder;
+    const label = dropLabel;
+    return {
+      id: "edit-note",
+      label: note ? "Resume note" : "Edit note",
+      icon: "file-text",
+      onselect: () => {
+        note ??= { parent, label, source: item };
+        editing = true;
+      },
+    };
+  }
+  const editAction = $derived(focus && selected.length === 1 ? noteAction(focus) : null);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
   async function newFolder(name: string): Promise<void> {
@@ -614,6 +975,7 @@
     const item = renaming;
     if (!item || name === item.name) return;
     await renameNode(ctx.api, item.id, name, ctx.signal);
+    fileSearch.forgetPlaces();
     if (name.startsWith(".") && !settings.show_hidden)
       ctx.toast(`${name} is hidden now. Hidden items are not shown here.`);
     if (view.kind !== "folder") return;
@@ -636,6 +998,7 @@
       managed.filter((_, i) => results[i]?.status === "fulfilled").map((item) => item.id),
     );
     const failed = managed.length - gone.size;
+    if (gone.size > 0) fileSearch.forgetPlaces();
     if (view.kind === "folder")
       view = { ...view, items: view.items.filter((node) => !gone.has(node.id)) };
     selected = selected.filter((id) => !gone.has(id));
@@ -749,7 +1112,8 @@
 
   /** The selected items a copy or cut here would keep; none when the browser's own copy applies. */
   function carried(event: Event): readonly FileNode[] {
-    if (view.kind !== "folder" || leaveClipboardToBrowser(event)) return [];
+    if (searching || view.kind !== "folder" || leaveClipboardToBrowser(event))
+      return [];
     // Selected text, such as in the details, is the browser's to copy.
     if (document.getSelection()?.toString()) return [];
     const chosen = new Set(selected);
@@ -861,7 +1225,8 @@
   /** Paste: files from outside Stube upload; a paste of Stube's own copy or cut moves or copies it here. */
   function pasted(event: ClipboardEvent): void {
     const data = event.clipboardData;
-    if (!data || leaveClipboardToBrowser(event)) return;
+    // The folder under a search is not a place to paste into.
+    if (!data || inspecting || editing || searching || leaveClipboardToBrowser(event)) return;
     if (data.files.length > 0) {
       event.preventDefault();
       void upload(uploadTarget, (parent) => fromDrop(data, parent));
@@ -874,10 +1239,12 @@
     if (!pasting) void pasteHere(clip);
   }
 
-  /** The window's regions in F6 order; a closed one is skipped. */
+  /** The window's regions in F6 order; a closed or hidden one is skipped. */
   const REGIONS = [
     "nav[aria-label=Places]",
     "nav[aria-label=Breadcrumb]",
+    ".search-bar",
+    ".search-results",
     ".content",
     "aside[aria-label=Details]",
   ];
@@ -887,14 +1254,19 @@
   /** Where focus lands in a region: the item list, the current place, else its first control. */
   const entryOf = (region: Element): HTMLElement | null =>
     region.querySelector<HTMLElement>(
-      '[role=listbox], button[aria-current="page"], a[aria-current="page"]',
+      '[role=listbox], button[aria-current="page"], a[aria-current="page"], input[type=search], [data-open]',
     ) ?? region.querySelector<HTMLElement>(FOCUSABLE);
 
   function cycleRegion(root: Element, from: EventTarget | null, step: 1 | -1): void {
     const regions = REGIONS.flatMap((selector) => {
       const region = root.querySelector(selector);
+      // The folder's own regions are hidden while a search is open.
+      if (region?.closest("[hidden]")) return [];
       const entry = region && entryOf(region);
-      return region && entry ? [{ region, entry }] : [];
+      // One the layout hides takes no focus, and F6 would stick before it. jsdom has no layout
+      // and no `checkVisibility`.
+      const hidden = entry && "checkVisibility" in entry && !entry.checkVisibility();
+      return region && entry && !hidden ? [{ region, entry }] : [];
     });
     const at = regions.findIndex(
       ({ region }) => from instanceof Node && region.contains(from),
@@ -952,15 +1324,29 @@
     if (!event.repeat) closePreview();
   }
 
+  /** Whether keys go to a text field, which then keeps `/` for itself. */
+  function typing(target: EventTarget | null): boolean {
+    return (
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+    );
+  }
+
   /** Keys anywhere in the window. */
   function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
     // A dialog's keys are its own, and a preview's keys are the preview's.
-    if (naming || renameOpen || previewing) return;
+    if (inspecting || naming || renameOpen || previewing) return;
+    if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
     const mod = event.ctrlKey || event.metaKey;
-    if (event.key === "F6") {
+    if (event.key === "/" && !mod && !event.altKey && !typing(event.target)) {
+      event.preventDefault();
+      if (searching) searchInput?.focus();
+      else openSearch();
+    } else if (event.key === "F6") {
       event.preventDefault();
       cycleRegion(event.currentTarget, event.target, event.shiftKey ? -1 : 1);
-    } else if (mod && event.shiftKey && event.key.toLowerCase() === "n") {
+    } else if (mod && event.shiftKey && event.key.toLowerCase() === "n" && !searching) {
       event.preventDefault();
       if (canCreate) naming = true;
     }
@@ -996,6 +1382,14 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
+  let inspecting = $state(false);
+  // A live refresh can change the selection while the copy is running.
+  let exporting = $state<{
+    folder: string;
+    label: string;
+    space: string | null;
+  } | null>(null);
+
   /** The item whose actions the phone's action sheet is for; the sheet is open while set. */
   let acting = $state<FileNode | null>(null);
   let sheetOpen = $state(false);
@@ -1011,6 +1405,7 @@
     const item = acting;
     if (!item) return [];
     const managed = item.origin === "managed";
+    const edit = noteAction(item);
     return [
       {
         id: "open",
@@ -1020,6 +1415,7 @@
           open(item);
         },
       },
+      ...(edit ? [edit] : []),
       {
         id: "details",
         label: "Details",
@@ -1058,6 +1454,154 @@
         : []),
     ];
   });
+
+  const newFolderItem = $derived<MenuItem>({
+    id: "new-folder",
+    label: "New folder",
+    icon: "folder",
+    disabled: !canCreate,
+    onselect: startNaming,
+  });
+  const newNoteItem = $derived<MenuItem>({
+    id: "new-note",
+    label: "New note",
+    icon: "file-text",
+    disabled: !canCreate,
+    onselect: startNote,
+  });
+  const uploadItems = $derived<MenuItem[]>([
+    {
+      id: "files",
+      label: "Upload files",
+      icon: "file",
+      disabled: !canCreate,
+      onselect: () => {
+        pick(filePicker);
+      },
+    },
+    {
+      id: "folder",
+      label: "Upload folder",
+      icon: "folder",
+      disabled: !canCreate,
+      onselect: () => {
+        pick(folderPicker);
+      },
+    },
+  ]);
+  /** What else a folder offers: under Upload in a wide window, under More in a narrow one. */
+  const toolItems = $derived<MenuItem[]>([
+    {
+      id: "nextcloud",
+      label: "Preview Nextcloud folder",
+      icon: "folder",
+      onselect: () => {
+        inspecting = true;
+      },
+    },
+    {
+      id: "note",
+      label: note ? "Resume note" : "Edit offline note",
+      icon: "file-text",
+      disabled: !note && !canCreate,
+      onselect: () => {
+        if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
+        editing = true;
+      },
+    },
+    {
+      id: "bills",
+      label: "Private bills",
+      icon: "search",
+      onselect: () => {
+        bills = true;
+      },
+    },
+    {
+      id: "requests",
+      label: "File requests",
+      icon: "upload",
+      onselect: () => {
+        requests = true;
+      },
+    },
+    // A household setting: the server refuses anyone else.
+    ...(admin
+      ? [
+          {
+            id: "read-scans",
+            label: "Read scans",
+            icon: "search" as const,
+            onselect: () => {
+              scans = true;
+            },
+          },
+        ]
+      : []),
+  ]);
+  /** The one file "Open with" acts on. */
+  const opened = $derived(focus?.kind === "file" ? focus : null);
+  /** Each sort, and what the active one says of its direction: ascending, then descending. */
+  const SORTS: readonly [SortKey, string, string, string][] = [
+    ["name", "Sort by name", "A to Z", "Z to A"],
+    ["modified", "Sort by date modified", "oldest first", "newest first"],
+    ["size", "Sort by size", "smallest first", "largest first"],
+  ];
+  const moreItems = $derived<MenuItem[]>([
+    ...(alone ? places : []).map((place) => ({
+      id: `place-${place.key}`,
+      label: place.label,
+      icon: place.key === currentPlace ? ("check" as const) : place.icon,
+      onselect: () => {
+        ctx.navigate(place.path);
+      },
+    })),
+    { id: "search", label: "Search files", icon: "search", onselect: openSearch },
+    {
+      id: "view",
+      label: mode === "list" ? "Show as grid" : "Show as list",
+      icon: mode === "list" ? "grid" : "list",
+      onselect: () => {
+        show(mode === "list" ? "grid" : "list");
+      },
+    },
+    ...(view.kind === "folder"
+      ? SORTS.map(([key, label, up, down]) => ({
+          id: `sort-${key}`,
+          label: key === sort ? `${label} (${descending ? down : up})` : label,
+          ...(key === sort ? { icon: "check" as const } : {}),
+          onselect: () => {
+            onsort(key);
+          },
+        }))
+      : []),
+    ...(view.kind === "place"
+      ? []
+      : [
+          {
+            id: "details",
+            label: "Details",
+            icon: "info" as const,
+            onselect: () => {
+              details = !details;
+            },
+          },
+        ]),
+    // The folder's own tools below hold "Resume note" already.
+    ...(editAction && !toolItems.some((item) => item.label === editAction.label && view.kind === "folder")
+      ? [{ id: "edit", label: editAction.label, icon: "file-text" as const, onselect: editAction.onselect }]
+      : []),
+    ...(opened
+      ? openWith.map((opener) => ({
+          id: `open-${opener.module}`,
+          label: `Open with ${opener.name}`,
+          onselect: () => {
+            openIn(opener, opened);
+          },
+        }))
+      : []),
+    ...(view.kind === "folder" ? toolItems : toolItems.filter((item) => item.id === "note" && note && !editAction)),
+  ]);
 </script>
 
 <div
@@ -1074,7 +1618,7 @@
   }}
   onpaste={pasted}
   ondragenter={(event: DragEvent) => {
-    if (!carriesFiles(event)) return;
+    if (inspecting || editing || !carriesFiles(event)) return;
     depth += 1;
     dropping = uploadTarget.refusal === null;
   }}
@@ -1093,10 +1637,51 @@
     const data = event.dataTransfer;
     if (!data || !carriesFiles(event)) return;
     event.preventDefault();
+    if (inspecting || editing) return;
+    if (searching) {
+      ctx.toast("Close the search to add files to a folder.", { kind: "error" });
+      return;
+    }
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
-<div class="layout" class:details inert={previewing !== null}>
+{#snippet selectionActions(size: "sm" | "md")}
+  {#if view.kind === "folder" && movable.length > 0}
+    <Button
+      variant="quiet"
+      {size}
+      onclick={() => {
+        startMove(movable);
+      }}
+    >
+      Move to…
+    </Button>
+  {/if}
+  {#if editAction}
+    <Button {size} onclick={editAction.onselect}>{editAction.label}</Button>
+  {/if}
+  {#if focus?.kind === "file" && openWith.length > 0}
+    {@const file = focus}
+    <MenuButton
+      label="Open with"
+      {size}
+      items={openWith.map((opener) => ({
+        id: opener.module,
+        label: opener.name,
+        onselect: () => {
+          openIn(opener, file);
+        },
+      }))}
+    />
+  {/if}
+{/snippet}
+
+<div
+  class="layout"
+  class:details={details && focus !== null}
+  class:alone={alone && !compact}
+  inert={previewing !== null}
+>
   <Sidebar
     {places}
     attach={(el: HTMLElement, place: Place) =>
@@ -1106,12 +1691,18 @@
       ctx.navigate(place.path);
     }}
   />
-  <section class="main">
-    <header class="bar">
+  <section class="main" bind:this={paneEl}>
+    <header class="bar" hidden={searching !== null}>
       <div class="location">
         {#if canGoBack}
+          <!-- The app's bar has its own Back, so here the way to the parent says where it goes. -->
+          {@const up = !details && typeof ctx.objects.save === "function"}
           <span class="back">
-            <IconButton label="Back" icon="chevron-left" onclick={back} />
+            <IconButton
+              label={up ? "Up a folder" : "Back"}
+              icon={up ? "chevron-up" : "chevron-left"}
+              onclick={back}
+            />
           </span>
         {/if}
         <div class="trail">
@@ -1131,109 +1722,131 @@
             />
           {/if}
         </div>
-        <div class="spaces">
-          <MenuButton
-            label="Places"
-            icon="files"
-            items={places.map((place) => ({
-              id: place.key,
-              label: place.label,
-              icon: place.key === currentPlace ? "check" : place.icon,
-              onselect: () => {
-                ctx.navigate(place.path);
-              },
-            }))}
-          />
-        </div>
       </div>
-      {#if view.kind === "folder"}
-        <IconButton
-          label="New folder"
-          icon="folder"
-          disabled={!canCreate}
-          onclick={() => {
-            naming = true;
-          }}
-        />
-        <MenuButton
-          label="Upload"
-          icon="upload"
-          items={[
-            {
-              id: "files",
-              label: "Upload files",
-              icon: "file",
-              disabled: !canCreate,
-              onselect: () => {
-                pick(filePicker);
-              },
-            },
-            {
-              id: "folder",
-              label: "Upload folder",
-              icon: "folder",
-              disabled: !canCreate,
-              onselect: () => {
-                pick(folderPicker);
-              },
-            },
-          ]}
-        />
-        {#if movable.length > 0}
+      {#if menus}
+        {#if view.kind === "folder" && !viewOnly}
+          <MenuButton
+            label="Add"
+            icon="plus"
+            items={[newFolderItem, newNoteItem, ...uploadItems]}
+          />
+        {/if}
+        <MenuButton label="More" icon="more" items={moreItems} />
+      {:else}
+        {#if viewOnly}
+          <MenuButton label="More" items={toolItems} />
+        {:else if view.kind === "folder"}
+          <Button disabled={!canCreate} onclick={startNaming}>
+            <Icon name="folder" size="sm" />
+            New folder
+          </Button>
+          {#if !crowded}
+            <Button disabled={!canCreate} onclick={startNote}>
+              <Icon name="file-text" size="sm" />
+              New note
+            </Button>
+          {/if}
+          <MenuButton
+            label="Upload"
+            variant="primary"
+            items={[...(crowded ? [newNoteItem] : []), ...uploadItems, ...toolItems]}
+          />
+        {/if}
+        {#if !tight}
+          {@render selectionActions("md")}
+        {/if}
+        {#if view.kind !== "folder" && note}
           <Button
-            variant="quiet"
             onclick={() => {
-              startMove(movable);
+              editing = true;
             }}
           >
-            Move to…
+            Resume note
           </Button>
         {/if}
+        <Toolbar label="View">
+          <span class="switch">
+            {#each ["list", "grid"] as const as choice (choice)}
+              <IconButton
+                label="Show as {choice}"
+                icon={choice}
+                aria-pressed={mode === choice}
+                onclick={() => {
+                  show(choice);
+                }}
+              />
+            {/each}
+          </span>
+          <Tooltip text="Search files">
+            {#snippet trigger(props)}
+              <IconButton {...props} label="Search files" icon="search" onclick={openSearch} />
+            {/snippet}
+          </Tooltip>
+          {#if view.kind !== "place"}
+            <Tooltip text="Details">
+              {#snippet trigger(props)}
+                <IconButton
+                  {...props}
+                  label="Details"
+                  icon="info"
+                  aria-pressed={details}
+                  onclick={() => {
+                    details = !details;
+                  }}
+                />
+              {/snippet}
+            </Tooltip>
+          {/if}
+        </Toolbar>
+      {/if}
+      {#if view.kind === "folder"}
         <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
         <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
       {/if}
-      {#if focus?.kind === "file" && openWith.length > 0}
-        {@const file = focus}
-        <MenuButton
-          label="Open with"
-          items={openWith.map((opener) => ({
-            id: opener.module,
-            label: opener.name,
-            onselect: () => {
-              openIn(opener, file);
-            },
-          }))}
-        />
-      {/if}
-      <Toolbar label="View">
-        <IconButton
-          label={mode === "list" ? "Show as grid" : "Show as list"}
-          icon={mode === "list" ? "grid" : "list"}
-          onclick={() => {
-            chosen = true;
-            mode = mode === "list" ? "grid" : "list";
-          }}
-        />
-        {#if view.kind !== "place"}
-          <IconButton
-            label="Details"
-            icon="info"
-            aria-pressed={details}
-            onclick={() => {
-              details = !details;
-            }}
-          />
-        {/if}
-      </Toolbar>
     </header>
-    <div>
+    <div hidden={searching !== null}>
       {#if view.kind === "folder"}
         <MountBanner {ctx} {trail} {labelOf} />
       {/if}
     </div>
+    {#if searching}
+      <div class="search-bar">
+        <SearchHeader
+          bind:input={searchInput}
+          bind:value={draft}
+          oninput={typedText}
+          onclose={closeSearch}
+          ondown={focusFirstHit}
+          onenter={openFirstHit}
+          scope={origin === null ? null : (originName ?? "this folder")}
+          scoped={searching.folder !== null}
+          onscope={limitSearch}
+        />
+      </div>
+      <div class="search-results">
+        <SearchPane
+          search={found}
+          {formats}
+          scope={searching.folder === null ? null : (originName ?? "this folder")}
+          onopen={openHit}
+          onfolder={showHit}
+          onup={() => {
+            searchInput?.focus();
+          }}
+          onmore={() => {
+            fileSearch.more();
+          }}
+          onretry={() => {
+            fileSearch.retry();
+          }}
+        />
+      </div>
+    {/if}
     <div
       class="content"
+      hidden={searching !== null}
       class:dropping
+      class:lined={view.kind === "folder" && shared.line !== ""}
       {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
     >
       {#if view.kind === "loading"}
@@ -1248,7 +1861,16 @@
         <PlaceList place={view} onopen={openEntry} />
       {:else}
         {@const folder = view.folder.id}
+        {#if shared.line}
+          <p class="shared-line" data-shared-line>{shared.line}</p>
+        {/if}
         <Items
+          {...viewOnly ? { emptyHint: "" } : {}}
+          {previews}
+          sharing={shared.column ? shared.rows : undefined}
+          onvisible={(visible: readonly string[], order: readonly string[]) => {
+            sharedColumn.need(visible, order);
+          }}
           items={shown}
           label={labelOf(view.folder)}
           view={mode}
@@ -1269,16 +1891,47 @@
           tapToOpen={touch.current}
           onlongpress={longPressed}
           {formats}
+          showHidden={settings.show_hidden}
+          sortInMenu
         />
       {/if}
     </div>
-    <UploadPanel queue={uploads} />
+    <div class="status">
+      {#if view.kind === "folder" && searching === null}
+        <p data-summary>{summary}</p>
+        {#if menus && movable.length > 0}
+          <Button
+            variant="quiet"
+            size="sm"
+            onclick={() => {
+              startMove(movable);
+            }}
+          >
+            Move to…
+          </Button>
+        {:else if tight}
+          <span class="actions">{@render selectionActions("sm")}</span>
+        {/if}
+      {/if}
+      <UploadPanel queue={uploads} />
+    </div>
     <NameDialog
       bind:open={naming}
       title="New folder"
       action="Create"
       initial="New folder"
       submit={newFolder}
+    />
+    <NameDialog
+      bind:open={namingNote}
+      title="New note"
+      action="Write note"
+      initial="New note"
+      submit={nameNote}
+      onclose={() => {
+        // Opening after the name dialog is gone lets the editor return focus to its opener.
+        if (note?.created) editing = true;
+      }}
     />
     <NameDialog
       bind:open={renameOpen}
@@ -1324,19 +1977,96 @@
         details = false;
       }}
     >
+      {#snippet history(item: FileNode)}
+        {#if item.kind === "folder" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
+          {#key item.id}
+            <SyncReport {ctx} {formats} id={item.id} label={labelOf(item)} />
+          {/key}
+        {/if}
+        {#if item.kind === "file" && item.origin === "managed"}
+          {#key item.id}
+            {#await import("./SaveHistory.svelte") then { default: SaveHistory }}
+              <SaveHistory
+                {ctx}
+                {formats}
+                id={item.id}
+                name={item.name}
+                refresh={() => {
+                  if (shownFolder) refreshFolder(shownFolder);
+                }}
+              />
+            {:catch}
+              <p role="status">Could not load earlier saves.</p>
+            {/await}
+          {/key}
+        {/if}
+      {/snippet}
       {#snippet link(item: FileNode)}
         {#key item.id}
+          {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
+            <Button
+              variant="secondary"
+              onclick={() => {
+                exporting = { folder: item.id, label: labelOf(item), space: currentSpace };
+              }}
+            >
+              Export folder…
+            </Button>
+          {/if}
           <CopyLink {ctx} node={item} label={labelOf(item)} />
         {/key}
       {/snippet}
+      {#snippet archive(item: FileNode)}
+        {#if item.kind === "folder" && item.available && item.origin === "managed" && (typeof ctx.objects.save === "function" || typeof Reflect.get(window, "showDirectoryPicker") !== "function")}
+          {#key item.id}
+            <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
+          {/key}
+        {/if}
+      {/snippet}
       {#snippet sharing(object: string)}
         {#key object}
-          <SharePanel {ctx} {object} {formats} />
+          <SharePanel
+            changeRoles="members"
+            {ctx}
+            {object}
+            {formats}
+            onchange={() => {
+              sharedColumn.refresh(trail);
+            }}
+          />
         {/key}
       {/snippet}
     </Details>
   {/if}
 </div>
+{#if note && NoteEditor}
+  <NoteEditor {ctx} bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
+{/if}
+{#if scans}
+  <ReadScans {ctx} onclose={() => { scans = false; }} />
+{/if}
+{#if requests}
+  <Requests
+    {ctx}
+    folder={canCreate ? shownFolder : null}
+    label={dropLabel}
+    {formats}
+    onclose={() => { requests = false; }}
+  />
+{/if}
+{#if inspecting}
+  <NextcloudPreview {ctx} {formats} home={spaces.find(s => s.kind === "home")?.root} onclose={() => { inspecting = false; }} />
+{/if}
+{#if exporting}
+  <FolderExport
+    {ctx}
+    {...exporting}
+    onclose={() => {
+      exporting = null;
+      movedFocus();
+    }}
+  />
+{/if}
 {#if previewing}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <section
@@ -1352,6 +2082,17 @@
   </section>
 {/if}
 </div>
+
+<!-- Keep private inputs outside the folder's upload, paste and shortcut handlers. -->
+{#if bills}
+  <div
+    role="presentation"
+    ondragover={(event) => { event.preventDefault(); }}
+    ondrop={(event) => { event.preventDefault(); }}
+  >
+    <Bills {ctx} onclose={() => { bills = false; }} />
+  </div>
+{/if}
 
 <style>
   /* The window's width, not the screen's, decides the layout. */
@@ -1423,14 +2164,84 @@
     overflow-x: auto;
   }
 
-  /* The sidebar lists the spaces and breadcrumbs lead up on wide windows. */
-  .spaces,
+  /* Breadcrumbs lead up on wide windows. */
   .back {
     display: none;
   }
 
+  .switch {
+    display: inline-flex;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+  }
+
+  .switch :global([aria-pressed="true"]) {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
+  .status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+
+  .actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+  }
+
+  .status :global(.button) {
+    margin-block: var(--space-1);
+    margin-inline-end: var(--space-2);
+  }
+
+  .status p {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
+
+  /* On the right of the count, on a line of its own where there is no room beside it. */
+  .status :global(.uploads) {
+    flex: 1 1 18rem;
+    max-inline-size: 28rem;
+    max-block-size: 12rem;
+    margin-inline-start: auto;
+  }
+
   .content {
     min-block-size: 0;
+  }
+
+  .content.lined {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .shared-line {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
+
+  /* A class' display would win over `hidden`; the search stands in for the folder. */
+  .bar[hidden],
+  .content[hidden] {
+    display: none;
+  }
+
+  .search-bar {
+    grid-row: 1;
+  }
+
+  .search-results {
+    grid-row: 3;
+    min-block-size: 0;
+    container: files-search / inline-size;
   }
 
   .content.dropping {
@@ -1442,6 +2253,14 @@
     display: grid;
     place-items: center;
     block-size: 100%;
+  }
+
+  .layout.alone {
+    grid-template-columns: minmax(0, 1fr) 16rem;
+  }
+
+  .layout.alone > :global(.sidebar) {
+    display: none;
   }
 
   /* A narrow window or a phone shows one pane: the folder, or its details. */
@@ -1456,19 +2275,14 @@
       display: none;
     }
 
-    .bar {
-      flex-wrap: wrap;
-    }
-
     .location {
       display: flex;
-      flex: 1 0 100%;
+      flex: 1;
       min-inline-size: 0;
       align-items: center;
       gap: var(--space-1);
     }
 
-    .spaces,
     .back {
       display: block;
     }

@@ -1,0 +1,20 @@
+[package]
+name = "stube-ical"
+description = "Bounded reading of iCalendar events for the Stube Calendar module."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "helper"
+
+[dependencies]
+calcard-next = { workspace = true, default-features = false }
+jiff.workspace = true
+stube-content-lines.workspace = true
+
+[lints]
+workspace = true

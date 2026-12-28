@@ -172,7 +172,7 @@ DEPENDS_ON = {
     "ml": {"ml-models": "service_completed_successfully"},
 }
 READ_ONLY_MOUNTS = {("stube", "/backups"), ("backup", "/data"), ("backup", "/keys"), ("ml", "/models"), ("ml", "/run/ml")}
-VOLUMES = {"db", "data", "keys", "backups", "models"}
+VOLUMES = {"db", "data", "keys", "backups", "models", "backup_keys"}
 
 
 def check_compose(config: dict) -> list[str]:

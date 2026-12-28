@@ -28,6 +28,12 @@ class ExportConfigTests(unittest.TestCase):
         self.assertTrue(pins["torch"].endswith("+cpu"))
         self.assertTrue(pins["torchvision"].endswith("+cpu"))
 
+    def test_transformers_has_no_known_model_pin_bypass(self):
+        # GHSA-p9cj-vqc4-6qf6: fixed in 5.25.0.
+        version = tuple(map(int, ml_export.VERSIONS["transformers"].split(".")))
+
+        self.assertGreaterEqual(version, (5, 25, 0))
+
     def test_artifact_names_match_catalog_assets(self):
         self.assertEqual(
             set(ml_export.ARTIFACTS),

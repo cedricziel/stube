@@ -12,15 +12,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
-import 'package:photos/backup/backup_policy.dart' show NetworkLink;
+import 'package:photos/backup/backup_policy.dart' show CellularUse, NetworkLink;
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run.dart';
 import 'package:photos/backup/current_household.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/phone_albums.dart';
 import 'package:photos/backup/screen_awake.dart';
 import 'package:photos/photos_backup_automatic_tile.dart';
 import 'package:photos/photos_backup_composition.dart';
@@ -194,7 +196,7 @@ void main() {
       letTimePass();
       await untilShown(
         tester,
-        find.text('Backup is up to date'),
+        find.text('All backed up'),
         'the run that started by itself',
       );
       expect(w.filed(), ['a.jpg', 'b.jpg']);
@@ -220,7 +222,7 @@ void main() {
       letTimePass();
       await untilShown(
         tester,
-        find.text('Backup is up to date'),
+        find.text('All backed up'),
         'the run that started by itself',
       );
       expect(w.filed(), ['a.jpg', 'b.jpg']);
@@ -268,11 +270,7 @@ void main() {
 
       w.askHousehold = null;
       await tester.tap(_backUpNow);
-      await untilShown(
-        tester,
-        find.text('Backup is up to date'),
-        'the next press',
-      );
+      await untilShown(tester, find.text('All backed up'), 'the next press');
     });
 
     pageTest('leaving the app ends the wait and nothing starts later', (
@@ -352,18 +350,21 @@ void main() {
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'the status');
 
-      await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
-      await untilShown(tester, find.text('Selected albums'), 'the settings');
-      await tester.tap(find.text('Selected albums'));
+      await untilShown(tester, find.text('Selected folders'), 'the folders');
+      await tester.ensureVisible(find.text('Selected folders'));
+      await tester.tap(find.text('Selected folders'));
       await untilShown(tester, find.text('camera'), 'the albums');
+      await tester.ensureVisible(find.text('camera'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('camera'));
       await tester.pump();
-      await tester.tap(
-        find.byKey(const ValueKey('photos-backup-settings-save')),
-      );
-      await untilShown(
+      // The switches are off while the choice is being saved.
+      await until(
         tester,
-        find.text('Saved. Nothing was deleted.'),
+        () => find
+            .byType(SwitchListTile)
+            .evaluate()
+            .every((e) => (e.widget as SwitchListTile).onChanged != null),
         'the save',
       );
 
@@ -424,7 +425,7 @@ void main() {
         'the finished run',
       );
 
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
       expect(w.filed(), isEmpty);
     });
   });
@@ -446,9 +447,66 @@ void main() {
       );
 
       expect(find.text('Your other photos are not backed up.'), findsOneWidget);
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
     });
   });
+
+  pageTest(
+    'videos turned on are not called backed up before they are counted',
+    (tester) async {
+      w.source.items = [
+        ...w.source.items,
+        LibraryAsset(
+          localId: 'v',
+          kind: LibraryKind.video,
+          originalName: 'v.mp4',
+          modifiedAt: DateTime(2027, 1, 1),
+          takenAt: DateTime(2027, 1, 1),
+        ),
+      ];
+      final backup = w.makeBackup();
+      await tester.runAsync(() async {
+        await w.register(backup);
+        await writeBackupRules(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+          cellular: CellularUse.never,
+          onlyWhileCharging: false,
+          includeVideos: false,
+        );
+      });
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      final include = find.widgetWithText(SwitchListTile, 'Include videos');
+      await untilShown(
+        tester,
+        find.textContaining('Videos are not backed up'),
+        'the finished run',
+      );
+      await tester.ensureVisible(include);
+      await tester.pumpAndSettle();
+
+      await tester.tap(include);
+      // Every frame until the video is sent or counted as open: none may claim everything.
+      for (var turn = 0; turn < 400 && !w.filed().contains('v.mp4'); turn++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump();
+        if (w.filed().contains('v.mp4')) {
+          break;
+        }
+        expect(find.text('All backed up'), findsNothing, reason: 'turn $turn');
+        // Nor that the last backup, which left videos out, took everything.
+        expect(
+          find.textContaining('Everything was'),
+          findsNothing,
+          reason: 'turn $turn',
+        );
+      }
+    },
+  );
 
   group('what the last run did not see', () {
     LibraryAsset newPhoto(String id) => LibraryAsset(
@@ -478,7 +536,7 @@ void main() {
     }
 
     pageTest('new photos are counted, not called up to date', (tester) async {
-      await backUpThen(tester, 'Backup is up to date', () {
+      await backUpThen(tester, 'All backed up', () {
         w.source.items = [...w.source.items, newPhoto('c'), newPhoto('d')];
       });
 
@@ -487,7 +545,7 @@ void main() {
         find.text('2 items are not backed up yet. Press “Back up now”.'),
         'the count of new items',
       );
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
     });
 
     pageTest('access widened from a selection is counted', (tester) async {
@@ -517,18 +575,14 @@ void main() {
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'the status');
       await tester.tap(_backUpNow);
-      await untilShown(
-        tester,
-        find.text('Backup is up to date'),
-        'the finished run',
-      );
+      await untilShown(tester, find.text('All backed up'), 'the finished run');
       await tester.pumpWidget(const SizedBox());
       w.source.items = [...w.source.items, newPhoto('c')];
       final gate = w.source.enumerationGate = Completer<void>();
       await show(tester, backup);
       await untilShown(
         tester,
-        find.text('Everything was backed up at the last backup'),
+        find.text('Checking for photos that aren’t backed up yet…'),
         'the words that stand while counting',
       );
       await until(
@@ -536,9 +590,53 @@ void main() {
         () => w.source.enumerationGate == null,
         'the count to read the library',
       );
-      expect(find.text('Checking for new photos…'), findsOneWidget);
+      expect(find.textContaining('at the last backup'), findsNothing);
       return gate;
     }
+
+    pageTest('the first open after a restart claims nothing until counted', (
+      tester,
+    ) async {
+      // The last backup left videos out; they were turned on before the app ended.
+      final first = w.makeBackup();
+      final folder = w.directories.durableFor(
+        backupWorldOrigin,
+        backupWorldAccount,
+      );
+      Future<void> videos({required bool included}) => writeBackupRules(
+        folder,
+        w.scope,
+        cellular: CellularUse.never,
+        onlyWhileCharging: false,
+        includeVideos: included,
+      );
+      await tester.runAsync(() async {
+        await w.register(first);
+        await videos(included: false);
+      });
+      await show(tester, first);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.textContaining('Videos are not backed up'),
+        'the finished run',
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() => videos(included: true));
+      final gate = w.source.enumerationGate = Completer<void>();
+
+      await show(tester, w.makeBackup());
+      await untilShown(
+        tester,
+        find.text('Checking for photos that aren’t backed up yet…'),
+        'the count',
+      );
+
+      expect(find.textContaining('at the last backup'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
+      gate.complete();
+    });
 
     pageTest('leaving the screen ends the count', (tester) async {
       final gate = await reopenWhileCounting(tester, w.makeBackup());
@@ -575,20 +673,15 @@ void main() {
     pageTest('a phone that cannot be read through vouches for nothing new', (
       tester,
     ) async {
-      await backUpThen(tester, 'Backup is up to date', () {
+      await backUpThen(tester, 'All backed up', () {
         w.source.enumerationFails = true;
       });
 
+      await untilShown(tester, _backUpNow, 'the page');
       await untilShown(
         tester,
-        find.text('Everything was backed up at the last backup'),
-        'the careful words',
-      );
-      await untilShown(tester, _backUpNow, 'the page');
-      await until(
-        tester,
-        () => find.text('Checking for new photos…').evaluate().isEmpty,
-        'the count to give up',
+        find.text('Nothing waiting to back up'),
+        'the careful words once the count gave up',
       );
     });
   });
@@ -606,16 +699,19 @@ void main() {
         await tester.tap(_backUpNow);
         await untilShown(
           tester,
-          find.text('Backup is up to date'),
+          find.text('All backed up'),
           'the finished run',
         );
         await tester.pumpWidget(const SizedBox());
         lose(w);
         await show(tester, backup);
-        await untilShown(tester, _backUpNow, 'the status again');
+        await untilShown(
+          tester,
+          find.text('Nothing waiting to back up'),
+          'the words once the count gave up',
+        );
 
-        expect(find.text('Backup is up to date'), findsNothing);
-        expect(find.text('Nothing waiting to back up'), findsOneWidget);
+        expect(find.text('All backed up'), findsNothing);
       });
     }
   });
@@ -655,7 +751,7 @@ void main() {
 
       w.source.hold = null;
       await tester.tap(_backUpNow);
-      await untilShown(tester, find.text('Backup is up to date'), 'the run');
+      await untilShown(tester, find.text('All backed up'), 'the run');
       expect(left, findsNothing);
     });
 
@@ -710,7 +806,10 @@ void main() {
         'New photos are backed up by themselves',
       );
       final stops = find.textContaining('stops when you leave Photos');
-      final automatic = find.byType(SwitchListTile);
+      final automatic = find.descendant(
+        of: find.byType(AutomaticBackupSwitchTile),
+        matching: find.byType(SwitchListTile),
+      );
 
       Future<PhotosBackup> open(
         WidgetTester tester,
@@ -718,7 +817,7 @@ void main() {
       ) async {
         platform(phone);
         final backup = w.makeBackup(offerAutomatic: true);
-        await tester.runAsync(() => w.register(backup));
+        await tester.runAsync(() => w.register(backup, automatic: null));
         await show(tester, backup);
         await untilShown(tester, _backUpNow, 'the status');
         await until(
@@ -897,22 +996,15 @@ void main() {
       await tester.tap(_backUpNow);
       await until(tester, () => w.source.reached!.isCompleted, 'the run');
 
-      await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
-      await untilShown(
-        tester,
-        find.text('Only while charging'),
-        'the settings',
-      );
-      await tester.tap(find.text('Only while charging'));
+      await untilShown(tester, find.text('Only while charging'), 'the rules');
+      await tester.ensureVisible(find.text('Only while charging'));
       await tester.pump();
       // Nothing can start once the run has ended.
       w.household = 'stube:core:household:01a26f42-0000-7000-8000-000000000000';
-      await tester.tap(
-        find.byKey(const ValueKey('photos-backup-settings-save')),
-      );
+      await tester.tap(find.text('Only while charging'));
+      await tester.pump();
       read.complete();
       await until(tester, () => !backup.busy, 'the run to end');
-      await tester.pageBack();
 
       await untilShown(
         tester,
@@ -1184,6 +1276,31 @@ void main() {
     });
   });
 
+  group('a run that opening started', () {
+    pageTest('is shown as going, and its end by itself', (tester) async {
+      final backup = w.makeBackup(
+        offerAutomatic: true,
+        tasks: BackgroundTasks(),
+      );
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'Back up now');
+      final held = w.source.enumerationGate = Completer<void>();
+
+      unawaited(backup.backUpOnOpen());
+      await untilShown(
+        tester,
+        find.text('Looking through your photos'),
+        'the run that goes',
+      );
+
+      held.complete();
+      await until(tester, () => !backup.openRunning.value, 'the run to end');
+      await tester.pumpAndSettle();
+      expect(find.text('Looking through your photos'), findsNothing);
+    });
+  });
+
   group('set up', () {
     Future<PhotosBackup> enrolled(WidgetTester tester) async {
       final backup = w.makeBackup();
@@ -1288,10 +1405,136 @@ void main() {
         'the explanation',
       );
 
-      expect(w.source.enumerations, 0);
+      // The status counts what is left to back up, which lists the library; no run began.
+      final run = await tester.runAsync(() async {
+        final enrolled = await resolveBackupEnrollment(
+          durable: w.directories.durableFor(
+            backupWorldOrigin,
+            backupWorldAccount,
+          ),
+          scope: w.scope,
+          openLedger: openExistingBackupLedger,
+        );
+        final ledger = (enrolled as BackupEnrolled).ledger;
+        final first = await ledger.run(1);
+        await ledger.close();
+        return first;
+      });
+      expect(run, isNull);
       expect(w.source.opened, isEmpty);
       expect(backup.busy, isFalse);
       expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
+    });
+
+    pageTest('opening it after a restore sends the lost items again', (
+      tester,
+    ) async {
+      final backup = await enrolled(tester);
+      await tester.tap(_backUpNow);
+      await until(
+        tester,
+        () => w.filed().length == 2 && !backup.busy,
+        'the first backup',
+      );
+      await tester.pumpWidget(const SizedBox());
+      w.files.loseFiles();
+      w.restores = [
+        {'id': 'r1', 'backup_taken_at': '2020-01-01T00:00:00Z'},
+      ];
+      await show(tester, backup);
+
+      await untilShown(
+        tester,
+        find.text(
+          'The server was restored. 2 items were missing and will be sent '
+          'again.',
+        ),
+        'what the check found',
+      );
+      expect(find.text('All backed up'), findsNothing);
+
+      await tester.tap(_backUpNow);
+      await until(
+        tester,
+        () => find.textContaining('restored').evaluate().isEmpty,
+        'the words about the restore to go',
+      );
+    });
+
+    pageTest('a phone album the restore lost is made again', (tester) async {
+      w.source.members = {
+        'Camera': {'a', 'b'},
+      };
+      final backup = await enrolled(tester);
+      await tester.runAsync(
+        () => PhoneAlbumRecord.of(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+        ).setEnabled(on: true),
+      );
+      await tester.tap(_backUpNow);
+      await until(
+        tester,
+        () => w.albums.isNotEmpty && !backup.busy,
+        'the album',
+      );
+      final before = {...w.albums.values.single};
+      await tester.pumpWidget(const SizedBox());
+      w.files.loseFiles();
+      w.albums.clear();
+      w.restores = [
+        {'id': 'r1', 'backup_taken_at': '2020-01-01T00:00:00Z'},
+      ];
+      await show(tester, backup);
+      await untilShown(
+        tester,
+        find.textContaining('will be sent again'),
+        'what the check found',
+      );
+
+      await tester.tap(_backUpNow);
+      await until(
+        tester,
+        () => w.albums.isNotEmpty && !backup.busy,
+        'the album to be made again',
+      );
+
+      expect(w.albums.values.single, hasLength(before.length));
+    });
+
+    pageTest('a press while the restore is checked waits and then sends', (
+      tester,
+    ) async {
+      final backup = await enrolled(tester);
+      await tester.tap(_backUpNow);
+      await until(
+        tester,
+        () => w.filed().length == 2 && !backup.busy,
+        'the first backup',
+      );
+      await tester.pumpWidget(const SizedBox());
+      w.files.loseFiles();
+      w.restores = [
+        {'id': 'r1', 'backup_taken_at': '2020-01-01T00:00:00Z'},
+      ];
+      w.holdExists = Completer<void>();
+      await show(tester, backup);
+      await untilShown(
+        tester,
+        find.textContaining('Checking that your photos are still there'),
+        'the check',
+      );
+      expect(find.text('All backed up'), findsNothing);
+
+      await tester.tap(_backUpNow);
+      await tester.pump();
+      w.holdExists!.complete();
+      await until(
+        tester,
+        () => w.filed().length == 2 && !backup.busy,
+        'the lost items to be sent again',
+      );
+
+      expect(find.textContaining('already running'), findsNothing);
     });
 
     pageTest('failed items put back after the page went away start no run', (

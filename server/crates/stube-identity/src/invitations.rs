@@ -12,6 +12,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::accounts::{AccountError, Accounts, NewAccount, parse_role, role_str};
+use crate::authn::passkey::PreparedPasskey;
+use crate::authn::password::PreparedPassword;
 use crate::clock::Clock;
 use crate::crypto::{OpaqueKind, OpaqueToken};
 
@@ -227,17 +229,20 @@ impl Invitations {
         Ok(accepted)
     }
 
-    /// Creates the account `new` and admits it with the invitation `token`
-    /// names, all in one transaction: a dead link creates no account, and
-    /// a taken username admits nobody.
+    /// Creates the account `new` with its first sign-in method and admits it with the
+    /// invitation `token` names: account, membership, the use of the invitation and the
+    /// method are saved in one transaction, or none of them. A dead link creates no
+    /// account, and a taken username admits nobody.
     ///
     /// # Errors
     ///
-    /// As [`Self::accept`], and the refusals of [`Accounts::create`].
+    /// As [`Self::accept`], the refusals of [`Accounts::create`], and
+    /// [`AccountError::CredentialInUse`].
     pub async fn join(
         &self,
         token: &str,
         new: NewAccount,
+        method: FirstMethod,
     ) -> Result<(AccountId, Accepted), AccountError> {
         let token = OpaqueToken::parse(OpaqueKind::Bare, token).ok_or(AccountError::NotFound)?;
         let now = self.clock.now();
@@ -245,10 +250,41 @@ impl Invitations {
         let live = live(&mut tx, &token, now)
             .await?
             .ok_or(AccountError::NotFound)?;
-        let account = Accounts::create_in(&mut tx, new).await?.id;
+        let account = Accounts::create_as_in(&mut tx, method.account(), new)
+            .await?
+            .id;
         let accepted = admit(&mut tx, &token, now, &live, account).await?;
+        match method {
+            FirstMethod::Password(password) => password.insert_in(&mut tx, now).await?,
+            FirstMethod::Passkey(passkey) => {
+                if !passkey.insert_in(&mut tx, now).await? {
+                    return Err(AccountError::CredentialInUse);
+                }
+            }
+        }
         tx.commit().await?;
         Ok((account, accepted))
+    }
+}
+
+/// The first way to sign in of an account an invitation makes, checked and not yet stored.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum FirstMethod {
+    /// A password with its authenticator.
+    Password(PreparedPassword),
+    /// A passkey.
+    Passkey(PreparedPasskey),
+}
+
+impl FirstMethod {
+    /// The account the method was made for.
+    #[must_use]
+    pub const fn account(&self) -> AccountId {
+        match self {
+            Self::Password(password) => password.account(),
+            Self::Passkey(passkey) => passkey.account(),
+        }
     }
 }
 

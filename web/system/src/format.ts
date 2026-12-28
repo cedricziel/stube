@@ -46,3 +46,17 @@ export const appName = (id: string): string =>
 export const scopeApps = (scopes: readonly string[]): string[] => [
   ...new Set(scopes.map((s) => s.split(":")[0] ?? s)),
 ];
+
+/** How long before `now` a timestamp was, such as "3 hours ago". */
+export function age(
+  session: SessionInfo,
+  iso: string,
+  now = Date.now(),
+): string {
+  const minutes = Math.max(1, Math.floor((now - Date.parse(iso)) / 60_000));
+  const format = new Intl.RelativeTimeFormat(session.locale);
+  if (minutes < 60) return format.format(-minutes, "minute");
+  if (minutes < 48 * 60)
+    return format.format(-Math.floor(minutes / 60), "hour");
+  return format.format(-Math.floor(minutes / (24 * 60)), "day");
+}

@@ -19,12 +19,13 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
+import 'support/vertical_scrollable.dart';
 
 const _secondServer = 'https://second.example.org';
 
 // The album filter also scrolls horizontally inside the list.
 Finder _albumListScroll() => find.descendant(
-  of: find.byKey(const ValueKey('owner-albums-scroll')),
+  of: find.byKey(const PageStorageKey<String>('owner-albums-scroll')),
   matching: find.byWidgetPredicate(
     (widget) =>
         widget is Scrollable && widget.axisDirection == AxisDirection.down,
@@ -269,10 +270,6 @@ void main() {
       );
 
       final libraryState = tester.state(find.byType(PhotosLibraryScreen));
-      final older = find.byKey(
-        const ValueKey<String>('photos-library-older-action'),
-      );
-      await tester.tap(older);
       await settle(
         tester,
         done: () => tester
@@ -469,7 +466,7 @@ void main() {
   );
 
   testWidgets(
-    'signed_in_library_bounds_empty_discovery_then_loads_older_available_month',
+    'signed_in_library_shows_an_older_month_past_empty_ones_without_a_step',
     (tester) async {
       platform(TargetPlatform.android);
       _size(tester);
@@ -538,37 +535,18 @@ void main() {
 
       await settle(
         tester,
-        done: () =>
-            indexReads == 4 &&
-            find.text('No photos in this month').evaluate().isNotEmpty &&
-            find.text('Older').evaluate().isNotEmpty,
-      );
-      expect(find.text('No photos in this month'), findsOneWidget);
-      expect(
-        indexReads,
-        4,
-        reason: 'initial read plus three bounded empty rechecks',
-      );
-
-      await tester.tap(find.text('Older'));
-      await settle(
-        tester,
         done: () => tester
             .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
             .any((tile) => tile.item.id == marchAsset),
       );
       expect(
-        monthReads['2026-03'],
-        1,
-        reason: 'older request counts: $monthReads',
-      );
-      expect(
         tester
             .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
-            .any((tile) => tile.item.id == marchAsset),
-        isTrue,
+            .map((tile) => tile.item.id),
+        contains(marchAsset),
       );
-      expect(indexReads, 4, reason: 'Older uses the accepted bounded index');
+      expect(monthReads.values, everyElement(1), reason: '$monthReads');
+      expect(indexReads, 1, reason: 'an empty month is not a reason to reread');
       client.close();
     },
   );
@@ -2120,7 +2098,7 @@ void main() {
       await _start(tester, fixture, client, libraryContentBuilder: _library);
       expect(find.text('Library for Alex'), findsOneWidget);
 
-      final libraryScroll = find.byType(Scrollable).first;
+      final libraryScroll = verticalScrollable.first;
       await tester.drag(libraryScroll, const Offset(0, -900));
       await tester.pumpAndSettle();
       final libraryOffset = tester
@@ -2141,6 +2119,8 @@ void main() {
       expect(requests.single.headers['authorization'], 'Bearer $accessToken');
       final albumScroll = _albumListScroll();
       await tester.ensureVisible(find.text('Load more albums'));
+      await tester.ensureVisible(find.text('Load more albums'));
+      await tester.pump();
       await tester.tap(find.text('Load more albums'));
       await tester.pumpAndSettle();
       expect(find.text('Home album 20'), findsOneWidget);
@@ -2240,10 +2220,12 @@ void main() {
         requests.where((request) => request.url.path.endsWith('/assets')),
         hasLength(1),
       );
-      await tester.tap(find.text('Back to Albums'));
+      await tester.tap(find.byTooltip('Back to Albums'));
       await tester.pumpAndSettle();
       expect(find.text('Home album 20'), findsOneWidget);
       await tester.ensureVisible(find.text('Load more albums'));
+      await tester.ensureVisible(find.text('Load more albums'));
+      await tester.pump();
       await tester.tap(find.text('Load more albums'));
       await tester.pumpAndSettle();
       expect(find.text('Home album 21'), findsOneWidget);
@@ -2266,7 +2248,7 @@ void main() {
       await _selectDestination(tester, 'Library');
       final returnedScroll = find.descendant(
         of: find.byKey(const ValueKey('photos-library-scroll')),
-        matching: find.byType(Scrollable),
+        matching: verticalScrollable,
       );
       expect(
         tester.state<ScrollableState>(returnedScroll).position.pixels,
@@ -2283,7 +2265,7 @@ void main() {
             .state<ScrollableState>(
               find.descendant(
                 of: find.byKey(const ValueKey('photos-library-scroll')),
-                matching: find.byType(Scrollable),
+                matching: verticalScrollable,
               ),
             )
             .position
@@ -2306,7 +2288,7 @@ void main() {
             .state<ScrollableState>(
               find.descendant(
                 of: find.byKey(const ValueKey('photos-library-scroll')),
-                matching: find.byType(Scrollable),
+                matching: verticalScrollable,
               ),
             )
             .position
@@ -2832,7 +2814,7 @@ void main() {
     );
     final libraryScroll = find.descendant(
       of: find.byKey(const ValueKey<String>('photos-library-scroll')),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     await tester.drag(libraryScroll, const Offset(0, -600));
     await tester.pumpAndSettle();
@@ -2927,6 +2909,8 @@ void main() {
 
     await _selectDestination(tester, 'Albums');
     await settle(tester, done: () => find.text('Family').evaluate().isNotEmpty);
+    await tester.ensureVisible(find.text('Family'));
+    await tester.pump();
     await tester.tap(find.text('Family'));
     await settle(
       tester,
@@ -3176,7 +3160,7 @@ Future<void> _start(
 }) async {
   await tester.pumpWidget(
     StubeApp(
-      httpClient: NoHouseholdOwner(client),
+      httpClient: NoNewCounts(NoHouseholdOwner(client)),
       browser: browser,
       selectionLog: selectionLog,
       openStorage: fixture.phone.open,

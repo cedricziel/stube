@@ -226,7 +226,7 @@ A login SHALL create a session referenced by a `__Host-stube_session` cookie (Se
 
 ### Requirement: Session listing and sign-out
 
-An account SHALL be able to list its browser sessions and refresh-token grants (client, household, created, last used, IP) through `GET /api/v1/me/sessions` and end any of them through `DELETE /api/v1/me/sessions/{id}`. `/logout` ends the current browser session.
+An account SHALL be able to list its browser sessions and refresh-token grants (client, household, created, last used, IP) through `GET /api/v1/me/sessions` and end any of them through `DELETE /api/v1/me/sessions/{id}`. Only a first-party Stube app SHALL be able to end one. `/logout` ends the current browser session.
 
 #### Scenario: Sign out another device
 
@@ -237,6 +237,11 @@ An account SHALL be able to list its browser sessions and refresh-token grants (
 
 - **WHEN** an account deletes a session ID that belongs to a different account
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Not a Stube app
+
+- **WHEN** another OAuth client or a personal access token with `core:write` deletes one of the account's sessions
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and the session keeps working
 
 #### Scenario: Retried sign-out
 
@@ -298,3 +303,28 @@ The server SHALL render these pages without a client-side framework: `/login`, `
 
 - **WHEN** a browser with JavaScript disabled opens `/login`
 - **THEN** it can reach `/login/password` and federated provider buttons
+
+### Requirement: Sign-in pages share one frame
+
+The server-rendered pages SHALL show the Stube house mark over one card with one title and one short sentence. A sign-in page SHALL have at most one main button, with other ways quieter below it. Text SHALL follow the reader's text size. Routes, form fields, autocomplete hints, CSRF values and the content security policy SHALL NOT change.
+
+#### Scenario: Sign-in page with passkeys
+
+- **WHEN** a person opens `/login` where passkeys are available
+- **THEN** the passkey button is the only main button
+
+#### Scenario: The browser cannot use a passkey
+
+- **WHEN** scripts are off or the browser has no passkeys
+- **THEN** no sentence asks for a passkey and the password way has the main button
+
+#### Scenario: Invitation
+
+- **WHEN** a visitor opens a valid invitation
+- **THEN** the page names the household and role, and what happens next in at most three steps
+
+#### Scenario: App approval
+
+- **WHEN** a third-party app asks for read and write access
+- **THEN** the page lists what it can view only apart from what it can change and delete, with refusing next to allowing
+

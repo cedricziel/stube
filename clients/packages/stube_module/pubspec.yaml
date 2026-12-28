@@ -12,7 +12,9 @@ dependencies:
   crypto: ^3.0.6
   flutter:
     sdk: flutter
+  flutter_file_dialog: ^3.3.8
   http: ^1.7.0
+  path_provider: ^2.1.7
   stube_api: ^0.1.0
   stube_core: ^0.1.0
   webview_flutter: ^4.14.1

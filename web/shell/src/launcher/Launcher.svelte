@@ -1,46 +1,294 @@
 <script lang="ts">
-  import { Dialog, Icon } from "@stube/ui";
+  import { ProblemError } from "@stube/sdk";
+  import { ICON_NAMES } from "@stube/tokens/icons";
+  import { tick, untrack } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
+  import type { Shell } from "../context/shell.ts";
+  import { expectOk } from "../context/http.ts";
+  import { Dialog, Icon, IconButton, RadioGroup, Spinner } from "@stube/ui";
+  import AppTile from "../apps/AppTile.svelte";
   import { type LauncherApp, filterApps } from "./apps.ts";
+  import { type Hit, Details, shapeOf, splitPath } from "./details.ts";
 
   let {
     open = $bindable(false),
     apps,
+    shell,
     onopen,
     fullscreen = false,
   }: {
     open?: boolean;
     apps: readonly LauncherApp[];
+    shell: Pick<Shell, "api" | "objects" | "windows">;
     /** Opens or focuses the chosen app. */
     onopen: (app: LauncherApp) => void;
     /** A full page with touch-sized rows, in compact mode. */
     fullscreen?: boolean;
   } = $props();
 
+  const ALBUM = "photos/album";
+  /** Results and albums asked for at first, and how many "More results" adds to each. */
+  const FIRST = { results: 8, albums: 4 };
+  const STEP = 20;
+  /** Stands before a path\'s last folder, its spaces included. */
+  const MARK = " › ";
   const id = $props.id();
   let query = $state("");
+  let field: HTMLInputElement | undefined = $state();
   let active = $state(0);
+  let results = $state<Hit[]>([]);
+  /** Albums whose name matches, asked for on their own so photos cannot crowd them out. */
+  let albums = $state<Hit[]>([]);
+  let pending = $state(false);
+  let failure = $state("");
+  /** How much of the results is shown, and whether the search has any beyond that. */
+  let wanted = $state.raw(FIRST);
+  let hasMore = $state(false);
+  let more = $state<"idle" | "loading" | "failed">("idle");
+  let ended = $state(false);
+  /** Aborted when the words change or the launcher closes. */
+  let run = new AbortController();
+  /** The app whose results are shown, or everything. */
+  let only = $state("all");
+  const appOf = (hit: Hit) => hit.type.split("/")[0] ?? hit.type;
+  const moduleApp = (id: string) => apps.find((app) => app.module?.id === id);
+  const appName = (id: string) =>
+    moduleApp(id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
+  /** The apps that returned something, in the order of their best hit. */
+  const answered = $derived([...new Set([...results, ...albums].map(appOf))]);
+  const filters = $derived(
+    ["all", ...answered].map((value) => ({
+      value,
+      label: value === "all" ? "All" : appName(value),
+    })),
+  );
+
+  /** A row of the list: an app, a hit, an app's full list of results, or the next results. */
+  interface Option {
+    key: string;
+    group: string;
+    /** The module the group belongs to, for its tile. */
+    app?: string;
+    item: LauncherApp | Hit | { showAll: LauncherApp } | { more: true };
+  }
   const matches = $derived(filterApps(apps, query));
-  const optionId = (app: LauncherApp) => `${id}-${app.id}`;
-  const activeApp = $derived(matches[active]);
+  const options = $derived.by((): Option[] => {
+    const shown = (app: string) => only === "all" || only === app;
+    const hitOption = (hit: Hit, group: string): Option => ({
+      key: hit.id,
+      group,
+      item: hit,
+    });
+    return [
+      ...(only === "all" ? matches : []).map((app) => ({
+        key: app.id,
+        group: "Apps",
+        item: app,
+      })),
+      ...albums
+        .filter((hit) => shown(appOf(hit)))
+        .map((hit) => ({ ...hitOption(hit, "Albums"), app: appOf(hit) })),
+      ...answered.filter(shown).flatMap((id) => {
+        const found = results.filter((hit) => appOf(hit) === id);
+        if (!found.length) return [];
+        const group = appName(id);
+        const rows = found.map((hit) => ({
+          ...hitOption(hit, group),
+          app: id,
+        }));
+        // Files is the one app with a full list of results to hand the words to.
+        const all = id === "files" ? moduleApp(id) : undefined;
+        return all
+          ? [
+              ...rows,
+              { key: `all:${id}`, group, app: id, item: { showAll: all } },
+            ]
+          : rows;
+      }),
+      ...(hasMore
+        ? [{ key: "more", group: "", item: { more: true } as const }]
+        : []),
+    ];
+  });
+  const optionId = (index: number) => `${id}-option-${String(index)}`;
+  const selected = $derived(options[active]);
 
-  /** The chosen app; it opens once the dialog has closed and given focus back. */
-  let chosen: LauncherApp | null = null;
+  const fresh = () =>
+    new Details(shell.api, navigator.languages, new SvelteMap());
+  let details = $state.raw(fresh());
+  /** The pictures that did not load; their rows show the app's icon instead. */
+  let broken = $state<readonly string[]>([]);
+  const detailOf = (hit: Hit) => ({
+    line: details.of(hit).line,
+    picture: details.picture(hit),
+  });
 
-  function choose(app: LauncherApp | undefined): void {
-    if (!app) return;
-    chosen = app;
+  /** Asks about a row once it is in view. */
+  const inView = (hit: Hit) => (row: Element) => {
+    const seen = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) details.want(hit);
+    });
+    seen.observe(row);
+    return () => {
+      seen.disconnect();
+    };
+  };
+
+  /** The first `want` hits, following the search's cursor past its largest page. */
+  async function hits(
+    params: Record<string, string>,
+    want: number,
+    signal: AbortSignal,
+  ): Promise<{ items: Hit[]; more: boolean }> {
+    const items: Hit[] = [];
+    let cursor: string | null = null;
+    do {
+      const query = new URLSearchParams({
+        ...params,
+        limit: String(Math.min(want - items.length, 100)),
+        ...(cursor !== null && { cursor }),
+      });
+      const response = await shell.api.fetch(
+        `/api/v1/search?${query.toString()}`,
+        { signal },
+      );
+      await expectOk(response, "Search");
+      const page = (await response.json()) as {
+        items: Hit[];
+        next_cursor?: string | null;
+      };
+      items.push(...page.items);
+      cursor = page.items.length ? (page.next_cursor ?? null) : null;
+    } while (cursor !== null && items.length < want);
+    return { items, more: cursor !== null };
+  }
+
+  /**
+   * Asks from the first hit each time, so that every row shown has just passed the search's
+   * access check and one withdrawn since the last answer is gone.
+   */
+  async function ask(text: string, want: typeof FIRST, signal: AbortSignal) {
+    const [found, named] = await Promise.all([
+      hits({ query: text }, want.results, signal),
+      // The group is an addition: without it the other results still show.
+      hits({ query: text, type: ALBUM }, want.albums, signal).catch(
+        (error: unknown) => {
+          // Albums already shown must not stay unchecked.
+          if (signal.aborted || albums.length) throw error;
+          return { items: [], more: false };
+        },
+      ),
+    ]);
+    signal.throwIfAborted();
+    albums = named.items.filter((hit) => hit.type === ALBUM);
+    results = found.items.filter((hit) => hit.type !== ALBUM);
+    hasMore = found.more || named.more;
+    wanted = want;
+  }
+
+  async function search(text: string, signal: AbortSignal): Promise<void> {
+    try {
+      await ask(text, FIRST, signal);
+    } catch (error) {
+      if (!signal.aborted)
+        failure =
+          error instanceof ProblemError
+            ? error.title
+            : "Search is unavailable.";
+    } finally {
+      if (!signal.aborted) pending = false;
+    }
+  }
+
+  async function loadMore(): Promise<void> {
+    if (more === "loading") return;
+    const { signal } = run;
+    more = "loading";
+    const before = options.map((option) => option.key);
+    try {
+      await ask(
+        query.trim(),
+        { results: wanted.results + STEP, albums: wanted.albums + STEP },
+        signal,
+      );
+    } catch {
+      if (!signal.aborted) more = "failed";
+      return;
+    }
+    // The highlight stays on its row; from "More results" it goes to the first new one.
+    const key = before[active];
+    if (only !== "all" && !answered.includes(only)) only = "all";
+    const next = options.findIndex((option) =>
+      key === "more" ? !before.includes(option.key) : option.key === key,
+    );
+    active =
+      next < 0 ? Math.max(0, Math.min(active, options.length - 1)) : next;
+    more = "idle";
+    ended = !hasMore;
+    await tick();
+    reveal();
+  }
+
+  function reveal(): void {
+    document
+      .getElementById(optionId(active))
+      ?.scrollIntoView({ block: "nearest" });
+  }
+
+  $effect(() => {
+    const text = query.trim();
+    results = [];
+    albums = [];
+    only = "all";
+    failure = "";
+    hasMore = false;
+    more = "idle";
+    ended = false;
+    // What was asked about the last words is dropped; answers are kept while open.
+    untrack(() => {
+      details.cancel();
+      details.hold(250);
+    });
+    const shouldSearch = open && Array.from(text).length >= 2;
+    pending = shouldSearch;
+    const controller = new AbortController();
+    run = controller;
+    const timer = shouldSearch
+      ? setTimeout(() => {
+          void search(text, controller.signal);
+        }, 200)
+      : undefined;
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  });
+
+  let chosen: Exclude<Option["item"], { more: true }> | null = null;
+  /** The words as they were when a full list was asked for; closing clears the field. */
+  let chosenQuery = "";
+
+  function choose(option: Option | undefined): void {
+    if (!option) return;
+    if ("more" in option.item) {
+      void loadMore();
+      return;
+    }
+    chosen = option.item;
+    chosenQuery = query.trim();
     open = false;
   }
 
   function onkeydown(event: KeyboardEvent): void {
     // Enter also confirms text an input method is composing.
     if (event.isComposing) return;
-    const count = matches.length;
+    const count = options.length;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (count)
         active = (active + (event.key === "ArrowDown" ? 1 : count - 1)) % count;
+      reveal();
     } else if (event.key === "Enter") {
-      choose(activeApp);
+      choose(selected);
     } else if (event.key === "Escape") {
       // A search field would only clear itself.
       open = false;
@@ -52,93 +300,411 @@
 <Dialog
   bind:open
   {fullscreen}
+  variant="panel"
   title="Launcher"
   onclose={() => {
     query = "";
     active = 0;
+    only = "all";
+    // The next search asks again: what may be seen can change.
+    details.cancel();
+    details = fresh();
+    broken = [];
     // Opening after the dialog returned focus lets the new window take focus last.
-    const app = chosen;
+    const item = chosen;
     chosen = null;
-    if (app) onopen(app);
+    if (!item) return;
+    if ("deep_link" in item) {
+      const { id, type, deep_link } = item;
+      void shell.objects.open({ id, type, deep_link });
+    } else if ("showAll" in item) {
+      const module = item.showAll.module;
+      if (!module) return;
+      const words = new URLSearchParams({ q: chosenQuery });
+      shell.windows.open(module, {
+        route: `/${module.id}/search?${words.toString()}`,
+      });
+    } else onopen(item);
   }}
 >
-  <input
-    class="query"
-    type="search"
-    role="combobox"
-    aria-label="Search apps"
-    aria-expanded={matches.length > 0}
-    aria-controls="{id}-apps"
-    aria-autocomplete="list"
-    aria-activedescendant={activeApp && optionId(activeApp)}
-    autocomplete="off"
-    placeholder="Search apps"
-    bind:value={query}
-    oninput={() => {
-      active = 0;
-    }}
-    {onkeydown}
-  />
-  <h3 id="{id}-apps-label" class="section">Apps</h3>
+  <div class="ask">
+    <Icon name="search" />
+    <input
+      class="query"
+      type="search"
+      role="combobox"
+      aria-label="Search apps and household content"
+      aria-expanded={options.length > 0}
+      aria-controls="{id}-apps"
+      aria-autocomplete="list"
+      aria-activedescendant={selected && optionId(active)}
+      autocomplete="off"
+      placeholder="Search apps and household content"
+      bind:this={field}
+      bind:value={query}
+      oninput={() => {
+        active = 0;
+      }}
+      {onkeydown}
+    />
+    {#if query}
+      <IconButton
+        label="Clear search"
+        icon="close"
+        size={fullscreen ? "lg" : "sm"}
+        onclick={() => {
+          query = "";
+          active = 0;
+          field?.focus();
+        }}
+      />
+    {/if}
+    {#if !fullscreen}<kbd>Esc</kbd>{/if}
+  </div>
+  {#if answered.length}
+    <div class="filters">
+      <RadioGroup
+        variant="chips"
+        legend="Show results from"
+        options={filters}
+        bind:value={only}
+        onchange={() => {
+          active = 0;
+        }}
+      />
+    </div>
+  {/if}
   <ul
     id="{id}-apps"
     class:touch={fullscreen}
     role="listbox"
-    aria-labelledby="{id}-apps-label"
+    aria-label="Apps and results"
   >
-    {#each matches as app, i (app.id)}
-      <!-- The combobox keeps focus and handles the keys; pressing an option chooses it. -->
+    {#each options as option, i (option.key)}
+      {@const item = option.item}
+      {#if option.group && option.group !== options[i - 1]?.group}
+        <li role="presentation" class="section">
+          {#if option.app}
+            <AppTile
+              app={option.app}
+              icon={moduleApp(option.app)?.icon ?? "search"}
+              small
+            />
+          {/if}
+          {option.group}
+        </li>
+      {/if}
+      <!-- The combobox keeps focus and handles the keys. -->
+      {@const shape = "deep_link" in item ? shapeOf(item.type) : null}
       <li
-        id={optionId(app)}
+        id={optionId(i)}
         role="option"
         aria-selected={i === active}
+        class={shape}
         onmousedown={(event) => {
           event.preventDefault();
-          choose(app);
+          choose(option);
         }}
+        {@attach "deep_link" in item ? inView(item) : undefined}
       >
-        <Icon name={app.icon} />
-        {app.name}
+        {#if "more" in item}
+          <span class="all">
+            {more === "failed"
+              ? "Try loading more results again"
+              : "More results"}
+          </span>
+        {:else if "showAll" in item}
+          <span class="all">Show all in {item.showAll.name}</span>
+        {:else if "deep_link" in item}
+          {@const detail = detailOf(item)}
+          {@const found = item.snippet.replaceAll(/<\/?b>/g, "")}
+          {@const icon =
+            ICON_NAMES.find((name) => name === item.icon) ?? "search"}
+          {#if shape === "tile" || shape === "card"}
+            <span class="picture">
+              {#if detail.picture && !broken.includes(item.id)}
+                <!-- The title beside it names the row. -->
+                <img
+                  src={detail.picture}
+                  alt=""
+                  onerror={() => {
+                    broken = [...broken, item.id];
+                  }}
+                />
+              {:else}
+                <Icon name={icon} size="lg" />
+              {/if}
+            </span>
+          {:else}
+            <Icon name={icon} />
+          {/if}
+          <span class="hit">
+            <span class:visually-hidden={shape === "tile"}>{item.title}</span>
+            {#if shape === "tile"}
+              <span class="snippet">{detail.line ?? ""}</span>
+            {:else if shape === "card"}
+              <span class="snippet">
+                {detail.line ?? (item.type === ALBUM ? "Album" : "")}
+              </span>
+            {:else if detail.line}
+              {@const [above, last] = splitPath(detail.line)}
+              <span class="snippet line">
+                {#if above}<span class="above">{above}</span><span class="mark">
+                    {MARK}
+                  </span>{/if}<span class="last">{last}</span>{#if found}<span
+                    class="found"
+                  >
+                    {` · ${found}`}
+                  </span>{/if}
+              </span>
+            {:else if found}
+              <span class="snippet">{found}</span>
+            {/if}
+          </span>
+        {:else}
+          <AppTile app={item.module?.id ?? item.id} icon={item.icon} small />
+          {item.name}
+        {/if}
       </li>
     {/each}
   </ul>
-  {#if !matches.length}
-    <p class="empty">No apps match “{query.trim()}”.</p>
+  <div role="status">
+    {#if pending}
+      <Spinner size="sm" label="Searching" />
+    {:else if more === "loading"}
+      <p class="empty">Loading more results…</p>
+    {:else if more === "failed"}
+      <p class="empty">More results couldn't be loaded.</p>
+    {:else if failure}
+      <p class="empty">{failure}</p>
+    {:else if !options.length}
+      <p class="empty">No apps or results match “{query.trim()}”.</p>
+    {:else if ended}
+      <p class="empty">All results shown.</p>
+    {/if}
+  </div>
+  {#if !fullscreen}
+    <p class="keys">
+      <span><kbd>↑</kbd> <kbd>↓</kbd> to move</span>
+      <span><kbd>Enter</kbd> to open</span>
+      <span><kbd>Esc</kbd> to close</span>
+    </p>
   {/if}
 </Dialog>
 
 <style>
-  .query {
-    box-sizing: border-box;
-    inline-size: 100%;
-    block-size: var(--control-lg);
-    padding: 0 var(--space-3);
-    border: 1px solid var(--edge);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
+  .ask {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-block-end: 1px solid var(--line);
+    color: var(--ink-muted);
   }
 
-  .query:focus-visible {
+  .ask:focus-within {
+    border-color: var(--accent);
+  }
+
+  .query {
+    flex: 1;
+    min-inline-size: 0;
+    block-size: var(--control-lg);
+    padding: 0;
+    border: 0;
     outline: none;
-    box-shadow: var(--focus-ring);
+    background: transparent;
+    color: var(--ink);
+    font: var(--type-heading);
+    letter-spacing: var(--type-heading-tracking);
+  }
+
+  /* The browser's own clear mark is replaced by ours, in the text's colour. */
+  .query::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  kbd {
+    padding: 0 var(--space-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xs);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
+
+  .filters {
+    padding: var(--space-3) var(--space-4) 0;
+  }
+
+  [role="status"] {
+    padding-inline: var(--space-4);
+  }
+
+  .keys {
+    position: sticky;
+    inset-block-end: 0;
+    background: var(--surface-raised);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    margin: 0;
+    padding: var(--space-2) var(--space-4);
+    border-block-start: 1px solid var(--line);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
   }
 
   .section {
-    margin: var(--space-4) 0 var(--space-1);
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: var(--space-3) 0 var(--space-1);
+    padding-inline: var(--space-3);
     color: var(--ink-muted);
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
   }
 
   ul {
+    display: grid;
+    /* Five tiles beside each other in the panel, three on a phone. */
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(calc(var(--space-16) * 2 - var(--space-3)), 1fr)
+    );
+    column-gap: var(--space-2);
     margin: 0;
-    padding: 0;
+    padding: 0 var(--space-2) var(--space-2);
     list-style: none;
   }
 
+  /* Each row takes the width; pictures and covers stand beside each other. */
+  li {
+    box-sizing: border-box;
+    grid-column: 1 / -1;
+    min-inline-size: 0;
+  }
+
+  [role="option"].tile,
+  [role="option"].card {
+    grid-column: auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+    padding: var(--space-2);
+  }
+
+  .picture {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    aspect-ratio: 1;
+    border-radius: var(--radius-sm);
+    background: var(--surface-sunken);
+    color: var(--ink-muted);
+  }
+
+  .picture img {
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+  }
+
+  .hit .snippet {
+    min-block-size: 1lh;
+  }
+
+  /* The words found give way first, then the folders above; the last folder stays. */
+  .hit .line {
+    display: flex;
+  }
+
+  .hit .line span {
+    white-space: pre;
+  }
+
+  .line .above {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  .line .mark {
+    flex: none;
+  }
+
+  .line .last {
+    flex: none;
+    max-inline-size: 100%;
+  }
+
+  .line .found {
+    /* Only what the path leaves: a folder loses nothing to these words. */
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+
+  /* Covers beside each other share their rows, so the lines under the names stay level. */
+  [role="option"].card {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 3;
+    row-gap: var(--space-1);
+  }
+
+  .card .picture {
+    margin-block-end: var(--space-1);
+  }
+
+  .card .hit {
+    display: contents;
+  }
+
+  /* A cover's name gets a second line before it is cut. */
+  .card .hit span:first-child {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .all {
+    color: var(--accent-ink);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
+  }
+
+  .hit {
+    font: var(--type-body-strong);
+    display: grid;
+    min-inline-size: 0;
+    gap: var(--space-1);
+  }
+
+  .hit span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .snippet {
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+    color: var(--ink-muted);
+  }
+
   [role="option"] {
+    /* Arrow keys must not scroll a row under the key hints. */
+    scroll-margin-block-end: var(--space-12);
     display: flex;
     align-items: center;
     gap: var(--space-3);
@@ -163,5 +729,15 @@
   .empty {
     margin: var(--space-2) 0 0;
     color: var(--ink-muted);
+  }
+
+  /* A picture is marked by a ring around it; a filled block would swallow it. */
+  [role="option"].tile[aria-selected="true"],
+  [role="option"].card[aria-selected="true"] {
+    background: transparent;
+  }
+
+  [aria-selected="true"] .picture {
+    box-shadow: var(--focus-ring);
   }
 </style>
