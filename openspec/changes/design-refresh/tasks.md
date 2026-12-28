@@ -64,7 +64,7 @@ References: client-architecture group 19 ("Window manager"); client-architecture
 
 References: mobile-apps group 25 ("General app: shell, module index and household switcher (scope `ui`)"); mobile-apps group 30 ("Shared iPad layout and input (scope `ui`)"); mobile-apps group 21 ("stube_photos: albums and NativeModule (scope `app-photos`)")
 
-- [ ] 9.1 Build "Home" (task 25.1) and "Albums · tablet" (task 21.1 with group 30) to their boards inside the owning groups; check: widget tests at 834 dp and 320 dp with text scale 2x, light and dark.
+- [ ] 9.1 Build "Home" (task 25.1) and "Albums · tablet" (task 21.1 with group 30) to their boards inside the owning groups; check: widget tests at 834 dp and 320 dp with text scale 2x, light and dark. The Home half is built in `hub-home`.
 - [ ] 9.2 Commission boards for the module index, household switcher and More (25.2), links and share intents (mobile-apps 26), and the iPad Photos grid and Music (32, 33); check: each is named in the README before its screen is built.
 - [ ] 9.3 "Music playlist" has no group to build it; check: the README states that gap until a group exists, and no group number is guessed.
 

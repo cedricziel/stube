@@ -12,6 +12,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 import 'support/household_server.dart';
 
 void main() {
@@ -57,6 +58,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await leaveHome(tester);
   }
 
   Finder inBar(String label) => find.descendant(
@@ -67,10 +69,11 @@ void main() {
   List<String> barLabels(WidgetTester tester) => tester
       .widgetList<NavigationDestination>(find.byType(NavigationDestination))
       .map((d) => d.label)
+      .skipWhile((label) => label == 'Home')
       .toList();
 
   Future<void> openSettings(WidgetTester tester) async {
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await settle(
       tester,
       done: () => find.text('Household').evaluate().isNotEmpty,
@@ -762,7 +765,7 @@ void main() {
           server.requests
               .where((r) => r.path.endsWith('/me/households'))
               .length >=
-          2,
+          3,
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('no longer a member'), findsOneWidget);
@@ -786,7 +789,7 @@ void main() {
           server.requests
               .where((r) => r.path.endsWith('/me/households'))
               .length >=
-          2,
+          3,
     );
     await tester.pumpAndSettle();
     expect(find.text('Try again'), findsNothing);
@@ -844,7 +847,7 @@ void main() {
           server.requests
               .where((r) => r.path.endsWith('/me/households'))
               .length >=
-          2,
+          3,
     );
     await tester.pumpAndSettle();
 
@@ -882,7 +885,7 @@ void main() {
   ) async {
     server.householdsStatus = 503;
     await open(tester);
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await settle(
       tester,
       done: () => find
@@ -909,7 +912,7 @@ void main() {
   ) async {
     server.householdsStatus = 403;
     await open(tester);
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await settle(
       tester,
       done: () => find.text('Sign in again').evaluate().isNotEmpty,
@@ -1006,7 +1009,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byType(NavigationBar), findsNothing);
+    await openSettings(tester);
+    expect(barLabels(tester), ['Settings']);
     expect(find.text('Cabin'), findsOneWidget);
     await openChooser(tester);
     expect(row('Flat'), findsOneWidget);

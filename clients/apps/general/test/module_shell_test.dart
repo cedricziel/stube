@@ -15,6 +15,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 import 'support/household_server.dart' show accessFor;
 
 void main() {
@@ -61,7 +62,12 @@ void main() {
       ),
     );
     settled ? await tester.pumpAndSettle() : await tester.pump();
+    await leaveHome(tester);
   }
+
+  /// The household's module list reads; Home reads the households too.
+  Iterable<http.BaseRequest> moduleReads() =>
+      list.requests.where((r) => r.url.path == '/api/v1/household/modules');
 
   Finder inBar(String label) => find.descendant(
     of: find.byType(NavigationBar),
@@ -87,10 +93,10 @@ void main() {
         .widgetList<NavigationDestination>(find.byType(NavigationDestination))
         .map((d) => d.label)
         .toList();
-    expect(labels, ['Files', 'Music', 'Photos', 'Settings']);
-    expect(list.requests.single.url.path, '/api/v1/household/modules');
+    expect(labels, ['Home', 'Files', 'Music', 'More']);
+    expect(moduleReads(), hasLength(1));
     expect(
-      list.requests.single.headers['authorization'],
+      moduleReads().single.headers['authorization'],
       'Bearer $accessToken',
       reason: 'the active account reads its own household',
     );
@@ -127,10 +133,18 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpAndSettle();
-    checkIcons(NavigationBar, ['user', 'folder', 'music', 'menu']);
+    checkIcons(NavigationBar, ['household', 'user', 'folder', 'menu']);
     await tester.tap(inBar('More'));
     await tester.pumpAndSettle();
-    const all = ['user', 'folder', 'music', 'photos', 'list', 'settings'];
+    const all = [
+      'household',
+      'user',
+      'folder',
+      'music',
+      'photos',
+      'list',
+      'settings',
+    ];
     checkIcons(StubeSheet, all);
     tester.view.physicalSize = const Size(320, 360);
     await tester.pumpAndSettle();
@@ -184,7 +198,7 @@ void main() {
     expect(inBar('Music'), findsNothing);
     expect(find.text('Music was turned off'), findsOneWidget);
     final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-    expect(bar.selectedIndex, 0, reason: 'the first destination is open');
+    expect(bar.selectedIndex, 0, reason: 'Home takes its place');
     expect(inBar('Files'), findsOneWidget);
   });
 
@@ -192,7 +206,9 @@ void main() {
     tester,
   ) async {
     await open(tester);
-    await tester.tap(inBar('Photos'));
+    await tester.tap(inBar('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Photos').last);
     await tester.pumpAndSettle();
 
     list.items = [
@@ -205,7 +221,7 @@ void main() {
     expect(find.textContaining('was turned off'), findsNothing);
     expect(
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-      1,
+      2,
       reason: 'Photos stays open',
     );
   });
@@ -224,7 +240,7 @@ void main() {
           ..problem = 'unavailable';
       }
       await open(tester);
-      await tester.tap(inBar('Settings'));
+      await chooseSettings(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Modules'));
       await tester.pumpAndSettle();
@@ -262,7 +278,7 @@ void main() {
 
   testWidgets('foreground_resume_refreshes_the_module_list', (tester) async {
     await open(tester);
-    expect(list.requests, hasLength(1));
+    expect(moduleReads(), hasLength(1));
     expect(inBar('Music'), findsOneWidget);
 
     list.items = [
@@ -271,7 +287,7 @@ void main() {
     ];
     await backgroundAndBack(tester);
 
-    expect(list.requests, hasLength(2));
+    expect(moduleReads(), hasLength(2));
     expect(inBar('Notes'), findsOneWidget);
     expect(inBar('Music'), findsNothing);
   });
@@ -318,12 +334,18 @@ void main() {
         module('music', enabled: false),
       ];
       await open(tester);
+      // open() left Home for Settings, the only other destination.
+      await tester.tap(inBar('Home'));
+      await tester.pumpAndSettle();
 
-      expect(find.byType(NavigationBar), findsNothing, reason: 'only Settings');
+      expect(inBar('Files'), findsNothing);
+      expect(inBar('Settings'), findsOneWidget);
       expect(
         find.text('No apps are turned on for this household.'),
         findsOneWidget,
       );
+      await tester.tap(inBar('Settings'));
+      await tester.pumpAndSettle();
       expect(find.text('Signed in as Alex'), findsOneWidget);
       expect(inBar('Files'), findsNothing);
       expect(inBar('Music'), findsNothing);
@@ -697,7 +719,7 @@ void main() {
 
   testWidgets('mac_offline_folder_opens_from_settings', (tester) async {
     await open(tester);
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Offline folder'));
     await tester.pumpAndSettle();
@@ -709,7 +731,7 @@ void main() {
   testWidgets('settings_is_the_account_page_with_sign_out', (tester) async {
     await open(tester);
 
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await tester.pumpAndSettle();
 
     expect(find.text('Signed in as Alex'), findsOneWidget);
@@ -726,7 +748,7 @@ void main() {
 
   testWidgets('backup_health_is_private', (tester) async {
     await open(tester);
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await tester.pumpAndSettle();
     expect(find.text('Backups'), findsNothing);
     expect(
@@ -739,7 +761,7 @@ void main() {
     list.instanceAdmin = true;
     list.backupReport = {'backup': null, 'alert': null};
     await open(tester);
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await tester.pumpAndSettle();
     expect(find.text('No backup recorded yet'), findsOneWidget);
     Future<void> tap(String label) async {

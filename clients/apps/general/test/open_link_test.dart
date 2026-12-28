@@ -18,6 +18,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 import 'support/household_server.dart';
 import 'support/webview_platform.dart';
 
@@ -117,6 +118,7 @@ void main() {
           find.byType(NavigationBar).evaluate().isNotEmpty ||
           find.text('Modules').evaluate().isNotEmpty,
     );
+    await leaveHome(tester);
   }
 
   Future<void> idle(WidgetTester tester) async {
@@ -177,7 +179,7 @@ void main() {
   );
 
   Future<void> openLinkScreen(WidgetTester tester) async {
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await settle(
       tester,
       done: () => find.text('Open a link').evaluate().isNotEmpty,
@@ -272,6 +274,8 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await settle(tester, done: () => inBar('Files').evaluate().isEmpty);
     await idle(tester);
+    await tester.tap(inBar('Music'));
+    await idle(tester);
     expect(
       music.scripts.where((script) => script.contains('/track/$track')),
       hasLength(3),
@@ -295,7 +299,7 @@ void main() {
               done: () => find.text('No access to Music').evaluate().isNotEmpty,
             );
           }
-          await tester.tap(inBar('Settings'));
+          await chooseSettings(tester);
           await idle(tester);
           final address = '$home/app/music/track/$track';
           links.offer(
@@ -445,7 +449,7 @@ void main() {
     final inbox = SharedLinkInbox();
     await openShell(tester, shared: inbox);
     await mountFiles(tester);
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await idle(tester);
     inbox.offer('$home/app/files');
     await idle(tester);
@@ -844,7 +848,7 @@ void main() {
   ) async {
     server.objects[cabinId] = {};
     await openShell(tester);
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await settle(
       tester,
       done: () => find.text('Household').evaluate().isNotEmpty,
@@ -1382,7 +1386,7 @@ void main() {
         final inbox = SharedLinkInbox();
         await openShell(tester, shared: inbox);
         await mountFiles(tester);
-        await tester.tap(inBar('Settings'));
+        await chooseSettings(tester);
         await settle(
           tester,
           done: () => find.text('Household').evaluate().isNotEmpty,

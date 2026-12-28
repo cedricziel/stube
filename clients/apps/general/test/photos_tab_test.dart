@@ -27,6 +27,7 @@ import 'support/album_list_line.dart';
 import 'support/album_menu.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
 import 'support/video_platform.dart';
@@ -115,6 +116,7 @@ void main() {
       done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
       what: 'the signed-in shell',
     );
+    await leaveHome(tester);
   }
 
   Future<void> idle(WidgetTester tester) async {
@@ -227,7 +229,7 @@ void main() {
   });
 
   Future<void> openSettings(WidgetTester tester) async {
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await settle(
       tester,
       done: () => find.text('Household').evaluate().isNotEmpty,

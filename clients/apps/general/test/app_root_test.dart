@@ -5,9 +5,11 @@ import 'package:general/main.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
+import 'package:stube_ui/stube_ui.dart' show StubeScaffold;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 
 void main() {
   late Phone phone;
@@ -142,12 +144,13 @@ void main() {
 
     await launch(
       tester,
-      waitFor: find.text('Signed in as Alex'),
-      what: 'the signed-in page',
+      waitFor: find.byType(StubeScaffold),
+      what: 'the signed-in shell',
     );
+    await leaveHome(tester);
 
     expect(find.text('Signed in as Alex'), findsOneWidget);
-    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Home'), findsWidgets);
     expect(find.text('https://home.example.org'), findsOneWidget);
     expect(find.text('Sign in'), findsNothing, reason: 'no sign-in is asked');
   });
@@ -237,9 +240,10 @@ void main() {
     await tester.tap(find.text('Try again'));
     await settleOrFail(
       tester,
-      done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+      done: () => find.byType(StubeScaffold).evaluate().isNotEmpty,
       what: 'the signed-in page',
     );
+    await leaveHome(tester);
     expect(find.text('Signed in as Alex'), findsOneWidget);
   });
 

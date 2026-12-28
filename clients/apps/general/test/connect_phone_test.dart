@@ -19,6 +19,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 import 'support/household_server.dart';
 import 'support/webview_platform.dart';
 
@@ -142,6 +143,12 @@ void main() {
         ),
       ),
     );
+    await settleOrFail(
+      tester,
+      done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+      what: 'the signed-in shell',
+    );
+    await leaveHome(tester);
     await settleOrFail(
       tester,
       done: () =>
