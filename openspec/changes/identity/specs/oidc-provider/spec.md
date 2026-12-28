@@ -397,12 +397,17 @@ Each refresh SHALL atomically return a new refresh token and invalidate the pres
 
 ### Requirement: Retry after a lost refresh reply
 
-The `refresh_token` grant SHALL accept a rotated refresh token again, for the same client and under every check of a normal refresh, only when a refresh rotated it less than 60 seconds ago, its successor was never used for a refresh or an exchange, and it was retried fewer than 3 times. A retry SHALL issue a new successor in the same family and invalidate the earlier one. Any other use of a rotated token, and any use of the earlier successor, is reuse and revokes the family.
+The `refresh_token` grant SHALL accept a rotated refresh token again, from the client it was issued to and under every check of a normal refresh, only when a refresh rotated it less than 60 seconds ago, its successor was never used for a refresh or an exchange, and it was retried fewer than 3 times. A retry SHALL issue a new successor in the same family and invalidate the earlier one. Any other use of a rotated token, and any use of the earlier successor, is reuse and revokes the family.
 
 #### Scenario: Reply lost, then retried
 
 - **WHEN** the server rotated a refresh token, the reply never arrived, and the client presents the same token 45 seconds later
 - **THEN** it receives a new access token and a new refresh token of the same family, and that refresh token works
+
+#### Scenario: Retry that waits too long
+
+- **WHEN** a retry arrives 59 seconds after the rotation and waits for the database until more than 60 seconds have passed
+- **THEN** the response is 400 `invalid_grant` and the family is revoked
 
 #### Scenario: Retry too late
 
@@ -438,6 +443,34 @@ The `refresh_token` grant SHALL accept a rotated refresh token again, for the sa
 
 - **WHEN** the family was revoked, or the member was signed out or removed, before the retry
 - **THEN** the response is 400 `invalid_grant` and no token of the family works
+
+### Requirement: Refresh retry for every client
+
+The retry after a lost reply SHALL apply to every client that gets refresh tokens, third-party and MCP clients included, with the same limits.
+
+#### Scenario: MCP client loses a reply
+
+- **WHEN** an MCP client presents its rotated refresh token again within the 60 seconds, because the reply was lost
+- **THEN** it receives new tokens of the same family
+
+#### Scenario: MCP client after a completed refresh
+
+- **WHEN** an MCP client refreshes, uses the new refresh token, and then presents the first one again
+- **THEN** the response is 400 `invalid_grant` and the family is revoked
+
+### Requirement: Refresh after the server clock was set back
+
+When the server clock was set back, so that the rotation or the last retry lies more than 3 seconds ahead of it, a refresh or exchange SHALL NOT issue tokens. Up to 10 minutes ahead it SHALL answer 503 `temporarily_unavailable` and change nothing, so the client can ask again with the same token. Further ahead it SHALL answer 400 `invalid_grant`.
+
+#### Scenario: Clock set back a little
+
+- **WHEN** a refresh was retried, the server clock is then set back 10 seconds, and the client refreshes
+- **THEN** the response is 503, nothing is spent or revoked, and the same token works once the clock has caught up
+
+#### Scenario: Clock set back an hour
+
+- **WHEN** a refresh was retried, the server clock is then set back an hour, and the client refreshes
+- **THEN** the response is 400 `invalid_grant`, and no access token that lives longer than 603 seconds was issued
 
 ### Requirement: Limits and effects of a refresh retry
 
