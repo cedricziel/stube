@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,12 @@ import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
 import 'support/webview_platform.dart';
+
+/// A 1x1 transparent PNG, a picture the card can draw.
+final onePixel = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
+  '60e6kgAAAABJRU5ErkJggg==',
+);
 
 void main() {
   late Phone phone;
@@ -142,6 +149,52 @@ void main() {
     await settle(tester);
   }
 
+  String itemId(int i) =>
+      '${photosAsset.substring(0, photosAsset.length - 3)}${'$i'.padLeft(3, '0')}';
+
+  /// Seven new photos from Sam in an album shared with the person.
+  void newPhotos({int fresh = 7, List<bool>? listed}) {
+    server
+      ..preview = onePixel
+      ..newShared = [
+        for (final (id, title, news, changed) in [
+          // More new ones than in Summer, so that the newest wins and not the fullest.
+          (winterAlbumUuid, 'Winter', 12, DateTime(2026, 3, 1)),
+          (albumUuid, 'Summer', fresh, DateTime(2026, 3, 20, 7)),
+        ])
+          {
+            'id': 'stube:photos:album:$id',
+            'owner': 'stube:identity:account:sam',
+            'role': 'viewer',
+            'title': title,
+            'description': '',
+            'count': 30,
+            'shared': true,
+            'new_count': news,
+            'never_opened': false,
+            'updated_at': changed.toUtc().toIso8601String(),
+          },
+      ]
+      ..newItems = [
+        for (final (i, isNew)
+            in (listed ?? [for (var n = 0; n < 8; n++) n < 7]).indexed)
+          {
+            'id': itemId(i),
+            'archived': false,
+            'favourite': false,
+            'has_motion': false,
+            'kind': 'photo',
+            'taken_local': '2026-03-19T10:00:00',
+            'thumb_v': 'v1',
+            'new': isNew,
+            'added_by': 'stube:identity:account:sam',
+          },
+      ];
+    households.roster.add(
+      rosterMember('stube:identity:account:sam', 'sam', 'Sam Reed', 'member'),
+    );
+  }
+
   testWidgets('hub_opens_on_home', (tester) async {
     await open(tester);
     await settle(tester);
@@ -258,6 +311,7 @@ void main() {
     ('large text', const Size(834, 1194), 2.0, false),
   ]) {
     testWidgets('home_fits_small_wide_large_and_dark ($name)', (tester) async {
+      newPhotos();
       hostFiles();
       server.tripHits = [
         hit(file, 'A long name for a lease agreement.pdf', changed: now),
@@ -271,6 +325,7 @@ void main() {
       await settle(tester);
       expect(tester.takeException(), isNull);
       await waitFor(tester, find.text('Pick up where you left off'));
+      await waitFor(tester, find.text('New photos from Sam Reed'));
       await tester.ensureVisible(tile('search'));
       await tester.pump();
       expect(tile('search').hitTestable(), findsOneWidget);
@@ -516,5 +571,188 @@ void main() {
     await resume(tester);
     expect(find.textContaining('Good evening'), findsOneWidget);
     expect(find.text('Saturday, March 21, 2026'), findsOneWidget);
+  });
+
+  testWidgets('the_newest_album_with_new_photos_is_shown', (tester) async {
+    newPhotos();
+    await open(tester);
+    await waitFor(tester, find.text('New photos from Sam Reed'));
+    expect(find.text('7 new in Summer \u00b7 2 h ago'), findsOneWidget);
+    expect(find.textContaining('Winter'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('home-new-photos')),
+        matching: find.byType(Image),
+      ),
+      findsNWidgets(5),
+    );
+    expect(find.text('+2'), findsOneWidget);
+    await tester.ensureVisible(find.text('Open album'));
+    await tester.pump();
+    await tester.tap(find.text('Open album'));
+    await settle(
+      tester,
+      done: () => server.count('/api/photos/v1/albums/$albumUuid') > 0,
+    );
+    expect(server.count('/api/photos/v1/albums/$albumUuid'), greaterThan(0));
+  });
+
+  testWidgets('no_new_photos_no_card', (tester) async {
+    newPhotos(fresh: 0);
+    server.newShared!.removeAt(0);
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 1);
+    await settle(tester);
+    expect(find.byKey(const ValueKey('home-new-photos')), findsNothing);
+    expect(server.count('/api/photos/v1/albums/$albumUuid/assets'), 0);
+  });
+
+  // Made anew each time: a finder kept across tests holds on to elements that are gone.
+  Finder card() => find.byKey(const ValueKey('home-new-photos'));
+  Finder drawn() => find.descendant(of: card(), matching: find.byType(Image));
+
+  Future<void> openCard(WidgetTester tester) async {
+    await open(tester);
+    await waitFor(tester, card());
+    await settle(tester);
+  }
+
+  testWidgets('new_photos_past_the_first_page_are_found', (tester) async {
+    newPhotos(fresh: 2, listed: [false, false, false, false, true, true]);
+    server.newPageSize = 3;
+    await openCard(tester);
+    expect(drawn(), findsNWidgets(2));
+    expect(server.newReads, 2);
+    expect(find.text('New photos from Sam Reed'), findsOneWidget);
+  });
+
+  for (final (name, cursor, reads) in <(String, String? Function(int), int)>[
+    ('a repeated cursor', (_) => '0', 2),
+    ('ten pages', (read) => '0' * (read + 1), 10),
+  ]) {
+    testWidgets('the_search_for_new_photos_stops_at $name', (tester) async {
+      newPhotos(listed: [false, false]);
+      server.newCursor = cursor;
+      await open(tester);
+      await settle(tester, done: () => server.newReads >= reads);
+      await settle(tester);
+      expect(server.newReads, reads);
+      expect(card(), findsNothing);
+    });
+  }
+
+  testWidgets('a_name_is_given_only_when_all_new_photos_were_read', (
+    tester,
+  ) async {
+    newPhotos(fresh: 150, listed: List.filled(150, true));
+    await openCard(tester);
+    expect(find.text('New photos'), findsOneWidget);
+    expect(find.textContaining('Sam'), findsNothing);
+    expect(find.text('+145'), findsOneWidget);
+    expect(server.newReads, 1);
+  });
+
+  for (var count = 1; count <= 5; count++) {
+    testWidgets('new_photos_fill_the_card ($count)', (tester) async {
+      newPhotos(fresh: count, listed: List.filled(count, true));
+      await openCard(tester);
+      expect(drawn(), findsNWidgets(count));
+      final box = tester.getRect(
+        find.descendant(of: card(), matching: find.byType(AspectRatio)),
+      );
+      final rects = [
+        for (var i = 0; i < count; i++) tester.getRect(drawn().at(i)),
+      ];
+      final area = rects.fold(0.0, (sum, r) => sum + r.width * r.height);
+      // Only the thin gaps between the pictures stay empty.
+      expect(area / (box.width * box.height), greaterThan(0.95));
+      for (final r in rects) {
+        expect(box.expandToInclude(r), box);
+      }
+    });
+  }
+
+  testWidgets('one_picture_with_more_new_ones_says_how_many', (tester) async {
+    newPhotos();
+    server.unreadable = {for (var i = 1; i < 8; i++) itemId(i).split(':').last};
+    await openCard(tester);
+    expect(drawn(), findsOneWidget);
+    expect(find.text('+6'), findsOneWidget);
+  });
+
+  testWidgets('a_picture_that_cannot_be_decoded_leaves_no_error', (
+    tester,
+  ) async {
+    newPhotos(fresh: 1, listed: [true]);
+    server.preview = utf8.encode('not a picture');
+    await openCard(tester);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ErrorWidget), findsNothing);
+  });
+
+  testWidgets('a_late_count_does_not_bring_photos_back_once_turned_off', (
+    tester,
+  ) async {
+    newPhotos();
+    final held = server.holdCount = Completer<void>();
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    households.modules[homeId] = [navModule('files', 'Files', icon: 'folder')];
+    await resume(tester);
+    await settle(tester, done: () => tile('photos').evaluate().isEmpty);
+    held.complete();
+    await settle(tester);
+    await settle(tester);
+    expect(find.byKey(const ValueKey('home-new-photos')), findsNothing);
+  });
+
+  testWidgets('a_return_drops_photos_that_cannot_be_confirmed', (tester) async {
+    newPhotos();
+    await open(tester);
+    await waitFor(tester, find.byKey(const Key('home-new-photos')));
+    final reads = server.countReads;
+    // The album is no longer shared, or the list cannot be read.
+    server.countFails = true;
+    await resume(tester);
+    await settle(
+      tester,
+      done: () => find.byKey(const Key('home-new-photos')).evaluate().isEmpty,
+    );
+    expect(find.byKey(const Key('home-new-photos')), findsNothing);
+    expect(server.countReads, reads + 1, reason: 'one read per return');
+  });
+
+  testWidgets('a_failed_household_switch_brings_the_photos_back', (
+    tester,
+  ) async {
+    newPhotos();
+    await open(tester);
+    await waitFor(tester, find.byKey(const Key('home-new-photos')));
+    households.exchangeRefusal = (status: 500, error: 'server_error');
+    await tester.tap(find.byTooltip('Switch household'));
+    await settle(tester);
+    await tester.tap(find.text('Cabin').last);
+    await waitFor(tester, find.textContaining("Couldn't switch"));
+    await waitFor(tester, find.byKey(const Key('home-new-photos')));
+    expect(find.byKey(const Key('home-new-photos')), findsOneWidget);
+  });
+
+  testWidgets('a_household_switch_drops_late_photos', (tester) async {
+    newPhotos();
+    final held = server.holdNewItems = Completer<void>();
+    await open(tester);
+    await waitFor(tester, find.byTooltip('Switch household'));
+    await tester.tap(find.byTooltip('Switch household'));
+    await settle(tester);
+    server.newShared = [];
+    await tester.tap(find.text('Cabin').last);
+    await waitFor(tester, find.text('Switched to Cabin'));
+    held.complete();
+    await settle(tester);
+    expect(find.byKey(const ValueKey('home-new-photos')), findsNothing);
   });
 }

@@ -1,3 +1,8 @@
+---
+description: Find a photo by place, date, camera or description.
+slug: photo-search
+---
+
 # Search your photos online
 
 Search in the Stube Photos app finds photos on your server by a word you type. It is online-only: the app asks your server each time you search, and it keeps no query, result, thumbnail or preview on the phone once you leave the screen.
@@ -142,6 +147,8 @@ Photo search reaches people in a fixed order. Do each step before the next one:
 
 Nothing in this change triggers a reindex, and the app cannot tell whether step 2 was done: it only shows what the server answers. When a search finds nothing, the app's own text says that a household owner or admin can rebuild the search index.
 
+<!-- contributors -->
+
 ## Reproduce the captures
 
 The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the repository root:
@@ -159,3 +166,5 @@ done
 The loop writes 27 PNGs into `/tmp/photos-search-captures`: every state at 390 by 844 and at 320 by 480 in the Day theme, and at 390 by 844 in the Evening theme. `TZ=UTC` makes the held time in the cannot-confirm capture read the same on every machine. Run the loop from `clients/apps/photos`, not from `clients/`: the screens use the app's own assets. A render draws text with the app's bundled Atkinson Hyperlegible; the committed images are older and used Arial, so your render will not match their pixels.
 
 `clients/apps/photos/test/photos_search_capture_test.dart` renders the same states in every normal test run. It checks the three-column grid at 390 dp and at 320 dp, the reachable Back button, that no control is inactive and every disabled field says why, that every string, id, word and request is synthetic, and that no permission or plugin call is made.
+
+<!-- /contributors -->

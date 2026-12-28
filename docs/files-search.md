@@ -1,6 +1,13 @@
+---
+description: Search the text of PDFs and scanned pages.
+slug: search-pdfs
+---
+
 # Find a PDF by the words inside it
 
 Search in Stube Files finds a PDF by its name and by the words in its text, including the printed words on a scanned page. Type a word from a letter, a bill or a manual in Search or in **Launcher** (**Ctrl+K** or **Command+K**) and the file appears under the usual results, with a short sentence around the match.
+
+![A search for insurance finds Letter 2026-11.pdf by a sentence inside it](images/files/search.png)
 
 All sample content in this guide is synthetic.
 
@@ -59,8 +66,25 @@ A scanned page goes through `pdftoppm` and then `tesseract` in the same sandbox,
 
 To stop all new reading on the whole server, remove `poppler-utils` or the sandbox launcher from the image; removing `tesseract-ocr` stops only the reading of scans. The server then says so once in the log. Words that were read already stay searchable, and search by name keeps working.
 
+<!-- contributors -->
+
 Check the behaviour with `cargo test -p stube-files --test pdf_text --test scan_text`. Against the real launcher, `pdftotext`, `pdftoppm` and `tesseract` the same files also have ignored tests: add `-- --ignored` inside the server image.
+
+
+<!-- /contributors -->
 
 ## Going back to an older version
 
 An older version of Stube does not read the words of a PDF, and it refuses to start on a database that a newer version has already changed. The way back is the copy that an update makes before it changes the database, restored as the guide describes and followed by the older image: see [Going back to an older version](operations/backup.md#going-back-to-an-older-version). Files and photos in that copy are as they were, and every PDF is found by its name. Its words are found again once you update to a version with this feature and the server has read the PDFs again.
+
+<!-- contributors -->
+
+The picture uses synthetic data. To render it again, run this from the repository root:
+
+```sh
+make web
+GUIDE_SHOTS="$PWD/docs/images" \
+  pnpm exec vitest run --project module-host-page-e2e guide-pictures
+```
+
+<!-- /contributors -->

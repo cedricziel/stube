@@ -1,3 +1,8 @@
+---
+description: Browse by date, play videos and send copies.
+slug: photo-library
+---
+
 # Browse your photos online with the Photos Library
 
 The Library tab in the Stube Photos app shows the photos your server lets you see, whether or not they belong to an album. The app reads your photos from your server each time you look. When it can't reach the server, the Photos app shows the photos you have already looked at.
@@ -192,6 +197,8 @@ If one photo cannot be shown, the rest of the Library is not affected. A photo t
 
 When the Photos app can't reach your server, it shows **Offline, showing saved items** above the Library, with the months you have opened before. If the server doesn't answer at all, this can take about 10 seconds. Opening a photo at full size, albums and Search need the connection. Tap **Retry** when you are back online.
 
+<!-- contributors -->
+
 ## Reproduce the captures
 
 The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory:
@@ -208,3 +215,5 @@ To review the Evening theme, add `--dart-define=PHOTOS_LIBRARY_EVENING=true` to 
 The loop writes one PNG per screen into `/tmp/photos-library-captures`. A render draws text with the app's bundled Atkinson Hyperlegible, on any system. Some committed images of the open photo are older and used Arial, so text widths and weights differ from them. The two grid renders show the Select button beside the month heading.
 
 `apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, the photo beside the grid at 1194 dp, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
+
+<!-- /contributors -->

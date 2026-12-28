@@ -1,3 +1,8 @@
+---
+description: Collect files without showing the folder.
+slug: file-requests
+---
+
 # Request files from guests
 
 In Files, open a folder you can edit and share. Choose **Upload → File requests** (on a phone or a narrow window, **More → File requests**).

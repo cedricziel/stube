@@ -1,3 +1,8 @@
+---
+description: Keep one address book and connect it to a phone.
+slug: contacts
+---
+
 # Household contacts
 
 Everyone in the household except guests sees, changes and deletes the same
@@ -27,6 +32,8 @@ keeps but cannot read.
 
 Choose **More actions → Refresh** to see a change from another device.
 
+<!-- contributors -->
+
 ## Try it on two phones
 
 Use two test accounts in the same disposable household and synthetic contacts.
@@ -36,6 +43,8 @@ For a cross-client check, repeat the search after step 2 below on web and
 in Hub. Verify that **Private test** never appears. Change the second
 account to a guest and refresh both views. The previous results should
 disappear. Use a disposable household for this role change.
+
+<!-- /contributors -->
 
 ## Add, change or delete a contact
 
@@ -120,6 +129,8 @@ number and are deprecated.
 It names any other app that the password also opens. If an older Hub
 cannot open the page, use **Settings → App passwords and tokens** on the web.
 
+<!-- contributors -->
+
 ## Check the result
 
 1. On phone A save **Private test** in the personal account. Import only
@@ -158,3 +169,5 @@ The pictures are the real page with synthetic contacts. To render them again, ru
 ```sh
 CONTACTS_SHOTS=docs/contacts pnpm exec vitest run --project module-host-page-e2e contacts
 ```
+
+<!-- /contributors -->

@@ -162,7 +162,14 @@ void main() {
     server.newAlbums = 2;
     await open(tester);
     await settle(tester, done: () => tabCount('2').evaluate().isNotEmpty);
-    expect(server.libraryReads(), 0);
+    await idle(tester);
+    // Home's card reads the one album it shows; the Photos pages read nothing.
+    expect(
+      server.requests
+          .map((r) => r.path)
+          .where((path) => path.startsWith('/api/photos/')),
+      ['/api/photos/v1/albums/0190a000-0000-7000-8000-000000000000/assets'],
+    );
   });
 
   testWidgets('no count is shown when it cannot be read', (tester) async {

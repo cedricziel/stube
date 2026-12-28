@@ -1,3 +1,8 @@
+---
+description: Make a recovery link for someone who is locked out.
+slug: account-recovery
+---
+
 # Get back into a locked account
 
 If the person has a recovery code, they choose **Use a recovery code** on the
@@ -16,6 +21,8 @@ not enough.
    link** again.
 4. Choose **Copy link** and give the link to the person privately. Stube shows
    it only once.
+
+![Stube asks whether to make a recovery link for Ada and lists what the link does](../images/admin/recovery-link.png)
 
 The link works once, for one hour. A new link replaces an unused older one.
 
@@ -90,3 +97,14 @@ start one on the same database, stop Stube and delete the unused links:
 DELETE FROM core.one_time_links
 WHERE kind = 'recovery' AND used_at IS NULL AND issued_by IS NOT NULL;
 ```
+
+<!-- contributors -->
+
+The picture uses synthetic data. To render it again, run this from the repository root:
+
+```sh
+VITE_GUIDE_SHOTS="$PWD/docs/images/admin" \
+  pnpm exec vitest run --project system-browser guide-pictures
+```
+
+<!-- /contributors -->

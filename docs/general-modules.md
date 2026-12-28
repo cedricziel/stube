@@ -1,3 +1,8 @@
+---
+description: Members, files, music and photos in the Stube Hub app.
+slug: hub
+---
+
 # Your apps in Hub
 
 Stube Hub shows the apps your household has turned on. **Files**, **Photos**, **Calendar**, **Music**, [Contacts](household-contacts.md#find-a-contact) and [Tasks](household-tasks.md#use-tasks-in-stube-hub) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
@@ -99,6 +104,8 @@ A Mac is listed only after you allow this on that Mac: in Hub, go to **Settings 
 
 Stopping a folder doesn't sign the Mac out. To end its sign-in, use **Settings → Sessions and devices**.
 
+<!-- contributors -->
+
 #### Render the pictures again
 
 The pictures use synthetic data. To render them again, run `make web`, then this from the repository root:
@@ -107,6 +114,8 @@ The pictures use synthetic data. To render them again, run `make web`, then this
 FILES_PAIRINGS_SHOTS="$PWD/docs/images/general-modules" \
   pnpm exec vitest run clients/packages/stube_module/web/e2e/files-pairings.test.ts
 ```
+
+<!-- /contributors -->
 
 ## Open an app from its address
 
@@ -338,6 +347,8 @@ Choose **Settings**, then **Modules**. The list shows every app your household h
 
 Choose **Refresh apps** at the top right to check for changes without leaving Hub. This works even when the list is empty. Hub also refreshes when you return to the app. If an app was turned off, its tab disappears. If your sign-in can no longer read the list, Hub asks you to sign in again and shows no app until you do.
 
+<!-- contributors -->
+
 ## Publish iPhone app links for a self-built Hub
 
 Keep this setting off until your build can handle incoming HTTPS links. Publishing the association file alone does not open Files in Hub. You can already paste a Files link in **Settings → Open a link**.
@@ -376,6 +387,8 @@ for screen in files-page modules upload-progress; do
     flutter test test/screen_export_test.dart --dart-define=GENERAL_SCREEN=$screen
 done
 ```
+
+<!-- /contributors -->
 
 ## Keep a folder on your Mac
 

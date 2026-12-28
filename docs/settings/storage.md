@@ -1,3 +1,8 @@
+---
+description: Check your quota and find your way in Settings.
+slug: storage
+---
+
 # See how much space you use
 
 On the web, open **Settings → Storage**, under **This home**. In a narrow window, Settings first shows its list; choose a section, and use **Settings** above it to go back. It shows what you use, what running uploads have reserved and your quota. Without a quota it says that no limit is set for your account.

@@ -1,3 +1,9 @@
+---
+title: Set up Stube, back it up and restore it
+description: Start with Compose, schedule backups and practise a restore.
+slug: set-up-and-back-up
+---
+
 # Back up and restore a Compose household
 
 Use a server image built from this revision for all commands. Run them in
@@ -76,7 +82,11 @@ It prints a path under `manual`. Manual sets are never pruned automatically.
 ## When was the last good backup?
 
 As an instance admin, open **Admin → Overview → Backups** on the web or **Settings → Backups** in Stube Hub.
-You do not need to manage the household. Select **Check again** after a repair.
+You do not need to manage the household.
+
+![Admin, Overview: under Backups, the last good backup was 3 hours ago](../images/admin/backups.png)
+
+Select **Check again** after a repair.
 Look for a new successful backup. A failed attempt can leave an older success on screen.
 Choose **How to recover** to review the offline steps before asking the host operator to proceed.
 A recorded success tells you when the backup was made. Only verification can tell you whether the set is still usable.
@@ -411,6 +421,8 @@ household on the first and checks it on the second; its header says how.
 CI runs it in the release's PostgreSQL image through
 `deploy/tests/recovery_ci.sh`, which says how to do the same.
 
+<!-- contributors -->
+
 ### Check the report on a phone
 
 Use a test instance and synthetic accounts. Sign in as an instance admin in Hub
@@ -425,3 +437,16 @@ the first account’s instance-admin role, return to its existing sessions
 and select **Check again**. Neither client should retain the previous report.
 This check exercises the signed-in clients. Only the separate restore drill
 tests whether the saved set and key work together.
+
+<!-- /contributors -->
+
+<!-- contributors -->
+
+The picture uses synthetic data. To render it again, run this from the repository root:
+
+```sh
+VITE_GUIDE_SHOTS="$PWD/docs/images/admin" \
+  pnpm exec vitest run --project system-browser guide-pictures
+```
+
+<!-- /contributors -->

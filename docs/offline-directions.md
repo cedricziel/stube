@@ -1,3 +1,8 @@
+---
+description: Keep a note readable and editable without a connection.
+slug: offline-notes
+---
+
 # Take directions offline
 
 ## Start from a shared note
@@ -17,6 +22,8 @@ sent until you choose one of these:
 - **Save note** updates the note you opened. Saving again updates it again.
 - **Save a copy** adds a separate file and leaves the note unchanged.
 
+![The note Directions.md open in the editor, with Save note and Save a copy below the text](images/files/note.png)
+
 If someone else changed the note since you opened it, **Save note**
 overwrites nothing. Your text is saved as a separate file, such as
 `directions (1).md`, Files tells you the name, and the editor continues with
@@ -31,6 +38,8 @@ no longer open or change the note, nothing is written; copy your text or try
 Files keeps every earlier save of the note. **Details** lists them under
 **Versions**, where you can restore one. See
 [Use Files in Hub](general-modules.md#use-files-in-hub) for who can see them.
+
+![Details of Directions.md: under Versions, two earlier saves by Grace and Sam, each with Restore](images/files/versions.png)
 
 Each Files window holds one draft. **Resume note** brings it back even when
 you select another note. To start another, save it and close the editor, or
@@ -101,10 +110,14 @@ window, choose **More** for **Edit offline note**, **Resume note** and
    choose **Resume note** above the error to copy your draft. Delete device
    copies when finished.
 
+<!-- contributors -->
+
 The Chromium tests exercise the Hub host page with a simulated device picker,
 touch input at phone and tablet widths, and a synthetic API. Run `make web` then
 `pnpm exec vitest run clients/packages/stube_module/web/e2e/{files,files-link}.test.ts`.
 Physical phone picker and app suspension checks remain outstanding.
+
+<!-- /contributors -->
 
 ## Keep both copies through the API or MCP
 
@@ -173,3 +186,15 @@ need them.
 If the upload fails, keep your local edit. Check your connection and use
 **Retry** in Uploads. If you lost access, ask the folder owner before
 trying again. Nothing uploads automatically.
+
+<!-- contributors -->
+
+These pictures use synthetic data. To render them again, run this from the repository root:
+
+```sh
+make web
+GUIDE_SHOTS="$PWD/docs/images" \
+  pnpm exec vitest run --project module-host-page-e2e guide-pictures
+```
+
+<!-- /contributors -->

@@ -1,3 +1,8 @@
+---
+description: Bring in ZIP files from another photo service.
+slug: import-photos
+---
+
 # Import a photo library you exported from another service
 
 Many photo services let you download your library as ZIP files. Next to each picture lies a small JSON file with its date, place and caption, and folders stand for albums. Photos on the web can read such an export and bring all of it into your own private library.
@@ -90,6 +95,8 @@ At the end you see how every file in your selection was handled. **Save receipt*
 - Only folders and ZIP files can be read.
 - Stube never says that an export is complete, only that everything in your selection was handled.
 
+<!-- contributors -->
+
 ## Make the capture again
 
 The browser test of the import draws the dialog from made-up files and saves the picture:
@@ -98,3 +105,5 @@ The browser test of the import draws the dialog from made-up files and saves the
 pnpm exec vitest run server/crates/stube-photos/web/tests/browser/library-import.browser.test.ts
 cp .vitest/library-preview-1200.png docs/images/photos-import-library/preview.png
 ```
+
+<!-- /contributors -->

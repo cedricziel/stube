@@ -7,6 +7,33 @@ import 'package:stube_core/stube_core.dart';
 
 import 'photos_new_mark.dart';
 
+/// The album with something new that changed last.
+final class NewestNewAlbum {
+  /// Creates the summary.
+  const NewestNewAlbum({
+    required this.id,
+    required this.title,
+    required this.count,
+    required this.neverOpened,
+    required this.changedAt,
+  });
+
+  /// The album's global id.
+  final String id;
+
+  /// Its title.
+  final String title;
+
+  /// How many of its pictures are new.
+  final int count;
+
+  /// Whether the account has never opened it, so all of it is new.
+  final bool neverOpened;
+
+  /// When it last changed.
+  final DateTime changedAt;
+}
+
 /// How many albums have something new, for the Albums tab and its switches.
 ///
 /// It reads every page of both album lists when started, when asked and when
@@ -42,6 +69,10 @@ class PhotosNewAlbums extends ChangeNotifier
   bool _disposed = false;
 
   bool get _live => !_disposed && isCurrent();
+
+  /// The album with something new that changed last, from the latest read.
+  NewestNewAlbum? get newest => _newest;
+  NewestNewAlbum? _newest;
 
   /// How many of the account's own albums, or of those shared with it.
   int count({required bool shared}) => _new[shared]!.length;
@@ -84,6 +115,7 @@ class PhotosNewAlbums extends ChangeNotifier
       onAuthenticationFailure: (_) async {},
     );
     final found = <bool, Set<String>>{};
+    NewestNewAlbum? newest;
     try {
       for (final shared in [false, true]) {
         final ids = found[shared] = <String>{};
@@ -96,7 +128,20 @@ class PhotosNewAlbums extends ChangeNotifier
             shared: shared,
           );
           for (final album in page.items) {
-            if (albumNewMark(album) != null) ids.add(album.id);
+            if (albumNewMark(album) == null) continue;
+            ids.add(album.id);
+            final neverOpened = album.neverOpened ?? false;
+            final count = neverOpened ? album.count : album.newCount ?? 0;
+            if (count > 0 &&
+                (newest == null || album.updatedAt.isAfter(newest.changedAt))) {
+              newest = NewestNewAlbum(
+                id: album.id,
+                title: album.title,
+                count: count,
+                neverOpened: neverOpened,
+                changedAt: album.updatedAt.toLocal(),
+              );
+            }
           }
           cursor = page.nextCursor;
           // A server that repeats a cursor would never end.
@@ -112,6 +157,7 @@ class PhotosNewAlbums extends ChangeNotifier
         // A read begun before an album was seen still says new.
         ..addAll(found[shared]!.where((id) => (_seen[id] ?? 0) < read));
     }
+    _newest = newest != null && (_seen[newest.id] ?? 0) < read ? newest : null;
     notifyListeners();
   }
 
@@ -119,6 +165,7 @@ class PhotosNewAlbums extends ChangeNotifier
   void saw(String id) {
     if (_disposed) return;
     _seen[id] = _reads;
+    if (_newest?.id == id) _newest = null;
     for (final ids in _new.values) {
       ids.remove(id);
     }

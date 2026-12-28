@@ -1,3 +1,8 @@
+---
+description: Open a folder from Shortcuts or another app.
+slug: file-links
+---
+
 # Open a Files link in Hub from another app
 
 Another app or a shortcut can send a Files folder or file to Hub. This is for links that something else builds, such as a Shortcuts automation on an iPhone or a shortcut on an Android phone. If you have the link yourself, paste it in **Settings → Open a link** (see [Your apps in Hub](general-modules.md#open-a-files-link)).
