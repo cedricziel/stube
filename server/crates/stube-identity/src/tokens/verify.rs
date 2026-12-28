@@ -5,7 +5,7 @@
 //! published `EdDSA` key, its `typ` is `at+jwt`, its issuer and audience
 //! match and it is within its lifetime (±30 s). One instance transaction
 //! then reads whether its `jti` or `sid` was revoked, whether a refresh retry
-//! has ended it (it stems from a reply of an earlier second) and how the account
+//! has ended it (its answer time is earlier) and how the account
 //! stands now: active, and a member of the token's live, unsuspended
 //! household (or, without a household, still an instance admin). The
 //! membership role comes from that read, never from the token.
@@ -185,13 +185,11 @@ impl TokenVerifiers {
             "SELECT EXISTS (SELECT 1 FROM core.revoked_jti WHERE jti = $1) \
                  OR EXISTS (SELECT 1 FROM core.revoked_sids WHERE sid = $2) \
                  OR EXISTS (SELECT 1 FROM core.refresh_families \
-                            WHERE id = $2 AND retried_at >= to_timestamp($3::bigint + 1))",
+                            WHERE id = $2 AND retried_at > $3)",
         )
         .bind(claims.jti)
         .bind(claims.sid)
-        // When the refresh behind the token was answered: an exchanged token has a
-        // later `iat` but its subject's `exp`.
-        .bind(claims.exp - TOKEN_LIFETIME.whole_seconds())
+        .bind(claims.answered_at())
         .fetch_one(tx.conn())
         .await?;
         let standing = if revoked {

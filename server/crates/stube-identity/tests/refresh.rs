@@ -5,7 +5,8 @@ pub mod common;
 
 use common::Fixture;
 use common::oauth::{
-    Browser, TOOL, TOOL_REDIRECT, code_for, dynamic_client, exchange, refresh, web_client,
+    Browser, TOOL, TOOL_REDIRECT, code_for, dynamic_client, exchange, oauth_post, refresh,
+    web_client,
 };
 use http::StatusCode;
 use stube_identity::oauth::clients::{APP_CLIENT_ID, CLI_CLIENT_ID};
@@ -69,6 +70,13 @@ async fn concurrent_refreshes_leave_one_live_token() {
         refresh(&s.router, TOOL, &s.refresh_token),
     );
     assert_eq!((a.status, b.status), (StatusCode::OK, StatusCode::OK));
+    let mut live = 0;
+    for answer in [&a, &b] {
+        let form = [("client_id", TOOL), ("token", &answer.str("refresh_token"))];
+        let state = oauth_post(&s.router, "/oauth/introspect", &form, None).await;
+        live += i32::from(state.body["active"] == true);
+    }
+    assert_eq!(live, 1);
     // The later one counts as a retry and discarded the other's token, so using both is reuse.
     for answer in [&a, &b] {
         refresh(&s.router, TOOL, &answer.str("refresh_token")).await;

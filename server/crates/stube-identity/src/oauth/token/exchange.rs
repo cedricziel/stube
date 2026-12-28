@@ -132,9 +132,7 @@ impl TokenEndpoint {
         let auth_time = claims
             .auth_time
             .and_then(|t| OffsetDateTime::from_unix_timestamp(t).ok());
-        let (Some(auth_time), Ok(not_after)) =
-            (auth_time, OffsetDateTime::from_unix_timestamp(claims.exp))
-        else {
+        let Some(auth_time) = auth_time else {
             return Err(invalid_grant("the subject token is not valid"));
         };
         if claims.client_id != client.id
@@ -173,7 +171,7 @@ impl TokenEndpoint {
                     amr: Vec::new(),
                     nonce: None,
                     at: now,
-                    not_after: Some(not_after),
+                    answered_at: claims.answered_at(),
                     refresh: None,
                     standing,
                 },
@@ -194,11 +192,11 @@ impl TokenEndpoint {
         let Some(token) = OpaqueToken::parse(OpaqueKind::Refresh, presented) else {
             return Err(invalid_grant("the subject token is not valid"));
         };
-        let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
-        let Some(family) = FamilyRow::of(&mut tx, &token, client).await? else {
+        let Some(family) = FamilyRow::locked(&mut tx, &token, client).await? else {
             return Err(invalid_grant("the subject token is not valid"));
         };
+        let now = self.0.clock.now();
         if caller == Caller::Web && family.resource != self.api_resource() {
             return Err(invalid_grant("the subject token is not for the API"));
         }
@@ -238,6 +236,7 @@ impl TokenEndpoint {
             revoke_children(&mut tx, family.id, now).await?;
         }
         let refresh = insert_refresh(&mut tx, family.id, now, family.absolute_expires_at).await?;
+        let answered_at = family.answer_time(now);
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
             .sign_tokens(
@@ -252,7 +251,7 @@ impl TokenEndpoint {
                     amr: family.amr,
                     nonce: None,
                     at: now,
-                    not_after: None,
+                    answered_at,
                     refresh: Some(refresh),
                     standing,
                 },

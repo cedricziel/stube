@@ -866,28 +866,86 @@ async fn code_of_a_signed_out_app_session_is_refused() {
     assert_eq!(h.web_sessions().await, 0);
 }
 
+/// Presents the refresh token of `token` at `/oauth/token`: the first time a
+/// refresh, then a retry.
+async fn refreshed(h: &Harness, token: &Token) -> Token {
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("grant_type", "refresh_token")
+        .append_pair("client_id", "stube-app")
+        .append_pair("refresh_token", &token.refresh)
+        .finish();
+    let mut app = Browser::default();
+    let answer = h
+        .send(&mut app, Method::POST, "/oauth/token", Some(form))
+        .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let text = |name: &str| answer.json()[name].as_str().unwrap().to_owned();
+    Token {
+        access: text("access_token"),
+        refresh: text("refresh_token"),
+        sid: token.sid,
+    }
+}
+
+async fn assert_code_refused(h: &Harness, code: &str) {
+    let mut webview = Browser::default();
+    assert_expired_page(&load(h, &mut webview, code, "/", "none").await);
+    assert!(webview.jar.is_empty());
+    assert_eq!(h.web_sessions().await, 0);
+}
+
 #[tokio::test]
-async fn code_from_before_a_refresh_retry_is_refused() {
+async fn a_discarded_reply_of_the_same_second_hands_off_nothing() {
     let h = Harness::new().await;
     let (_, _, token) = member(&h, APP_SCOPE).await;
-    let refresh = || async {
-        let form = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("grant_type", "refresh_token")
-            .append_pair("client_id", "stube-app")
-            .append_pair("refresh_token", &token.refresh)
-            .finish();
-        let mut app = Browser::default();
-        let answer = h
-            .send(&mut app, Method::POST, "/oauth/token", Some(form))
-            .await;
-        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    };
-    refresh().await;
-    let code = code(&h, &token).await;
-    h.clock.advance(Duration::seconds(1));
-    refresh().await;
+    let discarded = refreshed(&h, &token).await;
+    let early = code(&h, &discarded).await;
+    let kept = refreshed(&h, &token).await;
+    assert_code_refused(&h, &early).await;
 
+    // Minutes later the discarded token would still be within its lifetime.
+    h.clock.advance(Duration::minutes(5));
+    let late = post(&h.router, Some(&discarded.access), &[]).await;
+    assert_problem(
+        &late,
+        StatusCode::UNAUTHORIZED,
+        "urn:stube:problem:unauthenticated",
+    );
+
+    let code = code(&h, &kept).await;
     let mut webview = Browser::default();
-    assert_expired_page(&load(&h, &mut webview, &code, "/", "none").await);
-    assert!(webview.jar.is_empty());
+    let answer = load(&h, &mut webview, &code, "/", "none").await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+}
+
+#[tokio::test]
+async fn a_code_made_while_the_retry_waits_is_refused() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let discarded = refreshed(&h, &token).await;
+
+    // The retry arrives and waits for the family, which this holds.
+    let mut held = h.db().instance_tx().await.unwrap();
+    sqlx::query("SELECT 1 FROM core.refresh_families WHERE id = $1 FOR UPDATE")
+        .bind(token.sid)
+        .execute(held.conn())
+        .await
+        .unwrap();
+    let (_, code) = tokio::join!(refreshed(&h, &token), async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock')",
+        )
+        .fetch_one(held.conn())
+        .await
+        .unwrap()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        h.clock.advance(Duration::seconds(2));
+        let code = code(&h, &discarded).await;
+        held.commit().await.unwrap();
+        code
+    });
+    assert_code_refused(&h, &code).await;
 }

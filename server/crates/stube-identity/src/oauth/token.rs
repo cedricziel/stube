@@ -300,9 +300,12 @@ pub(crate) struct Issued {
     pub nonce: Option<String>,
     /// When the grant was decided; the tokens' `iat`.
     pub at: OffsetDateTime,
-    /// The access token expires no later than this (an exchanged one
-    /// never outlives its subject).
-    pub not_after: Option<OffsetDateTime>,
+    /// The access token's answer time ([`AccessClaims::answered_at`]), which
+    /// sets its expiry: an exchanged one has its subject's, one from a refresh
+    /// retry is later than any before it.
+    ///
+    /// [`AccessClaims::answered_at`]: crate::tokens::jwt::AccessClaims::answered_at
+    pub answered_at: OffsetDateTime,
     pub refresh: Option<OpaqueToken>,
     pub standing: Standing,
 }
@@ -350,9 +353,25 @@ struct FamilyRow {
     /// The presented token's.
     idle_expires_at: OffsetDateTime,
     rotated_at: Option<OffsetDateTime>,
+    /// The answer time of the family's last refresh retry.
+    retried_at: Option<OffsetDateTime>,
 }
 
 impl FamilyRow {
+    /// [`FamilyRow::of`] once no other request holds `token`, which stays
+    /// locked. Read the clock after this, not before: it may have waited.
+    async fn locked(
+        tx: &mut InstanceTx,
+        token: &OpaqueToken,
+        client: &Client,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        sqlx::query("SELECT 1 FROM core.refresh_tokens WHERE token_hash = $1 FOR UPDATE")
+            .bind(token.hash().as_bytes().as_slice())
+            .execute(tx.conn())
+            .await?;
+        Self::of(tx, token, client).await
+    }
+
     /// The family of the refresh token `token` if it was issued to
     /// `client`, whatever its state.
     async fn of(
@@ -363,7 +382,7 @@ impl FamilyRow {
         sqlx::query_as(
             "SELECT f.id, f.client_id, f.account_id, f.household_id, f.resource, f.scopes, \
                f.auth_time, f.absolute_expires_at, f.revoked_at, f.amr, \
-               t.idle_expires_at, t.rotated_at \
+               t.idle_expires_at, t.rotated_at, f.retried_at \
              FROM core.refresh_tokens t JOIN core.refresh_families f ON f.id = t.family_id \
              WHERE t.token_hash = $1 AND f.client_id = $2",
         )
@@ -377,6 +396,12 @@ impl FamilyRow {
     /// family ends.
     fn expires_at(&self) -> OffsetDateTime {
         self.idle_expires_at.min(self.absolute_expires_at)
+    }
+
+    /// The answer time of an access token issued at `now`: never before the
+    /// last retry's, which may be a moment ahead.
+    fn answer_time(&self, now: OffsetDateTime) -> OffsetDateTime {
+        self.retried_at.map_or(now, |at| at.max(now))
     }
 }
 
@@ -671,7 +696,7 @@ impl TokenEndpoint {
                     amr: row.amr,
                     nonce: row.nonce,
                     at: now,
-                    not_after: None,
+                    answered_at: now,
                     refresh,
                     standing,
                 },
@@ -724,12 +749,12 @@ impl TokenEndpoint {
         let Some(token) = OpaqueToken::parse(OpaqueKind::Refresh, presented) else {
             return Err(invalid_grant("the refresh token is not valid"));
         };
-        let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
         // Another client's token is refused without touching it.
-        let Some(family) = FamilyRow::of(&mut tx, &token, client).await? else {
+        let Some(family) = FamilyRow::locked(&mut tx, &token, client).await? else {
             return Err(invalid_grant("the refresh token is not valid"));
         };
+        let now = self.0.clock.now();
         if caller == Caller::Web && family.resource != self.api_resource() {
             return Err(invalid_grant("the refresh token is not for the API"));
         }
@@ -767,6 +792,9 @@ impl TokenEndpoint {
             tracing::warn!(client = %client.id, sid = %family.id, "refresh token reused; family revoked");
             return Err(invalid_grant("the refresh token was already used"));
         };
+        let answered_at = retried
+            .as_ref()
+            .map_or_else(|| family.answer_time(now), |retry| retry.answered_at);
         let at = Some(family.auth_time);
         let Some(standing) =
             standing_since(&mut tx, family.account_id, family.household_id, at).await?
@@ -793,7 +821,7 @@ impl TokenEndpoint {
                     amr: family.amr,
                     nonce: None,
                     at: now,
-                    not_after: None,
+                    answered_at,
                     refresh: Some(refresh),
                     standing,
                 },
@@ -802,7 +830,7 @@ impl TokenEndpoint {
             .await?;
         tx.commit().await?;
         if let Some(retry) = retried {
-            tracing::info!(client = %client.id, sid = %family.id, retry, "refresh retried after a lost reply");
+            tracing::info!(client = %client.id, sid = %family.id, retry = retry.count, "refresh retried after a lost reply");
         }
         Ok(granted)
     }
@@ -831,9 +859,7 @@ impl TokenEndpoint {
         };
         let access_key = self.0.keys.active(KeyAlg::EdDSA).await?;
         let mut claims = access.claims(now);
-        if let Some(not_after) = issued.not_after {
-            claims.exp = claims.exp.min(not_after.unix_timestamp());
-        }
+        claims.exp = (issued.answered_at + TOKEN_LIFETIME).unix_timestamp();
         let expires_in = claims.exp - now.unix_timestamp();
         let access_token = sign(&access_key, ACCESS_TYP, &claims)?;
         let mut id_token = None;

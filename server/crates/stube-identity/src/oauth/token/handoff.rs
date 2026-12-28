@@ -51,8 +51,9 @@ impl TokenEndpoint {
     /// Begins a `stube-web` refresh family linked to the live `stube-app`
     /// family `parent`, for the `account` and `household` it is bound to and
     /// at most the `requested` scopes. The family inherits the parent's
-    /// `auth_time` and absolute expiry; a handoff asked for before the app's
-    /// last refresh retry (`issued_at`) is refused, as its access token is;
+    /// `auth_time` and absolute expiry; a handoff asked for with an access
+    /// token answered (`token_answered_at`) before the app's last refresh
+    /// retry is refused, as that token is, whenever it was asked for;
     /// `instance:admin` is never handed down, and `core:admin` follows the
     /// live role. The parent's row stays locked until the child is stored, so
     /// a concurrent revocation of the parent finds the child and revokes it
@@ -63,21 +64,21 @@ impl TokenEndpoint {
         parent: Uuid,
         (account, household): (AccountId, HouseholdId),
         requested: &[String],
-        issued_at: OffsetDateTime,
+        token_answered_at: OffsetDateTime,
     ) -> Result<Granted, Failure> {
         may_use(client, GRANT_TOKEN_EXCHANGE)?;
-        let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
         let Some(held) = Parent::lock(&mut tx, parent).await? else {
             return Err(not_valid());
         };
+        let now = self.0.clock.now();
         if held.client_id != APP_CLIENT_ID
             || held.account_id != account
             || held.household_id != Some(household)
             || held.resource != self.api_resource()
             || held.revoked_at.is_some()
             || held.absolute_expires_at <= now
-            || held.retried_at.is_some_and(|at| issued_at < at)
+            || held.retried_at.is_some_and(|at| token_answered_at < at)
         {
             return Err(not_valid());
         }
@@ -133,7 +134,7 @@ impl TokenEndpoint {
                     amr: held.amr,
                     nonce: None,
                     at: now,
-                    not_after: None,
+                    answered_at: now,
                     refresh: Some(refresh),
                     standing,
                 },

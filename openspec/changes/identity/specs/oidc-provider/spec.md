@@ -441,12 +441,22 @@ The `refresh_token` grant SHALL accept a rotated refresh token again, for the sa
 
 ### Requirement: Limits and effects of a refresh retry
 
-A retry SHALL NOT restart the 60 seconds, extend the family's absolute expiry, or store or return an earlier token in clear text. Access tokens of the family issued before the retry, and web sessions handed over from the family since the rotation, SHALL stop working at once. A token that a token exchange spent SHALL NOT be retried.
+A retry SHALL NOT restart the 60 seconds, extend the family's absolute expiry, or store or return an earlier token in clear text. Access tokens of the family issued before the retry, and web sessions handed over from the family since the rotation, SHALL stop working at once, also when they were issued in the same second as the retry. A handoff code asked for with such an access token SHALL NOT be redeemed. A token that a token exchange spent SHALL NOT be retried.
 
 #### Scenario: Access from the discarded reply
 
 - **WHEN** an access token of the earlier successor, or a handoff code or web session begun with it, is used after the retry
 - **THEN** it is refused
+
+#### Scenario: Rotation and retry in the same second
+
+- **WHEN** a refresh and its retry are answered within the same second, and the access token of the first answer is then used, exchanged or handed off, at once or minutes later
+- **THEN** it is refused, and the access token of the retry works
+
+#### Scenario: Handoff code made while the retry waits
+
+- **WHEN** a retry waits for the database, a handoff code is made meanwhile with the access token of the earlier successor, and the code is redeemed after the retry
+- **THEN** no web session begins
 
 #### Scenario: Token spent by a household switch
 
@@ -457,6 +467,20 @@ A retry SHALL NOT restart the 60 seconds, extend the family's absolute expiry, o
 
 - **WHEN** a retry was accepted and the family then reaches its absolute expiry
 - **THEN** neither the retried token nor its new successor is accepted
+
+### Requirement: Dates of tokens from a refresh retry
+
+The access token of a retry SHALL expire at least one second after every earlier access token of its family, so it can live up to 3 seconds longer than the usual 10 minutes. The `iat` of a token SHALL NOT be ahead of the server's clock. A retry whose access token would need to live longer than that SHALL count as reuse.
+
+#### Scenario: Three retries within a second
+
+- **WHEN** a rotation and its three retries are answered within the same second
+- **THEN** only the access token of the last retry works, and its `iat` is the time it was issued
+
+#### Scenario: Many rotations and retries within a second
+
+- **WHEN** refreshes and retries follow each other so fast that a retry's access token would need to live more than 3 seconds longer
+- **THEN** the response is 400 `invalid_grant` and the family is revoked
 
 ### Requirement: Device authorization grant
 

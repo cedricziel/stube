@@ -16,6 +16,18 @@ use crate::crypto::OpaqueToken;
 pub(super) const RETRY_WINDOW: Duration = Duration::seconds(60);
 /// How often one rotation may be retried; bounds the tokens it can issue.
 pub(super) const RETRIES: i16 = 3;
+/// How far ahead of the clock a retry may date its access token: the retries of
+/// one rotation, all in the second of that rotation. Bounds the lifetime that
+/// quick rotations and retries can add up to.
+const MAX_AHEAD: Duration = Duration::seconds(RETRIES as i64);
+
+/// An accepted retry.
+pub(super) struct Retry {
+    /// Its number, from 1.
+    pub count: i16,
+    /// The answer time of its access token, later than any earlier one's.
+    pub answered_at: OffsetDateTime,
+}
 
 /// Marks `token` rotated; `false` when it already was. Of two requests the
 /// second waits for the first to commit and then finds nothing to rotate.
@@ -52,14 +64,14 @@ pub(super) async fn answered_with(
 }
 
 /// Takes one retry of the rotated `token` of `family`: discards its unused
-/// successor and ends the access that came with it. The number of the retry,
-/// or `None` when the use is a reuse; the caller then revokes the family.
+/// successor and ends the access that came with it. `None` when the use is a
+/// reuse; the caller then revokes the family.
 pub(super) async fn retry(
     tx: &mut InstanceTx,
     token: &OpaqueToken,
     family: Uuid,
     now: OffsetDateTime,
-) -> Result<Option<i16>, sqlx::Error> {
+) -> Result<Option<Retry>, sqlx::Error> {
     let row: Option<(Vec<u8>, OffsetDateTime, i16)> = sqlx::query_as(
         "UPDATE core.refresh_tokens SET retries = retries + 1 \
          WHERE token_hash = $1 AND successor_hash IS NOT NULL \
@@ -71,7 +83,7 @@ pub(super) async fn retry(
     .bind(RETRIES)
     .fetch_optional(tx.conn())
     .await?;
-    let Some((successor, rotated_at, retries)) = row else {
+    let Some((successor, rotated_at, count)) = row else {
         return Ok(None);
     };
     // Rotated without a successor of its own, it can never be retried itself.
@@ -84,18 +96,23 @@ pub(super) async fn retry(
     .execute(tx.conn())
     .await?
     .rows_affected();
-    // A revocation since the family was read wins.
-    let live = sqlx::query(
-        "UPDATE core.refresh_families SET retried_at = $2 WHERE id = $1 AND revoked_at IS NULL",
+    // Every earlier answer is dated at most `rotated_at` or the last retry, in
+    // whole seconds. A revocation since the family was read wins.
+    let answered_at: Option<OffsetDateTime> = sqlx::query_scalar(
+        "UPDATE core.refresh_families SET retried_at = GREATEST( \
+           date_trunc('second', $2::timestamptz), \
+           date_trunc('second', GREATEST($3::timestamptz, retried_at)) + interval '1 second') \
+         WHERE id = $1 AND revoked_at IS NULL RETURNING retried_at",
     )
     .bind(family)
     .bind(now)
-    .execute(tx.conn())
-    .await?
-    .rows_affected();
-    if discarded == 0 || live == 0 {
+    .bind(rotated_at)
+    .fetch_optional(tx.conn())
+    .await?;
+    let Some(answered_at) = answered_at.filter(|at| discarded == 1 && *at <= now + MAX_AHEAD)
+    else {
         return Ok(None);
-    }
+    };
     revoke_children_since(tx, family, rotated_at, now).await?;
-    Ok(Some(retries))
+    Ok(Some(Retry { count, answered_at }))
 }

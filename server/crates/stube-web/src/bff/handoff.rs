@@ -112,6 +112,14 @@ async fn issue(bff: &BffServices, headers: &HeaderMap) -> Result<String, Refused
     if principal.kind() != PrincipalKind::User || !app || !principal.scopes().has(CORE_READ) {
         return Err(Refused::Forbidden);
     }
+    let token_answered_at = bff
+        .tokens
+        .answered_at(token)
+        .await
+        .map_err(|error| match error {
+            WebTokenError::InvalidGrant(_) => Refused::Unauthenticated,
+            _ => Refused::Unavailable,
+        })?;
     let now = bff.clock.now();
     // Every code counts, used or not: nothing releases the reservation.
     bff.throttle
@@ -141,8 +149,8 @@ async fn issue(bff: &BffServices, headers: &HeaderMap) -> Result<String, Refused
         let mut tx = bff.db.instance_tx().await?;
         sqlx::query(
             "INSERT INTO core.web_handoffs \
-               (code_hash, account_id, household_id, parent_sid, scopes, expires_at) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+               (code_hash, account_id, household_id, parent_sid, scopes, expires_at, token_answered_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(Sha256::digest(code.as_bytes()).as_slice())
         .bind(account)
@@ -150,6 +158,7 @@ async fn issue(bff: &BffServices, headers: &HeaderMap) -> Result<String, Refused
         .bind(session.uuid())
         .bind(&scopes)
         .bind(now + CODE_LIFETIME)
+        .bind(token_answered_at)
         .execute(tx.conn())
         .await?;
         tx.commit().await?;
@@ -276,16 +285,10 @@ async fn redeemed(
     headers: &HeaderMap,
     code: &str,
 ) -> Result<String, Unredeemed> {
-    let (account, household, parent, scopes, expires_at) = consume(bff, code).await?;
+    let (account, household, parent, scopes, token_answered_at) = consume(bff, code).await?;
     let grant = bff
         .tokens
-        .exchange_handoff(
-            parent,
-            account,
-            household,
-            &scopes,
-            expires_at - CODE_LIFETIME,
-        )
+        .exchange_handoff(parent, account, household, &scopes, token_answered_at)
         .await
         .map_err(|error| match error {
             WebTokenError::InvalidGrant(reason) => {
@@ -323,7 +326,8 @@ async fn redeemed(
     }
 }
 
-/// Account, household, parent family, scopes and expiry of a handoff code.
+/// Account, household, parent family and scopes of a handoff code, and when
+/// the access token that asked for it was answered.
 type Handoff = (
     AccountId,
     HouseholdId,
@@ -346,7 +350,7 @@ async fn consume(bff: &BffServices, code: &str) -> Result<Handoff, Unredeemed> {
         .map_err(|error| unavailable(&error))?;
     let row = sqlx::query_as(
         "DELETE FROM core.web_handoffs WHERE code_hash = $1 AND expires_at > $2 \
-         RETURNING account_id, household_id, parent_sid, scopes, expires_at",
+         RETURNING account_id, household_id, parent_sid, scopes, token_answered_at",
     )
     .bind(Sha256::digest(code.as_bytes()).as_slice())
     .bind(bff.clock.now())

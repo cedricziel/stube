@@ -34,6 +34,13 @@ struct Setup {
 
 /// The answer was sent and the clock moved on one second.
 async fn setup() -> Setup {
+    let s = setup_within_a_second().await;
+    s.fx.clock.advance_secs(1);
+    s
+}
+
+/// The answer was sent and the clock stands still.
+async fn setup_within_a_second() -> Setup {
     let fx = Fixture::new().await;
     let (browser, household, account) = web_member(&fx).await;
     dynamic_client(&fx).await;
@@ -48,7 +55,6 @@ async fn setup() -> Setup {
     let lost = refresh(&router, APP_CLIENT_ID, &old).await;
     assert_eq!(lost.status, StatusCode::OK, "{:?}", lost.body);
     let (claims, _) = claims(&lost.str("access_token"), &fx.jwks().await);
-    fx.clock.advance_secs(1);
     Setup {
         sid: claims["sid"].as_str().unwrap().parse().unwrap(),
         fx,
@@ -93,6 +99,24 @@ impl Setup {
             None,
         )
         .await
+    }
+
+    /// The access token that `token` is exchanged for.
+    async fn exchange_access(&self, token: &str) -> String {
+        let form = [
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+            ),
+            ("client_id", APP_CLIENT_ID),
+            ("subject_token", token),
+            (
+                "subject_token_type",
+                "urn:ietf:params:oauth:token-type:access_token",
+            ),
+        ];
+        let answer = token_request(&self.router, &form, None).await;
+        answer.str("access_token")
     }
 
     async fn handoff(&self, issued_at: time::OffsetDateTime) -> Result<WebGrant, WebTokenError> {
@@ -230,6 +254,49 @@ async fn parallel_retries_leave_one_live_token() {
 }
 
 #[tokio::test]
+async fn a_retry_racing_the_successor_ends_the_family() {
+    for by_exchange in [false, true] {
+        let s = setup().await;
+        let successor = s.lost.str("refresh_token");
+        let (retried, used) = tokio::join!(s.refresh(&s.old), async {
+            if by_exchange {
+                s.exchange_into(&successor, s.household).await
+            } else {
+                s.refresh(&successor).await
+            }
+        });
+        // Whichever came first, the other one was a reuse.
+        let (won, lost) = if retried.status == StatusCode::OK {
+            (retried, used)
+        } else {
+            (used, retried)
+        };
+        assert_eq!(won.status, StatusCode::OK, "{:?}", won.body);
+        s.assert_revoked_by(&lost).await;
+        assert!(!s.accepted(&won.str("access_token")).await);
+        let newest = s.refresh(&won.str("refresh_token")).await;
+        assert_eq!(newest.error(), Some("invalid_grant"));
+    }
+}
+
+#[tokio::test]
+async fn a_retry_racing_a_revocation_leaves_nothing() {
+    let s = setup().await;
+    let successor = s.lost.str("refresh_token");
+    let form = [("client_id", APP_CLIENT_ID), ("token", &*successor)];
+    let (retried, _) = tokio::join!(
+        s.refresh(&s.old),
+        oauth_post(&s.router, "/oauth/revoke", &form, None)
+    );
+    assert!(s.state().await.1, "the family is revoked");
+    if retried.status == StatusCode::OK {
+        assert!(!s.accepted(&retried.str("access_token")).await);
+        let newest = s.refresh(&retried.str("refresh_token")).await;
+        assert_eq!(newest.error(), Some("invalid_grant"));
+    }
+}
+
+#[tokio::test]
 async fn another_client_cannot_retry() {
     let s = setup().await;
     let foreign = refresh(&s.router, TOOL, &s.old).await;
@@ -300,26 +367,50 @@ async fn access_from_the_discarded_reply_stops() {
     let discarded = s.lost.str("access_token");
     assert!(s.accepted(&discarded).await);
     // Exchanged in the very second of the retry, it is no better than its subject.
-    let form = [
-        (
-            "grant_type",
-            "urn:ietf:params:oauth:grant-type:token-exchange",
-        ),
-        ("client_id", APP_CLIENT_ID),
-        ("subject_token", &discarded),
-        (
-            "subject_token_type",
-            "urn:ietf:params:oauth:token-type:access_token",
-        ),
-    ];
-    let exchanged = token_request(&s.router, &form, None)
-        .await
-        .str("access_token");
+    let exchanged = s.exchange_access(&discarded).await;
     assert!(s.accepted(&exchanged).await);
     let retried = s.retry().await;
     assert!(!s.accepted(&discarded).await);
     assert!(!s.accepted(&exchanged).await);
     assert!(s.accepted(&retried.str("access_token")).await);
+}
+
+#[tokio::test]
+async fn access_from_replies_of_the_same_second_stops() {
+    let s = setup_within_a_second().await;
+    let mut earlier = vec![s.lost.str("access_token")];
+    let mut newest = s.lost.str("refresh_token");
+    for _ in 0..3 {
+        let retried = s.retry().await;
+        newest = retried.str("refresh_token");
+        let access = retried.str("access_token");
+        for token in &earlier {
+            assert!(!s.accepted(token).await);
+        }
+        assert!(s.accepted(&access).await);
+        let (claims, _) = claims(&access, &s.fx.jwks().await);
+        assert_eq!(claims["iat"], s.now().unix_timestamp(), "never ahead");
+        let exchanged = s.exchange_access(&access).await;
+        assert!(s.accepted(&exchanged).await);
+        earlier.extend([access, exchanged]);
+    }
+    // A normal refresh in that second goes on from the last retry.
+    let next = s.refresh(&newest).await;
+    assert_eq!(next.status, StatusCode::OK, "{:?}", next.body);
+    assert!(s.accepted(&next.str("access_token")).await);
+}
+
+#[tokio::test]
+async fn retries_cannot_push_token_times_far_ahead() {
+    let s = setup_within_a_second().await;
+    s.retry().await;
+    s.retry().await;
+    let token = s.retry().await.str("refresh_token");
+    let next = s.refresh(&token).await;
+    assert_eq!(next.status, StatusCode::OK, "{:?}", next.body);
+    // Each of the three retries dated its token one second later; a fourth in
+    // the same second is refused although this rotation was never retried.
+    s.assert_revoked_by(&s.refresh(&token).await).await;
 }
 
 #[tokio::test]
