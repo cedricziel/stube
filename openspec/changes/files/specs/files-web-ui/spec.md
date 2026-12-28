@@ -254,6 +254,20 @@ Files SHALL navigate into opened folders and send a file's global ID to shell di
 - **WHEN** Music is enabled for audio but has no built web bundle
 - **THEN** the "Open with" menu omits Music and still offers Files' audio preview
 
+### Requirement: PDF preview
+
+A PDF preview SHALL frame a blob that Files typed `application/pdf` itself. Where the browser or the page cannot show it, Files SHALL offer the download instead.
+
+#### Scenario: A PDF that is not one
+
+- **WHEN** a user opens a file of type `application/pdf` that holds HTML with a script
+- **THEN** no script runs
+
+#### Scenario: A browser without a PDF viewer
+
+- **WHEN** the browser shows no PDFs itself
+- **THEN** Files says to download the file to open it
+
 ### Requirement: Share and link modes
 
 The details panel SHALL show a node's shares and links and let users with `share` create and revoke them through the core sharing endpoints. On the shell's public share page, the bundle SHALL run in link mode: read-only, rooted at the linked node, with listing, preview, download and folder download as ZIP only.

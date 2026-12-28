@@ -96,8 +96,9 @@
       ctx.window.setTitle(node.name);
       let preview =
         node.available && !withheld(node) ? previewOf(node.media_type) : null;
-      // The share page allows no frames.
-      if (signed && preview === "pdf") preview = null;
+      // The share page allows no frames, and a browser without a PDF viewer would leave one empty.
+      if (preview === "pdf" && (signed || !navigator.pdfViewerEnabled))
+        preview = null;
       const streamed = !signed && played(preview);
       const limit =
         preview === "text"
@@ -130,8 +131,11 @@
           preview,
           body: await response.text(),
         } as const;
-      const blob = await response.blob();
+      let blob = await response.blob();
       if (signal.aborted) return null;
+      // What is framed is typed here, never by the file or the server.
+      if (preview === "pdf")
+        blob = new Blob([blob], { type: "application/pdf" });
       url = URL.createObjectURL(blob);
       return { kind: "file", node, preview, body: url } as const;
     })().then(
@@ -151,6 +155,14 @@
 
   const played = (preview: Preview | null): boolean =>
     preview === "audio" || preview === "video";
+
+  /** A page whose policy allows no frames refuses the PDF's: offer the download instead. */
+  function onrefused(event: SecurityPolicyViolationEvent): void {
+    if (shown.kind !== "file" || shown.preview !== "pdf") return;
+    if (event.violatedDirective !== "frame-src") return;
+    if (event.blockedURI.startsWith("blob"))
+      shown = { ...shown, preview: null, body: null };
+  }
 
   /**
    * Saves the file. A host with its own save dialog gets the id and nothing else, and no bytes
@@ -192,6 +204,13 @@
       downloading = false;
     }
   }
+  // Svelte types no attribute for this event, so it is added by hand.
+  $effect(() => {
+    document.addEventListener("securitypolicyviolation", onrefused);
+    return () => {
+      document.removeEventListener("securitypolicyviolation", onrefused);
+    };
+  });
 </script>
 
 {#snippet backButton()}

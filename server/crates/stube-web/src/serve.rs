@@ -28,8 +28,10 @@ const X_CONTENT_TYPE_OPTIONS: HeaderName = HeaderName::from_static("x-content-ty
 #[derive(Debug)]
 pub(crate) struct ShellState {
     pub(crate) shell: Shell,
-    /// The document's Content-Security-Policy, computed once at startup.
+    /// The share page's Content-Security-Policy, computed once at startup.
     pub(crate) csp: HeaderValue,
+    /// The desktop's ([`desktop_policy`]).
+    pub(crate) desktop_csp: HeaderValue,
 }
 
 /// The shell document's Content-Security-Policy: same-origin scripts plus the import map's
@@ -56,6 +58,12 @@ pub(crate) fn content_security_policy(import_map: Option<&str>, dev: &[String]) 
     )
 }
 
+/// The desktop's policy: `strict`, but it may frame a blob, which is how Files shows a PDF.
+/// A blob page inherits this policy. The share page and the General app's host page frame nothing.
+pub(crate) fn desktop_policy(strict: &str) -> String {
+    strict.replace("frame-src 'none'", "frame-src blob:")
+}
+
 pub(crate) fn router(state: Arc<ShellState>) -> Router {
     Router::new()
         .route("/", get(index))
@@ -74,7 +82,7 @@ pub(crate) fn base_headers(headers: &mut HeaderMap) {
 }
 
 async fn share(State(state): State<Arc<ShellState>>) -> Response {
-    let mut response = document(&state, state.shell.share());
+    let mut response = document(state.shell.share(), &state.csp);
     response
         .headers_mut()
         .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
@@ -86,11 +94,11 @@ async fn share(State(state): State<Arc<ShellState>>) -> Response {
 }
 
 async fn index(State(state): State<Arc<ShellState>>) -> Response {
-    document(&state, state.shell.index())
+    document(state.shell.index(), &state.desktop_csp)
 }
 
 /// One of the shell's two HTML documents with the headers both carry.
-fn document(state: &ShellState, body: &'static [u8]) -> Response {
+fn document(body: &'static [u8], csp: &HeaderValue) -> Response {
     let mut headers = HeaderMap::new();
     base_headers(&mut headers);
     headers.insert(
@@ -98,7 +106,7 @@ fn document(state: &ShellState, body: &'static [u8]) -> Response {
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
     headers.insert(CACHE_CONTROL, NO_CACHE);
-    headers.insert(CSP, state.csp.clone());
+    headers.insert(CSP, csp.clone());
     headers.insert(COOP, SAME_ORIGIN);
     headers.insert(REFERRER_POLICY, SAME_ORIGIN);
     headers.insert(PERMISSIONS_POLICY, PERMISSIONS);
@@ -187,6 +195,7 @@ mod tests {
         let csp = content_security_policy(shell.import_map_source().as_deref(), dev);
         router(Arc::new(ShellState {
             shell,
+            desktop_csp: HeaderValue::from_str(&desktop_policy(&csp)).unwrap(),
             csp: HeaderValue::from_str(&csp).unwrap(),
         }))
     }
@@ -275,7 +284,6 @@ mod tests {
         assert_eq!(header(&headers, "referrer-policy"), "no-referrer");
         assert_eq!(header(&headers, "x-robots-tag"), "noindex");
         for name in [
-            "content-security-policy",
             "content-type",
             "cache-control",
             "cross-origin-opener-policy",
@@ -284,6 +292,21 @@ mod tests {
             "x-content-type-options",
         ] {
             assert_eq!(headers.get(name), shell.get(name), "{name}");
+        }
+    }
+
+    /// Only the desktop frames anything: a PDF its own code made into a blob.
+    #[tokio::test]
+    async fn only_the_desktop_may_frame_a_blob() {
+        let (_, shell, _) = get(app(&[]), "/app").await;
+        let (_, share, _) = get(app(&[]), "/s/").await;
+        let shell = header(&shell, "content-security-policy");
+        let share = header(&share, "content-security-policy");
+        assert!(shell.contains("; frame-src blob:; "), "{shell}");
+        assert!(share.contains("; frame-src 'none'; "), "{share}");
+        assert_eq!(shell.replace("frame-src blob:", "frame-src 'none'"), share);
+        for directive in ["frame-ancestors 'none'", "object-src 'none'"] {
+            assert!(shell.contains(directive), "{directive}: {shell}");
         }
     }
 
