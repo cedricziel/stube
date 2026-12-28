@@ -33,6 +33,6 @@ Unblocks groups 4 and 5. Asks what Stube has; stores nothing.
 
 A person can import their library.
 
-- [ ] 5.1 Add the dialog and its receipt, and its entry; prove with `library-import-dialog.test.ts` and `tests/browser/library-import.browser.test.ts` (ZIP parts from choice to receipt, keyboard, phone width).
-- [ ] 5.2 Write `docs/photos-import-library.md` with a capture of the preview made from synthetic data.
-- [ ] 5.3 Import a synthetic export in a real browser against a disposable server, interrupt it, resume it and compare bytes, dates, places, captions, albums and what a second member sees. Run the focused checks and the `verify` skill.
+- [x] 5.1 Add the dialog and its receipt, and its entry; prove with `library-import-dialog.test.ts` and `tests/browser/library-import.browser.test.ts` (ZIP parts from choice to receipt, keyboard, phone width).
+- [x] 5.2 Write `docs/photos-import-library.md` with a capture of the preview made from synthetic data.
+- [x] 5.3 Import a synthetic export in a real browser against a disposable server, interrupt it, resume it and compare bytes, dates, places, captions, albums and what a second member sees. Run the focused checks and the `verify` skill.

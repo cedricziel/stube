@@ -1,0 +1,272 @@
+<script lang="ts">
+  import type { ModuleContext } from "@stube/sdk";
+  import { Button, Dialog, ProgressBar, StatGrid } from "@stube/ui";
+  import { untrack } from "svelte";
+  import { sizeText } from "./download.ts";
+  import { libraryImport as library } from "./library-imports.ts";
+  import { receiptCsv, tally } from "./library-receipt.ts";
+  import { saveBlob } from "./save.ts";
+
+  let {
+    ctx,
+    open = $bindable(),
+    onlanded,
+  }: {
+    ctx: ModuleContext;
+    open: boolean;
+    /** Imported photos are in the library or in an album. */
+    onlanded: () => void;
+  } = $props();
+
+  // It goes through the window that opened last, and goes on once that closes.
+  untrack(() => {
+    library.attach({
+      api: ctx.api,
+      household: ctx.session.householdId,
+      progress: (taskId, state) => {
+        ctx.progress(taskId, state);
+      },
+    });
+  });
+
+  let view = $state.raw(library.view);
+  // Every chunk is reported; the dialog redraws at most once a frame.
+  $effect(() => {
+    let frame = 0;
+    const read = (): void => {
+      frame = 0;
+      view = library.view;
+    };
+    read();
+    const stops = [
+      library.subscribe(() => {
+        frame ||= requestAnimationFrame(read);
+      }),
+      library.onLanded(() => {
+        onlanded();
+      }),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+      cancelAnimationFrame(frame);
+    };
+  });
+
+  let folder: HTMLInputElement | undefined = $state();
+  let zips: HTMLInputElement | undefined = $state();
+  function choose(event: Event & { currentTarget: HTMLInputElement }): void {
+    const files = [...(event.currentTarget.files ?? [])];
+    event.currentTarget.value = "";
+    void library.choose(files);
+  }
+
+  /** More rows than this belong in the saved receipt. */
+  const SHOWN = 200;
+  const number = new Intl.NumberFormat();
+  const things = (count: number, one: string, many = `${one}s`): string =>
+    `${number.format(count)} ${count === 1 ? one : many}`;
+
+  const busy = $derived(["reading", "checking", "running"].includes(view.phase));
+  const summary = $derived(view.summary);
+  const found = $derived(
+    summary
+      ? [
+          { label: "Photos", value: summary.photos },
+          { label: "Videos", value: summary.videos },
+          { label: "Albums", value: summary.albums.length },
+          { label: "New", value: summary.fresh },
+          { label: "Already in Stube", value: summary.known },
+          { label: "Identical copies", value: summary.copies },
+        ]
+      : [],
+  );
+  const results = $derived(view.phase === "finished" ? tally(library.receipt()) : []);
+  const waiting = $derived(
+    view.phase === "reading"
+      ? "Reading the export"
+      : view.phase === "checking"
+        ? "Checking what is already in Stube"
+        : view.total > 0
+          ? "Importing"
+          : "Waiting for Photos and filling albums",
+  );
+</script>
+
+{#snippet albums()}
+  {#if summary && summary.albums.length > 0}
+    <details>
+      <summary>Albums ({number.format(summary.albums.length)})</summary>
+      <ul>
+        {#each summary.albums as album (album.title)}
+          <li>
+            <bdi>{album.title}</bdi> · {things(album.count, "item")}{album.existing
+              ? " · added to your album of this name"
+              : ""}{album.note ? ` · ${album.note}` : ""}
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
+{/snippet}
+
+{#snippet attention()}
+  {#if summary && summary.attention.length > 0}
+    <details>
+      <summary>
+        Needs attention ({number.format(summary.attention.length)})
+      </summary>
+      <ul>
+        {#each summary.attention.slice(0, SHOWN) as item, index (index)}
+          <li><bdi>{item.path}</bdi> · {item.note}</li>
+        {/each}
+      </ul>
+      {#if summary.attention.length > SHOWN}
+        <p>
+          {things(summary.attention.length - SHOWN, "more item")} in the receipt.
+        </p>
+      {/if}
+    </details>
+  {/if}
+{/snippet}
+
+<Dialog bind:open title="Import an exported library">
+  <div class="body">
+    <input bind:this={folder} type="file" webkitdirectory hidden aria-label="Export folder" onchange={choose} />
+    <input
+      bind:this={zips}
+      type="file"
+      multiple
+      accept=".zip,application/zip"
+      hidden
+      aria-label="Export ZIP files"
+      onchange={choose}
+    />
+    {#if view.reason}<p role="alert">{view.reason}</p>{/if}
+    {#if view.phase === "choose"}
+      <p>
+        Choose the photo library you downloaded: the unpacked folder, or all of its ZIP files together. Dates, places,
+        captions and albums come along.
+      </p>
+      <p>It is read on this computer. Nothing is stored in Stube until you confirm.</p>
+    {:else if busy}
+      <ProgressBar label={waiting} value={view.fraction ?? undefined} />
+      <p role="status">
+        {waiting}{view.total > 0 ? `: ${number.format(view.done)} of ${number.format(view.total)}` : "…"}
+      </p>
+      {#if view.phase === "running"}
+        <p>You can close this dialog. Keep this browser tab open until the import is done.</p>
+      {/if}
+    {:else if summary && view.phase === "finished"}
+      <StatGrid stats={results} variant="compact" />
+      <p role="status">
+        {view.unfinished ? "Some items are not done yet." : "Everything is done."} The receipt accounts for all {things(
+          summary.entries,
+          "file",
+        )} in the export.
+      </p>
+      {@render albums()}
+      {@render attention()}
+    {:else if summary}
+      {#if view.phase === "stopped"}
+        <p role="status">
+          The import stopped. What was imported stays. Continue now, or choose the same export again later.
+        </p>
+      {:else}
+        <StatGrid stats={found} variant="compact" />
+        {#if !view.unfinished}<p role="status">Everything in this export is already in Stube.</p>{/if}
+        <ul class="facts">
+          <li>Only you can see the imported photos and albums. Sharing is not carried over.</li>
+          {#if summary.trash > 0}<li>
+              {things(summary.trash, "item")} from the trash will be left out.
+            </li>{/if}
+          {#if summary.archived > 0}
+            <li>
+              {things(summary.archived, "archived item")} will be imported like the others.
+            </li>
+          {/if}
+          {#if summary.others > 0}
+            <li>
+              {things(summary.others, "item")} of a type Photos cannot show will be kept in Files.
+            </li>
+          {/if}
+          {#if summary.leftOut > 0}
+            <li>{things(summary.leftOut, "other file")} will be left out.</li>
+          {/if}
+          {#if summary.known > 0}<li>Photos already in Stube are not changed. They still join their albums.</li>{/if}
+        </ul>
+      {/if}
+      {@render albums()}
+      {@render attention()}
+    {/if}
+  </div>
+  {#snippet actions()}
+    {#if busy}
+      <Button
+        onclick={() => {
+          library.stop();
+        }}
+      >
+        Stop
+      </Button>
+      {#if view.phase === "running"}
+        <Button variant="primary" onclick={() => (open = false)}>Close</Button>
+      {/if}
+    {:else if view.phase === "choose"}
+      <Button variant="quiet" onclick={() => (open = false)}>Close</Button>
+      <Button onclick={() => zips?.click()}>Choose ZIP files</Button>
+      <Button variant="primary" onclick={() => folder?.click()}>Choose folder</Button>
+    {:else}
+      <Button
+        variant="quiet"
+        onclick={() => {
+          library.reset();
+        }}
+      >
+        Choose another export
+      </Button>
+      {#if view.phase !== "ready"}
+        <Button
+          onclick={() => {
+            saveBlob(new Blob([receiptCsv(library.receipt())], { type: "text/csv" }), "library-import-receipt.csv");
+          }}
+        >
+          Save receipt
+        </Button>
+      {/if}
+      {#if view.unfinished}
+        <Button variant="primary" onclick={() => void library.start()}>
+          {view.phase === "stopped"
+            ? "Continue"
+            : view.phase === "finished"
+              ? "Try again"
+              : summary && summary.fresh > 0
+                ? `Import ${things(summary.fresh, "item")} (${sizeText(summary.freshBytes)})`
+                : "Fill albums"}
+        </Button>
+      {:else}
+        <Button variant="primary" onclick={() => (open = false)}>Done</Button>
+      {/if}
+    {/if}
+  {/snippet}
+</Dialog>
+
+<style>
+  .body {
+    overflow-wrap: anywhere;
+  }
+  p,
+  details,
+  ul {
+    margin: var(--space-2) 0;
+  }
+  ul {
+    padding-inline-start: var(--space-5);
+  }
+  details ul {
+    max-block-size: calc(var(--space-16) * 3);
+    overflow-y: auto;
+  }
+  [role="alert"] {
+    color: var(--danger);
+  }
+</style>

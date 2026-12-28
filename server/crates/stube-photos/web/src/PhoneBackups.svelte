@@ -4,6 +4,7 @@
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, EmptyState, ProblemView, Spinner } from "@stube/ui";
+  import FootLine from "./FootLine.svelte";
   import { throwProblem } from "./timeline.ts";
 
   let {
@@ -143,12 +144,10 @@
 </script>
 
 {#if variant === "line" && known}
-  <button
-    type="button"
-    class="line"
+  <FootLine
     onclick={() => {
       open = true;
-    }}>{summary}</button
+    }}>{summary}</FootLine
   >
 {:else if variant === "button"}
   <Button
@@ -211,26 +210,6 @@
 </Dialog>
 
 <style>
-  .line {
-    inline-size: 100%;
-    min-block-size: var(--control-md);
-    padding: 0 var(--space-3);
-    border: 0;
-    border-radius: var(--radius-md);
-    background: none;
-    color: var(--ink-muted);
-    font: var(--type-meta);
-    letter-spacing: var(--type-meta-tracking);
-    text-align: start;
-    cursor: pointer;
-  }
-  .line:hover {
-    background: var(--surface-hover);
-  }
-  .line:focus-visible {
-    outline: none;
-    box-shadow: var(--focus-ring);
-  }
   .reports,
   section {
     display: grid;
