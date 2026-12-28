@@ -75,6 +75,36 @@ describe("TextField", () => {
     );
   });
 
+  it("offers a time picker", async () => {
+    const { container } = render(TextField, {
+      label: "Starts at",
+      type: "time",
+      value: "09:30",
+    });
+    const input = screen.getByLabelText<HTMLInputElement>("Starts at");
+    expect(input.type).toBe("time");
+    expect(input.value).toBe("09:30");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("takes several lines", async () => {
+    const user = userEvent.setup();
+    const { container } = render(TextField, {
+      label: "Notes",
+      rows: 4,
+      maxlength: 20,
+      error: "Too long",
+    });
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Notes",
+    });
+    expect(field.rows).toBe(4);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    await user.type(field, "Water{Enter}Folder");
+    expect(field.value).toBe("Water\nFolder");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
   it("axe_clean", async () => {
     const { container } = render(TextField, {
       label: "Folder name",
