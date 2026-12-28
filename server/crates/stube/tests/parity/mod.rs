@@ -678,6 +678,10 @@ impl Fixture {
         self.approve_client_in(account, client, self.home).await;
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each tool that a test may call"
+    )]
     pub async fn approve_client_in(
         &self,
         account: AccountId,
@@ -723,6 +727,8 @@ impl Fixture {
                 .into_iter()
                 .chain([
                     "files_list".to_owned(),
+                    "calendar_list_calendars".to_owned(),
+                    "calendar_create_event".to_owned(),
                     "calendar_list_events".to_owned(),
                     "calendar_list_occurrences".to_owned(),
                     "calendar_get_event".to_owned(),

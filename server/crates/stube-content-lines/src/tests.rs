@@ -41,3 +41,14 @@ fn folds_without_splitting_a_character() {
     assert_eq!(read[0].text, line);
     assert_eq!(fold("UID:1"), "UID:1\r\n");
 }
+
+#[test]
+fn escapes_text_and_reads_it_back() {
+    let text = "Bread, milk; a \\ and\nthen: home";
+    let written = r"Bread\, milk\; a \\ and\nthen: home";
+    assert_eq!(escape(text), written);
+    assert_eq!(unescape(written), text);
+    assert_eq!(escape("one\r\ntwo"), r"one\ntwo");
+    // Others write a capital N, and leave commas and unknown pairs as they are.
+    assert_eq!(unescape(r"a\Nb, c\x\"), "a\nb, c\\x\\");
+}

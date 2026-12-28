@@ -212,8 +212,14 @@ class _Nullable extends _Type {
       '$expression == null ? null : ${inner.decode(expression)}';
 
   @override
-  String encode(String expression) =>
-      '$expression == null ? null : ${inner.encode(expression)}';
+  String encode(String expression) {
+    final value = inner.encode(expression);
+    if (value == expression) return expression;
+    // The expression may be a public field, which a null check does not promote.
+    return value.startsWith('$expression.')
+        ? inner.encode('$expression?')
+        : '$expression == null ? null : ${inner.encode('$expression!')}';
+  }
 }
 
 /// An optional, nullable field of a `PATCH` body: `null` is left out, a `Patch` says what to do.

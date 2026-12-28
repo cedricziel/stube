@@ -255,7 +255,9 @@ end (never, a date or a count). A rule that these fields cannot express is retur
 as `custom` and kept when other fields change.
 
 `POST` requires `calendar`. It has no default, so no client publishes an event by
-leaving a field out. From group 10 on, `PUT /events/{id}` and
+leaving a field out. Titles, notes and places keep the limits of one event, and the
+answer names the field that is wrong. `POST` refuses a repeat of `custom` and a time
+without a zone: neither says what the server should write. From group 10 on, `PUT /events/{id}` and
 `calendar_put_event` need it too when they create. This breaks older callers with a
 400 on purpose: the alternative is that they publish. Replacing an event does not
 need it.
@@ -272,7 +274,9 @@ says `discard_changed_days: true`. Changing only text keeps them.
 
 The server writes `VTIMEZONE` for any IANA zone from the time zone data in `jiff`: a
 yearly rule where the zone follows one, and single transitions for 20 years where
-it does not. The browser then needs neither the zone table nor `ical.js`.
+it does not. The browser then needs neither the zone table nor `ical.js`. Only exact
+IANA names are accepted. Other names, and `UTC` in a definition, would leave programs
+guessing; `UTC` is written as `Z`.
 
 ### 10. Import in two requests, without a staging area
 

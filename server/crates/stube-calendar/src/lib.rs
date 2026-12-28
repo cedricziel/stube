@@ -1,7 +1,10 @@
 //! A single shared calendar in each participating household.
 mod api;
+mod calendars;
 mod dav;
+mod edit;
 mod export;
+mod fields;
 mod index;
 mod occurrences;
 use std::sync::{Arc, OnceLock};
@@ -47,6 +50,7 @@ impl Module for Calendar {
         for r in api::routes() {
             c.add(r);
         }
+        c.add(calendars::authz_type());
         index::contribute(c, self.0.clone());
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
             c.add(tool);
@@ -87,6 +91,11 @@ impl Module for Calendar {
                 version: 2,
                 name: "ranges",
                 sql: include_str!("../migrations/0002_ranges.sql"),
+            },
+            Migration {
+                version: 3,
+                name: "calendars",
+                sql: include_str!("../migrations/0003_calendars.sql"),
             },
         ]
     }

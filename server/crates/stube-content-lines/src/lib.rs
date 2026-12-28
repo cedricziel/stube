@@ -107,3 +107,39 @@ pub fn fold(line: &str) -> String {
     folded.push_str("\r\n");
     folded
 }
+
+/// A text value as both formats write it (RFC 5545, section 3.3.11).
+#[must_use]
+pub fn escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.replace("\r\n", "\n").chars() {
+        match c {
+            '\\' | ';' | ',' => escaped.extend(['\\', c]),
+            '\n' => escaped.push_str("\\n"),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+/// The text of a written value. What is not an escape stays as it is.
+#[must_use]
+pub fn unescape(value: &str) -> String {
+    let mut text = String::with_capacity(value.len());
+    let mut rest = value.chars();
+    while let Some(c) = rest.next() {
+        if c != '\\' {
+            text.push(c);
+            continue;
+        }
+        match rest.next() {
+            Some('n' | 'N') => text.push('\n'),
+            Some(c @ ('\\' | ';' | ',')) => text.push(c),
+            other => {
+                text.push('\\');
+                text.extend(other);
+            }
+        }
+    }
+    text
+}

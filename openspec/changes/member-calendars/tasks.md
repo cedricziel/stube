@@ -49,8 +49,8 @@ About 490 lines. Calendar looks like a calendar on web and in Hub.
 
 About 500 lines. An assistant can add any appointment. Unblocks the form of group 8.
 
-- [ ] 6.1 Start with `writes_a_zone_that_other_programs_agree_with` for zones with a yearly rule, without a clock change and with irregular changes.
-- [ ] 6.2 Start with `create_event_parity`, `create_needs_a_calendar`, `guest_cannot_create` and `create_retry_after_revocation`. Add the `calendars` table with the shared calendar only, its authorization type, `GET /calendars`, `POST /events` and their tools. `GET /occurrences` gains `calendar`.
+- [x] 6.1 Start with `writes_a_zone_that_other_programs_agree_with` for zones with a yearly rule, without a clock change and with irregular changes.
+- [x] 6.2 Start with `create_event_parity`, `create_needs_a_calendar`, `guest_cannot_create` and `create_retry_after_revocation`. Add the `calendars` table with the shared calendar only, its authorization type, `GET /calendars`, `POST /events` and their tools. `GET /occurrences` gains `calendar`.
 
 ## 7. Change one day or the series
 

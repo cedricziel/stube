@@ -1077,6 +1077,23 @@ class BlobUploadCompletion {
   };
 }
 
+/// The calendars that the caller can read.
+class CalendarCollections {
+  const CalendarCollections({required this.items});
+
+  factory CalendarCollections.fromJson(Map<String, dynamic> json) =>
+      CalendarCollections(
+        items: (json['items'] as List<dynamic>)
+            .map((item) => CalendarInfo.fromJson(item as Map<String, dynamic>))
+            .toList(),
+      );
+
+  final List<CalendarInfo> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 class CalendarEvent {
   const CalendarEvent({required this.etag, required this.ical});
 
@@ -1088,6 +1105,72 @@ class CalendarEvent {
   Map<String, dynamic> toJson() => {'etag': etag, 'ical': ical};
 }
 
+/// What a person can say about an event.
+class CalendarEventFields {
+  const CalendarEventFields({
+    required this.calendar,
+    required this.end,
+    required this.location,
+    required this.notes,
+    required this.repeat,
+    required this.start,
+    required this.title,
+  });
+
+  factory CalendarEventFields.fromJson(Map<String, dynamic> json) =>
+      CalendarEventFields(
+        calendar: json['calendar'] as String,
+        end: CalendarMoment.fromJson(json['end'] as Map<String, dynamic>),
+        location: json['location'] == null ? null : json['location'] as String,
+        notes: json['notes'] == null ? null : json['notes'] as String,
+        repeat: json['repeat'] == null
+            ? null
+            : CalendarRepeat.fromJson(json['repeat'] as Map<String, dynamic>),
+        start: CalendarMoment.fromJson(json['start'] as Map<String, dynamic>),
+        title: json['title'] as String,
+      );
+
+  final String calendar;
+  final CalendarMoment end;
+  final String? location;
+  final String? notes;
+  final CalendarRepeat? repeat;
+  final CalendarMoment start;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    'calendar': calendar,
+    'end': end.toJson(),
+    'location': location,
+    'notes': notes,
+    'repeat': repeat?.toJson(),
+    'start': start.toJson(),
+    'title': title,
+  };
+}
+
+/// How often an event repeats.
+enum CalendarFrequency {
+  daily('daily'),
+  weekly('weekly'),
+  monthly('monthly'),
+  yearly('yearly'),
+  custom('custom');
+
+  const CalendarFrequency(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarFrequency fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarFrequency: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 class CalendarImport {
   const CalendarImport({required this.ical});
 
@@ -1096,6 +1179,39 @@ class CalendarImport {
 
   final String ical;
   Map<String, dynamic> toJson() => {'ical': ical};
+}
+
+/// A calendar that the caller can read.
+class CalendarInfo {
+  const CalendarInfo({required this.id, required this.kind});
+
+  factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
+    id: json['id'] as String,
+    kind: CalendarKind.fromJson(json['kind'] as String),
+  );
+
+  final String id;
+  final CalendarKind kind;
+  Map<String, dynamic> toJson() => {'id': id, 'kind': kind.toJson()};
+}
+
+/// Who a calendar is for.
+enum CalendarKind {
+  shared('shared');
+
+  const CalendarKind(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarKind fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarKind: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 class CalendarListing {
@@ -1112,10 +1228,32 @@ class CalendarListing {
   Map<String, dynamic> toJson() => {'ids': ids.map((item) => item).toList()};
 }
 
+/// When an event starts or ends: `date` for an all-day event, else `date_time` with the
+/// time zone whose clocks show it.
+class CalendarMoment {
+  const CalendarMoment({this.date, this.dateTime, this.timeZone});
+
+  factory CalendarMoment.fromJson(Map<String, dynamic> json) => CalendarMoment(
+    date: json['date'] == null ? null : json['date'] as String,
+    dateTime: json['date_time'] == null ? null : json['date_time'] as String,
+    timeZone: json['time_zone'] == null ? null : json['time_zone'] as String,
+  );
+
+  final String? date;
+  final String? dateTime;
+  final String? timeZone;
+  Map<String, dynamic> toJson() => {
+    if (date != null) 'date': date!,
+    if (dateTime != null) 'date_time': dateTime!,
+    if (timeZone != null) 'time_zone': timeZone!,
+  };
+}
+
 /// One day on which an event happens.
 class CalendarOccurrence {
   const CalendarOccurrence({
     required this.allDay,
+    required this.calendar,
     required this.changed,
     required this.end,
     required this.etag,
@@ -1131,6 +1269,7 @@ class CalendarOccurrence {
   factory CalendarOccurrence.fromJson(Map<String, dynamic> json) =>
       CalendarOccurrence(
         allDay: json['all_day'] as bool,
+        calendar: json['calendar'] as String,
         changed: json['changed'] as bool,
         end: json['end'] as String,
         etag: json['etag'] as String,
@@ -1146,6 +1285,7 @@ class CalendarOccurrence {
       );
 
   final bool allDay;
+  final String calendar;
   final bool changed;
   final String end;
   final String etag;
@@ -1158,12 +1298,13 @@ class CalendarOccurrence {
   final bool tooOften;
   Map<String, dynamic> toJson() => {
     'all_day': allDay,
+    'calendar': calendar,
     'changed': changed,
     'end': end,
     'etag': etag,
     'id': id,
-    'place': place == null ? null : place,
-    'recurrence_id': recurrenceId == null ? null : recurrenceId,
+    'place': place,
+    'recurrence_id': recurrenceId,
     'repeats': repeats,
     'start': start,
     'title': title,
@@ -1199,7 +1340,44 @@ class CalendarOccurrences {
   Map<String, dynamic> toJson() => {
     'incomplete': incomplete,
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
+  };
+}
+
+/// How an event repeats. Without `until` and `count` it goes on.
+class CalendarRepeat {
+  const CalendarRepeat({
+    this.count,
+    required this.frequency,
+    this.interval,
+    this.until,
+    this.weekdays,
+  });
+
+  factory CalendarRepeat.fromJson(Map<String, dynamic> json) => CalendarRepeat(
+    count: json['count'] == null ? null : json['count'] as int,
+    frequency: CalendarFrequency.fromJson(json['frequency'] as String),
+    interval: json['interval'] == null ? null : json['interval'] as int,
+    until: json['until'] == null ? null : json['until'] as String,
+    weekdays: json['weekdays'] == null
+        ? null
+        : (json['weekdays'] as List<dynamic>)
+              .map((item) => CalendarWeekday.fromJson(item as String))
+              .toList(),
+  );
+
+  final int? count;
+  final CalendarFrequency frequency;
+  final int? interval;
+  final String? until;
+  final List<CalendarWeekday>? weekdays;
+  Map<String, dynamic> toJson() => {
+    if (count != null) 'count': count!,
+    'frequency': frequency.toJson(),
+    if (interval != null) 'interval': interval!,
+    if (until != null) 'until': until!,
+    if (weekdays != null)
+      'weekdays': weekdays!.map((item) => item.toJson()).toList(),
   };
 }
 
@@ -1211,6 +1389,58 @@ class CalendarRevision {
 
   final String etag;
   Map<String, dynamic> toJson() => {'etag': etag};
+}
+
+/// An event after a change.
+class CalendarSavedEvent {
+  const CalendarSavedEvent({
+    required this.etag,
+    required this.event,
+    required this.id,
+  });
+
+  factory CalendarSavedEvent.fromJson(Map<String, dynamic> json) =>
+      CalendarSavedEvent(
+        etag: json['etag'] as String,
+        event: CalendarEventFields.fromJson(
+          json['event'] as Map<String, dynamic>,
+        ),
+        id: json['id'] as String,
+      );
+
+  final String etag;
+  final CalendarEventFields event;
+  final String id;
+  Map<String, dynamic> toJson() => {
+    'etag': etag,
+    'event': event.toJson(),
+    'id': id,
+  };
+}
+
+/// A day of the week.
+enum CalendarWeekday {
+  mo('mo'),
+  tu('tu'),
+  we('we'),
+  th('th'),
+  fr('fr'),
+  sa('sa'),
+  su('su');
+
+  const CalendarWeekday(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarWeekday fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarWeekday: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// One category a person can switch.
@@ -1309,7 +1539,7 @@ class ChorePage {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -2027,7 +2257,7 @@ class FormerHouseholdMembers {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -2120,7 +2350,7 @@ class HouseholdMember {
   final String username;
   Map<String, dynamic> toJson() => {
     'display_name': displayName,
-    'email': email == null ? null : email,
+    'email': email,
     'id': id,
     if (kind != null) 'kind': kind!,
     'role': role,
@@ -2147,7 +2377,7 @@ class HouseholdMembers {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -2871,7 +3101,7 @@ class MyHouseholds {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -4388,7 +4618,7 @@ class RecoveryAudit {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -5063,7 +5293,7 @@ class ShoppingPage {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -5307,7 +5537,7 @@ class TaskList {
   Map<String, dynamic> toJson() => {
     if (deletable != null) 'deletable': deletable!,
     'id': id,
-    'legacy': legacy == null ? null : legacy,
+    'legacy': legacy,
     'name': name,
     'revision': revision,
   };
@@ -5329,7 +5559,7 @@ class TaskListPage {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -5546,7 +5776,7 @@ class WeeklyChore {
   final int? revision;
   final String title;
   Map<String, dynamic> toJson() => {
-    'assignee': assignee == null ? null : assignee,
+    'assignee': assignee,
     'due_on': dueOn,
     'id': id,
     if (revision != null) 'revision': revision!,

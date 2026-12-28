@@ -30,7 +30,8 @@ async fn setup() -> (TestDb, ModuleCtx) {
     let schema = stube_authz::schema::compile(
         stube_authz::builtins::builtins()
             .iter()
-            .map(|def| ("core", def)),
+            .map(|def| ("core", def))
+            .chain([("calendar", &crate::calendars::authz_type())]),
     )
     .unwrap();
     let ctx = ModuleCtxBuilder::new(

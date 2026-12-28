@@ -19,7 +19,7 @@ use stube_sdk::{
     openapi::{
         PartialSchema as _,
         openapi::{
-            Components, Content, Ref, Required, Response as ApiResponse,
+            Content, Ref, Required, Response as ApiResponse,
             path::{OperationBuilder, ParameterIn},
             schema::{ObjectBuilder, Schema, Type},
         },
@@ -128,6 +128,8 @@ impl Store {
 struct CalendarOccurrence {
     /// The event's global ID. All days of a series share it.
     id: String,
+    /// The global ID of its calendar.
+    calendar: String,
     /// The revision to send in `If-Match`.
     etag: String,
     title: String,
@@ -165,6 +167,8 @@ pub(crate) struct Selection {
     from: String,
     to: String,
     time_zone: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calendar: Option<String>,
     #[serde(flatten)]
     page: PageRequest,
 }
@@ -195,6 +199,7 @@ fn describe(event: &Stored, window: &Window, day: Occurrence) -> (Key, CalendarO
     );
     let occurrence = CalendarOccurrence {
         id: format!("stube:calendar:event:{}", event.id),
+        calendar: String::new(),
         etag: format!("\"{}\"", event.etag),
         title: day.title,
         place: day.place,
@@ -222,6 +227,12 @@ async fn occurrences(
     let window = Window::days(&query.from, &query.to, &query.time_zone).ok_or_else(|| {
         invalid(&"from and to are dates, at most 400 days apart, and time_zone is an IANA name")
     })?;
+    // Every event is in the shared calendar until members have one of their own.
+    let calendar = match &query.calendar {
+        Some(calendar) => store.calendar(ctx, principal, "view", calendar).await?,
+        None => store.shared_calendar(ctx, principal).await?,
+    };
+    let calendar = crate::calendars::global(calendar);
     let fingerprint = query_fingerprint(query)?;
     let after: Option<Key> = match &query.page.cursor {
         Some(cursor) => {
@@ -250,8 +261,9 @@ async fn occurrences(
     let items: Vec<_> = days
         .by_ref()
         .take(limit)
-        .map(|(key, day)| {
+        .map(|(key, mut day)| {
             last = Some(key);
+            day.calendar.clone_from(&calendar);
             day
         })
         .collect();
@@ -297,13 +309,10 @@ pub(super) async fn call(
 }
 
 pub(super) fn route() -> RouteSpec {
-    let mut schemas = Components::new();
-    schemas
-        .schemas
-        .insert("CalendarOccurrence".into(), CalendarOccurrence::schema());
-    schemas
-        .schemas
-        .insert("CalendarOccurrences".into(), CalendarOccurrences::schema());
+    let schemas = crate::api::components([
+        ("CalendarOccurrence", CalendarOccurrence::schema()),
+        ("CalendarOccurrences", CalendarOccurrences::schema()),
+    ]);
     let mut response = ApiResponse::new("The days in order of start");
     response.content.insert(
         "application/json".into(),
@@ -325,6 +334,11 @@ pub(super) fn route() -> RouteSpec {
             "time_zone",
             Required::True,
             "The IANA time zone for days and all-day events",
+        ),
+        (
+            "calendar",
+            Required::False,
+            "The global ID of one calendar. All that the caller can read when left out",
         ),
         (
             "cursor",
@@ -358,19 +372,19 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "from":{"type":"string","description":"The first day, as in 2027-03-01"},
         "to":{"type":"string","description":"The day after the last one, at most 400 days later"},
         "time_zone":{"type":"string","description":"The person's IANA time zone, as in Europe/Berlin"},
+        "calendar":{"type":"string","description":"The ID of one calendar from calendar_list_calendars. All when left out"},
         "cursor":{"type":"string"},
         "limit":{"type":"integer","minimum":1,"maximum":200}},
         "required":["from","to","time_zone"],"additionalProperties":false}))
-    .output_schema(output_schema())
+    .output_schema(crate::api::inline(
+        "CalendarOccurrences",
+        &[
+            ("CalendarOccurrences", CalendarOccurrences::schema()),
+            ("CalendarOccurrence", CalendarOccurrence::schema()),
+        ],
+    ))
     .output_trust(OutputTrust::UserControlled)
     .annotations(ToolAnnotations::new(true, false, true, false))
     .rest_counterpart("GET", PATH)
     .build()
-}
-
-/// The answer's schema with its items in place, because a tool has no shared schemas.
-fn output_schema() -> Value {
-    let mut schema = json!(CalendarOccurrences::schema());
-    schema["properties"]["items"]["items"] = json!(CalendarOccurrence::schema());
-    schema
 }
