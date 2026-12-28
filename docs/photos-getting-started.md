@@ -123,7 +123,11 @@ Photos on the web has the same page: choose **All albums** in the sidebar (in a 
 
 ![The web question before a synthetic album is deleted](images/photos-getting-started/albums-left-behind-web-delete.png)
 
+<!-- contributors -->
+
 The web pictures come from `VITE_CAPTURE=1 pnpm exec vitest run server/crates/stube-photos/web/tests/browser/albums-left-behind.browser.test.ts`, run from the repository root.
+
+<!-- /contributors -->
 
 ![Synthetic albums left behind, each with Delete](images/photos-getting-started/albums-left-behind.png)
 
@@ -263,6 +267,8 @@ If some photos could not be added, the ZIP ends with a file `_stube-skipped.txt`
 
 If the connection breaks while the file is saved, the download ends with an error in your browser instead of looking finished. Start it again.
 
+<!-- contributors -->
+
 The pictures are real renders of the web page with synthetic photos. Regenerate them from the repository root with `VITE_CAPTURE=1 pnpm exec vitest run server/crates/stube-photos/web/tests/browser/download.browser.test.ts`.
 
 ## Regenerate the sample renders
@@ -274,3 +280,5 @@ From `clients/`, choose a screen and an explicit output directory. This command 
 ```sh
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty
 ```
+
+<!-- /contributors -->

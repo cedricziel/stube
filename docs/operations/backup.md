@@ -417,6 +417,8 @@ household on the first and checks it on the second; its header says how.
 CI runs it in the release's PostgreSQL image through
 `deploy/tests/recovery_ci.sh`, which says how to do the same.
 
+<!-- contributors -->
+
 ### Check the report on a phone
 
 Use a test instance and synthetic accounts. Sign in as an instance admin in Hub
@@ -431,3 +433,5 @@ the first account’s instance-admin role, return to its existing sessions
 and select **Check again**. Neither client should retain the previous report.
 This check exercises the signed-in clients. Only the separate restore drill
 tests whether the saved set and key work together.
+
+<!-- /contributors -->

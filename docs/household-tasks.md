@@ -35,11 +35,15 @@ Undo is offered until your next change. The server keeps deleted tasks for 30 da
 
 Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results, and deleted tasks do not appear.
 
+<!-- contributors -->
+
 ## Browser checks
 
 Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, editing, deleting and undoing, deleting a list, and retrying after a lost reply.
 
 The same Chromium command above exercises two simulated sessions. Alex assigned Bins to Sam for 2026-12-29. Sam completed it and both views showed Sam and 2027-01-05 after refresh. A separate denial test cleared the member picker. These are browser fixtures, with no physical device or deployment involved.
+
+<!-- /contributors -->
 
 ## Use Tasks in Stube Hub
 
@@ -60,6 +64,10 @@ On a server with named lists, choose a list at the top. Existing shopping items 
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
 - If Hub cannot refresh, for example without a connection, the last tasks stay on screen with **Could not refresh. These tasks may be out of date.** Tap **Retry** when you are back online. If your access ends, the tasks are removed.
 
+<!-- contributors -->
+
 For a device check, use distinct members on two phones. Create a list called Home, add Milk, then select Home on the other phone and mark Milk done. Refresh the first and confirm **Undo**. Assign Bins to Sam for 2026-12-29 in Home. Rename Home to Household, refresh the second phone and complete Bins there. Check that both show Sam and 2027-01-05 after refresh. Remove the second account’s access and refresh there. Check that names and items disappear. Compare with the web list and authorized Tasks tools for the first member. Record the device versions and results separately.
 
 From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tasks_corrections_test.dart` for the native Hub checks. It uses the real module shell and a simulated server, including lost responses, a stale purchase and revoked access. The two-phone check above still needs physical devices.
+
+<!-- /contributors -->

@@ -64,7 +64,12 @@ A scanned page goes through `pdftoppm` and then `tesseract` in the same sandbox,
 
 To stop all new reading on the whole server, remove `poppler-utils` or the sandbox launcher from the image; removing `tesseract-ocr` stops only the reading of scans. The server then says so once in the log. Words that were read already stay searchable, and search by name keeps working.
 
+<!-- contributors -->
+
 Check the behaviour with `cargo test -p stube-files --test pdf_text --test scan_text`. Against the real launcher, `pdftotext`, `pdftoppm` and `tesseract` the same files also have ignored tests: add `-- --ignored` inside the server image.
+
+
+<!-- /contributors -->
 
 ## Going back to an older version
 

@@ -66,6 +66,8 @@ The iPhone has a Share extension: **Stube Photos** appears in the share sheet of
 
 A Live Photo is shared as its still and its video together. How Photos hands over the two parts has not been checked on a real phone yet, so this guide makes no promise about it.
 
+<!-- contributors -->
+
 ## Regenerate the sample renders
 
 The sample images are host renders at 393 × 852 logical pixels, 3× pixel ratio, with the active Flutter SDK's cached Material Icons font. The committed ones used macOS system Arial; a new render draws text with the app's bundled Atkinson Hyperlegible, on any system. Run `flutter precache --material` if the Material Icons font is missing. From `clients/`:
@@ -75,3 +77,5 @@ PHOTOS_SHARE_EXPORT_DIR=../docs/images/photos-share-import "${FLUTTER_BIN:-flutt
 ```
 
 Without `PHOTOS_SHARE_EXPORT_DIR` the same test only checks that each state renders. The iPhone extension's own sheet is a native SwiftUI view in `clients/apps/photos/ios/ShareExtension/` and is not rendered here.
+
+<!-- /contributors -->
