@@ -257,6 +257,7 @@ type StandingRow = (
     bool,
     Option<String>,
     Option<OffsetDateTime>,
+    Option<OffsetDateTime>,
 );
 
 /// The account behind a grant, as it stands now.
@@ -267,9 +268,17 @@ pub(crate) struct Standing {
     email: Option<String>,
     email_verified: bool,
     signed_out_at: Option<OffsetDateTime>,
+    member_since: Option<OffsetDateTime>,
 }
 
 impl Standing {
+    /// Whether a credential stored at `created_at`, by the database's clock like the
+    /// membership, belongs to the current membership and not to one that ended. Not for
+    /// sign-ins: one from before the account joined is good in the new household too.
+    pub(crate) fn covers(&self, created_at: OffsetDateTime) -> bool {
+        self.member_since.is_none_or(|since| created_at >= since)
+    }
+
     /// Whether the household still accepts a sign-in at `auth_time`; see
     /// [`crate::sign_out::accepts`].
     pub(crate) fn accepts(&self, auth_time: Option<OffsetDateTime>) -> bool {
@@ -1146,7 +1155,8 @@ fn offers_refresh(client: &Client, scopes: &[String]) -> bool {
 
 /// [`standing`] for a credential from a sign-in at `auth_time`: also `None`
 /// when the household signed the member out since. App passwords and personal
-/// access tokens come from no sign-in, so they ask [`standing`].
+/// access tokens come from no sign-in, so they ask [`standing`] and
+/// [`Standing::covers`].
 pub(crate) async fn standing_since(
     tx: &mut InstanceTx,
     account: AccountId,
@@ -1172,16 +1182,25 @@ pub(crate) async fn standing(
                   LEFT JOIN core.household_settings s ON s.household_id = h.id \
                  WHERE m.account_id = a.id AND m.household_id = $2 \
                    AND h.deleted_at IS NULL AND s.suspended_at IS NULL), \
-               (SELECT m.signed_out_at FROM core.memberships m \
-                 WHERE m.account_id = a.id AND m.household_id = $2) \
-             FROM core.accounts a WHERE a.id = $1 AND a.status = 'active'",
+               m.signed_out_at, m.created_at \
+             FROM core.accounts a \
+             LEFT JOIN core.memberships m ON m.account_id = a.id AND m.household_id = $2 \
+             WHERE a.id = $1 AND a.status = 'active'",
     )
     .bind(account)
     .bind(household)
     .fetch_optional(tx.conn())
     .await?;
-    let Some((username, display_name, email, email_verified, instance_admin, role, signed_out_at)) =
-        row
+    let Some((
+        username,
+        display_name,
+        email,
+        email_verified,
+        instance_admin,
+        role,
+        signed_out_at,
+        member_since,
+    )) = row
     else {
         return Ok(None);
     };
@@ -1197,6 +1216,7 @@ pub(crate) async fn standing(
         email,
         email_verified,
         signed_out_at,
+        member_since,
     }))
 }
 

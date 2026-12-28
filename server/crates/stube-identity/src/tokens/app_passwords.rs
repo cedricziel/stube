@@ -115,7 +115,14 @@ type PasswordRow = (
 );
 
 /// A password found by its hash: id, account, household, scopes, those it replaces.
-type ValidRow = (Uuid, AccountId, HouseholdId, Vec<String>, Vec<Uuid>);
+type ValidRow = (
+    Uuid,
+    AccountId,
+    HouseholdId,
+    Vec<String>,
+    Vec<Uuid>,
+    OffsetDateTime,
+);
 
 /// App passwords in `core.app_passwords`, and their Basic authentication.
 #[derive(Debug, Clone)]
@@ -169,32 +176,33 @@ impl AppPasswords {
         let name = valid_name(request.name)?;
         let scopes = allowed_scopes(request.scopes, None, true)?;
         let value = OpaqueToken::generate(OpaqueKind::AppPassword)?;
-        let now = self.clock.now();
+        let id = Uuid::now_v7();
+        let prefix = prefix_of(value.expose());
+        // The database's time, like the membership's: the two are compared.
+        let created_at = sqlx::query_scalar(
+            "INSERT INTO core.app_passwords (id, token_hash, prefix, account_id, \
+               household_id, name, scopes, created_at, replaces) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8) RETURNING created_at",
+        )
+        .bind(id)
+        .bind(value.hash().as_bytes().as_slice())
+        .bind(&prefix)
+        .bind(account)
+        .bind(household)
+        .bind(name)
+        .bind(&scopes)
+        .bind(replaces)
+        .fetch_one(tx.conn())
+        .await?;
         let password = AppPassword {
-            id: Uuid::now_v7(),
-            prefix: prefix_of(value.expose()),
+            id,
+            prefix,
             name: name.to_owned(),
             household_id: household,
             scopes,
             last_used_at: None,
-            created_at: now,
+            created_at,
         };
-        sqlx::query(
-            "INSERT INTO core.app_passwords (id, token_hash, prefix, account_id, \
-               household_id, name, scopes, created_at, replaces) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-        )
-        .bind(password.id)
-        .bind(value.hash().as_bytes().as_slice())
-        .bind(&password.prefix)
-        .bind(account)
-        .bind(household)
-        .bind(&password.name)
-        .bind(&password.scopes)
-        .bind(password.created_at)
-        .bind(replaces)
-        .execute(tx.conn())
-        .await?;
         Ok(CreatedAppPassword {
             password,
             value: Zeroizing::new(value.expose().to_owned()),
@@ -292,18 +300,22 @@ impl AppPasswords {
         };
         let mut tx = self.db.instance_tx().await?;
         let row: Option<ValidRow> = sqlx::query_as(
-            "SELECT id, account_id, household_id, scopes, replaces FROM core.app_passwords \
+            "SELECT id, account_id, household_id, scopes, replaces, created_at \
+             FROM core.app_passwords \
              WHERE token_hash = $1",
         )
         .bind(token.hash().as_bytes().as_slice())
         .fetch_optional(tx.conn())
         .await?;
-        let Some((id, account_id, household_id, scopes, replaces)) = row else {
+        let Some((id, account_id, household_id, scopes, replaces, created_at)) = row else {
             return Ok(None);
         };
         let Some(standing) = standing(&mut tx, account_id, Some(household_id)).await? else {
             return Ok(None);
         };
+        if !standing.covers(created_at) {
+            return Ok(None);
+        }
         // The Basic username must name the account the hash belongs to; unknown and
         // known names take the same path.
         if username_key(username) != standing.username() {

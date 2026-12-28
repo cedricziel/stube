@@ -180,7 +180,7 @@ impl PersonalAccessTokens {
         };
         let value = OpaqueToken::generate(OpaqueKind::PersonalAccess)?;
         let now = self.clock.now();
-        let token = PersonalAccessToken {
+        let mut token = PersonalAccessToken {
             id: Uuid::now_v7(),
             prefix: prefix_of(value.expose()),
             name: name.to_owned(),
@@ -191,10 +191,12 @@ impl PersonalAccessTokens {
             created_at: now,
         };
         let mut tx = self.db.instance_tx().await?;
-        sqlx::query(
+        // The database's time, like the membership's: the two are compared.
+        token.created_at = sqlx::query_scalar(
             "INSERT INTO core.personal_access_tokens (id, token_hash, prefix, account_id, \
                household_id, name, resource, scopes, expires_at, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now()) \
+             RETURNING created_at",
         )
         .bind(token.id)
         .bind(value.hash().as_bytes().as_slice())
@@ -205,8 +207,7 @@ impl PersonalAccessTokens {
         .bind(RESOURCE)
         .bind(&scopes)
         .bind(token.expires_at)
-        .bind(token.created_at)
-        .execute(tx.conn())
+        .fetch_one(tx.conn())
         .await?;
         tx.commit().await?;
         Ok(CreatedPersonalToken {
@@ -227,20 +228,25 @@ impl PersonalAccessTokens {
     ) -> Result<Option<ResolvedPersonalToken>, stube_db::DbError> {
         let now = self.clock.now();
         let mut tx = self.db.instance_tx().await?;
-        let row: Option<(Uuid, AccountId, HouseholdId, Vec<String>)> = sqlx::query_as(
-            "SELECT id, account_id, household_id, scopes FROM core.personal_access_tokens \
+        let row: Option<(Uuid, AccountId, HouseholdId, Vec<String>, OffsetDateTime)> =
+            sqlx::query_as(
+                "SELECT id, account_id, household_id, scopes, created_at \
+             FROM core.personal_access_tokens \
              WHERE token_hash = $1 AND expires_at > $2",
-        )
-        .bind(presented.hash().as_bytes().as_slice())
-        .bind(now)
-        .fetch_optional(tx.conn())
-        .await?;
-        let Some((id, account_id, household_id, scopes)) = row else {
+            )
+            .bind(presented.hash().as_bytes().as_slice())
+            .bind(now)
+            .fetch_optional(tx.conn())
+            .await?;
+        let Some((id, account_id, household_id, scopes, created_at)) = row else {
             return Ok(None);
         };
         let Some(standing) = standing(&mut tx, account_id, Some(household_id)).await? else {
             return Ok(None);
         };
+        if !standing.covers(created_at) {
+            return Ok(None);
+        }
         sqlx::query("UPDATE core.personal_access_tokens SET last_used_at = $2 WHERE id = $1")
             .bind(id)
             .bind(now)

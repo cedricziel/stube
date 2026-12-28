@@ -72,6 +72,7 @@ struct Home {
     passwords: AppPasswords,
     modules: Switches,
     household: HouseholdId,
+    olga: AccountId,
     alice: AccountId,
     /// The sign-in that makes the links.
     session: SessionId,
@@ -112,6 +113,7 @@ impl Home {
             modules,
             fx,
             household,
+            olga,
             alice,
             session: SessionId::new(),
         }
@@ -682,6 +684,29 @@ async fn returning_to_the_household_revives_no_link() {
     home.fx.member(home.household, home.alice, "member").await;
 
     home.assert_dead(&token, "left and came back").await;
+}
+
+#[tokio::test]
+async fn a_link_made_before_the_membership_is_dead() {
+    let home = Home::new().await;
+    let accounts = Accounts::new(home.fx.db().clone());
+    accounts
+        .remove_member(home.household, home.alice, home.alice)
+        .await
+        .unwrap();
+    // As when a request that was under way stores it after the removal.
+    let late = home.link("iPhone", None).await;
+    home.fx.member(home.household, home.alice, "member").await;
+
+    home.assert_dead(&late, "made before the membership").await;
+
+    let own = home.link("iPhone", None).await;
+    accounts
+        .change_role(home.household, home.olga, home.alice, Role::Admin)
+        .await
+        .unwrap();
+    let redeemed = home.setups.redeem(&own).await.unwrap();
+    assert!(home.works(&redeemed.password).await);
 }
 
 #[tokio::test]

@@ -293,6 +293,15 @@ A member SHALL be able to leave the current household (`DELETE /api/v1/household
 - **WHEN** the removal is retried with the same `Idempotency-Key`
 - **THEN** the stored 204 response is returned
 
+### Requirement: Credentials belong to one membership
+
+An app password, personal access token or device setup link stored before the account's current membership of its household began SHALL be refused, by one clock for both times. A role change does not begin a new membership.
+
+#### Scenario: Credential stored while the member is removed
+
+- **WHEN** an app password, access token or device setup link is stored after its member's removal, and the person joins again
+- **THEN** it is refused, one made after joining works, and a later role change alters neither
+
 ### Requirement: Invitations
 
 Owners and admins SHALL be able to create invitation links for the current household with a role they may grant, an expiry (default 7 days, maximum 30 days) and a maximum use count (default 1). The token is shown once at creation as `<public_url>/invite/<token>`; only its hash is stored.

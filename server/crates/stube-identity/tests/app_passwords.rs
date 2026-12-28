@@ -257,3 +257,37 @@ async fn leaving_or_removal_deletes_the_passwords_of_that_household_only() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_password_made_before_the_membership_is_refused() {
+    let s = setup().await;
+    let owner = s.fx.account("olivia").await;
+    s.fx.member(s.household, owner, "owner").await;
+    let accounts = stube_identity::accounts::Accounts::new(s.fx.db().clone());
+    let service = passwords(&s.fx);
+    let new = NewAppPassword {
+        name: "phone",
+        scopes: &["files:read"],
+    };
+    accounts
+        .remove_member(s.household, owner, s.account)
+        .await
+        .unwrap();
+    // As when a request that was under way stores it after the removal.
+    let late = service.create(s.account, s.household, &new).await.unwrap();
+    s.fx.member(s.household, s.account, "member").await;
+    let own = service.create(s.account, s.household, &new).await.unwrap();
+
+    for role in [Role::Member, Role::Guest] {
+        accounts
+            .change_role(s.household, owner, s.account, role)
+            .await
+            .unwrap();
+        let refused =
+            stube_sdk::AppPasswordVerifier::verify(&service, "alice", late.value.as_str()).await;
+        assert_unauthenticated(refused);
+        stube_sdk::AppPasswordVerifier::verify(&service, "alice", own.value.as_str())
+            .await
+            .unwrap();
+    }
+}
