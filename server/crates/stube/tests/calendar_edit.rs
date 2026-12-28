@@ -13,7 +13,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use household::{MARCH, callers, demote, enable, enabled, occurrences};
+use household::{MARCH, callers, demote, enable, enabled, occurrences, shared_id};
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
 
@@ -256,7 +256,12 @@ fn twice(f: &Fixture, token: &str) -> [(String, String); 2] {
         let id = uuid::Uuid::now_v7().to_string();
         let ical = SWIMMING.replace("weekly-changed@", &format!("weekly-{n}@"));
         let path = format!("{EVENTS}/{id}");
-        let saved = f.rest(token, "PUT", &path, Some(json!({"ical": ical})));
+        let saved = f.rest(
+            token,
+            "PUT",
+            &path,
+            Some(json!({"calendar": shared_id(f), "ical": ical})),
+        );
         assert_eq!(saved.status, 200, "{}", saved.text);
         (id, saved.headers["etag"].clone())
     })
@@ -695,7 +700,8 @@ async fn approval_names_the_event_and_its_days() {
         }
     }
     let replaced = asked(&who.1, "calendar_put_event", &id, json!({"ical": SWIMMING}));
-    let whole = format!("Share household event: \"The whole series, first on {first}: Swimming\"");
+    let whole =
+        format!("Save an iCalendar event: \"The whole series, first on {first}: Swimming\"");
     assert!(replaced.starts_with(&whole), "{replaced}");
 
     // Neither a title nor an ID in a text stands in for the event.

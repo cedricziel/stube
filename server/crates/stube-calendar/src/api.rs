@@ -13,8 +13,8 @@ use http::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stube_sdk::{
-    BoxFuture, CoreProblem, GlobalId, IdempotencyCompletion, ModuleCtx, Problem, RouteMeta,
-    RouteSpec, StoredResponse,
+    BoxFuture, CoreProblem, FieldError, GlobalId, IdempotencyCompletion, ModuleCtx, Problem,
+    RouteMeta, RouteSpec, StoredResponse,
     http::HouseholdPrincipal,
     mcp::{OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec},
     openapi::{
@@ -39,6 +39,9 @@ pub(crate) const PATH: &str = "/events/{id}";
 #[serde(deny_unknown_fields)]
 struct CalendarImport {
     ical: String,
+    /// The global ID of the calendar for a new event. A replaced event stays where it is.
+    #[serde(default)]
+    calendar: Option<String>,
 }
 #[derive(Serialize, ToSchema)]
 struct CalendarRevision {
@@ -64,12 +67,24 @@ async fn save(
     store: &mut Store,
     id: Uuid,
     expected: Option<&str>,
-    source: &str,
+    CalendarImport { ical, calendar }: &CalendarImport,
 ) -> Result<CalendarRevision, Problem> {
     let previous = expected.map(revision).transpose()?;
-    let known = store.stored(id).await?;
-    let place = store.place(known.and_then(|event| event.calendar_id));
-    let tag = store.put(place, id, previous, source).await?;
+    let wrong = |detail| Problem::validation([FieldError::new("/calendar", detail)]);
+    let named = calendar.as_deref().map(|name| store.named(name));
+    let named = named.transpose()?;
+    let place = if previous.is_some() {
+        let event = store.stored(id).await?;
+        let event = event.ok_or_else(|| Problem::core(CoreProblem::PreconditionFailed))?;
+        let place = store.place(event.calendar_id);
+        if named.is_some_and(|named| named.id() != place.id()) {
+            return Err(wrong("a replaced event stays in its calendar"));
+        }
+        place
+    } else {
+        named.ok_or_else(|| wrong("a new event needs the ID of a calendar"))?
+    };
+    let tag = store.put(place, id, previous, ical).await?;
     Ok(CalendarRevision {
         etag: format!("\"{tag}\""),
     })
@@ -133,7 +148,7 @@ async fn import(
     } else {
         let expected = if_match(&headers)?;
         let input: CalendarImport = serde_json::from_slice(&body).map_err(|_| invalid())?;
-        let revision = save(&mut store, id, expected, &input.ical).await?;
+        let revision = save(&mut store, id, expected, &input).await?;
         let response = revision_answer(200, &revision.etag, &revision)?;
         if let Some(Extension(ticket)) = completion {
             ticket.complete(store.tx.conn(), &response).await?;
@@ -309,9 +324,9 @@ pub(super) fn routes() -> Vec<RouteSpec> {
 pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
     let id = json!({"type":"string","description":"Global stube:calendar:event UUIDv7 identifier"});
     let write = ToolSpec::builder(
-"put_event","Share household event","Share one iCalendar event, with its changed days, with all household members. Any repeat rule, alarms and unknown properties are kept as sent. Supply the current quoted if_match to replace it.")
+"put_event","Save an iCalendar event","Save one iCalendar event, with its changed days, in the calendar that you name by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. Any repeat rule, alarms and unknown properties are kept as sent. To replace an event, supply its current quoted if_match and leave calendar out: it stays where it is.")
  .input_schema(json!({
-"type":"object","properties":{"id":id,"ical":{"type":"string"},"if_match":{"type":"string"}},"required":["id","ical"],"additionalProperties":false}))
+"type":"object","properties":{"id":id,"ical":{"type":"string"},"calendar":{"type":"string","description":"The ID of the calendar for a new event"},"if_match":{"type":"string"}},"required":["id","ical"],"additionalProperties":false}))
  .output_schema(json!(CalendarRevision::schema()))
 .output_trust(OutputTrust::Trusted)
  .annotations(ToolAnnotations::new(false,true,true,false)).transactional_replay()
@@ -374,9 +389,12 @@ impl Calendar {
                     let value = if let Some(ToolReplay::Stored(value)) = call.replay() {
                         value.clone()
                     } else {
-                        let ical = args["ical"].as_str().ok_or_else(invalid)?;
+                        let input = CalendarImport {
+                            ical: args["ical"].as_str().ok_or_else(invalid)?.to_owned(),
+                            calendar: args["calendar"].as_str().map(str::to_owned),
+                        };
                         let expected = args["if_match"].as_str();
-                        let value = json!(save(&mut store, id, expected, ical).await?);
+                        let value = json!(save(&mut store, id, expected, &input).await?);
                         if let Some(ticket) = call.replay() {
                             ticket.complete(&mut store.tx, &value).await?;
                         }

@@ -2,10 +2,14 @@
 //! decides who reads and changes its items; an item has no access rule of its own.
 //!
 //! This file names nothing of the module, so that another one can use it.
+use std::sync::{Arc, OnceLock};
 use stube_sdk::{
-    CoreProblem, HouseholdTx, ModuleCtx, Principal, Problem,
+    AccountId, BoxFuture, Contributions, CoreProblem, HouseholdTx, ModuleCtx, Principal, Problem,
+    TxScope,
     authz::{AuthzTypeDef, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite},
     db::sqlx::{self, AssertSqlSafe},
+    events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber},
+    jobs::ErrorCode,
 };
 use uuid::Uuid;
 
@@ -24,6 +28,13 @@ pub(crate) struct Collections {
 pub(crate) struct Opened {
     pub(crate) shared: Option<Uuid>,
     pub(crate) private: Option<Uuid>,
+}
+
+/// Who the audit names for a change of access.
+#[derive(Clone, Copy)]
+enum Actor<'a> {
+    Person(&'a Principal),
+    Module(&'a TxScope),
 }
 
 fn home(tx: &HouseholdTx) -> ObjectRef {
@@ -69,7 +80,7 @@ impl Collections {
                 .check(tx, principal, "edit", &household)
                 .await?
         {
-            self.complete(ctx, tx, principal).await?;
+            self.complete(ctx, tx, Actor::Person(principal)).await?;
             found = self.find(tx, account).await?;
         }
         let objects: Vec<_> = found.iter().map(|(id, _)| self.object(*id)).collect();
@@ -109,12 +120,12 @@ impl Collections {
         &self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
-        principal: &Principal,
+        actor: Actor<'_>,
     ) -> Result<(), Problem> {
         let household = home(tx);
         let authz = ctx.authz()?;
         // Holds back every change of members and access until this one is done.
-        authz.write(tx, principal, &[], &[]).await?;
+        write(ctx, tx, actor, &[]).await?;
         let members = authz.list_subjects(tx, &household, "edit").await?;
         let owners: Vec<Option<Uuid>> = std::iter::once(None)
             .chain(
@@ -149,7 +160,89 @@ impl Collections {
                 TupleWrite::permanent(TupleKey::new(self.object(id), relation, subject))
             })
             .collect();
-        authz.write(tx, principal, &add, &[]).await?;
-        Ok(())
+        write(ctx, tx, actor, &add).await
     }
+}
+
+impl Collections {
+    /// The private collection of this account, while the account can use it. For a job, which
+    /// has no caller.
+    pub(crate) async fn private_of(
+        &self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        account: AccountId,
+    ) -> Result<Option<Uuid>, Problem> {
+        let found = self.find(tx, account.uuid()).await?;
+        let Some((id, _)) = found.into_iter().find(|(_, owner)| owner.is_some()) else {
+            return Ok(None);
+        };
+        let held = ctx
+            .authz()?
+            .check_batch_as(tx, account, "view", &[self.object(id)])
+            .await?;
+        Ok((held == [true]).then_some(id))
+    }
+}
+
+async fn write(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    actor: Actor<'_>,
+    add: &[TupleWrite],
+) -> Result<(), Problem> {
+    let authz = ctx.authz()?;
+    match actor {
+        Actor::Person(principal) => authz.write(tx, principal, add, &[]).await?,
+        Actor::Module(scope) => authz.write_scoped(tx, scope, add, &[]).await?,
+    }
+    Ok(())
+}
+
+/// Follows who belongs to the household.
+pub(crate) fn contribute(
+    c: &mut Contributions,
+    collections: &'static Collections,
+    ctx: Arc<OnceLock<ModuleCtx>>,
+) {
+    c.add(EventSubscriber::new(
+        format!("{}.members", collections.module),
+        [
+            "dev.stube.core.membership.created",
+            // A guest who becomes a member.
+            "dev.stube.core.membership.updated",
+        ],
+        Arc::new(Members(collections, ctx)),
+    ));
+}
+
+struct Members(&'static Collections, Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for Members {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let ctx = self.1.get().ok_or_else(|| code("not-ready"))?;
+            let on = ctx.household_modules();
+            let on = on.is_enabled(event.household, self.0.module).await;
+            if !on.map_err(|_| code("module-state"))? {
+                return Ok(());
+            }
+            let scope = delivery.household_scope().cloned();
+            let (Some(scope), Some(tx)) = (scope, delivery.household_tx()) else {
+                return Err(code("wrong-scope"));
+            };
+            self.0
+                .complete(ctx, tx, Actor::Module(&scope))
+                .await
+                .map_err(|_| code("members"))
+        })
+    }
+}
+
+fn code(code: &'static str) -> ErrorCode {
+    ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
 }

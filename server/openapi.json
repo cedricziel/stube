@@ -1337,6 +1337,13 @@
       "CalendarImport": {
         "additionalProperties": false,
         "properties": {
+          "calendar": {
+            "description": "The global ID of the calendar for a new event. A replaced event stays where it is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ical": {
             "type": "string"
           }

@@ -15,7 +15,7 @@ mod parity;
 #[path = "common/phone.rs"]
 mod phone;
 
-use household::{MARCH, callers, demote, enable, enabled, occurrences};
+use household::{MARCH, callers, demote, enable, enabled, occurrences, shared_id};
 use parity::Fixture;
 use phone::Phone;
 use stube_sdk::db::sqlx;
@@ -44,12 +44,13 @@ async fn calendar_discovery_requires_bound_member() {
     assert!(!info.text.contains("VTODO"));
     let token = f.token("user", "calendar:read calendar:write", "/api", f.home);
     let path = format!("/api/calendar/v1/events/{}", uuid::Uuid::now_v7());
+    let calendar = shared_id(&f);
     let put = || {
         f.rest_with_idempotency(
             &token,
             "PUT",
             &path,
-            Some(serde_json::json!({"ical":include_str!("../../../../docs/calendar/pickup.ics")})),
+            Some(serde_json::json!({"calendar":calendar,"ical":PICKUP})),
             "calendar-retry",
         )
     };
@@ -94,7 +95,7 @@ async fn calendar_report_hides_revoked_series() {
         &token,
         "PUT",
         &format!("/api/calendar/v1/events/{id}"),
-        Some(serde_json::json!({"ical":PICKUP})),
+        Some(serde_json::json!({"calendar":shared_id(&f),"ical":PICKUP})),
     );
     assert_eq!(created.status, 200);
     let tag = &created.headers["etag"];
@@ -329,7 +330,7 @@ async fn phone_saves_a_one_off_event() {
         let phone = phone.send("PUT", &path, &edit, &refused);
         assert_eq!(phone.status, 403);
         assert!(phone.text.contains("valid-calendar-object-resource"));
-        let input = serde_json::json!({"ical":refused});
+        let input = serde_json::json!({"calendar":shared_id(&f),"ical":refused});
         let rest = f.rest(&token, "PUT", &event, Some(input.clone()));
         assert_eq!(rest.status, 400);
         assert_eq!(rest.problem(), "urn:stube:problem:validation");
@@ -478,7 +479,7 @@ async fn retried_delete_answers_once() {
         f.home,
     );
     let path = format!("/api/calendar/v1/events/{}", uuid::Uuid::now_v7());
-    let input = serde_json::json!({"ical":ONE_OFF});
+    let input = serde_json::json!({"calendar":shared_id(&f),"ical":ONE_OFF});
     let tag = f.rest(&token, "PUT", &path, Some(input)).headers["etag"].clone();
     let delete = |tag: Option<&str>, key: Option<&str>| {
         let mut headers = vec![("Authorization".to_owned(), format!("Bearer {token}"))];
@@ -522,7 +523,7 @@ async fn delete_event_parity() {
     let read_only = f.token("agent", "core:read calendar:read", "/mcp", f.home);
     let id = uuid::Uuid::now_v7();
     let path = format!("/api/calendar/v1/events/{id}");
-    let input = serde_json::json!({"ical":ONE_OFF});
+    let input = serde_json::json!({"calendar":shared_id(&f),"ical":ONE_OFF});
     let tag = f.rest(&token, "PUT", &path, Some(input)).headers["etag"].clone();
     let stale = format!("\"{}\"", uuid::Uuid::now_v7());
     let call = |who: &str, tag: &str, key: &str| {

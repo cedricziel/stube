@@ -204,8 +204,9 @@ Calendar is off until a household owner or admin turns it on, in
 Both return `ids` in ascending UUID order. Use the full global ID for MCP
 and its last UUID segment for REST. Guests cannot list or open series.
 
-A member can PUT JSON with an `ical` string
-to `/api/calendar/v1/events/{id}` using a fresh UUIDv7. Without an If-Match
+A member can PUT JSON with an `ical` string and the `calendar` for it
+to `/api/calendar/v1/events/{id}` using a fresh UUIDv7. A replaced event stays in its
+calendar and needs no name for it. Without an If-Match
 header this only creates. Keep the quoted `etag` from the response and send
 it as If-Match when replacing the event. Use a fresh Idempotency-Key for
 each change and reuse it only to retry that same change. GET returns the
@@ -213,7 +214,9 @@ original `ical` and current `etag`. A 412 means refresh before editing again.
 
 To add an event without iCalendar text, send its fields to `POST /api/calendar/v1/events`
 or call `calendar_create_event`. `GET /api/calendar/v1/calendars` and
-`calendar_list_calendars` give the calendar's ID.
+`calendar_list_calendars` give the calendars' IDs: `shared` for the household and `private`
+for the caller alone. Nobody else can find an event of a private calendar: its ID answers
+404 like an unknown one, also for owners and admins.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -260,7 +263,7 @@ repeats too often to work out, answered once.
 The corresponding MCP tools are `calendar_get_event`, `calendar_put_event`,
 `calendar_update_event` and `calendar_delete_event`. Pass `stube:calendar:event:{id}` as `id` and the quoted
 revision as `if_match` when replacing, changing or deleting. Both interfaces require calendar:read for export and
-calendar:write for import and deletion. Every member can see the shared event.
+calendar:write for import and deletion. Every member can see an event in the shared calendar.
 
 <!-- /contributors -->
 

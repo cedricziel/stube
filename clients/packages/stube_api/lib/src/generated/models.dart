@@ -1272,13 +1272,19 @@ enum CalendarFrequency {
 }
 
 class CalendarImport {
-  const CalendarImport({required this.ical});
+  const CalendarImport({this.calendar, required this.ical});
 
-  factory CalendarImport.fromJson(Map<String, dynamic> json) =>
-      CalendarImport(ical: json['ical'] as String);
+  factory CalendarImport.fromJson(Map<String, dynamic> json) => CalendarImport(
+    calendar: json['calendar'] == null ? null : json['calendar'] as String,
+    ical: json['ical'] as String,
+  );
 
+  final String? calendar;
   final String ical;
-  Map<String, dynamic> toJson() => {'ical': ical};
+  Map<String, dynamic> toJson() => {
+    if (calendar != null) 'calendar': calendar!,
+    'ical': ical,
+  };
 }
 
 /// A calendar that the caller can read.
