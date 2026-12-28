@@ -25,7 +25,13 @@ enum RunPhase {
 /// could not finish (no access, no room, a failure, a stop). Items done in an earlier run
 /// and unchanged are not looked at and not counted anywhere; an item that was edited but whose
 /// content is what its Files link already holds is [alreadyBackedUp] (nothing is sent), not
-/// part of either count and also unknown until the library has been read.
+/// part of either count and unknown until the library was listed.
+///
+/// [itemsLeft] is how many items still have their turn in this run. It is known once the library
+/// was listed against the ledger, seconds after the start and before any content is read, and
+/// goes down by one for every item whose turn ends, however it does: sent, already on the server,
+/// unreadable, skipped, failed, or left for a later run. It counts what the listing showed, so an
+/// edit or a deletion during the run can still correct it.
 ///
 /// Every item is counted once in [itemsDone], [itemsSkipped] or [itemsFailed], when its turn
 /// ends that way; a wait and its retry, content the server already held and two transfers at
@@ -52,6 +58,9 @@ final class RunProgress {
     required this.stopReason,
     this.holding,
     this.bytesActive = 0,
+    this.itemsLeft,
+    this.itemsOver = 0,
+    this.activeShare = 0,
   });
 
   /// The ledger's row of this run.
@@ -65,6 +74,35 @@ final class RunProgress {
 
   /// Items this run will take, once known.
   final int? itemsTotal;
+
+  /// Items whose turn is still to come or under way, once the library was listed.
+  final int? itemsLeft;
+
+  /// Items whose turn in this run is over, however it ended.
+  final int itemsOver;
+
+  /// How much of the items under way the server has, in items: 0.5 is half of one.
+  final double activeShare;
+
+  /// How far the run is, from 0 to 1, or null while [itemsLeft] is unknown or there is nothing to
+  /// do. It can go back when an item is sent again or another one turns up.
+  double? get fraction {
+    final left = itemsLeft;
+    if (left == null || left + itemsOver == 0) return null;
+    return ((itemsOver + activeShare) / (left + itemsOver)).clamp(0, 1);
+  }
+
+  /// What the run waits for now, as a stop reason would name it, or null while it works.
+  String? get waitsFor =>
+      isFinal ? null : holding ?? (asleep ? 'server-busy' : null);
+
+  /// Whether the library is read and every item that is left waits for the server: nothing is
+  /// being done until a wait ends.
+  bool get asleep =>
+      itemsTotal != null &&
+      itemsActive == 0 &&
+      itemsWaiting > 0 &&
+      itemsFound - itemsDone - itemsSkipped - itemsFailed == itemsWaiting;
 
   /// Items made done, by sending them or by linking content the server held.
   final int itemsDone;
@@ -81,7 +119,7 @@ final class RunProgress {
   /// Items being transferred right now.
   final int itemsActive;
 
-  /// Items whose content their Files link already held, once the library has been read.
+  /// Items whose content their Files link already held, once the library was listed.
   final int? alreadyBackedUp;
 
   /// Bytes of the items made done.
@@ -122,7 +160,10 @@ final class RunProgress {
       other.bytesTotal == bytesTotal &&
       other.stopReason == stopReason &&
       other.holding == holding &&
-      other.bytesActive == bytesActive;
+      other.bytesActive == bytesActive &&
+      other.itemsLeft == itemsLeft &&
+      other.itemsOver == itemsOver &&
+      other.activeShare == activeShare;
 
   @override
   int get hashCode => Object.hash(
@@ -141,11 +182,14 @@ final class RunProgress {
     stopReason,
     holding,
     bytesActive,
+    itemsLeft,
+    itemsOver,
+    activeShare,
   );
 
   @override
   String toString() =>
-      'RunProgress(run $runId, ${phase.name}, found $itemsFound of ${itemsTotal ?? '?'}, '
+      'RunProgress(run $runId, ${phase.name}, left ${itemsLeft ?? '?'}, found $itemsFound of ${itemsTotal ?? '?'}, '
       'done $itemsDone, skipped $itemsSkipped, failed $itemsFailed, waiting $itemsWaiting, '
       'active $itemsActive, already ${alreadyBackedUp ?? '?'}, bytes $bytesDone of '
       '${bytesTotal ?? '?'}${stopReason == null ? '' : ', stop $stopReason'})';

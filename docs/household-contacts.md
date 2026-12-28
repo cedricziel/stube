@@ -42,13 +42,28 @@ Use one fresh idempotency key per change and keep it for retries.
 
 1. Use a test server with HTTPS. Contacts is on unless a household owner or
    admin turned it off in **Admin → Apps**.
-2. Each member opens **Settings → App passwords and tokens → Create app password**,
-   chooses **Contacts** only and creates a separate password for their phone.
-3. Add a CardDAV account to each phone with that member's username and app
-   password. Use the server's HTTPS address for discovery or the explicit
-   path `/dav/contacts/`. Add the trailing slash to the URL shown in Settings.
-   Select **Household**.
+2. Each member opens **Contacts** on the web or in Hub and chooses
+   **Connect a phone**. The page shows the server address, which ends in
+   `/dav/contacts/`, and the username.
+3. Choose **Create app password** and name the phone. The password opens
+   Contacts only and is shown once. The server may ask for a new sign-in first.
+   Create one password for each phone.
+4. Add the account on the phone.
+   - **iPhone:** open **Settings → Apps → Contacts → Contact Accounts → Add
+     Account → Other → Add CardDAV Account**. Before iOS 18, start at
+     **Settings → Contacts → Accounts**.
+   - **Mac:** open **System Settings → Internet Accounts → Add Account → Add
+     Other Account → CardDAV account**. If the Mac asks for an account type,
+     choose **Manual**.
+   - **Android:** Android has no CardDAV account of its own. Install an app
+     that syncs CardDAV and add the account there.
+5. Enter the server address, username and app password. Select **Household**.
    Stop if the client asks to merge or upload all local contacts.
+
+**Connected phones** on the same page lists each password with its last use.
+**Disconnect** asks first and then revokes one, for example after a lost phone.
+It names any other app that the password also opens. If an older Hub
+cannot open the page, use **Settings → App passwords and tokens** on the web.
 
 ## Check the result
 
@@ -61,7 +76,7 @@ Use one fresh idempotency key per change and keep it for retries.
    Export only Household to a .vcf file. Open it as text outside Stube.
    Check for two cards, the corrected number, no old number and no Private
    test. Confirm Private test remains on A in the personal account.
-4. Revoke B's app password. Check that another refresh fails. Previously
+4. Disconnect B under **Connect a phone**. Check that another refresh fails. Previously
    downloaded copies can remain on B. Remove the test accounts and copies.
 
 Record each phone OS and CardDAV client version, whether each step passed

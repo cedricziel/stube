@@ -319,7 +319,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **WHEN** a run is uploading the 12th of 40 items
 - **THEN** a card at the top of the backup screen shows a ring with 30% and "28 left", "Backing up 40 items", where it sends ("to" the server's name) and over what (Wi-Fi or mobile data, and whether the phone charges), the bytes so far, and the last run's time
 - **AND** items that failed or that the server never takes are not counted as left, the ring never shows 100% while items are left, and when none is left but some failed it says how many failed
-- **AND** while the total is not known the ring turns without figures
+- **AND** the total is known as soon as the library was listed, before the photos are read; until then, and when there is nothing to do, the ring turns without figures
 
 #### Scenario: Everything is backed up
 
@@ -407,6 +407,21 @@ The app SHALL run at most one backup run per device at a time across isolates an
 - **AND** the screen says that the backup goes on only once the system has started the task, not when it accepted the request; where the system says no or does not start it in time (an earlier iOS, no room, the system under load) leaving Photos or locking the screen stops the run as before, and the screen says so
 - **AND** when the system takes the task back, for example because the person ended it on the system's progress card, a run that is out of sight ends and the rest goes with the next automatic backup, and a run in front of the person goes on and the screen says again that leaving Photos ends it
 - **AND** the system sees progress inside a large item too, not only between items
+
+#### Scenario: The phone's card of a run says how many items are left
+
+- **WHEN** a run the person started is held by the phone (the iPhone's progress card, Android's notification) and 288 of its 300 items still have their turn
+- **THEN** the card says "288 left", the same number as the ring on the Backup screen, also while Photos is out of sight or the phone is locked
+- **AND** the number is there as soon as the library was listed and compared with the backup's record, before any photo is read, and until then the card says "Looking through your photos"
+- **AND** it goes down by one for every item whose turn ends: sent, already on the server, unreadable, refused by the server, failed or left for a later run
+- **AND** the number is of the items the listing showed; an edit or a deletion during the run can correct it, and it is never below zero
+- **AND** the bar never goes back during a run, and the card changes at most once a second
+
+#### Scenario: The phone's card names a wait
+
+- **WHEN** such a run waits for the network, for Wi-Fi or for the server, or its start waits for the home server
+- **THEN** the card says what it waits for, such as "Waiting for Wi-Fi" or "Waiting for your home server", instead of a number that stands still
+- **AND** the number is back when the run goes on
 
 ### Requirement: A locked backup record is waited for
 A read or write of the backup record that meets another connection's lock SHALL try again for a few seconds without blocking the app. A write is one statement or one transaction, so it is applied once or not at all. A run whose write never gets through SHALL end as failed, which a scheduled run answers as not done so that the system tries it again.

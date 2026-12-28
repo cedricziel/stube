@@ -228,6 +228,10 @@ The Tasks Chores view reads eligible names from the authorized household roster.
 
 Hub mounts Tasks through `hubNativeModules` and the household client in `NativeModuleContext`. Select shared lists by ID. Scope both simple and weekly task reads and creates to that ID. Keep the revision from the start of a rename. A 409 can also mean the original write is still running. Keep the key until the row changes or the server confirms the write. Run `flutter test test/tasks_tab_test.dart` in `clients/apps/general`.
 
+## Connect a phone
+
+Web Settings → App passwords and tokens is one view with a variant: `AppPasswords.svelte` with `phone` set shows one app only. Hub's `ConnectPhonePage` says the same words, so change the steps in both. Both keep the page open while a password is created, for 30 seconds at most, and reload the list after a creation the server did not confirm. Name the other apps a password opens before disconnecting it. Copy a value that is not an address with `CopyAddressButton.value`; its widget key never holds the value. Name why a fresh sign-in did not count with `stepUpMessage`.
+
 ## Hub account sessions
 
 Use `MySessionsClient` for account-wide sessions in Hub Settings. Keep the current phone on the existing local sign-out and cleanup path. Confirm another sign-in by client and time, then reload because ending a grant can also end its linked web sessions.

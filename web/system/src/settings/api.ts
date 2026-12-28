@@ -28,6 +28,8 @@ export interface AppPassword {
   readonly name: string;
   /** The value's first characters, to tell passwords apart. */
   readonly prefix: string;
+  /** The household it acts in. */
+  readonly household_id: string;
   readonly scopes: readonly string[];
   readonly created_at: string;
   readonly last_used_at: string | null;

@@ -257,7 +257,7 @@ void main() {
   ) async {
     expect(generalOAuthApp.modules, contains('calendar'));
     server.modules[homeId] = [
-      navModule('calendar', 'Calendar', icon: 'list'),
+      navModule('calendar', 'Calendar', icon: 'calendar'),
       navModule('files', 'Files', icon: 'folder'),
     ];
     server.extraManifestModules.add({
@@ -265,7 +265,7 @@ void main() {
       'version': '0.1.0',
       'authorized': true,
       'surface': {
-        'nav': {'name': 'Calendar', 'icon': 'list'},
+        'nav': {'name': 'Calendar', 'icon': 'calendar'},
         'routes': ['/calendar/agenda'],
         'open_with': <Object>[],
       },

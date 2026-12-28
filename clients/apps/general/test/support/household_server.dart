@@ -69,6 +69,25 @@ Map<String, Object?> rosterMember(
   'role': role,
 };
 
+/// One row of `GET /me/app-passwords`.
+Map<String, Object?> appPassword(
+  String id,
+  String name,
+  String app, {
+  String household = homeId,
+  String? used,
+  List<String> others = const [],
+}) => {
+  'id': id,
+  'name': name,
+  'household_id': household,
+  'scopes': [
+    for (final id in [app, ...others]) ...['$id:read', '$id:write'],
+  ],
+  'created_at': '2026-11-02T08:00:00Z',
+  'last_used_at': used,
+};
+
 /// A Stube server for an account that belongs to several households: it answers every request
 /// for the household its bearer token is bound to, and moves the token with `token-exchange`.
 class HouseholdServer {
@@ -147,6 +166,24 @@ class HouseholdServer {
   JsonWebKey? key;
   FakeBrowser? browser;
   String freshAccount = subject;
+
+  /// The account's app passwords, and the keys and sign-ins that created some.
+  final appPasswords = <Map<String, Object?>>[];
+  final passwordRequests = <({String? key, bool fresh, Object? body})>[];
+
+  /// Optional refusal of a new app password or of a revocation.
+  int? passwordStatus, revokePasswordStatus;
+
+  /// Number of answered app password creations whose reply is lost.
+  int lostPasswords = 0;
+
+  /// Answers the creation of an app password only once this completes.
+  Completer<void>? holdPassword;
+
+  final _passwordsByKey = <String?, Map<String, Object?>>{};
+
+  /// What discovery gives as the server's address.
+  String publicUrl = home;
 
   /// Answers a revocation only once this completes.
   Completer<void>? holdRevocation;
@@ -384,6 +421,67 @@ class HouseholdServer {
           lostSignOuts--;
           throw http.ClientException('Lost reply');
         }
+        return http.Response('', 204);
+      case '/.well-known/stube':
+        return _json({
+          'name': 'stube',
+          'version': '1',
+          'public_url': publicUrl,
+          'modules': [
+            for (final (id, protocol) in [
+              ('calendar', 'caldav'),
+              ('contacts', 'carddav'),
+            ])
+              {
+                'id': id,
+                'version': '1',
+                'api': '/api/$id/v1',
+                'protocols': [protocol],
+              },
+          ],
+        });
+      case '/api/v1/me':
+        return _json({'username': 'alex'});
+      case '/api/v1/me/app-passwords' when request.method == 'GET':
+        return _json({'items': appPasswords, 'next_cursor': null});
+      case '/api/v1/me/app-passwords':
+        final fresh = _claim(bearer, 'fresh') != null;
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        passwordRequests.add((
+          key: request.headers['idempotency-key'],
+          fresh: fresh,
+          body: body,
+        ));
+        if (passwordStatus case final status?) return _problem(status);
+        final key = request.headers['idempotency-key'];
+        // A repeated key gets its stored answer without another sign-in.
+        if (!_passwordsByKey.containsKey(key)) {
+          if (neverFresh || !(fresh || recentSignIn)) {
+            return _problem(401, type: 'step-up-required');
+          }
+          final made = appPassword(
+            'new-${_passwordsByKey.length}',
+            body['name']! as String,
+            'calendar',
+            household: household!,
+          );
+          _passwordsByKey[key] = made;
+          appPasswords.add(made);
+        }
+        final row = _passwordsByKey[key]!;
+        await holdPassword?.future;
+        if (lostPasswords > 0) {
+          lostPasswords--;
+          throw http.ClientException('Lost reply');
+        }
+        return _json({...row, 'password': 'stube_app_SECRET'});
+      case final path
+          when request.method == 'DELETE' &&
+              path.startsWith('/api/v1/me/app-passwords/'):
+        if (revokePasswordStatus case final status?) return _problem(status);
+        appPasswords.removeWhere(
+          (row) => row['id'] == request.url.pathSegments.last,
+        );
         return http.Response('', 204);
       case '/api/v1/me/sessions':
         if (household != homeId || request.method != 'GET') {

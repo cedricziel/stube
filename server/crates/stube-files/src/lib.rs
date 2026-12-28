@@ -18,11 +18,14 @@ mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+pub mod page_reader;
 mod path_ids;
 pub mod pdf_text;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
+pub mod scan_job;
+pub mod scan_text;
 pub mod search;
 pub mod settings;
 pub mod snapshot;
@@ -125,6 +128,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "sync_pairings",
         sql: include_str!("../migrations/0014_sync_pairings.sql"),
     },
+    Migration {
+        version: 15,
+        name: "scan_text",
+        sql: include_str!("../migrations/0015_scan_text.sql"),
+    },
 ];
 
 /// The Files module.
@@ -134,6 +142,8 @@ pub struct Files {
     context: jobs::Slot,
     /// The PDFs read, by status, for `stube_files_pdf_text_total`.
     pdf_counts: pdf_text::Counts,
+    /// The scans read, by status, for `stube_files_scan_text_total`.
+    scan_counts: scan_job::Counts,
 }
 
 impl Module for Files {
@@ -251,6 +261,7 @@ impl Module for Files {
         add_mount_jobs(contributions);
         add_copy_and_lock_jobs(contributions);
         pdf_text::contribute(contributions, &self.context, &self.pdf_counts);
+        scan_job::contribute(contributions, &self.context, &self.scan_counts);
         Ok(())
     }
 
@@ -402,6 +413,11 @@ impl Files {
             "pdf_text",
             "PDFs read for their words, by how reading ended",
             self.pdf_counts.clone(),
+        );
+        ctx.metrics().register(
+            "scan_text",
+            "Scanned PDFs read for their words, by how reading ended",
+            self.scan_counts.clone(),
         );
         let _ = self.context.set(ctx.clone());
     }

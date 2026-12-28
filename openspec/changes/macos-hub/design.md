@@ -8,6 +8,7 @@
 
 - Add a standard Flutter macOS runner under `clients/apps/general/macos`; do not create or depend on `clients/apps/desktop` for Hub identity or navigation.
 - Keep sign-in in the shared Dart flow. Use `FlutterBrowserAuthenticator` on macOS unless the existing plugin's macOS implementation requires an app-owned system authentication session; preserve the claimed HTTPS callback and PKCE validation.
+- Claim the callback domain (`webcredentials`) in the signed TestFlight app only. The entitlement needs a provisioning profile, so a locally signed build carrying it would not start, and such a build cannot sign in.
 - On macOS, send the same app-private support directory path to a General-owned method channel. The Runner sets `URLResourceValues.isExcludedFromBackup = true` and returns success only after the OS confirms the operation. Dart grants account storage only on an explicit `true`, and follows the existing path-free failure and retry behavior otherwise.
 - Use app-private application support storage, the existing secure storage for refresh tokens, and the same account records. No schema, server, module SDK or API changes are needed.
 - Include only macOS-native project metadata needed to build and launch the Hub, and extend the shared brand exporter to generate the approved Stube house mark in the macOS app icon catalog.

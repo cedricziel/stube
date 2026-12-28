@@ -5,6 +5,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'share_address_button.dart';
+import 'step_up_message.dart';
 
 /// The roster of the household selected in Settings.
 class HouseholdMembersPage extends StatefulWidget {
@@ -271,20 +272,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         notice = await _signOutWithFreshSignIn(member);
       }
     } on StepUpStopped catch (stop) {
-      failure = switch (stop.problem) {
-        StepUpProblem.cancelled => 'You did not finish signing in.',
-        StepUpProblem.denied =>
-          'This sign-in was not approved. Use your own account for '
-              '${widget.household.name}.',
-        StepUpProblem.otherAccount =>
-          'Someone else signed in, so that sign-in was not used. You are '
-              'still signed in with your own account.',
-        StepUpProblem.otherHousehold =>
-          'That sign-in was for another household, so it was not used.',
-        StepUpProblem.abandoned => 'Your household or sign-in changed.',
-        StepUpProblem.failed =>
-          'Signing in again did not work. Check your connection and try again.',
-      };
+      failure = stepUpMessage(stop.problem, household: widget.household.name);
     } on StubeProblem catch (problem) {
       switch (problem) {
         case StubeProblem(status: 403):

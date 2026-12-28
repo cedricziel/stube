@@ -29,7 +29,7 @@ impl Module for Calendar {
         c.add(stube_web_embed::bundle!("web/dist"));
         c.add(
             stube_sdk::surface::ClientSurface::new()
-                .nav("Calendar", "list")
+                .nav("Calendar", "calendar")
                 .route("/calendar/agenda"),
         );
         c.add(stube_sdk::WellKnownClaim::new("caldav", "/dav/calendar/"));

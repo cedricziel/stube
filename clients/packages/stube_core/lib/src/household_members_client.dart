@@ -1,12 +1,11 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
-import 'guarded_transport.dart';
+import 'household_request.dart';
 import 'step_up.dart';
 
 /// Reads who is in the household (`GET /api/v1/household/members`), and who was.
@@ -137,7 +136,7 @@ final class HouseholdMembersClient {
     baseUrl: session.server.origin,
     httpClient: transport,
     auth: switch (_freshToken) {
-      final token? => _FreshSignIn(token),
+      final token? => FreshSignIn(token),
       null => AccountSessionAuthHandler(
         session,
         isCurrent: isCurrent,
@@ -145,26 +144,6 @@ final class HouseholdMembersClient {
       ),
     },
   );
-}
-
-/// The problem type of a route that needs a more recent sign-in.
-const stepUpRequired = 'urn:stube:problem:step-up-required';
-
-/// A fresh sign-in is used as it is: it has nothing to refresh and no session to end.
-final class _FreshSignIn implements AuthHandler {
-  const _FreshSignIn(this.accessToken);
-
-  @override
-  final String accessToken;
-
-  @override
-  Future<String?> refresh() async => null;
-
-  @override
-  Future<void> startStepUp() async {}
-
-  @override
-  Future<void> signOut() async {}
 }
 
 /// An invitation that can still be accepted.
@@ -193,15 +172,7 @@ final class MemberInvitation {
 
   final HouseholdMembersClient _members;
   final String? _household;
-  final String _key = _newKey();
-
-  static String _newKey() {
-    final random = Random.secure();
-    return List.generate(
-      16,
-      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
-  }
+  final String _key = newIdempotencyKey();
 
   bool get _active =>
       _members.isCurrent() &&
@@ -237,6 +208,3 @@ final class MemberInvitation {
     throw const FormatException('Unexpected invitation');
   }
 }
-
-// StubeClient can replay after a transport failure, a conflict or a token refresh.
-// Check the original household and deadline on every send, including after suspension.

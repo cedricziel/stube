@@ -24,6 +24,7 @@ import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/run_card.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/upload_pipeline.dart';
@@ -55,6 +56,9 @@ RunProgress _p({
   int? bytesTotal,
   String? stop,
   String? holding,
+  int? left,
+  int over = 0,
+  int? already,
 }) => RunProgress(
   runId: run,
   phase: phase,
@@ -65,7 +69,9 @@ RunProgress _p({
   itemsFailed: failed,
   itemsWaiting: waiting,
   itemsActive: active,
-  alreadyBackedUp: null,
+  alreadyBackedUp: already,
+  itemsLeft: left,
+  itemsOver: over,
   bytesDone: bytes,
   bytesTotal: bytesTotal,
   stopReason: stop,
@@ -226,6 +232,33 @@ void main() {
     tearDown(() async {
       controller.dispose();
       await ledger.close();
+    });
+
+    test('what_is_left_is_the_number_the_phone_shows', () async {
+      await controller.refresh();
+      final report = _p(
+        found: 9,
+        done: 5,
+        failed: 1,
+        already: 2,
+        left: 288,
+        over: 12,
+      );
+
+      controller.runObserver(report);
+
+      final progress = now().progress!;
+      expect((progress.leftItems, progress.totalItems), (288, 300));
+      expect(progress.doneItems, 7, reason: 'what the server had is done too');
+      expect(runCardWords(report), '${progress.leftItems} left');
+    });
+
+    test('a_run_with_nothing_to_do_only_looks_through_the_library', () async {
+      await controller.refresh();
+
+      controller.runObserver(_p(left: 0));
+
+      expect(now().progress!.totalItems, isNull);
     });
 
     test('a_report_before_the_library_is_read_has_no_total', () async {
