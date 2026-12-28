@@ -1790,6 +1790,54 @@
         ],
         "type": "object"
       },
+      "ContactAddressChange": {
+        "additionalProperties": false,
+        "description": "A postal address in a change. A part that is left out stays as it is, and an empty one\nis cleared.",
+        "properties": {
+          "city": {
+            "description": "The town or city.",
+            "type": "string"
+          },
+          "country": {
+            "description": "The country.",
+            "type": "string"
+          },
+          "extended": {
+            "description": "The apartment, floor or building.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The address of this revision that stays. Without it, the address is new.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "label": {
+            "description": "`home`, `work`, `other` or own words. Left out, it stays as it is. Empty or null\nremoves it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "po_box": {
+            "description": "The number of a post office box.",
+            "type": "string"
+          },
+          "postal_code": {
+            "description": "The postal code.",
+            "type": "string"
+          },
+          "region": {
+            "description": "The state, province or region.",
+            "type": "string"
+          },
+          "street": {
+            "description": "The street and number, in one or more lines.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ContactCard": {
         "description": "A whole contact in one revision.",
         "properties": {
@@ -1811,6 +1859,206 @@
           "revision",
           "contact"
         ],
+        "type": "object"
+      },
+      "ContactChange": {
+        "additionalProperties": false,
+        "description": "The fields to change. A field that is left out stays exactly as it is saved, and an empty\nor null one is cleared. A list replaces the whole list: an entry with its `id` stays, one\nwithout is added, and one that is not listed is removed.",
+        "properties": {
+          "addresses": {
+            "description": "All postal addresses.",
+            "items": {
+              "$ref": "#/components/schemas/ContactAddressChange"
+            },
+            "type": "array"
+          },
+          "birthday": {
+            "description": "`1985-04-12`, or `--04-12` without a year.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company": {
+            "description": "The company or organization.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emails": {
+            "description": "All email addresses.",
+            "items": {
+              "$ref": "#/components/schemas/ContactEntryChange"
+            },
+            "type": "array"
+          },
+          "first_name": {
+            "description": "The given name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_title": {
+            "description": "The job title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_name": {
+            "description": "The family name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "middle_name": {
+            "description": "Further given names.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name that lists show. Empty or null takes it from the name parts, the company, an\nemail address or a number. Left out, it follows the name parts if it was made of them.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "description": "Notes, in one or more lines.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phones": {
+            "description": "All phone numbers.",
+            "items": {
+              "$ref": "#/components/schemas/ContactEntryChange"
+            },
+            "type": "array"
+          },
+          "prefix": {
+            "description": "Such as `Dr.`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suffix": {
+            "description": "Such as `Jr.`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ContactCreate": {
+        "additionalProperties": false,
+        "description": "A new contact with at least a name, a company, an email address or a number. No entry has an id.",
+        "properties": {
+          "addresses": {
+            "description": "All postal addresses.",
+            "items": {
+              "$ref": "#/components/schemas/ContactAddressChange"
+            },
+            "type": "array"
+          },
+          "birthday": {
+            "description": "`1985-04-12`, or `--04-12` without a year.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company": {
+            "description": "The company or organization.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emails": {
+            "description": "All email addresses.",
+            "items": {
+              "$ref": "#/components/schemas/ContactEntryChange"
+            },
+            "type": "array"
+          },
+          "first_name": {
+            "description": "The given name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_title": {
+            "description": "The job title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_name": {
+            "description": "The family name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "middle_name": {
+            "description": "Further given names.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name that lists show. Empty or null takes it from the name parts, the company, an\nemail address or a number. Left out, it follows the name parts if it was made of them.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "description": "Notes, in one or more lines.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "description": "One number without a label, in place of phones",
+            "type": "string"
+          },
+          "phones": {
+            "description": "All phone numbers.",
+            "items": {
+              "$ref": "#/components/schemas/ContactEntryChange"
+            },
+            "type": "array"
+          },
+          "prefix": {
+            "description": "Such as `Dr.`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suffix": {
+            "description": "Such as `Jr.`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "ContactEntry": {
@@ -1843,6 +2091,30 @@
           "value",
           "readable"
         ],
+        "type": "object"
+      },
+      "ContactEntryChange": {
+        "additionalProperties": false,
+        "description": "A phone number or an email address in a change.",
+        "properties": {
+          "id": {
+            "description": "The entry of this revision that stays. Without it, the entry is new.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "label": {
+            "description": "`mobile`, `home`, `work`, `main`, `home fax`, `work fax`, `fax`, `pager`, `other` or\nown words. Left out, it stays as it is. Empty or null removes it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "The number or address. Left out, it stays as it is.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "ContactExtra": {
@@ -7333,22 +7605,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "name": {
-                    "maxLength": 128,
-                    "type": "string"
-                  },
-                  "phone": {
-                    "maxLength": 64,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "name",
-                  "phone"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/ContactCreate"
               }
             }
           },
@@ -7418,7 +7675,7 @@
                 }
               }
             },
-            "description": "Create shared contact"
+            "description": "The new contact. The quoted ETag is its revision"
           },
           "401": {
             "content": {
@@ -7475,6 +7732,8 @@
     },
     "/api/contacts/v1/cards/phone": {
       "put": {
+        "deprecated": true,
+        "description": "Changes only the first number. Use updateContact, which changes any field.",
         "operationId": "updateSharedPhone",
         "parameters": [
           {
@@ -7580,7 +7839,7 @@
                 }
               }
             },
-            "description": "Change first shared phone number"
+            "description": "The changed contact"
           },
           "401": {
             "content": {
@@ -7636,6 +7895,93 @@
       }
     },
     "/api/contacts/v1/cards/{name}": {
+      "delete": {
+        "operationId": "deleteContact",
+        "parameters": [
+          {
+            "description": "The contact's href from the list",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The quoted revision that the change is based on",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The contact is gone"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      },
       "get": {
         "operationId": "getContact",
         "parameters": [
@@ -7695,6 +8041,118 @@
           {
             "oidc": [
               "contacts:read"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      },
+      "patch": {
+        "operationId": "updateContact",
+        "parameters": [
+          {
+            "description": "The contact's href from the list",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The quoted revision that the change is based on",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactCard"
+                }
+              }
+            },
+            "description": "The whole contact after the change",
+            "headers": {
+              "ETag": {
+                "description": "The new revision",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:write"
             ]
           }
         ],

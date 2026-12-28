@@ -1,12 +1,19 @@
-//! One stored vCard 3.0 (RFC 2426): its envelope, its fields as a form shows them, and its
-//! photo. The stored text is always the truth; reading never changes it.
+//! One stored vCard 3.0 (RFC 2426): its envelope, its fields as a form shows them and
+//! changes them, and its photo. The stored text is always the truth: reading never changes it,
+//! and a change writes only the lines that it names.
 
+mod change;
+mod edit;
+#[cfg(test)]
+mod edit_tests;
 mod label;
 mod photo;
 mod read;
 #[cfg(test)]
 mod tests;
 
+pub use change::{ContactAddressChange, ContactChange, ContactEntryChange, Fault, Refused};
+pub use edit::create;
 pub use photo::Photo;
 pub use read::{ContactAddress, ContactEntry, ContactExtra, ContactFields, Summary};
 
@@ -99,12 +106,6 @@ impl<'a> Card<'a> {
     #[must_use]
     pub fn source(&self) -> &'a str {
         self.source
-    }
-
-    /// The first phone number, for the older route that changes only that.
-    #[must_use]
-    pub fn first_phone(&self) -> Option<&Line<'a>> {
-        self.named(&["TEL"]).next()
     }
 
     /// Whether this card describes a group of contacts and not a person or a company.

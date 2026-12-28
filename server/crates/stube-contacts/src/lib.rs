@@ -24,7 +24,7 @@ pub struct Contacts(std::sync::OnceLock<ModuleCtx>);
 impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
-            .contract("^1.14")
+            .contract("^1.26")
             .protocols(&["carddav"])
             .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
     }
@@ -50,6 +50,15 @@ impl Module for Contacts {
                 .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Internal))?;
             api::call(ctx, call, action, args).await
         })
+    }
+
+    fn call_target<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        _action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move { api::target(self.0.get()?, call.principal(), args).await })
     }
 
     fn contribute(&self, contributions: &mut stube_sdk::Contributions) -> Result<(), ModuleError> {

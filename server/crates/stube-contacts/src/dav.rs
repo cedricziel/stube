@@ -84,6 +84,12 @@ async fn handle(
         Ok(book) => book,
         Err(p) => return p.status().into_response(),
     };
+    // The conditions of a PUT and its conflicts tell which contacts exist.
+    if request.method == Method::PUT
+        && let Err(p) = book.readable()
+    {
+        return p.status().into_response();
+    }
     let result = match request.method.as_str() {
         "OPTIONS" => Ok(discovery::options()),
         "REPORT" if request.uri.path() == BOOK => report::multiget(&mut book, &bytes).await,

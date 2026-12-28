@@ -107,6 +107,22 @@ is removed with its group lines. Fields that the request does not name keep thei
 bytes. A value that Stube cannot read safely is named in `unreadable`, shown as "Saved
 by another app" and cannot be edited.
 
+The answer to a change shows the whole contact, and its conditions tell which contacts
+exist. So `PATCH`, the older phone route, a CardDAV `PUT` and their replays need
+`contacts:read` as well as `contacts:write`. Creating and deleting need only
+`contacts:write`: a new contact gets a name of its own, and a deletion says no more than
+that its condition failed. A change that leaves the card as it was keeps the revision.
+
+`REV`, the time of the last change, is updated when the card has one, because phones may
+take the older time as the older contact. A card without one gets none. With an address
+also goes what described it before: a formatted `LABEL`, and `X-ABADR` when the country
+changes.
+
+An approval question names the contact, not only its CardDAV name. The core asks the
+module through `Module::call_target` with the caller's own authorization, because
+contacts have no global ID that an `ObjectResolver` could name. A caller who may not read
+contacts sees the CardDAV name.
+
 Cards that describe a group are kept, synced and exported, and left out of the list.
 
 ### 6. Photos
@@ -180,6 +196,10 @@ manifest adds `events` and `jobs` with private books (group 9).
 | `urn:stube:problem:precondition-failed` | 412 | Someone saved a newer version |
 | `urn:stube:problem:payload-too-large` | 413 | Card, photo or file above its limit |
 | `urn:stube:problem:insufficient-storage` | 507 | The book holds 10,000 contacts |
+
+A CardDAV resource that a program named `phone` cannot be read, changed or deleted
+through REST, because `/cards/phone` is the older route. The list, MCP and CardDAV
+show it. Stube's own names end in `.vcf`, and so do those of known phones.
 
 CardDAV answers with its own status codes and XML preconditions.
 

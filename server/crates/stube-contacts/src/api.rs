@@ -1,3 +1,4 @@
+mod contribute;
 mod write;
 use crate::{
     details, photo,
@@ -91,6 +92,14 @@ async fn list(
         .map(Json)
 }
 
+/// The name of the contact that a tool changes. Who may not read it, and who names none,
+/// gets back the place that they sent.
+pub(super) async fn target(ctx: &ModuleCtx, p: &Principal, args: &Value) -> Option<String> {
+    let href = args["card"].as_str().or_else(|| args["href"].as_str())?;
+    let name = details::name_of(ctx, p, href).await;
+    Some(name.unwrap_or_else(|| href.to_owned()))
+}
+
 pub(super) async fn call(
     ctx: &ModuleCtx,
     call: &dyn ToolCallCtx,
@@ -114,7 +123,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         "phone":{"type":["string","null"],"description":"The first of phones"},
         "phones":{"type":"array","items":{"type":"string"}},"emails":{"type":"array","items":{"type":"string"}},
         "company":{"type":["string","null"]},"has_photo":{"type":"boolean"}}});
-    write::contribute(out, &item)?;
+    contribute::contribute(out, &item)?;
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
     let query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"},
         "q":{"type":"string","maxLength":LONGEST_SEARCH,"description":"Finds this in names, numbers, emails and companies. A number is found however it is written"}}});
