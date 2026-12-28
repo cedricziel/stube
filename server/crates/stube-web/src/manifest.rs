@@ -174,7 +174,7 @@ impl ManifestModule {
     }
 }
 
-fn bundle_json(id: &str, bundle: &WebBundle) -> serde_json::Value {
+pub(crate) fn bundle_json(id: &str, bundle: &WebBundle) -> serde_json::Value {
     let meta = &bundle.meta;
     let at = |path: &str| format!("/ui/modules/{id}/{path}");
     let mut windows = serde_json::json!({ "multi": meta.windows.multi });
@@ -225,6 +225,12 @@ pub struct ManifestBuild {
 }
 
 impl ManifestBuild {
+    /// The build id the shell compares to learn that the server changed.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.build
+    }
+
     /// The ids of the modules of `enabled` with a nav entry, in dock order:
     /// the apps a desktop pins until its owner changes them.
     pub(crate) fn pinned<'a>(&'a self, enabled: &BTreeSet<String>) -> Vec<&'a str> {
