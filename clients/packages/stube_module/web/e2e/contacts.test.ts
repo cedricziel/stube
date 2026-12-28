@@ -231,7 +231,15 @@ const shots = process.env["CONTACTS_SHOTS"];
 test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async () => {
   const people = ["Ada Example", "Alma Beispiel", "Ben Muster", "Bo Sample", "Clara Probe", "David Test", "Elif Sample"];
   const items = people.map((name, at) => ({ ...row, book: at % 3 === 1 ? own : shared, href: `${String(at)}.vcf`, name, sort_name: name, phone: `+1 202 555 010${String(at)}`, company: null }));
+  const note = (line: number, name: string, reason: string) => ({ line, name, reason });
+  const report = {
+    counts: { ...none, added: 12, kept: 2, left_out: 1 },
+    left_out: [note(214, "Gus Example", "unreadable")],
+    filled: [],
+    different: [note(1, "Ada Example", "different"), note(38, "Ben Muster", "different")],
+  };
   const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path }) => contactsAsset(path)
+    ?? (bare(path).endsWith("/import") ? { body: report } : undefined)
     ?? (path.endsWith("/books") ? both : undefined)
     ?? (bare(path) === `${CARDS}/0.vcf` ? { body: { book: shared, href: "0.vcf", revision: "one", contact } } : path.startsWith(CARDS) ? { body: { items, next_cursor: null } } : undefined) });
   const browser = await chromium.launch();
@@ -243,6 +251,13 @@ test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async (
     await page.getByRole("button", { name: "New contact" }).click();
     await page.getByLabel("First name").fill("Finn");
     await page.screenshot({ path: `${shots ?? ""}/form.png` });
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.setViewportSize({ width: 900, height: 860 });
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Import contacts" }).click();
+    await page.getByLabel("Contacts file").setInputFiles({ name: "contacts.vcf", mimeType: "text/vcard", buffer: Buffer.from(VCF) });
+    await page.getByText(/12 contacts will be added/).waitFor();
+    await page.screenshot({ path: `${shots ?? ""}/import.png`, animations: "disabled" });
   } finally {
     await browser.close();
     await backend.close();
