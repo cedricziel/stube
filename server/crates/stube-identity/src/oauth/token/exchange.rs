@@ -14,6 +14,7 @@ use stube_sdk::principal::INSTANCE_ADMIN_SCOPE;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::rotation::rotate;
 use super::{
     Caller, Failure, FamilyRow, Form, Granted, Issued, TokenEndpoint, insert_refresh,
     invalid_grant, invalid_request, mark_used, oauth, revoke_children, revoke_family, standing,
@@ -131,9 +132,7 @@ impl TokenEndpoint {
         let auth_time = claims
             .auth_time
             .and_then(|t| OffsetDateTime::from_unix_timestamp(t).ok());
-        let (Some(auth_time), Ok(not_after)) =
-            (auth_time, OffsetDateTime::from_unix_timestamp(claims.exp))
-        else {
+        let Some(auth_time) = auth_time else {
             return Err(invalid_grant("the subject token is not valid"));
         };
         if claims.client_id != client.id
@@ -172,7 +171,7 @@ impl TokenEndpoint {
                     amr: Vec::new(),
                     nonce: None,
                     at: now,
-                    not_after: Some(not_after),
+                    answered_at: claims.answered_at(),
                     refresh: None,
                     standing,
                 },
@@ -193,11 +192,11 @@ impl TokenEndpoint {
         let Some(token) = OpaqueToken::parse(OpaqueKind::Refresh, presented) else {
             return Err(invalid_grant("the subject token is not valid"));
         };
-        let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
-        let Some(family) = FamilyRow::of(&mut tx, &token, client).await? else {
+        let Some(family) = FamilyRow::locked(&mut tx, &token, client).await? else {
             return Err(invalid_grant("the subject token is not valid"));
         };
+        let now = self.0.clock.now();
         if caller == Caller::Web && family.resource != self.api_resource() {
             return Err(invalid_grant("the subject token is not for the API"));
         }
@@ -207,6 +206,7 @@ impl TokenEndpoint {
         if family.rotated_at.is_none() && family.expires_at() <= now {
             return Err(invalid_grant("the subject token has expired"));
         }
+        family.check_clock(now)?;
         let held = Held {
             account: family.account_id,
             household: family.household_id,
@@ -222,6 +222,8 @@ impl TokenEndpoint {
             self.mcp_resource(),
         )
         .await?;
+        // Never a retry: it could move an app into a household whose switch it
+        // reported as failed.
         if !rotate(&mut tx, &token, now).await? {
             revoke_family(&mut tx, family.id, now).await?;
             tx.commit().await?;
@@ -235,6 +237,7 @@ impl TokenEndpoint {
             revoke_children(&mut tx, family.id, now).await?;
         }
         let refresh = insert_refresh(&mut tx, family.id, now, family.absolute_expires_at).await?;
+        let answered_at = family.answer_time(now);
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
             .sign_tokens(
@@ -249,7 +252,7 @@ impl TokenEndpoint {
                     amr: family.amr,
                     nonce: None,
                     at: now,
-                    not_after: None,
+                    answered_at,
                     refresh: Some(refresh),
                     standing,
                 },
@@ -350,24 +353,6 @@ async fn decide(
         }
     }
     Ok((household, scopes, standing))
-}
-
-/// Marks the presented token rotated; `false` when it already was.
-async fn rotate(
-    tx: &mut InstanceTx,
-    token: &OpaqueToken,
-    now: OffsetDateTime,
-) -> Result<bool, sqlx::Error> {
-    let rotated = sqlx::query(
-        "UPDATE core.refresh_tokens SET rotated_at = $2 \
-         WHERE token_hash = $1 AND rotated_at IS NULL",
-    )
-    .bind(token.hash().as_bytes().as_slice())
-    .bind(now)
-    .execute(tx.conn())
-    .await?
-    .rows_affected();
-    Ok(rotated == 1)
 }
 
 /// Binds the family `family` to `household` and `scopes`, so its later

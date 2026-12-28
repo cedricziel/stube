@@ -4,7 +4,8 @@
 //! An access token is accepted when its signature verifies against a
 //! published `EdDSA` key, its `typ` is `at+jwt`, its issuer and audience
 //! match and it is within its lifetime (±30 s). One instance transaction
-//! then reads whether its `jti` or `sid` was revoked and how the account
+//! then reads whether its `jti` or `sid` was revoked, whether a refresh retry
+//! has ended it (its answer time is earlier) and how the account
 //! stands now: active, and a member of the token's live, unsuspended
 //! household (or, without a household, still an instance admin). The
 //! membership role comes from that read, never from the token.
@@ -182,10 +183,13 @@ impl TokenVerifiers {
         let mut tx = self.0.db.instance_tx().await?;
         let revoked: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM core.revoked_jti WHERE jti = $1) \
-                 OR EXISTS (SELECT 1 FROM core.revoked_sids WHERE sid = $2)",
+                 OR EXISTS (SELECT 1 FROM core.revoked_sids WHERE sid = $2) \
+                 OR EXISTS (SELECT 1 FROM core.refresh_families \
+                            WHERE id = $2 AND retried_at > $3)",
         )
         .bind(claims.jti)
         .bind(claims.sid)
+        .bind(claims.answered_at())
         .fetch_one(tx.conn())
         .await?;
         let standing = if revoked {

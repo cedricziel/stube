@@ -31,27 +31,49 @@ pub(crate) async fn end_sign_ins(
     .bind(ABSOLUTE_TIMEOUT)
     .execute(tx.conn())
     .await?;
-    // Twice: a handoff that held its parent's row while the first pass waited
-    // has committed a child that only a later statement sees.
-    for _ in 0..2 {
-        sqlx::query(
-            "WITH kept AS ( \
-               SELECT coalesce(parent_sid, id) AS root FROM core.refresh_families \
-               WHERE id = $2 AND account_id = $1), \
-             ended AS ( \
-               UPDATE core.refresh_families f SET revoked_at = now() \
-               WHERE f.account_id = $1 AND f.revoked_at IS NULL AND NOT EXISTS ( \
-                 SELECT 1 FROM kept WHERE kept.root IN (f.id, f.parent_sid)) \
-               RETURNING f.id, f.absolute_expires_at) \
-             INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
-             SELECT id, now(), absolute_expires_at FROM ended \
-             ON CONFLICT (sid) DO NOTHING",
-        )
-        .bind(account)
-        .bind(keep)
-        .execute(tx.conn())
-        .await?;
-    }
+    // A handoff that held its parent's row has then committed its child, which
+    // the next statement sees.
+    lock_families(tx, Some(account), None).await?;
+    sqlx::query(
+        "WITH kept AS ( \
+           SELECT coalesce(parent_sid, id) AS root FROM core.refresh_families \
+           WHERE id = $2 AND account_id = $1), \
+         ended AS ( \
+           UPDATE core.refresh_families f SET revoked_at = now() \
+           WHERE f.account_id = $1 AND f.revoked_at IS NULL AND NOT EXISTS ( \
+             SELECT 1 FROM kept WHERE kept.root IN (f.id, f.parent_sid)) \
+           RETURNING f.id, f.absolute_expires_at) \
+         INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
+         SELECT id, now(), absolute_expires_at FROM ended \
+         ON CONFLICT (sid) DO NOTHING",
+    )
+    .bind(account)
+    .bind(keep)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}
+
+/// Locks the live refresh families of `account` and bound to `household`, of
+/// either when not given, before a statement that ends several of them: apps
+/// before the web sessions handed over from them, the order a refresh retry
+/// and a revocation take. Taken the other way round the two would deadlock,
+/// and PostgreSQL might cancel the sign-out.
+pub(crate) async fn lock_families(
+    tx: &mut InstanceTx,
+    account: Option<AccountId>,
+    household: Option<HouseholdId>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT 1 FROM core.refresh_families \
+         WHERE ($1::uuid IS NULL OR account_id = $1) \
+           AND ($2::uuid IS NULL OR household_id = $2) AND revoked_at IS NULL \
+         ORDER BY parent_sid IS NOT NULL, id FOR NO KEY UPDATE",
+    )
+    .bind(account)
+    .bind(household)
+    .execute(tx.conn())
+    .await?;
     Ok(())
 }
 

@@ -368,7 +368,7 @@ When `openid` is granted the token response SHALL include an ID token (RS256 unl
 
 ### Requirement: Refresh token rotation and reuse detection
 
-Each refresh SHALL atomically return a new refresh token and invalidate the presented one; of two concurrent refreshes with the same token exactly one succeeds. Presenting an already-rotated token SHALL revoke the family, including its access tokens via their `sid`, and return `invalid_grant`. Refresh tokens expire after 30 days unused or 90 days from the original authorization; third-party clients get them only with `offline_access`.
+Each refresh SHALL atomically return a new refresh token and invalidate the presented one; at most one refresh token of a family is live at any time. Presenting an already-rotated token SHALL revoke the family, including its access tokens via their `sid`, and return `invalid_grant`, except for the retry after a lost reply (next requirement). Refresh tokens expire after 30 days unused or 90 days from the original authorization; third-party clients get them only with `offline_access`.
 
 #### Scenario: Normal rotation
 
@@ -378,11 +378,11 @@ Each refresh SHALL atomically return a new refresh token and invalidate the pres
 #### Scenario: Concurrent refresh
 
 - **WHEN** two requests present the same current refresh token at the same moment
-- **THEN** one receives new tokens and the other gets 400 `invalid_grant`, which counts as reuse and revokes the family
+- **THEN** they are handled one after the other, the second as a retry after a lost reply, and exactly one of the two new refresh tokens is live
 
 #### Scenario: Reuse of a rotated token
 
-- **WHEN** a rotated refresh token is presented again
+- **WHEN** a rotated refresh token is presented again and the retry rules do not allow it
 - **THEN** the response is 400 `invalid_grant`, the newest refresh token of that family stops working, and access tokens with that family's `sid` are rejected within 30 seconds
 
 #### Scenario: Refresh by another client
@@ -393,6 +393,126 @@ Each refresh SHALL atomically return a new refresh token and invalidate the pres
 #### Scenario: Membership removed
 
 - **WHEN** the account was removed from the bound household before the refresh
+- **THEN** the response is 400 `invalid_grant` and the family is revoked
+
+### Requirement: Retry after a lost refresh reply
+
+The `refresh_token` grant SHALL accept a rotated refresh token again, from the client it was issued to and under every check of a normal refresh, only when a refresh rotated it less than 60 seconds ago, its successor was never used for a refresh or an exchange, and it was retried fewer than 3 times. A retry SHALL issue a new successor in the same family and invalidate the earlier one. Any other use of a rotated token, and any use of the earlier successor, is reuse and revokes the family.
+
+#### Scenario: Reply lost, then retried
+
+- **WHEN** the server rotated a refresh token, the reply never arrived, and the client presents the same token 45 seconds later
+- **THEN** it receives a new access token and a new refresh token of the same family, and that refresh token works
+
+#### Scenario: Retry that waits too long
+
+- **WHEN** a retry arrives 59 seconds after the rotation and waits for the database until more than 60 seconds have passed
+- **THEN** the response is 400 `invalid_grant` and the family is revoked
+
+#### Scenario: Retry too late
+
+- **WHEN** the rotated token comes back 60 seconds or more after its rotation, whether or not it was retried before
+- **THEN** the response is 400 `invalid_grant` and the family is revoked
+
+#### Scenario: Successor already used
+
+- **WHEN** the rotated token comes back after its successor was refreshed or exchanged
+- **THEN** the response is 400 `invalid_grant` and the family is revoked
+
+#### Scenario: Both tokens turn up
+
+- **WHEN** the rotated token was retried and the earlier successor is then presented, for a refresh or an exchange
+- **THEN** the response is 400 `invalid_grant` and the family is revoked, the newest refresh token included
+
+#### Scenario: Too many retries
+
+- **WHEN** the rotated token is presented for a fourth retry within the 60 seconds
+- **THEN** the response is 400 `invalid_grant` and the family is revoked
+
+#### Scenario: Parallel retries
+
+- **WHEN** several requests present the same rotated token at the same moment
+- **THEN** exactly one refresh token of the family is live afterwards
+
+#### Scenario: Retry by another client
+
+- **WHEN** client B presents client A's rotated token within the 60 seconds
+- **THEN** the response is 400 `invalid_grant` and A can still retry
+
+#### Scenario: Signed out or removed before the retry
+
+- **WHEN** the family was revoked, or the member was signed out or removed, before the retry
+- **THEN** the response is 400 `invalid_grant` and no token of the family works
+
+### Requirement: Refresh retry for every client
+
+The retry after a lost reply SHALL apply to every client that gets refresh tokens, third-party and MCP clients included, with the same limits.
+
+#### Scenario: MCP client loses a reply
+
+- **WHEN** an MCP client presents its rotated refresh token again within the 60 seconds, because the reply was lost
+- **THEN** it receives new tokens of the same family
+
+#### Scenario: MCP client after a completed refresh
+
+- **WHEN** an MCP client refreshes, uses the new refresh token, and then presents the first one again
+- **THEN** the response is 400 `invalid_grant` and the family is revoked
+
+### Requirement: Refresh after the server clock was set back
+
+When the server clock was set back, so that the rotation or the last retry lies more than 3 seconds ahead of it, a refresh or exchange SHALL NOT issue tokens. Up to 10 minutes ahead it SHALL answer 503 `temporarily_unavailable` and change nothing, so the client can ask again with the same token. Further ahead it SHALL answer 400 `invalid_grant`.
+
+#### Scenario: Clock set back a little
+
+- **WHEN** a refresh was retried, the server clock is then set back 10 seconds, and the client refreshes
+- **THEN** the response is 503, nothing is spent or revoked, and the same token works once the clock has caught up
+
+#### Scenario: Clock set back an hour
+
+- **WHEN** a refresh was retried, the server clock is then set back an hour, and the client refreshes
+- **THEN** the response is 400 `invalid_grant`, and no access token that lives longer than 603 seconds was issued
+
+### Requirement: Limits and effects of a refresh retry
+
+A retry SHALL NOT restart the 60 seconds, extend the family's absolute expiry, or store or return an earlier token in clear text. Access tokens of the family issued before the retry, and web sessions handed over from the family since the rotation, SHALL stop working at once, also when they were issued in the same second as the retry. A handoff code asked for with such an access token SHALL NOT be redeemed. A token that a token exchange spent SHALL NOT be retried.
+
+#### Scenario: Access from the discarded reply
+
+- **WHEN** an access token of the earlier successor, or a handoff code or web session begun with it, is used after the retry
+- **THEN** it is refused
+
+#### Scenario: Rotation and retry in the same second
+
+- **WHEN** a refresh and its retry are answered within the same second, and the access token of the first answer is then used, exchanged or handed off, at once or minutes later
+- **THEN** it is refused, and the access token of the retry works
+
+#### Scenario: Handoff code made while the retry waits
+
+- **WHEN** a retry waits for the database, a handoff code is made meanwhile with the access token of the earlier successor, and the code is redeemed after the retry
+- **THEN** no web session begins
+
+#### Scenario: Token spent by a household switch
+
+- **WHEN** an app switched household with a refresh token and presents that token again, within 60 seconds too
+- **THEN** the response is 400 `invalid_grant` and the family is revoked
+
+#### Scenario: Family ends during the window
+
+- **WHEN** a retry was accepted and the family then reaches its absolute expiry
+- **THEN** neither the retried token nor its new successor is accepted
+
+### Requirement: Dates of tokens from a refresh retry
+
+The access token of a retry SHALL expire at least one second after every earlier access token of its family, so it can live up to 3 seconds longer than the usual 10 minutes. The `iat` of a token SHALL NOT be ahead of the server's clock. A retry whose access token would need to live longer than that SHALL count as reuse.
+
+#### Scenario: Three retries within a second
+
+- **WHEN** a rotation and its three retries are answered within the same second
+- **THEN** only the access token of the last retry works, and its `iat` is the time it was issued
+
+#### Scenario: Many rotations and retries within a second
+
+- **WHEN** refreshes and retries follow each other so fast that a retry's access token would need to live more than 3 seconds longer
 - **THEN** the response is 400 `invalid_grant` and the family is revoked
 
 ### Requirement: Device authorization grant

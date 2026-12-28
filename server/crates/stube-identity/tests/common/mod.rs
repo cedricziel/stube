@@ -16,11 +16,11 @@ pub mod upstream;
 
 use std::sync::Arc;
 
-use stube_db::ModuleTxSource;
 use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
+use stube_db::{InstanceTx, ModuleTxSource};
 use stube_identity::authn::login::Login;
 use stube_identity::authn::passkey::Passkeys;
 use stube_identity::authn::password::Passwords;
@@ -55,6 +55,26 @@ impl std::fmt::Debug for Fixture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Fixture").finish_non_exhaustive()
     }
+}
+
+/// Waits until another transaction on the database of `tx` is blocked on a
+/// lock, and fails the test after ten seconds.
+pub async fn wait_for_lock(tx: &mut InstanceTx) {
+    let blocked = async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock')",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), blocked)
+        .await
+        .unwrap();
 }
 
 impl Fixture {

@@ -7,12 +7,12 @@
 
 pub mod common;
 
-use common::Fixture;
 use common::api::{Api, Response};
 use common::oauth::{
     Browser, TOOL, TokenAnswer, WEB, WEB_REDIRECT, assert_invalid_grant, claims, code_for,
     exchange, params, refresh, token_request, web_member,
 };
+use common::{Fixture, wait_for_lock};
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT};
@@ -188,9 +188,10 @@ async fn linked_grants_stay_with_this_device() {
     let (app, other) = (home.phone().await, home.phone().await);
     let mut pages = Vec::new();
     for parent in [app.sid, other.sid] {
+        let now = stube_identity::clock::Clock::now(&*home.fx.clock);
         pages.push(
             home.web
-                .exchange_handoff(parent, home.account, home.household, &scopes)
+                .exchange_handoff(parent, home.account, home.household, &scopes, now)
                 .await
                 .unwrap(),
         );
@@ -218,6 +219,67 @@ async fn linked_grants_stay_with_this_device() {
             .await
             .is_err()
     );
+}
+
+/// A refresh retry holds the app's grant and then ends the web sessions handed
+/// over from it. A sign-out that took them the other way round would deadlock
+/// with it, and PostgreSQL could cancel the sign-out.
+#[tokio::test]
+async fn a_sign_out_waits_for_a_refresh_retry() {
+    for everywhere in [true, false] {
+        let home = Home::new().await;
+        let phone = home.phone().await;
+        let scopes = ["core:read".to_owned()];
+        let now = stube_identity::clock::Clock::now(&*home.fx.clock);
+        let page = home
+            .web
+            .exchange_handoff(phone.sid, home.account, home.household, &scopes, now)
+            .await
+            .unwrap();
+        let me = home
+            .fx
+            .principal(home.account, None, &["openid", "core:read", "core:write"]);
+        let owner = home.owner().await;
+
+        let mut retry = home.fx.db().instance_tx().await.unwrap();
+        // Stored behind the page's row, the app's is not found first by chance:
+        // changing an indexed column moves it.
+        for parent in [Some(phone.sid), None] {
+            sqlx::query("UPDATE core.refresh_families SET parent_sid = $2 WHERE id = $1")
+                .bind(phone.sid)
+                .bind(parent)
+                .execute(retry.conn())
+                .await
+                .unwrap();
+        }
+        retry.commit().await.unwrap();
+
+        let mut retry = home.fx.db().instance_tx().await.unwrap();
+        sqlx::query("UPDATE core.refresh_families SET retried_at = retried_at WHERE id = $1")
+            .bind(phone.sid)
+            .execute(retry.conn())
+            .await
+            .unwrap();
+        let sign_out = async {
+            if everywhere {
+                home.sign_out(&me, json!({ "keep_current": false })).await
+            } else {
+                home.sign_member_out(&owner, home.account, json!({})).await
+            }
+        };
+        let (done, ()) = tokio::join!(sign_out, async {
+            wait_for_lock(&mut retry).await;
+            sqlx::query("UPDATE core.refresh_families SET retried_at = NULL WHERE parent_sid = $1")
+                .bind(phone.sid)
+                .execute(retry.conn())
+                .await
+                .unwrap();
+            retry.commit().await.unwrap();
+        });
+        assert_eq!(done.status, StatusCode::NO_CONTENT, "{}", done.text);
+        assert!(!home.accepted(&phone).await);
+        assert!(!home.token_accepted(page.access_token.expose()).await);
+    }
 }
 
 #[tokio::test]

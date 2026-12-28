@@ -233,8 +233,9 @@ async fn refresh_reuse_revokes_family() {
     assert_eq!(claims["client_id"], WEB);
     assert_eq!(claims["sid"], first.sid.to_string());
 
-    // Presenting the used token again revokes the family: the rotated token
+    // Presenting the used token again after the retry window revokes the family: the rotated token
     // dies with it.
+    fx.clock.advance_secs(60);
     let reused = service.refresh(presented.expose()).await;
     assert_invalid_grant(&reused);
     let after = service.refresh(next.expose()).await;

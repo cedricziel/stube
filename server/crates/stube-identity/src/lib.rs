@@ -28,7 +28,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 17] = [
+const MIGRATIONS: [Migration; 18] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -113,6 +113,11 @@ const MIGRATIONS: [Migration; 17] = [
         version: 17,
         name: "host_recovery_links",
         sql: include_str!("../migrations/0017_host_recovery_links.sql"),
+    },
+    Migration {
+        version: 18,
+        name: "refresh_retry",
+        sql: include_str!("../migrations/0018_refresh_retry.sql"),
     },
 ];
 
