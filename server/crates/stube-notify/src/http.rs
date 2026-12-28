@@ -26,8 +26,8 @@ use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
     AccountId, BoxFuture, CORE_ID, Contributions, CoreProblem, FieldError, GlobalId, HouseholdId,
-    ModuleCtx, ModuleError, Principal, PrincipalKind, Problem, RouteMeta, RouteSpec, ScopeLevel,
-    TxScope,
+    IdempotencyCompletion, ModuleCtx, ModuleError, Principal, PrincipalKind, Problem, RouteMeta,
+    RouteSpec, ScopeLevel, StoredResponse, TxScope,
 };
 use uuid::Uuid;
 
@@ -360,6 +360,12 @@ impl Caller {
 const OWN: &str = "household_id = $1 AND account_id = $2 \
      AND split_part(kind, '.', 1) = ANY($3) AND dismissed_at IS NULL";
 
+/// The replay record of a change, and what answers it given how many rows changed; `None`
+/// stores nothing.
+pub(crate) type Replay<'a> = (&'a IdempotencyCompletion, Answer<'a>);
+pub(crate) type Answer<'a> =
+    Box<dyn FnOnce(u64) -> Result<Option<StoredResponse>, Problem> + Send + 'a>;
+
 /// One account's inbox in one household, as one token sees it.
 pub(crate) struct Inbox<'a> {
     ctx: &'a ModuleCtx,
@@ -446,8 +452,14 @@ impl<'a> Inbox<'a> {
     }
 
     /// Sets `column`, a timestamp, on those of `ids` that do not have it yet, and says on
-    /// how many. The caller has checked that each is visible.
-    pub(crate) async fn stamp(&self, column: &'static str, ids: &[Uuid]) -> Result<u64, Problem> {
+    /// how many. The caller has checked that each is visible. With `replay`, the answer it
+    /// builds from that number commits together with the change.
+    pub(crate) async fn stamp(
+        &self,
+        column: &'static str,
+        ids: &[Uuid],
+        replay: Option<Replay<'_>>,
+    ) -> Result<u64, Problem> {
         let mut tx = self.ctx.begin(&self.scope).await?;
         let stamped = sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE core.notifications SET {column} = now() \
@@ -460,17 +472,33 @@ impl<'a> Inbox<'a> {
         .execute(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
+        if let Some((completion, answer)) = replay
+            && let Some(answer) = answer(stamped.rows_affected())?
+        {
+            completion.complete(tx.conn(), &answer).await?;
+        }
         tx.commit().await?;
         Ok(stamped.rows_affected())
     }
 
     /// Unread and visible, at most [`UNREAD_CAP`].
     pub(crate) async fn unread_count(&self, seen: &mut Seen<'_>) -> Result<u32, Problem> {
-        let unread: Vec<(Uuid, Option<String>)> = walk(seen, UNREAD_CAP, None, |after| {
+        self.unread_count_without(seen, &BTreeSet::new()).await
+    }
+
+    /// [`Self::unread_count`] as it will be once `marked` are read.
+    pub(crate) async fn unread_count_without(
+        &self,
+        seen: &mut Seen<'_>,
+        marked: &BTreeSet<Uuid>,
+    ) -> Result<u32, Problem> {
+        let wanted = UNREAD_CAP + marked.len();
+        let unread: Vec<(Uuid, Option<String>)> = walk(seen, wanted, None, |after| {
             Box::pin(self.rows("id, subject", true, None, after))
         })
         .await?;
-        Ok(u32::try_from(unread.len()).unwrap_or(u32::MAX))
+        let left = unread.iter().filter(|(id, _)| !marked.contains(id));
+        Ok(u32::try_from(left.take(UNREAD_CAP).count()).unwrap_or(u32::MAX))
     }
 }
 

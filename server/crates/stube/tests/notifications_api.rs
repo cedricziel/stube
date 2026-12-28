@@ -537,6 +537,30 @@ mod http {
         }
 
         #[tokio::test(flavor = "multi_thread")]
+        async fn a_change_that_cannot_store_its_replay_changes_nothing() {
+            let f = fixture().await;
+            let id = notice(&f, None).await;
+            f.refuse_replay_records().await;
+            let writer = writer(&f);
+
+            for (method, path, body, key) in [
+                (
+                    "POST",
+                    format!("{PATH}/read"),
+                    Some(json!({"all": true})),
+                    "read-2",
+                ),
+                ("DELETE", format!("{PATH}/{id}"), None, "dismiss-2"),
+            ] {
+                let reply = f.rest_with_idempotency(&writer, method, &path, body, key);
+
+                assert_eq!(reply.status, 500, "{method}: {}", reply.text);
+                assert_eq!(list(&f, "")["unread_count"], 1, "{method}");
+            }
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
         async fn a_retried_mark_replays_and_marks_nothing_newer() {
             let f = fixture().await;
             notice(&f, None).await;
