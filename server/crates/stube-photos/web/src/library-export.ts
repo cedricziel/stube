@@ -558,10 +558,14 @@ const coordinate = (value: number, positive: string, negative: string): string =
   return `${String(degrees)},${((size - degrees) * 60).toFixed(6)}${value < 0 ? negative : positive}`;
 };
 
+/** Whether there is anything to say. */
+export const speaks = (details: Details | null): details is Details =>
+  details !== null && (details.taken !== null || details.caption !== "" || details.place !== null);
+
 /** The details as an XMP file that only fills gaps (design D7); null when there is nothing to say. */
 export function xmpFor(details: Details): string | null {
   const { taken, caption, place: at } = details;
-  if (taken === null && caption === "" && !at) return null;
+  if (!speaks(details)) return null;
   const fields = ["<stube:supplement>True</stube:supplement>"];
   if (taken !== null)
     fields.push(`<exif:DateTimeOriginal>${new Date(taken).toISOString().slice(0, 19)}Z</exif:DateTimeOriginal>`);

@@ -15,6 +15,7 @@ import {
   nameKey,
   NotPrivate,
   privateFolder,
+  xmpBeside,
 } from "./library-destination.ts";
 import {
   type Details,
@@ -23,13 +24,15 @@ import {
   type Line,
   NO_PICTURE,
   readExport,
+  speaks,
   xmpFor,
 } from "./library-export.ts";
 import { readSelection, TooManyEntries } from "./library-source.ts";
+import { type Copy, findCopies, type NoCopy } from "./library-stored.ts";
 import { granted, homeRoot, inSessionHousehold, NAME_CONFLICT } from "./upload-destination.ts";
 
 export type Phase = "choose" | "reading" | "checking" | "ready" | "running" | "stopped" | "finished";
-type Outcome = "waiting" | "imported" | "known" | "copy" | "files" | "failed";
+type Outcome = "waiting" | "imported" | "known" | "detailed" | "copy" | "files" | "failed";
 
 export interface AlbumView {
   readonly title: string;
@@ -52,6 +55,10 @@ export interface Summary {
   /** Pictures and videos Photos cannot show. */
   readonly others: number;
   readonly known: number;
+  /** Known ones that get a file with their details. */
+  readonly detailing: number;
+  /** Known ones whose details from the export are not in Stube. */
+  readonly undetailed: number;
   /** Already visible to the person, but not in their own space: they get their own copy. */
   readonly shared: number;
   readonly copies: number;
@@ -120,6 +127,17 @@ interface Group {
   location: string | null;
   stored: boolean;
   sent: number;
+  /** What became of the details. "without" has a reason in its row. */
+  details: "open" | "there" | "without";
+  /** Where they go, once that is known. */
+  copy: Copy | null;
+}
+
+/** The details of a group as an XMP file. */
+interface Notes {
+  readonly row: Row;
+  readonly xmp: Blob;
+  readonly hash: string;
 }
 
 interface Album {
@@ -147,6 +165,14 @@ const SHARED =
 const SIGNED_OUT = 
   "Your session ended. Reload this page, sign in, then choose the same export again.";
 const LATE = "Imported, but not in Photos yet";
+const OTHER_XMP = "Another XMP file is beside it in Stube, so the details from the export are not added";
+const NO_DETAILS: Readonly<Record<NoCopy, string>> = {
+  gone: "Its file was not found in Stube, so the details from the export are not added",
+  clip: "Photos shows this video as part of a Live Photo, so its details from the export are not added",
+  seen: "Other people can see its folder in Files, so the details from the export are not added",
+};
+const VIDEO_DATE = "Photos shows another date for this video than the export. The export’s details are kept beside it.";
+const DAY = 86_400_000;
 
 /** Ends the run: going on would fail the same way or do harm. */
 class Halt extends Error {}
@@ -181,6 +207,7 @@ function why(error: unknown): string {
 export const RESULT: Readonly<Record<Outcome | Line["outcome"], string>> = {
   imported: "Imported",
   known: "Already in Stube",
+  detailed: "Details added",
   copy: "Same as another item",
   files: "Kept in Files",
   waiting: "Not imported yet",
@@ -253,6 +280,7 @@ export class LibraryImport {
         this.#phase === "running" ||
         this.#rows.some((row) => row.outcome === "waiting" || (row.outcome === "failed" && row.item.source.size > 0)) ||
         this.#late().length > 0 ||
+        this.#open().length > 0 ||
         this.#albums.some((album) => !album.filled),
     };
     return this.#view;
@@ -273,7 +301,11 @@ export class LibraryImport {
       photos: count((row) => row.item.kind === "photo"),
       videos: count((row) => row.item.kind === "video"),
       others: count((row) => row.item.kind === "other"),
-      known: count((row) => row.outcome === "known"),
+      known: count((row) => row.outcome === "known" || row.outcome === "detailed"),
+      detailing: this.#phase === "finished" ? 0 : this.#open().filter((group) => group.copy).length,
+      undetailed:
+        this.#groups.filter((group) => group.stored && group.details === "without").length +
+        (this.#phase === "finished" ? this.#open().length : 0),
       shared: this.#groups.filter((group) => !group.stored && this.#theirs.has(group.hash)).length,
       copies: count((row) => row.outcome === "copy"),
       fresh: fresh.length,
@@ -416,6 +448,7 @@ export class LibraryImport {
       group.stored = true;
       for (const row of group.rows) row.outcome = "known";
     }
+    await this.#findPlaces(api, signal);
     const own = new Set((await this.#own(api, signal)).map((album) => album.title));
     for (const album of this.#albums) album.existing = own.has(album.plan.title);
   }
@@ -446,7 +479,8 @@ export class LibraryImport {
       if (group?.rows.includes(row)) continue;
       if (group) {
         group.rows.push(row);
-        row.outcome = group.stored && group.rows[0]?.outcome === "known" ? "known" : "copy";
+        const known = group.rows.some(({ outcome }) => outcome === "known" || outcome === "detailed");
+        row.outcome = known ? "known" : "copy";
       } else
         groups.set(row.hash, {
           hash: row.hash,
@@ -455,6 +489,8 @@ export class LibraryImport {
           location: null,
           stored: false,
           sent: 0,
+          details: "open",
+          copy: null,
         });
     }
     this.#groups = [...groups.values()];
@@ -474,6 +510,8 @@ export class LibraryImport {
     const { api } = host;
     const { signal } = (this.#controller = new AbortController());
     for (const row of this.#rows) row.failure = null;
+    // What kept the details away may be over.
+    for (const group of this.#groups) if (group.details === "without") group.details = "open";
     // They may have been shared or changed since.
     this.#folders.clear();
     this.#to("running");
@@ -489,6 +527,7 @@ export class LibraryImport {
       this.#group();
       await this.#store(api, signal);
       await this.#settle(api, signal);
+      await this.#addDetails(api, signal);
       for (const album of this.#albums) if (!album.filled) await this.#fill(api, album, signal);
       this.#to("finished");
     } catch (error) {
@@ -524,17 +563,144 @@ export class LibraryImport {
         group.stored = true;
         first.outcome = first.item.kind === "other" ? "files" : "imported";
       } catch (error) {
-        signal.throwIfAborted();
-        // Another file would meet the same.
-        if (!(error instanceof ProblemError || error instanceof Unreadable) || isFull(error)) throw error;
-        const reason = await this.#reasonOf(api, error);
-        if (reason instanceof Halt || isSignedOut(reason)) throw reason;
+        await this.#endOn(api, error, signal);
         first.outcome = "failed";
         first.failure = why(error);
       }
       done += 1;
       report();
     });
+  }
+
+  /** Throws what another file would meet as well. */
+  async #endOn(api: ApiAccess, error: unknown, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    if (!(error instanceof ProblemError || error instanceof Unreadable) || isFull(error)) throw error;
+    const reason = await this.#reasonOf(api, error);
+    if (reason instanceof Halt || isSignedOut(reason)) throw reason;
+  }
+
+  /** The details of `group`, from the first of its rows that has some. */
+  async #notes(group: Group): Promise<Notes | null> {
+    for (const row of group.rows) {
+      const text = row.item.details && xmpFor(row.item.details);
+      if (!text) continue;
+      const xmp = new Blob([text]);
+      return { row, xmp, hash: await blake3Hex(xmp) };
+    }
+    return null;
+  }
+
+  /** What is in Stube and may still lack its details. */
+  #open(): Group[] {
+    return this.#groups.filter(
+      (group) => group.stored && group.details === "open" && group.rows.some(({ item }) => speaks(item.details)),
+    );
+  }
+
+  #without(group: Group, notes: Notes, reason: string): void {
+    group.details = "without";
+    group.copy = null;
+    notes.row.failure = reason;
+  }
+
+  /** Finds where the details of stored pictures go. An XMP file that is there already stays. */
+  async #findPlaces(api: ApiAccess, signal: AbortSignal): Promise<void> {
+    const open = this.#open().filter((group) => this.#assets.has(group.hash));
+    const copies = await findCopies(
+      {
+        api,
+        signal,
+        persist: (ask) => this.#persist(ask, signal),
+        each: (all, work) => this.#each(all, work),
+        onAsked: (done, total) => {
+          this.#progress(done, total, done / total);
+        },
+      },
+      new Map(open.map(({ hash }) => [hash, this.#assets.get(hash) ?? ""])),
+    );
+    const told = new Set(open.filter(({ hash }) => copies.get(hash) !== "clip").map((g) => this.#assets.get(g.hash)));
+    for (const group of open) {
+      const copy = copies.get(group.hash) ?? "gone";
+      const notes = await this.#notes(group);
+      if (!notes) continue;
+      if (typeof copy === "string") {
+        // The details of a Live Photo go to its photo.
+        if (copy === "clip" && told.has(this.#assets.get(group.hash))) group.details = "there";
+        else this.#without(group, notes, NO_DETAILS[copy]);
+        continue;
+      }
+      group.copy = copy;
+      const { row } = notes;
+      const taken = row.item.details?.taken ?? null;
+      if (row.item.kind === "video" && taken !== null && !(Math.abs(copy.taken - taken) < DAY)) row.note = VIDEO_DATE;
+      await this.#judge(group, notes, copy);
+    }
+  }
+
+  /** Whether there is still room for the details beside `copy`; says so when other ones are there. */
+  async #judge(group: Group, notes: Notes, { folder, name }: Pick<Copy, "folder" | "name">): Promise<boolean> {
+    const beside = xmpBeside(folder, name);
+    if (beside === undefined) return true;
+    for (const { item } of group.rows) {
+      const text = speaks(item.details) && xmpFor(item.details);
+      if (text && (await blake3Hex(new Blob([text]))) === beside) {
+        group.details = "there";
+        return false;
+      }
+    }
+    this.#without(group, notes, OTHER_XMP);
+    return false;
+  }
+
+  /** Adds the details to pictures that were in Stube before. */
+  async #addDetails(api: ApiAccess, signal: AbortSignal): Promise<void> {
+    // The files may have been moved, shared or changed since the preview.
+    await this.#findPlaces(api, signal);
+    const open = this.#open().filter((group) => group.copy);
+    let done = 0;
+    await this.#each(open, async (group) => {
+      const notes = await this.#notes(group);
+      if (!notes || !group.copy || !(await this.#judge(group, notes, group.copy))) return;
+      try {
+        await this.#sameHome(api, signal);
+        await this.#writeXmp(api, group.copy.folder, group.copy.name, notes, signal);
+        group.details = "there";
+        if (notes.row.item.kind !== "other") notes.row.outcome = "detailed";
+      } catch (error) {
+        await this.#endOn(api, error, signal);
+        if (error instanceof ProblemError && error.type === NAME_CONFLICT) {
+          // Another tab may have written the same.
+          const { folder, name } = group.copy;
+          const names = await this.#persist(() => listNames(api, folder.id, signal), signal);
+          if (await this.#judge(group, notes, { folder: { id: folder.id, names }, name }))
+            this.#without(group, notes, OTHER_XMP);
+        } else if (error instanceof ProblemError && error.status === 403)
+          this.#without(group, notes, NO_DETAILS.seen);
+        else {
+          this.#without(group, notes, why(error));
+          group.details = "open";
+        }
+      }
+      this.#progress((done += 1), open.length, done / open.length);
+    });
+  }
+
+  /** Creates the XMP file for `name`, only if there is none and only the person can see it. */
+  async #writeXmp(
+    api: ApiAccess,
+    folder: Folder,
+    name: string,
+    { xmp, hash }: Notes,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const upload = { hash, uploadKey: `"${crypto.randomUUID()}"`, location: null, sent: 0 };
+    const quiet = (): void => undefined;
+    const blob = await this.#upload(api, upload, () => Promise.resolve(xmp), quiet, signal);
+    const file = { parent: folder.id, name: `${name}.xmp`, blob, media_type: "application/rdf+xml" };
+    const guard = { on_conflict: "fail", private_home_only: true };
+    await this.#create(api, "/api/files/v1/files", { ...file, ...guard }, signal);
+    folder.names.set(nameKey(file.name), hash);
   }
 
   async #storeOne(
@@ -545,13 +711,15 @@ export class LibraryImport {
     signal: AbortSignal,
   ): Promise<void> {
     const details: Details | null = item.details ?? group.rows.find((row) => row.item.details)?.item.details ?? null;
-    const text = details && xmpFor(details);
-    const xmp = text ? new Blob([text]) : null;
-    const xmpHash = xmp ? await blake3Hex(xmp) : null;
+    const notes = await this.#notes(group);
     const place = await this.#folder(api, item.folder, signal);
     for (let tries = 1; ; tries += 1) {
-      const name = freeName(place, fileName(item.name), group.hash, xmpHash);
-      if (name === null) return;
+      const { name, held } = freeName(place, fileName(item.name), group.hash, notes?.hash ?? null);
+      if (held) {
+        // An earlier run may not have had the details.
+        group.copy = { folder: place, name, taken: Number.NaN };
+        return;
+      }
       // Taken at once, so that a transfer beside this one looks for another.
       place.names.set(nameKey(name), group.hash);
       try {
@@ -562,32 +730,7 @@ export class LibraryImport {
           on_conflict: "fail",
           private_home_only: true,
         };
-        if (xmp && xmpHash && !place.names.has(nameKey(`${name}.xmp`))) {
-          const beside = {
-            hash: xmpHash,
-            uploadKey: `"${crypto.randomUUID()}"`,
-            location: null,
-            sent: 0,
-          };
-          await this.#create(
-            api,
-            "/api/files/v1/files",
-            {
-              ...file,
-              name: `${name}.xmp`,
-              blob: await this.#upload(
-                api,
-                beside,
-                () => Promise.resolve(xmp),
-                () => undefined,
-                signal,
-              ),
-              media_type: "application/rdf+xml",
-            },
-            signal,
-          );
-          place.names.set(nameKey(`${name}.xmp`), xmpHash);
-        }
+        if (notes && !place.names.has(nameKey(`${name}.xmp`))) await this.#writeXmp(api, place, name, notes, signal);
         await this.#create(
           api,
           "/api/files/v1/files",
@@ -600,6 +743,7 @@ export class LibraryImport {
           },
           signal,
         );
+        group.details = "there";
         return;
       } catch (error) {
         place.names.delete(nameKey(name));
@@ -897,17 +1041,23 @@ export class LibraryImport {
 
 /**
  * The name for a file of these bytes: its own, or one with a piece of the hash when other bytes have
- * it. Null when the folder already holds them.
+ * it. `held` says that the folder has them under it already.
  */
-function freeName(folder: Folder, name: string, hash: string, xmp: string | null): string | null {
+function freeName(
+  folder: Folder,
+  name: string,
+  hash: string,
+  xmp: string | null,
+): { readonly name: string; readonly held: boolean } {
   const dot = name.lastIndexOf(".");
   const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
   const names = [name, `${stem} (${hash.slice(0, 8)})${extension}`, `${stem} (${hash.slice(0, 16)})${extension}`];
   for (const tried of names) {
-    if (folder.names.get(nameKey(tried)) === hash) return null;
+    if (folder.names.get(nameKey(tried)) === hash) return { name: tried, held: true };
     const beside = folder.names.get(nameKey(`${tried}.xmp`));
     // Details left by another picture of this name are not this one's.
-    if (!folder.names.has(nameKey(tried)) && (beside === undefined || beside === xmp)) return tried;
+    if (!folder.names.has(nameKey(tried)) && (beside === undefined || beside === xmp))
+      return { name: tried, held: false };
   }
-  return names[2] ?? name;
+  return { name: names[2] ?? name, held: false };
 }

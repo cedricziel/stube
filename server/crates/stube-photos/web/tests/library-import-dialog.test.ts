@@ -159,13 +159,34 @@ describe("Import an exported library", () => {
   it("nothing_new_is_said_only_for_what_is_there", async () => {
     const { server } = open();
     server.state.library.set(await blake3Hex(new Blob(["Z"])), "asset");
-    await choose([picked("z.jpg", "Z"), picked("z.jpg.json", json())]);
+    await choose([picked("z.jpg", "Z")]);
     await screen.findByText("Everything in this selection is already in Stube.");
     await fireEvent.click(screen.getByRole("button", { name: "Choose another export" }));
     await fireEvent.change(await screen.findByLabelText("Export folder"), {
       target: { files: [picked("z.jpg", "Z"), picked("Trash/t.jpg", "T")] },
     });
     await screen.findByText("Everything that is not left out is already in Stube.");
+  });
+
+  it("details_for_stored_pictures_are_offered_and_what_gets_none_is_said", async () => {
+    const { server } = open();
+    await server.put("Phone/z.jpg", "Z");
+    await choose([picked("z.jpg", "Z"), picked("z.jpg.json", json())]);
+    const add = await screen.findByRole("button", { name: "Add details to 1 item" });
+    expect(screen.getByText(/1 item already in Stube will get a file with its details from the export/)).toBeTruthy();
+    expect(screen.queryByText(/already in Stube\.$/)).toBeNull();
+    await fireEvent.click(add);
+    await screen.findByText(/Everything is done/);
+    expect(server.files()["Phone/z.jpg.xmp"]).toContain("At the lake");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Choose another export" }));
+    await fireEvent.change(await screen.findByLabelText("Export folder"), {
+      target: { files: [picked("z.jpg", "Z"), picked("z.jpg.json", json({ description: "Another" }))] },
+    });
+    await waitFor(() => {
+      expect(alerts()).toContain("1 item already in Stube does not have its details from the export");
+    });
+    expect(screen.queryByText(/already in Stube\.$/)).toBeNull();
   });
 
   it("only_phases_are_announced_and_progress_stays_cheap", async () => {

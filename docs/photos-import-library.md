@@ -25,6 +25,7 @@ All sample content in this guide is synthetic.
 
 - **Pictures and videos** in the folder **Imported library** of your home space, unchanged. Identical files are stored once.
 - **Dates, places and captions** from the export, where a picture has none of its own. They are kept in an `.xmp` file beside the picture. What you edit later in Stube stays, also after another import.
+- **Details for pictures you already have.** A picture that is in your own space without its details, for example from a phone backup, gets the same `.xmp` file beside it. The preview says how many. The picture itself is not changed.
 - **Albums** that only you can see. An album of yours with the same title is added to, unless you share it. Then you get a new one.
 
 Pictures in the trash of the export are left out. Archived pictures are imported like the others.
@@ -39,6 +40,7 @@ Do this only when the end says **Everything is done** and shows no red message.
 - **A part is not in this selection**: the numbers of the other parts leave a gap. Choose all parts together.
 - **Files were not imported**: look them up under **Needs attention** or in the receipt.
 - **Descriptions certainly fit no picture**: a part may be missing. When you chose all parts, the export cut off a long name and Stube cannot tell which picture is meant. The picture is imported without these details.
+- **Items already in Stube do not have their details from the export**: Stube did not write them, because another `.xmp` file is beside the picture, or because other people can see its folder. Look up the reason under **Needs attention**, and copy the date or caption yourself if you need it.
 - **Some items are not done yet**: choose **Try again**. Photos may still be working on them.
 
 Even then, look through **Needs attention**: those items are in Stube, but may lack a date, a place or a caption.
@@ -60,6 +62,9 @@ At the end you see how every file in your selection was handled. **Save receipt*
 | Stube reads only ZIP files | Request the export as ZIP files, or unpack this one and choose the folder. |
 | Left out because … is in the trash of the export | A Live Photo's video or an edited copy of a picture you had deleted. |
 | Stube does not know this type | The file is left out. Keep it elsewhere if you need it. |
+| Another XMP file is beside it in Stube | That file stays as it is. The details from the export are not in Stube. |
+| Other people can see its folder in Files | Stop sharing the folder and import again, or leave it. |
+| Photos shows another date for this video | The date from the export is only in the file beside the video. |
 | Imported, but not in Photos yet | The file is stored. Choose **Try again** later. |
 | Photos cannot show this type | The file is in **Imported library** in Files. |
 | Unsafe path, Encrypted or Unpacks to far more than its size | Stube did not read this entry. |
@@ -67,7 +72,8 @@ At the end you see how every file in your selection was handled. **Save receipt*
 ## Limits
 
 - Photos shows the date of a video from the export, but not its place or caption yet. They are kept in the file beside it.
-- Photos that were in Stube before the import keep their details as they are.
+- Photos that were in Stube before the import keep the dates, places and captions they have. Only gaps are filled.
+- When someone shares an identical picture with you, Photos may show theirs, without the details added to yours.
 - A picture you deleted in Stube comes back when you import the same export again. One you hid is stored again, stays hidden and is reported as not in Photos yet.
 - Choose all parts together where you can. Albums with the same title from different places in the export can otherwise become one album. The preview says when it adds to an album you have.
 - While an album is being filled, do not share it in another tab: the people you share it with would see the pictures that are still being added.
