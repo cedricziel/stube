@@ -23,10 +23,21 @@ const CSRF = "urn:stube:problem:web:csrf-failed";
 export const isSignedOut = (error: unknown): boolean =>
   error instanceof ProblemError && (error.status === 401 || error.type === CSRF);
 
-const uuid = (id: string): string => id.slice(id.lastIndexOf(":") + 1);
+export const uuid = (id: string): string => id.slice(id.lastIndexOf(":") + 1);
 
 /** Files compares names without case. */
 export const nameKey = (name: string): string => name.normalize().toLowerCase();
+
+const withoutExtension = (name: string): string => name.replace(/(?<=.)\.[^.]*$/, "");
+
+/**
+ * The hash of the XMP file that Photos may read for the picture `name`, under either of its names;
+ * null when Files knows none, undefined when there is no such file.
+ */
+export function xmpBeside(folder: Folder, name: string): string | null | undefined {
+  const full = nameKey(`${name}.xmp`);
+  return folder.names.get(folder.names.has(full) ? full : nameKey(`${withoutExtension(name)}.xmp`));
+}
 
 /** `name` as Files takes it, with room for a piece of the hash and `.xmp`. */
 export function fileName(name: string): string {
@@ -43,7 +54,7 @@ export function fileName(name: string): string {
 }
 
 /** Whether only the person can see `folder`. An older server cannot say, which counts as no. */
-async function isPrivate(api: ApiAccess, folder: string, signal: AbortSignal): Promise<boolean> {
+export async function isPrivate(api: ApiAccess, folder: string, signal: AbortSignal): Promise<boolean> {
   try {
     const response = await send(api, `/api/files/v1/nodes/${uuid(folder)}?private_home_only=true`, {
       signal,
@@ -69,10 +80,15 @@ export async function listNames(
     const page = (await (
       await send(api, `/api/files/v1/folders/${uuid(folder)}/children?${query.toString()}`, { signal })
     ).json()) as {
-      items: readonly { name: string; blake3?: string | null }[];
+      items: readonly { name: string; blake3?: string | null; media_type?: string | null }[];
       next_cursor?: string | null;
     };
-    for (const item of page.items) names.set(nameKey(item.name), item.blake3 ?? null);
+    for (const { name, blake3, media_type } of page.items) {
+      names.set(nameKey(name), blake3 ?? null);
+      // Photos reads XMP by its type as well.
+      if (media_type === "application/rdf+xml" && !/\.xmp$/i.test(name))
+        names.set(nameKey(`${withoutExtension(name)}.xmp`), blake3 ?? null);
+    }
     cursor = page.next_cursor ?? null;
   } while (cursor);
   return names;

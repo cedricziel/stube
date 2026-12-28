@@ -12,7 +12,7 @@ A person who wants to leave their current cloud can download their photo library
 - The preview shows photos and videos, albums, what is already in Stube, what is left out and what needs attention.
 - Pictures go to a private folder in the person's home space. The export's details are written beside each picture as a standard XMP file.
 - Photos uses the details from such a file only where the picture has none of its own.
-- A second run of the same export adds only what is missing.
+- A second run of the same export adds only what is missing, also the details of pictures that are in Stube without them.
 
 ## Module or core
 
@@ -20,7 +20,7 @@ Module `photos`: its web client, and one rule in its metadata precedence. The pu
 
 ## REST and MCP
 
-`POST /api/photos/v1/assets/lookup` and `photos_lookup` answer one more field, `own`, from the same service and authorization check; the parity test covers both. Nothing else is added or changed. The client uses the existing uploads, `POST /api/files/v1/folders`, `POST /api/files/v1/files`, `POST /api/photos/v1/assets/lookup` and album routes, which keep their MCP counterparts, authorization checks and parity tests.
+`POST /api/photos/v1/assets/lookup` and `photos_lookup` answer one more field, `own`, from the same service and authorization check; the parity test covers both. Nothing else is added or changed. The client uses the existing uploads, `GET /api/photos/v1/assets/{id}`, `POST /api/files/v1/nodes/stat`, `POST /api/files/v1/folders`, `POST /api/files/v1/files`, `POST /api/photos/v1/assets/lookup` and album routes, which keep their MCP counterparts, authorization checks and parity tests.
 
 ## Entry points
 
@@ -38,7 +38,7 @@ XMP (ISO 16684-1) for the details, ZIP (APPNOTE, with ZIP64) for the archive, IE
 - Faces, comments, favourites, shared albums and sharing settings from the export.
 - An import job on the server, and importing after the page is closed.
 - Archives other than ZIP.
-- Changing details of photos that are already in Stube.
+- Replacing details, or an XMP file, of photos that are already in Stube.
 - Places and captions of videos in Photos. They are kept in the file beside the video.
 
 ## Capabilities

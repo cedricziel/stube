@@ -35,6 +35,8 @@ export function libraryServer() {
     others: new Map<string, string>(),
     /** The videos of Live Photos, and the hash of their photo. */
     clips: new Map<string, string>(),
+    /** The capture time Photos shows, by content hash. */
+    taken: new Map<string, string>(),
     /** Makes Live Photos of new files, as Photos does. */
     pairs: false,
     calls: [] as { route: string; body: unknown; key: string | null }[],
@@ -100,7 +102,20 @@ export function libraryServer() {
       if (state.pairs) pair(parent);
       return Response.json(node, { status: 201 });
     }
+    if (path === "/api/files/v1/nodes/stat")
+      return Response.json({ items: nodes.filter((n) => (body["ids"] as string[]).includes(n.id)), not_found: [] });
     const uuid = path.split("/")[5];
+    if (route.startsWith("GET /api/photos/v1/assets/")) {
+      const hash = [...state.library].find(([, asset]) => asset === uuid)?.[0];
+      const file = nodes.find((n) => n.blake3 === hash);
+      return file && hash
+        ? Response.json({
+            kind: /\.mp4$/i.test(file.name) ? "video" : "photo",
+            taken_at: state.taken.get(hash) ?? "2009-07-01T12:06:40Z",
+            source: { file: file.id },
+          })
+        : problem(404);
+    }
     const folder = nodes.find((n) => n.id.endsWith(`:${uuid ?? ""}`));
     if (path.startsWith("/api/files/v1/nodes/"))
       return folder && !seen(folder.id)
@@ -173,9 +188,25 @@ export function libraryServer() {
     const parent = nodes.find((n) => n.id === node.parent);
     return parent ? `${pathOf(parent)}/${node.name}` : node.name;
   };
+  /** Puts a file there that did not come from an import, and its photo into Photos. */
+  async function put(path: string, text: string): Promise<void> {
+    const parts = path.split("/");
+    const name = parts.pop() ?? "";
+    let parent = state.home;
+    for (const part of parts) {
+      let folder = nodes.find((n) => n.parent === parent && n.name === part);
+      if (!folder) nodes.push((folder = { id: id("files:folder"), parent, name: part, blake3: null, body: {} }));
+      parent = folder.id;
+    }
+    const blake3 = await blake3Hex(new Blob([text]));
+    blobs.set(blake3, text);
+    nodes.push({ id: id("files:file"), parent, name, blake3, body: {} });
+    if (!name.endsWith(".xmp")) state.library.set(blake3, `asset-${blake3}`);
+  }
   return {
     ...state,
     state,
+    put,
     api: { fetch } as ApiAccess,
     nodes,
     albums,

@@ -137,7 +137,7 @@ Every folder and file SHALL be created on the condition that only the person can
 
 ### Requirement: Originals and details
 
-The stored bytes SHALL equal the export's. Capture time, place and caption SHALL be stored in an XMP file beside the picture, created before it, which only fills gaps. An existing XMP file and existing photos SHALL NOT be changed. Both parts of a Live Photo SHALL be imported into one folder.
+The stored bytes SHALL equal the export's. Capture time, place and caption SHALL be stored in an XMP file beside the picture, created before it, which only fills gaps. An existing XMP file and the bytes of existing photos SHALL NOT be changed. Both parts of a Live Photo SHALL be imported into one folder.
 
 #### Scenario: The picture has no date
 
@@ -148,6 +148,30 @@ The stored bytes SHALL equal the export's. Capture time, place and caption SHALL
 
 - **WHEN** a person edits a caption in Stube and runs the same import again
 - **THEN** the edited caption stays
+
+### Requirement: Stored pictures get their details
+
+A picture of the export that the person has in their own home space, and that has details in the export but no XMP file, SHALL get the same XMP file beside it. The file SHALL be created only when only the person can see its folder and only when none is there. The preview SHALL say how many pictures get one. A picture whose details could not be added SHALL be named with the reason, and the client SHALL NOT then say that everything is done or already in Stube.
+
+#### Scenario: The details were in a damaged part
+
+- **WHEN** the first run had a picture but not the part with its JSON file, and the person imports all parts again
+- **THEN** the picture is not sent again, and its date, place and caption appear in Photos
+
+#### Scenario: From a phone backup
+
+- **WHEN** a phone backup stored the picture before
+- **THEN** an XMP file is created beside it in the backup folder, and the picture's bytes and name stay
+
+#### Scenario: An XMP file is there
+
+- **WHEN** another XMP file is already beside the stored picture
+- **THEN** it stays as it is, no other is created, and the preview and the end say that this picture does not have its details from the export
+
+#### Scenario: Denied where others can see the folder
+
+- **WHEN** the stored picture lies in a folder that another person can see
+- **THEN** no XMP file is created, the picture is named with that reason, and the other pictures are imported
 
 ### Requirement: Stored once, in every album
 
