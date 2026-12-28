@@ -7,7 +7,8 @@ All sample content in this guide is synthetic.
 ## Before you start
 
 - Use a computer. The Stube apps do not offer this.
-- Download every part of the export. You can leave the ZIP files packed.
+- Choose ZIP files when you request the export, and wait until every download is finished. You can leave the ZIP files packed.
+- Compare your files with the list of parts on the download page. Stube notices a gap in the numbers, but cannot know that the last part is missing.
 - Check in Files that you do not share your home space. Stube imports nothing while other people can see it.
 
 ## Import
@@ -28,15 +29,16 @@ All sample content in this guide is synthetic.
 
 Pictures in the trash of the export are left out. Archived pictures are imported like the others.
 
-**Already in Stube** counts pictures and videos that lie in your own space, for example from a phone backup. A picture that you see only because someone shares it with you is imported as your own copy, so it stays when the sharing ends. The preview says how many there are.
+**Already in Stube** counts pictures and videos that Stube stores in your own space, for example from a phone backup. Files on an external drive that is only connected to your space do not count, and are imported. A picture that you see only because someone shares it with you is imported as your own copy, so it stays when the sharing ends. The preview says how many there are.
 
 ## Before you delete the old library
 
 Do this only when the end says **Everything is done** and shows no red message.
 
-- **A ZIP file could not be read**: download that part again and import all parts together. What is already there is not stored twice.
+- **A part could not be read**: it is damaged, not completely downloaded, or not a ZIP file. Download it again and import all parts together. What is already there is not stored twice.
+- **A part is not in this selection**: the numbers of the other parts leave a gap. Choose all parts together.
 - **Files were not imported**: look them up under **Needs attention** or in the receipt.
-- **Descriptions fit no picture in this selection**: a part is probably missing.
+- **Descriptions certainly fit no picture**: a part may be missing. When you chose all parts, the export cut off a long name and Stube cannot tell which picture is meant. The picture is imported without these details.
 - **Some items are not done yet**: choose **Try again**. Photos may still be working on them.
 
 Even then, look through **Needs attention**: those items are in Stube, but may lack a date, a place or a caption.
@@ -47,13 +49,17 @@ Choose **Continue**. When your session has ended, reload the page and sign in fi
 
 ## The receipt
 
-At the end you see how every file in the export was handled. **Save receipt** stores the list on your computer. These need attention:
+At the end you see how every file in your selection was handled. **Save receipt** stores the list on your computer. These need attention:
 
 | Note | What it means |
 | --- | --- |
 | No details found in the export | The picture is imported. Its date comes from the picture or its file. |
-| No picture for these details | A part of the export is probably missing. Choose all parts together. |
+| No picture certainly fits these details | A part may be missing, or a long name is cut off. |
 | This ZIP could not be read | The ZIP file is damaged or incomplete. Download it again. |
+| This download is not finished | Finish the download, then choose all parts together. |
+| Stube reads only ZIP files | Request the export as ZIP files, or unpack this one and choose the folder. |
+| Left out because … is in the trash of the export | A Live Photo's video or an edited copy of a picture you had deleted. |
+| Stube does not know this type | The file is left out. Keep it elsewhere if you need it. |
 | Imported, but not in Photos yet | The file is stored. Choose **Try again** later. |
 | Photos cannot show this type | The file is in **Imported library** in Files. |
 | Unsafe path, Encrypted or Unpacks to far more than its size | Stube did not read this entry. |
@@ -69,6 +75,7 @@ At the end you see how every file in the export was handled. **Save receipt** st
 - Times from the export are in UTC.
 - Favourites, people, comments and sharing are not carried over.
 - Only folders and ZIP files can be read.
+- Stube never says that an export is complete, only that everything in your selection was handled.
 
 ## Make the capture again
 
