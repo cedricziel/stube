@@ -105,6 +105,11 @@ Trashing or restoring a folder SHALL be followed by `trashed` or `restored` even
 - **WHEN** a folder is trashed and restored before its subtree job ran
 - **THEN** the files below it end with `restored` events with `live: true`, and none is left trashed for subscribers
 
+#### Scenario: Restore still open while the job runs
+
+- **WHEN** a folder's restore, or the trash or restore of a folder above it or a file below it, is not committed yet when the subtree job starts
+- **THEN** the job waits for it, and the last event of each file says whether the file is live
+
 ### Requirement: Snapshot source for files
 
 Files SHALL contribute a `SnapshotSource` for `dev.stube.files.file` that pages every live file of the household, managed and external, in a stable order, with record data equal to the `created` event data, so subscribers declaring `backfill: true` receive existing files before live events. Trashed files SHALL NOT appear in snapshots.

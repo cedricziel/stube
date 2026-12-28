@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
@@ -28,6 +28,9 @@ pub const KIND: &str = "files.subtree-sync";
 
 /// The most nodes one batch publishes and commits.
 pub const BATCH: usize = 500;
+
+/// How long one transaction waits for older ones.
+const SETTLE: Duration = Duration::from_secs(2);
 
 /// What a `files.subtree-sync` run walks: the folder whose subtree changed, from the file
 /// id `after` so a retry resumes where the last committed batch stopped.
@@ -99,7 +102,7 @@ pub async fn step(
     request: &SyncRequest,
     limit: usize,
 ) -> Result<Option<Uuid>, Problem> {
-    let mut tx = ctx.begin(scope).await?;
+    let mut tx = begin_settled(ctx, scope).await?;
     let Some(chain) = Chain::load(&mut tx, request.folder).await? else {
         // The folder was purged before the job ran; its files are gone too.
         tx.commit().await?;
@@ -150,6 +153,35 @@ pub async fn step(
     }
     tx.commit().await?;
     Ok((rows.len() == limit).then(|| ids[ids.len() - 1]))
+}
+
+/// A transaction in which every transaction with a lower ID has ended.
+///
+/// Events are delivered in the order of these IDs. What this one reads therefore includes
+/// every trash and restore whose events come before its own, also one that was still open
+/// when the job started and enqueued no job because this one was queued. A later change
+/// enqueues a job that is not claimed before the change is committed, so its events follow.
+///
+/// It holds no row while it waits, and starts again after [`SETTLE`] so that no transaction
+/// stays open for long.
+async fn begin_settled(ctx: &ModuleCtx, scope: &TxScope) -> Result<HouseholdTx, Problem> {
+    loop {
+        let mut tx = ctx.begin(scope).await?;
+        let started = Instant::now();
+        while started.elapsed() < SETTLE {
+            let settled: bool = sqlx::query_scalar(
+                "SELECT pg_snapshot_xmin(pg_current_snapshot()) >= pg_current_xact_id()",
+            )
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+            if settled {
+                return Ok(tx);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tx.rollback().await?;
+    }
 }
 
 /// Queues the search update of the folder `id` at the version the sync just gave it.
