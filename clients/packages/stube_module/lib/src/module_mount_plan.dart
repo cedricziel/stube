@@ -108,6 +108,7 @@ final class ModuleMountPlan {
     HostTheme theme = const HostTheme(),
     bool uploadsPending = false,
     bool folderArchives = false,
+    String? linkKey,
   }) => HostPageConfig(
     moduleId: moduleId,
     moduleVersion: moduleVersion,
@@ -118,6 +119,7 @@ final class ModuleMountPlan {
     theme: theme,
     uploadsPending: uploadsPending,
     folderArchives: folderArchives,
+    linkKey: linkKey,
   );
 
   static String _path(String path) {

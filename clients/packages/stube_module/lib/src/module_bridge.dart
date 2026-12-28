@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'contract.dart';
+import 'module_navigation_policy.dart';
 import 'module_routes.dart';
 import 'object_opener.dart';
 import 'upload_claims.dart';
@@ -63,6 +64,7 @@ final class ModuleBridgeHandlers {
     this.onSaveObject,
     this.onProgress,
     this.onTakeUploads,
+    this.onOpenLink,
   });
 
   /// Whether the web session the page read from `GET /bff/session` belongs to
@@ -135,6 +137,10 @@ final class ModuleBridgeHandlers {
   /// answers `failed`. A null callback answers `unavailable`, so a page never
   /// believes it has claims.
   final List<UploadClaim> Function()? onTakeUploads;
+
+  /// `links.open`: a person tapped a link to one number (`tel:`) or one mail
+  /// address (`mailto:`) in the page.
+  final void Function(Uri uri)? onOpenLink;
 }
 
 /// The app's end of the `StubeBridge` channel for one module.
@@ -152,6 +158,7 @@ final class ModuleBridge {
     required this.moduleId,
     required this._handlers,
     required this._run,
+    this._linkKey,
     this.closeAnswerTimeout = const Duration(seconds: 5),
   });
 
@@ -163,6 +170,9 @@ final class ModuleBridge {
 
   final ModuleBridgeHandlers _handlers;
   final Future<void> Function(String script) _run;
+
+  /// The page's [HostPageConfig.linkKey]. Without one no link opens.
+  final String? _linkKey;
   final _unavailable = <String, int>{};
   final _closeAnswers = <String, Completer<bool>>{};
   var _tokens = 0;
@@ -378,6 +388,16 @@ final class ModuleBridge {
         if (!open(_text(args, 'moduleId', max: 64), path)) {
           _unavailableHere(method);
         }
+      case 'links.open':
+        final open = _window(_handlers.onOpenLink, method);
+        final url = _text(args, 'url', max: 512);
+        if (!_ready || _linkKey == null || args['key'] != _linkKey) {
+          throw const _Refusal('denied', 'Only a tapped link opens');
+        }
+        if (!ModuleNavigationPolicy.reachesOnePerson(url)) {
+          throw const _Refusal('invalid-argument', 'Not one number or address');
+        }
+        open(Uri.parse(url));
       case 'objects.save':
         final save = _window(_handlers.onSaveObject, method);
         if (!_ready) {

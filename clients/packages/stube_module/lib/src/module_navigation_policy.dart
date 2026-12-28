@@ -19,7 +19,8 @@ enum ModuleNavigationVerdict {
 /// quietly. The handoff endpoint is never opened anywhere, since a link
 /// cannot carry the code and the browser must not see the handoff. Anything
 /// that is not `http` or `https`, or that carries credentials in the URL, is
-/// refused.
+/// refused: a navigation does not say whether a person asked for it, so calls
+/// and mails go through the bridge ([reachesOnePerson]).
 final class ModuleNavigationPolicy {
   /// Creates the policy for the server at [origin].
   ModuleNavigationPolicy({required Uri origin})
@@ -54,6 +55,16 @@ final class ModuleNavigationPolicy {
     if (_isSignIn(segments)) return toBrowser;
     return ModuleNavigationVerdict.allow;
   }
+
+  /// Whether [url] is a number to call or one address to write to. A mail link
+  /// could also name other recipients and a text, so it is not taken with a
+  /// query.
+  static bool reachesOnePerson(String url) => _reaches.hasMatch(url);
+
+  static final _reaches = RegExp(
+    '^(?:tel:(?:[0-9+*-]|%2B|%23|%2A)+|mailto:[^/?#;,&@]+@[^/?#;,&@]+)\$',
+    caseSensitive: false,
+  );
 
   /// Whether [uri] is on the server's origin.
   bool isSameOrigin(Uri uri) =>

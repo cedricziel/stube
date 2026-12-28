@@ -120,6 +120,17 @@ void main() {
     expect(opened, isEmpty);
   });
 
+  test('a_script_a_frame_or_a_redirect_starts_no_call_or_mail', () async {
+    await install();
+
+    for (final url in ['tel:+4912345', 'mailto:ada@example.test']) {
+      for (final main in [true, false]) {
+        expect(await go(url, main: main), NavigationDecision.prevent);
+      }
+    }
+    expect(opened, isEmpty);
+  });
+
   test('unsupported_schemes_are_refused_not_launched', () async {
     await install();
 
@@ -127,7 +138,8 @@ void main() {
       'javascript:alert(1)',
       'intent://x#Intent;end',
       'file:///etc/passwd',
-      'tel:+4912345',
+      'sms:+4912345',
+      'whatever:x',
       'data:text/html,hi',
     ]) {
       expect(await go(url), NavigationDecision.prevent, reason: url);

@@ -461,7 +461,7 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 
 #### Scenario: Unsupported scheme
 
-- **WHEN** a module page navigates to a `javascript:`, `data:`, `file:`, `intent:`, `tel:` or `mailto:` URL, or to a URL that carries credentials
+- **WHEN** a module page navigates to a `javascript:`, `data:`, `file:`, `intent:` or `sms:` URL, or to a URL that carries credentials
 - **THEN** the webview refuses it and nothing else opens
 
 #### Scenario: Handoff URL stays in the webview's own request
@@ -473,6 +473,26 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 
 - **WHEN** the server answers the webview 401 from its own origin after the app's session family was revoked
 - **THEN** the webview's cookies are cleared, its page is blank and the app shows "Sign in again"; a 401 from another origin changes nothing
+
+### Requirement: Calls and mails open the phone's own app
+
+When a person taps, or activates with a key, a `tel:` or `mailto:` link of the module's own page that holds one number or one address and nothing else, the app SHALL open it with the platform's own app and SHALL keep the webview on the module. A script, a frame or a redirect SHALL NOT be able to open one.
+
+#### Scenario: Call or write to a person
+
+- **WHEN** a person taps a `tel:` or `mailto:` link of a module page
+- **THEN** the webview stays on the module and the phone's own app opens with that number or address
+- **AND** a link that carries more than a number or one address is refused and nothing opens
+
+#### Scenario: Script starts a call
+
+- **WHEN** a script clicks such a link, navigates to one or asks the app's bridge without the key of the page, or a frame or a redirect leads to one
+- **THEN** nothing opens and the webview stays on the module
+
+#### Scenario: Link that asks for a new window
+
+- **WHEN** a person taps a link with `target="_blank"` to another site
+- **THEN** the site opens in the platform browser, on iPhone as on Android, and the webview stays on the module
 
 ### Requirement: Background surfaces stay alive
 
