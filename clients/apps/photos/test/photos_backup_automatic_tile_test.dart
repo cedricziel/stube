@@ -283,39 +283,49 @@ void main() {
     expect(asked, isEmpty, reason: 'nothing was asked of the system');
   });
 
-  testWidgets('a_control_replaced_during_a_save_leaves_a_switch_that_works', (
-    tester,
-  ) async {
-    final policy = Completer<BackupPolicy>();
-    var asking = false;
-    final first = AutomaticBackupControl(
-      switchFile: file,
-      uploads: uploads,
-      accountKey: _key,
-      policy: () {
-        asking = true;
-        return policy.future;
-      },
-      wanted: (_) async => true,
-      tasks: BackgroundTasks(),
-    );
-    Widget tile(AutomaticBackupControl control) => MaterialApp(
-      theme: StubeTheme.light(),
-      home: Scaffold(body: AutomaticBackupSwitchTile(control: control)),
-    );
-    await tester.pumpWidget(tile(first));
-    await applied(tester);
-    await tester.tap(find.byType(Switch));
-    await settleOrFail(tester, done: () => asking, what: 'the save to be held');
+  for (final fails in [false, true]) {
+    testWidgets('a_control_replaced_during_a_save_leaves_a_switch_that_works_'
+        'and_the_old_save_${fails ? 'failing' : 'ending'}_changes_nothing', (
+      tester,
+    ) async {
+      final policy = Completer<BackupPolicy>();
+      var asking = false;
+      final first = AutomaticBackupControl(
+        switchFile: file,
+        uploads: uploads,
+        accountKey: _key,
+        policy: () {
+          asking = true;
+          return policy.future;
+        },
+        wanted: (_) async => true,
+        tasks: BackgroundTasks(),
+      );
+      Widget tile(AutomaticBackupControl control) => MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(body: AutomaticBackupSwitchTile(control: control)),
+      );
+      await tester.pumpWidget(tile(first));
+      await applied(tester);
+      await tester.tap(find.byType(Switch));
+      await settleOrFail(tester, done: () => asking, what: 'the save held');
 
-    // Signing in again gives the screen the new sign-in's control.
-    await tester.pumpWidget(tile(control()));
-    await applied(tester);
+      // Signing in again gives the screen the new sign-in's control.
+      await tester.pumpWidget(tile(control()));
+      await applied(tester);
+      expect(shownOn(tester), isTrue, reason: 'the choice was saved');
 
-    expect(shownOn(tester), isTrue, reason: 'the choice was saved');
-    policy.complete(const BackupPolicy());
-    await tester.runAsync(pumpEventQueue);
-  });
+      fails
+          ? policy.completeError(StateError('no policy'))
+          : policy.complete(const BackupPolicy());
+      await tester.runAsync(pumpEventQueue);
+      await applied(tester);
+
+      expect(shownOn(tester), isTrue);
+      expect(await tester.runAsync(file.isOn), isTrue);
+      expect(_note, findsNothing, reason: 'the old answer is dropped');
+    });
+  }
 
   testWidgets(
     'the_switch_waits_for_the_answer_before_it_can_be_flipped_again',
