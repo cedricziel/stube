@@ -1628,7 +1628,7 @@ pub(crate) mod tests {
         blobs: Arc<dyn Blobs>,
     ) -> ModuleCtx {
         context_with_config(
-            serde_json::Value::Null,
+            crate::test_support::pairing_off(),
             db,
             content,
             modules,
@@ -3338,7 +3338,7 @@ pub(crate) mod tests {
         modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
     ) -> IdentifyRun {
         run_identify_with(
-            serde_json::Value::Null,
+            crate::test_support::pairing_off(),
             db,
             home,
             asset,

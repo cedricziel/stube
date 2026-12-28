@@ -287,11 +287,28 @@ pub(crate) mod tests {
         let db = test_db.db();
         let home = household(db, "A").await;
         let (still, video) = seeded(db, home).await;
-        let cell = context(db, json!({}), Arc::new(JobsRecorder::default()));
+        let cell = context(
+            db,
+            json!({"live_photos_pairing": false}),
+            Arc::new(JobsRecorder::default()),
+        );
 
         assert!(matches!(run(&cell, home, &[still]).await, JobOutcome::Done));
 
         assert_eq!(stored(db, home, video).await, None);
+    }
+
+    #[tokio::test]
+    async fn pair_job_pairs_without_any_setting() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let (still, video) = seeded(db, home).await;
+        let cell = context(db, json!({}), Arc::new(JobsRecorder::default()));
+
+        assert!(matches!(run(&cell, home, &[still]).await, JobOutcome::Done));
+
+        assert_eq!(stored(db, home, video).await, Some(still));
     }
 
     #[tokio::test]
@@ -417,7 +434,7 @@ pub(crate) mod tests {
         with_duplicates.extend_from_slice(&seeds[..3]);
 
         let off = Arc::new(JobsRecorder::default());
-        let cell = context(db, json!({}), off.clone());
+        let cell = context(db, json!({"live_photos_pairing": false}), off.clone());
         let mut tx = begin(db, home).await;
         enqueue_pair(cell.get().unwrap(), &mut tx, &with_duplicates)
             .await
