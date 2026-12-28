@@ -568,11 +568,15 @@ fn device_setup_request() -> Schema {
     )
 }
 
-/// The link that sets up the device, and when it stops working.
+/// The link that sets up the device, also as a QR code, and when it stops working.
 fn created_device_setup() -> Schema {
     object(
-        &[("url", inline(text())), ("expires_at", inline(text()))],
-        &["url", "expires_at"],
+        &[
+            ("url", inline(text())),
+            ("qr_svg", inline(text())),
+            ("expires_at", inline(text())),
+        ],
+        &["url", "qr_svg", "expires_at"],
     )
 }
 

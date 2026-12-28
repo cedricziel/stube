@@ -8,6 +8,9 @@ pub(crate) mod apple;
 use std::fmt;
 use std::sync::Arc;
 
+use qrcode::QrCode;
+use qrcode::render::svg;
+use qrcode::types::QrError;
 use stube_db::{Db, DbError, InstanceTx};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::{AccountId, HouseholdId, Problem, Role, SessionId};
@@ -105,6 +108,8 @@ impl<'a> NewSetup<'a> {
 pub struct CreatedSetup {
     /// `<public_url>/device-setup#<token>`.
     pub url: String,
+    /// The link as a QR code, an SVG image.
+    pub qr_svg: String,
     /// When it stops working.
     pub expires_at: OffsetDateTime,
 }
@@ -181,6 +186,9 @@ pub enum DeviceSetupError {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] DbError),
+    /// The link could not be drawn as a QR code.
+    #[error("could not draw the link")]
+    Code(QrError),
     /// The operating system's random number generator failed.
     #[error(transparent)]
     Random(#[from] RandomError),
@@ -398,8 +406,11 @@ impl DeviceSetups {
         let mut url = self.public_url.clone();
         url.set_path("/device-setup");
         url.set_fragment(Some(token.expose()));
+        // A link this short always fits.
+        let code = QrCode::new(url.as_str()).map_err(DeviceSetupError::Code)?;
         Ok(CreatedSetup {
             url: url.into(),
+            qr_svg: code.render::<svg::Color<'_>>().build(),
             expires_at,
         })
     }

@@ -139,6 +139,12 @@ The device calls the file unsigned, because a home server has no certificate tha
 knows. Check that the server address in it is yours. Photos and Files are not part of
 the setup: they have their own Stube apps.
 
+To set up an iPhone or iPad from a computer, open **Contacts** on the web there, choose
+**Connect a phone** and then **Set up another device**. Name the device and choose
+**Show code**. Scan the code with the device's camera, open it in Safari and go on with
+step 3. The code works once and for 10 minutes. Do not show it to anyone else, because it
+connects a device to your account.
+
 To remove the setup, remove the profile in the same place on the device. Its accounts and
 their data leave the device with it. To stop a device that you do not have, choose
 **Disconnect** in **Connected phones**. It then gets no new data, but what it already

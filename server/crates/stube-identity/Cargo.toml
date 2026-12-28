@@ -27,6 +27,7 @@ http = { workspace = true }
 if-addrs = { workspace = true }
 ipnet = { workspace = true, features = ["serde"] }
 p256 = { workspace = true, default-features = false, features = ["ecdsa", "std"] }
+qrcode = { workspace = true, default-features = false, features = ["svg"] }
 reqwest = { workspace = true, default-features = false, features = ["rustls-no-provider"] }
 rsa = { workspace = true, features = ["pkcs1v15"] }
 rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12"] }
@@ -53,6 +54,7 @@ zeroize.workspace = true
 [dev-dependencies]
 http-body-util = { workspace = true }
 quick-xml.workspace = true
+rqrr = { workspace = true, default-features = false }
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-authz.workspace = true

@@ -8,7 +8,7 @@ Identity serves the sign-in pages under a strict policy: scripts and forms from 
 
 ### D1. The link holds a token, and redeeming it makes the password
 
-`POST /api/v1/me/device-setups` takes `{ "name", "apps", "replaces"?, "session"? }` and answers 201 with `{ "url", "expires_at" }`. It asks for the same recent sign-in from a first-party app as creating an app password does. The URL is `<public_url>/device-setup#<token>`, with 256 random bits. Only the SHA-256 hash is stored.
+`POST /api/v1/me/device-setups` takes `{ "name", "apps", "replaces"?, "session"? }` and answers 201 with `{ "url", "qr_svg", "expires_at" }`. It asks for the same recent sign-in from a first-party app as creating an app password does. The URL is `<public_url>/device-setup#<token>`, with 256 random bits. Only the SHA-256 hash is stored.
 
 Redeeming runs in one transaction: it marks the row as used if it is not yet (`UPDATE … RETURNING`, so of two attempts only one wins), checks access again and inserts the app password. A failure rolls everything back and the link still works. No password exists before that moment, and none is stored readable after it.
 
@@ -106,7 +106,7 @@ On the web the link opens in the same tab. Hub shows the form as its own page on
 
 ### D11. QR code
 
-The web shows the link as a QR code after the same form, for **another phone or tablet**. The server draws it as an SVG and returns it as `qr_svg` beside `url`, with the `qrcode` crate without its image features. The code stays on the screen until it expires or the dialog closes. Hub does not show one.
+The web shows the link as a QR code after the same form, for **another phone or tablet**. The server draws it as an SVG and returns it as `qr_svg` beside `url`, with the `qrcode` crate without its image features. The code stays on the screen until it expires or the dialog closes, and the list of connected phones is then read again. The name starts empty, because a guessed one could replace the connection of another phone. Hub does not show a code.
 
 ### D12. Android
 

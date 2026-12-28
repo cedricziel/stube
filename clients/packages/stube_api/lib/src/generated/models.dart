@@ -2252,17 +2252,27 @@ class CreateTaskList {
 }
 
 class CreatedDeviceSetup {
-  const CreatedDeviceSetup({required this.expiresAt, required this.url});
+  const CreatedDeviceSetup({
+    required this.expiresAt,
+    required this.qrSvg,
+    required this.url,
+  });
 
   factory CreatedDeviceSetup.fromJson(Map<String, dynamic> json) =>
       CreatedDeviceSetup(
         expiresAt: json['expires_at'] as String,
+        qrSvg: json['qr_svg'] as String,
         url: json['url'] as String,
       );
 
   final String expiresAt;
+  final String qrSvg;
   final String url;
-  Map<String, dynamic> toJson() => {'expires_at': expiresAt, 'url': url};
+  Map<String, dynamic> toJson() => {
+    'expires_at': expiresAt,
+    'qr_svg': qrSvg,
+    'url': url,
+  };
 }
 
 /// A link as its creation returns it: the only time the token appears.
