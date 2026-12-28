@@ -562,21 +562,32 @@ export function folderArchive(
   });
 }
 
+export interface SavedVersion {
+  readonly version: number;
+  readonly replaced_at: string;
+  readonly size: number;
+  readonly saved_at?: string | null;
+  readonly saved_by?: string | null;
+}
+
 export interface FileVersions {
   readonly content_etag: string;
-  readonly previous: {
-    readonly version: number;
-    readonly replaced_at: string;
-    readonly size: number;
-  } | null;
+  readonly previous: SavedVersion | null;
+  /** Newest first. Absent from a server that keeps one previous save only. */
+  readonly items?: readonly SavedVersion[];
+  readonly next_cursor?: string | null;
+  /** Every earlier save of this file is kept. */
+  readonly keeps_all?: boolean;
 }
 
 export function versions(
   api: ApiAccess,
   id: string,
   signal: AbortSignal,
+  cursor?: string,
 ): Promise<FileVersions> {
-  return get(api, `${BASE}/files/${pathId(id)}/versions`, signal);
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  return get(api, `${BASE}/files/${pathId(id)}/versions${query}`, signal);
 }
 
 export async function restoreVersion(

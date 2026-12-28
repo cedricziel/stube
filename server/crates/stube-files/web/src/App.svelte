@@ -49,7 +49,6 @@
   import FolderDownload from "./FolderDownload.svelte";
   import Details from "./Details.svelte";
   import SyncReport from "./SyncReport.svelte";
-  import PreviousSave from "./PreviousSave.svelte";
   import {
     Formats,
     type SortKey,
@@ -1984,17 +1983,21 @@
             <SyncReport {ctx} {formats} id={item.id} label={labelOf(item)} />
           {/key}
         {/if}
-        {#if item.kind === "file" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
+        {#if item.kind === "file" && item.origin === "managed"}
           {#key item.id}
-            <PreviousSave
-              {ctx}
-              {formats}
-              id={item.id}
-              name={item.name}
-              refresh={() => {
-                if (shownFolder) refreshFolder(shownFolder);
-              }}
-            />
+            {#await import("./SaveHistory.svelte") then { default: SaveHistory }}
+              <SaveHistory
+                {ctx}
+                {formats}
+                id={item.id}
+                name={item.name}
+                refresh={() => {
+                  if (shownFolder) refreshFolder(shownFolder);
+                }}
+              />
+            {:catch}
+              <p role="status">Could not load earlier saves.</p>
+            {/await}
           {/key}
         {/if}
       {/snippet}
