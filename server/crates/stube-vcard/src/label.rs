@@ -55,6 +55,7 @@ pub(crate) fn spelled(text: &str) -> Option<String> {
     let lower = match text.to_lowercase().as_str() {
         "" => return None,
         "cell" => "mobile".to_owned(),
+        "homepage" => return Some("Home page".to_owned()),
         "homefax" => "home fax".to_owned(),
         "workfax" => "work fax".to_owned(),
         other => other.to_owned(),

@@ -228,6 +228,16 @@ mounted, `invalid-argument` for something that is not a global id, and
 after the session ended, the household changed or the host was disposed opens
 nothing.
 
+A link in the page with `target="_blank"` opens like any other link to that address,
+because the page never gets a second window: the bridge drops the target, and the
+navigation policy sends other sites to the platform browser.
+
+A `tel:` link with one number or a `mailto:` link with one address opens the phone's
+own app, but only after a real tap or key press on it. A navigation does not say who
+asked for it, so the policy refuses both there, also for scripts, frames and redirects.
+Instead `host.js` posts `links.open` with a key that it takes out of the page before the
+bundle loads.
+
 `ctx.progress` shows a running task, such as a Files upload, in the app, so the
 person sees it while using any other destination. Three parts, none of which
 belongs to one view:

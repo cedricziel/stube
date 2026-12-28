@@ -37,6 +37,46 @@ void main() {
     }
   });
 
+  test('a_call_or_mail_reaches_one_person_and_never_by_navigation', () {
+    for (final url in [
+      'tel:+12025550100',
+      'tel:%2B12025550100',
+      'TEL:030555%23',
+      'mailto:ada@example.test',
+      'mailto:ada%2Bhome@example.test',
+    ]) {
+      expect(ModuleNavigationPolicy.reachesOnePerson(url), isTrue, reason: url);
+      expect(main(url), ModuleNavigationVerdict.refuse, reason: url);
+      expect(frame(url), ModuleNavigationVerdict.refuse, reason: url);
+    }
+  });
+
+  test('a_mail_link_carries_only_an_address', () {
+    for (final url in [
+      'mailto:ada@example.test?bcc=eve@example.test',
+      'mailto:?to=eve@example.test',
+      'mailto:ada@example.test#x',
+      'mailto:',
+      'tel:',
+      'tel:+1?x=1',
+      'tel:+1;phone-context=example.test',
+      'tel://+12025550100',
+      'mailto://ada@example.test',
+      'sms:+12025550100',
+      'intent://call#Intent;scheme=tel;end',
+      'javascript:alert(1)',
+      'https://example.test',
+    ]) {
+      expect(
+        ModuleNavigationPolicy.reachesOnePerson(url),
+        isFalse,
+        reason: url,
+      );
+      if (url.startsWith('https')) continue;
+      expect(main(url), ModuleNavigationVerdict.refuse, reason: url);
+    }
+  });
+
   test('sign_in_and_account_pages_open_in_platform_browser', () {
     for (final path in [
       '/login',
@@ -123,8 +163,6 @@ void main() {
       'file:///etc/passwd',
       'content://media/external/images/1',
       'intent://scan#Intent;scheme=zxing;end',
-      'mailto:a@example.test',
-      'tel:+4912345',
       'sms:+4912345',
       'ftp://home.example.test/x',
       'ws://home.example.test/x',

@@ -250,6 +250,42 @@ void main() {
     expect(page.pages, isEmpty);
   });
 
+  test('only_the_key_in_the_page_opens_a_call', () async {
+    final host = make();
+    await host.open();
+    await settle();
+    final key = RegExp('"linkKey":"([^"]{22,})"')
+        .firstMatch(page.pages.last.html);
+    post({
+      'id': 1,
+      'method': 'session.verify',
+      'args': {
+        'accountId': fixtureAccountId,
+        'householdId': fixtureHouseholdId,
+      },
+    });
+    post({
+      'id': 2,
+      'method': 'ready',
+      'args': {'route': '/'},
+    });
+    await settle();
+    for (final (id, proof) in [(3, 'guess'), (4, key![1])]) {
+      post({
+        'id': id,
+        'method': 'links.open',
+        'args': {'url': 'tel:+4912345', 'key': proof},
+      });
+      await settle();
+      expect(opened, hasLength(id - 3));
+    }
+
+    final other = make();
+    await other.open();
+    await settle();
+    expect(page.pages.last.html, isNot(contains(key[1]!)));
+  });
+
   test('navigation_is_confined_to_the_page_and_the_platform_browser', () async {
     final host = make();
     await host.open();

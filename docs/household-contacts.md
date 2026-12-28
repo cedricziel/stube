@@ -1,20 +1,32 @@
-# Try a shared number on two phones
+# Household contacts
+
+Everyone in the household except guests sees, changes and deletes the same
+contacts, in Stube on the web, in Hub and on a connected phone. Stube does not
+read a phone’s personal address book, and it cannot tell when a private contact
+was saved to **Household** on purpose.
+
+## Find a contact
+
+Open **Contacts** on the web desktop or in Hub. If you signed in to Hub before
+Contacts became available, its tab says **Sign in again**. Choose it to give Hub
+access to your contacts.
+
+Contacts are sorted by name. A title such as "Dr." does not count. Search finds a name, a company, an email address or
+any of the phone numbers. A number is found with or without its spaces,
+parentheses and dashes.
+
+Choose a contact to see everything a phone saved with it: numbers, emails and
+addresses with their labels, birthday, company, job title and notes, and further
+values such as a nickname or a website. Tap a number to call it and an email
+address to write to it. A website opens in the browser. **Saved by another app** means
+that the contact holds a value that Stube keeps but cannot read.
+
+Choose **More actions → Refresh** to see a change from another device.
+
+## Try it on two phones
 
 Use two test accounts in the same disposable household and synthetic contacts.
-Every member except guests can read, change and delete every card in
-**Household**. Keep your personal account as the default destination.
-Stube cannot distinguish a private card deliberately saved to Household.
-
-## Find a number in Stube
-
-If you signed in to Hub before Contacts became available, its tab says
-**Sign in again**. Choose it to give Hub access to your contacts.
-
-With Contacts enabled, open **Contacts** on the web desktop or in Hub.
-Search by name or number. Spaces, parentheses and dashes in a number
-do not affect the search. Only the first number on each card appears.
-Choose **Refresh** to see a change from another device. Stube does not
-read your phone’s personal address book.
+Keep your personal account as the default destination.
 
 For a cross-client check, repeat the search after step 2 below on web and
 in Hub. Verify that **Private test** never appears. Change the second
@@ -24,8 +36,8 @@ disappear. Use a disposable household for this role change.
 ## Share or correct a number
 
 Choose **New contact**, enter a name and a number, then choose **Share
-contact**. Use **Edit** beside a name and **Save number** to change its
-first number. If another member changed the card first, check the refreshed
+contact**. Open a contact, choose **Edit number** and then **Save number** to
+change its first number. If another member changed the card first, check the refreshed
 number before editing again. Use **Retry save** after a connection loss
 to repeat the same request safely. Use CardDAV for other fields, encoded
 numbers, import and export.
@@ -33,8 +45,8 @@ numbers, import and export.
 On a separate trial, create **Shop test** on web, correct it in Hub as
 another member, then refresh web and export through CardDAV. Check for one
 corrected entry. The matching operations are GET and POST
-`/api/contacts/v1/cards` and PUT `/api/contacts/v1/cards/phone`, or
-`contacts_list_cards`, `contacts_create_card` and `contacts_update_phone`.
+`/api/contacts/v1/cards`, GET `/api/contacts/v1/cards/{name}` and PUT `/api/contacts/v1/cards/phone`, or
+`contacts_list_cards`, `contacts_get_card`, `contacts_create_card` and `contacts_update_phone`.
 Use the current `href` and `revision` from the list when correcting a number.
 Use one fresh idempotency key per change and keep it for retries.
 

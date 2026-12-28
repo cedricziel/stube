@@ -229,6 +229,10 @@ What a person typed outlives a conflict, a lost connection and a 401; only 403, 
 own route (`/form`), so Back in Hub and on a phone returns to the month, and `mayLeave` asks before anything typed is dropped.
 To close such a view, call `ctx.navigate` with the route behind it and `replace: true`: the compact shell and Hub take that as a step back, so nothing is left for Back to stop at. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
 
+## Household contacts
+
+Contacts runs the same bundle in the shell and Hub. The route names the open contact (`/contact/<name>`). From 720 pixels it is beside the list, below that in its place, where an arrow key only moves the focus and Enter opens. Read the list from the server in pages while scrolling and search there too, never in the loaded rows. Clear names, details and the search on 401, 403 and session end. `tel:` and `mailto:` links leave Hub only through `ModuleNavigationPolicy`, with a number or one address and nothing else. Run `make web` and `pnpm exec vitest run --project contacts`, and `pnpm exec vitest run --project module-host-page-e2e contacts`.
+
 ## Household shopping
 
 The Tasks web window uses the shell session. Show one list at a time with quick and weekly tasks together. Select by stable list ID and preserve the original Shopping and Chores links after renames. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.
