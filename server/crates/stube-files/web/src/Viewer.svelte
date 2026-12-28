@@ -71,6 +71,8 @@
       }
       ctx.window.setTitle(node.name);
       let preview = node.available ? previewOf(node.media_type) : null;
+      // Without a viewer of its own the browser would leave the frame empty.
+      if (preview === "pdf" && !navigator.pdfViewerEnabled) preview = null;
       const buffered = preview !== "audio" && preview !== "video";
       const limit = preview === "text" ? LIMIT.text : LIMIT.buffered;
       if (buffered && (node.size ?? 0) > limit) preview = null;
@@ -92,8 +94,11 @@
           preview,
           body: await response.text(),
         } as const;
-      const blob = await response.blob();
+      let blob = await response.blob();
       if (signal.aborted) return null;
+      // What is framed is typed here, never by the file or the server.
+      if (preview === "pdf")
+        blob = new Blob([blob], { type: "application/pdf" });
       url = URL.createObjectURL(blob);
       return { kind: "file", node, preview, body: url } as const;
     })().then(
@@ -110,6 +115,14 @@
       if (url) URL.revokeObjectURL(url);
     };
   });
+
+  /** A page whose policy allows no frames refuses the PDF's: offer the download instead. */
+  function onrefused(event: SecurityPolicyViolationEvent): void {
+    if (shown.kind !== "file" || shown.preview !== "pdf") return;
+    if (event.violatedDirective !== "frame-src") return;
+    if (event.blockedURI.startsWith("blob"))
+      shown = { ...shown, preview: null, body: null };
+  }
 
   /**
    * Saves the file. A host with its own save dialog gets the id and nothing else, and no bytes
@@ -140,6 +153,8 @@
     }
   }
 </script>
+
+<svelte:document onsecuritypolicyviolation={onrefused} />
 
 {#snippet backButton()}
   {#if onclose}

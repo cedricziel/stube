@@ -47,10 +47,15 @@ impl Web {
         let dev: Vec<String> = config.dev_sources().collect();
         let csp = serve::content_security_policy(shell.import_map_source().as_deref(), &dev);
         // Built only from the hash and validated origins: always a valid header value.
-        let csp =
-            HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static("default-src 'none'"));
+        let header = |policy: &str| {
+            HeaderValue::from_str(policy).unwrap_or(HeaderValue::from_static("default-src 'none'"))
+        };
         Self {
-            state: Arc::new(serve::ShellState { shell, csp }),
+            state: Arc::new(serve::ShellState {
+                shell,
+                desktop_csp: header(&serve::desktop_policy(&csp)),
+                csp: header(&csp),
+            }),
         }
     }
 

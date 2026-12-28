@@ -237,7 +237,17 @@ Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd tog
 
 ### Requirement: Open with
 
-Files SHALL navigate into opened folders and send a file's global ID to shell dispatch. The shell SHALL select a session-authorized module with a built web bundle that accepts the file's media type, or fall back to Files. Files SHALL preview text, PDF, images, audio and video from inline downloads and offer downloads for other types. The "Open with" menu SHALL list every enabled, authorized module with a built web bundle that accepts the media type.
+Files SHALL navigate into opened folders and send a file's global ID to shell dispatch. The shell SHALL select a session-authorized module with a built web bundle that accepts the file's media type, or fall back to Files. Files SHALL preview text, PDF, images, audio and video from inline downloads and offer downloads for other types. A PDF preview SHALL frame a blob that Files typed `application/pdf` itself; where the browser or the page cannot show it, Files SHALL offer the download instead. The "Open with" menu SHALL list every enabled, authorized module with a built web bundle that accepts the media type.
+
+#### Scenario: A PDF that is not one
+
+- **WHEN** a user opens a file of type `application/pdf` that holds HTML with a script
+- **THEN** no script runs
+
+#### Scenario: A browser without a PDF viewer
+
+- **WHEN** the browser shows no PDFs itself
+- **THEN** Files says to download the file to open it
 
 #### Scenario: Open a song
 
