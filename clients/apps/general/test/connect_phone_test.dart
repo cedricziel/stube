@@ -283,8 +283,11 @@ void main() {
       find.textContaining('then Other, then Add CardDAV Account'),
       findsOneWidget,
     );
-    expect(find.textContaining('In Contacts, use Household.'), findsOneWidget);
-    expect(find.textContaining('Private'), findsNothing);
+    expect(
+      find.textContaining('Private for your own contacts'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('another Default Account'), findsOneWidget);
   });
 
   testWidgets('says_whether_a_phone_can_reach_the_address', (tester) async {

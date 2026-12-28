@@ -154,8 +154,8 @@ first.
    **Set up this device**, or scan the code from **Set up another device**.
 2. Check that the account on the next page is yours, and choose **Continue with DAVx5**.
 3. Choose **Open DAVx5**. The server, username and password are filled in. Finish adding
-   the account there. Then select **Household** under CardDAV, and **Private** and
-   **Household** under CalDAV.
+   the account there. Then select **Private** and **Household** under CardDAV and under
+   CalDAV.
 4. Close the page. Its button holds a password for the apps you chose.
 
 The button opens only DAVx5, so no other app gets the password. If DAVx5 is not installed,
@@ -189,13 +189,42 @@ downloaded stays until the profile is removed.
      choose **Manual**.
    - **Android:** Android has no CardDAV account of its own. Install an app
      that syncs CardDAV and add the account there.
-4. Enter the server address, username and app password. Select **Household**.
-   Stop if the client asks to merge or upload all local contacts.
+4. Enter the server address, username and app password. Select **Private** and
+   **Household**. Stop if the client asks to merge or upload all local contacts.
+
+### Which address book to use
+
+Your device shows two address books. Contacts in **Private** are only for you. Everyone in
+the household except guests sees and changes the contacts in **Household**. If you are a
+guest, your device shows no **Household**, and **Private** only if you were a member before.
+
+The device decides where it saves a new contact, and it may choose **Household**. Save a
+test contact on the device, then find it in Stube: its page says **Private** or
+**Household**. On an iPhone, **Settings → Apps → Contacts → Default Account** sets where new
+contacts go. If you cannot choose **Private** there, add private contacts in Stube.
+
+If you connected the device before Stube had private address books, **Household** keeps
+working and **Private** may appear by itself. If it does not, remove the account from the
+device and set it up again. Contacts that are saved in Stube come back.
+
+### See and disconnect phones
 
 **Connected phones** on the same page lists each password with its last use.
 **Disconnect** asks first and then revokes one, for example after a lost phone.
 It names any other app that the password also opens. If an older Hub
 cannot open the page, use **Settings → App passwords and tokens** on the web.
+
+## What happens when someone leaves
+
+What you add to the household's address book stays when you leave. Nobody can read your
+private address book then, not even the owner of the household or you. It is kept for 30
+days: if you join the same household again in that time, it is yours as before. Connect your
+phone again, because old app passwords do not work any more. After 30 days it is deleted. To
+take your contacts with you, open **Settings → My data** on the web before you leave and
+choose **Export my data**.
+
+A guest keeps the private address book that they had as a member, and does not see the
+household's contacts.
 
 <!-- contributors -->
 

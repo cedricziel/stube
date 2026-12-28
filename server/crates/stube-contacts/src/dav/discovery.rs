@@ -1,7 +1,8 @@
 //! Principal, home and address book discovery.
 
 use super::{
-    BOOK, Books, CONTENT_TYPE, IntoResponse, Place, Request, Response, Status, VCARD, resource,
+    Books, CONTENT_TYPE, Folder, HOUSEHOLD, IntoResponse, PRIVATE, Request, Response, Status,
+    VCARD, resource,
 };
 use stube_dav::{
     Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, parse_depth,
@@ -33,11 +34,10 @@ pub(super) fn xml(result: &Multistatus) -> Response {
 }
 
 fn collection(path: &str) -> Vec<Property> {
+    let book = r#"<D:collection/><C:addressbook xmlns:C="urn:ietf:params:xml:ns:carddav"/>"#;
     let (name, kind) = match path {
-        BOOK => (
-            "Household",
-            r#"<D:collection/><C:addressbook xmlns:C="urn:ietf:params:xml:ns:carddav"/>"#,
-        ),
+        HOUSEHOLD => ("Household", book),
+        PRIVATE => ("Private", book),
         ME => ("Me", "<D:principal/>"),
         _ => ("Contacts", "<D:collection/>"),
     };
@@ -53,7 +53,7 @@ fn collection(path: &str) -> Vec<Property> {
             format!("<D:href>{HOME}</D:href>"),
         ),
     ];
-    if path == BOOK {
+    if matches!(path, HOUSEHOLD | PRIVATE) {
         props.push(Property::xml(PropName::dav("supported-report-set"), r#"<D:supported-report><D:report><C:addressbook-multiget xmlns:C="urn:ietf:params:xml:ns:carddav"/></D:report></D:supported-report>"#));
         props.push(Property::xml(PropName::new(CARD,"supported-address-data"),r#"<C:address-data-type xmlns:C="urn:ietf:params:xml:ns:carddav" content-type="text/vcard" version="3.0"/>"#));
         props.push(Property::text(
@@ -102,7 +102,7 @@ pub(super) fn entry(path: &str, mut props: Vec<Property>, mode: &PropFindMode) -
 
 pub(super) async fn find(
     books: &mut Books,
-    place: Place,
+    folder: Option<Folder>,
     req: &Request,
     body: &[u8],
 ) -> Result<Response, Response> {
@@ -124,33 +124,34 @@ pub(super) async fn find(
     let path = req.uri.path();
     let mut result = Multistatus::new();
     match path {
-        HOME | ME | BOOK => result.push(entry(path, collection(path), &mode)),
+        HOME | ME | HOUSEHOLD | PRIVATE => result.push(entry(path, collection(path), &mode)),
         _ => {
-            let href = resource(path).ok_or_else(|| Status::NOT_FOUND.into_response())?;
+            let (folder, href) = resource(folder, path)?;
             let (id, _) = books
-                .get(place, href)
+                .get(folder.place, href)
                 .await
                 .map_err(|p| p.status().into_response())?
                 .ok_or_else(|| Status::NOT_FOUND.into_response())?;
             result.push(entry(path, card_props(id), &mode));
         }
     }
-    if depth == Depth::One {
-        match path {
-            HOME => result.push(entry(BOOK, collection(BOOK), &mode)),
-            BOOK => {
-                let cards = books
-                    .listing(place)
-                    .await
-                    .map_err(|p| p.status().into_response())?;
-                if cards.len() > usize::try_from(crate::storage::MOST_CARDS).unwrap_or(usize::MAX) {
-                    return Err(Status::INSUFFICIENT_STORAGE.into_response());
-                }
-                for (href, id) in cards {
-                    result.push(entry(&format!("{BOOK}{href}"), card_props(id), &mode));
-                }
+    if let Some(folder) = folder.filter(|folder| depth == Depth::One && folder.path == path) {
+        let cards = books
+            .listing(folder.place)
+            .await
+            .map_err(|p| p.status().into_response())?;
+        if cards.len() > usize::try_from(crate::storage::MOST_CARDS).unwrap_or(usize::MAX) {
+            return Err(Status::INSUFFICIENT_STORAGE.into_response());
+        }
+        for (href, id) in cards {
+            result.push(entry(&format!("{path}{href}"), card_props(id), &mode));
+        }
+    }
+    if depth == Depth::One && path == HOME {
+        for (path, place) in [(HOUSEHOLD, books.shared), (PRIVATE, books.private)] {
+            if place.is_some() {
+                result.push(entry(path, collection(path), &mode));
             }
-            _ => {}
         }
     }
     Ok(xml(&result))

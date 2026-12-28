@@ -160,9 +160,8 @@
 {/snippet}
 
 <p>
-  Adds the calendars and the household’s contacts to the apps that are already
-  on a device. You type no address and no password. Photos and Files have their
-  own Stube apps.
+  Adds your calendars and contacts to the apps that are already on a device. You
+  type no address and no password. Photos and Files have their own Stube apps.
 </p>
 {#if !here}
   <p>

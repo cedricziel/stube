@@ -85,7 +85,9 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('private calendar is deleted after 30 days'),
+      find.textContaining(
+        'private calendar and private contacts are deleted after',
+      ),
       findsOneWidget,
     );
     await tap(tester, find.text('Cancel'));
@@ -186,7 +188,9 @@ void main() {
     expect(find.text('Leave Flat?'), findsOneWidget);
     expect(find.textContaining('signs you out'), findsOneWidget);
     expect(
-      find.textContaining('private calendar is deleted after 30 days'),
+      find.textContaining(
+        'private calendar and private contacts are deleted after',
+      ),
       findsOneWidget,
     );
     await tap(tester, find.text('Cancel'));

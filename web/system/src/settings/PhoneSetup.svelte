@@ -32,19 +32,15 @@
       ? { accounts: "Contact Accounts", other: "Other" }
       : { accounts: "Calendar Accounts", other: "Add Other Account" },
   );
-  /** Calendar has two collections, Contacts one. */
+  const kinds = $derived(app === "Calendar" ? "events" : "contacts");
   const use = $derived(
+    `In ${app}, use Private for your own ${kinds} and Household for shared ones. Decline any offer to merge or upload.`,
+  );
+  /** A phone saves a new contact where it likes. Only a look in Stube shows where. */
+  const check = $derived(
     phone.account === "CardDAV"
-      ? {
-          apple: `In ${app}, use Household.`,
-          android:
-            "Select Household and let the app sync. It then appears in your",
-        }
-      : {
-          apple: `In ${app}, use Private for your own events and Household for shared ones.`,
-          android:
-            "Select Private and Household and let the app sync. They then appear in your",
-        },
+      ? "Save a test contact on the device, then look in Stube whether it is in Private or in Household."
+      : undefined,
   );
   const first = thisDevice();
   const devices: { id: Device; label: string }[] = [
@@ -91,7 +87,13 @@
           Tap Add Account, then {words.other}, then Add {phone.account} Account.
         </li>
         <li>Enter the server address, username and app password, then save.</li>
-        <li>{use.apple} Decline any offer to merge or upload.</li>
+        <li>{use}</li>
+        {#if check}
+          <li>
+            {check} To change it, choose another Default Account in the settings of
+            {app}.
+          </li>
+        {/if}
       </ol>
     {:else if system === "mac"}
       <ol>
@@ -103,7 +105,13 @@
           Enter the username, app password and server address. If the Mac asks
           for an account type, choose Manual.
         </li>
-        <li>{use.apple} Decline any offer to merge or upload.</li>
+        <li>{use}</li>
+        {#if check}
+          <li>
+            {check} To change it, choose another Default Account in the settings of
+            {app}.
+          </li>
+        {/if}
       </ol>
     {:else}
       <p>
@@ -115,7 +123,11 @@
           In that app, add an account with the server address, username and app
           password.
         </li>
-        <li>{use.android} phone’s {app.toLowerCase()} app.</li>
+        <li>
+          Select Private and Household and let the app sync. They then appear in
+          your phone’s {app.toLowerCase()} app.
+        </li>
+        {#if check}<li>{check}</li>{/if}
       </ol>
     {/if}
   {/snippet}
