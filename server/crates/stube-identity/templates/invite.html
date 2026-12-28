@@ -11,6 +11,7 @@
 <button type="submit" class="primary">Join {{ household }}</button>
 </form>
 {% else %}
+<p class="have-account">Already have an account? <a href="{{ login_link }}">Sign in</a></p>
 <h2>What happens next</h2>
 <ol class="steps">
 <li>Choose a username and enter your name.</li>
@@ -39,6 +40,5 @@
 <input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
 <button type="submit" class="primary" data-yields-to-passkey>Create account with a password</button>
 </form>
-<p class="alternatives">Already have an account? Come back to this link after you sign in.<br><a href="{{ login_link }}">Sign in</a></p>
 {% endif %}
 {% endblock %}

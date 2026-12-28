@@ -403,6 +403,14 @@ async fn an_invitation_says_what_happens_next() {
         html.contains(r#"<p class="intro">You are invited to join Home as a member.</p>"#),
         "{html}"
     );
+    // Before the form, so nobody with an account fills it in and gets a second one.
+    let have_account = html.find("Already have an account?").expect("sign-in line");
+    assert!(have_account > html.find(r#"<p class="intro">"#).unwrap());
+    assert!(
+        have_account < html.find("What happens next").unwrap(),
+        "{html}"
+    );
+    assert_eq!(html.matches("/login?next=").count(), 1, "{html}");
     let steps = between(&html, r#"<ol class="steps">"#, '\u{0}')
         .split("</ol>")
         .next()
