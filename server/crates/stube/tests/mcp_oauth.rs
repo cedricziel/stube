@@ -762,15 +762,21 @@ async fn discovered_public_client_with_offline_access_refreshes_and_lists_tools(
         first
     );
 
-    // The old refresh token is dead.
-    let replay = token_request(
-        &addr,
-        &[
+    // Had that reply been lost, the client could ask once more. When it then uses what
+    // it got, the old token is dead.
+    let renew = |token: &str| {
+        let form = [
             ("grant_type", "refresh_token"),
             ("client_id", &client),
-            ("refresh_token", &refresh),
-        ],
-    );
+            ("refresh_token", token),
+        ];
+        token_request(&addr, &form)
+    };
+    let retried = renew(&refresh);
+    assert_eq!(retried.status, 200, "{}", outcome(&retried));
+    let next = renew(json(&retried)["refresh_token"].as_str().unwrap());
+    assert_eq!(next.status, 200, "{}", outcome(&next));
+    let replay = renew(&refresh);
     assert_eq!(replay.status, 400, "{}", outcome(&replay));
 
     // Consent stays required for the same client and scopes: again for `/mcp`, and for
