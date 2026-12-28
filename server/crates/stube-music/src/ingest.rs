@@ -36,6 +36,20 @@ struct FileEvent<'a> {
     version: i64,
 }
 
+impl FileEvent<'_> {
+    /// Files says again where a file is, after folder changes a subscriber could not follow.
+    /// Its version is the one it had.
+    fn repeats_place(&self) -> bool {
+        self.event.type_ == "dev.stube.files.file.moved"
+            && self.data.old_path.is_none()
+            && self.data.changed.is_empty()
+    }
+
+    fn folder_path(&self) -> &str {
+        (self.data.path.rsplit_once('/')).map_or("", |(folder, _)| folder)
+    }
+}
+
 /// Adds the household subscriber that seeds Music's derived file rows and index jobs.
 pub fn contribute(contributions: &mut Contributions) {
     // Backfill emits synthetic snapshot events; the second subscriber receives live Files events.
@@ -130,6 +144,8 @@ struct FileData {
     blake3: Option<String>,
     #[serde(default)]
     changed: Vec<String>,
+    #[serde(default)]
+    old_path: Option<String>,
     /// Who wrote the content: an account or an upload link. Absent where Files does not know.
     #[serde(default)]
     written_by: Option<GlobalId>,
@@ -228,6 +244,12 @@ async fn handle_file_event(
     ) {
         return handle_file_visibility(ctx, tx, scope, file).await;
     }
+    if file.repeats_place() {
+        if place_is_new(tx, &file).await? {
+            follow_folder(ctx, tx, file).await?;
+        }
+        return Ok(());
+    }
     if is_audio(file.data.media_type.as_deref()) {
         retire_folder_image(ctx, tx, file.event, file.file_id, file.version).await?;
         return upsert_audio(ctx, tx, scope, file).await;
@@ -259,6 +281,62 @@ async fn handle_file_event(
         {
             record_folder_image_tombstone(tx, file).await?;
         }
+    }
+    Ok(())
+}
+
+/// Whether Music has `file` at this version, as a track or as a folder image, in another
+/// folder path. A version it does not have comes with its own event, which may bring content.
+async fn place_is_new(tx: &mut HouseholdTx, file: &FileEvent<'_>) -> Result<bool, ErrorCode> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_music.tracks \
+            WHERE household_id=core.current_household() AND file_id=$1 AND file_version=$2 \
+              AND folder_path<>$3) \
+         OR EXISTS (SELECT 1 FROM m_music.folder_images \
+            WHERE household_id=core.current_household() AND file_id=$1 AND file_version=$2 \
+              AND folder_path<>$3)",
+    )
+    .bind(file.file_id)
+    .bind(file.version)
+    .bind(file.folder_path())
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, event.id = %file.event.id, "Music file place read failed");
+        code("database-unavailable")
+    })
+}
+
+/// Takes the folder path of a repeated place for everything in that folder at once, so that an
+/// album stays whole and its cover stays with it. No file is read.
+async fn follow_folder(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    file: FileEvent<'_>,
+) -> Result<(), ErrorCode> {
+    let mut moved = 0;
+    for query in [
+        "UPDATE m_music.tracks SET folder_path=$3, revision=revision+1 \
+         WHERE household_id=core.current_household() AND space_id=$1 AND folder_id=$2 \
+           AND folder_path<>$3",
+        "UPDATE m_music.folder_images SET folder_path=$3 \
+         WHERE household_id=core.current_household() AND space_id=$1 AND folder_id=$2 \
+           AND folder_path<>$3",
+    ] {
+        moved += sqlx::query(query)
+            .bind(file.data.space)
+            .bind(file.folder_id)
+            .bind(file.folder_path())
+            .execute(tx.conn())
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, event.id = %file.event.id, "Music folder path update failed");
+                code("database-unavailable")
+            })?
+            .rows_affected();
+    }
+    if moved > 0 {
+        crate::assemble::enqueue_places(ctx, tx).await?;
     }
     Ok(())
 }
@@ -1703,7 +1781,7 @@ mod tests {
             &fixture,
             "dev.stube.files.file.moved",
             2,
-            serde_json::json!({"path":"Live/Rain.flac", "parent":fixture.event.data["parent"]}),
+            serde_json::json!({"path":"Live/Rain.flac", "parent":fixture.event.data["parent"], "changed":["parent"]}),
         );
         deliver(&fixture, &moved).await.unwrap();
         let scope = TxScope::for_job(fixture.household, "music.rescan");
@@ -1749,7 +1827,7 @@ mod tests {
             &fixture,
             "dev.stube.files.file.moved",
             2,
-            serde_json::json!({"space":new_space, "parent":format!("stube:files:folder:{new_parent}"), "path":"Albums/Rain.flac"}),
+            serde_json::json!({"space":new_space, "parent":format!("stube:files:folder:{new_parent}"), "path":"Albums/Rain.flac", "changed":["parent"]}),
         );
 
         deliver(&fixture, &moved).await.unwrap();
@@ -1772,6 +1850,114 @@ mod tests {
                 .unwrap()
                 .reparse
         );
+    }
+
+    /// Files repeats where a file is after folder changes Music could not follow. The rest of the
+    /// folder goes with it, and nothing is read again.
+    #[tokio::test]
+    async fn a_repeated_place_moves_its_folder_without_reading_a_file() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        let cover = Uuid::now_v7();
+        let mut image = fixture.event.clone();
+        image.id = EventId::new();
+        image.subject = GlobalId::from_parts("files", "file", cover).unwrap();
+        image.data["id"] = serde_json::json!(image.subject.to_string());
+        image.data["name"] = "cover.jpg".into();
+        image.data["media_type"] = "image/jpeg".into();
+        image.data["path"] = "Trips/cover.jpg".into();
+        deliver(&fixture, &image).await.unwrap();
+        let change = serde_json::json!({"path":"Travel/Rain.flac", "changed":[]});
+        let moved = file_event(&fixture, "dev.stube.files.file.moved", 1, change);
+        let rows = async || {
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            sqlx::query_as::<_, (Uuid, String, i64, i64, String)>(
+                "SELECT t.id, t.folder_path, t.file_version, t.revision, i.folder_path \
+                 FROM m_music.tracks t, m_music.folder_images i \
+                 WHERE t.household_id = core.current_household() AND t.file_id = $1 \
+                   AND i.household_id = t.household_id AND i.file_id = $2",
+            )
+            .bind(fixture.file_id)
+            .bind(cover)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+        };
+        let count = |kind| fixture.world.jobs.of_kind(kind).len();
+        let before = (count("music.index"), count("music.artwork"));
+
+        deliver(&fixture, &moved).await.unwrap();
+        let first = rows().await;
+        let refreshes = fixture.world.jobs.of_kind("music.album-refresh");
+        deliver(&fixture, &moved).await.unwrap();
+
+        assert_eq!((first.0, first.1.as_str(), first.2), (id, "Travel", 1));
+        assert_eq!(first.4, "Travel");
+        assert_eq!(rows().await, first, "the same place again changes nothing");
+        assert_eq!(count("music.album-refresh"), refreshes.len());
+        assert!(
+            refreshes
+                .last()
+                .unwrap()
+                .payload
+                .contains("\"places\":true")
+        );
+        assert_eq!((count("music.index"), count("music.artwork")), before);
+    }
+
+    /// A repeated place can carry the version of a change that is delivered after it.
+    #[tokio::test]
+    async fn a_repeated_place_takes_no_change_from_the_event_that_brings_it() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        seed_track(&fixture).await;
+        let change = serde_json::json!({"path":"Travel/Rain.flac", "changed":[]});
+        let moved = file_event(&fixture, "dev.stube.files.file.moved", 2, change);
+        let change = serde_json::json!({"path":"Travel/Rain.flac", "changed":["content"]});
+        let updated = file_event(&fixture, "dev.stube.files.file.updated", 2, change);
+        let read = || {
+            let jobs = fixture.world.jobs.of_kind("music.index");
+            let payload = |job: &stube_sdk::jobs::EnqueueRequest| {
+                serde_json::from_str::<IndexPayload>(&job.payload).unwrap()
+            };
+            jobs.iter().filter(|job| payload(job).reparse).count()
+        };
+        let before = read();
+
+        deliver(&fixture, &moved).await.unwrap();
+        assert_eq!(read(), before);
+        deliver(&fixture, &updated).await.unwrap();
+
+        assert_eq!(read(), before + 1, "the new content is read");
+    }
+
+    /// Most repeated events of a folder find their file already right and look no further.
+    #[tokio::test]
+    async fn a_repeated_place_that_is_known_leaves_the_rest_of_the_folder() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        seed_track(&fixture).await;
+        let known = fixture.event.data["path"].clone();
+        let mut other = fixture.event.clone();
+        other.id = EventId::new();
+        other.subject = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        other.data["id"] = serde_json::json!(other.subject.to_string());
+        other.data["path"] = "Stale/Snow.flac".into();
+        other.data["name"] = "Snow.flac".into();
+        deliver(&fixture, &other).await.unwrap();
+        let change = serde_json::json!({"path": known, "changed":[]});
+
+        let moved = file_event(&fixture, "dev.stube.files.file.moved", 1, change);
+        deliver(&fixture, &moved).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let path: String = sqlx::query_scalar(
+            "SELECT folder_path FROM m_music.tracks \
+             WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(other.subject.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(path, "Stale", "its own event corrects it");
     }
 
     #[tokio::test]
