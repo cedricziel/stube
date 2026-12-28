@@ -4286,10 +4286,21 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "own": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The lowercase hash and the asset id of the caller's own copy: one in their home space,\nwhich nobody else can take away. The video of a Live Photo answers its photo, which\n`found` leaves out. Copies that others share, or that the caller has hidden, are absent.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           }
         },
         "required": [
-          "found"
+          "found",
+          "own"
         ],
         "type": "object"
       },

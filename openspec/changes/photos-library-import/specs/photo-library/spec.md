@@ -2,6 +2,25 @@
 
 ## ADDED Requirements
 
+### Requirement: The lookup names the caller's own copies
+
+`POST /api/photos/v1/assets/lookup` and `photos_lookup` SHALL also answer `own`, which maps each hash that has a live copy in the caller's home space to that asset. The video of a Live Photo SHALL map to its photo when the caller can view that photo. A copy outside the caller's home space, a trashed one, one the caller has hidden and the video of a photo they have hidden SHALL NOT be in `own`. `found` SHALL stay as it is.
+
+#### Scenario: A Live Photo in the caller's home
+
+- **WHEN** a member looks up the hashes of both halves of their Live Photo, over REST or MCP
+- **THEN** `found` holds the photo only, and `own` maps both hashes to the photo
+
+#### Scenario: Shared by someone else
+
+- **WHEN** another member shares a picture and the caller has a copy of it at home as well
+- **THEN** `own` names the caller's copy, whichever `found` names
+
+#### Scenario: Denied
+
+- **WHEN** a member looks up a Live Photo that another member shares with them
+- **THEN** `own` is empty, over REST and MCP
+
 ### Requirement: An XMP file can only fill gaps
 
 When the XMP file paired with a photo has `stube:supplement` set to `True`, Photos SHALL use its capture time, location and description only for a field that no override, embedded XMP or EXIF states. Its capture time SHALL come before the file name pattern and the file time. Without the property the order SHALL stay as it is.

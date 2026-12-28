@@ -20,13 +20,13 @@ Module `photos`: its web client, and one rule in its metadata precedence. The pu
 
 ## REST and MCP
 
-None added or changed. The client uses the existing uploads, `POST /api/files/v1/folders`, `POST /api/files/v1/files`, `POST /api/photos/v1/assets/lookup` and album routes, which keep their MCP counterparts, authorization checks and parity tests.
+`POST /api/photos/v1/assets/lookup` and `photos_lookup` answer one more field, `own`, from the same service and authorization check; the parity test covers both. Nothing else is added or changed. The client uses the existing uploads, `POST /api/files/v1/folders`, `POST /api/files/v1/files`, `POST /api/photos/v1/assets/lookup` and album routes, which keep their MCP counterparts, authorization checks and parity tests.
 
 ## Entry points
 
 - Web: Photos, **Import an exported library**.
 - In-app: none. An export is downloaded to a computer. Hub hides the entry.
-- REST and MCP: unchanged. An assistant can already create the same files, XMP files and albums with existing tools.
+- REST and MCP: the lookup says which matches are the caller's own copies. An assistant can already create the same files, XMP files and albums with existing tools.
 
 ## Standard
 
@@ -49,10 +49,10 @@ XMP (ISO 16684-1) for the details, ZIP (APPNOTE, with ZIP64) for the archive, IE
 
 ### Modified Capabilities
 
-- `photo-library`: an XMP file can say that it only fills gaps.
+- `photo-library`: an XMP file can say that it only fills gaps, and the content-hash lookup names the caller's own copies.
 
 ## Impact
 
-- `server/crates/stube-xmp`, `server/crates/stube-photos/src/meta/precedence.rs`.
+- `server/crates/stube-xmp`, `server/crates/stube-photos/src/meta/precedence.rs`, `server/crates/stube-photos/src/lookup.rs`.
 - `server/crates/stube-photos/web`: reader, import engine and dialog. Adds the ZIP reader Files already uses.
 - `docs/photos-import-library.md`.

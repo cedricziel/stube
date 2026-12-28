@@ -51,6 +51,12 @@ Items whose JSON says `trashed`, and those in a trash folder, are skipped. Archi
 
 Reading gives the counts and the albums. Every picture is then hashed and looked up, so "already in Stube" is true rather than guessed. This reads the whole export once, shows progress and can be stopped. Identical bytes inside the export count once.
 
+"Already in Stube" means a copy in the person's own home space. The lookup's `found` cannot say that, for two reasons. It leaves out the video of a Live Photo, because the photo stands for it, so an imported video looked missing for ever and was sent again. It also contains pictures that others only share with the person, which go away when the share ends.
+
+The lookup therefore answers a second map, `own`: the hash and the asset of the caller's copy in their home space. A Live Photo's video answers its photo, which is also what joins the album. Photos already records whose home a space is (`photos` migration 12), so there is no new table. The field says nothing new about others: it only names assets the caller holds in their own space, a hidden copy stays unmentioned, and a match that is missing from `own` was already in `found`. A home space Photos has not learned yet gives no `own`, so the picture is imported once more rather than claimed to be there. Mapping videos and owners in two fields was rejected: the client would have to combine them for every hash.
+
+A picture that is only shared with the person is imported as their own copy. The preview says how many. Photos shows identical copies once.
+
 ### D7: Details beside the picture
 
 The client writes `<file name>.xmp` with `exif:DateTimeOriginal` (UTC), GPS and `dc:description`, and `stube:supplement` set to `True`. Photos then uses each of the three only when embedded XMP, EXIF and the video container state none. The supplement's time comes before a date guessed from the file name and before the file time. An override by the person stays first. Without the property an XMP file ranks as before, so files from photo editors keep winning.
@@ -90,6 +96,6 @@ Originals keep their bytes. Details are standard XMP files next to them. Both ar
 ## Risks
 
 - A photo the person deleted or hid in Stube is not found by the lookup, so a second run brings it back.
-- "Already in Stube" includes photos others share into the person's library, as for uploads today.
+- Pictures in a household space that is nobody's home are stored once more in the person's home, because others can delete them there.
 - Times in the export are UTC. A picture without its own time shows that time without a local offset.
 - A browser holds one unpacked file at a time per transfer. Very large videos need free disk space in the browser's temporary storage.

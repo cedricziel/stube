@@ -4114,18 +4114,23 @@ class PhotosLookupRequest {
 
 /// The library assets that hold the asked-for content.
 class PhotosLookupResult {
-  const PhotosLookupResult({required this.found});
+  const PhotosLookupResult({required this.found, required this.own});
 
   factory PhotosLookupResult.fromJson(Map<String, dynamic> json) =>
       PhotosLookupResult(
         found: (json['found'] as Map<String, dynamic>).map(
           (key, item) => MapEntry(key, item as String),
         ),
+        own: (json['own'] as Map<String, dynamic>).map(
+          (key, item) => MapEntry(key, item as String),
+        ),
       );
 
   final Map<String, String> found;
+  final Map<String, String> own;
   Map<String, dynamic> toJson() => {
     'found': found.map((key, item) => MapEntry(key, item)),
+    'own': own.map((key, item) => MapEntry(key, item)),
   };
 }
 

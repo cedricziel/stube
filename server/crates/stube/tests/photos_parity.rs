@@ -572,6 +572,37 @@ async fn photos_lookup_withheld_clip_matches_rest() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn photos_lookup_own_copies_match_rest() {
+    let f = fixture().await;
+    let live = seed_pair(&f, &hash(0x24), &hash(0x25)).await;
+    exec(
+        &f,
+        f.home,
+        "INSERT INTO m_photos.home_spaces (household_id, space_id, account_id) \
+         VALUES (core.current_household(), $2::uuid, $1)",
+        f.account.uuid(),
+        PAIR_SPACE,
+    )
+    .await;
+    let friend = friend(&f).await;
+    share_file(&f, live.still_file, friend).await;
+    share_file(&f, live.clip_file, friend).await;
+    let hashes = json!([hash(0x24), hash(0x25)]);
+
+    let mine = lookup_both(&f, f.account, &hashes);
+    assert_same_found(&mine);
+    assert_eq!(
+        mine.rest.body["own"],
+        json!({ hash(0x24): global(live.still), hash(0x25): global(live.still) })
+    );
+
+    let theirs = lookup_both(&f, friend, &hashes);
+    assert_same_found(&theirs);
+    assert_eq!(theirs.rest.body["own"], json!({}));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn photos_lookup_stale_pair_lists_clip_matches_rest() {
     let f = fixture().await;
     let live = seed_pair(&f, &hash(0x22), &hash(0x23)).await;
