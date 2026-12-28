@@ -29,7 +29,14 @@ export function libraryServer() {
     /** The ids of folders other people can see. */
     shared: new Set<string>(),
     linked: new Set<string>(),
+    /** What Photos has in the person's own space, by content hash. */
     library: new Map<string, string>(),
+    /** What only others share with them. */
+    others: new Map<string, string>(),
+    /** The videos of Live Photos, and the hash of their photo. */
+    clips: new Map<string, string>(),
+    /** Makes Live Photos of new files, as Photos does. */
+    pairs: false,
     calls: [] as { route: string; body: unknown; key: string | null }[],
     /** Answers in the server's place; `after` lets the server act first. */
     on: (() => null) as (call: { route: string; body: unknown }) => Response | Error | null,
@@ -39,6 +46,15 @@ export function libraryServer() {
   const id = (kind: string): string => `stube:${kind}:${String((next += 1))}`;
   const seen = (folder: string): boolean =>
     state.shared.has(folder) || nodes.some((node) => node.id === folder && seen(node.parent));
+
+  const stem = (name: string): string => name.slice(0, name.lastIndexOf("."));
+  function pair(folder: string): void {
+    const held = nodes.filter((n) => n.parent === folder && n.blake3 && !n.name.endsWith(".xmp"));
+    for (const clip of held.filter((n) => /\.(?:mp4|mov)$/i.test(n.name))) {
+      const still = held.find((n) => n !== clip && stem(n.name) === stem(clip.name));
+      if (still?.blake3 && clip.blake3) state.clips.set(clip.blake3, still.blake3);
+    }
+  }
 
   async function answer(route: string, url: URL, init: RequestInit, body: Record<string, unknown>): Promise<Response> {
     const path = url.pathname;
@@ -81,6 +97,7 @@ export function libraryServer() {
       };
       nodes.push(node);
       if (blake3 && !name.endsWith(".xmp")) state.library.set(blake3, `asset-${blake3}`);
+      if (state.pairs) pair(parent);
       return Response.json(node, { status: 201 });
     }
     const uuid = path.split("/")[5];
@@ -95,8 +112,11 @@ export function libraryServer() {
       });
     if (path === "/api/photos/v1/assets/lookup") {
       const asked = body["blake3"] as string[];
+      const map = (of: (hash: string) => string | undefined): Record<string, string> =>
+        Object.fromEntries(asked.flatMap((h) => (of(h) ? [[h, of(h) ?? ""]] : [])));
       return Response.json({
-        found: Object.fromEntries(asked.flatMap((h) => (state.library.has(h) ? [[h, state.library.get(h)]] : []))),
+        found: map((h) => state.others.get(h) ?? (state.clips.has(h) ? undefined : state.library.get(h))),
+        own: map((h) => state.library.get(state.clips.get(h) ?? h)),
       });
     }
     if (path === "/api/v1/shares") return Response.json({ items: [] });
@@ -118,11 +138,14 @@ export function libraryServer() {
     const album = albums.find((a) => path.includes(encodeURIComponent(a.id)) || a.id.endsWith(`:${uuid ?? ""}`));
     if (album && path.endsWith("/assets")) {
       const sent = body["assets"] as string[];
-      const added = sent.filter((asset) => !album.items.has(asset));
+      const clips = new Set([...state.clips.keys()].map((hash) => state.library.get(hash)));
+      const added = sent.filter((asset) => !album.items.has(asset) && !clips.has(asset));
       for (const asset of added) album.items.add(asset);
       return Response.json({
         added,
-        skipped: sent.filter((a) => !added.includes(a)).map((a) => ({ id: a, reason: "already-present" })),
+        skipped: sent
+          .filter((a) => !added.includes(a))
+          .map((a) => ({ id: a, reason: clips.has(a) ? "not-found" : "already-present" })),
       });
     }
     throw new Error(`no route ${route}`);

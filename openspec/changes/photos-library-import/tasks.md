@@ -35,6 +35,11 @@ Unblocks 4b. Found in review: a Live Photo's video never counted as imported, an
 
 - [x] 4a.1 Answer `own` from the lookup; prove with `lookup::tests::own_answers_the_still_for_a_live_photo_clip`, `own_leaves_out_what_others_share`, `own_omits_hidden_and_trashed_copies` and `photos_parity::photos_lookup_own_copies_match_rest`.
 
+## 4b. Count only what is the person's (scope `photos`)
+
+- [x] 4b.1 Count Live Photo videos and own copies; prove with `library-import.test.ts` (`both_halves_count_as_imported_at_once`, `a_second_import_sends_neither_half`, `a_pair_from_a_phone_backup_is_known`, `a_pair_made_after_the_lookup_still_joins`, `get_an_own_copy`).
+- [x] 4b.2 Stop when the session ends, and call nothing done that Photos does not show; prove with `an_ended_session_stops_and_continue_goes_on`, `late_photos_without_an_album_are_not_done`.
+
 ## 5. Import an exported library on the web (scope `photos`)
 
 A person can import their library.

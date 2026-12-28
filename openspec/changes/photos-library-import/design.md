@@ -73,15 +73,19 @@ Placing the check in the client, by leaving out what the picture already has, wa
 
 A name taken by other bytes gets a short piece of the content hash: `IMG_1 (3fa9c2d1).jpg`. The same bytes at that name count as imported.
 
-Before each item and album the client compares the home space with the one of the preview, as `photos-web-upload` D3 does. A switch of account or household stops the import.
+Before each item and album the client compares the home space with the one of the preview, as `photos-web-upload` D3 does. A switch of account or household stops the import. So does the end of the session: every further file would fail the same way, and a sign-in in another tab gives the page no valid token. The person reloads, signs in and picks the export again.
 
 ### D9: Albums
 
 Albums are filled once the photos have appeared in Photos. The client looks at the person's own albums. One with the same title that has no share and no link is used, otherwise a new one is created. An existing shared album is never used, because adding to it would show the photos to others. So a second run finds the album of the first, and never makes a share. The preview names albums that will be added to.
 
+A Live Photo's video is in the album through its photo, so it never counts as missing. Photos may pair the two between the lookup and the add, and then refuses the video. The client looks up the album's pictures once more and adds the photo instead.
+
 ### D10: Interruption
 
 Stopping, a lost connection or a full disk ends the run and keeps the rows. **Continue** goes on with what is left, with the same idempotency keys. After a reload the person picks the export again. The preview then shows the finished part as already in Stube, and only the rest is sent. No progress is stored in the browser, because the server knows what it has.
+
+A stored file that Photos does not show yet leaves the import unfinished, with or without an album, and can be tried again.
 
 The import lives in module scope, so closing the Photos window does not end it. Leaving the page warns.
 
@@ -98,4 +102,6 @@ Originals keep their bytes. Details are standard XMP files next to them. Both ar
 - A photo the person deleted or hid in Stube is not found by the lookup, so a second run brings it back.
 - Pictures in a household space that is nobody's home are stored once more in the person's home, because others can delete them there.
 - Times in the export are UTC. A picture without its own time shows that time without a local offset.
+- Adding to an album has no condition that the album is still private, as Files has for creates. Another tab that shares the album between the check and the add would show the added pictures to those people. A condition on the server was left out of this change.
+- When only one half of a Live Photo is in Stube already, the other is imported to another folder, and Photos shows the two separately.
 - A browser holds one unpacked file at a time per transfer. Very large videos need free disk space in the browser's temporary storage.

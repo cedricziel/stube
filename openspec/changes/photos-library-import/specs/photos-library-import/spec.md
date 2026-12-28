@@ -102,12 +102,27 @@ The stored bytes SHALL equal the export's. Capture time, place and caption SHALL
 
 ### Requirement: Stored once, in every album
 
-Identical bytes SHALL be stored once and SHALL be in each album whose folder held them. Photos already in Stube SHALL NOT be sent again and SHALL still join the albums.
+Identical bytes SHALL be stored once and SHALL be in each album whose folder held them. Photos with a copy in the person's own home space count as already in Stube. They SHALL NOT be sent again and SHALL still join the albums. A picture that only others share with the person SHALL be imported as their own copy, and the preview SHALL say how many there are. Both halves of a Live Photo SHALL count as present once Photos has the pair, and its video SHALL NOT count as missing from an album.
 
 #### Scenario: A picture in a year folder and an album
 
 - **WHEN** the same bytes lie in "Photos from 2019" and in "Holiday"
 - **THEN** one file is stored and the album "Holiday" shows it
+
+#### Scenario: A Live Photo is imported
+
+- **WHEN** an album folder holds a Live Photo's picture and video, and the import ends
+- **THEN** both are reported as imported, the album is complete, and nothing waits for the video
+
+#### Scenario: A Live Photo that is there already
+
+- **WHEN** both halves came from an earlier import or a phone backup
+- **THEN** the preview counts both as already in Stube and neither is sent
+
+#### Scenario: Shared by someone else
+
+- **WHEN** another member shares a picture of the export with the person
+- **THEN** it is not counted as already in Stube, and the import stores the person's own copy and puts that copy into the album
 
 ### Requirement: Resume without duplicates
 
@@ -122,6 +137,16 @@ A stopped import SHALL continue where it stopped. After a reload, picking the sa
 
 - **WHEN** the connection breaks after a file was created and before the answer arrives
 - **THEN** the repeated request creates no second file
+
+#### Scenario: The session ends
+
+- **WHEN** the server answers 401 `urn:stube:problem:unauthenticated`, or 403 `urn:stube:problem:web:csrf-failed` after a new sign-in
+- **THEN** the import stops with that reason, no file is reported as failed, and the rest can still be imported
+
+#### Scenario: Photos is slow
+
+- **WHEN** a stored picture has not appeared in Photos, whether or not it is in an album
+- **THEN** the import is not called done and can be tried again
 
 #### Scenario: Storage is full
 

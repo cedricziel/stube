@@ -10,6 +10,7 @@ import {
   fileName,
   type Folder,
   importFolder,
+  isSignedOut,
   listNames,
   nameKey,
   NotPrivate,
@@ -43,6 +44,8 @@ export interface Summary {
   /** Pictures and videos Photos cannot show. */
   readonly others: number;
   readonly known: number;
+  /** Already visible to the person, but not in their own space: they get their own copy. */
+  readonly shared: number;
   readonly copies: number;
   readonly fresh: number;
   readonly freshBytes: number;
@@ -122,6 +125,8 @@ const QUIET = 3 * 60_000;
 const SWITCHED = "You switched to another account or household. Reload this page, then choose the export again.";
 const SHARED =
   "Other people can see your home space or the import folder, so nothing more was imported. Stop sharing it in Files, then try again.";
+const SIGNED_OUT = 
+  "Your session ended. Reload this page, sign in, then choose the same export again. What was imported stays.";
 const LATE = "Imported, but not in Photos yet";
 
 /** Ends the run: going on would fail the same way or do harm. */
@@ -143,12 +148,12 @@ const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
   });
 
 const isFull = (error: unknown): boolean => error instanceof ProblemError && error.type === INSUFFICIENT_STORAGE;
-
 function why(error: unknown): string {
   if (error instanceof Halt || error instanceof Unreadable) return error.message;
   if (error instanceof NotPrivate) return SHARED;
   if (error instanceof TooManyEntries) return "This selection has too many files. Choose fewer parts at a time.";
   if (!(error instanceof ProblemError)) return "The connection was lost";
+  if (isSignedOut(error)) return SIGNED_OUT;
   if (isFull(error)) return "Your Stube storage is full. Free up space, then continue.";
   return error.status === 413 ? "Too large for this Stube server" : error.title;
 }
@@ -178,7 +183,10 @@ export class LibraryImport {
   #groups: Group[] = [];
   #albums: Album[] = [];
   #lines: readonly Line[] = [];
+  /** The person's own copy of each content; for the video of a Live Photo, its photo. */
   #assets = new Map<string, string>();
+  /** Content that Photos shows the person from someone else's space only. */
+  #theirs = new Set<string>();
   #folders = new Map<string, Promise<Folder>>();
   /** One `Idempotency-Key` per request body, until its answer is known. */
   readonly #keys = new Map<string, string>();
@@ -218,6 +226,7 @@ export class LibraryImport {
       summary: ["ready", "running", "stopped", "finished"].includes(this.#phase) ? this.#summary() : null,
       unfinished:
         this.#rows.some((row) => row.outcome === "waiting" || (row.outcome === "failed" && row.item.source.size > 0)) ||
+        this.#late().length > 0 ||
         this.#albums.some((album) => !album.filled),
     };
     return this.#view;
@@ -233,6 +242,7 @@ export class LibraryImport {
       videos: count((row) => row.item.kind === "video"),
       others: count((row) => row.item.kind === "other"),
       known: count((row) => row.outcome === "known"),
+      shared: this.#groups.filter((group) => !group.stored && this.#theirs.has(group.hash)).length,
       copies: count((row) => row.outcome === "copy"),
       fresh: fresh.length,
       freshBytes: fresh.reduce((sum, group) => sum + (group.rows[0]?.item.source.size ?? 0), 0),
@@ -285,6 +295,7 @@ export class LibraryImport {
     this.#albums = [];
     this.#lines = [];
     this.#assets.clear();
+    this.#theirs.clear();
     this.#folders.clear();
     this.#keys.clear();
     this.#to("choose");
@@ -435,12 +446,12 @@ export class LibraryImport {
     for (const cb of this.#landed) cb();
   }
 
-  /** After a switch the server refuses for reasons that say nothing; the switch does. */
+  /** After a switch or a sign-out the server refuses for reasons that say nothing; those do. */
   async #reasonOf(api: ApiAccess, error: unknown): Promise<unknown> {
-    if (!(error instanceof ProblemError) && !(error instanceof NotPrivate)) return error;
+    if (isSignedOut(error) || !(error instanceof ProblemError || error instanceof NotPrivate)) return error;
     return this.#sameHome(api, new AbortController().signal).then(
       () => error,
-      (other: unknown) => (other instanceof Halt ? other : error),
+      (other: unknown) => (other instanceof Halt || isSignedOut(other) ? other : error),
     );
   }
 
@@ -466,7 +477,7 @@ export class LibraryImport {
         // Another file would meet the same.
         if (!(error instanceof ProblemError || error instanceof Unreadable) || isFull(error)) throw error;
         const reason = await this.#reasonOf(api, error);
-        if (reason instanceof Halt) throw reason;
+        if (reason instanceof Halt || isSignedOut(reason)) throw reason;
         first.outcome = "failed";
         first.failure = why(error);
       }
@@ -541,6 +552,7 @@ export class LibraryImport {
         return;
       } catch (error) {
         place.names.delete(nameKey(name));
+        if (isSignedOut(error)) throw error;
         if (error instanceof ProblemError && error.status === 403) throw new NotPrivate();
         // The server no longer holds the bytes: a retry sends them again.
         if (error instanceof ProblemError && error.status === 404) {
@@ -681,34 +693,42 @@ export class LibraryImport {
           }),
         signal,
       );
-      const { found } = (await response.json()) as {
+      const { found, own } = (await response.json()) as {
         found: Record<string, string>;
+        own: Record<string, string>;
       };
-      for (const [hash, asset] of Object.entries(found)) this.#assets.set(hash, asset);
+      for (const hash of Object.keys(found)) this.#theirs.add(hash);
+      for (const [hash, asset] of Object.entries(own)) {
+        this.#assets.set(hash, asset);
+        this.#theirs.delete(hash);
+      }
     }
+  }
+
+  /** What is stored and not in Photos yet, by hash. */
+  #late(): string[] {
+    return this.#groups
+      .filter((group) => group.stored && group.rows.some((row) => row.item.kind !== "other"))
+      .map((group) => group.hash)
+      .filter((hash) => !this.#assets.has(hash));
   }
 
   /** Waits until Photos has made its assets, for as long as new ones keep coming. */
   async #settle(api: ApiAccess, signal: AbortSignal): Promise<void> {
     const now = this.#options.now ?? (() => Date.now());
-    const missing = (): string[] =>
-      this.#groups
-        .filter((group) => group.stored && group.rows.some((row) => row.item.kind !== "other"))
-        .map((group) => group.hash)
-        .filter((hash) => !this.#assets.has(hash));
-    const total = missing().length;
+    const total = this.#late().length;
     this.#progress(0, 0, null);
     let since = now();
     for (let wait = 1000, before = total; before > 0;) {
-      await this.#lookUp(api, missing(), signal);
-      const left = missing().length;
+      await this.#lookUp(api, this.#late(), signal);
+      const left = this.#late().length;
       if (left < before) [since, wait] = [now(), 1000];
       before = left;
       if (left === 0 || now() - since >= QUIET) break;
       await (this.#options.pause ?? sleep)(wait, signal);
       wait = Math.min(wait * 2, 15_000);
     }
-    const late = new Set(missing());
+    const late = new Set(this.#late());
     for (const row of this.#rows) if (row.hash && late.has(row.hash)) row.failure = LATE;
     if (late.size < total) for (const cb of this.#landed) cb();
   }
@@ -721,9 +741,9 @@ export class LibraryImport {
 
   async #fill(api: ApiAccess, album: Album, signal: AbortSignal): Promise<void> {
     const { rows } = album;
-    const assets = rows.flatMap((row) => (row.hash ? (this.#assets.get(row.hash) ?? []) : []));
+    const assets = (): string[] => rows.flatMap((row) => (row.hash ? (this.#assets.get(row.hash) ?? []) : []));
     album.note = null;
-    if (assets.length > 0) {
+    if (assets().length > 0) {
       await this.#sameHome(api, signal);
       const { title } = album.plan;
       album.id = null;
@@ -748,12 +768,23 @@ export class LibraryImport {
         await once(`album ${title}`, (key) => createAlbum(api, { title, description: "" }, key, signal))
       ).id;
       const { id } = album;
-      const unique = [...new Set(assets)].sort();
-      let refused = 0;
-      for (let at = 0; at < unique.length; at += ADD_LIMIT) {
-        const part = unique.slice(at, at + ADD_LIMIT);
-        const { skipped } = await once(`add ${id} ${part.join()}`, (key) => addToAlbum(api, id, part, key, signal));
-        refused += skipped.filter((skip) => skip.reason !== "already-present").length;
+      const add = async (): Promise<number> => {
+        const unique = [...new Set(assets())].sort();
+        let refused = 0;
+        for (let at = 0; at < unique.length; at += ADD_LIMIT) {
+          const part = unique.slice(at, at + ADD_LIMIT);
+          const { skipped } = await once(`add ${id} ${part.join()}`, (key) => addToAlbum(api, id, part, key, signal));
+          refused += skipped.filter((skip) => skip.reason !== "already-present").length;
+        }
+        return refused;
+      };
+      let refused = await add();
+      if (refused > 0) {
+        // A video has become part of a Live Photo since the lookup: its photo stands for it now.
+        const hashes = [...new Set(rows.flatMap((row) => row.hash ?? []))];
+        for (const hash of hashes) this.#assets.delete(hash);
+        await this.#lookUp(api, hashes, signal);
+        refused = assets().length > 0 ? await add() : 0;
       }
       if (refused > 0) album.note = `${String(refused)} could not be added`;
     }

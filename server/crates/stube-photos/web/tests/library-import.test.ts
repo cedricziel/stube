@@ -208,7 +208,113 @@ describe("albums", () => {
   });
 });
 
+describe("live photos", () => {
+  const pair = (): File[] => [
+    picked(`${ALBUM}/metadata.json`, JSON.stringify({ title: "Holiday" })),
+    picked(`${ALBUM}/IMG_1.HEIC`, "still"),
+    picked(`${ALBUM}/IMG_1.HEIC.json`, json({ title: "IMG_1.HEIC", description: "" })),
+    picked(`${ALBUM}/IMG_1.MP4`, "clip"),
+  ];
+  const complete = (made: LibraryImport): void => {
+    expect(made.view.unfinished).toBe(false);
+    expect(made.view.summary?.albums[0]?.note).toBeNull();
+    expect(made.receipt().map((l) => l.note)).not.toContain("Imported, but not in Photos yet");
+    expect(server.albums).toHaveLength(1);
+    expect(server.albums[0]?.items.size).toBe(1);
+  };
+
+  it("both_halves_count_as_imported_at_once", async () => {
+    server.state.pairs = true;
+    const before = clock;
+    const made = await done(pair());
+    complete(made);
+    expect(clock).toBe(before);
+    expect(made.receipt().filter((l) => l.result === "Imported")).toHaveLength(2);
+  });
+
+  it("a_second_import_sends_neither_half", async () => {
+    server.state.pairs = true;
+    await done(pair());
+    const made = await ready(pair());
+    expect(made.view.summary).toMatchObject({ known: 2, fresh: 0 });
+    await made.start();
+    complete(made);
+    expect(server.created()).toEqual(["IMG_1.HEIC", "IMG_1.MP4"]);
+  });
+
+  it("a_pair_from_a_phone_backup_is_known", async () => {
+    const [still, clip] = [await blake3Hex(new Blob(["still"])), await blake3Hex(new Blob(["clip"]))];
+    server.state.library.set(still, "phone-still").set(clip, "phone-clip");
+    server.state.clips.set(clip, still);
+    const made = await done(pair());
+    complete(made);
+    expect(server.created()).toEqual([]);
+    expect([...(server.albums[0]?.items ?? [])]).toEqual(["phone-still"]);
+  });
+
+  it("a_pair_made_after_the_lookup_still_joins", async () => {
+    const [still, clip] = [await blake3Hex(new Blob(["still"])), await blake3Hex(new Blob(["clip"]))];
+    server.state.on = (call) => {
+      if (/^POST .*albums.*\/assets$/.test(call.route)) server.state.clips.set(clip, still);
+      return null;
+    };
+    complete(await done(pair()));
+  });
+});
+
+describe("pictures others share", () => {
+  it("get_an_own_copy", async () => {
+    const hash = await blake3Hex(new Blob(["C"]));
+    server.state.others.set(hash, "theirs");
+    const made = await ready();
+    expect(made.view.summary).toMatchObject({ known: 0, shared: 1, fresh: 3 });
+    await made.start();
+    expect(made.view.unfinished).toBe(false);
+    expect(server.created()).toContain("c.mp4");
+    expect([...(server.albums[0]?.items ?? [])]).not.toContain("theirs");
+    expect((await ready()).view.summary).toMatchObject({ known: 4, shared: 0, fresh: 0 });
+  });
+});
+
 describe("interruptions", () => {
+  it.each([
+    problem(401, { type: "urn:stube:problem:unauthenticated", title: "Unauthenticated" }),
+    // Signed in again in another tab: the page's own token no longer counts.
+    problem(403, { type: "urn:stube:problem:web:csrf-failed", title: "CSRF check failed" }),
+  ])("an_ended_session_stops_and_continue_goes_on (%#)", async (refusal) => {
+    const made = await ready();
+    let out = false;
+    server.state.on = (call) => {
+      out ||= (call.body as { name?: string }).name === "b.jpg";
+      return out && (refusal.status === 401 || call.route.startsWith("POST")) ? refusal.clone() : null;
+    };
+    await made.start();
+    expect(made.view).toMatchObject({
+      phase: "stopped",
+      reason: expect.stringContaining("Your session ended") as string,
+      unfinished: true,
+    });
+    expect(made.receipt().map((l) => l.result)).not.toContain("Not imported");
+    server.state.on = () => null;
+    await made.start();
+    expect(made.view).toMatchObject({ phase: "finished", unfinished: false });
+    expect(server.created().sort()).toEqual(["a.jpg", "b.jpg", "c.mp4"]);
+  });
+
+  it("late_photos_without_an_album_are_not_done", async () => {
+    const made = await ready([picked(`${YEAR}/b.jpg`, "B")]);
+    server.state.after = (call) => {
+      if (call.route === FILES) server.state.library.clear();
+      return null;
+    };
+    await made.start();
+    expect(made.view).toMatchObject({ phase: "finished", unfinished: true });
+    server.state.library.set(await blake3Hex(new Blob(["B"])), "asset");
+    await made.start();
+    expect(made.view).toMatchObject({ phase: "finished", unfinished: false });
+    expect(server.created()).toEqual(["b.jpg"]);
+  });
+
   it("continue_sends_only_the_rest", async () => {
     const made = await ready();
     server.state.after = (call) => {
