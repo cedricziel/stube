@@ -243,6 +243,27 @@ class _Tiles extends StatelessWidget {
   }
 }
 
+/// The colour the web gives the app [id] (`web/shell/src/apps/colour.ts`), so it looks the
+/// same in both. An app without one of its own keeps a spare colour, picked by its name.
+int _appColour(String id, StubeTokens tokens) {
+  final colors = tokens.colors;
+  return switch (id) {
+    'files' => colors.appFiles,
+    'photos' => colors.appPhotos,
+    'music' => colors.appMusic,
+    'tasks' => colors.appTasks,
+    'search' => colors.appSearch,
+    'settings' || 'admin' => colors.appSettings,
+    _ => [
+      colors.appFiles,
+      colors.appPhotos,
+      colors.appMusic,
+      colors.appSearch,
+      colors.appTasks,
+    ][id.runes.fold(0, (sum, rune) => sum + rune) % 5],
+  };
+}
+
 class _Tile extends StatelessWidget {
   const _Tile(this.tile);
 
@@ -253,14 +274,7 @@ class _Tile extends StatelessWidget {
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
     final colors = tokens.colors;
-    final color = switch (tile.id) {
-      'files' => colors.appFiles,
-      'photos' => colors.appPhotos,
-      'music' => colors.appMusic,
-      'tasks' => colors.appTasks,
-      'search' => colors.appSearch,
-      _ => colors.appSettings,
-    };
+    final color = _appColour(tile.id, tokens);
     final corner = BorderRadius.circular(tokens.radiusLg + tokens.radiusXs);
     return MergeSemantics(
       key: ValueKey('home-tile-${tile.id}'),

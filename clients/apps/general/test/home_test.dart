@@ -283,6 +283,42 @@ void main() {
     });
   }
 
+  testWidgets('tiles_take_the_colours_the_web_gives_them', (tester) async {
+    households.modules[homeId] = [
+      for (final id in [
+        'files',
+        'tasks',
+        'calendar',
+        'contacts',
+        'notes',
+        'admin',
+      ])
+        navModule(id, id),
+    ];
+    await open(tester);
+    await settle(tester);
+    final colors = StubeTheme.light().extension<StubeTokens>()!.colors;
+    Color fill(String id) {
+      final box = tester.widget<Container>(
+        find.descendant(of: tile(id), matching: find.byType(Container)),
+      );
+      return (box.decoration! as BoxDecoration).color!;
+    }
+
+    // web/shell/src/apps/colour.ts: an app without a colour keeps a spare one by its name.
+    for (final (id, expected) in [
+      ('files', colors.appFiles),
+      ('tasks', colors.appTasks),
+      ('calendar', colors.appPhotos),
+      ('contacts', colors.appSearch),
+      ('notes', colors.appSearch),
+      ('admin', colors.appSettings),
+      ('search', colors.appSearch),
+    ]) {
+      expect(fill(id), Color(expected), reason: id);
+    }
+  });
+
   testWidgets('home_tiles_are_named_and_large_enough', (tester) async {
     final semantics = tester.ensureSemantics();
     await open(tester, size: const Size(320, 640));
