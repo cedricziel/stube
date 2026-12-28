@@ -92,6 +92,7 @@ pub(crate) async fn revoke_families(
     household: HouseholdId,
     account: Option<AccountId>,
 ) -> Result<(), AccountError> {
+    crate::sign_out::lock_families(tx, account, Some(household)).await?;
     sqlx::query(
         "WITH revoked AS ( \
            UPDATE core.refresh_families SET revoked_at = now() \
