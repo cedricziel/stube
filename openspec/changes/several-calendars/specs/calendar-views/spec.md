@@ -1,0 +1,117 @@
+# Spec Delta
+
+## Purpose
+
+A person sees a day, a work week, a week or a month of the calendars that they chose, on
+a wide screen and on a phone, with eyes, keyboard or screen reader.
+
+## ADDED Requirements
+
+### Requirement: List of calendars
+
+Web and Hub SHALL list the caller's calendars as checkboxes in their colours, in the groups
+"Only you", "Shared with the household" and "Shared with chosen people", and SHALL keep what
+is hidden.
+
+#### Scenario: Hide and come back
+
+- **WHEN** a member hides "Work", closes the window and opens Calendar on another device
+- **THEN** "Work" is listed there as hidden, and no view shows its events
+
+#### Scenario: Something new in a hidden calendar
+
+- **WHEN** a member saves, moves or imports an event into a hidden calendar
+- **THEN** that calendar is shown again, and the other hidden ones stay hidden
+
+#### Scenario: Without colour
+
+- **WHEN** a member cannot tell the colours apart or uses a screen reader
+- **THEN** each event says its calendar's name, and a calendar of someone else says whose it is
+
+#### Scenario: A calendar that is gone
+
+- **WHEN** a calendar was deleted or is no longer shared with the member
+- **THEN** the next refresh drops it from the list with its events, and a form that was open for it says so and keeps what was typed
+- **AND** a 403 `urn:stube:problem:forbidden` for the whole list clears everything, as today
+
+### Requirement: Say who sees an event
+
+The form SHALL offer each calendar that the caller can change, SHALL start in Private and
+SHALL name who sees the chosen one before saving.
+
+#### Scenario: Calendar of someone else
+
+- **WHEN** B adds an event to A's calendar, which B can change
+- **THEN** the form names who sees it and says that A can share it with more people
+
+#### Scenario: Can see only
+
+- **WHEN** B opens an event of a calendar that B can only see
+- **THEN** its details are shown without Save, Delete or Move, and the calendar is not offered for new events
+
+### Requirement: Choose a view
+
+Calendar SHALL offer Day, Work week, Week and Month with Today, previous and next, and SHALL
+open with the last view that was used in that browser. Without one it SHALL open with Day
+below 560 pixels and Week from there on.
+
+#### Scenario: Move through time
+
+- **WHEN** a member chooses Next in each view
+- **THEN** the shown time moves by a day, a week, a week and a month, and the title names the days in view in the member's language
+
+#### Scenario: Weeks where the person lives
+
+- **WHEN** the locale starts its week on Sunday, or has its weekend on Friday and Saturday
+- **THEN** Week starts on the locale's first day, and Work week shows the days that are not its weekend
+
+### Requirement: Hours of a day
+
+Day, Work week and Week SHALL place each event by its local time, SHALL show overlapping
+events beside each other and SHALL show all-day events in a row above the hours.
+
+#### Scenario: Three events at once
+
+- **WHEN** three events overlap and a fourth follows
+- **THEN** the three are side by side and readable, and the fourth has the full width
+
+#### Scenario: More than fit
+
+- **WHEN** ten events overlap in Week
+- **THEN** a button says how many are not drawn and opens the list of that day with all ten
+
+#### Scenario: Over midnight and several days
+
+- **WHEN** an event lasts from 22:00 to 02:00, one is all day for three days, and one lasts 30 hours
+- **THEN** the first is in both columns and marked as going on, and the other two are bars above all their days
+
+#### Scenario: Night of a clock change
+
+- **WHEN** the view shows March 28, 2027 or October 31, 2027 in Berlin
+- **THEN** each event is at its time on the clock, no event is missing or doubled, and two events in the repeated hour each say their offset
+
+#### Scenario: Not everything could be read
+
+- **WHEN** the server answers `incomplete`, or the range has more days than the screen loads
+- **THEN** every view says that events are missing and that hiding a calendar can help, and none says "No events"
+
+### Requirement: Views for everyone
+
+Each view SHALL work with keyboard only, with a screen reader, by touch and at 360 pixels
+without sideways scrolling of the page.
+
+#### Scenario: Keyboard
+
+- **WHEN** a member uses only the keyboard in Week
+- **THEN** one Tab reaches the days, Left and Right move between them, Enter opens the day, and further Tabs reach the events in order of time
+
+#### Scenario: Screen reader
+
+- **WHEN** a screen reader reads a day
+- **THEN** it finds a list named after the day, and each event says title, time, calendar and place, and whether it goes on
+
+#### Scenario: Phone
+
+- **WHEN** Calendar opens at 360 pixels for the first time
+- **THEN** it shows Day, a button opens the calendars as a panel, Escape or Close returns to that button, and what was hidden there counts at once
+- **AND** all this is the same in Hub
