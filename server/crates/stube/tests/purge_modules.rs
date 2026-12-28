@@ -35,9 +35,11 @@ UPDATE nodes SET content_version = 2 WHERE kind = 'file';
 INSERT INTO previous_versions (household_id, file_id, account_id, content_version, size, media_type, blob_hash)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000003',
         '00000000-0000-7000-8000-000000000005', 1, 42, 'image/jpeg', decode(repeat('cd', 32), 'hex'));
-INSERT INTO note_versions (household_id, id, file_id, content_version, saved_at, size, blob_hash)
-VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000009',
-        '00000000-0000-7000-8000-000000000003', 1, now(), 42, decode(repeat('cd', 32), 'hex'));
+INSERT INTO note_versions (household_id, id, file_id, space_id, content_version, saved_at, size,
+                           blob_hash)
+SELECT household_id, '00000000-0000-7000-8000-000000000009', id, space_id, 1, now(), 42,
+       decode(repeat('cd', 32), 'hex')
+FROM nodes WHERE id = '00000000-0000-7000-8000-000000000003';
 INSERT INTO mounts (household_id, id, config_id, folder_id, state, created_by)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000004',
         'nas', '00000000-0000-7000-8000-000000000002', 'ready',

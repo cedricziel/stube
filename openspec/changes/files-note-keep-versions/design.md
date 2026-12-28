@@ -8,14 +8,16 @@ blob. A note appends a row there instead of replacing the single slot. Folder
 sync and the web client write through REST.
 
 A file keeps every save when it is managed and its name ends in `.md` or
-`.markdown`, or it already has versions. Renaming a note therefore never leaves
-some of its history under the old rule.
+`.markdown`, or it already has versions saved in the space it is in. Renaming a
+note therefore never leaves some of its history under the old rule. A renamed
+note that also changed space is saved like any other file there: keeping more
+would add versions to a file whose history its editors cannot know about.
 
 ## Rows
 
 `m_files.note_versions`, one row per displaced save, forced RLS:
 `id` (also the object `files/history/<id>` that holds the blob reference),
-`file_id`, `owner_account`, `content_version`, `saved_at`, `saved_by`,
+`file_id`, `space_id`, `owner_account`, `content_version`, `saved_at`, `saved_by`,
 `replaced_at`, `size`, `media_type`, `blob_hash`.
 
 `content_version` is the number the API already uses for a version.
@@ -24,22 +26,34 @@ some of its history under the old rule.
 change; `modified_by` also changes on rename and move.
 
 The single slot a note had before the update stays in `previous_versions` and is
-listed with the rest. Moves, member departure and later saves leave it alone.
-Its save time and author are unknown.
+listed with the rest. Member departure and later saves leave it alone. Before the
+note changes space, or is replaced by a rename, the slot becomes a row with its
+own blob reference: `history/<file_id>` is released whenever the slot is written
+again. Its save time and author are unknown.
 
 ## Who sees a version
 
-`owner_account` records where the save was displaced: the Home owner, or NULL in
-a shared space. A former member's home belongs to nobody and counts as shared.
+`owner_account` records the Home owner a save was displaced from, or NULL in a
+shared space. A former member's home belongs to nobody and counts as shared.
+`space_id` records the space it was saved in.
 
 Every call needs live view and edit on the file, and a signed-in member or an
-agent acting for one. Then a row with an owner is visible to that account only.
-A row without one is visible to every editor, except while the note is in a
-Home: then only to the Home owner.
+agent acting for one. Then one rule, `shown!` in `versions.rs`, decides each row:
 
-So moving, copying, sharing or restoring never shows a Home save to anybody else.
-A version saved in one shared folder follows the note into another, like its
-current text.
+- a row with an owner is visible to that account only, wherever the file is;
+- a row without one is visible while the file is in the row's space, to every
+  editor there, including one who was given access later.
+
+So moving, copying, sharing or restoring never shows a version to people of
+another space. A version saved in one shared folder is hidden in any other folder
+space and in a Home, and returns with the note. Moves inside one space change
+nothing.
+
+The answer must not reveal hidden rows. `keeps_all` is true for a Markdown name
+or for a row the caller sees that was saved where the file is. A file with
+neither, and no row the caller sees, answers like any file without history.
+Version numbers are the file's content version, which every viewer of the file
+already reads, so gaps between them reveal nothing.
 
 ## Who pays
 
@@ -53,6 +67,9 @@ the bytes. The household quota already counts the blob once.
 When the payer leaves the household the charge stays on their account, which no
 longer limits anybody; the household quota still applies. A writer without an
 account charges only the household.
+
+Turning the slot from before the update into a row charges whoever moves or
+replaces the note, normally the owner, who already pays for those bytes.
 
 `keep(tx, principal, hash, source, owner)` requires the principal to view
 `source`, `source` to hold `hash`, and both objects to belong to the calling
