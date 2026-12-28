@@ -1,4 +1,3 @@
-import 'package:general/notifications/notifications_source.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'native_server.dart';
