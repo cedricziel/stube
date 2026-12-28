@@ -25,6 +25,8 @@ import 'support/webview_platform.dart';
 
 const secret = 'stube_app_SECRET';
 
+const apple = TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.macOS});
+
 /// From the button in the hosted Calendar to a phone that can sign in, through the real shell,
 /// bridge and step-up with a synthetic server.
 void main() {
@@ -493,6 +495,186 @@ void main() {
     expect(find.text('Kitchen phone can no longer sign in.'), findsOneWidget);
     expect(server.appPasswords.map((row) => row['id']), ['2', '3', '4']);
   });
+
+  group('set up this device', () {
+    late List<Uri> opened;
+    late bool opens;
+
+    setUp(() {
+      opened = [];
+      opens = true;
+      server.modules[homeId] = [
+        for (final (id, protocol) in [
+          ('calendar', 'caldav'),
+          ('contacts', 'carddav'),
+          ('files', 'webdav'),
+        ])
+          navModule(id, id)..['protocols'] = [protocol],
+      ];
+    });
+
+    /// Opens the setup from the page that connects a phone to Calendar.
+    Future<void> setUpDevice(
+      WidgetTester tester, {
+      double textScale = 1,
+    }) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: ConnectPhonePage(
+            appName: 'Calendar',
+            openInBrowser: (url) async {
+              opened.add(url);
+              return opens;
+            },
+            stepUp: sessions.stepUp(
+              session,
+              app: generalOAuthApp,
+              browser: browser,
+            ),
+            client: AppPasswordsClient(
+              session: session,
+              household: homeId,
+              app: 'calendar',
+              httpClient: server.client,
+              isCurrent: () => true,
+              onAuthenticationFailure: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await settleOrFail(
+        tester,
+        done: () => find.text('Username').evaluate().isNotEmpty,
+        what: 'the phone setup',
+      );
+      await tap(tester, find.text('Set up this device'));
+      await settleOrFail(
+        tester,
+        done: () => find.text('Device name').evaluate().isNotEmpty,
+        what: 'the form',
+      );
+    }
+
+    testWidgets('opens_the_setup_in_the_browser', (tester) async {
+      server
+        ..recentSignIn = true
+        ..appPasswords.clear();
+      await setUpDevice(tester);
+      final mac = debugDefaultTargetPlatformOverride == TargetPlatform.macOS;
+      final name = mac ? 'Mac' : 'iPhone';
+      expect(find.widgetWithText(TextField, name), findsOneWidget);
+      expect(find.textContaining('must be Safari'), findsOneWidget);
+      expect(find.textContaining('remove those accounts'), findsOneWidget);
+      expect(find.text('Files'), findsNothing);
+
+      await tap(tester, find.text('Contacts'));
+      await tap(tester, find.text('Continue'));
+
+      expect(opened, [Uri.parse('$home/device-setup#token-1')]);
+      expect(server.setupRequests.single.body, {
+        'name': name,
+        'apps': ['calendar'],
+        'replaces': <String>[],
+        'session': 'session-1',
+      });
+      expect(find.textContaining('continues in your browser'), findsOneWidget);
+      expect(find.textContaining('token-1'), findsNothing);
+      expect(browser.opened, isEmpty);
+    }, variant: apple);
+
+    testWidgets('signs_in_again_first', (tester) async {
+      await setUpDevice(tester);
+      await tap(tester, find.text('Continue'));
+
+      expect(browser.opened, hasLength(1));
+      expect(server.setupRequests.map((r) => r.fresh), [false, true]);
+      expect(
+        server.setupRequests.last.body,
+        containsPair('session', 'session-1'),
+      );
+      expect(server.revokedTokens, ['fresh-refresh']);
+      expect(opened.single.fragment, 'token-2');
+    }, variant: apple);
+
+    testWidgets('a_refusal_opens_nothing', (tester) async {
+      server.setupStatus = 429;
+      await setUpDevice(tester);
+      await tap(tester, find.text('Continue'));
+      expect(find.byType(StubeMessageBlock), findsOneWidget);
+      expect(opened, isEmpty);
+
+      server.setupStatus = null;
+      browser.answer = FakeBrowser.close;
+      await tap(tester, find.text('Continue'));
+      expect(find.text('You did not finish signing in.'), findsOneWidget);
+      expect(opened, isEmpty);
+
+      server.recentSignIn = true;
+      opens = false;
+      await tap(tester, find.text('Continue'));
+      expect(find.textContaining('Could not open the browser'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('$home/dav/calendar/'), findsOneWidget);
+    }, variant: apple);
+
+    testWidgets('asks_before_replacing_a_device', (tester) async {
+      server
+        ..recentSignIn = true
+        ..appPasswords.clear()
+        ..appPasswords.addAll([
+          appPassword('1', 'Kitchen', 'calendar'),
+          appPassword('2', 'Kitchen', 'contacts'),
+          appPassword('3', 'Kitchen', 'calendar', household: cabinId),
+        ]);
+      await setUpDevice(tester);
+      expect(find.textContaining('already connected'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'kitchen');
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Kitchen is already connected'),
+        findsOneWidget,
+      );
+      await tap(tester, find.text('Contacts'));
+      expect(find.textContaining('so it stays'), findsOneWidget);
+      await tap(tester, find.text('Contacts'));
+      await tap(tester, find.text('Replace and continue'));
+
+      expect(
+        server.setupRequests.single.body,
+        containsPair('replaces', ['1', '2']),
+      );
+      expect(opened, hasLength(1));
+    }, variant: apple);
+
+    testWidgets('fits_large_text', (tester) async {
+      server
+        ..recentSignIn = true
+        ..appPasswords.add(appPassword('9', 'Mac', 'calendar'))
+        ..appPasswords.add(appPassword('8', 'iPhone', 'contacts'));
+      await setUpDevice(tester, textScale: 2);
+      await tap(tester, find.text('Replace and continue'));
+      expect(opened, hasLength(1));
+      expect(tester.takeException(), isNull);
+    }, variant: apple);
+  });
+
+  testWidgets('no_setup_for_an_unusable_address', (tester) async {
+    server.publicUrl = 'http://home.example';
+    await connect(tester);
+    expect(find.text('Create app password'), findsOneWidget);
+    expect(find.text('Set up this device'), findsNothing);
+  }, variant: apple);
 
   testWidgets('fits_large_text', (tester) async {
     server.recentSignIn = true;

@@ -171,6 +171,12 @@ class HouseholdServer {
   final appPasswords = <Map<String, Object?>>[];
   final passwordRequests = <({String? key, bool fresh, Object? body})>[];
 
+  /// The requests for a link that sets up a device.
+  final setupRequests = <({bool fresh, Object? body})>[];
+
+  /// Optional refusal of a link that sets up a device.
+  int? setupStatus;
+
   /// Optional refusal of a new app password or of a revocation.
   int? passwordStatus, revokePasswordStatus;
 
@@ -442,6 +448,21 @@ class HouseholdServer {
         });
       case '/api/v1/me':
         return _json({'username': 'alex'});
+      case '/api/v1/me/device-setups':
+        final fresh = _claim(bearer, 'fresh') != null;
+        setupRequests.add((fresh: fresh, body: jsonDecode(request.body)));
+        if (setupStatus case final status?) return _problem(status);
+        if (!(fresh || recentSignIn)) {
+          return _problem(401, type: 'step-up-required');
+        }
+        return http.Response(
+          jsonEncode({
+            'url': '$home/device-setup#token-${setupRequests.length}',
+            'expires_at': '2026-12-28T09:10:00Z',
+          }),
+          201,
+          headers: {'content-type': 'application/json'},
+        );
       case '/api/v1/me/app-passwords' when request.method == 'GET':
         return _json({'items': appPasswords, 'next_cursor': null});
       case '/api/v1/me/app-passwords':

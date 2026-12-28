@@ -6,6 +6,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'copy_address_button.dart';
+import 'device_setup_page.dart';
+import 'modules_index.dart' show ModuleBrowserLauncher, openInPlatformBrowser;
 import 'step_up_message.dart';
 
 /// Connects a phone's own apps to one household app, and disconnects them.
@@ -15,6 +17,7 @@ class ConnectPhonePage extends StatefulWidget {
     required this.appName,
     required this.client,
     this.stepUp,
+    this.openInBrowser = openInPlatformBrowser,
     super.key,
   });
 
@@ -26,6 +29,9 @@ class ConnectPhonePage extends StatefulWidget {
 
   /// Asks for a fresh sign-in when the server wants one.
   final StepUp? stepUp;
+
+  /// Opens the page that sets up this device.
+  final ModuleBrowserLauncher openInBrowser;
 
   @override
   State<ConnectPhonePage> createState() => _ConnectPhonePageState();
@@ -82,6 +88,9 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
   bool _disconnecting = false;
   String? _disconnectFailure;
   String? _notice;
+
+  /// The setup of this device went on in the browser.
+  bool _continued = false;
   _Device _device = _Device.current;
 
   @override
@@ -276,6 +285,23 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     });
   }
 
+  Future<void> _setUp() async {
+    final opened = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => DeviceSetupPage(
+          client: widget.client,
+          stepUp: widget.stepUp,
+          openInBrowser: widget.openInBrowser,
+        ),
+      ),
+    );
+    if (mounted && opened == true) setState(() => _continued = true);
+  }
+
+  /// Whether this device can be set up without typing these values.
+  bool _easy(PhoneSetup setup) =>
+      canSetUpThisDevice && setup.isSecure && !setup.isLoopback;
+
   String _use(ConnectedPhone phone) {
     final used = phone.lastUsedAt?.toLocal();
     if (used == null) return 'Never used';
@@ -284,11 +310,8 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
         '${dates.formatTimeOfDay(TimeOfDay.fromDateTime(used))}';
   }
 
-  /// Named by id, as on the web: `music` is Music.
-  String _others(ConnectedPhone phone) => [
-    for (final id in phone.otherApps)
-      '${id.substring(0, 1).toUpperCase()}${id.substring(1)}',
-  ].join(', ');
+  String _others(ConnectedPhone phone) =>
+      [for (final id in phone.otherApps) moduleLabel(id)].join(', ');
 
   String _reach(PhoneSetup setup) {
     final reason = setup.isLoopback
@@ -416,6 +439,21 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
   ];
 
   List<Widget> _body(PhoneSetup setup) => [
+    if (_password == null && _easy(setup)) ...[
+      const Text(
+        'Set up this device adds the household’s calendar and contacts to the '
+        'apps that are already on it. You type no address and no password. '
+        'Photos and Files have their own Stube apps.',
+      ),
+      if (_continued)
+        Semantics(
+          liveRegion: true,
+          child: const Text(
+            'The setup continues in your browser. Follow the steps there.',
+          ),
+        ),
+      _heading('Connect by hand'),
+    ],
     if (_password == null)
       const Text(
         'Create an app password for the phone. Then enter it there with these '
@@ -485,13 +523,17 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
       ];
     }
     if (!_naming) {
+      final name = _disconnecting ? null : () => setState(() => _naming = true);
+      const label = Text('Create app password');
       return [
-        FilledButton(
-          onPressed: _disconnecting
-              ? null
-              : () => setState(() => _naming = true),
-          child: const Text('Create app password'),
-        ),
+        if (_easy(_setup!)) ...[
+          FilledButton(
+            onPressed: _disconnecting ? null : () => unawaited(_setUp()),
+            child: const Text('Set up this device'),
+          ),
+          TextButton(onPressed: name, child: label),
+        ] else
+          FilledButton(onPressed: name, child: label),
       ];
     }
     return [

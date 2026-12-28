@@ -80,7 +80,11 @@ void main() {
       server: origin,
     );
     session = AccountSession(
-      record: AccountRecord(server: origin, accountId: _alex),
+      record: AccountRecord(
+        server: origin,
+        accountId: _alex,
+        sessionId: 'session-1',
+      ),
       server: Server(
         origin: origin,
         info: ServerInfo(name: 'Home', version: '1', modules: const {}),
@@ -173,6 +177,70 @@ void main() {
     });
     expect(requests.map((r) => r.headers['idempotency-key']), ['"k1"', '"k2"']);
     expect(requests.last.headers['authorization'], 'Bearer fresh');
+  });
+
+  test('finds what a device can sync and what a setup replaces', () async {
+    final setup = await client(
+      'calendar',
+      answer: (_) => _json({
+        'items': [
+          for (final (id, on, protocol) in [
+            ('calendar', true, 'caldav'),
+            ('contacts', true, 'carddav'),
+            ('music', true, 'subsonic'),
+            ('old', false, 'caldav'),
+          ])
+            {
+              'id': id,
+              'enabled': on,
+              'protocols': [protocol],
+            },
+        ],
+      }),
+    ).readDeviceSetup();
+    expect(setup.apps, ['calendar', 'contacts']);
+    expect(setup.connections.map((c) => c.id), ['1', '2']);
+
+    const both = {'calendar', 'contacts'};
+    // Another household's device is not listed at all.
+    expect(setup.connected('Phone 3', both).ends, isEmpty);
+    final wider = setup.connected(' phone 1', both);
+    expect(wider.ends, isEmpty);
+    expect(wider.stays, isTrue);
+
+    const byHand = DeviceSetup(
+      ['calendar', 'contacts'],
+      [
+        DeviceConnection('a', 'iPhone', {'calendar'}),
+        DeviceConnection('b', 'iPhone', {'contacts'}),
+        DeviceConnection('c', 'iPhone', {'music'}),
+      ],
+    );
+    final all = byHand.connected('iphone', both);
+    expect((all.ends.map((c) => c.id).join(), all.stays), ('ab', false));
+    final one = byHand.connected('iPhone', {'contacts'});
+    expect((one.ends.single.id, one.stays), ('b', true));
+  });
+
+  test('a setup link ends with the sign-in of the app', () async {
+    final asked = client(
+      'calendar',
+      answer: (_) => _json({
+        'url': 'https://home.example/device-setup#token',
+        'expires_at': '2026-12-28T09:10:00Z',
+      }, 201),
+    );
+    final url = await asked
+        .steppedUp('fresh')
+        .setUpDevice('iPhone', apps: ['calendar'], replaces: ['1']);
+    expect(url.fragment, 'token');
+    expect(requests.single.headers['authorization'], 'Bearer fresh');
+    expect(jsonDecode(requests.single.body), {
+      'name': 'iPhone',
+      'apps': ['calendar'],
+      'replaces': ['1'],
+      'session': 'session-1',
+    });
   });
 
   test('a refused fresh sign-in ends no session', () async {

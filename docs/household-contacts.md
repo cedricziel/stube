@@ -115,8 +115,9 @@ step fails, connect by hand as described below.
 If you added Calendar or Contacts of this household to the device by hand before, remove
 those accounts from the device first. Otherwise you see everything twice.
 
-1. On the device itself, open **Contacts** on the web in Safari, choose **Connect a phone**
-   and then **Set up this device**.
+1. On the device itself, open **Contacts** in Hub or on the web in Safari. Choose
+   **Connect a phone** and then **Set up this device**. Hub continues in your default
+   browser, which must be Safari.
 2. Check the device name and the apps. Contacts and Calendar are both selected. The server may
    ask for a new sign-in first. If the name is already connected, the setup replaces that
    connection as soon as the device uses the new one. A connection that also opens an app
