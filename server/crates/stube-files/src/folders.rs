@@ -134,7 +134,7 @@ pub async fn children_in(
         .into_iter()
         .zip(visible)
         .filter(|(_, shown)| *shown)
-        .map(|(row, _)| Ok((row.0, NodeItem::from_row(row)?)))
+        .map(|(row, _)| Ok((row.0, NodeItem::from_row(row)?.shown_to(principal))))
         .collect::<Result<Vec<_>, Problem>>()?;
     count_children(tx, &mut items).await?;
     let items = items.into_iter().map(|(_, item)| item).collect();

@@ -5419,24 +5419,40 @@ class RedeemedToken {
   const RedeemedToken({
     required this.accessToken,
     required this.expiresAt,
+    required this.expiresIn,
+    required this.object,
+    required this.role,
     this.submissionUrl,
+    required this.tokenType,
   });
 
   factory RedeemedToken.fromJson(Map<String, dynamic> json) => RedeemedToken(
     accessToken: json['access_token'] as String,
     expiresAt: json['expires_at'] as String,
+    expiresIn: json['expires_in'] as int,
+    object: json['object'] as String,
+    role: json['role'] as String,
     submissionUrl: json['submission_url'] == null
         ? null
         : json['submission_url'] as String,
+    tokenType: json['token_type'] as String,
   );
 
   final String accessToken;
   final String expiresAt;
+  final int expiresIn;
+  final String object;
+  final String role;
   final String? submissionUrl;
+  final String tokenType;
   Map<String, dynamic> toJson() => {
     'access_token': accessToken,
     'expires_at': expiresAt,
+    'expires_in': expiresIn,
+    'object': object,
+    'role': role,
     if (submissionUrl != null) 'submission_url': submissionUrl!,
+    'token_type': tokenType,
   };
 }
 
