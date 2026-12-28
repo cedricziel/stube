@@ -38,6 +38,11 @@ async fn fixture() -> Fixture {
     let mut env: Vec<(String, String)> = vec![
         ("STUBE_MODULES__FILES__ENABLED".into(), "true".into()),
         ("STUBE_MODULES__PHOTOS__ENABLED".into(), "true".into()),
+        // The server keeps a Live Photo pair, seeded here by hand, only with pairing on.
+        (
+            "STUBE_MODULES__PHOTOS__LIVE_PHOTOS_PAIRING".into(),
+            "true".into(),
+        ),
     ];
     env.extend(photos_tools::startup_env());
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -486,6 +491,48 @@ async fn photos_lookup_matches_rest() {
     ));
 
     assert_eq!(found, json!({ hash(0xa1): global(mine) }));
+    f.stop().await;
+}
+
+/// The hourly sweep runs at minute 23 whatever a test is doing, and lets every pair go
+/// while `live_photos_pairing` is off.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hourly_pair_sweep_keeps_a_seeded_pair() {
+    let f = fixture().await;
+    let live = seed_pair(&f, &hash(0x12), &hash(0x13)).await;
+    let admin = sqlx::PgPool::connect(f.admin_url()).await.unwrap();
+
+    let due = sqlx::query(
+        "UPDATE core.job_schedules SET next_run_at = now() WHERE name = 'photos.pair-sweep'",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    assert_eq!(due.rows_affected(), 1);
+
+    let start = std::time::Instant::now();
+    loop {
+        let swept: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.jobs \
+             WHERE kind = 'photos.pair-sweep' AND state = 'succeeded'",
+        )
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+        if swept > 0 {
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 60, "the sweep did not run");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+
+    let still: Option<Uuid> =
+        sqlx::query_scalar("SELECT motion_of FROM m_photos.assets WHERE id = $1")
+            .bind(live.clip)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(still, Some(live.still));
     f.stop().await;
 }
 

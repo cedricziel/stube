@@ -1075,7 +1075,11 @@ async fn plant_foreign(f: &Fixture, owner: AccountId) -> Uuid {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ineligible_and_other_household_photos_never_match_with_stale_documents() {
-    let f = fixture().await;
+    let f = fixture_env(&[
+        // Off, the hourly sweep would let the pair planted below go.
+        ("STUBE_MODULES__PHOTOS__LIVE_PHOTOS_PAIRING", "true"),
+    ])
+    .await;
     promote_admin(&f).await;
     let owner = f.new_member().await;
     let token = user_token(&f, owner);
