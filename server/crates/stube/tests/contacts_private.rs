@@ -1037,7 +1037,10 @@ async fn move_card_parity() {
     assert_eq!(rest.status, 403, "{}", rest.text);
     let args = here.args(&shared, "assistant");
     let asked = writer.asked(&f, &args);
-    assert!(!asked.text.contains("Ada"), "{}", asked.text);
+    // The sealed state can hold any letters.
+    let mut said = asked.body.clone();
+    assert!(said["result"]["requestState"].take().is_string());
+    assert!(!said.to_string().contains("Ada"), "{said}");
     let tool = writer.answer(&f, &args, asked, &yes());
     assert!(tool.text.contains("\"status\":403"), "{}", tool.text);
     f.stop().await;

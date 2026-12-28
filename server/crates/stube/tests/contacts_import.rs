@@ -567,7 +567,10 @@ fn asks_without_numbers(f: &Fixture, agent: &str, book: &str, file: &str, words:
         let asked = ask(f, agent, &args);
         let expected = format!("\"{words}: {choices}the file could not be checked\"");
         assert!(question(&asked).contains(&expected), "{}", asked.text);
-        assert!(!asked.text.contains("Ada"), "{}", asked.text);
+        // The sealed state can hold any letters.
+        let mut said = asked.body.clone();
+        assert!(said["result"]["requestState"].take().is_string());
+        assert!(!said.to_string().contains("Ada"), "{said}");
     }
 }
 
