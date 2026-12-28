@@ -152,9 +152,14 @@
       downloading = false;
     }
   }
+  // Svelte types no attribute for this event, so it is added by hand.
+  $effect(() => {
+    document.addEventListener("securitypolicyviolation", onrefused);
+    return () => {
+      document.removeEventListener("securitypolicyviolation", onrefused);
+    };
+  });
 </script>
-
-<svelte:document onsecuritypolicyviolation={onrefused} />
 
 {#snippet backButton()}
   {#if onclose}
