@@ -24,6 +24,25 @@ fn user(fixture: &Fixture, household: stube_sdk::HouseholdId) -> String {
     fixture.token("user", "core:read demo:read demo:write", "/api", household)
 }
 
+/// Invitations and service accounts ask for a recent sign-in over REST. A tool
+/// for either has to ask for the same before it may be listed here.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_tool_hands_out_lasting_access() {
+    let f = Fixture::new().await;
+    let reply = f.mcp_list(&agent(&f, "core:read core:write core:admin"));
+
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert!(reply.text.contains("core_whoami"), "{}", reply.text);
+    for name in reply.body["result"]["tools"].as_array().unwrap() {
+        let name = name["name"].as_str().unwrap();
+        assert!(
+            !name.contains("invit") && !name.contains("service"),
+            "{name}"
+        );
+    }
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn mcp_tool_list_contains_no_upload_tools() {
     let f = Fixture::new().await;

@@ -399,6 +399,35 @@ Owners and admins SHALL be able to create service accounts in the current househ
 - **WHEN** the creation is retried with the same `Idempotency-Key`
 - **THEN** one service account exists and the stored response, kept sealed under the master key, returns the same secret
 
+### Requirement: Recent sign-in for lasting access
+
+An owner or admin invitation and a service account's secret outlive the sign-in that made them. Creating such an invitation, creating a service account and rotating its secret SHALL require step-up, as creating an app password does: a first-party Stube app and a sign-in at most 10 minutes old. Invitations as `member` or `guest` SHALL NOT. No MCP tool does any of this; one added later SHALL require the same.
+
+#### Scenario: Owner invitation without a recent sign-in
+
+- **WHEN** an owner whose sign-in is more than 10 minutes old creates an invitation with role `owner` or `admin`
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required` and no invitation exists
+
+#### Scenario: Owner invitation after signing in again
+
+- **WHEN** the owner confirms the sign-in inside the app and the app repeats the request
+- **THEN** the response is 201 with the one-time URL
+
+#### Scenario: Service account secret without a recent sign-in
+
+- **WHEN** an owner or admin whose sign-in is more than 10 minutes old creates a service account or rotates its secret
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required` and no secret was made
+
+#### Scenario: Member invitation with an older sign-in
+
+- **WHEN** an owner or admin whose sign-in is more than 10 minutes old creates an invitation with role `member` or `guest`
+- **THEN** the response is 201
+
+#### Scenario: Step-up in another client
+
+- **WHEN** a third-party client or a personal access token asks for an owner or admin invitation or a service account
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
 ### Requirement: Instance administrators
 
 An account flag `instance_admin` SHALL grant management of the instance through `/api/v1/admin/*`: listing accounts (ID, username, display name, email, status, last login), disabling and enabling accounts, granting and revoking the flag, listing, creating, suspending and resuming households, managing upstream identity providers and join-rule approvals, and listing or deleting registered clients. Calls require the `instance:admin` scope; mutations also require step-up.
