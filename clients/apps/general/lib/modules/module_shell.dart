@@ -23,7 +23,8 @@ import 'package:stube_module/stube_module.dart'
         SaveDialog,
         UploadsHandoff,
         sessionObjectResolver;
-import 'package:stube_photos/stube_photos.dart' show PhotosNewAlbums;
+import 'package:stube_photos/stube_photos.dart'
+    show NewestNewAlbum, PhotosNewAlbums;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../backup_health.dart';
@@ -198,6 +199,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// Moves on when another tab is chosen. A module's route that shows itself does not count.
   int _tabChoices = 0;
+
+  /// The newest unseen photos on Home, and what they were read from.
+  final _newPhotos = ValueNotifier<HomePhotos?>(null);
+  NewestNewAlbum? _newestAlbum;
+  int _newPhotosRun = 0;
   int _generation = 0;
   int _linkRun = 0;
   int _intakeRun = 0;
@@ -546,6 +552,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _modules.dispose();
     _recentRun++;
     _recent.dispose();
+    _newPhotosRun++;
+    _newPhotos.dispose();
     super.dispose();
   }
 
@@ -613,9 +621,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   /// Counts what is new for the Photos tab, while the household has Photos.
-  void _countPhotos() {
+  void _countPhotos({bool throttled = true}) {
     if (!mounted || _signingOut || _switching != null) return;
-    if (!_hostsPhotos) return _photosCount.clear();
+    if (!_hostsPhotos) {
+      _dropNewPhotos();
+      return _photosCount.clear();
+    }
     final session = widget.session;
     final household = session.tokens.household;
     unawaited(
@@ -632,11 +643,23 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               _switching == null,
         );
         int? count;
-        albums.addListener(() => count = albums.value);
+        albums.addListener(() {
+          count = albums.value;
+          _newestAlbum = albums.newest;
+        });
         await albums.refresh();
         albums.dispose();
+        if (mounted && session.tokens.household == household) {
+          if (count == null) {
+            // Unconfirmed: the card goes rather than show what may no longer be shared.
+            _newPhotosRun++;
+            _newPhotos.value = null;
+          } else if (_open == _homeId) {
+            unawaited(_loadNewPhotos());
+          }
+        }
         return count;
-      }),
+      }, throttled: throttled),
     );
   }
 
@@ -775,7 +798,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _refreshOnEntry(next);
     if (next != _open) _tabChoices++;
     setState(() => _open = next);
-    if (next == _homeId) unawaited(_loadRecent());
+    if (next == _homeId) {
+      unawaited(_loadRecent());
+      // What was seen in Photos since is gone from the card.
+      _countPhotos(throttled: false);
+    }
   }
 
   void _dropRecent() {
@@ -807,6 +834,50 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       // The part stays away; the greeting and the apps do not depend on it.
     }
     if (current()) _recent.value = found;
+  }
+
+  void _dropNewPhotos() {
+    _newPhotosRun++;
+    _newestAlbum = null;
+    _newPhotos.value = null;
+  }
+
+  /// Reads the pictures of [_newestAlbum] for Home's card. A read that fails shows no card.
+  Future<void> _loadNewPhotos() async {
+    final run = ++_newPhotosRun;
+    final album = _newestAlbum;
+    final household = widget.session.tokens.household;
+    if (album == null || household == null) {
+      _newPhotos.value = null;
+      return;
+    }
+    bool current() =>
+        mounted &&
+        run == _newPhotosRun &&
+        widget.session.tokens.household == household;
+    NewPhotos? news;
+    try {
+      news = await readNewPhotos(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: _endSession,
+        albumId: album.id,
+        neverOpened: album.neverOpened,
+      );
+    } on Object {
+      // The greeting and the apps do not depend on the card.
+    }
+    if (!current()) return;
+    _newPhotos.value = news == null
+        ? null
+        : HomePhotos(
+            albumId: album.id,
+            title: album.title,
+            count: album.count,
+            changedAt: album.changedAt,
+            news: news,
+          );
   }
 
   Future<void> _openRecent(RecentFile file) async {
@@ -1360,6 +1431,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void _dropAccountWork() {
     _accountWork++;
     _dropRecent();
+    _dropNewPhotos();
     _dropNotices();
     _copyLifetime?.stop();
     _searchQuery = '';
@@ -1665,7 +1737,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (_open == 'music') unawaited(_mounts[_open]?.refreshRoute());
       unawaited(widget.webSession.settle());
       unawaited(_refresh());
-      _countPhotos();
+      // On Home the card must not outlive the access behind it, so the count is read anew.
+      _countPhotos(throttled: _open != _homeId);
       // Read apart from the app list: a file no longer shared must leave even if that fails.
       if (_open == _homeId && _switching == null && !_signingOut) {
         unawaited(_loadRecent());
@@ -1806,10 +1879,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         }
     }
     // A switch that did not happen leaves this household, and no load follows to bring its
-    // notices and files back.
+    // notices, photos and files back.
     if (outcome != HouseholdSwitch.switched) {
       _startNotices();
-      if (_open == _homeId) unawaited(_loadRecent());
+      if (_open == _homeId) {
+        _countPhotos(throttled: false);
+        unawaited(_loadRecent());
+      }
     }
     _resumePendingCheck();
     // Resume any missed foreground refresh against the household that is active now.
@@ -2095,6 +2171,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           icon: const StubeIcon('user'),
         ),
       ],
+      photos: _newPhotos,
+      openAlbum: (photos) => _showPhotos('/album/${photos.albumId}'),
       recent: _recent,
       openFile: (file) => unawaited(_openRecent(file)),
       tiles: [

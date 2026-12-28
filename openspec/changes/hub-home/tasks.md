@@ -13,5 +13,5 @@ Hub only, commit scope `app-files`. One group, one PR, in this order. All test d
 
 ## 3. New photos
 
-- [ ] 3.1 The card shows the newest album with unseen photos and opens it; prove with `the_newest_album_with_new_photos_is_shown`, `no_new_photos_no_card` and `a_household_switch_drops_late_photos`.
-- [ ] 3.2 Run the `verify` skill, and every applicable required CI check passes.
+- [x] 3.1 The card shows the newest album with unseen photos and opens it; prove with `the_newest_album_with_new_photos_is_shown`, `no_new_photos_no_card` and `a_household_switch_drops_late_photos`.
+- [x] 3.2 Run the `verify` skill, and every applicable required CI check passes.

@@ -150,6 +150,13 @@ class NativeServer extends http.BaseClient {
     'content_reads': <String>[],
   };
 
+  /// The shared albums with news, and what the first one holds; null leaves the fake's own.
+  List<Map<String, Object?>>? newShared;
+  List<Map<String, Object?>>? newItems;
+
+  /// Answers the next read of [newItems] only once this completes.
+  Completer<void>? holdNewItems;
+
   /// How many shared albums the count of new albums finds.
   int newAlbums = 0;
 
@@ -178,6 +185,9 @@ class NativeServer extends http.BaseClient {
       }
       countReads++;
       if (countFails) return _problem(503, request);
+      if (newShared case final albums?) {
+        return _json({'items': albums}, request);
+      }
       return _json({
         'items': [
           for (var i = 0; i < newAlbums; i++)
@@ -196,6 +206,23 @@ class NativeServer extends http.BaseClient {
       }, request);
     }
     requests.add((method: request.method, path: path, household: household));
+    if (newItems != null &&
+        path.startsWith('/api/photos/v1/assets/') &&
+        path.endsWith('/thumbnail/thumb')) {
+      return http.StreamedResponse(
+        Stream.value(preview!),
+        200,
+        request: request,
+        headers: {'content-type': 'image/png'},
+      );
+    }
+    if (newItems case final items?
+        when path == '/api/photos/v1/albums/$albumUuid/assets') {
+      final held = holdNewItems;
+      holdNewItems = null;
+      if (held != null) await held.future;
+      return _json({'items': items}, request);
+    }
     const downloads = '/api/photos/v1/downloads';
     final address = '$downloads/${'a' * 43}';
     if (path == downloads && request.method == 'POST') {
