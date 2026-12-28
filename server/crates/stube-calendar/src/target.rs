@@ -1,44 +1,65 @@
-//! What a person is asked before an assistant changes, moves or deletes an event.
+//! What a person is asked before an assistant saves, changes, moves or deletes an event.
 use crate::{Store, api::named};
 use serde_json::Value;
-use stube_ical::{Repeat, details, first_day};
+use stube_ical::{Repeat, Resource, details, first_day};
 use stube_sdk::{ModuleCtx, Principal};
 
-/// How much of which event the call changes, and where it moves. The title comes last, so
-/// that it can neither imitate the rest nor push it out. A caller who may not read the
-/// event, or names none, gets back only what their arguments say.
+/// Where a new event goes or an old one moves, then how much of which event the call
+/// changes and where it is. The title comes last, so that it can neither imitate the rest
+/// nor push it out. A caller who may not read the event, or names none, gets back only what
+/// their arguments say.
 pub(crate) async fn target(
     ctx: &ModuleCtx,
     principal: &Principal,
     action: &str,
     args: &Value,
 ) -> Option<String> {
-    if !matches!(
-        action,
-        "update_event" | "delete_event" | "put_event" | "move_event"
-    ) {
-        return None;
+    match action {
+        "put_event" if args["if_match"].as_str().is_none() => {
+            let to = calendar(ctx, principal, args).await;
+            let event = new_event(args).await;
+            Some(format!("{}: {event}", to.unwrap_or("Unknown calendar")))
+        }
+        "put_event" | "update_event" | "delete_event" => {
+            Some(existing(ctx, principal, args, true).await)
+        }
+        "move_event" => {
+            let to = calendar(ctx, principal, args).await;
+            let event = existing(ctx, principal, args, false).await;
+            Some(format!("To {}: {event}", to.unwrap_or("another calendar")))
+        }
+        _ => None,
     }
+}
+
+/// The calendar that a call names, if the caller may change it.
+async fn calendar(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option<&'static str> {
+    let store = Store::open(ctx, principal, true).await.ok()?;
+    let place = store.named(args["calendar"].as_str()?).ok()?;
+    store.commit().await.ok()?;
+    Some(place.words())
+}
+
+/// The event in the arguments, which nobody has checked yet.
+async fn new_event(args: &Value) -> String {
+    let source = args["ical"].as_str().unwrap_or_default().to_owned();
+    let found = read(move || {
+        // The limits that every stored event has passed.
+        Resource::parse(&source)?;
+        describe(&source, None, "Repeats from", "")
+    });
+    found.await.unwrap_or_else(|| "A new event".to_owned())
+}
+
+/// The event that the arguments name, and with `placed` the calendar that it is in.
+async fn existing(ctx: &ModuleCtx, principal: &Principal, args: &Value, placed: bool) -> String {
     let day = args["recurrence_id"].as_str();
     let said = match day {
         Some(_) => "Only one day",
         None => "The whole event",
     };
-    let known = known(ctx, principal, args, day.map(str::to_owned)).await;
-    let event = known.unwrap_or_else(|| said.to_owned());
-    if action != "move_event" {
-        return Some(event);
-    }
-    let to = calendar(ctx, principal, args).await;
-    Some(format!("To {}: {event}", to.unwrap_or("another calendar")))
-}
-
-/// The calendar that a move names, if the caller has it.
-async fn calendar(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option<&'static str> {
-    let store = Store::open(ctx, principal, false).await.ok()?;
-    let place = store.named(args["calendar"].as_str()?).ok()?;
-    store.commit().await.ok()?;
-    Some(place.words())
+    let found = known(ctx, principal, args, day.map(str::to_owned), placed).await;
+    found.unwrap_or_else(|| said.to_owned())
 }
 
 async fn known(
@@ -46,18 +67,36 @@ async fn known(
     principal: &Principal,
     args: &Value,
     day: Option<String>,
+    placed: bool,
 ) -> Option<String> {
     let id = named(args).ok()?;
     let mut store = Store::open(ctx, principal, false).await.ok()?;
-    let (_, source) = store.get(id).await.ok()??;
+    let event = store.stored(id).await.ok()??;
+    let place = store.place(event.calendar_id).ok()?;
     store.commit().await.ok()?;
-    // The text comes from outside, so it is not read on a thread that answers requests.
-    tokio::task::spawn_blocking(move || describe(&source, day.as_deref()))
-        .await
-        .ok()?
+    let place = if placed {
+        format!(", in {}", place.name())
+    } else {
+        String::new()
+    };
+    read(move || {
+        describe(
+            &event.payload,
+            day.as_deref(),
+            "The whole series, first on",
+            &place,
+        )
+    })
+    .await
 }
 
-fn describe(source: &str, day: Option<&str>) -> Option<String> {
+/// The text comes from outside, so it is not read on a thread that answers requests.
+async fn read(work: impl FnOnce() -> Option<String> + Send + 'static) -> Option<String> {
+    tokio::task::spawn_blocking(work).await.ok()?
+}
+
+/// The days, with `series` before the first of several, then `place` and the title.
+fn describe(source: &str, day: Option<&str>, series: &str, place: &str) -> Option<String> {
     let whole = details(source, None).map(|found| found.fields);
     let (days, title) = match (day, whole) {
         (Some(day), whole) => match details(source, Some(day)) {
@@ -68,10 +107,7 @@ fn describe(source: &str, day: Option<&str>) -> Option<String> {
             Err(_) => ("Only one day".to_owned(), whole.ok()?.title),
         },
         (None, Ok(event)) if event.repeat == Repeat::Never => (event.start.words(), event.title),
-        (None, Ok(event)) => (
-            format!("The whole series, first on {}", event.start.words()),
-            event.title,
-        ),
+        (None, Ok(event)) => (format!("{series} {}", event.start.words()), event.title),
         (None, Err(_)) => {
             let (title, start) = first_day(source)?;
             (
@@ -84,5 +120,5 @@ fn describe(source: &str, day: Option<&str>) -> Option<String> {
         "" => "Untitled",
         title => title,
     };
-    Some(format!("{days}: {title}"))
+    Some(format!("{days}{place}: {title}"))
 }

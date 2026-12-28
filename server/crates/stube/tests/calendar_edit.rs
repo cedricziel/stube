@@ -650,7 +650,8 @@ async fn approval_names_the_event_and_its_days() {
     };
     let day = json!({"recurrence_id": DAY});
     let moved = json!({"recurrence_id": MOVED_DAY});
-    let first = "2 March 2027, 17:00 (Europe/Berlin)";
+    let first = "2 March 2027, 17:00 (Europe/Berlin), in Household";
+    let on_day = "23 March 2027, in Household: Trip";
     let names = [
         (
             &id[..],
@@ -660,20 +661,20 @@ async fn approval_names_the_event_and_its_days() {
         (
             &id,
             day.clone(),
-            "Only 4 March 2027, 17:00 (Europe/Berlin): Swimming".into(),
+            "Only 4 March 2027, 17:00 (Europe/Berlin), in Household: Swimming".into(),
         ),
         (
             &id,
             moved,
-            "Only 17 March 2027, 17:30 (Europe/Berlin): Swimming (other pool)".into(),
+            "Only 17 March 2027, 17:30 (Europe/Berlin), in Household: Swimming (other pool)".into(),
         ),
         // No such day. The call fails, and until then nothing says that it has a date.
         (
             &id,
             json!({"recurrence_id": "2027-03-05T16:00:00Z"}),
-            "Only one day: Swimming".into(),
+            "Only one day, in Household: Swimming".into(),
         ),
-        (uuid(&once), json!({}), "23 March 2027: Trip".into()),
+        (uuid(&once), json!({}), on_day.into()),
     ];
     let nobody = uuid::Uuid::now_v7().to_string();
     for (tool, title) in [

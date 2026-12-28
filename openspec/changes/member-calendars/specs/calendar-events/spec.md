@@ -169,9 +169,17 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 
 #### Scenario: Question before an assistant's change
 
-- **WHEN** a person is asked to approve `calendar_update_event`, `calendar_delete_event` or `calendar_put_event`
-- **THEN** the question first says how much is meant, either "Only" and the date of one day or "The whole series" and its first date, and then the title; an event that happens once shows its date and title
+- **WHEN** a person is asked to approve `calendar_update_event`, `calendar_delete_event` or a `calendar_put_event` that replaces an event
+- **THEN** the question first says how much is meant, either "Only" and the date of one day or "The whole series" and its first date, then which calendar the event is in, and then the title; an event that happens once shows its date, calendar and title
 - **AND** an app that may not read the calendar, and one that names no event, get the same question with only the ID and "Only one day" or "The whole event", so it does not tell whether the event exists
+
+#### Scenario: Question before an assistant saves a new event
+
+- **WHEN** a person is asked to approve a `calendar_put_event` that creates an event
+- **THEN** the question first names the calendar and who sees it, as "Private, seen only by you" or "Household, seen by all but guests", then the date, and the title last
+- **AND** text that cannot be read leaves "A new event" after the calendar
+- **AND** a calendar that the caller cannot change, an unknown one and none all show as "Unknown calendar"
+- **AND** `calendar_create_event` runs without a question, and its answer names the calendar
 
 #### Scenario: Deletion without access or revision
 
