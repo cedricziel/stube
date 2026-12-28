@@ -18,12 +18,19 @@ void main() {
     expect(delay(RefreshFailure.unreachable, 9), every);
   });
 
-  test('an answer that is no token, and a timeout, wait longer each time up to 5 min', () {
-    for (final failure in [
-      RefreshFailure.refused,
-      RefreshFailure.timedOut,
-      RefreshFailure.busy,
-    ]) {
+  test(
+    'a timeout is asked again while the server still takes the old token',
+    () {
+      // The server takes it for 60 s; the request itself waited 30 s (TokenManager).
+      for (final failures in [1, 2, 9]) {
+        final wait = delay(RefreshFailure.timedOut, failures)!;
+        expect(const Duration(seconds: 30) + wait, const Duration(seconds: 35));
+      }
+    },
+  );
+
+  test('an answer that is no token waits longer each time up to 5 min', () {
+    for (final failure in [RefreshFailure.refused, RefreshFailure.busy]) {
       expect(delay(failure, 1), const Duration(seconds: 40));
       expect(delay(failure, 2), const Duration(seconds: 80));
       expect(delay(failure, 3), const Duration(seconds: 160));

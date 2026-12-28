@@ -14,8 +14,9 @@ import 'secret_store.dart';
 
 /// Refreshes one account's access token under an OS file lock.
 ///
-/// Identity rejects refresh-token reuse with no grace period, and the apps run
-/// UI and background work in separate isolates that may be alive at once, so
+/// Identity accepts a spent refresh token again only for a minute after an answer
+/// that was lost, and never once the new token was used, and the apps run UI and
+/// background work in separate isolates that may be alive at once, so
 /// every refresh re-reads the stored token while holding
 /// `<lockDirectory>/<account>.lock` and stores the rotated token before the
 /// new access token is used. Access tokens live in memory only.
@@ -915,8 +916,8 @@ enum RefreshFailure {
   unreachable,
 
   /// The request timed out: the server may have answered and rotated the token, and the answer was
-  /// lost. The server accepts a rotated refresh token no more (it has no grace period), so the next
-  /// request with the old one reads as a reuse and revokes the sign-in, whenever it is made.
+  /// lost. The server accepts the old token again for 60 s after it rotated it; a later request reads
+  /// as a reuse and revokes the sign-in, so ask again soon.
   timedOut,
 
   /// The server answered with something other than a token (an error, 401, 403 or 5xx).

@@ -446,6 +446,16 @@ server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
 
 A `STUBE_MODULES__*` variable reaches the server, for a host without `vips` or the photo sandbox.
 
+## Verify a lost refresh reply
+
+This test puts a link that loses the reply between `TokenManager` and a real server, and checks that the person stays signed in. CI skips it, like the one above.
+
+```bash
+cargo build -p stube
+server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
+(cd clients/packages/stube_core && python3 ../../../scripts/live-server.py "$server" -- dart test test/refresh_retry_live_test.dart)
+```
+
 ## Keep this current
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.

@@ -73,7 +73,7 @@ class _FileStore implements SecretStore {
 }
 
 /// A token endpoint that rotates, records what it was sent, and refuses a
-/// token it already spent, as identity does (no grace period).
+/// token it already spent, as identity does for one it cannot retry.
 class _TokenServer {
   _TokenServer._(this._server, this.current);
 
@@ -454,6 +454,43 @@ void main() {
     expect(store.writes, isEmpty);
     expect(manager.accessToken, isNull);
     expect(manager.serverUnreachable, isTrue);
+  });
+
+  test('a_lost_answer_is_asked_again_with_the_stored_token', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    final presented = <String?>[];
+    final storedAtAnswer = <String?>[];
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: Uri.https('example.org', '/token'),
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      httpClient: MockClient((request) async {
+        presented.add(request.bodyFields['refresh_token']);
+        storedAtAnswer.add(store.values['stube.refresh.account-1']);
+        if (presented.length == 1) {
+          // The server answered; the connection was gone.
+          throw http.ClientException('Connection closed');
+        }
+        return http.Response(
+          jsonEncode({
+            'access_token': 'access-${presented.length}',
+            'refresh_token': 'refresh-${presented.length}',
+            'expires_in': 3600,
+          }),
+          200,
+        );
+      }),
+    );
+
+    expect(await manager.accessTokenFor(), isNull);
+    expect(await manager.accessTokenFor(), 'access-2');
+    expect(store.values['stube.refresh.account-1'], 'refresh-2');
+    expect(await manager.refresh(), 'access-3');
+    expect(presented, ['refresh-0', 'refresh-0', 'refresh-2']);
+    expect(storedAtAnswer, presented);
   });
 
   test('an_error_answer_to_a_refresh_is_not_an_unreachable_server', () async {
