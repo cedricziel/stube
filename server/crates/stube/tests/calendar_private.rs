@@ -118,7 +118,8 @@ async fn role(f: &Fixture, account: AccountId, role: &str) {
     tx.commit().await.unwrap();
 }
 
-/// An answer without what differs between two requests of the same kind.
+/// An answer without what differs between two requests of the same kind. Any other ID stays,
+/// so that one which leaks shows.
 fn shape(reply: &Reply, id: &str) -> (u16, String, Vec<String>) {
     let mut names: Vec<_> = reply.headers.keys().cloned().collect();
     names.sort();
@@ -127,19 +128,11 @@ fn shape(reply: &Reply, id: &str) -> (u16, String, Vec<String>) {
         body.remove("request_id");
         body.remove("instance");
     }
-    let mut text = if body.is_null() {
+    let text = if body.is_null() {
         reply.text.clone()
     } else {
         body.to_string()
     };
-    for uuid in text
-        .split(|c: char| !c.is_ascii_hexdigit() && c != '-')
-        .filter(|word| word.len() == 36 && *word != id)
-        .map(str::to_owned)
-        .collect::<Vec<_>>()
-    {
-        text = text.replace(&uuid, "ID");
-    }
     (reply.status, text.replace(id, "ID"), names)
 }
 
@@ -896,7 +889,10 @@ impl Person {
 
     /// Moves through the assistant, with an answer to its question.
     fn move_by_tool(&self, f: &Fixture, args: &Value, answer: &Value) -> Reply {
-        let asked = self.asked(f, args);
+        self.answer(f, args, self.asked(f, args), answer)
+    }
+
+    fn answer(&self, f: &Fixture, args: &Value, asked: Reply, answer: &Value) -> Reply {
         let state = &asked.body["result"]["requestState"];
         if state.is_null() {
             return asked;
@@ -1063,14 +1059,15 @@ async fn move_into_a_foreign_calendar_is_not_found() {
         assert_eq!(shape(&denied, id), shape(&none, id));
         let args = move_args(id, tag, target, &fresh());
         // Neither the event nor what kind of calendar it is.
-        let question = who.asked(&f, &args).text;
+        let asked = who.asked(&f, &args);
+        let question = &asked.text;
         if *id == anna_id {
             assert_eq!(question.contains(SECRET), who.account == anna.account);
         }
         if *target == private && who.account != anna.account {
             assert!(question.contains("To another calendar"), "{question}");
         }
-        let tool = who.move_by_tool(&f, &args, &yes());
+        let tool = who.answer(&f, &args, asked, &yes());
         assert!(tool.text.contains(NOT_FOUND), "{}", tool.text);
     }
     f.leave_home(gone.account).await;
@@ -1153,5 +1150,140 @@ async fn assistant_asks_before_every_move() {
             .text
             .contains("To Private, seen only by you: 23 March")
     );
+    f.stop().await;
+}
+
+const SAVE: &str = "calendar_put_event";
+const SHARED: &str = "Household, seen by all but guests";
+const OWN: &str = "Private, seen only by you";
+
+/// Someone whose assistant asks before it changes something.
+async fn careful(f: &Fixture, account: AccountId) -> Person {
+    let who = Person::new(f, account).await;
+    let db = sqlx::PgPool::connect(f.admin_url()).await.unwrap();
+    sqlx::query("UPDATE core.mcp_approvals SET unattended_writes = false")
+        .execute(&db)
+        .await
+        .unwrap();
+    who
+}
+
+fn save_args(calendar: Option<&str>, ical: &str) -> Value {
+    let mut args = json!({"id": format!("stube:calendar:event:{}", fresh()), "ical": ical,
+                          "idempotency_key": fresh()});
+    if let Some(calendar) = calendar {
+        args["calendar"] = calendar.into();
+    }
+    args
+}
+
+/// The first line of the question, without the title of the tool and the event's ID.
+fn question(f: &Fixture, assistant: &str, tool: &str, args: &Value) -> String {
+    let asked = f.mcp_call_as(assistant, tool, args, &json!({"elicitation": {}}));
+    let message = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
+    assert!(message.is_string(), "{}", asked.text);
+    let message = message.as_str().unwrap();
+    let id = args["id"].as_str().unwrap();
+    let (_, text) = message.split_once(": \"").unwrap();
+    let (text, _) = text.split_once(&format!("\" ({id})")).unwrap();
+    text.to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn assistant_names_the_calendar_of_a_new_event() {
+    let f = enabled().await;
+    let anna = careful(&f, f.new_member().await).await;
+    let ben = careful(&f, f.account).await;
+    let [shared, private] = anna.calendars(&f);
+    let [_, foreign] = ben.calendars(&f);
+    let assistant = &anna.callers.1;
+    let ask = |calendar: Option<&str>, ical: &str| {
+        question(&f, assistant, SAVE, &save_args(calendar, ical))
+    };
+    let once = PICKUP.replace("RRULE:FREQ=WEEKLY;COUNT=3\r\n", "");
+    let once = once.replace("RRULE:FREQ=WEEKLY;COUNT=3\n", "");
+    let day = "21 March 2027, 09:00 (Europe/Berlin)";
+    let (open, close) = ("BEGIN:VEVENT\r\n", "END:VEVENT\r\n");
+    let deep = format!(
+        "BEGIN:VCALENDAR\r\n{}{}END:VCALENDAR\r\n",
+        open.repeat(9_000),
+        close.repeat(9_000)
+    );
+    for (calendar, words) in [(&shared, SHARED), (&private, OWN)] {
+        let calendar = Some(calendar.as_str());
+        assert_eq!(
+            ask(calendar, &once),
+            format!("{words}: {day}: Practice pickup")
+        );
+        assert_eq!(
+            ask(calendar, PICKUP),
+            format!("{words}: Repeats from {day}: Practice pickup")
+        );
+        // Text that cannot be read, and a title that names the other calendar.
+        for unreadable in ["BEGIN:NOTHING", &deep, ""] {
+            let asked = ask(calendar, unreadable);
+            assert_eq!(asked, format!("{words}: A new event"));
+        }
+        let other = if words == SHARED { OWN } else { SHARED };
+        let title = format!("{other}\\n{other}\\nTo {other}");
+        let posing = ask(calendar, &once.replace("Practice pickup", &title));
+        assert!(posing.starts_with(&format!("{words}: {day}: ")), "{posing}");
+    }
+
+    // One text for a calendar of somebody else, an unknown one and none.
+    let nowhere = format!("stube:calendar:calendar:{}", fresh());
+    for calendar in [
+        Some(foreign.as_str()),
+        Some(&nowhere),
+        Some("Private"),
+        None,
+    ] {
+        assert_eq!(
+            ask(calendar, &once),
+            format!("Unknown calendar: {day}: Practice pickup")
+        );
+    }
+
+    // An app that may add events and not read them still says where one goes.
+    let scopes = "core:read calendar:write";
+    let writer = f.token_for(anna.account, "agent", scopes, "/mcp");
+    let theirs = question(&f, &writer, SAVE, &save_args(Some(&shared), &once));
+    assert!(theirs.starts_with(SHARED), "{theirs}");
+    // An ID that is taken shows nothing of the event that has it.
+    let (id, _) = anna.create(&f, &private, SECRET);
+    let ours = ben.calendars(&f)[0].clone();
+    for who in [&anna, &ben] {
+        let mut args = save_args(Some(&ours), &once);
+        args["id"] = format!("stube:calendar:event:{id}").into();
+        let taken = question(&f, &who.callers.1, SAVE, &args);
+        assert_eq!(taken, format!("{SHARED}: {day}: Practice pickup"));
+    }
+    assert_eq!(count(&f, EVENTS).await, 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn assistant_names_the_calendar_of_an_event_that_it_changes() {
+    let f = enabled().await;
+    let anna = careful(&f, f.new_member().await).await;
+    let ben = careful(&f, f.account).await;
+    let [_, private] = anna.calendars(&f);
+    let (id, tag) = anna.create(&f, &private, SECRET);
+    let args = json!({"id": format!("stube:calendar:event:{id}"), "if_match": tag,
+                      "idempotency_key": fresh()});
+    let mut save = args.clone();
+    save["ical"] = PICKUP.into();
+    for (tool, args) in [
+        ("calendar_update_event", &args),
+        ("calendar_delete_event", &args),
+        (SAVE, &save),
+    ] {
+        assert_eq!(
+            question(&f, &anna.callers.1, tool, args),
+            format!("23 March 2027, 10:00 (Europe/Berlin), in Private: {SECRET}")
+        );
+        let theirs = question(&f, &ben.callers.1, tool, args);
+        assert_eq!(theirs, "The whole event");
+    }
     f.stop().await;
 }

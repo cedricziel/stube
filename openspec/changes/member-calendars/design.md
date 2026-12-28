@@ -125,6 +125,11 @@ gets the first answer only while the caller still has that calendar, else 404. A
 the calendar that the event is already in is a `400`. In the prompt, a calendar or an event
 that the caller cannot read looks like one that does not exist.
 
+The question before `calendar_put_event` creates an event names the calendar and its
+audience first too, because the arguments hold only its ID. `calendar_create_event` cannot
+replace anything, so it does not ask. The descriptions of both tools tell the assistant to
+use the private calendar unless the person asked to share the event.
+
 On the web and in Hub, a new event has its calendar as a choice beside **Save**, and an
 event that is there has **Move to …** in its place, for the whole event only and after other
 changes are saved. The month shows both calendars. What a person hides is not kept, and

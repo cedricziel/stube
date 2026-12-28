@@ -191,6 +191,9 @@ from parsed values, or a phone loses what we do not know. `recurrence_id` names 
 A move (`transfer.rs`) makes a new object in the other collection and deletes the old one
 in one transaction, so no object changes its audience in place. Give a tool that changes
 who sees something `always_confirm`, and let `call_target` say where it goes before the title.
+A tool that saves a new object asks the same way (`target.rs`): the collection and its
+audience first, since the arguments hold only an ID, and one text for every ID that the
+caller cannot use. `call_target` is only read for tools that ask.
 
 ### Connecting a phone
 

@@ -501,7 +501,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "create_event",
             "Add a calendar event",
-            "Add an event to a calendar from its title, start, end, repeat, place and notes. Name the calendar by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar.",
+            "Add an event to a calendar from its title, start, end, repeat, place and notes. Name the calendar by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. Use the private calendar unless the person asked to share the event.",
         )
         .input_schema(inline("CalendarEventFields", &schemas))
         .output_schema(inline("CalendarSavedEvent", &schemas))

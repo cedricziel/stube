@@ -294,6 +294,12 @@ The corresponding MCP tools are `calendar_get_event`, `calendar_put_event`,
 revision as `if_match` when replacing, changing, moving or deleting. Both interfaces require calendar:read for export and
 calendar:write for import and deletion. Every member can see an event in the shared calendar.
 
+Before an assistant saves a new event with `calendar_put_event`, it asks you and names the
+calendar and who sees it: "Private, seen only by you" or "Household, seen by all but
+guests". Before it replaces, changes or deletes an event, the question says which calendar
+the event is in. `calendar_create_event` only adds an event and does not ask. If you allowed
+the assistant to change things unattended, it asks only before a move.
+
 <!-- /contributors -->
 
 ## What happens when someone leaves
