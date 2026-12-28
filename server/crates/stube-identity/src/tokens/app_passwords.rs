@@ -6,7 +6,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use stube_db::Db;
+use stube_db::{Db, InstanceTx};
 use stube_sdk::principal::{Jti, PrincipalKind};
 use stube_sdk::{AccountId, BoxFuture, CoreProblem, HouseholdId, Principal, Problem};
 use time::OffsetDateTime;
@@ -114,6 +114,9 @@ type PasswordRow = (
     OffsetDateTime,
 );
 
+/// A password found by its hash: id, account, household, scopes, those it replaces.
+type ValidRow = (Uuid, AccountId, HouseholdId, Vec<String>, Vec<Uuid>);
+
 /// App passwords in `core.app_passwords`, and their Basic authentication.
 #[derive(Debug, Clone)]
 pub struct AppPasswords {
@@ -145,6 +148,24 @@ impl AppPasswords {
         household: HouseholdId,
         request: &NewAppPassword<'_>,
     ) -> Result<CreatedAppPassword, AppPasswordError> {
+        let mut tx = self.db.instance_tx().await?;
+        let created = self
+            .create_in(&mut tx, account, household, request, &[])
+            .await?;
+        tx.commit().await?;
+        Ok(created)
+    }
+
+    /// [`Self::create`] in `tx`; the first use of the new password ends those it
+    /// `replaces`.
+    pub(crate) async fn create_in(
+        &self,
+        tx: &mut InstanceTx,
+        account: AccountId,
+        household: HouseholdId,
+        request: &NewAppPassword<'_>,
+        replaces: &[Uuid],
+    ) -> Result<CreatedAppPassword, AppPasswordError> {
         let name = valid_name(request.name)?;
         let scopes = allowed_scopes(request.scopes, None, true)?;
         let value = OpaqueToken::generate(OpaqueKind::AppPassword)?;
@@ -158,11 +179,10 @@ impl AppPasswords {
             last_used_at: None,
             created_at: now,
         };
-        let mut tx = self.db.instance_tx().await?;
         sqlx::query(
             "INSERT INTO core.app_passwords (id, token_hash, prefix, account_id, \
-               household_id, name, scopes, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+               household_id, name, scopes, created_at, replaces) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(password.id)
         .bind(value.hash().as_bytes().as_slice())
@@ -172,9 +192,9 @@ impl AppPasswords {
         .bind(&password.name)
         .bind(&password.scopes)
         .bind(password.created_at)
+        .bind(replaces)
         .execute(tx.conn())
         .await?;
-        tx.commit().await?;
         Ok(CreatedAppPassword {
             password,
             value: Zeroizing::new(value.expose().to_owned()),
@@ -271,14 +291,14 @@ impl AppPasswords {
             return Ok(None);
         };
         let mut tx = self.db.instance_tx().await?;
-        let row: Option<(Uuid, AccountId, HouseholdId, Vec<String>)> = sqlx::query_as(
-            "SELECT id, account_id, household_id, scopes FROM core.app_passwords \
+        let row: Option<ValidRow> = sqlx::query_as(
+            "SELECT id, account_id, household_id, scopes, replaces FROM core.app_passwords \
              WHERE token_hash = $1",
         )
         .bind(token.hash().as_bytes().as_slice())
         .fetch_optional(tx.conn())
         .await?;
-        let Some((id, account_id, household_id, scopes)) = row else {
+        let Some((id, account_id, household_id, scopes, replaces)) = row else {
             return Ok(None);
         };
         let Some(standing) = standing(&mut tx, account_id, Some(household_id)).await? else {
@@ -289,11 +309,44 @@ impl AppPasswords {
         if username_key(username) != standing.username() {
             return Ok(None);
         }
-        sqlx::query("UPDATE core.app_passwords SET last_used_at = $2 WHERE id = $1")
+        if !replaces.is_empty() {
+            // An open link for these passwords now ends this one too, unless this one opens
+            // more. Before the password itself, the order in which redeeming a link takes them.
+            sqlx::query(
+                "UPDATE core.device_setups SET replaces = replaces || $1 \
+                 WHERE account_id = $2 AND household_id = $3 AND replaces && $4 AND $5 <@ apps",
+            )
             .bind(id)
-            .bind(self.clock.now())
+            .bind(account_id)
+            .bind(household_id)
+            .bind(&replaces)
+            .bind(apps_of(&scopes))
             .execute(tx.conn())
             .await?;
+        }
+        let used = sqlx::query(
+            "UPDATE core.app_passwords SET last_used_at = $2, replaces = '{}' WHERE id = $1",
+        )
+        .bind(id)
+        .bind(self.clock.now())
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
+        if used == 0 {
+            // Revoked or superseded since the lookup.
+            return Ok(None);
+        }
+        if !replaces.is_empty() {
+            sqlx::query(
+                "DELETE FROM core.app_passwords \
+                 WHERE id = ANY($1) AND account_id = $2 AND household_id = $3",
+            )
+            .bind(&replaces)
+            .bind(account_id)
+            .bind(household_id)
+            .execute(tx.conn())
+            .await?;
+        }
         tx.commit().await?;
         let scopes = for_role(scopes, standing.role);
         let mut principal = Principal::mint(
@@ -309,6 +362,14 @@ impl AppPasswords {
         }
         Ok(Some(principal))
     }
+}
+
+/// The modules that `scopes` open.
+fn apps_of(scopes: &[String]) -> Vec<&str> {
+    scopes
+        .iter()
+        .filter_map(|scope| scope.split(':').next())
+        .collect()
 }
 
 impl stube_sdk::AppPasswordVerifier for AppPasswords {

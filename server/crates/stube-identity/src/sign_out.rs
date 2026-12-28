@@ -16,6 +16,7 @@ pub(crate) async fn end_sign_ins(
     account: AccountId,
     keep: Option<Uuid>,
 ) -> Result<(), sqlx::Error> {
+    end_device_setups(tx, account, None).await?;
     // Before the families: a code being redeemed holds its session's row, so
     // this waits for the family it begins, and the next statement ends that.
     sqlx::query(
@@ -88,6 +89,25 @@ pub(crate) fn accepts(
         .is_none_or(|out| auth_time.is_some_and(|at| at.unix_timestamp() > out.unix_timestamp()))
 }
 
+/// Deletes `account`'s open device setup links, of `household` only when given. Before
+/// its app passwords: a link being redeemed holds its row, so this waits for the
+/// password it makes, and the next statement sees that.
+pub(crate) async fn end_device_setups(
+    tx: &mut InstanceTx,
+    account: AccountId,
+    household: Option<HouseholdId>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM core.device_setups \
+         WHERE account_id = $1 AND ($2::uuid IS NULL OR household_id = $2)",
+    )
+    .bind(account)
+    .bind(household)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}
+
 /// Deletes `account`'s app passwords and personal access tokens, of
 /// `household` only when given.
 pub(crate) async fn revoke_app_credentials(
@@ -95,6 +115,7 @@ pub(crate) async fn revoke_app_credentials(
     account: AccountId,
     household: Option<HouseholdId>,
 ) -> Result<(), sqlx::Error> {
+    end_device_setups(tx, account, household).await?;
     for sql in [
         "DELETE FROM core.app_passwords \
          WHERE account_id = $1 AND ($2::uuid IS NULL OR household_id = $2)",

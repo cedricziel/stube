@@ -101,6 +101,12 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
         ("DELETE", "/accounts/{id}/recovery-link") => {
             operation.response("204", Response::new("The link no longer works"))
         }
+        ("POST", "/me/device-setups") => operation
+            .request_body(Some(body("DeviceSetupRequest")))
+            .response(
+                "201",
+                json("The link, sent only this once", "CreatedDeviceSetup"),
+            ),
         _ => operation,
     }
 }
@@ -108,7 +114,8 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 21] = [
+    const ROUTES: [(&str, &str); 22] = [
+        ("POST", "/me/device-setups"),
         ("GET", "/accounts"),
         ("POST", "/accounts/{id}/recovery-link"),
         ("DELETE", "/accounts/{id}/recovery-link"),
@@ -162,6 +169,8 @@ pub(super) fn components() -> Components {
         ("AdminAccount", admin_account()),
         ("AdminAccounts", admin_accounts()),
         ("CreatedRecoveryLink", created_recovery_link()),
+        ("DeviceSetupRequest", device_setup_request()),
+        ("CreatedDeviceSetup", created_device_setup()),
         ("IdentityProvider", identity_provider()),
         ("IdentityProviders", identity_providers()),
         ("IdentityProviderRequest", identity_provider_request()),
@@ -538,6 +547,27 @@ fn admin_accounts() -> Schema {
 
 /// A recovery link, in the one answer that carries it.
 fn created_recovery_link() -> Schema {
+    object(
+        &[("url", inline(text())), ("expires_at", inline(text()))],
+        &["url", "expires_at"],
+    )
+}
+
+/// The device to set up: its name, the apps and the app passwords it replaces.
+fn device_setup_request() -> Schema {
+    let texts = || inline(Schema::Array(Array::new(inline(text()))));
+    object(
+        &[
+            ("name", inline(text())),
+            ("apps", texts()),
+            ("replaces", texts()),
+        ],
+        &["name", "apps"],
+    )
+}
+
+/// The link that sets up the device, and when it stops working.
+fn created_device_setup() -> Schema {
     object(
         &[("url", inline(text())), ("expires_at", inline(text()))],
         &["url", "expires_at"],
