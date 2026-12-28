@@ -52,9 +52,13 @@ pub(crate) async fn demote(f: &Fixture, account: AccountId) {
         .await
         .unwrap();
     pool.close().await;
+    set_role(f, account, "guest").await;
+}
+
+pub(crate) async fn set_role(f: &Fixture, account: AccountId, role: &str) {
     let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
-        .bind(f.home)
+    sqlx::query("UPDATE core.memberships SET role=$1 WHERE account_id=$2")
+        .bind(role)
         .bind(account)
         .execute(tx.conn())
         .await

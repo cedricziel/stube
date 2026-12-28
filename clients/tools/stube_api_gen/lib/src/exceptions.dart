@@ -58,6 +58,11 @@ const Map<String, GeneratorException> generatorExceptions = {
     'The guest browser sends raw file bytes. A bodyless method would create an empty file.',
     omitMethod: true,
   ),
+  'importContacts': GeneratorException(
+    {GeneratorGap.nonJsonRequestBody},
+    'The Contacts bundle sends the file on web and in Hub. A bodyless method would import nothing.',
+    omitMethod: true,
+  ),
   'headFile': GeneratorException({
     GeneratorGap.unemittedMethod,
   }, 'HEAD is not emitted; clients read the same validators through GET.'),

@@ -13,7 +13,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use household::{BOOK, BOOKS, CARDS, PHONE_A, Phone, books, demote, enabled};
+use household::{BOOK, BOOKS, CARDS, PHONE_A, Phone, books, demote, enabled, set_role};
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -124,17 +124,6 @@ fn contact(book: &str, name: &str) -> Value {
 
 fn at(href: &str, book: &str) -> String {
     format!("{CARDS}/{href}?book={book}")
-}
-
-async fn set_role(f: &Fixture, account: AccountId, role: &str) {
-    let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.memberships SET role=$1 WHERE account_id=$2")
-        .bind(role)
-        .bind(account)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
 }
 
 /// An owner or admin of the household who also runs the server.

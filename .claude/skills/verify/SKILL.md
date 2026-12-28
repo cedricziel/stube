@@ -400,6 +400,8 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -H 'content-type: application/json' -d '{"kind":"check"}' \
   "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/contact" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# An address may make 60 requests without a sign-in in 12 seconds. Start a new budget.
+sleep 12
 # A stop request requires authentication even with a valid key.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -H 'idempotency-key: "verify-stop"' \
@@ -437,8 +439,6 @@ for action in retry cancel; do
     "http://127.0.0.1:$port/api/v1/jobs/$job_id/$action" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
-# An address may make 60 requests without a sign-in in 12 seconds. Start a new budget.
-sleep 12
 # Correcting a task needs a signed-in member.
 for path in shopping chores; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT -H 'content-type: application/json' -d '{}' \
@@ -464,11 +464,14 @@ for method in PATCH DELETE; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "$method" -H 'If-Match: "verify"' "http://127.0.0.1:$port/api/contacts/v1/cards/nobody.vcf" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# Importing a contacts file needs one too.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: text/vcard' -d 'BEGIN:VCARD' "http://127.0.0.1:$port/api/contacts/v1/books/0190aa00-0000-7000-8000-000000000001/import" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
 
-For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private` against the throwaway test database. This checks both address books alongside CardDAV, including guest denial and a private contact that nobody else finds.
+For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import` against the throwaway test database. This checks both address books alongside CardDAV, including guest denial and a private contact that nobody else finds.
 
 ## Verify Flutter iOS builds
 

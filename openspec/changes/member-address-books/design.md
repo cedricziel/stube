@@ -85,6 +85,14 @@ both means converting on each request, with ETags for each version. So:
   the one it names, is left out and reported. Decoded text cannot start a line or a
   property, because its line breaks are escaped.
 
+- The import route takes no `Idempotency-Key`. A repeat is safe by content: the book is
+  locked, each card is compared by its UID and lines, and a card without a UID gets the
+  same one every time. The key would make the gateway read the file before anyone checked
+  the book. The tool keeps the key, because its text arrives with the call.
+- One import holds at most 64 MiB, and the server reads two files at a time.
+- A file can take minutes to arrive. So access is asked again from the current membership
+  before anything is stored, and not from the role that the request began with.
+
 Revisit when common phones offer 4.0 over CardDAV.
 
 **Why not `calcard-next`.** The design planned to convert with it. A trial of version 4.0.0

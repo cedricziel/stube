@@ -7,6 +7,7 @@ use crate::{
 };
 use stube_sdk::{
     CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem,
+    authz::ObjectRef,
     db::sqlx,
     scope::{HouseholdTx, TxScope},
 };
@@ -84,6 +85,32 @@ impl Books {
         Err(Problem::core(CoreProblem::Forbidden))
     }
 
+    /// Asks again for one address book what the caller may do now. The role in a principal is
+    /// from the start of the request, which can be minutes ago when a file travels.
+    ///
+    /// # Errors
+    /// Answers like for an unknown book when the caller has lost it.
+    pub(crate) async fn still(
+        &mut self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        place: Place,
+        permission: &str,
+    ) -> Result<(), Problem> {
+        let account = principal
+            .account_id()
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        let book = ObjectRef::new("contacts/book", place.id());
+        let held = ctx
+            .authz()?
+            .check_batch_as(&mut self.tx, account, permission, &[book])
+            .await?;
+        if held == [true] {
+            return Ok(());
+        }
+        Err(Problem::core(CoreProblem::NotFound))
+    }
+
     /// Fetch the current validator and unchanged vCard.
     ///
     /// # Errors
@@ -116,13 +143,8 @@ impl Books {
         card: &Card<'_>,
     ) -> Result<Uuid, Problem> {
         // A new phone must always be able to enumerate the entire book.
-        // Serialize only creates in this book across the count and insert.
+        self.lock(place).await?;
         let household = self.tx.household().uuid();
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("contacts:book:{}", place.id()))
-            .execute(self.tx.conn())
-            .await
-            .map_err(database_error)?;
         let count: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM cards
              WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2",
@@ -237,6 +259,16 @@ impl Books {
 }
 
 impl Books {
+    /// Lets one transaction at a time count a book and add to it.
+    pub(crate) async fn lock(&mut self, place: Place) -> Result<(), Problem> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("contacts:book:{}", place.id()))
+            .execute(self.tx.conn())
+            .await
+            .map_err(database_error)?;
+        Ok(())
+    }
+
     pub(crate) async fn href_for_uid(
         &mut self,
         place: Place,
