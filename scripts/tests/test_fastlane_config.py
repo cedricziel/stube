@@ -230,6 +230,12 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertNotIn("version:", lookup)
         self.assertIn('app_version: version', mac)
 
+    def test_mac_lane_signs_and_verifies_the_sign_in_domain(self):
+        mac = FASTFILE.read_text().split("lane :hub_beta do", 1)[1]
+        self.assertIn('"CODE_SIGN_ENTITLEMENTS" => "Runner/AppStore.entitlements"', mac)
+        verify = mac.split("verify_mac.py", 1)[1].split("upload_to_testflight", 1)[0]
+        self.assertIn("SignedEntitlements.app_link_domain", verify)
+
     def test_mac_testflight_dispatch(self):
         step = signing_step("Build and upload the selected internal TestFlight build")
         script = textwrap.dedent(step.split("run: |\n", 1)[1])

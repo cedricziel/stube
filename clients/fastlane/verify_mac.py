@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 
-def verify_metadata(info, rights, bundle, team, version, number):
+def verify_metadata(info, rights, bundle, team, version, number, domain):
     expected = {
         "CFBundleIdentifier": bundle,
         "CFBundleShortVersionString": version,
@@ -27,6 +27,9 @@ def verify_metadata(info, rights, bundle, team, version, number):
         or rights.get("com.apple.security.get-task-allow")
     ):
         raise ValueError("Unexpected Mac signing entitlements")
+    domains = rights.get("com.apple.developer.associated-domains")
+    if not isinstance(domains, list) or f"webcredentials:{domain}" not in domains:
+        raise ValueError("The Mac app cannot receive its sign-in callback")
 
 
 def verify_architecture(binary):
@@ -35,7 +38,7 @@ def verify_architecture(binary):
         raise ValueError("Mac Hub requires an Apple silicon only executable")
 
 
-def verify_package(package, bundle, team, version, number):
+def verify_package(package, bundle, team, version, number, domain):
     subprocess.run(["pkgutil", "--check-signature", package], check=True)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "expanded"
@@ -47,7 +50,7 @@ def verify_package(package, bundle, team, version, number):
         rights = plistlib.loads(subprocess.check_output(
             ["codesign", "--display", "--entitlements", "-", "--xml", app]
         ))
-        verify_metadata(info, rights, bundle, team, version, number)
+        verify_metadata(info, rights, bundle, team, version, number, domain)
 
 
 if __name__ == "__main__":

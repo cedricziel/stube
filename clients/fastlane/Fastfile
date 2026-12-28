@@ -304,6 +304,7 @@ platform :mac do
         "CODE_SIGN_IDENTITY" => "Apple Distribution",
         "DEVELOPMENT_TEAM" => TEAM_ID,
         "PROVISIONING_PROFILE_SPECIFIER" => profile,
+        "CODE_SIGN_ENTITLEMENTS" => "Runner/AppStore.entitlements",
       )
       project.save
       pkg = build_mac_app(
@@ -322,7 +323,8 @@ platform :mac do
     end
 
     sh("python3", File.join(CLIENTS_DIR, "fastlane/verify_mac.py"), pkg,
-       bundle, TEAM_ID, version, number.to_s)
+       bundle, TEAM_ID, version, number.to_s,
+       SignedEntitlements.app_link_domain(File.read(File.join(mac, "Runner/Configs/AppInfo.xcconfig"))))
     upload_to_testflight(
       api_key_path: key, app_identifier: bundle, app_platform: "osx",
       pkg: pkg, app_version: version, build_number: number.to_s,
