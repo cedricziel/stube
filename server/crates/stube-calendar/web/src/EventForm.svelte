@@ -2,7 +2,7 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Checkbox, Dialog, Select, TextField } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
-  import { base, path, read, request, type Opened } from "./api.ts";
+  import { base, path, read, request, signedOut, type Opened } from "./api.ts";
   import Delete from "./Delete.svelte";
   import {
     changesOf,
@@ -11,7 +11,9 @@
     emptyDraft,
     fieldsOf,
     inWords,
+    dayAt,
     movedTo,
+    zoneName,
     type Draft,
     type Problems,
     type Result,
@@ -24,6 +26,7 @@
     day,
     zone,
     opened: first,
+    lost,
     done,
   }: {
     ctx: ModuleContext;
@@ -33,6 +36,8 @@
     zone: string;
     /** The event to change. Without it the form makes a new one. */
     opened?: Opened | undefined;
+    /** The page behind the form found out that the sign-in ended. */
+    lost: boolean;
     /** `saved` names the day to show, `denied` the problem that ended the access. */
     done: (result: Result, about?: string | ProblemError) => void;
   } = $props();
@@ -45,7 +50,7 @@
   let draft = $state(untrack(draftNow));
   let problems = $state.raw<Problems>({});
   /** The server's answer to a save that it refused. */
-  let refused = $state.raw<ProblemError>();
+  let refused = $state<string>();
   let choosingZone = $state(false);
   let sending = $state(false);
   let failed = $state(false);
@@ -55,7 +60,16 @@
   let losing = $state(0);
   let deleting = $state(false);
   /** Someone else was faster. What this person had typed, in words. */
-  let newer = $state.raw<{ typed: [string, string][]; asked: string }>();
+  let newer = $state.raw<{
+    typed: [string, string][];
+    asked: string;
+    /** The person saved without entering anything again. */
+    idle?: boolean;
+  }>();
+  /** The event is not there any more. What this person had typed, in words. */
+  let gone = $state.raw<[string, string][]>();
+  /** This page has no sign-in any more. */
+  let out = $state(untrack(() => lost));
   let form = $state<HTMLFormElement>();
   let heading = $state<HTMLElement>();
 
@@ -76,8 +90,11 @@
       .sort()
       .map((value) => ({ value, label: value.replaceAll("_", " ") })),
   );
-  const zoneName = (zone: string | undefined) =>
-    zone ? `${zone.replaceAll("_", " ")} time` : "Local time everywhere";
+  const clockName = (zone: string | undefined) =>
+    zoneName(zone) + (zone ? " time" : "");
+  $effect(() => {
+    if (lost) out = true;
+  });
 
   onMount(() => {
     // An event is read first. The keyboard of a phone would cover it.
@@ -97,22 +114,31 @@
   };
   function refusal(answer: ProblemError) {
     const found: Problems = {};
-    let known = answer.errors.length > 0;
+    const others: string[] = [];
     for (const { pointer, detail } of answer.errors) {
       const field = (Object.keys(pointers) as (keyof Problems)[]).find(
         (field) => pointers[field] === pointer,
       );
       if (field) found[field] = detail;
-      else known = false;
+      else others.push(detail);
     }
     problems = found;
-    refused = known ? undefined : answer;
+    refused =
+      others.length || !answer.errors.length
+        ? `${answer.title}. ${others.join(" ") || (answer.detail ?? "Nothing was saved.")}`
+        : undefined;
   }
 
   async function showProblem() {
     await tick();
     const wrong = form?.querySelector<HTMLElement>('[aria-invalid="true"]');
     (wrong ?? form?.querySelector<HTMLElement>('[role="alert"]'))?.focus();
+  }
+
+  async function chooseZone() {
+    choosingZone = true;
+    await tick();
+    form?.querySelector<HTMLElement>("[data-zone] [role=combobox]")?.focus();
   }
 
   async function calendar() {
@@ -156,42 +182,64 @@
     );
   }
 
+  /** What was typed, also before an earlier conflict. */
+  const words = () => [
+    ...new Map([...(newer?.typed ?? []), ...inWords(before, draft, locale)]),
+  ];
+
+  async function focusAlert() {
+    await tick();
+    form?.querySelector<HTMLElement>('[role="alert"]')?.focus();
+  }
+
   /** Shows the event as it is now, and what the person has to enter again. */
   async function reload(asked: "saved" | "deleted") {
     if (!opened) return;
-    const typed = inWords(changesOf(before, draft), locale);
+    const typed = words();
     opened = await read(ctx, opened);
     before = draftNow();
     draft = draftNow();
     problems = {};
     newer = { typed, asked };
-    await tick();
-    form?.querySelector<HTMLElement>('[role="alert"]')?.focus();
+    void focusAlert();
   }
 
   async function save(discard = false) {
     if (sending) return;
     failed = false;
     refused = undefined;
+    out = false;
     if (!unconfirmed) {
-      problems = check(draft, opened?.event ?? undefined);
+      problems = check(draft, opened && before);
       if (Object.keys(problems).length) return void showProblem();
       if (opened && !Object.keys(changesOf(before, draft)).length) {
-        done("closed");
+        if (!newer) done("closed");
+        else {
+          newer = { ...newer, idle: true };
+          await focusAlert();
+        }
         return;
       }
     }
-    newer = undefined;
+    // A first attempt that was lost may have been made, whatever the next one answers.
+    const again = unconfirmed !== undefined;
     sending = true;
     try {
       const sent = unconfirmed ?? (await prepare(discard));
       unconfirmed = sent;
       await request(ctx, sent.path, sent.init);
       // A series is shown where the person was. Its first day may be long ago.
-      done("saved", opened?.repeats && !one ? undefined : draft.startDay);
+      const stays =
+        opened && ((opened.repeats && !one) || !changesOf(before, draft).start);
+      done("saved", stays ? undefined : dayAt(draft, zone));
     } catch (error) {
       sending = false;
-      if (!ctx.signal.aborted) await answer(error);
+      if (ctx.signal.aborted) return;
+      if (signedOut(error)) {
+        if (!again) unconfirmed = undefined;
+        out = true;
+        await focusAlert();
+      } else await answer(error);
     }
   }
 
@@ -199,8 +247,18 @@
     const problem = error instanceof ProblemError ? error : undefined;
     const status = problem?.status ?? 0;
     const lost = Number(problem?.extensions["changed_days"] ?? 0);
-    if (status === 404 && opened) done("gone");
-    else if (problem && [401, 403, 404].includes(status))
+    if (signedOut(error)) {
+      out = true;
+      await focusAlert();
+    } else if (status === 404 && opened) {
+      unconfirmed = undefined;
+      const typed = words();
+      if (!typed.length) done("gone");
+      else {
+        gone = typed;
+        await focusAlert();
+      }
+    } else if (problem && [401, 403, 404].includes(status))
       done("denied", problem);
     else if (status === 409 && lost > 0) {
       unconfirmed = undefined;
@@ -241,7 +299,7 @@
   ) {
     deleting = false;
     if (ctx.signal.aborted || result === "cancelled") return;
-    if (denied) done("denied", denied);
+    if (denied) await answer(denied);
     else if (result === "deleted") done("deleted");
     else
       try {
@@ -273,24 +331,42 @@
       </p>
     {/if}
   </div>
-  {#if newer}
+  {#snippet entered(words: [string, string][])}
+    {#if words.length}
+      <p>You had entered:</p>
+      <dl>
+        {#each words as [name, text] (name)}
+          <dt>{name}</dt>
+          <dd>{text}</dd>
+        {/each}
+      </dl>
+    {/if}
+  {/snippet}
+  {#if gone}
+    <div role="alert" class="newer" tabindex="-1">
+      <p>
+        {one
+          ? "This event is not on that day any more"
+          : "This event is not in the calendar any more"}, so nothing was saved.
+      </p>
+      {@render entered(gone)}
+    </div>
+  {:else if newer}
     <div role="alert" class="newer" tabindex="-1">
       <p>
         Someone else changed this event in the meantime, so nothing was
         {newer.asked}. This is the newer version.
       </p>
-      {#if newer.typed.length}
-        <p>You had entered:</p>
-        <dl>
-          {#each newer.typed as [name, text] (name)}
-            <dt>{name}</dt>
-            <dd>{text}</dd>
-          {/each}
-        </dl>
+      {@render entered(newer.typed)}
+      {#if newer.idle}
+        <p>
+          Nothing is changed yet. Enter it again and save, or choose Cancel to
+          keep the newer version.
+        </p>
       {/if}
     </div>
   {/if}
-  {#if opened && !opened.event}
+  {#if gone}{:else if opened && !opened.event}
     <p>
       Stube cannot show the details of this event. Change it in the app that
       made it. You can delete it here.
@@ -352,34 +428,32 @@
       </div>
       {#if !draft.allDay}
         {#if choosingZone}
-          <Select
-            label="Time zone"
-            options={zones}
-            disabled={locked}
-            bind:value={
-              () => draft.zone,
-              (zone) => {
-                draft.zone = zone;
-                draft.endZone = zone;
+          <div data-zone>
+            <Select
+              label="Time zone"
+              options={zones}
+              disabled={locked}
+              bind:value={
+                () => draft.zone,
+                (zone) => {
+                  draft.zone = zone;
+                  draft.endZone = zone;
+                }
               }
-            }
-          />
+            />
+          </div>
         {:else}
           <p class="zone">
             <span>
               {#if draft.zone === draft.endZone}
-                {zoneName(draft.zone)}
+                {clockName(draft.zone)}
               {:else}
-                Starts in {zoneName(draft.zone)}, ends in {zoneName(
+                Starts in {clockName(draft.zone)}, ends in {zoneName(
                   draft.endZone,
                 )}
               {/if}
             </span>
-            <Button
-              variant="quiet"
-              size="sm"
-              onclick={() => (choosingZone = true)}
-            >
+            <Button variant="quiet" size="sm" onclick={chooseZone}>
               Change time zone
             </Button>
           </p>
@@ -409,10 +483,16 @@
     </fieldset>
   {/if}
   <div class="end">
-    {#if refused !== undefined || failed}
+    {#if out}
+      <p role="alert" class="failed" tabindex="-1">
+        You are signed out, so nothing can be saved here. What you entered stays
+        on this page. Copy what you need, then reload the page and sign in
+        again.
+      </p>
+    {:else if refused !== undefined || failed}
       <p role="alert" class="failed" tabindex="-1">
         {#if refused}
-          {refused.message}. {refused.detail ?? "Nothing was saved."}
+          {refused}
         {:else if unconfirmed}
           Could not confirm the save. {opened
             ? "The change may already be in the calendar. Try again: it is made only once."
@@ -422,16 +502,18 @@
         {/if}
       </p>
     {/if}
-    {#if opened?.has_reminder}
+    {#if opened?.has_reminder && !gone}
       <p class="audience">
         A phone or another app added a reminder. It stays as it is.
       </p>
     {/if}
-    <p class="audience">
-      Everyone in your household except guests can see and change this event.
-    </p>
+    {#if !gone}
+      <p class="audience">
+        Everyone in your household except guests can see and change this event.
+      </p>
+    {/if}
     <div class="actions">
-      {#if !opened || opened.event}
+      {#if !gone && (!opened || opened.event)}
         <Button type="submit" variant="primary" loading={sending}>
           {unconfirmed && !sending ? "Try again" : "Save"}
         </Button>
@@ -439,14 +521,14 @@
       <Button
         disabled={sending}
         onclick={() => {
-          done("closed");
+          done(gone ? "gone" : "closed");
         }}
       >
-        {(unconfirmed && !sending) || (opened && !opened.event)
+        {gone || (unconfirmed && !sending) || (opened && !opened.event)
           ? "Close"
           : "Cancel"}
       </Button>
-      {#if opened}
+      {#if opened && !gone}
         <span class="delete">
           <Button
             variant="quiet"

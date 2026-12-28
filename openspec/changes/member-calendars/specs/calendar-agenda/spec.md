@@ -52,8 +52,21 @@ local time. They SHALL name who can see an event before it is saved.
 #### Scenario: Permission lost or revision changed
 
 - **WHEN** access is denied during refresh or save with 403 urn:stube:problem:forbidden
-- **THEN** the client clears all events and shows the problem
-- **AND** after a stale write with 412 urn:stube:problem:precondition-failed the form shows the newer event and lists what the member had entered, and nothing is saved until they save again
+- **THEN** the client clears all events, closes an open form and shows the problem
+- **AND** switching to another household or account clears them as well
+- **AND** after a stale write with 412 urn:stube:problem:precondition-failed the form shows the newer event and lists what the member had entered, and nothing is saved until they enter something and save again
+- **AND** the list stays until a save succeeds, also when a second write is stale, and is shown when the event or its day is gone
+
+#### Scenario: Signed out or offline while a form is open
+
+- **WHEN** a save or a refresh behind an open form answers 401 urn:stube:problem:unauthenticated, or a refresh fails for a reason other than 403 or 404
+- **THEN** the form stays open with everything that was entered
+- **AND** after a 401 it says that the member is signed out, that nothing was saved, and how to sign in again
+
+#### Scenario: An answer to a delete is lost
+
+- **WHEN** the connection drops or no answer arrives within 30 seconds of a confirmed delete
+- **THEN** the question stays open and says that it is not known whether the event was deleted, and a repeated request deletes it at most once
 
 #### Scenario: Open a repeating event
 

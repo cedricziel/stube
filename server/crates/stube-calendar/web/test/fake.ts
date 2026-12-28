@@ -49,6 +49,8 @@ export class Fake {
   /** A status for every request, once set. */
   denied = 0;
   pageSize = 200;
+  /** Holds every answer back until it is settled. */
+  hold: Promise<void> | undefined;
   readonly asked: URLSearchParams[] = [];
   readonly sent: { path: string; init: RequestInit }[] = [];
   /** Answers an event itself, and every change. `undefined` answers 404. */
@@ -97,17 +99,31 @@ export class Fake {
 
   open(locale = "en-GB") {
     const base = createTestContext({ session: { locale, timeZone: zone } });
-    this.ctx = {
-      ...base,
-      api: {
-        ...base.api,
-        // A lost connection throws, like the real one.
-        fetch: async (path: string, init?: RequestInit) => {
-          await Promise.resolve();
-          return this.answer(path, init);
+    this.ctx = Object.defineProperties(
+      {},
+      {
+        // `route` is a getter: a spread would copy its first value.
+        ...Object.getOwnPropertyDescriptors(base),
+        api: {
+          value: {
+            ...base.api,
+            // A lost connection throws, like the real one.
+            fetch: async (path: string, init?: RequestInit) => {
+              await Promise.resolve();
+              const held = this.hold;
+              if (held)
+                await new Promise<void>((resolve, reject) => {
+                  void held.then(resolve);
+                  init?.signal?.addEventListener("abort", () => {
+                    reject(new DOMException("Aborted", "AbortError"));
+                  });
+                });
+              return this.answer(path, init);
+            },
+          },
         },
       },
-    };
+    ) as typeof base;
     return render(Root, { ctx: this.ctx });
   }
 }

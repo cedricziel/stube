@@ -8,7 +8,22 @@ export async function request(
   path: string,
   init?: RequestInit,
 ) {
-  const response = await ctx.api.fetch(path, { ...init, signal: ctx.signal });
+  // A change locks the page until it is answered, so that wait has an end.
+  const late = new AbortController();
+  const timer =
+    init &&
+    setTimeout(() => {
+      late.abort();
+    }, 30_000);
+  let response: Response;
+  try {
+    response = await ctx.api.fetch(path, {
+      ...init,
+      signal: init ? AbortSignal.any([ctx.signal, late.signal]) : ctx.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   if (!response.ok)
     throw (
       (await ProblemError.fromResponse(response)) ??
@@ -16,6 +31,14 @@ export async function request(
     );
   return response;
 }
+
+/**
+ * The sign-in of this page ended. When another tab has signed in since, the server refuses
+ * changes from here by their token.
+ */
+export const signedOut = (error: unknown) =>
+  error instanceof ProblemError &&
+  (error.status === 401 || error.type === "urn:stube:problem:web:csrf-failed");
 
 /** An event, or one day of it, as the form opens it. */
 export interface Opened {

@@ -20,10 +20,10 @@ import, or its account's web import if the phone cannot open .ics files.
    time that morning. New York has already changed clocks.
 
 | Sunday in 2027 | Berlin original | New York original | Berlin edited | New York edited |
-| --- | --- | --- | --- | --- |
-| March 21 | 09:00 | 04:00 | 09:00 | 04:00 |
-| March 28 | 09:00 | 03:00 | 11:00 | 05:00 |
-| April 4 | 09:00 | 03:00 | 09:00 | 03:00 |
+| -------------- | --------------- | ----------------- | ------------- | --------------- |
+| March 21       | 09:00           | 04:00             | 09:00         | 04:00           |
+| March 28       | 09:00           | 03:00             | 11:00         | 05:00           |
+| April 4        | 09:00           | 03:00             | 09:00         | 03:00           |
 
 To reproduce the file check from the repository root, run
 `uv run docs/calendar/test_pickup.py`. This expands both files with an
@@ -262,8 +262,12 @@ another app stored it, including reminders.
   **By its own rule, as before** and stays. Moving such an event to another date needs a
   new repeat.
 - **Someone else was faster:** nothing is saved. The form shows the newer version and
-  lists what you had entered, so that you can enter it again.
+  lists what you had entered, so that you can enter it again. The list stays until you
+  save. If the event is gone, the page shows what you had entered before it closes.
 - **The connection drops:** **Try again** sends the same change, which is made only once.
+- **You are signed out:** nothing is saved, and on the web what you entered stays on the
+  page. Copy what you need, reload the page and sign in again. Hub closes the page
+  when it asks you to sign in, so there you enter it again.
 - **An event that Stube cannot read in full** can be deleted here and changed in the app
   that made it.
 
@@ -274,7 +278,9 @@ Invited people are not told about a change.
 Open it as above and choose **Delete this day** or **Delete event**. Read the question
 and confirm. The day, or the event with all its days, goes away for every member and on
 connected phones at their next refresh. If someone changed the event in the meantime, it
-stays and the form shows the newer version. There is no undo.
+stays and the form shows the newer version. If no answer arrives, the page says that it
+is not known whether the event was deleted. Confirm again: it is deleted only once.
+There is no undo.
 
 ### Check the same pickup in Hub
 
