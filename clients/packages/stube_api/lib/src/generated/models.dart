@@ -299,6 +299,64 @@ class AddShoppingItem {
   };
 }
 
+class AdminAccount {
+  const AdminAccount({
+    required this.displayName,
+    required this.id,
+    required this.instanceAdmin,
+    this.recoveryLinkExpiresAt,
+    required this.status,
+    required this.username,
+  });
+
+  factory AdminAccount.fromJson(Map<String, dynamic> json) => AdminAccount(
+    displayName: json['display_name'] as String,
+    id: json['id'] as String,
+    instanceAdmin: json['instance_admin'] as bool,
+    recoveryLinkExpiresAt: json['recovery_link_expires_at'] == null
+        ? null
+        : json['recovery_link_expires_at'] as String,
+    status: json['status'] as String,
+    username: json['username'] as String,
+  );
+
+  final String displayName;
+  final String id;
+  final bool instanceAdmin;
+  final String? recoveryLinkExpiresAt;
+  final String status;
+  final String username;
+  Map<String, dynamic> toJson() => {
+    'display_name': displayName,
+    'id': id,
+    'instance_admin': instanceAdmin,
+    if (recoveryLinkExpiresAt != null)
+      'recovery_link_expires_at': recoveryLinkExpiresAt!,
+    'status': status,
+    'username': username,
+  };
+}
+
+class AdminAccounts {
+  const AdminAccounts({required this.items, this.nextCursor});
+
+  factory AdminAccounts.fromJson(Map<String, dynamic> json) => AdminAccounts(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => AdminAccount.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<AdminAccount> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
 /// A safe instance-admin summary. It includes the owning household, never the payload.
 class AdminJobItem {
   const AdminJobItem({
@@ -1236,6 +1294,20 @@ class CreatedLink {
     'token': token,
     'url': url,
   };
+}
+
+class CreatedRecoveryLink {
+  const CreatedRecoveryLink({required this.expiresAt, required this.url});
+
+  factory CreatedRecoveryLink.fromJson(Map<String, dynamic> json) =>
+      CreatedRecoveryLink(
+        expiresAt: json['expires_at'] as String,
+        url: json['url'] as String,
+      );
+
+  final String expiresAt;
+  final String url;
+  Map<String, dynamic> toJson() => {'expires_at': expiresAt, 'url': url};
 }
 
 class CreatedServiceAccount {

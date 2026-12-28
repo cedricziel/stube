@@ -10,9 +10,11 @@ import 'atomic_file.dart';
 import 'canonical_origin.dart';
 import 'oauth_client.dart';
 import 'openid_metadata.dart';
+import 'revoke.dart';
 import 'secret_store.dart';
 import 'server.dart';
 import 'sign_out.dart';
+import 'step_up.dart';
 import 'token_manager.dart';
 
 /// One signed-in account on one server, restored or just adopted.
@@ -762,6 +764,26 @@ class AccountSessions {
         : () => _onRevoked(record),
   );
 
+  /// Asks for a fresh sign-in of [session]'s account through [browser], for one action.
+  StepUp stepUp(
+    AccountSession session, {
+    required OAuthApp app,
+    required BrowserAuthenticator browser,
+  }) => StepUp(
+    session: session,
+    app: app,
+    browser: browser,
+    secrets: _secrets,
+    httpClient: _http,
+  );
+
+  /// Ends the fresh sign-ins that a [StepUp] left behind on any of [servers], signed in there or
+  /// not. For the app start, which must not wait for it. What cannot be ended now is kept for the
+  /// next call.
+  Future<void> endStepUpLeftovers(List<Server> servers) => Future.wait([
+    for (final server in servers) endStepUpLeftover(_secrets, _http, server),
+  ]);
+
   /// Signs [session]'s account out, once the person confirmed it.
   ///
   /// Under the account lock, held from before the secret changes until the
@@ -785,13 +807,20 @@ class AccountSessions {
   /// The [hooks] get this account's record and must affect only it. A failing
   /// hook does not change the outcome, and once the secret is deleted nothing
   /// that fails afterwards turns the outcome into a leftover secret.
+  ///
+  /// A fresh sign-in that a [StepUp] on this server left behind is ended too, best effort: it
+  /// changes no outcome, and [endStepUpLeftovers] tries again later.
   Future<SignOutOutcome> signOut(AccountSession session) async {
+    // Together, so an unreachable server is waited for only once.
+    final leftover = endStepUpLeftover(_secrets, _http, session.server);
+    final outcome = await _signOut(session);
+    await leftover;
+    return outcome;
+  }
+
+  Future<SignOutOutcome> _signOut(AccountSession session) async {
     final origin = canonicalOrigin(session.server.origin);
     final record = session.record;
-    final endpoint = session.server.metadata?.revocationEndpoint;
-    final trusted = endpoint != null && canonicalOrigin(endpoint) == origin
-        ? endpoint
-        : null;
     SignOutLeftover? leftover;
     var secretDeleted = false;
     SignOutResult? result;
@@ -799,7 +828,7 @@ class AccountSessions {
       result =
           await SignOut(
             tokens: session.tokens,
-            revocationEndpoint: trusted,
+            revocationEndpoint: trustedRevocationEndpoint(session.server),
             // The real hooks run below, inside the lock.
             hooks: const _NoHooks(),
             httpClient: _http,
@@ -879,24 +908,8 @@ class AccountSessions {
         oldSession == newSession) {
       return;
     }
-    try {
-      await _http
-          .post(
-            endpoint,
-            headers: const {
-              'accept': 'application/json',
-              'content-type': 'application/x-www-form-urlencoded',
-            },
-            body: {
-              'token': prior,
-              'token_type_hint': 'refresh_token',
-              'client_id': appClientId,
-            },
-          )
-          .timeout(const Duration(seconds: 10));
-    } on Exception {
-      // The old token expires on the server; nothing changes locally.
-    }
+    // When it fails the old token expires on the server; nothing changes locally.
+    await revokeRefreshToken(_http, endpoint, prior);
   }
 }
 

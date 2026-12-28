@@ -10,6 +10,7 @@ mod identity_providers;
 mod invitations;
 mod join_rules;
 mod me;
+mod recovery_links;
 mod service_accounts;
 mod sign_out;
 mod tokens;
@@ -55,6 +56,7 @@ pub const STEP_UP_MAX_AGE: Duration = Duration::minutes(10);
 pub struct ApiServices {
     db: Db,
     clock: Arc<dyn Clock>,
+    public_url: Url,
     accounts: Accounts,
     passkeys: Passkeys,
     passwords: Passwords,
@@ -114,6 +116,7 @@ impl ApiServices {
             app_passwords: AppPasswords::new(db.clone(), clock.clone()),
             household_creation: HouseholdCreation::default(),
             federation: None,
+            public_url: public_url.clone(),
             db,
             clock,
         }
@@ -144,6 +147,27 @@ impl ApiServices {
     pub const fn with_household_creation(mut self, creation: HouseholdCreation) -> Self {
         self.household_creation = creation;
         self
+    }
+
+    /// The caller's account, once it administers the instance: an
+    /// `instance:admin` token of an account that still has the flag.
+    async fn instance_admin(&self, principal: &Principal) -> Result<AccountId, Problem> {
+        let forbidden = || Problem::core(CoreProblem::Forbidden);
+        if principal.household_id().is_some() || !principal.is_instance_admin() {
+            return Err(forbidden());
+        }
+        let id = account_of(principal)?;
+        let account = self.accounts.get(id).await.map_err(account_problem)?;
+        if !account.is_some_and(|account| account.instance_admin) {
+            return Err(forbidden());
+        }
+        Ok(id)
+    }
+
+    /// [`Self::instance_admin`] for a change, which also needs step-up.
+    async fn stepped_up_admin(&self, principal: &Principal) -> Result<AccountId, Problem> {
+        self.instance_admin(principal).await?;
+        self.stepped_up(principal).await
     }
 
     /// The caller's account, after checking RFC 9470 step-up: a first-party
@@ -229,11 +253,13 @@ impl ApiHandle {
 }
 
 /// Identity's `/api/v1` routes, served by the services `handle` holds; those
-/// of `identity_providers` are instance-admin routes below `/api/v1/admin`.
+/// of `identity_providers` and `recovery_links` are instance-admin routes below
+/// `/api/v1/admin`.
 #[must_use]
 pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
     let admin = identity_providers::routes()
         .into_iter()
+        .chain(recovery_links::routes())
         .map(|route| spec(handle, route).with_instance_admin());
     me::routes()
         .into_iter()
@@ -263,6 +289,9 @@ fn spec(handle: &ApiHandle, (method, path, id, handler): Route) -> RouteSpec {
     if SEALED.contains(&(method.as_str(), path)) {
         meta = meta.with_idempotency(IdempotencyMode::ReplaySealed);
     }
+    if UNSTORED.contains(&(method.as_str(), path)) {
+        meta = meta.with_idempotency(IdempotencyMode::None);
+    }
     if OWN_SCOPE_CHECK.contains(&(method.as_str(), path)) {
         meta = meta.with_scope(ScopeLevel::ExtraOnly);
     }
@@ -290,6 +319,10 @@ const SEALED: [(&str, &str); 6] = [
     ("POST", "/household/service-accounts"),
     ("POST", "/household/service-accounts/{id}/secret"),
 ];
+
+/// Routes whose secret is not even kept sealed: a retry runs again, and its result replaces
+/// the first one's.
+const UNSTORED: [(&str, &str); 1] = [("POST", "/accounts/{id}/recovery-link")];
 
 /// Requests an `instance:admin` token may make although it carries no
 /// household scope: the gateway leaves the scope check to the handler

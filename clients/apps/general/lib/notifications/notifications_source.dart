@@ -1,0 +1,70 @@
+import 'package:stube_core/stube_core.dart';
+
+/// One notice, as `GET /api/v1/notifications` lists it.
+final class Notice {
+  /// Creates a notice.
+  const Notice({
+    required this.id,
+    required this.title,
+    required this.createdAt,
+    this.read = false,
+    this.subject,
+    this.actor,
+  });
+
+  /// Its global id.
+  final String id;
+
+  /// What happened. It names no object and no person.
+  final String title;
+
+  /// When it was written.
+  final DateTime createdAt;
+
+  /// Whether the person has read it.
+  final bool read;
+
+  /// What it is about; null for a notice about nothing that opens.
+  final NoticeSubject? subject;
+
+  /// Who did it; null when nobody in particular did.
+  final NoticeActor? actor;
+
+  /// This notice, read.
+  Notice asRead() => Notice(
+    id: id,
+    title: title,
+    createdAt: createdAt,
+    read: true,
+    subject: subject,
+    actor: actor,
+  );
+}
+
+/// The object a notice is about, by its name now.
+typedef NoticeSubject = ({String id, String title});
+
+/// Who a notice names; without [name] once they left the household.
+typedef NoticeActor = ({String? name});
+
+/// One page of the list, and how many notices are unread, at most 100.
+typedef NoticePage = ({List<Notice> items, String? nextCursor, int unread});
+
+/// The server's notification list, for one account session. Every call throws a [StubeProblem]
+/// when the server cannot answer.
+abstract interface class NotificationsSource {
+  /// A page, newest first.
+  Future<NoticePage> list({String? cursor, int? limit});
+
+  /// Marks one notice read; answers with how many stay unread.
+  Future<int> markRead(String id);
+}
+
+/// Makes the list of [session]'s account. Nothing is sent once [isCurrent] says no, and a sign-in
+/// the server no longer accepts goes to [onAuthenticationFailure].
+typedef NotificationsSourceFactory = NotificationsSource Function(
+  AccountSession session, {
+  required bool Function() isCurrent,
+  required Future<void> Function(AccountSession session)
+  onAuthenticationFailure,
+});

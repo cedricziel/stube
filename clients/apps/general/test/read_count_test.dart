@@ -1,18 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:general/modules/photos_tab_count.dart';
+import 'package:general/modules/read_count.dart';
 
 void main() {
   var now = DateTime(2026);
   var reads = 0;
   late Completer<int?> answer;
-  late PhotosTabCount count;
+  late ReadCount count;
 
   setUp(() {
     now = DateTime(2026);
     reads = 0;
-    count = PhotosTabCount(now: () => now);
+    count = ReadCount(now: () => now);
   });
 
   Future<void> refresh() => count.refresh(() {
@@ -70,5 +70,23 @@ void main() {
     expect(count.value, 0);
     unawaited(refresh());
     expect(reads, 2);
+  });
+
+  test('a read that need not wait runs within the minute', () async {
+    unawaited(refresh());
+    answer.complete(2);
+    await pumpEventQueue();
+    unawaited(count.refresh(() async => 3, throttled: false));
+    await pumpEventQueue();
+    expect(count.value, 3);
+  });
+
+  test('an earlier read never overwrites a later one', () async {
+    final first = Completer<int?>();
+    final read = count.refresh(() => first.future);
+    await count.refresh(() async => 7, throttled: false);
+    first.complete(5);
+    await read;
+    expect(count.value, 7);
   });
 }
