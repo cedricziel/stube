@@ -100,6 +100,26 @@ test("arrow keys only move in a narrow window", async () => {
   expect(fake.ctx.route.path).toBe("/contact/shop.vcf");
 });
 
+test("shows a picture and the initials when it does not load", async () => {
+  const fake = new Fake({ "ada.vcf": ada, "shop.vcf": shop });
+  const { container, view, choose } = show(fake, 900);
+  const option = await view.findByRole("option", { name: /Ada/ });
+  expect(option.querySelector("img")?.src).toContain(
+    "/api/contacts/v1/cards/ada.vcf/photo?revision=r1",
+  );
+  const other = view.getByRole("option", { name: /Corner/ });
+  expect(other.querySelector("img")).toBeNull();
+  expect(other.textContent).toContain("CS");
+  fake.pictures = () => "data:image/png,broken";
+  await choose(/Ada/);
+  await waitFor(() => {
+    expect(container.querySelector("article header")?.textContent).toMatch(
+      /^\s*AE/,
+    );
+  });
+  await sound(container);
+});
+
 test("names people without a picture by their initials", () => {
   for (const [name, letters] of [
     ["Dr. Ada Mary Example Jr.", "AE"],

@@ -90,6 +90,9 @@ export class Fake {
   readonly next: (() => Response | Promise<Response>)[] = [];
   /** Every answer from now on. */
   refuses: number | undefined;
+  /** What an `img` loads for the address of a picture. */
+  pictures = (path: string) =>
+    `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>#${path}`;
   private revisions = 0;
   readonly ctx;
 
@@ -101,7 +104,13 @@ export class Fake {
       module: { id: "contacts", version: "0" },
     });
     this.ctx = Object.create(context, {
-      api: { value: { ...context.api, fetch: this.fetch } },
+      api: {
+        value: {
+          ...context.api,
+          fetch: this.fetch,
+          mediaUrl: (path: string) => this.pictures(path),
+        },
+      },
     }) as typeof context;
   }
 

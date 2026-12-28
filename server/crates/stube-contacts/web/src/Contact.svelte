@@ -2,7 +2,7 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { IconButton, ProblemView, Spinner } from "@stube/ui";
   import { onMount, untrack, type Snippet } from "svelte";
-  import { denied, problemOf, read, type Card } from "./api.ts";
+  import { denied, photoOf, problemOf, read, type Card } from "./api.ts";
   import Avatar from "./Avatar.svelte";
   import {
     addressLines,
@@ -91,7 +91,10 @@
     {#if card}{@render actions?.(card)}{/if}
   </div>
   <header>
-    {#if contact}<Avatar name={contact.name} large />{/if}
+    {#if card}
+      {@const { has_photo, name } = card.contact}
+      <Avatar {name} photo={photoOf(ctx, { ...card, has_photo })} large />
+    {/if}
     <h2 id="contact-name" bind:this={heading} tabindex="-1">
       <bdi>{contact?.name ?? "Contact"}</bdi>
     </h2>

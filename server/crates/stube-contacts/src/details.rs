@@ -99,6 +99,17 @@ pub(super) async fn call(ctx: &ModuleCtx, p: &Principal, args: &Value) -> Result
     Ok(json!(read(ctx, p, name).await?))
 }
 
+/// Which contact a path is about.
+pub(crate) fn name() -> Parameter {
+    Parameter::builder()
+        .name("name")
+        .parameter_in(ParameterIn::Path)
+        .required(Required::True)
+        .description(Some("The contact's href from the list"))
+        .schema(Some(ObjectBuilder::new().schema_type(Type::String)))
+        .build()
+}
+
 fn operation() -> Operation {
     let mut shown = ApiResponse::new("The whole contact. The quoted ETag is its revision");
     shown.content.insert(
@@ -108,14 +119,7 @@ fn operation() -> Operation {
     OperationBuilder::new()
         .operation_id(Some("getContact"))
         .tag("contacts")
-        .parameter(
-            Parameter::builder()
-                .name("name")
-                .parameter_in(ParameterIn::Path)
-                .required(Required::True)
-                .description(Some("The contact's href from the list"))
-                .schema(Some(ObjectBuilder::new().schema_type(Type::String))),
-        )
+        .parameter(name())
         .response("200", shown)
         .build()
 }

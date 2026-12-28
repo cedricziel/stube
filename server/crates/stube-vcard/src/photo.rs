@@ -68,6 +68,21 @@ fn inline<'l>(line: &'l Line<'_>) -> Option<&'l str> {
 }
 
 impl Card<'_> {
+    /// The first picture in the card that a browser can show.
+    #[must_use]
+    pub fn photo(&self) -> Option<Photo> {
+        self.named(&["PHOTO"]).find_map(|line| {
+            let data: String = inline(line)?
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let bytes = BASE64.decode(data).ok()?;
+            let media_type = media_type(&bytes)?;
+            Some(Photo { bytes, media_type })
+        })
+    }
+
+    /// Whether there is one, without decoding all of it.
     pub(crate) fn has_photo(&self) -> bool {
         self.named(&["PHOTO"]).any(|line| {
             let Some(data) = inline(line) else {

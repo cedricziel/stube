@@ -12,6 +12,7 @@
   import {
     base,
     denied,
+    photoOf,
     problemOf,
     request,
     type Card,
@@ -290,6 +291,7 @@
               {rows}
               {selected}
               letters={shown === ""}
+              photo={(row: Row) => photoOf(ctx, row)}
               {open}
               more={() => void more()}
             />
