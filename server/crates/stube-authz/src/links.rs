@@ -970,6 +970,11 @@ pub async fn redeem(
     if reservation.failed_attempts > MAX_ATTEMPTS {
         return Err(too_many_attempts(reservation.window_started_at));
     }
+    // A link into a module the household turned off leads nowhere, password or not.
+    let target = ObjectRef::new(reservation.object_type.clone(), reservation.object_id);
+    if !crate::shares::module_enabled(ctx, reservation.household_id, &target).await? {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
     if let Some(stored) = &reservation.password_hash {
         match request.password.as_deref() {
             Some(password) if verify_password(password.to_owned(), stored.clone()).await? => {}
