@@ -32,6 +32,12 @@ class FakeNotices implements NotificationsSource {
   final dismissed = <String>[];
   var allRead = 0;
 
+  List<NoticeCategory> switches = [
+    (id: 'photos-albums', title: 'Photo albums', inApp: true),
+    (id: 'sharing', title: 'Shared with you', inApp: true),
+  ];
+  final patched = <({String id, bool inApp})>[];
+
   /// Why nothing can be changed.
   StubeProblem? changeFailure;
 
@@ -83,5 +89,24 @@ class FakeNotices implements NotificationsSource {
     items = [for (final n in items) n.asRead()];
     next = [for (final n in next) n.asRead()];
     return unread = 0;
+  }
+
+  @override
+  Future<List<NoticeCategory>> categories() async {
+    if (failure case final problem?) throw problem;
+    return switches;
+  }
+
+  @override
+  Future<List<NoticeCategory>> setCategory(
+    String id, {
+    required bool inApp,
+  }) async {
+    patched.add((id: id, inApp: inApp));
+    if (changeFailure case final problem?) throw problem;
+    return switches = [
+      for (final c in switches)
+        c.id == id ? (id: c.id, title: c.title, inApp: inApp) : c,
+    ];
   }
 }

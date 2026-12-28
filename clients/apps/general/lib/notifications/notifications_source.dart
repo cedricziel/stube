@@ -50,6 +50,9 @@ typedef NoticeActor = ({String? name});
 /// One page of the list, and how many notices are unread, at most 100.
 typedef NoticePage = ({List<Notice> items, String? nextCursor, int unread});
 
+/// A kind of notice the person can switch off, and whether its notices arrive in the list.
+typedef NoticeCategory = ({String id, String title, bool inApp});
+
 /// The server's notification list, for one account session. Every call throws a [StubeProblem]
 /// when the server cannot answer.
 abstract interface class NotificationsSource {
@@ -64,6 +67,12 @@ abstract interface class NotificationsSource {
 
   /// Marks every notice read; answers with how many stay unread.
   Future<int> markAllRead();
+
+  /// The categories of notice this server sends, with the person's switches.
+  Future<List<NoticeCategory>> categories();
+
+  /// Switches one category on or off and leaves the others; answers with all of them.
+  Future<List<NoticeCategory>> setCategory(String id, {required bool inApp});
 }
 
 /// Makes the list of [session]'s account. Nothing is sent once [isCurrent] says no, and a sign-in

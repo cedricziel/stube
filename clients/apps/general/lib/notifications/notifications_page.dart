@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'notification_settings_page.dart';
 import 'notifications_controller.dart';
 import 'notifications_source.dart';
 
@@ -80,11 +81,39 @@ class NotificationsPage extends StatefulWidget {
 class _NotificationsPageState extends State<NotificationsPage> {
   bool _opening = false;
 
+  /// The switches, while they are open over the list.
+  Route<void>? _settings;
+  NavigatorState? _navigator;
+
   @override
   void initState() {
     super.initState();
     // Not while the tree is being built: loading notifies the list.
     scheduleMicrotask(() => unawaited(widget.controller.load()));
+  }
+
+  void _openSettings() {
+    if (_settings?.isActive ?? false) return;
+    final route = MaterialPageRoute<void>(
+      builder: (_) =>
+          NotificationSettingsPage(source: widget.controller.source),
+    );
+    _settings = route;
+    final navigator = _navigator = Navigator.of(context);
+    unawaited(navigator.push(route));
+  }
+
+  // The switches are the list's account's, so they go when the list is taken away.
+  @override
+  void dispose() {
+    final route = _settings;
+    final navigator = _navigator;
+    if (route != null && route.isActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (route.isActive) navigator?.removeRoute(route);
+      });
+    }
+    super.dispose();
   }
 
   Future<void> _open(Notice notice) async {
@@ -99,7 +128,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Notifications')),
+    appBar: AppBar(
+      title: const Text('Notifications'),
+      actions: [
+        IconButton(
+          tooltip: 'Notification settings',
+          onPressed: _openSettings,
+          icon: const Icon(Icons.settings_outlined),
+        ),
+      ],
+    ),
     body: ListenableBuilder(
       listenable: Listenable.merge([
         widget.controller,
