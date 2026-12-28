@@ -72,10 +72,10 @@ void main() {
     expect(runCardWords(_at(0, over: 300)), 'Finishing');
     for (final (code, words) in [
       ('waiting-for-wifi', 'Waiting for Wi-Fi'),
-      ('offline', 'Waiting for a network connection'),
-      ('roaming', 'Paused while roaming'),
-      ('server-unreachable', 'Waiting for your home server'),
-      ('server-busy', 'Waiting for the server'),
+      ('offline', 'Waiting for a connection'),
+      ('roaming', 'Paused while your phone is roaming'),
+      ('server-unreachable', 'Waiting for Stube'),
+      ('server-busy', 'Waiting for Stube'),
     ]) {
       expect(runCardWords(_at(288, over: 12, holding: code)), words);
     }
@@ -135,7 +135,7 @@ void main() {
 
     expect(
       (keeper.said.single, keeper.bars.single),
-      ('Waiting for your home server', null),
+      ('Waiting for Stube', null),
     );
     card.clear();
   });

@@ -189,7 +189,7 @@ Backup SHALL follow the person's policy: network (Wi-Fi only by default; optiona
 #### Scenario: Battery saver
 
 - **WHEN** battery saver turns on during a scheduled run
-- **THEN** the run stops after the current request and the status reads "Paused: battery saver"
+- **THEN** the run stops after the current request and the status reads "Paused: Low Power Mode is on" on an iPhone or iPad and "Paused: Battery Saver is on" on Android
 
 #### Scenario: Explicit run overrides battery saver
 
@@ -354,13 +354,13 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 #### Scenario: Everything is backed up
 
 - **WHEN** nothing waits, failed, could not be read or is still to be confirmed, the count of new items is done and found none, the app may read all photos, the backup takes all albums and videos from all time, and no check after a restore is open
-- **THEN** the card says "All backed up" with a check mark and the last run's time
+- **THEN** the card says "All photos and videos backed up" with a check mark and the last run's time
 
-#### Scenario: Less than everything is never "All backed up"
+#### Scenario: Less than everything is never "All photos and videos backed up"
 
 - **WHEN** some items could not be read, or are sent and not confirmed
 - **THEN** the card says "Backed up, except" that many items, or "Sent, waiting for confirmation"
-- **AND** with only selected albums it says they are backed up and that other photos aren't included, and with videos left out it says that videos are not backed up
+- **AND** with only selected albums it says they are backed up and that other photos aren't included, and with videos left out it says that videos aren't included
 - **AND** while new items are counted it says it is checking, and when they cannot be counted or what the backup takes cannot be read, it claims nothing about now or about the last backup
 
 #### Scenario: Where and when, on the Backup screen
@@ -375,7 +375,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 #### Scenario: A changed choice claims nothing until it is counted
 
 - **WHEN** what backup takes is changed
-- **THEN** until the new items are counted, the card says it is checking for photos that are not backed up yet, never "All backed up" or what the last backup took
+- **THEN** until the new items are counted, the card says it is checking for photos that are not backed up yet, never "All photos and videos backed up" or what the last backup took
 
 #### Scenario: Folders on this phone
 
@@ -464,7 +464,7 @@ The app SHALL run at most one backup run per device at a time across isolates an
 #### Scenario: The phone's card names a wait
 
 - **WHEN** such a run waits for the network, for Wi-Fi or for the server, or its start waits for the home server
-- **THEN** the card says what it waits for, such as "Waiting for Wi-Fi" or "Waiting for your home server", instead of a number that stands still
+- **THEN** the card says what it waits for, such as "Waiting for Wi-Fi" or "Waiting for Stube", instead of a number that stands still
 - **AND** the number is back when the run goes on
 
 ### Requirement: A locked backup record is waited for
@@ -824,7 +824,7 @@ When `/me/households` lists a restore this account and device have not seen, the
 #### Scenario: Opening the Backup screen
 
 - **WHEN** the Backup screen opens after a restore and no run is going
-- **THEN** the check runs there, the screen says the server was restored and that it is checking, and a press on Back up now waits for it
+- **THEN** the check runs there, the screen says Stube was restored and that it is checking, and a press on Back up now waits for it
 
 #### Scenario: What the check found
 

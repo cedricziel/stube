@@ -352,7 +352,7 @@ void main() {
   });
 
   group('while the home server cannot be reached', () {
-    final waiting = find.text('Waiting for your home server');
+    final waiting = find.text('Waiting for Stube');
     // The second line under the headline, once nothing goes on by itself.
     final gaveUp = find.text('Press “Back up now” to carry on');
     Future<String?> away() =>
@@ -393,7 +393,7 @@ void main() {
       letTimePass();
       await untilShown(
         tester,
-        find.text('All backed up'),
+        find.text('All photos and videos backed up'),
         'the run that started by itself',
       );
       expect(w.filed(), ['a.jpg', 'b.jpg']);
@@ -419,7 +419,7 @@ void main() {
       letTimePass();
       await untilShown(
         tester,
-        find.text('All backed up'),
+        find.text('All photos and videos backed up'),
         'the run that started by itself',
       );
       expect(w.filed(), ['a.jpg', 'b.jpg']);
@@ -467,7 +467,11 @@ void main() {
 
       w.askHousehold = null;
       await tester.tap(_backUpNow);
-      await untilShown(tester, find.text('All backed up'), 'the next press');
+      await untilShown(
+        tester,
+        find.text('All photos and videos backed up'),
+        'the next press',
+      );
     });
 
     pageTest('leaving the app ends the wait and nothing starts later', (
@@ -479,7 +483,7 @@ void main() {
       backup.stop();
       await untilShown(
         tester,
-        find.textContaining('stopped when you left the app'),
+        find.textContaining('stopped when you left Stube Photos'),
         'the reason',
       );
       w.askHousehold = null;
@@ -512,7 +516,7 @@ void main() {
       final backup = await press(tester, away);
       await untilShown(
         tester,
-        find.text('Waiting for a network connection'),
+        find.text('Waiting for a connection'),
         'the wait',
       );
 
@@ -530,7 +534,7 @@ void main() {
 
       await untilShown(
         tester,
-        find.textContaining('household of this account'),
+        find.textContaining('Your household changed'),
         'the reason',
       );
       expect(waiting, findsNothing);
@@ -622,7 +626,7 @@ void main() {
         'the finished run',
       );
 
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
       expect(w.filed(), isEmpty);
     });
   });
@@ -644,7 +648,7 @@ void main() {
       );
 
       expect(find.text('Your other photos are not backed up.'), findsOneWidget);
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
     });
   });
 
@@ -678,7 +682,7 @@ void main() {
       final include = find.widgetWithText(SwitchListTile, 'Include videos');
       await untilShown(
         tester,
-        find.textContaining('Videos are not backed up'),
+        find.textContaining('Videos aren’t included'),
         'the finished run',
       );
       await tester.ensureVisible(include);
@@ -694,7 +698,11 @@ void main() {
         if (w.filed().contains('v.mp4')) {
           break;
         }
-        expect(find.text('All backed up'), findsNothing, reason: 'turn $turn');
+        expect(
+          find.text('All photos and videos backed up'),
+          findsNothing,
+          reason: 'turn $turn',
+        );
         // Nor that the last backup, which left videos out, took everything.
         expect(
           find.textContaining('Everything was'),
@@ -733,7 +741,7 @@ void main() {
     }
 
     pageTest('new photos are counted, not called up to date', (tester) async {
-      await backUpThen(tester, 'All backed up', () {
+      await backUpThen(tester, 'All photos and videos backed up', () {
         w.source.items = [...w.source.items, newPhoto('c'), newPhoto('d')];
       });
 
@@ -742,7 +750,7 @@ void main() {
         find.text('2 items are not backed up yet. Press “Back up now”.'),
         'the count of new items',
       );
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
     });
 
     pageTest('access widened from a selection is counted', (tester) async {
@@ -772,7 +780,11 @@ void main() {
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'the status');
       await tester.tap(_backUpNow);
-      await untilShown(tester, find.text('All backed up'), 'the finished run');
+      await untilShown(
+        tester,
+        find.text('All photos and videos backed up'),
+        'the finished run',
+      );
       await tester.pumpWidget(const SizedBox());
       w.source.items = [...w.source.items, newPhoto('c')];
       final gate = w.source.enumerationGate = Completer<void>();
@@ -816,7 +828,7 @@ void main() {
       await tester.tap(_backUpNow);
       await untilShown(
         tester,
-        find.textContaining('Videos are not backed up'),
+        find.textContaining('Videos aren’t included'),
         'the finished run',
       );
       await tester.pumpWidget(const SizedBox());
@@ -831,7 +843,7 @@ void main() {
       );
 
       expect(find.textContaining('at the last backup'), findsNothing);
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
       gate.complete();
     });
 
@@ -870,7 +882,7 @@ void main() {
     pageTest('a phone that cannot be read through vouches for nothing new', (
       tester,
     ) async {
-      await backUpThen(tester, 'All backed up', () {
+      await backUpThen(tester, 'All photos and videos backed up', () {
         w.source.enumerationFails = true;
       });
 
@@ -896,7 +908,7 @@ void main() {
         await tester.tap(_backUpNow);
         await untilShown(
           tester,
-          find.text('All backed up'),
+          find.text('All photos and videos backed up'),
           'the finished run',
         );
         await tester.pumpWidget(const SizedBox());
@@ -908,13 +920,13 @@ void main() {
           'the words once the count gave up',
         );
 
-        expect(find.text('All backed up'), findsNothing);
+        expect(find.text('All photos and videos backed up'), findsNothing);
       });
     }
   });
 
   group('leaving the app during a run', () {
-    final left = find.textContaining('stopped when you left Photos');
+    final left = find.textContaining('stopped when you left Stube Photos');
 
     Future<PhotosBackup> leave(
       WidgetTester tester, {
@@ -948,7 +960,11 @@ void main() {
 
       w.source.hold = null;
       await tester.tap(_backUpNow);
-      await untilShown(tester, find.text('All backed up'), 'the run');
+      await untilShown(
+        tester,
+        find.text('All photos and videos backed up'),
+        'the run',
+      );
       expect(left, findsNothing);
     });
 
@@ -980,7 +996,9 @@ void main() {
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'the status');
       expect(
-        find.textContaining('stops when you leave Photos or the screen locks'),
+        find.textContaining(
+          'stops when you leave Stube Photos or the screen locks',
+        ),
         findsOneWidget,
         reason: 'until the system has said yes',
       );
@@ -989,7 +1007,7 @@ void main() {
       await tester.tap(_backUpNow);
       await untilShown(
         tester,
-        find.textContaining('goes on when you leave Photos'),
+        find.textContaining('goes on when you leave Stube Photos'),
         'the words of a held run',
       );
 
@@ -1002,7 +1020,7 @@ void main() {
       final byItself = find.textContaining(
         'New photos are backed up by themselves',
       );
-      final stops = find.textContaining('stops when you leave Photos');
+      final stops = find.textContaining('stops when you leave Stube Photos');
       final automatic = find.descendant(
         of: find.byType(AutomaticBackupSwitchTile),
         matching: find.byType(SwitchListTile),
@@ -1079,7 +1097,9 @@ void main() {
         tester,
       ) async {
         final backup = await open(tester, TargetPlatform.android);
-        final goesOn = find.textContaining('goes on when you leave Photos');
+        final goesOn = find.textContaining(
+          'goes on when you leave Stube Photos',
+        );
         expect(goesOn, findsOneWidget);
         expect(byItself, findsNothing);
 
@@ -1092,7 +1112,9 @@ void main() {
         await tester.tap(_backUpNow);
         await untilShown(
           tester,
-          find.textContaining('this phone stops it when you leave Photos'),
+          find.textContaining(
+            'your phone stops it when you leave Stube Photos',
+          ),
           'the words for a phone that refuses',
         );
         expect(byItself, findsOneWidget);
@@ -1117,7 +1139,7 @@ void main() {
       await tester.tap(_backUpNow);
       await untilShown(
         tester,
-        find.textContaining('Keep Photos open until it is done'),
+        find.textContaining('Keep the app open until it is done'),
         'the other words',
       );
 
@@ -1152,7 +1174,7 @@ void main() {
 
       final changed = find.textContaining('what to back up changed');
       await untilShown(tester, changed, 'the words');
-      expect(find.textContaining('left Photos'), findsNothing);
+      expect(find.textContaining('left Stube Photos'), findsNothing);
       expect(
         find.textContaining(
           automatic
@@ -1208,7 +1230,7 @@ void main() {
         find.textContaining('what to back up changed'),
         'the words',
       );
-      expect(find.textContaining('left Photos'), findsNothing);
+      expect(find.textContaining('left Stube Photos'), findsNothing);
     });
   });
 
@@ -1253,7 +1275,7 @@ void main() {
           find.textContaining('Backup is off'),
           'the words',
         );
-        expect(find.textContaining('left Photos'), findsNothing);
+        expect(find.textContaining('left Stube Photos'), findsNothing);
         expect(find.textContaining('what to back up changed'), findsNothing);
       });
     }
@@ -1311,7 +1333,9 @@ void main() {
       await show(tester, w.makeBackup());
       await untilShown(
         tester,
-        find.textContaining('stops when you leave Photos or the screen locks'),
+        find.textContaining(
+          'stops when you leave Stube Photos or the screen locks',
+        ),
         'the words',
       );
     });
@@ -1323,7 +1347,7 @@ void main() {
       await untilShown(tester, _setUp, 'the opt-in');
 
       expect(
-        find.textContaining('goes on when you leave Photos'),
+        find.textContaining('goes on when you leave Stube Photos'),
         findsOneWidget,
       );
       expect(find.text('Set up backup'), findsOneWidget);
@@ -1378,7 +1402,7 @@ void main() {
 
       expect(_backUpNow, findsNothing);
       expect(
-        find.textContaining('goes on when you leave Photos'),
+        find.textContaining('goes on when you leave Stube Photos'),
         findsOneWidget,
       );
       await tester.tap(_finishSetup);
@@ -1550,7 +1574,7 @@ void main() {
         'is offered again', (tester) async {
       final backup = await enrolled(tester);
       expect(
-        find.textContaining('goes on when you leave Photos'),
+        find.textContaining('goes on when you leave Stube Photos'),
         findsOneWidget,
       );
       expect(
@@ -1643,7 +1667,7 @@ void main() {
 
       await untilShown(
         tester,
-        find.textContaining('left the app'),
+        find.textContaining('left Stube Photos'),
         'the explanation',
       );
 
@@ -1688,12 +1712,12 @@ void main() {
       await untilShown(
         tester,
         find.text(
-          'The server was restored. 2 items were missing and will be sent '
+          'Stube was restored. 2 items were missing and will be sent '
           'again.',
         ),
         'what the check found',
       );
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
 
       await tester.tap(_backUpNow);
       await until(
@@ -1765,7 +1789,7 @@ void main() {
         find.textContaining('Checking that your photos are still there'),
         'the check',
       );
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
 
       await tester.tap(_backUpNow);
       await tester.pump();
@@ -1856,7 +1880,7 @@ void main() {
       w.source.accessGate!.complete();
       await untilShown(
         tester,
-        find.textContaining('left the app'),
+        find.textContaining('left Stube Photos'),
         'the explanation',
       );
 
@@ -1894,7 +1918,7 @@ void main() {
       await until(tester, () => !backup.busy, 'the run to end');
       await untilShown(
         tester,
-        find.textContaining('free space'),
+        find.textContaining('too full'),
         'the words about space',
       );
 

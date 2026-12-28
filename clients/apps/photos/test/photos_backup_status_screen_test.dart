@@ -48,7 +48,7 @@ void main() {
       ),
   ];
 
-  group('after the server was restored', () {
+  group('after Stube was restored', () {
     Future<void> restored(
       WidgetTester tester,
       RestoreStatus restore, {
@@ -105,12 +105,12 @@ void main() {
 
       expect(
         find.text(
-          'The server was restored from an older backup. Checking that your '
+          'Stube was restored from an older backup. Checking that your '
           'photos are still there…',
         ),
         findsOneWidget,
       );
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
       expect(find.textContaining('backed up'), findsNothing);
       expect(dismiss, findsNothing);
     });
@@ -120,11 +120,11 @@ void main() {
 
       expect(
         find.textContaining(
-          'The server didn’t answer for some items. Stube checks again later.',
+          'Stube didn’t answer for some items. It checks again later.',
         ),
         findsOneWidget,
       );
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
     });
 
     testWidgets('the_shared_album_that_holds_it_up_is_named', (tester) async {
@@ -133,7 +133,7 @@ void main() {
       expect(
         find.textContaining(
           'Stube can’t read the shared album “Trip”, so the check stays open. '
-          'Switch it off under “Albums on this iPhone” to finish.',
+          'Switch it off under “Folders on this phone” to finish.',
         ),
         findsOneWidget,
       );
@@ -145,7 +145,7 @@ void main() {
       expect(
         find.textContaining(
           'Stube can’t read a shared album you ticked, so the check stays '
-          'open. Switch it off under “Albums on this iPhone” to finish.',
+          'open. Switch it off under “Folders on this phone” to finish.',
         ),
         findsOneWidget,
       );
@@ -156,7 +156,7 @@ void main() {
 
       expect(
         find.text(
-          'The server was restored. 12 items were missing and will be sent '
+          'Stube was restored. 12 items were missing and will be sent '
           'again.',
         ),
         findsOneWidget,
@@ -170,7 +170,7 @@ void main() {
 
       expect(
         find.text(
-          'The server was restored. 1 item was missing and will be sent again '
+          'Stube was restored. 1 item was missing and will be sent again '
           'once backup is on.',
         ),
         findsOneWidget,
@@ -183,7 +183,7 @@ void main() {
 
       expect(
         find.text(
-          'The server was restored. Everything this phone sent since then is '
+          'Stube was restored. Everything this phone sent since then is '
           'still there.',
         ),
         findsOneWidget,
@@ -195,17 +195,16 @@ void main() {
     testWidgets('what_is_gone_is_counted', (tester) async {
       await restored(tester, of(report: true, notOnPhone: 3, notCovered: 1));
 
-      expect(find.text('The server was restored.'), findsOneWidget);
+      expect(find.text('Stube was restored.'), findsOneWidget);
       expect(
         find.text(
-          '3 items are gone from the server and Stube can’t find them on this '
-          'phone.',
+          '3 items are gone from Stube and couldn’t be found on this phone.',
         ),
         findsOneWidget,
       );
       expect(
         find.text(
-          '1 item is gone from the server and is not part of what is backed '
+          '1 item is gone from Stube and is not part of what is backed '
           'up now.',
         ),
         findsOneWidget,
@@ -224,12 +223,12 @@ void main() {
 
       expect(
         find.text(
-          '3 items are gone from the server. Stube can’t see all your photos, '
+          '3 items are gone from Stube. Stube can’t see all your photos, '
           'so it can’t send them again.',
         ),
         findsOneWidget,
       );
-      expect(find.textContaining('can’t find'), findsNothing);
+      expect(find.textContaining('couldn’t be found'), findsNothing);
     });
 
     testWidgets('a_dismissed_check_says_nothing', (tester) async {
@@ -237,7 +236,7 @@ void main() {
 
       expect(find.textContaining('restored'), findsNothing);
       expect(dismiss, findsNothing);
-      expect(find.text('All backed up'), findsOneWidget);
+      expect(find.text('All photos and videos backed up'), findsOneWidget);
     });
   });
 
@@ -257,7 +256,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('All backed up'), findsNothing);
+    expect(find.text('All photos and videos backed up'), findsNothing);
   });
 
   group('a run that ended because the system took all it takes', () {
@@ -278,13 +277,16 @@ void main() {
 
       expect(
         find.text(
-          'More photos go out with the next backup. '
+          'More items go with the next backup. '
           'Press “Back up now” to carry on.',
         ),
         findsOneWidget,
       );
       expect(find.textContaining('Up to date'), findsNothing);
-      expect(find.textContaining('All backed up'), findsNothing);
+      expect(
+        find.textContaining('All photos and videos backed up'),
+        findsNothing,
+      );
       expect(find.textContaining('Last backup'), findsNothing);
     });
   });
@@ -591,7 +593,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Your other photos are not backed up.'), findsOneWidget);
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
     });
 
     testWidgets('one item and an unknown number are worded', (tester) async {
@@ -599,7 +601,10 @@ void main() {
       expect(find.text('The item you selected is backed up'), findsOneWidget);
 
       await showSelection(tester, null);
-      expect(find.text('The items you selected are backed up'), findsOneWidget);
+      expect(
+        find.text('The photos and videos you selected are backed up'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('access that cannot be told claims nothing', (tester) async {
@@ -617,7 +622,7 @@ void main() {
       );
 
       expect(find.text('Nothing waiting to back up'), findsOneWidget);
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
       expect(find.textContaining('other photos'), findsNothing);
     });
 
@@ -666,7 +671,7 @@ void main() {
         find.text('Waits until you allow access to its location'),
         findsOneWidget,
       );
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
     });
 
     testWidgets(
@@ -678,7 +683,7 @@ void main() {
           find.text(
             defaultTargetPlatform == TargetPlatform.android
                 ? 'Could not be read from this phone'
-                : 'Could not be read from this phone or iCloud',
+                : 'Could not be read from this iPhone or iCloud',
           ),
           findsOneWidget,
         );
@@ -702,8 +707,9 @@ void main() {
 
       expect(
         find.text(
-          'Your photos wait until you allow access to their location in your '
-          "phone's settings. Then press “Back up now”.",
+          'Your photos wait until you allow access to their location: open '
+          'Settings and allow Stube Photos to use your photos and their '
+          'location. Then press “Back up now”.',
         ),
         findsOneWidget,
       );
@@ -877,7 +883,7 @@ void main() {
         await idle(tester, unread: 3, waiting: 3);
 
         expect(find.text('Backed up, except 3 items'), findsOneWidget);
-        expect(find.text('All backed up'), findsNothing);
+        expect(find.text('All photos and videos backed up'), findsNothing);
         expect(mark, findsNothing);
       });
 
@@ -885,7 +891,7 @@ void main() {
         await idle(tester, sent: 2);
 
         expect(find.text('Sent, waiting for confirmation'), findsOneWidget);
-        expect(find.text('All backed up'), findsNothing);
+        expect(find.text('All photos and videos backed up'), findsNothing);
         expect(mark, findsNothing);
       });
 
@@ -897,7 +903,7 @@ void main() {
 
         expect(find.text('Your selected albums are backed up'), findsOneWidget);
         expect(find.text('Other photos aren’t included.'), findsOneWidget);
-        expect(find.text('All backed up'), findsNothing);
+        expect(find.text('All photos and videos backed up'), findsNothing);
         expect(mark, findsNothing);
       });
 
@@ -905,7 +911,7 @@ void main() {
         await idle(tester, range: const PhotosBackupRange(videosLeftOut: true));
 
         expect(find.text('All photos backed up'), findsOneWidget);
-        expect(find.text('Videos are not backed up.'), findsOneWidget);
+        expect(find.text('Videos aren’t included.'), findsOneWidget);
         expect(mark, findsNothing);
       });
 
@@ -982,7 +988,7 @@ void main() {
         ),
       );
 
-      expect(find.text('All backed up'), findsOneWidget);
+      expect(find.text('All photos and videos backed up'), findsOneWidget);
       expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
       expect(find.text('Last backup: 5 min ago'), findsOneWidget);
       expect(retry, findsNothing);
@@ -1008,7 +1014,7 @@ void main() {
         PhotosBackupFailedItem(
           id: 'f$i',
           name: 'IMG_$i.HEIC',
-          reason: 'This phone could not read the photo',
+          reason: 'Your phone couldn’t read this photo. Check that it opens on your phone, then retry.',
         ),
     ];
 
@@ -1085,7 +1091,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('2 items not backed up'), findsOneWidget);
-      expect(find.textContaining('All backed up'), findsNothing);
+      expect(
+        find.textContaining('All photos and videos backed up'),
+        findsNothing,
+      );
       expect(find.textContaining('until'), findsNothing);
       expect(find.byType(FilledButton), findsNothing);
       expect(retry, findsNothing);
@@ -1400,10 +1409,10 @@ void main() {
 
       expect(find.text('Up to date from 19 Apr 2026'), findsOneWidget);
       expect(
-        find.text('Older photos and videos on this phone are not backed up.'),
+        find.text('Older photos and videos on this phone aren’t included.'),
         findsOneWidget,
       );
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
     });
 
     testWidgets('an unknown start day claims nothing about completeness', (
@@ -1429,25 +1438,25 @@ void main() {
 
     testWidgets('only a clean backup says up to date', (tester) async {
       await show(tester, PhotosBackupStatus(phase: PhotosBackupPhase.idle));
-      expect(find.text('All backed up'), findsOneWidget);
+      expect(find.text('All photos and videos backed up'), findsOneWidget);
 
       status.value = PhotosBackupStatus(
         phase: PhotosBackupPhase.idle,
         failed: failed1,
       );
       await tester.pump();
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
 
       status.value = PhotosBackupStatus(
         phase: PhotosBackupPhase.idle,
         waitingCount: 1,
       );
       await tester.pump();
-      expect(find.text('All backed up'), findsNothing);
+      expect(find.text('All photos and videos backed up'), findsNothing);
 
       status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
       await tester.pump();
-      expect(find.text('All backed up'), findsOneWidget);
+      expect(find.text('All photos and videos backed up'), findsOneWidget);
     });
 
     test('isClean holds in release, with no assert involved', () {
@@ -1572,7 +1581,10 @@ void main() {
         PhotosBackupHold.waitingForSpace,
       );
       expect(PhotosBackupHold.waitingForSpace.needsPerson, isTrue);
-      expect(PhotosBackupHold.waitingForSpace.message, contains('free space'));
+      expect(
+        PhotosBackupHold.waitingForSpace.message,
+        contains('Free up space'),
+      );
       expect(PhotosBackupHold.fromCode('nonsense'), isNull);
       final codes = PhotosBackupHold.values.map((h) => h.code);
       expect(codes.toSet().length, codes.length);
@@ -1627,7 +1639,7 @@ void main() {
       await show(tester, PhotosBackupStatus(phase: PhotosBackupPhase.unknown));
 
       expect(
-        find.text("Backup has not finished looking at this phone's photos yet"),
+        find.text('Still looking through the photos on this phone'),
         findsOneWidget,
       );
       expect(find.textContaining('up to date'), findsNothing);
@@ -1652,7 +1664,10 @@ void main() {
       );
 
       expect(find.byType(StubeMessageBlock), findsOneWidget);
-      expect(find.text('The backup state could not be read.'), findsOneWidget);
+      expect(
+        find.text('Couldn’t read how your backup is doing.'),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const ValueKey('photos-backup-reload')));
       expect(reloads, 1);
       expect(find.textContaining('up to date'), findsNothing);
@@ -1677,7 +1692,7 @@ void main() {
               PhotosBackupFailedItem(
                 id: 'f$i',
                 name: 'Photo $i',
-                reason: 'This phone could not read the photo',
+                reason: 'Your phone couldn’t read this photo. Check that it opens on your phone, then retry.',
               ),
           ],
         ),
@@ -1710,7 +1725,7 @@ void main() {
       );
 
       expect(
-        find.text('The failed items could not be queued again. Try again.'),
+        find.text('Couldn’t retry those items. Try again.'),
         findsOneWidget,
       );
       expect(retry, findsOneWidget);
@@ -1935,7 +1950,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Battery saver'), findsOneWidget);
+      expect(find.text('Battery Saver is on'), findsOneWidget);
       expect(find.text('23 sent'), findsOneWidget);
       expect(find.text('18 waiting'), findsOneWidget);
       expect(

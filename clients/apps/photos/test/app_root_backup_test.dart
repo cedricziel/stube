@@ -449,11 +449,12 @@ void main() {
     await tester.tap(find.text('Phone backups'));
     await settleOrFail(
       tester,
-      done: () => find.textContaining('Phone 0000a1').evaluate().isNotEmpty,
+      done: () =>
+          find.textContaining('Phone or tablet 0000a1').evaluate().isNotEmpty,
       what: 'the other phone report',
     );
-    expect(find.text('Scan interrupted.'), findsOneWidget);
-    expect(find.text('No completed scan yet.'), findsOneWidget);
+    expect(find.text('The last check stopped early.'), findsOneWidget);
+    expect(find.text('Not checked all the way through yet.'), findsOneWidget);
     expect(find.textContaining('3 skipped'), findsOneWidget);
     expect(ledgerOf(alex).existsSync(), isFalse);
   });
@@ -518,7 +519,7 @@ void main() {
     await settleOrFail(
       tester,
       done: () => find
-          .text('1 item is gone from the server since it was restored.')
+          .text('1 item is gone from Stube since it was restored.')
           .evaluate()
           .isNotEmpty,
       what: 'the notice on the Library',
@@ -556,7 +557,7 @@ void main() {
       );
       expect(find.text('Back up now'), findsNothing);
       expect(
-        find.textContaining('goes on when you leave Photos'),
+        find.textContaining('goes on when you leave Stube Photos'),
         findsOneWidget,
       );
       expect(find.textContaining('up to date'), findsNothing);
@@ -584,11 +585,13 @@ void main() {
 
       await openBackup(tester);
 
-      expect(find.text('Backup is not set up on this phone'), findsOneWidget);
+      expect(find.text('Backup is not set up on this iPhone'), findsOneWidget);
       expect(find.text('Set up backup'), findsOneWidget);
       expect(find.text('Back up now'), findsNothing);
       expect(
-        find.textContaining('stops when you leave Photos or the screen locks'),
+        find.textContaining(
+          'stops when you leave Stube Photos or the screen locks',
+        ),
         findsOneWidget,
       );
       expect(opens.files, isEmpty);
@@ -1119,7 +1122,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('The backup record on this phone could not be read.'),
+        find.text('The backup history on this phone could not be read.'),
         findsOneWidget,
       );
       expect(find.textContaining('couldn’t be backed up'), findsNothing);
@@ -1141,7 +1144,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('The backup record on this phone could not be read.'),
+        find.text('The backup history on this phone could not be read.'),
         findsOneWidget,
       );
       expect(find.text('Backup is not set up on this phone'), findsNothing);

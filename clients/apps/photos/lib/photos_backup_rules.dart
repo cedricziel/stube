@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/library_source.dart' show LibraryAlbum;
+import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_network_choice.dart';
@@ -313,7 +314,9 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
           ),
           PhotosBackupAlbumChoice(
             albums: widget.settings.albums,
-            title: folders ? 'Folders on this phone' : 'Albums on this iPhone',
+            title: folders
+                ? 'Folders on this ${deviceWord()}'
+                : 'Albums on this ${deviceWord()}',
             folders: folders,
             switches: true,
             picked: choices.albums,

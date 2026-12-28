@@ -31,9 +31,9 @@ void main() {
     await tester.pumpWidget(host(() async => [report]));
     await tester.pumpAndSettle();
     expect(find.textContaining('This phone'), findsOneWidget);
-    expect(find.textContaining('Scan interrupted'), findsOneWidget);
+    expect(find.textContaining('The last check stopped early'), findsOneWidget);
     expect(
-      find.textContaining('No completed scan in 24 hours'),
+      find.textContaining('Not fully checked in 24 hours'),
       findsOneWidget,
     );
     expect(find.textContaining('3 skipped'), findsOneWidget);

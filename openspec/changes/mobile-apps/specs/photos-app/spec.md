@@ -119,7 +119,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: A selection is never called up to date
 
 - **WHEN** the app may read only the items the person selected and nothing is left to send
-- **THEN** the headline names those items with their number, never "All backed up", and says below that the other photos are not backed up
+- **THEN** the headline names those items with their number, never "All photos and videos backed up", and says below that the other photos are not backed up
 - **AND** when what may be read cannot be told, or access is off, the screen claims no completeness either
 
 #### Scenario: Items no run has looked at are never called backed up
@@ -227,7 +227,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: A backup from a day on says so
 
 - **WHEN** a backup that starts from a day has nothing failed and nothing waiting
-- **THEN** the Backup screen says "Up to date from" that day and that older photos and videos on this phone are not backed up, never "All backed up"
+- **THEN** the Backup screen says "Up to date from" that day and that older photos and videos on this phone aren't included, never "All photos and videos backed up"
 - **AND** when the start day cannot be read, it says "Nothing waiting to back up" and claims nothing about completeness
 
 #### Scenario: The folder name is already on the server

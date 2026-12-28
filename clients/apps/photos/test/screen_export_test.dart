@@ -783,12 +783,12 @@ Widget _backupLeft(String screen) => MaterialApp(
           PhotosBackupFailedItem(
             id: 'a',
             name: 'Video, 8 Jun 2026',
-            reason: 'This phone could not read the photo',
+            reason: 'Your phone couldn’t read this video. Check that it opens on your phone, then retry.',
           ),
           PhotosBackupFailedItem(
             id: 'b',
             name: 'Photo, 9 Jun 2026',
-            reason: 'The server could not finish filing the photo',
+            reason: 'Stube couldn’t finish saving this photo.',
           ),
         ],
         waitingCount: 1,
