@@ -205,7 +205,8 @@ impl EnqueueRequest {
         self
     }
 
-    /// Deduplicates against scheduled and pending jobs with the same kind and `key`.
+    /// Deduplicates against scheduled and pending jobs with the same kind and `key`. The job
+    /// that already waits starts only after the enqueuing transaction ended.
     #[must_use]
     pub fn dedup_key(mut self, key: impl Into<String>) -> Self {
         self.dedup_key = Some(key.into());

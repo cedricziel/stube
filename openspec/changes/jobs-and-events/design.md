@@ -252,6 +252,10 @@ Contribution records (`job-kind`, `recurring-job`, `event-type`, `event-subscrib
 
 Dedup matches only `scheduled` and `pending` jobs. A re-enqueue while a job is `running` creates a second job, so an edit made mid-run is not lost.
 
+A transaction whose enqueue was a no-op may still be open when a worker claims the job. The handler would then miss that transaction's change, and no other job would follow. So the worker, after the claim and before the handler, waits for the key's lock (`lock_retry_dedup`), which every keyed enqueue holds until its transaction ends, and releases it at once. Whoever holds the lock then either saw the job as pending, and the worker waits for them, or took it after the claim, found the job `running` and inserted a new one. The waiting job keeps its lease and its permit and can be cancelled. While it waits the worker holds no job row, so nothing can deadlock with it. After a statement timeout it asks again.
+
+Locking the existing row in the enqueue (`FOR SHARE`) would also keep the job back, because claims skip locked rows. It was rejected: when requests for one key overlap, the row is always locked and the job never runs, and a cancel would wait for the requesting transaction.
+
 ### D4. Fairness: start-time fair queuing without a clock table
 
 A bucket is `(queue, household, priority)`. A new pending job gets

@@ -116,7 +116,7 @@ The system SHALL move a job to `dead` when an attempt fails and the attempt coun
 
 ### Requirement: Deduplication keys
 
-The system SHALL treat an enqueue with a dedup key as a no-op that returns the existing job's id while a job with the same household, kind and dedup key is `scheduled` or `pending`; a `running` job does not block a new one.
+The system SHALL treat an enqueue with a dedup key as a no-op that returns the existing job's id while a job with the same household, kind and dedup key is `scheduled` or `pending`; a `running` job does not block a new one. A job that a transaction asked for again SHALL NOT start before that transaction ends, and steady requests for the same key SHALL NOT keep the job from running.
 
 #### Scenario: Duplicate enqueue
 
@@ -127,6 +127,11 @@ The system SHALL treat an enqueue with a dedup key as a no-op that returns the e
 
 - **WHEN** the `photo:123` job is running and the photo is edited, enqueueing the same key
 - **THEN** a second job is created and runs after the first
+
+#### Scenario: Asked for again in an open transaction
+
+- **WHEN** a transaction changes a song, asks for the album refresh that is already pending, and a worker picks that job up before the transaction commits
+- **THEN** the job's handler starts only after the transaction ended, so it sees the song, and a request made after the pick-up creates a second job
 
 #### Scenario: Duplicate does not cost fairness
 
