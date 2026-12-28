@@ -3222,6 +3222,26 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn heic_original_keeps_its_type_and_name() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original heic").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (id, file) = original_photo(db.db(), home, &owner).await;
+        serve_as(file, "image/heic");
+        let app = gateway_app(db.db(), owner);
+
+        let (status, headers, _) = original(&app, id, "", None).await;
+
+        assert_eq!(status, http::StatusCode::OK);
+        assert_eq!(headers[http::header::CONTENT_TYPE], "image/heic");
+        assert_eq!(
+            headers[http::header::CONTENT_DISPOSITION],
+            "attachment; filename=\"Caf_ 100%.jpg\"; filename*=UTF-8''Caf%C3%A9%20100%25.jpg"
+        );
+        assert_safe_headers(&headers);
+    }
+
+    #[tokio::test]
     async fn read_for_passes_asset_as_via() {
         let db = migrated().await;
         let home = household(db.db(), "Original via").await;

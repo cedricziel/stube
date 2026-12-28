@@ -89,11 +89,11 @@ fn narrow(headers: &mut HeaderMap) {
     if shown || document {
         return;
     }
-    let inline = headers
+    if let Some(value) = headers
         .get(CONTENT_DISPOSITION)
-        .is_none_or(|value| value.as_bytes().starts_with(b"inline"));
-    if inline {
-        headers.insert(CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
+        .map_or_else(|| Some(HeaderValue::from_static("attachment")), attached)
+    {
+        headers.insert(CONTENT_DISPOSITION, value);
     }
 }
 
@@ -107,6 +107,18 @@ fn essence(media_type: &str) -> String {
 }
 
 /// The types a browser only displays: raster images, audio, video, PDF and plain text.
+/// The disposition that downloads what `value` would show in place, with its file names
+/// kept, or `None` if it is not `inline`.
+fn attached(value: &HeaderValue) -> Option<HeaderValue> {
+    let bytes = value.as_bytes();
+    let end = bytes.iter().position(|b| *b == b';').unwrap_or(bytes.len());
+    let (kind, parameters) = bytes.split_at(end);
+    if !kind.trim_ascii().eq_ignore_ascii_case(b"inline") {
+        return None;
+    }
+    HeaderValue::from_bytes(&[b"attachment", parameters].concat()).ok()
+}
+
 fn is_displayed(essence: &str) -> bool {
     matches!(
         essence,
@@ -115,6 +127,8 @@ fn is_displayed(essence: &str) -> bool {
             | "image/gif"
             | "image/webp"
             | "image/avif"
+            | "image/heic"
+            | "image/heif"
             | "application/pdf"
             | "text/plain"
     ) || essence.starts_with("audio/")
@@ -233,7 +247,8 @@ mod tests {
                 "text/plain; charset=ISO-8859-1",
                 false,
             ),
-            ("image/heic", "image/heic", true),
+            ("image/heic", "image/heic", false),
+            ("image/tiff", "image/tiff", true),
             ("text/calendar", "text/calendar", true),
             ("application/zip", "application/zip", true),
         ] {
@@ -249,6 +264,57 @@ mod tests {
                 attached,
                 "{stored}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_inline_disposition_keeps_its_names_as_an_attachment() {
+        for (sent, expected) in [
+            (
+                "inline; filename=\"a.html\"; filename*=UTF-8''a.html",
+                "attachment; filename=\"a.html\"; filename*=UTF-8''a.html",
+            ),
+            (
+                "INLINE ; filename=\"a.html\"",
+                "attachment; filename=\"a.html\"",
+            ),
+            ("inline", "attachment"),
+            (
+                "inlined; filename=\"a.html\"",
+                "inlined; filename=\"a.html\"",
+            ),
+        ] {
+            let headers = answer(
+                Method::GET,
+                StatusCode::OK,
+                &[(CONTENT_TYPE, "text/html"), (CONTENT_DISPOSITION, sent)],
+            )
+            .await;
+            assert_eq!(headers[CONTENT_DISPOSITION], expected, "{sent}");
+        }
+    }
+
+    /// What Photos sends for an original it does not show inline, and what it may send later.
+    #[tokio::test]
+    async fn a_heic_original_keeps_its_headers() {
+        for (kind, disposition) in [
+            (
+                "image/heic",
+                "attachment; filename=\"IMG_1.HEIC\"; filename*=UTF-8''IMG_1.HEIC",
+            ),
+            (
+                "image/heif",
+                "inline; filename=\"IMG_1.HEIF\"; filename*=UTF-8''IMG_1.HEIF",
+            ),
+        ] {
+            let headers = answer(
+                Method::GET,
+                StatusCode::OK,
+                &[(CONTENT_TYPE, kind), (CONTENT_DISPOSITION, disposition)],
+            )
+            .await;
+            assert_eq!(headers[CONTENT_TYPE], kind);
+            assert_eq!(headers[CONTENT_DISPOSITION], disposition);
         }
     }
 
