@@ -282,6 +282,29 @@ describe("Saving a note in place", () => {
     });
   });
 
+  it("continues_from_a_new_note", async () => {
+    const { ui, el, server } = open();
+    await ui.findByText("Route.MD");
+    fireEvent.click(within(el).getByRole("button", { name: "New note" }));
+    const field = await ui.findByLabelText("Name");
+    fireEvent.input(field, { target: { value: "Shopping" } });
+    fireEvent.submit(field);
+    const editor = await ui.findByRole("textbox", { name: "Markdown" });
+    fireEvent.input(editor, { target: { value: "Milk" } });
+    uploads.pause();
+    fireEvent.click(ui.getByRole("button", { name: "Create note" }));
+    fireEvent.click(within(el).getByRole("button", { name: "New note" }));
+    const again = await ui.findByRole("textbox", { name: "Markdown" });
+    uploads.resume();
+    expect(
+      await ui.findByText("Shopping.md was created in Docs. Save note now updates it."),
+    ).toBeTruthy();
+    fireEvent.input(again, { target: { value: "Milk and eggs" } });
+    fireEvent.click(ui.getByRole("button", { name: "Save note" }));
+    expect(await ui.findByText("Saved Shopping.md.")).toBeTruthy();
+    expect(texts(server)).toEqual([["Route.MD", "# Start"], ["Shopping.md", "Milk and eggs"]]);
+  });
+
   it("offers_only_a_copy_without_a_version", async () => {
     const server = notes();
     server.state.etags = false;

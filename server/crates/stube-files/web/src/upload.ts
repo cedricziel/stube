@@ -17,6 +17,7 @@ import {
   deleteUpload,
   ensureFolder,
   newKey,
+  type FileNode,
 } from "./api.ts";
 import { hashInWorker } from "./hash.ts";
 
@@ -99,7 +100,7 @@ interface Item {
   /** Failed for good: a retry would fail the same way. */
   final: boolean;
   /** Called once the file exists; a finished item leaves the list before listeners see it. */
-  completed: (() => void) | undefined;
+  completed: ((created: FileNode) => void) | undefined;
 }
 
 const TASK = "files-upload";
@@ -207,7 +208,7 @@ export class UploadQueue {
   add(
     requests: readonly (UploadRequest | ClaimRequest)[],
     source?: symbol,
-    completed?: () => void,
+    completed?: (created: FileNode) => void,
   ): string[] {
     const ids: string[] = [];
     for (const request of requests) {
@@ -452,11 +453,11 @@ export class UploadQueue {
   }
 
   /** A cancel that came too late to stop the creation stays a cancel. */
-  #done(item: Item, parent: string, saved?: string): void {
+  #done(item: Item, parent: string, saved?: FileNode): void {
     if (item.state !== "uploading") return;
     item.state = "done";
-    item.completed?.();
-    const renamedTo = saved === nameOf(item.request) ? undefined : saved;
+    if (saved) item.completed?.(saved);
+    const renamedTo = saved?.name === nameOf(item.request) ? undefined : saved?.name;
     if (item.source && this.#windows.get(item.source)?.(parent, renamedTo)) return;
     for (const [source, notify] of this.#windows) {
       if (source !== item.source && notify(parent, renamedTo)) break;

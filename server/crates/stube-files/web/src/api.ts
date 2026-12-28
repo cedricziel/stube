@@ -357,7 +357,7 @@ export async function createFile(
   },
   signal: AbortSignal,
   key?: string,
-): Promise<string> {
+): Promise<FileNode> {
   const response = await post(
     api,
     `${BASE}/files`,
@@ -366,8 +366,7 @@ export async function createFile(
     "POST",
     key ? { "Idempotency-Key": key } : {},
   );
-  const item = (await response.json()) as FileNode;
-  return item.name;
+  return (await response.json()) as FileNode;
 }
 
 const NAME_CONFLICT = "urn:stube:problem:files:name-conflict";

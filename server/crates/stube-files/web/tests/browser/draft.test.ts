@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { filesContext, folderId } from "../../test/fixtures.ts";
+import { fileId, filesContext, folderId } from "../../test/fixtures.ts";
 import { deviceDraft } from "../../src/device-draft.ts";
 
 it("isolates_draft across sessions, households, folders and stale windows", async () => {
@@ -33,6 +33,22 @@ it("isolates_draft across sessions, households, folders and stale windows", asyn
     expect((await scope("alice", "home")).saved).toBeNull();
   } finally {
     if (a.saved) await a.remove();
+  }
+}, 60000);
+
+it("restores_the_base_version", async () => {
+  const ctx = filesContext();
+  const draft = await deviceDraft(ctx, folderId(13), ctx.signal);
+  const phrase = "synthetic unique passphrase";
+  const note = { name: "Trip.md", text: "# Detour", base: { file: fileId(8), etag: '"3"' } };
+  await draft.save(note, phrase);
+  try {
+    expect(await draft.unlock(phrase)).toEqual(note);
+    // A copy locked before versions were kept still opens, without one.
+    await draft.save({ name: note.name, text: note.text }, phrase, true);
+    expect(await draft.unlock(phrase)).toEqual({ name: note.name, text: note.text });
+  } finally {
+    await draft.remove();
   }
 }, 60000);
 

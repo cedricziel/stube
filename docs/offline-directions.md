@@ -11,13 +11,29 @@ or iPad, touch and hold the row to find **Edit note**. The editor reads
 UTF-8 Markdown up to 1 MiB from managed storage. External disks stay read-only.
 
 Wait for the text to appear before disconnecting. You can add a downloaded
-map for reference using **Map or photo**. Keep the window open. On reconnect,
-check the destination and choose **Upload copy**. Files keeps the original
-even when nobody else edited it. Compare the returned copy with the original.
+map for reference using **Map or photo**. Keep the window open. Nothing is
+sent until you choose one of these:
+
+- **Save note** updates the note you opened. Saving again updates it again.
+- **Save a copy** adds a separate file and leaves the note unchanged.
+
+If someone else changed the note since you opened it, **Save note**
+overwrites nothing. Your text is saved as a separate file, such as
+`directions (1).md`, Files tells you the name, and the editor continues with
+that file. Compare both and agree on the route. If the note was renamed or
+moved, Files saves to it and tells you.
+
+When a save does not go through, your text stays in the editor. Choose
+**Save note** again once you are back online or have freed space. If you can
+no longer open or change the note, nothing is written; copy your text or try
+**Save a copy**.
+
+For a note in your Home, **Details** keeps the one previous save so you can
+restore it. Notes in shared folders keep no earlier version.
 
 Each Files window holds one draft. **Resume note** brings it back even when
-you select another note. To start another, first check your upload, then
-choose **Discard draft** and confirm. This clears only the local draft.
+you select another note. To start another, save it and close the editor, or
+choose **Discard draft** and confirm. Discarding clears only the local draft.
 
 ## Write a new note
 
@@ -25,7 +41,8 @@ Open the folder in Files on the web or in Hub and choose **New note**. In a
 narrow window, it is under **Add** (the plus button). In a mid-sized window,
 it may be under **Upload**. Enter a name, choose **Write note**, type the note
 and choose **Create note**. Files saves it as `<name>.md` in that folder. If
-the name is taken, both files are kept and Files tells you the new name.
+the name is taken, both files are kept and Files tells you the new name. To
+change it later, choose **Edit note** and **Save note**.
 
 **New note** is unavailable where you cannot add files. A window holds one
 draft: if you have one, **New note** reopens it. Create or discard it first.
@@ -40,7 +57,11 @@ unavailable, keep Files open, reconnect and choose **Retry device storage**.
 
 To recover, reopen the same folder online in the same browser or app.
 Choose **Upload → Edit offline note** (**More → Edit offline note** on a phone), enter the passphrase and choose
-**Unlock draft**. Uploading still requires a separate action and permission.
+**Unlock draft**. Saving still requires a separate action and permission.
+
+The locked copy remembers which note and version you started from, so
+**Save note** still overwrites nothing that changed meanwhile. A copy locked
+before Files kept versions can only be uploaded as a separate file.
 
 After saving or unlocking, choose **Update locked copy**, enter the passphrase
 to use for the new copy and choose **Confirm replacement**. A failed save

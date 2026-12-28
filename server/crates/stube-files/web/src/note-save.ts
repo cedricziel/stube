@@ -10,11 +10,11 @@ import { fileContent, newKey, pathId, post, type FileNode } from "./api.ts";
 export const NOTE_LIMIT = 1024 * 1024;
 const FILES = "/api/files/v1/files";
 
-/** The version a draft's text is based on, and the text of that version. */
+/** The version a draft's text is based on, and the text of that version when it is known. */
 export interface Base {
   readonly file: string;
   readonly etag: string;
-  readonly text: string;
+  readonly text?: string;
 }
 
 /** A note's bytes and their version; null when it is over {@link NOTE_LIMIT}. */
