@@ -14,6 +14,10 @@ Open **Tasks** on the web. Everyone in the household except guests can read and 
 
 ![The list Summer trip with two one-time tasks, a weekly task for Grace and a completed one](images/tasks/list.png)
 
+In a narrow window, the lists are in a picker at the top:
+
+![Tasks on a phone: the picker at the top shows Summer trip, with New list beside it](images/tasks/list-phone.png)
+
 ## Finish a task
 
 Select **Complete**. A one-time task moves to **Completed**. Choose **Undo** to put it back.
@@ -76,7 +80,7 @@ From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tas
 
 <!-- contributors -->
 
-The picture uses synthetic data. To render it again, run this from the repository root:
+These pictures use synthetic data. To render them again, run this from the repository root:
 
 ```sh
 make web

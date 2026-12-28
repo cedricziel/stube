@@ -54,6 +54,8 @@ and choose **Create note**. Files saves it as `<name>.md` in that folder. If
 the name is taken, both files are kept and Files tells you the new name. To
 change it later, choose **Edit note** and **Save note**.
 
+![Files on a phone: the plus button is open and offers New folder, New note and two uploads](images/files/new-note-phone.png)
+
 **New note** is unavailable where you cannot add files. A window holds one
 draft: if you have one, **New note** reopens it. Create or discard it first.
 

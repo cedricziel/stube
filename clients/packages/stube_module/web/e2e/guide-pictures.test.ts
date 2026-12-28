@@ -3,11 +3,17 @@ import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { type Api, type Backend, SESSION, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
-import { tasksAsset, tasksHostPage } from "./tasks-host.ts";
+import { moduleHost } from "./module-host.ts";
 
-/** Set to the `docs/images` folder, this draws the pictures of the Files and Tasks guides. */
+/**
+ * Walks to every screen the Files, Photos and Tasks guides show, so a control a guide names cannot
+ * go missing unnoticed. A failure names the guide to update. Set `GUIDE_SHOTS` to the `docs/images`
+ * folder to save the pictures too.
+ */
 const shots = process.env["GUIDE_SHOTS"];
-const WIDE = { width: 1100, height: 640 };
+// A small window: the text stays readable where the guide shows the picture narrower.
+const WIDE = { width: 820, height: 560 };
+const PHONE = { width: 390, height: 640 };
 
 const uuid = (n: number): string => `0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const account = (n: number): string => `stube:core:account:${uuid(n)}`;
@@ -130,6 +136,7 @@ const files: Api = ({ path }) => {
   return pathname.startsWith("/api/") ? page_([]) : undefined;
 };
 
+const tasksApp = moduleHost("tasks");
 const tasks: Api = ({ path }) => {
   const { pathname } = new URL(path, "http://stube.test");
   if (pathname.endsWith("/lists"))
@@ -147,10 +154,50 @@ const tasks: Api = ({ path }) => {
     ]);
   if (pathname.endsWith("/chores"))
     return page_([{ id: "d", title: "Water the plants", due_on: "2027-01-05", assignee: GRACE, revision: 1 }]);
-  return tasksAsset(path);
+  return tasksApp.asset(path);
 };
 
-describe.skipIf(!shots)("draws the pictures of the guides", () => {
+/** Photos of two summer months, newest first. */
+const photos = Array.from({ length: 15 }, (_, at) => {
+  const day = new Date(Date.UTC(2026, 7, 9 - Math.floor(at / 4) * 6, 16 - (at % 4)));
+  return { at, month: day.toISOString().slice(0, 7), taken: day.toISOString().slice(0, 19) };
+});
+const photosApp = moduleHost("photos");
+const library: Api = ({ path }) => {
+  const { pathname } = new URL(path, "http://stube.test");
+  const months = [...new Set(photos.map((photo) => photo.month))];
+  const [, month] = /\/timeline\/buckets\/([^/]+)$/.exec(pathname) ?? [];
+  const [, id] = /\/assets\/([^/]+)\/thumbnail\//.exec(pathname) ?? [];
+  if (pathname.endsWith("/timeline/buckets"))
+    return {
+      body: {
+        buckets: months.map((key) => ({ key, count: photos.filter((photo) => photo.month === key).length, etag: `"${key}"` })),
+      },
+      headers: { etag: '"all"' },
+    };
+  if (month)
+    return {
+      body: {
+        items: photos
+          .filter((photo) => photo.month === month)
+          .map((photo) => ({
+            id: `stube:photos:asset:${uuid(100 + photo.at)}`,
+            taken_local: photo.taken,
+            w: 1600,
+            h: 1200,
+            kind: "photo",
+            favourite: photo.at === 2,
+            thumbhash: null,
+            thumb_v: "1",
+          })),
+      },
+      headers: { etag: `"${month}"` },
+    };
+  if (id) return { type: "image/svg+xml", body: landscape(Number("021331020321130"[Number(id.slice(-12)) - 100])) };
+  return photosApp.asset(path) ?? (pathname.startsWith("/api/") ? page_([]) : undefined);
+};
+
+describe("the screens the guides show", () => {
   let browser: Browser;
   let backend: Backend;
   beforeAll(async () => {
@@ -163,43 +210,44 @@ describe.skipIf(!shots)("draws the pictures of the guides", () => {
   });
 
   const save = async (page: Page, name: string): Promise<void> => {
+    if (!shots) return page.close();
     // A focused icon button keeps its tooltip open.
     if (!name.endsWith("search.png")) await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.mouse.move(0, 0);
-    await page.screenshot({ path: join(shots!, name), animations: "disabled" });
+    await page.screenshot({ path: join(shots, name), animations: "disabled" });
     await page.close();
   };
-  const open = async (folders: string[] = [], height = WIDE.height): Promise<Page> => {
-    const { page } = await openFilesHost(browser, backend, { ...WIDE, height, timezoneId: "Europe/Berlin" });
+  const open = async (folders: string[] = [], size: Partial<typeof WIDE> = {}): Promise<Page> => {
+    const { page } = await openFilesHost(browser, backend, { ...WIDE, ...size, timezoneId: "Europe/Berlin" });
     for (const name of folders) await option(page, name).dblclick();
     return page;
   };
   const option = (page: Page, name: string) => page.getByRole("option").filter({ hasText: name });
 
-  it("sharing", async () => {
-    const page = await open([], 860);
+  it("files-member-sharing.md: the Sharing panel", async () => {
+    const page = await open([], { height: 820 });
     await option(page, TRIP.name).click();
     await toolbar(page, "Details");
     await page.getByRole("combobox", { name: "Access for Grace" }).scrollIntoViewIfNeeded();
     await save(page, "files/sharing.png");
   });
 
-  it("previews", async () => {
-    const page = await open([TRIP.name], 400);
+  it("files-previews.md: pictures in the grid", async () => {
+    const page = await open([TRIP.name], { height: 400 });
     await page.getByRole("radio", { name: /grid/i }).or(page.getByRole("button", { name: /grid/i })).first().click();
     await page.locator("img").nth(PICTURES.length - 1).waitFor();
     await save(page, "files/previews.png");
   });
 
-  it("search", async () => {
-    const page = await open([], 400);
+  it("files-search.md: a hit inside a PDF", async () => {
+    const page = await open([], { height: 360 });
     await toolbar(page, "Search files");
     await page.getByRole("searchbox", { name: "Search files" }).fill("insurance");
     await page.getByText(/renews on 1 February/).waitFor();
     await save(page, "files/search.png");
   });
 
-  it("note", async () => {
+  it("offline-directions.md: the note editor", async () => {
     const page = await open([TRIP.name]);
     await option(page, NOTE.name).click();
     await toolbar(page, "Edit note");
@@ -207,7 +255,7 @@ describe.skipIf(!shots)("draws the pictures of the guides", () => {
     await save(page, "files/note.png");
   });
 
-  it("versions", async () => {
+  it("offline-directions.md: earlier versions", async () => {
     const page = await open([TRIP.name]);
     await option(page, NOTE.name).click();
     await toolbar(page, "Details");
@@ -215,15 +263,49 @@ describe.skipIf(!shots)("draws the pictures of the guides", () => {
     await save(page, "files/versions.png");
   });
 
-  it("tasks", async () => {
-    const own = await startBackend({ hostPage: tasksHostPage(), api: tasks });
+  it("offline-directions.md: New note on a phone", async () => {
+    const page = await open([TRIP.name], PHONE);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New note" }).waitFor();
+    await save(page, "files/new-note-phone.png");
+  });
+
+  const openModule = async (hostPage: string, api: Api, size: typeof WIDE): Promise<{ page: Page; close: () => Promise<void> }> => {
+    const own = await startBackend({ hostPage, api });
+    const { page } = await openFilesHost(browser, own, size);
+    return { page, close: () => own.close() };
+  };
+
+  it("household-tasks.md: a list", async () => {
+    const { page, close } = await openModule(tasksApp.page, tasks, WIDE);
     try {
-      const { page } = await openFilesHost(browser, own, WIDE);
-      await page.getByText("Summer trip").first().click();
+      await page.getByRole("button", { name: "Summer trip" }).click();
       await page.getByText("Water the plants").waitFor();
       await save(page, "tasks/list.png");
     } finally {
-      await own.close();
+      await close();
+    }
+  });
+
+  it("household-tasks.md: the list picker on a phone", async () => {
+    const { page, close } = await openModule(tasksApp.page, tasks, PHONE);
+    try {
+      await page.getByRole("combobox", { name: "Lists" }).click();
+      await page.getByRole("option", { name: "Summer trip" }).click();
+      await page.getByText("Water the plants").waitFor();
+      await save(page, "tasks/list-phone.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("README.md: the photo library", async () => {
+    const { page, close } = await openModule(photosApp.page, library, WIDE);
+    try {
+      await page.getByRole("listbox", { name: "Photo timeline" }).locator("img").nth(8).waitFor();
+      await save(page, "photos/library-web.png");
+    } finally {
+      await close();
     }
   });
 });

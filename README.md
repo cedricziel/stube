@@ -21,11 +21,11 @@
 
 Calendar, contacts and tasks have no private entries yet: everyone in the household except guests can see and change them. Calendar stays off until an administrator turns it on under **Admin → Apps**.
 
-| Share a folder, to read or to edit | Keep the household's contacts in one place |
+| Share a folder, to read or to edit | Browse photos by date |
 | --- | --- |
-| ![Files: the folder Summer trip, where Grace can edit and Ada can view](docs/images/files/sharing.png) | ![Contacts: the household address book with one contact open](docs/contacts/contact.png) |
-| **Split up the chores and the packing** | **Go back to an earlier version of a file** |
-| ![Tasks: the list Summer trip, with a weekly task for Grace](docs/images/tasks/list.png) | ![Files: two earlier versions of a note, each with Restore](docs/images/files/versions.png) |
+| ![Files: the folder Summer trip, where Grace can edit and Ada can view](docs/images/files/sharing.png) | ![Photos: the timeline for August 2026, with drawn sample pictures](docs/images/photos/library-web.png) |
+| **Split up the chores and the packing** | **Keep the household's contacts in one place** |
+| ![Tasks: the list Summer trip, with a weekly task for Grace](docs/images/tasks/list.png) | ![Contacts: the household address book with one contact open](docs/contacts/contact.png) |
 
 The pictures show the web version with made-up people and files.
 
