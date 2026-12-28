@@ -42,3 +42,9 @@
 ## 7. A guest page anyone can use
 
 - [x] 7.1 Start with `a guest sends several files and can add more`, `says there is no space without saying whose or how much` and `public_share_page_has_no_referrer` (which now asks for `noindex`). Give the upload page the Stube mark, one choose button, progress, a thank-you and failures that say what to do.
+
+## 8. Photos and short videos
+
+- [x] 8.1 Add m_files.link_uploads. Start with `permanent_delete_revokes_share_links` (now also forgetting what the link delivered) and the module purge.
+- [x] 8.2 Start with the tests in `tests/sharing/streamed.rs` and `a_slow_body_goes_on_and_a_stalled_or_endless_one_ends`. Stream submissions up to 100 MiB, hold bytes on the way and recognise retries.
+- [ ] 8.3 Start with the page and Hub tests. Let the guest page and Hub send up to 100 MB, show progress within a file, wait out a busy link and keep focus.

@@ -19,9 +19,9 @@ ignored = ["utoipa"]
 [dependencies]
 base64.workspace = true
 axum = { workspace = true, default-features = false, features = ["json", "query"] }
+blake3 = { workspace = true }
 bytes = { workspace = true }
 caseless = { workspace = true }
-futures-lite = { workspace = true }
 futures-util = { workspace = true, default-features = false, features = ["std"] }
 http = { workspace = true }
 mime_guess = { workspace = true }
@@ -51,6 +51,7 @@ notify = { workspace = true }
 stube-web-embed.workspace = true
 
 [dev-dependencies]
+futures-lite = { workspace = true }
 async_zip = { workspace = true, default-features = false, features = ["tokio"] }
 stube-testkit.workspace = true
 stube-mcp.workspace = true
