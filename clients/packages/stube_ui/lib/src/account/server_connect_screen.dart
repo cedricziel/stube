@@ -347,7 +347,9 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     final onBack = _inviting
         ? () => _go(_Step.welcome)
         : widget.onBack ??
-              (welcome != null && connected == null
+              (welcome != null &&
+                      connected == null &&
+                      widget.registry.servers.isEmpty
                   ? () => _go(_Step.welcome)
                   : null);
     return PopScope(

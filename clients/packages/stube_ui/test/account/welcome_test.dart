@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -12,20 +13,26 @@ void main() {
   const heading = 'Stube Photos';
   const line = "Your family's photos, kept on your own server at home.";
 
-  Widget app({ThemeData? theme, bool welcome = true, VoidCallback? guest}) =>
-      MaterialApp(
-        theme: theme ?? StubeTheme.light(),
-        home: ServerConnectScreen(
-          registry: ServerRegistry.release(
-            httpClient: MockClient((_) async => http.Response('', 404)),
-            storage: InMemoryServerStorage(),
-          ),
-          welcome: welcome ? const (title: heading, line: line) : null,
-          onGuestUpload: guest,
-          signIn: (server, title, notice, useAnotherAddress) =>
-              SignInStep(server: server, title: title, onSignIn: () {}),
-        ),
-      );
+  Widget app({
+    ThemeData? theme,
+    bool welcome = true,
+    VoidCallback? guest,
+    http.Client? client,
+    Widget Function(VoidCallback useAnotherAddress)? signIn,
+  }) => MaterialApp(
+    theme: theme ?? StubeTheme.light(),
+    home: ServerConnectScreen(
+      registry: ServerRegistry.release(
+        httpClient: client ?? MockClient((_) async => http.Response('', 404)),
+        storage: InMemoryServerStorage(),
+      ),
+      welcome: welcome ? const (title: heading, line: line) : null,
+      onGuestUpload: guest,
+      signIn: (server, title, notice, useAnotherAddress) =>
+          signIn?.call(useAnotherAddress) ??
+          SignInStep(server: server, title: title, onSignIn: () {}),
+    ),
+  );
 
   Finder connectToYours() =>
       find.widgetWithText(FilledButton, 'Connect to your Stube');
@@ -144,5 +151,51 @@ void main() {
       expect(inside.color!.computeLuminance(), greaterThan(0.6));
       expect(inside.color, isNot(theme.colorScheme.secondary), reason: 'sun');
     }
+  });
+
+  testWidgets('a_saved_server_leaves_no_way_back_to_welcome', (tester) async {
+    const home = 'https://home.example.org';
+    http.Response json(Object body) => http.Response(
+      jsonEncode(body),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+    await tester.pumpWidget(
+      app(
+        client: MockClient(
+          (request) async => request.url.path == '/.well-known/stube'
+              ? json({
+                  'name': 'stube',
+                  'version': '0.1.0',
+                  'modules': const <Object?>[],
+                  'links': {
+                    'openid-configuration':
+                        '$home/.well-known/openid-configuration',
+                  },
+                })
+              : json({
+                  'issuer': home,
+                  'authorization_endpoint': '$home/oauth/authorize',
+                  'token_endpoint': '$home/oauth/token',
+                  'jwks_uri': '$home/.well-known/jwks.json',
+                }),
+        ),
+        signIn: (useAnotherAddress) => TextButton(
+          onPressed: useAnotherAddress,
+          child: const Text('Use a different address'),
+        ),
+      ),
+    );
+    await tester.tap(connectToYours());
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), home);
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use a different address'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byType(BackButtonIcon), findsNothing);
   });
 }

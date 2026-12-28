@@ -2114,6 +2114,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _launchBind = false;
   }
 
+  /// Whether the file holds a server the person chose to follow, usable or not.
+  bool _followsStored = false;
+
   /// The stored selection, without what cannot be used in this run. A pending server that the
   /// saved servers do not name is ignored, not removed: an unreadable or empty server list looks
   /// the same as a server that was never saved, so nothing is dropped from the file and nothing
@@ -2131,6 +2134,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final suppressed = _applySuppression(stored);
     var account = stored.account;
     var pending = stored.pendingServer;
+    _followsStored = pending != null;
     if (pending != null && _serverNamed(pending, services.registry) == null) {
       store.noteUnusable('selection_pending_unknown');
       pending = null;
@@ -2538,7 +2542,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             ? const _Connect(
                 "Some saved account data on this phone couldn't be read.",
               )
-            : registry.servers.isEmpty
+            : registry.servers.isEmpty && !_followsStored
             ? const _Connect.firstLaunch()
             : const _Connect());
   }
