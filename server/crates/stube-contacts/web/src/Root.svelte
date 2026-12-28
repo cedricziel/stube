@@ -3,6 +3,7 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import {
     Button,
+    Checkbox,
     EmptyState,
     MenuButton,
     ProblemView,
@@ -13,12 +14,15 @@
     base,
     books,
     denied,
+    names,
     photoOf,
     problemOf,
     request,
     signedOut,
     type Book,
     type Card,
+    type Outcome,
+    type Ref,
     type Row,
   } from "./api.ts";
   import Contact from "./Contact.svelte";
@@ -26,24 +30,39 @@
   import Delete from "./Delete.svelte";
   import type { Result } from "./form.ts";
   import List from "./List.svelte";
+  import Move from "./Move.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
   const CONTACT = "/contact/";
   const NEW = "/new";
   const EDIT = "/edit";
   const PAGE = 200;
+  const BOOK = "stube:contacts:book:";
 
   let rows = $state.raw<Row[]>();
   let cursor = $state.raw<string | null>(null);
   /** The address books that this person can use. */
   let places = $state.raw<Book[]>();
+  const own = $derived(places?.find(({ kind }) => kind === "private")?.id);
+  /** The books that the person does not want to see now. */
+  let hidden = $state.raw<Book["kind"][]>([]);
+  const visible = $derived(
+    places?.filter(({ kind }) => !hidden.includes(kind)),
+  );
   let query = $state("");
   /** The search that `rows` answers. */
   let shown = $state("");
   let problem = $state.raw<ProblemError>();
   let notice = $state("");
   /** The contact that the route names. */
-  let selected = $state<string>();
+  let selected = $state.raw<Ref>();
+  /** A link from before there were private books names only the contact. */
+  const marked = $derived(
+    selected && {
+      book: places?.find(({ kind }) => kind === "shared")?.id,
+      ...selected,
+    },
+  );
   /** The form is open on its own route, for a new contact or for this one. */
   let form = $state.raw<{ card?: Card; route: string }>();
   let view = $state<{ mayLeave: () => Promise<boolean> }>();
@@ -53,9 +72,10 @@
   let home = "/";
   /** A load behind the form found that the sign-in ended. */
   let out = $state(false);
-  let deleting = $state.raw<Card>();
-  /** The deletion was sent and is not answered yet. */
-  let removing = $state(false);
+  /** The question that is open: whether to delete this contact, or to move it there. */
+  let asking = $state.raw<{ card: Card; to?: Book }>();
+  /** The answer was yes, and the server has not confirmed it yet. */
+  let sending = $state(false);
   /** Puts the person on the contact after its form closed. */
   let returned = $state(false);
   /** Reads the open contact again when it changes. */
@@ -73,17 +93,20 @@
     clearTimeout(timer);
     rows = undefined;
     places = undefined;
+    hidden = [];
     cursor = null;
     query = "";
     shown = "";
     notice = "";
-    deleting = undefined;
+    asking = undefined;
     if (form) void leaveForm();
     selected = undefined;
   }
 
   async function page(q: string, after: string | null) {
+    const [only, ...others] = visible ?? [];
     const query = new URLSearchParams({
+      book: only && !others.length ? only.id : "all",
       limit: String(PAGE),
       ...(q ? { q } : {}),
       ...(after ? { cursor: after } : {}),
@@ -111,12 +134,14 @@
       mine.catch(() => undefined);
       const found: Row[] = [];
       let after: string | null = null;
-      do {
+      // With every book hidden there is nothing to ask for.
+      while (visible?.length !== 0) {
         const next = await page(q, after);
         if (current !== generation) return;
         found.push(...next.items);
         after = next.next_cursor;
-      } while (after && found.length < wanted);
+        if (!after || found.length >= wanted) break;
+      }
       const all = await mine;
       if (current !== generation) return;
       places = all;
@@ -163,6 +188,12 @@
     timer = setTimeout(() => void refresh(), 200);
   }
 
+  /** The route of a contact. */
+  const routeOf = ({ book, href }: Ref) =>
+    CONTACT +
+    (book ? book.slice(BOOK.length) + "/" : "") +
+    encodeURIComponent(href);
+
   /** The route says which contact is open, so that Back and a link lead there. */
   function follow(path: string) {
     // A form that was open before a reload, or that Forward leads to, is empty now.
@@ -171,23 +202,30 @@
       ctx.navigate(behind, { replace: true });
       path = behind;
     }
-    const [name] = path.startsWith(CONTACT)
+    const parts = path.startsWith(CONTACT)
       ? path.slice(CONTACT.length).split("/")
       : [];
+    const name = parts.at(-1);
     try {
-      selected = name ? decodeURIComponent(name) : undefined;
+      selected = name
+        ? {
+            href: decodeURIComponent(name),
+            ...(parts.length > 1 ? { book: BOOK + (parts[0] ?? "") } : {}),
+          }
+        : undefined;
     } catch {
       selected = undefined;
     }
   }
 
-  async function open(href: string, moved = false) {
+  async function open(contact: Ref, moved = false) {
     // In a narrow window the contact replaces the list, so an arrow key only moves.
     if (moved && !beside) return;
-    if (!(await closeForm()) || href === selected) return;
+    const route = routeOf(contact);
+    if (!(await closeForm()) || (marked && route === routeOf(marked))) return;
     notice = "";
     returned = false;
-    ctx.navigate(CONTACT + encodeURIComponent(href), {
+    ctx.navigate(route, {
       // Beside the list, Back leaves the app instead of going through every contact.
       replace: beside && selected !== undefined,
     });
@@ -218,7 +256,7 @@
     notice = "";
     home = ctx.route.path;
     out = false;
-    const route = card ? CONTACT + encodeURIComponent(card.href) + EDIT : NEW;
+    const route = card ? routeOf(card) + EDIT : NEW;
     form = card ? { card, route } : { route };
     ctx.navigate(route);
   }
@@ -244,7 +282,7 @@
     return !ctx.signal.aborted;
   }
 
-  async function closed(result: Result, about?: string | ProblemError) {
+  async function closed(result: Result, about?: Ref | ProblemError) {
     const changed = form?.card;
     if (about instanceof ProblemError) {
       clear();
@@ -253,9 +291,12 @@
     }
     returned = true;
     // A contact that does not match the search would not be in the list.
-    if (about && !changed) query = "";
+    if (about && !changed) {
+      query = "";
+      hidden = [];
+    }
     // One that is gone is read once more behind the form, which then leads back to the list.
-    await leaveForm(about && CONTACT + encodeURIComponent(about));
+    await leaveForm(about && routeOf(about));
     if (result !== "closed") void refresh();
     if (result === "saved") ctx.toast("Contact saved");
     if (selected !== undefined) return;
@@ -263,25 +304,50 @@
     root?.querySelector<HTMLElement>("[data-new] button")?.focus();
   }
 
-  async function deleted(
-    result: "cancelled" | "deleted" | "changed" | "denied",
-    denial?: ProblemError,
-  ) {
-    deleting = undefined;
-    if (ctx.signal.aborted || result === "cancelled") return;
-    if (denial) {
+  async function answered(outcome: Outcome) {
+    const to = asking?.to;
+    asking = undefined;
+    if (ctx.signal.aborted || outcome.result === "cancelled") return;
+    if (outcome.result === "denied") {
       clear();
-      problem = denial;
+      problem = outcome.problem;
       return;
     }
-    void refresh();
-    if (result === "deleted") {
+    if (outcome.result === "changed") {
+      notice = `Someone else changed this contact in the meantime, so it was not ${to ? "moved" : "deleted"}. This is the newer version.`;
+      void refresh();
+      return;
+    }
+    if (!to) {
+      void refresh();
       await back();
       ctx.toast("Contact deleted");
-    } else
-      notice =
-        "Someone else changed this contact in the meantime, so it was not deleted. This is the newer version.";
+      return;
+    }
+    if (outcome.result === "gone") {
+      void refresh();
+      await back();
+      notice = "This contact or its new address book is not there any more.";
+      return;
+    }
+    const moved = (await outcome.answer.json()) as Ref;
+    // What a person just put somewhere is never hidden from them.
+    hidden = [];
+    returned = true;
+    ctx.navigate(routeOf(moved), { replace: true });
+    follow(ctx.route.path);
+    void refresh();
+    ctx.toast(`Contact moved to ${names[to.kind]}`);
   }
+
+  /** Who sees what is in the list. */
+  const seen = $derived(
+    !visible?.some(({ kind }) => kind === "private")
+      ? "Everyone in your household except guests sees these contacts."
+      : visible.length === 1
+        ? "Only you see these contacts in Stube."
+        : "Only you see the contacts marked Private. Everyone in your household except guests sees the others.",
+  );
 
   /** Settings owns app passwords, so this window never handles one. */
   function connectPhone() {
@@ -312,11 +378,10 @@
       ctx.onRouteChange(({ path }) => {
         // The form decides itself, because it may have to ask first.
         if (form) return;
-        if (deleting && path !== CONTACT + encodeURIComponent(deleting.href)) {
-          // Back closes the question first, as Escape does. It never hides a running deletion.
-          const { href } = deleting;
-          if (!removing) deleting = undefined;
-          ctx.navigate(CONTACT + encodeURIComponent(href));
+        if (asking && selected && path !== routeOf(selected)) {
+          // Back closes the question first, as Escape does. It never hides a running answer.
+          if (!sending) asking = undefined;
+          ctx.navigate(routeOf(selected));
           return;
         }
         follow(path);
@@ -340,7 +405,7 @@
 <section
   bind:this={root}
   bind:clientWidth={width}
-  aria-label="Household contacts"
+  aria-label="Contacts"
 >
   {#if problem}
     <ProblemView {problem} onretry={() => void refresh()} />
@@ -386,22 +451,43 @@
           bind:value={query}
           oninput={search}
         />
+        {#if places && places.length > 1}
+          <div class="books" role="group" aria-label="Address books to show">
+            {#each places as { id, kind } (id)}
+              <Checkbox
+                label={names[kind]}
+                bind:checked={
+                  () => !hidden.includes(kind),
+                  (show) => {
+                    hidden = show
+                      ? hidden.filter((other) => other !== kind)
+                      : [...hidden, kind];
+                    void refresh();
+                  }
+                }
+              />
+            {/each}
+          </div>
+        {/if}
         {#if !rows}
           <Spinner label="Loading contacts" />
         {:else if rows.length}
           <List
             {rows}
-            selected={form && !form.card ? undefined : selected}
+            {own}
+            selected={form && !form.card ? undefined : marked}
             letters={shown === ""}
             photo={(row: Row) => photoOf(ctx, row)}
-            open={(href: string, moved?: boolean) => void open(href, moved)}
+            open={(contact: Ref, moved?: boolean) => void open(contact, moved)}
             more={() => void more()}
           />
           <p class="hint" role="status">
             {shown
               ? `${String(rows.length)}${cursor ? "+" : ""} found`
-              : "Everyone in your household except guests sees these contacts."}
+              : seen}
           </p>
+        {:else if !visible?.length}
+          <EmptyState icon="contacts" title="No address book is chosen" />
         {:else if shown}
           <EmptyState
             icon="search"
@@ -412,7 +498,7 @@
           <EmptyState
             icon="contacts"
             title="No contacts yet"
-            description="Add someone, or connect a phone to share its contacts with your household."
+            description="Add someone, or connect a phone."
           >
             {#snippet actions()}
               <Button onclick={connectPhone}>Connect a phone</Button>
@@ -430,23 +516,25 @@
               places={places ?? []}
               route={form.route}
               lost={out}
-              done={(result: Result, about?: string | ProblemError) =>
+              done={(result: Result, about?: Ref | ProblemError) =>
                 void closed(result, about)}
             />
           {/key}
         {:else if selected !== undefined}
           {#if notice && !beside}<p role="status">{notice}</p>{/if}
-          {#key selected}
+          {#key routeOf(selected)}
             <Contact
               {ctx}
-              href={selected}
+              shown={selected}
+              places={places ?? []}
               {version}
               {returned}
               back={() => void back()}
               refused={refuse}
+              move={(card: Card, to: Book) => (asking = { card, to })}
             >
               {#snippet actions(card: Card)}
-                <Button variant="quiet" onclick={() => (deleting = card)}>
+                <Button variant="quiet" onclick={() => (asking = { card })}>
                   Delete
                 </Button>
                 <Button onclick={() => void openForm(card)}>Edit</Button>
@@ -459,15 +547,21 @@
       </div>
     </div>
   {/if}
-  {#if deleting}
+  {#if asking?.to}
+    <Move
+      {ctx}
+      card={asking.card}
+      to={asking.to}
+      bind:busy={sending}
+      done={(outcome: Outcome) => void answered(outcome)}
+    />
+  {:else if asking}
     <Delete
       {ctx}
-      card={deleting}
-      bind:busy={removing}
-      done={(
-        result: "cancelled" | "deleted" | "changed" | "denied",
-        denial?: ProblemError,
-      ) => void deleted(result, denial)}
+      card={asking.card}
+      own={asking.card.book === own}
+      bind:busy={sending}
+      done={(outcome: Outcome) => void answered(outcome)}
     />
   {/if}
 </section>
@@ -484,6 +578,11 @@
   }
   .panes {
     block-size: 100%;
+  }
+  .books {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
   }
   .people,
   .person {

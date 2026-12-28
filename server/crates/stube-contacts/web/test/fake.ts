@@ -1,9 +1,9 @@
 import "../../../../../web/packages/tokens/dist/tokens.css";
 import { createTestContext } from "@stube/sdk/testing";
-import { fireEvent, render, within } from "@testing-library/svelte";
+import { fireEvent, render, waitFor, within } from "@testing-library/svelte";
 import axe from "axe-core";
 import { expect } from "vitest";
-import type { Address, Card, Fields, Row } from "../src/api.ts";
+import type { Address, Book, Card, Fields, Row } from "../src/api.ts";
 import { follows } from "../src/form.ts";
 import Root from "../src/Root.svelte";
 
@@ -95,8 +95,11 @@ export const problem = (
   );
 
 export const shared = "stube:contacts:book:0000";
+export const own = "stube:contacts:book:1111";
+/** The route of a contact in the shared book. */
+export const route = (href: string, end = "") => `/contact/0000/${href}${end}`;
 
-/** One address book as the server keeps it. */
+/** The address books as the server keeps them. The keys are names, unique across both here. */
 export class Fake {
   readonly cards = new Map<string, Card>();
   readonly requests: {
@@ -105,6 +108,10 @@ export class Fake {
     body: unknown;
     key: string | null;
   }[] = [];
+  books: Book[] = [
+    { id: shared, kind: "shared" },
+    { id: own, kind: "private" },
+  ];
   /** Answers the next requests in its place. */
   readonly next: (() => Response | Promise<Response>)[] = [];
   /** Every answer from now on. */
@@ -133,9 +140,13 @@ export class Fake {
     }) as typeof context;
   }
 
-  put(href: string, contact: Fields) {
+  put(
+    href: string,
+    contact: Fields,
+    book = this.cards.get(href)?.book ?? shared,
+  ) {
     const revision = "r" + String(++this.revisions);
-    const card = { book: shared, href, revision, contact };
+    const card = { book, href, revision, contact };
     this.cards.set(href, card);
     return card;
   }
@@ -161,7 +172,7 @@ export class Fake {
     const url = new URL(path, "http://stube.test");
     const method = init.method ?? "GET";
     if (url.pathname.endsWith("/books") && !this.refuses)
-      return Response.json({ items: [{ id: shared, kind: "shared" }] });
+      return Response.json({ items: this.books });
     const body =
       typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : null;
     const key = new Headers(init.headers).get("Idempotency-Key");
@@ -173,9 +184,12 @@ export class Fake {
     const name = decodeURIComponent(
       url.pathname.replace(/^\/api\/contacts\/v1\/cards\/?/, ""),
     );
+    const book = url.searchParams.get("book") ?? shared;
+    if (name.endsWith("/move"))
+      return this.move(name.slice(0, -"/move".length), book, body);
     if (method === "GET" && name) {
       const card = this.cards.get(name);
-      return card ? Response.json(card) : problem(404, "Not found");
+      return card?.book === book ? Response.json(card) : problem(404, "Not found");
     }
     if (method === "GET") return this.list(url.searchParams);
     return this.write(
@@ -186,11 +200,24 @@ export class Fake {
     );
   };
 
+  private move(name: string, from: string, body: unknown) {
+    const card = this.cards.get(name);
+    if (card?.book !== from) return problem(404);
+    const { to } = body as { to: string };
+    if ([...this.cards.values()].some(({ href }) => href === "same.vcf"))
+      return problem(409);
+    this.cards.delete(name);
+    const { book, href, revision } = this.put("moved.vcf", card.contact, to);
+    return Response.json({ book, href, revision });
+  }
+
   private list(query: URLSearchParams) {
+    const book = query.get("book") ?? shared;
     const q = (query.get("q") ?? "").toLowerCase();
     const from = Number(query.get("cursor") ?? 0);
     const to = from + Number(query.get("limit"));
     const found = [...this.cards.values()]
+      .filter((card) => book === "all" || card.book === book)
       .map((card) => this.row(card))
       .filter((row) => JSON.stringify(row).toLowerCase().includes(q))
       .sort((a, b) => a.sort_name.localeCompare(b.sort_name));
@@ -240,7 +267,10 @@ export class Fake {
           .filter(Boolean)
           .join(" ") ||
         (contact.company ?? "");
-    const saved = this.put(card ? name : "new.vcf", contact);
+    const { book, ...fields } = contact as Fields & { book?: string };
+    const saved = card
+      ? this.put(name, contact)
+      : this.put("new.vcf", fields, book);
     return card
       ? Response.json(saved)
       : Response.json(this.row(saved), { status: 201 });
@@ -259,8 +289,15 @@ export function show(fake: Fake, width = 360) {
     container,
     view,
     /** Presses the control with this name. */
-    press: async (name: string | RegExp) =>
-      fireEvent.click(await view.findByRole("button", { name })),
+    press: async (name: string | RegExp) => {
+      const button = await view.findByRole<HTMLButtonElement>("button", {
+        name,
+      });
+      await waitFor(() => {
+        expect(button.disabled).toBe(false);
+      });
+      await fireEvent.click(button);
+    },
     menu: async (name: string) => {
       await fireEvent.click(
         await view.findByRole("button", { name: "More actions" }),

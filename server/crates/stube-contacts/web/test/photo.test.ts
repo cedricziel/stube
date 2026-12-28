@@ -89,7 +89,7 @@ test("scales a chosen picture", async () => {
 test("removes a photo and says when a file is no picture", async () => {
   const { fake, view, press, pick, picture } = await open(/Ada Example/);
   const saved = picture()?.getAttribute("src");
-  expect(saved).toContain("/photo?revision=");
+  expect(saved).toContain("&revision=");
   await pick("a letter");
   expect((await view.findByRole("alert")).textContent).toContain(
     "cannot be shown as a picture",

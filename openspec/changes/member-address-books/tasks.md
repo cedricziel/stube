@@ -79,7 +79,7 @@ About 420 lines. A private contact made on the phone stays private. Ships in the
 About 480 lines. A person decides who sees a contact, and can change their mind.
 
 - [x] 10.1 Start with `move_card_parity`, `moved_card_has_no_old_name`, `move_into_a_foreign_book_is_not_found` and `retried_move_makes_one_contact`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
-- [ ] 10.2 Start with "starts in Private and names the audience", "shows both books together or one" and "says who gains and who loses sight on a move".
+- [x] 10.2 Start with "starts in Private and names the audience", "shows both books together or one" and "says who gains and who loses sight on a move".
 
 ## 11. Read a complete export file
 

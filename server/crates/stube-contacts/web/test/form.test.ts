@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  own,
+  route,
   shared,
   ada,
   entry,
@@ -59,13 +61,13 @@ test("adds and removes numbers, emails and addresses", async () => {
   await press("Save");
   await view.findByText("Boat");
   const [sent] = fake.sent("PATCH");
-  expect(sent?.url).toBe("/api/contacts/v1/cards/ada.vcf");
+  expect(sent?.url).toBe(`/api/contacts/v1/cards/ada.vcf?book=${shared}`);
   expect(sent?.body).toEqual({
     phones: [{ id: 0 }, { id: 2 }, { value: "+1 202 555 0177", label: "Boat" }],
     emails: [{ id: 0, value: "new@example.test" }],
     addresses: [{ id: 0 }, { city: "Shelbyville", label: "work" }],
   });
-  expect(fake.ctx.route.path).toBe("/contact/ada.vcf");
+  expect(fake.ctx.route.path).toBe(route("ada.vcf"));
   expect(fake.ctx.calls.navigate.at(-1)?.replace).toBe(true);
   expect(document.activeElement?.textContent).toContain("Dr. Ada Example");
   expect(fake.ctx.calls.toast[0]?.message).toBe("Contact saved");
@@ -99,7 +101,6 @@ test("makes a contact from any name, number or email", async () => {
   const { fake, container, view, press, type, row } = await open("new");
   await sound(container);
   expect(document.activeElement).toBe(view.getByLabelText("First name"));
-  expect(view.getByText(/can see and change this/)).toBeTruthy();
   await press("Save");
   expect(document.activeElement).toBe(view.getByLabelText("First name"));
   expect(view.getByText(/Enter a name, a company/)).toBeTruthy();
@@ -109,15 +110,15 @@ test("makes a contact from any name, number or email", async () => {
   await press("Save");
   await view.findByRole("heading", { name: "Cy" });
   expect(fake.sent("POST")[0]?.body).toEqual({
-    book: shared,
+    book: own,
     first_name: "Cy",
     phones: [{ value: "5", label: "mobile" }],
   });
   // Back leads to the list, not to the form.
-  expect(fake.ctx.route.path).toBe("/contact/new.vcf");
+  expect(fake.ctx.route.path).toBe("/contact/1111/new.vcf");
   expect(fake.ctx.calls.navigate).toEqual([
     { path: "/new", replace: false },
-    { path: "/contact/new.vcf", replace: true },
+    { path: "/contact/1111/new.vcf", replace: true },
   ]);
 });
 
@@ -295,7 +296,7 @@ test("says which entry is wrong and why", async () => {
     expect((document.activeElement as HTMLInputElement).value).toBe("none");
   });
   for (const [status, words] of [
-    [507, /address book is full/],
+    [507, /Household is full/],
     [413, /too large/],
   ] as const) {
     fake.next.push(() => problem(status));
@@ -388,15 +389,15 @@ test("asks before it discards", async () => {
   const { fake, view, press, type, value, choose } = await open("edit", 900);
   const { ctx } = fake;
   // Back without a change asks nothing.
-  ctx.navigate("/contact/ada.vcf", { replace: true });
+  ctx.navigate(route("ada.vcf"), { replace: true });
   await waitFor(() => {
     expect(view.queryByRole("form")).toBeNull();
   });
   await press("Edit");
   await type("Notes", "Kept");
-  ctx.navigate("/contact/ada.vcf", { replace: true });
+  ctx.navigate(route("ada.vcf"), { replace: true });
   await view.findByRole("dialog");
-  expect(ctx.route.path).toBe("/contact/ada.vcf/edit");
+  expect(ctx.route.path).toBe(route("ada.vcf", "/edit"));
   await press("Keep editing");
   expect(value("Notes")).toBe("Kept");
   const leave = new Event("beforeunload", { cancelable: true });
@@ -412,16 +413,16 @@ test("asks before it discards", async () => {
   await view.findByRole("dialog");
   await press("Discard");
   await view.findByRole("link", { name: "+1 202 555 0110" });
-  expect(ctx.route.path).toBe("/contact/shop.vcf");
+  expect(ctx.route.path).toBe(route("shop.vcf"));
   expect(fake.sent("PATCH")).toEqual([]);
 });
 
 test("a form that was open before a reload is not empty", async () => {
-  for (const [route, behind] of [
-    ["/contact/ada.vcf/edit", "/contact/ada.vcf"],
+  for (const [start, behind] of [
+    [route("ada.vcf", "/edit"), route("ada.vcf")],
     ["/new", "/"],
   ] as const) {
-    const fake = new Fake({ "ada.vcf": ada }, route);
+    const fake = new Fake({ "ada.vcf": ada }, start);
     const { view } = show(fake, 900);
     await view.findByRole("option", { name: /Ada/ });
     expect(view.queryByRole("form")).toBeNull();
@@ -437,4 +438,40 @@ test("the end of the session clears the form", async () => {
   await press("Discard");
   await settled();
   expect(container.innerHTML).not.toMatch(/Private words|Ada/);
+});
+
+test("starts in Private and names the audience", async () => {
+  const { fake, container, view, press, type } = await open("new");
+  const choice = (name: string) => view.getByRole("radio", { name });
+  expect((choice("Private") as HTMLInputElement).checked).toBe(true);
+  expect(view.getByText(/Only you see this contact in Stube/)).toBeTruthy();
+  expect(view.getByText(/Whoever runs the server can reach/)).toBeTruthy();
+  await sound(container);
+  await fireEvent.click(choice("Household"));
+  expect(
+    view.getByText(/Everyone in your household except guests can see/),
+  ).toBeTruthy();
+  expect(view.queryByText(/Only you see this contact/)).toBeNull();
+  await type("First name", "Cy");
+  await press("Save");
+  await view.findByRole("heading", { name: "Cy" });
+  expect(fake.sent("POST")[0]?.body).toMatchObject({ book: shared });
+  expect(fake.ctx.route.path).toBe(route("new.vcf"));
+
+  // Whoever changes a contact sees where it is, and cannot choose there.
+  await press("Edit");
+  await view.findByRole("form");
+  expect(view.queryByRole("radio")).toBeNull();
+  expect(view.getByText("Household.")).toBeTruthy();
+});
+
+test("a guest has only the private book", async () => {
+  const fake = new Fake({});
+  fake.books = [{ id: own, kind: "private" }];
+  const { view, press } = show(fake);
+  await view.findByText("No contacts yet");
+  expect(view.queryByRole("group", { name: /Address books/ })).toBeNull();
+  await press("New contact");
+  await view.findByText(/Only you see this contact/);
+  expect(view.queryByRole("radio")).toBeNull();
 });

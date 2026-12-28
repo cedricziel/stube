@@ -3,6 +3,7 @@
   import {
     Button,
     Dialog,
+    RadioGroup,
     Select,
     TextField,
     tooOldToRepeat,
@@ -10,7 +11,9 @@
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import {
+    audience,
     base,
+    names,
     path,
     photoOf,
     read,
@@ -18,6 +21,7 @@
     signedOut,
     type Book,
     type Card,
+    type Ref,
   } from "./api.ts";
   import Avatar from "./Avatar.svelte";
   import {
@@ -52,18 +56,22 @@
     ctx: ModuleContext;
     /** The contact to change. Without it the form makes a new one. */
     card: Card | undefined;
-    /** The address books of this person. */
+    /** The address books of this person, their own first. */
     places: Book[];
     /** The form's own route, so that Back leads to what is behind it. */
     route: string;
     /** The page behind the form found out that the sign-in ended. */
     lost: boolean;
     /** `saved` names the contact, `denied` the problem that ended the access. */
-    done: (result: Result, about?: string | ProblemError) => void;
+    done: (result: Result, about?: Ref | ProblemError) => void;
   } = $props();
 
   const uid = $props.id();
   let card = $state.raw(untrack(() => first));
+  let chosen = $state(untrack(() => first?.book ?? places[0]?.id ?? ""));
+  const kind = $derived(
+    places.find(({ id }) => id === chosen)?.kind ?? "shared",
+  );
   const draftNow = () =>
     card
       ? draftOf(card.contact, phoneLabels, placeLabels)
@@ -173,7 +181,7 @@
   }
 
   const firstField = () =>
-    form?.querySelector<HTMLElement>("input:not([type=file])");
+    form?.querySelector<HTMLElement>("input:not([type=file], [type=radio])");
 
   onMount(() => {
     // A contact is read first. The keyboard of a phone would cover it.
@@ -241,7 +249,7 @@
   }
 
   const prepare = () => ({
-    path: card ? path(card.href) : base,
+    path: card ? path(card) : base,
     init: {
       method: card ? "PATCH" : "POST",
       headers: {
@@ -250,9 +258,7 @@
         ...(card ? { "If-Match": JSON.stringify(card.revision) } : {}),
       },
       body: JSON.stringify({
-        ...(card
-          ? {}
-          : { book: places.find(({ kind }) => kind === "shared")?.id }),
+        ...(card ? {} : { book: chosen }),
         ...changesOf(before, draft),
       }),
     },
@@ -269,7 +275,7 @@
     if (!card) return;
     const typed = words();
     const { photo } = draft;
-    card = await read(ctx, card.href);
+    card = await read(ctx, card);
     before = draftNow();
     draft = structuredClone(before);
     // Nobody can type a picture again from its description.
@@ -310,8 +316,8 @@
       const sent = unconfirmed ?? prepare();
       unconfirmed = sent;
       const answer = await request(ctx, sent.path, sent.init);
-      const { href } = (await answer.json()) as { href: string };
-      done("saved", href);
+      const { book, href } = (await answer.json()) as Card;
+      done("saved", { book, href });
     } catch (error) {
       sending = false;
       if (ctx.signal.aborted) return;
@@ -356,8 +362,7 @@
       const found = refusalOf(problem, draft);
       problems = found.problems;
       if (status === 507)
-        refused =
-          "The household address book is full. Delete a contact before you add another one.";
+        refused = `${names[kind]} is full. Delete a contact there before you add another one.`;
       else if (status === 413)
         refused =
           "This contact is too large. Shorten the notes or remove the photo.";
@@ -440,6 +445,16 @@
       </div>
     {/if}
     <fieldset disabled={locked}>
+      {#if !card && places.length > 1}
+        <RadioGroup
+          legend="Address book"
+          options={places.map(({ id, kind }) => ({
+            value: id,
+            label: names[kind],
+          }))}
+          bind:value={chosen}
+        />
+      {/if}
       <section class="photo" aria-label="Photo">
         <Avatar name={card?.contact.name ?? ""} {photo} large />
         <div class="choice">
@@ -710,8 +725,8 @@
     </Button>
     {#if !gone}
       <p class="hint audience">
-        Everyone in your household except guests can see and change this
-        contact.
+        <b>{names[kind]}.</b>
+        {audience[kind]}
       </p>
     {/if}
   </div>

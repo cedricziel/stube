@@ -5,6 +5,8 @@ import { contactsAsset, contactsBuilt, contactsHostPage } from "./contacts-host.
 import { openFilesHost } from "./files-host.ts";
 
 const CARDS = "/api/contacts/v1/cards";
+/** Every request names the address book in its query. */
+const bare = (path: string) => path.split("?", 1)[0] ?? "";
 const shared = "stube:contacts:book:0000";
 const books = { body: { items: [{ id: shared, kind: "shared" }] } };
 const entry = (id: number, value: string, label: string | null) => ({ id, value, label, readable: true });
@@ -24,7 +26,7 @@ test.skipIf(!contactsBuilt)("shows a whole contact inside Hub", async () => {
     if (asset) return asset;
     if (revoked) return { status: 403, body: { title: "Access revoked", status: 403 }, type: "application/problem+json" };
     if (path.endsWith("/books")) return books;
-    if (path === `${CARDS}/ada.vcf`) return { body: { book: shared, href: "ada.vcf", revision: "one", contact } };
+    if (bare(path) === `${CARDS}/ada.vcf`) return { body: { book: shared, href: "ada.vcf", revision: "one", contact } };
     if (path.startsWith(CARDS)) return { body: { items: [row], next_cursor: null } };
     return undefined;
   }});
@@ -74,7 +76,7 @@ test.skipIf(!contactsBuilt)("shows a whole contact inside Hub", async () => {
     ]);
     expect(await page.evaluate(() => document.documentElement.outerHTML)).not.toContain("page-key");
     // Hub's Back button leads to the list.
-    expect(posted.filter((call) => call.method === "navigate").map((call) => call.args["path"])).toEqual(["/contact/ada.vcf"]);
+    expect(posted.filter((call) => call.method === "navigate").map((call) => call.args["path"])).toEqual(["/contact/0000/ada.vcf"]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     await page.getByRole("button", { name: "Back to contacts" }).click();
     await page.getByRole("option", { name: /Ada Example/ }).click();
@@ -99,7 +101,7 @@ test.skipIf(!contactsBuilt)("corrects an address and chooses a photo inside Hub"
     const asset = contactsAsset(path);
     if (asset) return asset;
     if (path.endsWith("/books")) return books;
-    if (path !== `${CARDS}/ada.vcf`) return path.startsWith(CARDS) ? { body: { items: [row], next_cursor: null } } : undefined;
+    if (bare(path) !== `${CARDS}/ada.vcf`) return path.startsWith(CARDS) ? { body: { items: [row], next_cursor: null } } : undefined;
     if (method !== "PATCH") return { body: now };
     sent.push({ body: JSON.parse(body), match: headers["if-match"], key: headers["idempotency-key"]?.toString() });
     if (away) return { status: 503, body: { title: "Try again later", status: 503 }, type: "application/problem+json" };
@@ -127,8 +129,52 @@ test.skipIf(!contactsBuilt)("corrects an address and chooses a photo inside Hub"
     expect(new Set(sent.map(({ key }) => key)).size).toBe(1);
     // Hub's Back button leads from the contact to the list, not into the form.
     const moves = posted.filter((call) => call.method === "navigate").map((call) => [call.args["path"], call.args["replace"] ?? false]);
-    expect(moves).toEqual([["/contact/ada.vcf", false], ["/contact/ada.vcf/edit", false], ["/contact/ada.vcf", true]]);
+    expect(moves).toEqual([["/contact/0000/ada.vcf", false], ["/contact/0000/ada.vcf/edit", false], ["/contact/0000/ada.vcf", true]]);
     expect(errors.filter((error) => !error.includes("503"))).toEqual([]);
+  } finally {
+    await browser.close();
+    await backend.close();
+  }
+});
+
+const own = "stube:contacts:book:1111";
+const both = { body: { items: [{ id: shared, kind: "shared" }, { id: own, kind: "private" }] } };
+
+test.skipIf(!contactsBuilt)("moves a contact to the private book inside Hub", async () => {
+  let now = { book: shared, href: "ada.vcf", revision: "one", contact };
+  const moves: { path: string; body: unknown }[] = [];
+  const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path, body }) => {
+    const asset = contactsAsset(path);
+    if (asset) return asset;
+    if (path.endsWith("/books")) return both;
+    if (bare(path).endsWith("/move")) {
+      moves.push({ path, body: JSON.parse(body) });
+      now = { ...now, book: own, href: "new.vcf", revision: "two" };
+      return { body: { book: now.book, href: now.href, revision: now.revision } };
+    }
+    if (bare(path) === `${CARDS}/${now.href}`) return { body: now };
+    if (bare(path) === CARDS) return { body: { items: [{ ...row, book: now.book, href: now.href, revision: now.revision }], next_cursor: null } };
+    return undefined;
+  }});
+  const browser = await chromium.launch();
+  try {
+    const { page, posted, errors } = await openFilesHost(browser, backend, { width: 360, height: 740 });
+    await page.getByRole("option", { name: /Ada Example/ }).click();
+    await page.getByText(/Everyone in your household except guests/).filter({ visible: true }).waitFor({ timeout: 5000 });
+    await page.getByRole("button", { name: "Move to Private" }).click();
+    const question = page.getByRole("dialog");
+    await question.getByText(/will no longer see this contact/).waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await question.getByRole("button", { name: "Move to Private" }).click();
+    await page.getByRole("button", { name: "Move to Household" }).waitFor({ timeout: 5000 });
+    await page.getByText(/Only you see this contact/).waitFor();
+    expect(moves).toEqual([{ path: `${CARDS}/ada.vcf/move?book=${shared}`, body: { to: own } }]);
+    // Back leads to the list, not to the name that the contact no longer has.
+    const paths = posted.filter((call) => call.method === "navigate").map((call) => [call.args["path"], call.args["replace"] ?? false]);
+    expect(paths).toEqual([["/contact/0000/ada.vcf", false], ["/contact/1111/new.vcf", true]]);
+    await page.getByRole("button", { name: "Back to contacts" }).click();
+    await page.getByRole("option", { name: /Ada Example.*Private/ }).waitFor();
+    expect(errors).toEqual([]);
   } finally {
     await browser.close();
     await backend.close();
@@ -139,18 +185,18 @@ test.skipIf(!contactsBuilt)("corrects an address and chooses a photo inside Hub"
 const shots = process.env["CONTACTS_SHOTS"];
 test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async () => {
   const people = ["Ada Example", "Alma Beispiel", "Ben Muster", "Bo Sample", "Clara Probe", "David Test", "Elif Sample"];
-  const items = people.map((name, at) => ({ ...row, href: `${String(at)}.vcf`, name, sort_name: name, phone: `+1 202 555 010${String(at)}`, company: null }));
+  const items = people.map((name, at) => ({ ...row, book: at % 3 === 1 ? own : shared, href: `${String(at)}.vcf`, name, sort_name: name, phone: `+1 202 555 010${String(at)}`, company: null }));
   const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path }) => contactsAsset(path)
-    ?? (path.endsWith("/books") ? books : undefined)
-    ?? (path === `${CARDS}/0.vcf` ? { body: { book: shared, href: "0.vcf", revision: "one", contact } } : path.startsWith(CARDS) ? { body: { items, next_cursor: null } } : undefined) });
+    ?? (path.endsWith("/books") ? both : undefined)
+    ?? (bare(path) === `${CARDS}/0.vcf` ? { body: { book: shared, href: "0.vcf", revision: "one", contact } } : path.startsWith(CARDS) ? { body: { items, next_cursor: null } } : undefined) });
   const browser = await chromium.launch();
   try {
     const { page } = await openFilesHost(browser, backend, { width: 900, height: 620 });
     await page.getByRole("option", { name: /Ada Example/ }).click();
     await page.getByRole("article").getByText("Ski hut").waitFor();
     await page.screenshot({ path: `${shots ?? ""}/contact.png` });
-    await page.getByRole("button", { name: "Edit" }).click();
-    await page.getByRole("form").waitFor();
+    await page.getByRole("button", { name: "New contact" }).click();
+    await page.getByLabel("First name").fill("Finn");
     await page.screenshot({ path: `${shots ?? ""}/form.png` });
   } finally {
     await browser.close();
