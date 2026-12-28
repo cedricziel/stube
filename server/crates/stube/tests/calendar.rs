@@ -993,3 +993,86 @@ async fn unknown_filter_is_refused() {
     }
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_costly_event_does_not_hide_later_ones() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let part = "BEGIN:STANDARD\r\nDTSTART:00010101T000000\r\nTZOFFSETFROM:+0000\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30\r\nEND:STANDARD\r\n";
+    let costly = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Own\r\n{}END:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:costly\r\nSUMMARY:Costly\r\nDTSTART;TZID=Own:20270305T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        part.repeat(2_800)
+    );
+    // IDs are in order of time, so the costly event is read first.
+    for (name, source) in [("costly", &*costly), ("pickup", PICKUP)] {
+        let saved = phone.send("PUT", &format!("{COLLECTION}{name}.ics"), &CREATE, source);
+        assert_eq!(saved.status, 201, "{}", saved.text);
+    }
+    let callers = callers(&f);
+    let asked = std::time::Instant::now();
+    let month = occurrences(&f, &callers, &MARCH);
+    assert!(asked.elapsed().as_secs() < 3);
+    assert_eq!(month.body["incomplete"], false, "{}", month.text);
+    let items = month.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{}", month.text);
+    assert_eq!(items[0]["title"], "Costly");
+    assert_eq!(items[0]["too_often"], true);
+    // What the answer says is enough to delete it.
+    let id = items[0]["id"].as_str().unwrap().rsplit(':').next().unwrap();
+    let headers = [
+        ("Authorization".into(), format!("Bearer {}", callers.0)),
+        ("If-Match".into(), items[0]["etag"].as_str().unwrap().into()),
+        ("Idempotency-Key".into(), "\"delete-costly\"".into()),
+    ];
+    let path = format!("/api/calendar/v1/events/{id}");
+    let deleted = parity::request(&f.addr, "DELETE", &path, &headers, None);
+    assert_eq!(deleted.status, 204, "{}", deleted.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_large_multiget_says_which_events_did_not_fit() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let path = |n: usize| format!("{COLLECTION}large-{n}.ics");
+    let names: Vec<_> = (0..11).map(path).collect();
+    for (n, name) in names.iter().enumerate() {
+        let source = PICKUP.replace("pickup@", &format!("large-{n}@")).replace(
+            "SUMMARY:",
+            &format!("X-A:{}\r\nSUMMARY:", "a".repeat(900_000)),
+        );
+        assert_eq!(phone.send("PUT", name, &CREATE, &source).status, 201);
+    }
+    let ask = |names: &[String]| {
+        let more = names[1..]
+            .iter()
+            .map(|name| format!("<D:href>{name}</D:href>"))
+            .collect::<Vec<_>>()
+            .concat();
+        let end = "</C:calendar-multiget>";
+        let body = multiget(&names[0]).replace(end, &(more + end));
+        let answer = phone.send("REPORT", COLLECTION, &[], &body);
+        assert_eq!(answer.status, 207);
+        answer.text
+    };
+    let mut wanted = names;
+    let mut rounds = 0;
+    while !wanted.is_empty() {
+        let answer = ask(&wanted);
+        let left: Vec<_> = answer
+            .split("<D:response>")
+            .filter(|part| part.contains("507 Insufficient Storage"))
+            .map(|part| wanted.iter().find(|name| part.contains(*name)).unwrap())
+            .cloned()
+            .collect();
+        assert_eq!(
+            answer.matches("END:VCALENDAR").count(),
+            wanted.len() - left.len()
+        );
+        assert!(left.len() < wanted.len());
+        wanted = left;
+        rounds += 1;
+    }
+    assert_eq!(rounds, 2);
+    f.stop().await;
+}

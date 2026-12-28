@@ -211,9 +211,16 @@ pub(super) async fn report(store: &mut Store, body: &[u8]) -> Result<Response, S
         if let Some(tag) = tag {
             let mut props = properties(tag);
             if let Some(source) = source {
-                remaining = remaining
-                    .checked_sub(source.len())
-                    .ok_or(Status::INSUFFICIENT_STORAGE)?;
+                let Some(left) = remaining.checked_sub(source.len()) else {
+                    // A phone asks again for the names that did not fit. A query names
+                    // none, so it is refused instead of answered in part.
+                    if !answer_missing {
+                        return Err(Status::INSUFFICIENT_STORAGE);
+                    }
+                    result.push(Entry::status(path, Status::INSUFFICIENT_STORAGE));
+                    continue;
+                };
+                remaining = left;
                 // XML normalizes physical CRLF. Keep CR as a character reference.
                 let mut field = Property::text(data.clone(), source);
                 field.value = field.value.map(|s| s.replace('\r', "&#13;"));

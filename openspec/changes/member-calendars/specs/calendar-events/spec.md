@@ -98,6 +98,11 @@ zone SHALL use the `time_zone` of the request.
 - **WHEN** `to` is more than 400 days after `from`, or a zone is unknown
 - **THEN** the answer is 400 `urn:stube:problem:validation`
 
+#### Scenario: A phone asks for more than fits
+
+- **WHEN** a client asks with `calendar-multiget` for events with more than 8 MiB of data
+- **THEN** each event that fits is in the answer, each other one is named with 507, and asking again for those returns them
+
 #### Scenario: A phone asks for a time range
 
 - **WHEN** a client sends a `calendar-query` with a `time-range` for events

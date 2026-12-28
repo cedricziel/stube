@@ -235,6 +235,11 @@ Each day carries the event's current revision as `etag`, the name it has in the 
 answers. The `calendar` field and filter come with the `calendars` table in group 6;
 until then every event is in the shared calendar.
 
+One report carries at most 8 MiB of events. A `calendar-multiget` above that answers 507
+for each event that does not fit, and the phone asks for those again. One event always
+fits. A `calendar-query` for more data than that is refused as a whole with 507, because
+it names no events that a phone could ask for again.
+
 A phone that asks with `time-range` also gets the events that could not be checked, because
 they cannot be expanded or because the request ran out of its budget. A phone removes what
 an answer leaves out, so an extra event is the safe side.
