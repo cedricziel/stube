@@ -39,6 +39,8 @@ The client ID is `stube`, the last command prints the client secret, and the iss
 2. Choose **Add provider** and fill in **Name** (shown on the sign-in page), **Short name**, **Issuer URL**, **Client ID** and **Client secret**. The form shows the redirect URL to copy, so you can check it against the one you registered.
 3. Choose **Add provider**.
 
+![The Add a sign-in provider form, filled in for Kanidm](images/admin/sign-in-provider.png)
+
 The short name and issuer cannot change later. You can replace the secret under **Edit**. Automation can do the same with an `instance:admin` token at `/api/v1/admin/identity-providers`.
 
 ## 3. Link your account
@@ -76,3 +78,14 @@ Unlinking or turning off a provider only stops new sign-ins. Browsers and apps t
 | "No Stube account is linked to …" on the sign-in page | Sign in to Stube another way, then [link the account](#3-link-your-account). |
 | "That sign-in did not work" | Try again, in the same browser and within 10 minutes. If it keeps failing, check the client secret and that the person is allowed to use Stube at the provider. The server log gives the reason under `upstream sign-in failed`. |
 | The issuer URL is refused when you add the provider | Check the [requirements](#before-you-start). The URL must match the `issuer` in the provider's `/.well-known/openid-configuration` exactly, including any trailing slash. |
+
+<!-- contributors -->
+
+The picture uses synthetic data. To render it again, run this from the repository root:
+
+```sh
+VITE_GUIDE_SHOTS="$PWD/docs/images/admin" \
+  pnpm exec vitest run --project system-browser guide-pictures
+```
+
+<!-- /contributors -->

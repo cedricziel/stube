@@ -12,6 +12,8 @@ Open **Tasks** on the web. Everyone in the household except guests can read and 
 3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**.
 4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Edit list** to change the current list’s name.
 
+![The list Summer trip with two one-time tasks, a weekly task for Grace and a completed one](images/tasks/list.png)
+
 ## Finish a task
 
 Select **Complete**. A one-time task moves to **Completed**. Choose **Undo** to put it back.
@@ -69,5 +71,17 @@ On a server with named lists, choose a list at the top. Existing shopping items 
 For a device check, use distinct members on two phones. Create a list called Home, add Milk, then select Home on the other phone and mark Milk done. Refresh the first and confirm **Undo**. Assign Bins to Sam for 2026-12-29 in Home. Rename Home to Household, refresh the second phone and complete Bins there. Check that both show Sam and 2027-01-05 after refresh. Remove the second account’s access and refresh there. Check that names and items disappear. Compare with the web list and authorized Tasks tools for the first member. Record the device versions and results separately.
 
 From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tasks_corrections_test.dart` for the native Hub checks. It uses the real module shell and a simulated server, including lost responses, a stale purchase and revoked access. The two-phone check above still needs physical devices.
+
+<!-- /contributors -->
+
+<!-- contributors -->
+
+The picture uses synthetic data. To render it again, run this from the repository root:
+
+```sh
+make web
+GUIDE_SHOTS="$PWD/docs/images" \
+  pnpm exec vitest run --project module-host-page-e2e guide-pictures
+```
 
 <!-- /contributors -->

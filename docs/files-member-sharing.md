@@ -9,6 +9,8 @@ slug: file-access
 
 On the web or in Stube Hub, select the file or folder and open **Details → Sharing**. On a phone, use the item’s actions to open **Details**. Under the person’s name, choose **Can view** or **Can edit**. The change saves immediately and keeps any expiry. Reopen **Details** to check it.
 
+![Details of the folder Summer trip: under Sharing, Grace can edit and Ada can view](images/files/sharing.png)
+
 When you share a folder, the people who could not see it before get a notification in the web desktop. Each of them can switch these off under **What to notify me about → Shared with you**. Sharing a single file sends no notification.
 
 You need permission to share the item. Only direct grants to listed household members with a current share version have a picker. If someone changed or removed the grant, check the refreshed list before deciding what to do. Changing a direct grant leaves access through parent folders, groups, household grants and links intact.
@@ -36,3 +38,15 @@ If the grant changed, list it again before deciding whether to proceed. If the r
 Choose the account entry for the person and item you intend to change. Ask the agent to call `core_unshare` with that entry's `id`, `object.id` as `object`, `subject`, `role`, `etag` and a fresh `idempotency_key`. The app needs write access to core and Files. Check the account, item, role and share ID before confirming. Stube asks even if you allowed unattended writes.
 
 If the grant changed, list it again and review the new details. For an interrupted request, retry the same arguments and key. The result shows whether the account could still view or edit the item at the time of removal. A retry returns that original result. Access through parent folders, groups, household grants and guest links is unchanged.
+
+<!-- contributors -->
+
+The picture uses synthetic data. To render it again, run this from the repository root:
+
+```sh
+make web
+GUIDE_SHOTS="$PWD/docs/images" \
+  pnpm exec vitest run --project module-host-page-e2e guide-pictures
+```
+
+<!-- /contributors -->
