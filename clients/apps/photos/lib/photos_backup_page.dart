@@ -444,8 +444,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
             ? null
             : () => backup.sentConfirming(ledger, deviceId),
       );
-      widget.backup?.attach(controller.runObserver);
       controller.status.addListener(_statusChanged);
+      // After the listener: attaching hands over a run that is already going.
+      widget.backup?.attach(controller.runObserver);
       _settings = widget.backup?.settings(found.ledger, found.deviceId);
       controller.showStart(widget.backup?.startWait.value);
       unawaited(controller.refresh());

@@ -1285,6 +1285,12 @@ void main() {
       await tester.runAsync(() => w.register(backup));
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'Back up now');
+      // The page's own count reads the library too, and would take the gate meant for the run.
+      await untilShown(
+        tester,
+        find.textContaining('2 items are not backed up yet'),
+        'the count',
+      );
       final held = w.source.enumerationGate = Completer<void>();
 
       unawaited(backup.backUpOnOpen());
@@ -1295,6 +1301,39 @@ void main() {
       );
 
       held.complete();
+      await until(tester, () => !backup.openRunning.value, 'the run to end');
+      await tester.pumpAndSettle();
+      expect(find.text('Looking through your photos'), findsNothing);
+    });
+
+    pageTest('is shown as going on a page opened after it began', (
+      tester,
+    ) async {
+      final backup = w.makeBackup(
+        offerAutomatic: true,
+        tasks: BackgroundTasks(),
+      );
+      await tester.runAsync(() => w.register(backup));
+      final held = w.source.enumerationGate = Completer<void>();
+      unawaited(backup.backUpOnOpen());
+      await until(
+        tester,
+        () => w.source.enumerationGate == null,
+        'the run to read the library',
+      );
+
+      await show(tester, backup);
+
+      try {
+        await untilShown(
+          tester,
+          find.text('Looking through your photos'),
+          'the run that goes',
+        );
+      } finally {
+        // A held run would keep the backup from closing and hide what failed.
+        held.complete();
+      }
       await until(tester, () => !backup.openRunning.value, 'the run to end');
       await tester.pumpAndSettle();
       expect(find.text('Looking through your photos'), findsNothing);

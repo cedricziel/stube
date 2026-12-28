@@ -367,6 +367,9 @@ base class PhotosBackup {
   PhotosBackupOnboardingPorts? _ports;
   RunObserver? _attached;
 
+  // The last report of the run going now, for a page that attaches after it was made.
+  RunProgress? _going;
+
   /// Whether the last run was ended because the backup settings changed, not because the app
   /// was left.
   bool get endedByChoice => _endedByChoice;
@@ -530,9 +533,14 @@ base class PhotosBackup {
 
   /// Where the run reports to, besides [launcher]'s own state (the status screen's controller).
   /// Replaces what was attached before; null detaches.
-  void attach(RunObserver? observer) => _attached = observer;
+  void attach(RunObserver? observer) {
+    _attached = observer;
+    final going = _going;
+    if (going != null) observer?.call(going);
+  }
 
   void _relay(RunProgress progress) {
+    _going = progress.isFinal ? null : progress;
     _startWait.value = null;
     if (_kept) _card.show(progress);
     _attached?.call(progress);
