@@ -158,7 +158,7 @@ Choose its day and then the event. If it repeats, choose **Only this day** or **
 days**. Change what you want and select **Save**. Everything else stays as the phone or
 another app stored it, including reminders.
 
-![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start, end, repeat, place and notes, a line about its reminder, a line about who can see it, and Save, Cancel and Delete event](event.png)
+![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start, end, repeat, place and notes, a line about its reminder, a line that says it is in Household and who can see it, and Move to Private, Save, Cancel and Delete event](event.png)
 
 - **Days changed one by one:** a new start or repeat for all days replaces them. The page
   says how many there are and asks first. A new title, place, note or end keeps them.
@@ -182,6 +182,16 @@ another app stored it, including reminders.
   that made it.
 
 Invited people are not told about a change.
+
+### Move an event to the other calendar
+
+Open the event, with **All days** if it repeats, and choose **Move to Household** or
+**Move to Private**. Save your other changes first. The question says who will see the
+event or who no longer does. Confirm to move it with all its days.
+
+After a move to **Private**, the others lose the event at once in Stube, and on their phones
+at the next refresh. What someone exported or wrote down before stays with them. One day of a
+repeating event cannot move alone.
 
 ### Delete an event
 

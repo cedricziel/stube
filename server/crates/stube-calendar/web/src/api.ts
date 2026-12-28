@@ -102,6 +102,9 @@ export async function read(ctx: ModuleContext, asked: Asked): Promise<Opened> {
   };
 }
 
+/** How a question before a move or a deletion ends. */
+export type Outcome = "cancelled" | "done" | "changed" | "denied";
+
 /** What to open for a row of the day list. */
 export const asked = (row: Occurrence, whole: boolean): Asked => ({
   id: row.id,

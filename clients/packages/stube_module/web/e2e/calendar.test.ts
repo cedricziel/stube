@@ -68,6 +68,7 @@ test.skipIf(
   const shared = "stube:calendar:calendar:" + id;
   const own = "stube:calendar:calendar:0190aa00-0000-7000-8000-000000000002";
   let moved = false;
+  let taken: unknown;
   let change: Record<string, unknown> | undefined;
   let revoked = false;
   const backend = await startBackend({
@@ -96,7 +97,7 @@ test.skipIf(
         ]
           .map((start, n) => ({
             id: "stube:calendar:event:" + id,
-            calendar: shared,
+            calendar: taken ? own : shared,
             etag: '"tag"',
             title: "Practice pickup",
             place: null,
@@ -125,6 +126,12 @@ test.skipIf(
           },
         };
       const event = new URL(path, "http://stube.test");
+      if (event.pathname === `/api/calendar/v1/events/${id}/move`) {
+        if (method !== "POST" || headers["if-match"] !== '"tag"')
+          return { status: 412 };
+        taken = JSON.parse(body);
+        return { body: { id: "stube:calendar:event:" + id, calendar: own, etag: '"tag"' } };
+      }
       if (event.pathname !== "/api/calendar/v1/events/" + id) return undefined;
       if (method === "PATCH") {
         if (headers["if-match"] !== '"tag"' || !headers["idempotency-key"])
@@ -143,7 +150,7 @@ test.skipIf(
           etag: '"tag"',
           has_reminder: true,
           event: {
-            calendar: shared,
+            calendar: taken ? own : shared,
             title: "Practice pickup",
             start: berlinTime("09:00"),
             end: berlinTime("09:30"),
@@ -237,7 +244,16 @@ test.skipIf(
       .getByText(/Local time .*Europe\/Berlin/)
       .waitFor({ timeout: 5000 });
     expect(await page.locator("time").textContent()).toContain("9:00");
-    await berlin.page.getByRole("checkbox", { name: "Household" }).click();
+    // The whole series goes to the private calendar.
+    await press("Practice pickup");
+    await press("All days");
+    await press("Move to Private");
+    const move = berlin.page.getByRole("dialog");
+    await move.getByText("The others will no longer see it.").waitFor();
+    await move.getByRole("button", { name: "Move to Private" }).click();
+    await berlin.page.getByText("Private", { exact: true }).nth(1).waitFor();
+    expect(taken).toEqual({ calendar: own });
+    await berlin.page.getByRole("checkbox", { name: "Private" }).click();
     await berlin.page.getByText("No events in the calendars you show").waitFor();
     expect(berlin.errors).toEqual([]);
     revoked = true;
