@@ -357,10 +357,11 @@ class HouseholdServer {
       };
     }
     final content = RegExp(
-      r'^/api/files/v1/(?:files/([^/]+)/content|folders/([^/]+)/archive)$',
+      r'^/api/(?:files/v1/(?:files/([^/]+)/content|folders/([^/]+)/archive)'
+      r'|calendar/v1/calendars/([^/]+)/export)$',
     ).firstMatch(request.url.path);
     if (content != null) {
-      final id = content.group(1) ?? content.group(2)!;
+      final id = content.groups([1, 2, 3]).nonNulls.single;
       contentReads.add((
         id: id,
         household: household,

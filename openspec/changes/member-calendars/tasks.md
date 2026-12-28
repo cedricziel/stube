@@ -123,7 +123,7 @@ About 420 lines. A person moves their calendar in without help.
 About 430 lines. A person can leave with everything.
 
 - [x] 16.1 Start with `one_file_round_trips_every_event`, `two_zones_with_one_name_keep_their_times` and `foreign_calendar_cannot_be_saved`. Add the export route with its `ParityExemption` and the `ObjectResolver`.
-- [ ] 16.2 Start with "saves the calendar" on web and `saves_a_calendar_file` in `object_saver_test.dart` for Hub.
+- [x] 16.2 Start with "saves the calendar" on web and `saves_a_calendar_file` in `object_saver_test.dart` for Hub.
 
 ## 17. Refresh a large calendar quickly
 

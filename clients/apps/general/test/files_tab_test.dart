@@ -1530,6 +1530,33 @@ void main() {
     expectNoScratchLeft();
   });
 
+  testWidgets('a_calendar_is_read_from_its_export_route', (tester) async {
+    const calendarId = 'stube:calendar:calendar:$fileUuid';
+    server.objects[homeId] = {
+      calendarId: {
+        ...objectSummary(calendarId, type: 'calendar/calendar'),
+        'title': 'Private calendar',
+      },
+    };
+    server.contents[homeId] = {fileUuid: utf8.encode('BEGIN:VCALENDAR')};
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    saveObject(page(), calendarId);
+    await saveAnswered(tester);
+
+    expect(saved, [(name: 'Private calendar.ics', body: 'BEGIN:VCALENDAR')]);
+    expect(
+      server.requests,
+      contains((
+        path: '/api/calendar/v1/calendars/$fileUuid/export',
+        household: homeId,
+      )),
+    );
+    expect(server.contentReads.single.bearer, isTrue);
+    expectNoScratchLeft();
+  });
+
   testWidgets('cancelling_the_save_dialog_saves_nothing_and_says_so', (
     tester,
   ) async {

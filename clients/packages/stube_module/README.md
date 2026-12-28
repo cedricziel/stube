@@ -61,6 +61,7 @@ it back. `appRoute` refuses paths with empty or dot segments.
 `ObjectSaver` backs `ctx.objects.save` (web contract 1.2.0). The page gives a
 global id. The saver looks up the file or folder. Web contract 1.4.0 adds
 `ctx.objects.folderArchives` for hosts that accept folder IDs and save ZIPs.
+An address book ID saves a .vcf file and a calendar ID an .ics file.
 The saver reads the file content or folder archive with the
 account session into a scratch directory the `SaveDialog` provides, checks the
 mount is still current, shows the dialog and deletes the directory after every
