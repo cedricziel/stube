@@ -1942,6 +1942,13 @@
             },
             "type": "array"
           },
+          "photo": {
+            "description": "A picture as base64: JPEG, PNG, GIF or WebP, at most 512 KiB. Empty or null removes the\none that is there. Left out, it stays as it is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "prefix": {
             "description": "Such as `Dr.`.",
             "type": [
@@ -2043,6 +2050,13 @@
               "$ref": "#/components/schemas/ContactEntryChange"
             },
             "type": "array"
+          },
+          "photo": {
+            "description": "A picture as base64: JPEG, PNG, GIF or WebP, at most 512 KiB. Empty or null removes the\none that is there. Left out, it stays as it is.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "prefix": {
             "description": "Such as `Dr.`.",
