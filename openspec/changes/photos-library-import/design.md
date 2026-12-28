@@ -59,7 +59,7 @@ The lookup therefore answers a second map, `own`: the hash and the asset of the 
 
 A picture that is only shared with the person is imported as their own copy. The preview says how many. Photos shows identical copies once.
 
-A person deletes their old copy because of what this dialog says, so it claims nothing it does not know. The preview and the end carry an alert when a part could not be read or its number is missing, when a file was refused or could not be imported, or when the export holds descriptions that fit no picture in the selection. Then neither "Everything is done" nor "Everything in this selection is already in Stube" appears, and the receipt no longer claims to account for the whole selection when a part was unreadable. Refused and failed files come first under Needs attention, because the dialog shows only the start of a long list.
+A person deletes their old copy because of what this dialog says, so it claims nothing it does not know. The preview and the end carry an alert when a part could not be read or its number is missing, when a file was refused or could not be imported, when the export holds descriptions that fit no picture in the selection, or when a stored picture does not have its details from the export (D12). Then neither "Everything is done" nor "Everything in this selection is already in Stube" appears, and the receipt no longer claims to account for the whole selection when a part was unreadable. Refused and failed files come first under Needs attention, because the dialog shows only the start of a long list.
 
 Screen readers hear each phase once, not every count. The summary counts every file, so it is made when a phase ends and not on each progress event.
 
@@ -67,7 +67,7 @@ Screen readers hear each phase once, not every count. The summary counts every f
 
 The client writes `<file name>.xmp` with `exif:DateTimeOriginal` (UTC), GPS and `dc:description`, and `stube:supplement` set to `True`. Photos then uses each of the three only when embedded XMP, EXIF and the video container state none. The supplement's time comes before a date guessed from the file name and before the file time. An override by the person stays first. Without the property an XMP file ranks as before, so files from photo editors keep winning.
 
-The XMP file is created before its picture. A picture found in Stube therefore always has its details, and an interruption cannot separate them. An XMP file that already exists is never replaced.
+The XMP file is created before its picture, so an interruption cannot separate a new picture from its details. An XMP file that already exists is never replaced. A picture found in Stube may still lack them; D12 covers that.
 
 The picture's file time is set to the capture time from the JSON. That covers videos, which own no XMP file in Photos (`photos` design D3). Their place and caption stay in the file beside them, and the preview says so. Changing that rule was rejected here: it would change pairing for every library.
 
@@ -101,6 +101,22 @@ The import lives in module scope, so closing the Photos window does not end it. 
 
 Every entry of the selection has exactly one line: imported, already in Stube, identical to another item, saved to Files only, details used, left out, refused or failed, with a reason where there is one. The counts add up to the number of entries. The receipt can be saved as CSV. It is made in the browser and sent nowhere. Cells that a spreadsheet would run as a formula are escaped.
 
+### D12: Details for pictures that are in Stube already
+
+A picture can be in Stube without its details: it came from a phone backup, or an earlier run lacked the part with its JSON file. Saying "Everything is already in Stube" would then lose the date, place and caption with the old copy.
+
+For each picture that `own` names and that has details in the export, the client finds the file: `GET /assets/{id}` gives it, `POST /nodes/stat` its folder and name, and the folder listing the files beside it. When no XMP file is there, it creates `<file name>.xmp` with the D7 content, `on_conflict: fail` and `private_home_only`. Photos already reads a photo again when an XMP file appears beside it. The preview counts these pictures, and the places are looked up again just before the write.
+
+- An XMP file under either name Photos reads (`IMG_1.JPG.xmp`, `IMG_1.xmp`) stays, and none is added beside it: Photos reads one only. When it holds exactly what the client would write, the details are there. Otherwise the picture is reported.
+- Nothing is written into a folder that others can see. The place and caption would be shown to them. The picture is reported.
+- With several own copies, the one the lookup answers is used: the oldest that did not fail.
+- The video of a Live Photo counts as done when its photo is in the export with details. Otherwise it is reported.
+- The details of another stored video go beside it. Photos does not read them, so a date that differs from the one Photos shows by a day or more is listed under Needs attention.
+
+Reported means named under Needs attention with the reason, counted in the alert, and neither "everything" sentence appears. Reading the existing XMP to merge or compare values was rejected: it could change what a person or an editor wrote.
+
+An endpoint that answers files and XMP files for many hashes was rejected for now. One small request per stored picture costs far less than hashing it.
+
 ## Spec amendments
 
 An independent review of the first five parts found claims that were not true. These decisions changed with the fixes:
@@ -110,6 +126,7 @@ An independent review of the first five parts found claims that were not true. T
 - D6: "already in Stube" means the person's own copy. The lookup gained `own`, so the change is no longer free of API changes.
 - D6 and D11: an incomplete import is said to be incomplete.
 - D2, D3, D5 and D8, after a second review: unread and missing parts are named, names cut by bytes match, everything left out has a reason, and the name Photos can show is stored.
+- D12, after the second review: stored pictures get their details. Before, they were called complete without them, and the proposal ruled the change out.
 - D8 to D10: the end of the session stops the import, and files that Photos does not show yet keep it unfinished.
 
 ## Portability
@@ -122,6 +139,7 @@ Originals keep their bytes. Details are standard XMP files next to them. Both ar
 - Pictures in a household space that is nobody's home are stored once more in the person's home, because others can delete them there.
 - Times in the export are UTC. A picture without its own time shows that time without a local offset.
 - Adding to an album has no condition that the album is still private, as Files has for creates. Another tab that shares the album between the check and the add would show the added pictures to those people. A condition on the server was left out of this change.
+- When another member shares an older identical copy, Photos may list that copy, without the details added beside the person's own.
 - A missing last part is not noticed when the names do not say how many parts there are. The guide says to compare the list.
 - When only one half of a Live Photo is in Stube already, the other is imported to another folder, and Photos shows the two separately.
 - A browser holds one unpacked file at a time per transfer. Very large videos need free disk space in the browser's temporary storage.
