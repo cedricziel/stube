@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 /// One tile of Home: an app of the household, or Search.
@@ -34,6 +36,8 @@ class HomePage extends StatelessWidget {
     required this.household,
     required this.actions,
     required this.tiles,
+    required this.recent,
+    required this.openFile,
     this.empty,
     super.key,
   });
@@ -52,6 +56,12 @@ class HomePage extends StatelessWidget {
 
   /// The apps of the household and Search.
   final List<HomeTile> tiles;
+
+  /// The files changed last; empty hides that part.
+  final ValueListenable<List<RecentFile>> recent;
+
+  /// Opens one of them.
+  final ValueChanged<RecentFile> openFile;
 
   /// What to say when the household has no apps.
   final String? empty;
@@ -128,6 +138,12 @@ class HomePage extends StatelessWidget {
                           SizedBox(height: tokens.space4),
                         ],
                         _Tiles(tiles),
+                        ValueListenableBuilder(
+                          valueListenable: recent,
+                          builder: (context, files, _) => files.isEmpty
+                              ? const SizedBox.shrink()
+                              : _PickUp(files, now: at, open: openFile),
+                        ),
                       ],
                     ),
                   ),
@@ -137,6 +153,64 @@ class HomePage extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// "Changed", and how long ago; the date for one a week old or, by a wrong clock, still to come.
+String _changed(BuildContext context, DateTime at, DateTime now) {
+  final gap = now.difference(at);
+  if (!gap.isNegative && gap < const Duration(days: 7)) {
+    if (gap.inMinutes < 1) return 'Changed \u00b7 just now';
+    if (gap.inHours < 1) return 'Changed \u00b7 ${gap.inMinutes} min ago';
+    if (gap.inDays < 1) return 'Changed \u00b7 ${gap.inHours} h ago';
+    final days = gap.inDays;
+    return 'Changed \u00b7 $days ${days == 1 ? 'day' : 'days'} ago';
+  }
+  final date = MaterialLocalizations.of(context).formatMediumDate(at);
+  return 'Changed \u00b7 $date${at.year == now.year ? '' : ', ${at.year}'}';
+}
+
+class _PickUp extends StatelessWidget {
+  const _PickUp(this.files, {required this.now, required this.open});
+
+  final List<RecentFile> files;
+  final DateTime now;
+  final ValueChanged<RecentFile> open;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SizedBox(height: tokens.space6),
+        Semantics(
+          header: true,
+          child: Text(
+            'Pick up where you left off',
+            style: theme.textTheme.titleMedium,
+          ),
+        ),
+        for (final file in files)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: StubeIcon(file.icon),
+            title: Text(
+              file.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              [
+                _changed(context, file.changedAt, now),
+                ?file.folder,
+              ].join(' \u00b7 '),
+            ),
+            onTap: () => open(file),
+          ),
+      ],
     );
   }
 }

@@ -154,7 +154,7 @@ def jobs_for(path: str) -> set[str]:
         "t3.json",
     }:
         return set()
-    if path.startswith(("docs/", ".agents/", ".claude/", "assets/")):
+    if path.startswith(("docs/", ".agents/", ".claude/", "assets/", "website/")):
         return set()
     return ALL
 

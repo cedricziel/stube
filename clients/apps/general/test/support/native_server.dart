@@ -98,6 +98,12 @@ class NativeServer extends http.BaseClient {
   bool denySearch = false;
   final searches = <Uri>[];
 
+  /// The searches without words: Home's list of recent files.
+  final browses = <Uri>[];
+
+  /// Answers the next search only once this completes.
+  Completer<void>? holdSearch;
+
   /// What `GET /me/session` says, overriding the token's account or household when set.
   String? sessionAccount;
   String? sessionHousehold;
@@ -415,10 +421,16 @@ class NativeServer extends http.BaseClient {
           ],
         }, request);
       case '/api/v1/search':
-        searches.add(request.url);
+        (request.url.queryParameters.containsKey('query') ? searches : browses)
+            .add(request.url);
+        // What this request answers is fixed when it arrives, however long it is held.
+        final answer = tripHits;
+        final held = holdSearch;
+        holdSearch = null;
+        if (held != null) await held.future;
         if (denySearch) return _problem(403, request);
         if (searchFailure case final status?) return _problem(status, request);
-        if (tripHits case final hits?) {
+        if (answer case final hits?) {
           return _json({
             'facets': <Object>[],
             'facets_exact': true,

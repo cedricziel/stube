@@ -61,7 +61,7 @@ class StubeClient {
   /// connection and throws [http.RequestAbortedException].
   Future<T> get<T>(
     String path, {
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     T Function(Object? json)? decode,
     Future<void>? abortTrigger,
   }) => _request(
@@ -75,7 +75,7 @@ class StubeClient {
   /// `GET` with a successful response body exposed as bytes.
   Future<Stream<List<int>>> getStream(
     String path, {
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     Future<void>? abortTrigger,
   }) => _request(
     'GET',
@@ -89,7 +89,7 @@ class StubeClient {
   Future<T> post<T>(
     String path, {
     Object? body,
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     String? ifMatch,
     String? idempotencyKey,
     T Function(Object? json)? decode,
@@ -107,7 +107,7 @@ class StubeClient {
   Future<T> put<T>(
     String path, {
     Object? body,
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     String? ifMatch,
     String? idempotencyKey,
     T Function(Object? json)? decode,
@@ -125,7 +125,7 @@ class StubeClient {
   Future<T> patch<T>(
     String path, {
     Object? body,
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     String? ifMatch,
     String? idempotencyKey,
     T Function(Object? json)? decode,
@@ -143,7 +143,7 @@ class StubeClient {
   Future<T> delete<T>(
     String path, {
     Object? body,
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     String? ifMatch,
     String? idempotencyKey,
     T Function(Object? json)? decode,
@@ -160,11 +160,11 @@ class StubeClient {
   /// Every item of a `{items, next_cursor}` collection, following the cursor.
   Stream<T> pages<T>(
     String path, {
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     required T Function(Object? json) item,
   }) async* {
     final requested = <String>{};
-    var cursor = query?['cursor'];
+    var cursor = query?['cursor'] as String?;
     if (cursor != null) {
       requested.add(cursor);
     }
@@ -344,7 +344,7 @@ class StubeClient {
   Future<T> _request<T>(
     String method,
     String path, {
-    Map<String, String?>? query,
+    Map<String, Object?>? query,
     Object? body,
     String? ifMatch,
     String? idempotencyKey,
@@ -451,13 +451,14 @@ class StubeClient {
   /// The token to send: the handler's, else the plain callback's.
   String? _token() => auth?.accessToken ?? bearerToken?.call();
 
-  Uri _uri(String path, Map<String, String?>? query) {
+  Uri _uri(String path, Map<String, Object?>? query) {
     final base = baseUrl.toString().replaceAll(RegExp(r'/+$'), '');
     final joined = path.startsWith('/') ? '$base$path' : '$base/$path';
     final uri = Uri.parse(joined);
-    final parameters = <String, String>{
-      for (final entry in (query ?? const <String, String?>{}).entries)
-        if (entry.value != null) entry.key: entry.value!,
+    // A value is one string, or several that repeat the parameter.
+    final parameters = <String, Object>{
+      for (final entry in (query ?? const <String, Object?>{}).entries)
+        entry.key: ?entry.value,
     };
     if (parameters.isEmpty) {
       return uri;

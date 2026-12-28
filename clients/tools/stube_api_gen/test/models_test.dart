@@ -177,6 +177,36 @@ void main() {
     expect(source, contains("'limit': limit?.toString()"));
   });
 
+  test('a parameter family named with <key> takes a map', () {
+    final source = emitOperations({
+      'openapi': '3.1.0',
+      'info': {'title': 'test', 'version': '0.0.0'},
+      'paths': {
+        '/api/v1/notes': {
+          'delete': {
+            'operationId': 'clearNotes',
+            'tags': ['notes'],
+            'parameters': [
+              {
+                'in': 'query',
+                'name': 'facet.<key>',
+                'required': false,
+                'schema': {'type': 'string'},
+              },
+            ],
+            'responses': {
+              '204': {'description': 'Cleared'},
+            },
+          },
+        },
+      },
+    })['notes.dart']!;
+
+    expect(source, contains('Map<String, List<String>>? facet'));
+    expect(source, contains(r"'facet.${entry.key}': entry.value"));
+    expect(source, isNot(contains('<key>')));
+  });
+
   test('a nullable value is encoded without a promotion', () {
     final source = emitModels({
       'openapi': '3.1.0',

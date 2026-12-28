@@ -88,6 +88,8 @@ class _Operation {
   String get name => _camel(operationId);
 }
 
+const _family = '.<key>';
+
 class _Parameter {
   const _Parameter(
     this.name,
@@ -182,6 +184,20 @@ _Operation _parse(
     }
     final name = parameter['name'];
     if (name is! String) continue;
+    // `facet.<key>` stands for a family of parameters: the caller names each key.
+    if (name.endsWith(_family)) {
+      final prefix = name.substring(0, name.length - _family.length);
+      resolved.add(
+        _Parameter(
+          name,
+          _camel(prefix),
+          'query',
+          'Map<String, List<String>>',
+          false,
+        ),
+      );
+      continue;
+    }
     final schema = _schema(
       parameter['schema'],
       '$pointer/parameters/$name/schema',
@@ -550,9 +566,14 @@ String? _query(_Operation operation) {
   if (query.isEmpty) return null;
   final entries = [
     for (final parameter in query)
-      "'${parameter.name}': ${parameter.dartName}"
-          "${parameter.required && !parameter.type.endsWith('?') ? '' : '?'}"
-          '.toString()',
+      if (parameter.name.endsWith(_family))
+        'for (final entry in ${parameter.dartName}?.entries ?? '
+            'const <MapEntry<String, List<String>>>[]) '
+            "'${parameter.dartName}.\${entry.key}': entry.value"
+      else
+        "'${parameter.name}': ${parameter.dartName}"
+            "${parameter.required && !parameter.type.endsWith('?') ? '' : '?'}"
+            '.toString()',
   ];
   return '{${entries.join(', ')}}';
 }
