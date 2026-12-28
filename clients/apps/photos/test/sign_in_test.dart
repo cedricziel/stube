@@ -208,14 +208,17 @@ void main() {
           await followHome(tester);
           final writing = Completer<void>();
           final release = Completer<void>();
+          final written = Completer<void>();
           await pumpApp(
             tester,
             write: (file, contents) async {
-              if (contents.contains('"account":"$alexKey"')) {
+              final choice = contents.contains('"account":"$alexKey"');
+              if (choice) {
                 writing.complete();
                 await release.future;
               }
               await file.writeAsString(contents);
+              if (choice) written.complete();
             },
           );
           await tapSignIn(tester, () => writing.isCompleted);
@@ -234,8 +237,14 @@ void main() {
           }
           await settle(
             tester,
-            done: () => !fails && stored()['account'] == alexKey.toString(),
+            done: () => fails
+                ? find
+                      .textContaining("Signed in. This phone couldn't save")
+                      .evaluate()
+                      .isNotEmpty
+                : written.isCompleted,
           );
+          if (!fails) expect(stored()['account'], alexKey.toString());
           await elapse(tester);
           expect(signedInAsAlex(), isTrue);
           expect(
