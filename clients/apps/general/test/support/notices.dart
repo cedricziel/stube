@@ -37,6 +37,9 @@ class FakeNotices implements NotificationsSource {
   ];
   final patched = <({String id, bool inApp})>[];
 
+  /// Held back until completed, to leave the switches while one is being saved.
+  Completer<void>? patchGate;
+
   /// Why nothing can be changed.
   StubeProblem? changeFailure;
 
@@ -102,6 +105,7 @@ class FakeNotices implements NotificationsSource {
     required bool inApp,
   }) async {
     patched.add((id: id, inApp: inApp));
+    if (patchGate case final gate?) await gate.future;
     if (changeFailure case final problem?) throw problem;
     return switches = [
       for (final c in switches)

@@ -38,6 +38,8 @@ final class NotificationsController extends ChangeNotifier {
   bool get loading => _loading;
   bool _loading = false;
 
+  /// Whether these notices were dropped, as on sign-out or a household switch.
+  bool get disposed => _disposed;
   bool _disposed = false;
 
   /// How many changes the server has taken, so that a page read across one is read again.

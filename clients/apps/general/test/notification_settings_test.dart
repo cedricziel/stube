@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/notifications/notifications_controller.dart';
 import 'package:general/notifications/notifications_page.dart';
@@ -107,5 +109,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('tabs'), findsOneWidget);
     expect(find.text('Photo albums'), findsNothing);
+  });
+
+  testWidgets('a_switch_that_fails_after_going_back_still_says_so', (
+    tester,
+  ) async {
+    await show(tester);
+    await openSettings(tester);
+    final gate = notices.patchGate = Completer<void>();
+    notices.changeFailure = _down;
+    await tester.tap(find.text('Photo albums'));
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't change that setting."), findsOneWidget);
+  });
+
+  testWidgets('a_switch_that_fails_after_sign_out_says_nothing', (
+    tester,
+  ) async {
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        theme: StubeTheme.light(),
+        home: const Scaffold(),
+      ),
+    );
+    final list = MaterialPageRoute<void>(
+      builder: (_) =>
+          NotificationsPage(controller: controller, onOpen: (_) async {}),
+    );
+    navigator.currentState!.push(list).ignore();
+    await tester.pumpAndSettle();
+    await openSettings(tester);
+    final gate = notices.patchGate = Completer<void>();
+    notices.changeFailure = _down;
+    await tester.tap(find.text('Photo albums'));
+    await tester.pump();
+    // As on sign-out or a household switch: the list goes and its account's notices with it.
+    navigator.currentState!.removeRoute(list);
+    await tester.pumpAndSettle();
+    controller.dispose();
+    controller = NotificationsController(notices);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't change that setting."), findsNothing);
   });
 }

@@ -95,8 +95,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   void _openSettings() {
     if (_settings?.isActive ?? false) return;
     final route = MaterialPageRoute<void>(
-      builder: (_) =>
-          NotificationSettingsPage(source: widget.controller.source),
+      builder: (_) => NotificationSettingsPage(controller: widget.controller),
     );
     _settings = route;
     final navigator = _navigator = Navigator.of(context);

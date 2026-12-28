@@ -4,13 +4,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'notifications_controller.dart';
+
 /// Which new notices the person gets, one switch per category. A switch applies at once.
 class NotificationSettingsPage extends StatefulWidget {
-  /// Creates the switches of [source]'s account.
-  const NotificationSettingsPage({required this.source, super.key});
+  /// Creates the switches of [controller]'s account.
+  const NotificationSettingsPage({required this.controller, super.key});
 
-  /// The account's notifications on the server.
-  final NotificationsSource source;
+  /// The account's notices.
+  final NotificationsController controller;
 
   @override
   State<NotificationSettingsPage> createState() =>
@@ -33,7 +35,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   Future<void> _load() async {
     setState(() => _problem = null);
     try {
-      final categories = await widget.source.categories();
+      final categories = await widget.controller.source.categories();
       if (mounted) setState(() => _categories = categories);
     } on StubeProblem catch (problem) {
       if (mounted) setState(() => _problem = problem);
@@ -56,14 +58,18 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       _show(id, inApp);
     });
     try {
-      final saved = await widget.source.setCategory(id, inApp: inApp);
+      final saved = await widget.controller.source.setCategory(
+        id,
+        inApp: inApp,
+      );
       if (!mounted) return;
       // Only this one: another may still be on its way.
       final now = saved.where((c) => c.id == id).firstOrNull;
       if (now != null) setState(() => _show(id, now.inApp));
     } on Object {
-      if (!mounted) return;
-      setState(() => _show(id, !inApp));
+      if (mounted) setState(() => _show(id, !inApp));
+      // Said also after going back, but not to whoever is signed in once these are dropped.
+      if (widget.controller.disposed || !messenger.mounted) return;
       showStubeToast(
         messenger,
         "Couldn't change that setting.",
