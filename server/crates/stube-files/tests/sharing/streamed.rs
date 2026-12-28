@@ -15,8 +15,10 @@ const MIB: i64 = 1024 * 1024;
 /// One upload whose body the test feeds piece by piece.
 struct Sending {
     body: Option<mpsc::Sender<std::io::Result<Bytes>>>,
-    answer: JoinHandle<(StatusCode, serde_json::Value)>,
+    answer: JoinHandle<Answer>,
 }
+
+type Answer = (StatusCode, http::HeaderMap, serde_json::Value);
 
 impl Sending {
     async fn chunk(&self, bytes: &[u8]) {
@@ -31,7 +33,17 @@ impl Sending {
     }
 }
 
-async fn answered<T>(task: JoinHandle<T>) -> T {
+async fn answered_with_headers(task: JoinHandle<Answer>) -> (StatusCode, http::HeaderMap) {
+    let (status, headers, _) = full_answer(task).await;
+    (status, headers)
+}
+
+async fn answered(task: JoinHandle<Answer>) -> (StatusCode, serde_json::Value) {
+    let (status, _, problem) = full_answer(task).await;
+    (status, problem)
+}
+
+async fn full_answer(task: JoinHandle<Answer>) -> Answer {
     tokio::time::timeout(std::time::Duration::from_secs(20), task)
         .await
         .expect("the request never ended")
@@ -60,10 +72,15 @@ fn open(f: &SubmissionFixture, token: &str, name: &str, headers: &[(&str, &str)]
     let answer = tokio::spawn(async move {
         let response = web.oneshot(request).await.unwrap();
         let status = response.status();
+        let headers = response.headers().clone();
         let body = axum::body::to_bytes(response.into_body(), 1 << 20)
             .await
             .unwrap();
-        (status, serde_json::from_slice(&body).unwrap_or_default())
+        (
+            status,
+            headers,
+            serde_json::from_slice(&body).unwrap_or_default(),
+        )
     });
     Sending {
         body: Some(body),
@@ -383,8 +400,11 @@ async fn a_retry_is_recognised_by_its_key() {
     first.chunk(b"photo").await;
     until_holds(&f, (1, 8 * MIB)).await;
     // The first attempt is still on the way.
+    // It says to come back later than a silent first try takes to end.
     let during = open(&f, token, "a", &key);
-    assert_eq!(answered(during.answer).await.0, StatusCode::CONFLICT);
+    let (status, headers) = answered_with_headers(during.answer).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(headers["retry-after"], "15");
     assert_eq!(first.finish().await.0, StatusCode::NO_CONTENT);
 
     // A full link still confirms what it has, without storing or charging it again.
@@ -399,6 +419,25 @@ async fn a_retry_is_recognised_by_its_key() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
     assert_eq!(problem["type"], "urn:stube:problem:idempotency-key-reused");
 
+    // Neither does a lock on the folder keep a delivered file from being confirmed.
+    let mut tx = begin(f.db.db(), f.h).await;
+    sqlx::query(
+        "INSERT INTO m_files.dav_locks \
+         (household_id, node_id, token, depth_infinity, account_id, expires_at) \
+         VALUES ($1, $2, $3, false, $4, now() + interval '1 hour')",
+    )
+    .bind(f.h.uuid())
+    .bind(f.folder)
+    .bind(Uuid::now_v7())
+    .bind(f.alice.account_id().unwrap().uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let locked = open(&f, token, "a", &key);
+    locked.chunk(b"photo").await;
+    assert_eq!(locked.finish().await.0, StatusCode::NO_CONTENT);
+
     assert_eq!(f.stored().await, (1, 1));
     assert_eq!(charged(&f).await, (500, LINK_BYTES));
     assert_eq!(holds(&f).await, (0, 0));
@@ -409,4 +448,46 @@ async fn a_retry_is_recognised_by_its_key() {
     assert_eq!(answered(soon.answer).await.0, StatusCode::TOO_MANY_REQUESTS);
     let bad = open(&f, token, "a", &[("idempotency-key", "unquoted")]);
     assert_eq!(answered(bad.answer).await.0, StatusCode::BAD_REQUEST);
+}
+
+/// A publication locks the folder and then the link's budget row. An admission that took
+/// them the other way round would deadlock with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admission_waits_for_the_folder_before_it_locks_the_budget() {
+    let f = submission_fixture().await;
+    f.received(0, 0, 0).await;
+    let mut publication = begin(f.db.db(), f.h).await;
+    sqlx::query("SELECT id FROM m_files.nodes WHERE id = $1 FOR UPDATE")
+        .bind(f.folder)
+        .execute(publication.conn())
+        .await
+        .unwrap();
+    let sending = open(&f, &f.tokens[0], "a", &[]);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted \
+                 AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(publication.conn())
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the admission never reached the folder");
+
+    // What the publication does next: it must not be held by the waiting admission.
+    sqlx::query("SELECT 1 FROM m_files.link_budgets WHERE link_id = $1 FOR UPDATE NOWAIT")
+        .bind(&f.id)
+        .execute(publication.conn())
+        .await
+        .expect("the admission holds the budget row while it waits for the folder");
+
+    publication.commit().await.unwrap();
+    assert_eq!(sending.finish().await.0, StatusCode::NO_CONTENT);
 }

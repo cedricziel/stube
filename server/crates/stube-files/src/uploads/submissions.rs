@@ -447,9 +447,12 @@ async fn submit(
     if crate::mounts::external(&mut tx, parent).await? {
         return Err(read_only());
     }
+    // The folder is locked before the budget row, as a publication and a purge do.
+    let room = destination(&mut tx, &guest, parent, name.clone()).await;
     let admission = budget::admit(&mut tx, &link, parent, declared, key.as_deref()).await?;
+    // A repeat brings no file, so a folder that takes none still confirms it.
     if admission.delivered.is_none() {
-        destination(&mut tx, &guest, parent, name.clone()).await?;
+        room?;
     }
     tx.commit().await?;
 
