@@ -160,8 +160,9 @@
   function onrefused(event: SecurityPolicyViolationEvent): void {
     if (shown.kind !== "file" || shown.preview !== "pdf") return;
     if (event.violatedDirective !== "frame-src") return;
-    if (event.blockedURI.startsWith("blob"))
-      shown = { ...shown, preview: null, body: null };
+    if (!event.blockedURI.startsWith("blob")) return;
+    if (shown.body) URL.revokeObjectURL(shown.body);
+    shown = { ...shown, preview: null, body: null };
   }
 
   /**

@@ -28,7 +28,7 @@ function open(file: typeof PAPER, { viewer = true, served = "" } = {}) {
     made.push((blob as Blob).type);
     return "blob:paper";
   });
-  vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+  const revoked = vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
   const el = document.createElement("div");
   document.body.append(el);
   const ctx = filesContext({
@@ -44,7 +44,7 @@ function open(file: typeof PAPER, { viewer = true, served = "" } = {}) {
   });
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
-  return { el, ctx, made };
+  return { el, ctx, made, revoked };
 }
 
 const says = (el: HTMLElement, words: string) =>
@@ -82,7 +82,7 @@ describe("PDF preview", () => {
 
   /** A host page may allow no frames: the Stube app's webview keeps `frame-src 'none'`. */
   it("offers the download where the page refuses the frame", async () => {
-    const { el } = open(PAPER);
+    const { el, revoked } = open(PAPER);
     await waitFor(() => {
       expect(el.querySelector("iframe")).not.toBeNull();
     });
@@ -94,5 +94,7 @@ describe("PDF preview", () => {
     );
     await says(el, "Download it to open it.");
     expect(el.querySelector("iframe")).toBeNull();
+    // Nothing shows the bytes any more, so they are not kept.
+    expect(revoked).toHaveBeenCalledWith("blob:paper");
   });
 });
