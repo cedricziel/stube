@@ -65,6 +65,7 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid 
 a { color: var(--accent); }
 /* The main way in is one button; the frame's other controls are as wide, and quieter. */
 .card > button, .card > a.button, .card > form button { width: 100%; }
+#passkey-sign-in { margin-top: 0; }
 /* Other ways, set apart below. */
 .alternatives { margin: var(--space-6) 0 0; padding: var(--space-3) 0 0; border-top: 1px solid var(--line); text-align: center; list-style: none; }
 .alternatives a { display: inline-block; min-height: var(--touch-target); padding: var(--space-2); }
