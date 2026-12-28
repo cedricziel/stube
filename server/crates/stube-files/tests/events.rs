@@ -598,6 +598,143 @@ async fn subtree_sync_resumes_after_crash() {
     }
 }
 
+/// A subscriber passes over a `deleted` that is older than the last event it knows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permanent_delete_names_the_version_a_running_sync_gave_the_file() {
+    let world = World::new().await;
+    let folder = world.folder(world.root, "Photos").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let file = world.upload_with("one.jpg", &hash, folder).await;
+    world.trash(folder).await;
+    let mut syncing = begin(world.db.db(), world.household).await;
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE m_files.nodes SET version = core.next_version(version) WHERE id = $1 \
+         RETURNING version",
+    )
+    .bind(file)
+    .fetch_one(syncing.conn())
+    .await
+    .unwrap();
+
+    let commit = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        syncing.commit().await.unwrap();
+    };
+    let deleting = stube_files::purge::delete_permanently(&world.ctx, &world.alice, folder);
+    let (deleted, ()) = tokio::join!(deleting, commit);
+    deleted.unwrap();
+
+    assert_eq!(
+        world.of_type(stube_files::events::FILE_DELETED)[0].subject_version,
+        Some(version)
+    );
+}
+
+/// The change is not committed when the sync starts. A restore in this place enqueued nothing
+/// if the trash's own sync was still queued, so this run is the only one that can tell of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn subtree_sync_tells_of_a_change_that_is_still_open() {
+    for (above, change, trashed) in [
+        (false, "trashed_at = NULL", false),
+        (true, "trashed_at = NULL", false),
+        (false, "trashed_at = now()", true),
+        (true, "trashed_at = now()", true),
+    ] {
+        let world = World::new().await;
+        let above_folder = world.folder(world.root, "Photos").await;
+        let folder = world.folder(above_folder, "2026").await;
+        let hash = world.storage.upload(&world.alice, b"one", None).await;
+        world.upload_with("one.jpg", &hash, folder).await;
+        let target = if above { above_folder } else { folder };
+        if !trashed {
+            world.trash(target).await;
+        }
+        let before = world.events.published().len();
+        let mut changing = begin(world.db.db(), world.household).await;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE m_files.nodes SET {change} WHERE id = $1"
+        )))
+        .bind(target)
+        .execute(changing.conn())
+        .await
+        .unwrap();
+        let request = SyncRequest::folder(folder);
+
+        let commit = async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            changing.commit().await.unwrap();
+        };
+        tokio::join!(world.sync_step(&request, 500), commit);
+
+        let told: Vec<String> = world.events.published()[before..]
+            .iter()
+            .map(|event| event.type_.clone())
+            .collect();
+        let expected = if trashed { FILE_TRASHED } else { FILE_RESTORED };
+        assert_eq!(told, [expected], "above: {above}, {change}");
+    }
+}
+
+/// A file that goes to the trash on its own while the sync of its folder's restore runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn subtree_sync_tells_of_a_file_trashed_meanwhile() {
+    let world = World::new().await;
+    let folder = world.folder(world.root, "Photos").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let file = world.upload_with("one.jpg", &hash, folder).await;
+    let mut trashing = begin(world.db.db(), world.household).await;
+    sqlx::query("UPDATE m_files.nodes SET trashed_at = now() WHERE id = $1")
+        .bind(file)
+        .execute(trashing.conn())
+        .await
+        .unwrap();
+    let request = SyncRequest::folder(folder);
+
+    let commit = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        trashing.commit().await.unwrap();
+    };
+    tokio::join!(world.sync_step(&request, 500), commit);
+
+    assert_eq!(world.of_type(FILE_RESTORED).len(), 0);
+    assert_eq!(world.of_type(FILE_TRASHED).len(), 1);
+}
+
+/// While it waits, the sync holds no row, so the older change can still take any.
+#[tokio::test(flavor = "multi_thread")]
+async fn subtree_sync_holds_nothing_while_it_waits() {
+    let world = World::new().await;
+    let folder = world.folder(world.root, "Photos").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let file = world.upload_with("one.jpg", &hash, folder).await;
+    let mut older = begin(world.db.db(), world.household).await;
+    sqlx::query("SELECT pg_current_xact_id()")
+        .execute(older.conn())
+        .await
+        .unwrap();
+    let request = SyncRequest::folder(folder);
+
+    // Long enough for the sync to give up one transaction and start another.
+    let change = async {
+        tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+        // Child before parent, as a restore into a folder takes them.
+        for id in [file, folder] {
+            sqlx::query(
+                "UPDATE m_files.nodes SET version = core.next_version(version) WHERE id = $1",
+            )
+            .bind(id)
+            .execute(older.conn())
+            .await
+            .unwrap();
+        }
+        assert_eq!(world.of_type(FILE_RESTORED).len(), 0, "it waits");
+        older.commit().await.unwrap();
+    };
+    tokio::join!(world.sync_step(&request, 500), change);
+
+    assert_eq!(world.of_type(FILE_RESTORED).len(), 1);
+}
+
 #[tokio::test]
 async fn backfill_delivers_all_live_files_before_live_events() {
     let world = World::new().await;
