@@ -1771,9 +1771,15 @@ void main() {
       );
     });
 
+    test('is Sign in where the sign-in was refused', () {
+      expect(
+        action(PhotosBackupHold.signInRequired),
+        PhotosBackupMainAction.signIn,
+      );
+    });
+
     test('is none for a pause a press cannot end', () {
       for (final hold in [
-        PhotosBackupHold.signInRequired,
         PhotosBackupHold.storageFull,
         PhotosBackupHold.storageFullAccount,
         PhotosBackupHold.storageFullHousehold,

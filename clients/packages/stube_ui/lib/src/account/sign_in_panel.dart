@@ -134,6 +134,7 @@ class SignInPanel extends StatefulWidget {
     required this.onSignedIn,
     this.onCommitAccepted,
     this.canAdopt,
+    this.mismatch,
     this.isAttemptCurrent,
     this.onUseAnotherAddress,
     this.notice,
@@ -180,6 +181,9 @@ class SignInPanel extends StatefulWidget {
 
   /// Validates a completed identity before account state is adopted.
   final bool Function(Server server, SignInSucceeded result)? canAdopt;
+
+  /// What the person reads when [canAdopt] refuses; a general sentence when null.
+  final String? mismatch;
 
   /// Keeps asynchronous adoption tied to its owning route and selection.
   final bool Function()? isAttemptCurrent;
@@ -230,6 +234,7 @@ class _SignInPanelState extends State<SignInPanel> {
     final sessions = widget.sessions;
     final onSignedIn = widget.onSignedIn;
     final canAdopt = widget.canAdopt;
+    final mismatch = widget.mismatch;
     final isAttemptCurrent = widget.isAttemptCurrent;
     final onCommitAccepted = widget.onCommitAccepted;
     bool current() =>
@@ -261,7 +266,9 @@ class _SignInPanelState extends State<SignInPanel> {
       switch (result) {
         case final SignInSucceeded done:
           if (canAdopt != null && !canAdopt(server, done)) {
-            said = "That sign-in didn't match this account. Nothing was kept.";
+            said =
+                mismatch ??
+                "That sign-in didn't match this account. Nothing was kept.";
             break;
           }
           flow.keep(attempt);

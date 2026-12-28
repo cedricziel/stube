@@ -19,6 +19,7 @@ import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/first_run_launcher.dart';
 import 'package:photos/backup/native_uploads.dart';
+import 'package:photos/backup/run_progress.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_page.dart';
@@ -27,6 +28,7 @@ import 'package:photos/signed_in_screen.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/support/fake_native_uploads.dart';
 import 'support/app_fixture.dart';
@@ -103,6 +105,41 @@ base class _SpyBackup extends PhotosBackup {
 
   @override
   Future<void> backUpOnOpen() async => opens++;
+
+  var runs = 0;
+
+  @override
+  Future<PhotosBackUpNow> backUpNow() async {
+    runs++;
+    return PhotosBackUpNow.started;
+  }
+
+  RunObserver? _observer;
+
+  @override
+  void attach(RunObserver? observer) {
+    _observer = observer;
+    super.attach(observer);
+  }
+
+  /// A run of this backup ends because the sign-in was refused.
+  void endSignedOut() => _observer?.call(
+    const RunProgress(
+      runId: 1,
+      phase: RunPhase.ended,
+      itemsFound: 0,
+      itemsTotal: 0,
+      itemsDone: 0,
+      itemsSkipped: 0,
+      itemsFailed: 0,
+      itemsWaiting: 0,
+      itemsActive: 0,
+      bytesDone: 0,
+      bytesTotal: null,
+      alreadyBackedUp: null,
+      stopReason: 'sign-in-required',
+    ),
+  );
 
   /// A close that waits for this, when set.
   Completer<void>? closeGate;
@@ -1370,6 +1407,139 @@ void main() {
       },
     );
   });
+  group('signing in again from the backup screen', () {
+    final made = <_SpyBackup>[];
+    late FakeBrowser browser;
+
+    setUp(made.clear);
+
+    final signIn = find.byKey(const ValueKey('photos-backup-sign-in'));
+    final inDialog = find.descendant(
+      of: find.byType(SignInPanel),
+      matching: find.widgetWithText(FilledButton, 'Sign in'),
+    );
+
+    /// The Backup screen of Alex, paused because a run was refused the sign-in.
+    Future<void> paused(WidgetTester tester, {String? signedInAs}) async {
+      browser = FakeBrowser()..answer = FakeBrowser.approveOwn;
+      final identity = FakeServer(
+        JsonWebKey.generate('RS256', keyBitLength: 2048),
+        signedInSubject: signedInAs,
+      )..browser = browser;
+      await arrange(tester);
+      await tester.runAsync(() => enrol(alex));
+      await start(
+        tester,
+        identity.client,
+        browser: browser,
+        backupBuilder: (session, isCurrent) {
+          final backup = _SpyBackup(
+            session: session,
+            directories: AccountDirectories(phone.accounts),
+            httpClient: silentNetwork(),
+            isCurrent: isCurrent,
+          );
+          made.add(backup);
+          return backup;
+        },
+      );
+      await openBackup(tester);
+      made.single.endSignedOut();
+      await tester.pumpAndSettle();
+      expect(tester.widget(signIn), isA<FilledButton>());
+    }
+
+    testWidgets('signs in here, keeps the page and starts one run on the new '
+        'sign-in', (tester) async {
+      await paused(tester);
+      final page = tester.state(find.byType(PhotosBackupPage));
+
+      await tester.tap(signIn);
+      await tester.tap(signIn, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(SignInPanel), findsOneWidget);
+      expect(find.text('Sign in again to carry on backing up'), findsOneWidget);
+      await tester.tap(inDialog);
+      await settle(tester, done: () => made.length == 2 && made.last.runs > 0);
+
+      expect(
+        identical(tester.state(find.byType(PhotosBackupPage)), page),
+        isTrue,
+      );
+      expect(made.first.runs, 0);
+      expect(made.first.closes, 1);
+      expect(made.last.runs, 1);
+      expect(signIn, findsNothing);
+    });
+
+    testWidgets('a cancelled sign-in runs nothing and leaves the button', (
+      tester,
+    ) async {
+      await paused(tester);
+
+      await tester.tap(signIn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Cancel sign-in'));
+      await tester.pumpAndSettle();
+
+      expect(made.single.runs, 0);
+      expect(made.single.closes, 0);
+      expect(tester.widget<FilledButton>(signIn).onPressed, isNotNull);
+    });
+
+    testWidgets('a sign-in the app cannot open yet leaves the button', (
+      tester,
+    ) async {
+      await paused(tester);
+      await tester.tap(signIn);
+      await tester.pumpAndSettle();
+      final panel = tester.widget<SignInPanel>(find.byType(SignInPanel));
+      final next = AccountSession(
+        record: alex.record,
+        server: alex.server,
+        tokens: alex.tokens,
+      );
+
+      // Something else is being saved when the new sign-in arrives.
+      panel.flow.hold(true);
+      panel.onSignedIn(next);
+      await tester.pumpAndSettle();
+      panel.flow.hold(false);
+      await tester.pumpAndSettle();
+
+      expect(made.single.runs, 0);
+      expect(tester.widget<FilledButton>(signIn).onPressed, isNotNull);
+    });
+
+    testWidgets('another account is refused with what to do', (tester) async {
+      await paused(tester, signedInAs: 'stube:identity:account:someone-else');
+
+      await tester.tap(signIn);
+      await tester.pumpAndSettle();
+      await tester.tap(inDialog);
+      await settle(
+        tester,
+        done: () => find
+            .textContaining('That was a different account')
+            .evaluate()
+            .isNotEmpty,
+      );
+
+      expect(
+        find.text(
+          'That was a different account. Sign in as ${alex.record.name} to '
+          'carry on this phone’s backup.',
+        ),
+        findsOneWidget,
+      );
+      expect(made.single.runs, 0);
+      expect(made.single.closes, 0);
+      await tester.tap(find.byTooltip('Cancel sign-in'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(signIn).onPressed, isNotNull);
+    });
+  });
+
   group('the system schedule of the automatic choice', () {
     const channel = MethodChannel(BackgroundTasks.channelName);
     late List<String> asked;
@@ -1474,6 +1644,123 @@ void main() {
       }
 
       expect(asked, ['schedule', 'cancel']);
+    });
+
+    for (final chosen in [true, false]) {
+      testWidgets('after the app signs the account out and the same person '
+          'signs in, the schedule follows the saved choice: $chosen', (
+        tester,
+      ) async {
+        final browser = FakeBrowser()..answer = FakeBrowser.approveOwn;
+        final identity = FakeServer(
+          JsonWebKey.generate('RS256', keyBitLength: 2048),
+        )..browser = browser;
+        await arrange(tester);
+        chooseAutomatic(alex);
+        if (!chosen) {
+          final scope = backupScopeFor(
+            alex.record.server,
+            alex.record.accountId,
+          );
+          await tester.runAsync(
+            () =>
+                AutomaticBackupSwitch(durableOf(alex), scope).write(on: false),
+          );
+        }
+        final before = chosen ? 'schedule' : 'cancel';
+        await start(
+          tester,
+          identity.client,
+          browser: browser,
+          backgroundTasks: BackgroundTasks(),
+        );
+        for (var i = 0; i < 80 && asked.isEmpty; i++) {
+          await real_(tester, const Duration(milliseconds: 25));
+        }
+        expect(asked, [before]);
+        sessionsMade.sessions.remove(bea);
+
+        final screen = tester.widget<SignedInScreen>(
+          find.byType(SignedInScreen),
+        );
+        unawaited(screen.onAuthenticationFailure!(screen.session));
+        final signIn = find.widgetWithText(FilledButton, 'Sign in');
+        await settle(tester, done: () => signIn.evaluate().isNotEmpty);
+        for (var i = 0; i < 40 && asked.length < 2; i++) {
+          await real_(tester, const Duration(milliseconds: 25));
+        }
+        expect(asked, [before, 'cancel']);
+        asked.clear();
+
+        await tester.tap(signIn);
+        await settle(
+          tester,
+          done: () => find.byType(SignedInScreen).evaluate().isNotEmpty,
+        );
+        for (var i = 0; i < 80 && asked.isEmpty; i++) {
+          await real_(tester, const Duration(milliseconds: 25));
+        }
+        await real_(tester, const Duration(milliseconds: 100));
+
+        expect(asked, [before]);
+      });
+    }
+
+    testWidgets('signing in again in place never takes the schedule back', (
+      tester,
+    ) async {
+      final browser = FakeBrowser()..answer = FakeBrowser.approveOwn;
+      final identity = FakeServer(
+        JsonWebKey.generate('RS256', keyBitLength: 2048),
+      )..browser = browser;
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/photos/v1/timeline/buckets') {
+          return http.Response(
+            jsonEncode({'buckets': <Object>[]}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        final copy = http.Request(request.method, request.url)
+          ..headers.addAll(request.headers)
+          ..bodyBytes = request.bodyBytes;
+        return http.Response.fromStream(await identity.client.send(copy));
+      });
+      await arrange(tester);
+      chooseAutomatic(alex);
+      await start(
+        tester,
+        client,
+        browser: browser,
+        realLibrary: true,
+        backgroundTasks: BackgroundTasks(),
+      );
+      for (var i = 0; i < 80 && asked.isEmpty; i++) {
+        await real_(tester, const Duration(milliseconds: 25));
+      }
+      final before = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .session;
+
+      tester
+          .widget<PhotosLibraryScreen>(find.byType(PhotosLibraryScreen))
+          .onReauthenticate!();
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await settle(
+        tester,
+        done: () =>
+            find.text('Sign in again to view your library').evaluate().isEmpty,
+      );
+      for (var i = 0; i < 80 && asked.length < 2; i++) {
+        await real_(tester, const Duration(milliseconds: 25));
+      }
+
+      final after = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .session;
+      expect(identical(after, before), isFalse, reason: 'a new session');
+      expect(asked, isNot(contains('cancel')));
     });
 
     testWidgets('an_android_phone_is_asked_without_being_told_how', (

@@ -19,10 +19,13 @@ import 'package:photos/backup/backup_policy.dart' show CellularUse, NetworkLink;
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run.dart';
 import 'package:photos/backup/current_household.dart';
+import 'package:photos/backup/first_run_launcher.dart';
 import 'package:photos/backup/foreground_backup.dart';
+import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/phone_albums.dart';
+import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/screen_awake.dart';
 import 'package:photos/photos_backup_automatic_tile.dart';
 import 'package:photos/photos_backup_composition.dart';
@@ -54,6 +57,51 @@ final class _Screen implements ScreenAwake {
 
   @override
   Future<void> keepOn({required bool on}) async => asked.add(on);
+}
+
+/// A backup whose run was refused the sign-in, when told so.
+base class _Refused extends PhotosBackup {
+  _Refused({
+    required super.session,
+    required super.directories,
+    required super.httpClient,
+  }) : super(isCurrent: _always, onAuthenticationFailure: _ignore);
+
+  static bool _always() => true;
+  static Future<void> _ignore(Object _) async {}
+
+  RunObserver? _observer;
+
+  /// When set, a press is only counted and ends as the test says.
+  Completer<PhotosBackUpNow>? press;
+  var presses = 0;
+
+  @override
+  Future<PhotosBackUpNow> backUpNow() {
+    presses++;
+    return press?.future ?? super.backUpNow();
+  }
+
+  @override
+  void attach(RunObserver? observer) => _observer = observer;
+
+  void end() => _observer?.call(
+    const RunProgress(
+      runId: 1,
+      phase: RunPhase.ended,
+      itemsFound: 0,
+      itemsTotal: 0,
+      itemsDone: 0,
+      itemsSkipped: 0,
+      itemsFailed: 0,
+      itemsWaiting: 0,
+      itemsActive: 0,
+      bytesDone: 0,
+      bytesTotal: null,
+      alreadyBackedUp: null,
+      stopReason: 'sign-in-required',
+    ),
+  );
 }
 
 void main() {
@@ -125,6 +173,156 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await closeWorld(tester);
     }
+  });
+
+  group('after signing in again', () {
+    final button = find.byKey(const ValueKey('photos-backup-sign-in'));
+
+    _Refused refusedBackup() => _Refused(
+      session: w.session,
+      directories: w.directories,
+      httpClient: MockClient((_) async => http.Response('{}', 500)),
+    );
+
+    /// The page paused for the sign-in on [first]. As in the app, signing in gives the same page
+    /// the backup of the new sign-in, [next].
+    Future<void> paused(
+      WidgetTester tester,
+      _Refused first, {
+      PhotosBackup? next,
+      Future<bool> Function()? signIn,
+    }) async {
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final bound = ValueNotifier<PhotosBackup>(first);
+      addTearDown(bound.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: ValueListenableBuilder<PhotosBackup>(
+            valueListenable: bound,
+            builder: (context, backup, _) => PhotosBackupPage(
+              key: ValueKey(w.scope.account),
+              resolve: () => resolveBackupEnrollment(
+                durable: w.directories.durableFor(
+                  backupWorldOrigin,
+                  backupWorldAccount,
+                ),
+                scope: w.scope,
+                openLedger: openExistingBackupLedger,
+              ),
+              backup: backup,
+              screen: _Screen(),
+              onSignIn:
+                  signIn ??
+                  () async {
+                    bound.value = next!;
+                    return true;
+                  },
+            ),
+          ),
+        ),
+      );
+      await untilShown(tester, _backUpNow, 'the status');
+      first.end();
+      await untilShown(tester, button, 'the sign-in pause');
+    }
+
+    pageTest('the run keeps the network rule: the card says it waits for '
+        'Wi-Fi, not for a sign-in', (tester) async {
+      final refused = refusedBackup();
+      final next = w.makeBackup();
+      await tester.runAsync(() => w.register(next));
+      w.link = NetworkLink.cellular;
+      await paused(tester, refused, next: next);
+
+      await tester.tap(button);
+
+      await untilShown(tester, find.text('Waiting for Wi-Fi'), 'the run');
+      expect(button, findsNothing);
+      expect(find.textContaining('Sign in'), findsNothing);
+      unawaited(refused.close());
+    });
+
+    pageTest('a sign-in that fails with an error leaves the button usable', (
+      tester,
+    ) async {
+      await tester.runAsync(() => w.register(w.makeBackup()));
+      final refused = refusedBackup();
+      await paused(
+        tester,
+        refused,
+        signIn: () async => throw StateError('no browser'),
+      );
+
+      await tester.tap(button);
+      await tester.pump();
+
+      expect(tester.takeException(), isStateError);
+      expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+      unawaited(refused.close());
+    });
+
+    pageTest('a press still out on the old sign-in says and changes nothing', (
+      tester,
+    ) async {
+      await tester.runAsync(() => w.register(w.makeBackup()));
+      final refused = refusedBackup()..press = Completer();
+      final next = refusedBackup()..press = Completer();
+      await paused(tester, refused, next: next);
+
+      await tester.tap(_backUpNow);
+      await tester.tap(button);
+      await until(tester, () => next.presses == 1, 'the run after sign-in');
+      refused.press!.completeError(
+        const FirstRunRefused(FirstRunRefusal.cancelled),
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pump();
+
+      expect(find.textContaining('stopped when you left'), findsNothing);
+      expect(tester.widget<ButtonStyleButton>(_backUpNow).onPressed, isNull);
+      expect(next.presses, 1);
+      next.press!.complete(PhotosBackUpNow.started);
+      unawaited(refused.close());
+      unawaited(next.close());
+    });
+
+    pageTest('a backup that already goes is not reported to the person who '
+        'only signed in', (tester) async {
+      final refused = refusedBackup();
+      final next = w.makeBackup();
+      await tester.runAsync(() => w.register(next));
+      await paused(tester, refused, next: next);
+      final other = await tester.runAsync(
+        () => BackupRun.tryStart(
+          backupLockFile(
+            w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          ),
+        ),
+      );
+
+      await tester.tap(button);
+      await until(
+        tester,
+        () => next.launcher.state.result is RunNotStarted && !next.busy,
+        'the run that found another one going',
+      );
+      await tester.pump();
+
+      expect(find.textContaining('Another backup'), findsNothing);
+
+      // A press of their own is still answered.
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.textContaining('Another backup is already running'),
+        'the reason',
+      );
+      await tester.runAsync(other!.finish);
+      unawaited(refused.close());
+    });
   });
 
   group('while another backup holds the lock', () {

@@ -52,6 +52,7 @@ class PhotosBackupPage extends StatefulWidget {
     this.readReports,
     this.now = DateTime.now,
     this.overdueNotice,
+    this.onSignIn,
     super.key,
     this.screen = const MethodChannelScreenAwake(),
   });
@@ -71,6 +72,11 @@ class PhotosBackupPage extends StatefulWidget {
 
   /// The current time.
   final DateTime Function() now;
+
+  /// Signs the same account in again. It completes false when that did not happen; on true the
+  /// caller rebuilds the page with the new sign-in's [backup], which then backs up. Null offers
+  /// no sign-in.
+  final Future<bool> Function()? onSignIn;
 
   /// What says that automatic backup is overdue, shown above "Back up now"; null for nothing.
   final Widget? overdueNotice;
@@ -128,21 +134,88 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     }
   }
 
+  // Whether the person is signing in again from here.
+  var _signingIn = false;
+  // Whether the next backup the page is given is the one to start after that sign-in.
+  var _runWhenRebound = false;
+  // Whether the run going was started by signing in, not by a press for a backup: that another
+  // one goes already is then nothing to tell.
+  var _runAfterSignIn = false;
+
   @override
   void initState() {
     super.initState();
-    _runStates = widget.backup?.launcher.states.listen(_runChanged);
-    widget.backup?.startWait.addListener(_startWaitChanged);
-    widget.backup?.endsWhenLeft.addListener(_leavingChanged);
-    widget.backup?.openRunning.addListener(_openRunChanged);
-    if (widget.backup?.automatic case final automatic?) {
+    _listen(widget.backup);
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_look());
+  }
+
+  // A new sign-in of the same account brings a new backup; the page stays where it is.
+  @override
+  void didUpdateWidget(PhotosBackupPage old) {
+    super.didUpdateWidget(old);
+    if (identical(old.backup, widget.backup)) return;
+    _unlisten(old.backup);
+    _listen(widget.backup);
+    // Nothing pressed from here on may reach the old one.
+    _settings = null;
+    _starting = false;
+    _signingIn = false;
+    _notice = null;
+    final run = _runWhenRebound;
+    _runWhenRebound = false;
+    unawaited(
+      _look().then((_) {
+        if (run && mounted) unawaited(_backUpNow(afterSignIn: true));
+      }),
+    );
+  }
+
+  void _listen(PhotosBackup? backup) {
+    _runStates = backup?.launcher.states.listen(_runChanged);
+    backup?.startWait.addListener(_startWaitChanged);
+    backup?.endsWhenLeft.addListener(_leavingChanged);
+    backup?.openRunning.addListener(_openRunChanged);
+    if (backup?.automatic case final automatic?) {
       automatic.on.addListener(_leavingChanged);
       automatic.scheduleFailure.addListener(_leavingChanged);
       unawaited(automatic.read());
     }
-    _noteEnd(widget.backup?.launcher.state);
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_look());
+    _noteEnd(backup?.launcher.state);
+  }
+
+  void _unlisten(PhotosBackup? backup) {
+    unawaited(_runStates?.cancel());
+    backup?.startWait.removeListener(_startWaitChanged);
+    backup?.endsWhenLeft.removeListener(_leavingChanged);
+    backup?.openRunning.removeListener(_openRunChanged);
+    if (backup?.automatic case final automatic?) {
+      automatic.on.removeListener(_leavingChanged);
+      automatic.scheduleFailure.removeListener(_leavingChanged);
+    }
+    backup?.attach(null);
+  }
+
+  Future<void> _signIn() async {
+    final signIn = widget.onSignIn;
+    if (signIn == null || _signingIn) return;
+    setState(() => _signingIn = true);
+    _runWhenRebound = true;
+    final backup = widget.backup;
+    var signedIn = false;
+    try {
+      signedIn = await signIn();
+    } on Object catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+    } finally {
+      // A new sign-in rebinds the page, which takes it from there.
+      if (!signedIn && mounted && identical(backup, widget.backup)) {
+        _runWhenRebound = false;
+        setState(() => _signingIn = false);
+      }
+    }
   }
 
   // The person may have changed in the settings what the app may read.
@@ -159,7 +232,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   void _runChanged(FirstRunState state) {
     if (!mounted) return;
     setState(() {
-      if (state.result is RunNotStarted && _notice == null) {
+      if (state.result is RunNotStarted &&
+          _notice == null &&
+          !_runAfterSignIn) {
         _notice = const _Notice(
           'Another backup is already running on this phone. '
           'Press “Back up now” once it has finished.',
@@ -536,9 +611,12 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     }
   }
 
-  Future<void> _backUpNow() async {
+  Future<void> _backUpNow({bool afterSignIn = false}) async {
     final backup = widget.backup;
     if (backup == null || _starting) return;
+    _runAfterSignIn = afterSignIn;
+    // False once a new sign-in has taken the page over: how this press ends is then nobody's.
+    bool current() => mounted && identical(backup, widget.backup);
     setState(() {
       _starting = true;
       _notice = null;
@@ -548,14 +626,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       await backup.backUpNow();
     } on OnboardingAccessBroadened {
       // More can be read than the person confirmed: they are asked again.
-      if (!mounted) return;
+      if (!current()) return;
       setState(() => _starting = false);
       return _openSetup();
     } on Object catch (error) {
       // The status itself says that the server could not be reached.
       if (!_isUnreachable(error)) notice = _launchNotice(error);
     }
-    if (!mounted) return;
+    if (!current()) return;
     setState(() {
       _starting = false;
       _notice = notice ?? _notice;
@@ -566,7 +644,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final backup = widget.backup;
     final pressed = backup?.stopCount;
     await _controller?.retryFailed();
-    if (!mounted) return;
+    if (!mounted || !identical(backup, widget.backup)) return;
     if (backup != null && backup.stopCount != pressed) {
       // The app went to the background while the items were put back: the press is over.
       setState(() {
@@ -762,6 +840,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                     : _showBackupSettings,
                 onFinishSetup: _openSetup,
                 onOpenSettings: _goToSettings,
+                onSignIn: widget.onSignIn == null ? null : _signIn,
+                signingIn: _signingIn,
                 screenStaysOn: staysOn,
                 endsWhenLeft: backup.endsWhenLeft.value,
                 overdueNotice: widget.overdueNotice,
@@ -1011,6 +1091,8 @@ class _BackupBar extends StatelessWidget {
     required this.onSettings,
     required this.onFinishSetup,
     required this.onOpenSettings,
+    required this.onSignIn,
+    required this.signingIn,
     required this.screenStaysOn,
     required this.endsWhenLeft,
     required this.overdueNotice,
@@ -1032,6 +1114,8 @@ class _BackupBar extends StatelessWidget {
   final VoidCallback? onSettings;
   final VoidCallback onFinishSetup;
   final VoidCallback onOpenSettings;
+  final VoidCallback? onSignIn;
+  final bool signingIn;
   final bool screenStaysOn;
   final bool endsWhenLeft;
   final Widget? overdueNotice;
@@ -1046,17 +1130,26 @@ class _BackupBar extends StatelessWidget {
       return FilledButton(key: key, onPressed: onPressed, child: label);
     }
     final quiet = TextButton(key: key, onPressed: onPressed, child: label);
-    if (main == PhotosBackupMainAction.none) {
+    final signIn = onSignIn;
+    if (main == PhotosBackupMainAction.none ||
+        main == PhotosBackupMainAction.signIn && signIn == null) {
       return quiet;
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        FilledButton(
-          key: const ValueKey('photos-backup-allow'),
-          onPressed: onOpenSettings,
-          child: const Text('Open Settings'),
-        ),
+        if (main == PhotosBackupMainAction.signIn)
+          FilledButton(
+            key: const ValueKey('photos-backup-sign-in'),
+            onPressed: signingIn ? null : signIn,
+            child: const Text('Sign in'),
+          )
+        else
+          FilledButton(
+            key: const ValueKey('photos-backup-allow'),
+            onPressed: onOpenSettings,
+            child: const Text('Open Settings'),
+          ),
         quiet,
       ],
     );
