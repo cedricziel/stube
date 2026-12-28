@@ -25,6 +25,7 @@ class HouseholdSwitcher extends StatefulWidget {
     required this.openMembers,
     required this.onSignInAgain,
     required this.onAuthenticationFailure,
+    this.compact = false,
     super.key,
   });
 
@@ -45,6 +46,10 @@ class HouseholdSwitcher extends StatefulWidget {
 
   /// Ends the session once the server confirms its sign-in was revoked.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// Only the household's name, as a button when there is another to choose, for a top line.
+  /// Nothing shows while the households can't be read; Settings says why.
+  final bool compact;
 
   @override
   State<HouseholdSwitcher> createState() => _HouseholdSwitcherState();
@@ -231,6 +236,30 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     _notice = stay == null ? reason : "$reason You're still in $stay.";
   }
 
+  Widget _name(List<MyHousehold>? households) {
+    final name = _current?.name;
+    if (name == null) return const SizedBox.shrink();
+    final text = Text(name, maxLines: 1, overflow: TextOverflow.ellipsis);
+    if ((households?.length ?? 0) < 2) return text;
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Tooltip(
+        message: 'Switch household',
+        child: TextButton(
+          onPressed: _switching ? null : _choose,
+          style: touchTarget(),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Flexible(child: text),
+              const StubeIcon('chevron-down'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -239,7 +268,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     final notice = _notice;
     final retrying = _failedTarget;
     final Widget row;
-    if (households == null && problem != null) {
+    if (widget.compact) {
+      row = _name(households);
+    } else if (households == null && problem != null) {
       row = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -286,7 +317,8 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         row,
-        if (_current case final current? when _problem == null && !_switching)
+        if (_current case final current?
+            when !widget.compact && _problem == null && !_switching)
           StubeValueTile(
             title: 'Household members',
             value: 'People and roles',

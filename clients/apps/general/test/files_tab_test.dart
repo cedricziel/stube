@@ -20,6 +20,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 import 'support/household_server.dart';
 import 'support/webview_platform.dart';
 
@@ -132,6 +133,7 @@ void main() {
       done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
       what: 'the signed-in shell',
     );
+    await leaveHome(tester);
   }
 
   /// Lets short animations run. Not `pumpAndSettle`: a loading spinner would run the clock past
@@ -199,7 +201,7 @@ void main() {
   );
 
   Future<void> openSettings(WidgetTester tester) async {
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await settle(
       tester,
       done: () => find.text('Household').evaluate().isNotEmpty,

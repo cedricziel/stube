@@ -17,6 +17,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 import 'support/household_server.dart';
 import 'support/webview_platform.dart';
 
@@ -120,6 +121,7 @@ void main() {
       done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
       what: 'the signed-in shell',
     );
+    await leaveHome(tester);
   }
 
   Future<void> idle(WidgetTester tester) async {
@@ -168,11 +170,6 @@ void main() {
         ),
       );
 
-  Finder inBar(String label) => find.descendant(
-    of: find.byType(NavigationBar),
-    matching: find.text(label),
-  );
-
   Future<void> deliver(WidgetTester tester, String link) async {
     links.offer(link);
     await tester.pump();
@@ -186,7 +183,7 @@ void main() {
   );
 
   Future<void> openModulesScreen(WidgetTester tester) async {
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await settle(
       tester,
       done: () => find.text('Modules').evaluate().isNotEmpty,
@@ -196,7 +193,7 @@ void main() {
   }
 
   Future<void> switchToCabin(WidgetTester tester) async {
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await settle(
       tester,
       done: () => find.text('Household').evaluate().isNotEmpty,
@@ -247,7 +244,7 @@ void main() {
       expect(find.text('Modules'), findsNothing);
       expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        0,
+        1,
       );
       expect(page(), same(original));
       expect(server.resolves, isEmpty);
@@ -511,7 +508,13 @@ void main() {
     await idle(tester);
 
     expect(routePushes(), isEmpty);
-    expect(find.byType(SnackBar).evaluate().where((_) => true), isEmpty);
+    expect(find.text('Switched to Cabin'), findsOneWidget);
+    // Nothing waits behind it either.
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .removeCurrentSnackBar();
+    await tester.pump();
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets(
@@ -541,7 +544,7 @@ void main() {
       done: () => server.resolves.isNotEmpty,
       what: 'the link to be resolved',
     );
-    await tester.tap(inBar('Settings'));
+    await chooseSettings(tester);
     await settle(
       tester,
       done: () => find.text('Sign out').evaluate().isNotEmpty,
@@ -919,6 +922,12 @@ void main() {
 
       expect(routePushes(), isEmpty);
       expect(launched, isEmpty);
+      expect(find.text('Switched to Cabin'), findsOneWidget);
+      // Nothing waits behind it either.
+      tester
+          .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+          .removeCurrentSnackBar();
+      await tester.pump();
       expect(find.byType(SnackBar), findsNothing);
     });
 
@@ -936,7 +945,7 @@ void main() {
         done: () => server.resolves.isNotEmpty,
         what: 'the link to be resolved',
       );
-      await tester.tap(inBar('Settings'));
+      await chooseSettings(tester);
       await settle(
         tester,
         done: () => find.text('Sign out').evaluate().isNotEmpty,

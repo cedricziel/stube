@@ -31,6 +31,7 @@ import '../checked_copy.dart';
 import '../connect_phone_page.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
+import '../home/home_page.dart';
 import '../household_members_page.dart';
 import '../household_search_page.dart';
 import '../household_switcher.dart';
@@ -168,6 +169,9 @@ class ModuleShell extends StatefulWidget {
 }
 
 const _settingsId = 'settings';
+
+/// Home's id among the tabs; no module id can hold a colon.
+const _homeId = ':home';
 const _filesId = 'files';
 
 /// Modules that can run in the embedded web host.
@@ -183,7 +187,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   Route<void>? _linkRoute;
   NavigatorState? _navigator;
   StubeProblem? _problem;
-  String _open = _settingsId;
+  String _open = _homeId;
   int _generation = 0;
   int _linkRun = 0;
   int _intakeRun = 0;
@@ -1705,7 +1709,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           _switching = null;
           _modules.value = null;
           _problem = null;
-          _open = _settingsId;
+          _open = _homeId;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1791,12 +1795,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         : moduleDestinations(_modules.value!);
     var turnedOff = '';
     var open = _open;
-    if (open != _settingsId && !found.any((m) => m.id == open)) {
+    if (open != _homeId &&
+        open != _settingsId &&
+        !found.any((m) => m.id == open)) {
       final gone = before?.where((m) => m.id == open);
       turnedOff = gone == null || gone.isEmpty ? '' : gone.first.name;
-      open = found.isEmpty ? _settingsId : found.first.id;
-    } else if (before == null && found.isNotEmpty) {
-      open = found.first.id;
+      open = _homeId;
     }
     _modules.value = items;
     // A module that is no longer a destination (turned off) leaves no web page behind.
@@ -1905,9 +1909,6 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         onSignInAgain: widget.onSignInAgain,
         onAuthenticationFailure: _endSession,
       ),
-      intro: modules.isEmpty
-          ? 'No apps are turned on for this household.'
-          : null,
       extra: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -1966,20 +1967,70 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         ],
       ),
     );
-    // A bar needs two destinations; a household with no apps has only Settings to show.
-    if (modules.isEmpty) return _coverDuringAccountChange(settings);
     final byId = {for (final module in items) module.id: module};
     final covered = _signingOut || _switching != null;
     bool hosted(ModuleDestination module) =>
         widget.loadHostPage != null && _webModules.contains(module.id);
     bool native(ModuleDestination module) =>
         widget.nativeModules.containsKey(module.id);
-    if (_open != _settingsId && widget.nativeModules.containsKey(_open)) {
+    if (widget.nativeModules.containsKey(_open)) {
       _visitedNative.add(_open);
     }
     bool visited(ModuleDestination module) =>
         native(module) && _visitedNative.contains(module.id);
+    final account = widget.session.record;
+    final bell = [
+      if (_notices case final notices?)
+        NotificationsBell(
+          unread: notices.unread,
+          onPressed: _openNotices,
+          onShownAgain: () => unawaited(notices.count(throttled: true)),
+        ),
+    ];
+    final home = HomePage(
+      name: account.name?.trim() ?? '',
+      now: widget.now,
+      household: HouseholdSwitcher(
+        // A switch starts the row over, even when no frame was drawn in between.
+        key: ValueKey((account.accountKey, widget.session.tokens.household)),
+        compact: true,
+        session: widget.session,
+        httpClient: widget.httpClient,
+        switchTo: _switchHousehold,
+        openMembers: (household) => _openAccountPage(household: household),
+        onSignInAgain: widget.onSignInAgain,
+        onAuthenticationFailure: _endSession,
+      ),
+      actions: [
+        ...bell,
+        IconButton(
+          tooltip: 'Account and settings',
+          onPressed: () => _selectDestination(_settingsId),
+          icon: const StubeIcon('user'),
+        ),
+      ],
+      tiles: [
+        for (final module in modules)
+          HomeTile(
+            id: module.id,
+            label: module.name,
+            icon: module.icon,
+            onTap: () => _selectDestination(module.id),
+          ),
+        if (searchable.isNotEmpty)
+          HomeTile(
+            id: 'search',
+            label: 'Search',
+            icon: 'search',
+            onTap: _searchHousehold,
+          ),
+      ],
+      empty: modules.isEmpty
+          ? 'No apps are turned on for this household.'
+          : null,
+    );
     final destinations = <StubeDestination>[
+      StubeDestination(label: 'Home', icon: 'household', page: home),
       for (final module in modules)
         StubeDestination(
           label: module.name,
@@ -2031,18 +2082,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         page: settings,
       ),
     ];
-    final ids = [for (final module in modules) module.id, _settingsId];
+    final ids = [_homeId, for (final module in modules) module.id, _settingsId];
     final current = ids.indexOf(_open).clamp(0, ids.length - 1);
     return _coverDuringAccountChange(
       StubeScaffold(
-        actions: [
-          if (_notices case final notices?)
-            NotificationsBell(
-              unread: notices.unread,
-              onPressed: _openNotices,
-              onShownAgain: () => unawaited(notices.count(throttled: true)),
-            ),
-        ],
+        actions: bell,
+        // Home draws its own top line.
+        showBar: ids[current] != _homeId,
         destinations: destinations,
         current: current,
         onSelected: (index) => _selectDestination(ids[index]),

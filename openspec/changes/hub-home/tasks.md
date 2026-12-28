@@ -4,8 +4,8 @@ Hub only, commit scope `app-files`. One group, one PR, in this order. All test d
 
 ## 1. Home greets and leads to the apps
 
-- [ ] 1.1 Home is the first and start tab with the household, its switcher, the bell, the account, the greeting, the date and the app tiles with Search; prove with `home_test.dart::hub_opens_on_home`, `a_tile_opens_its_app_and_an_app_that_is_off_has_none`, `a_link_still_goes_to_its_target`, `home_fits_small_wide_large_and_dark` and `home_tiles_are_named_and_large_enough`.
-- [ ] 1.2 Update the "General app: Home" row in `docs/design/README.md` and check 9.1's Home half.
+- [x] 1.1 Home is the first and start tab with the household, its switcher, the bell, the account, the greeting, the date and the app tiles with Search; prove with `home_test.dart::hub_opens_on_home`, `a_tile_opens_its_app_and_an_app_that_is_off_has_none`, `a_link_still_goes_to_its_target`, `home_fits_small_wide_large_and_dark` and `home_tiles_are_named_and_large_enough`.
+- [x] 1.2 Update the "General app: Home" row in `docs/design/README.md` and check 9.1's Home half.
 
 ## 2. Recently changed files
 
