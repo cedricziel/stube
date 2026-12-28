@@ -17,6 +17,7 @@ import 'package:photos/photos_backup_automatic_tile.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/support/fake_native_uploads.dart';
+import 'support/app_fixture.dart';
 
 const _scope = AccountScope(server: 'https://home.example.org', account: 'ada');
 final _key = nativeAccountKey(_scope);
@@ -42,14 +43,21 @@ void main() {
     tasks: BackgroundTasks(),
   );
 
-  /// The file reads and writes finish on the real clock, one step at a time: give them turns.
-  Future<void> realIo(WidgetTester tester) async {
-    for (var i = 0; i < 60; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
+  bool takesFlips(WidgetTester tester) =>
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged !=
+      null;
+
+  /// The switch takes a flip once the file is read or the flip before it is applied. That ends
+  /// on the real clock, however many steps the files need: wait for it, never a number of them.
+  Future<void> applied(WidgetTester tester) async {
+    // A tap shows only with the next frame.
+    await tester.pump();
+    await settleOrFail(
+      tester,
+      done: () => takesFlips(tester),
+      what: 'the switch to take flips again',
+      timeout: const Duration(seconds: 30),
+    );
   }
 
   Future<void> show(WidgetTester tester, {String phone = 'iPhone'}) async {
@@ -61,7 +69,7 @@ void main() {
         ),
       ),
     );
-    await realIo(tester);
+    await applied(tester);
   }
 
   bool shownOn(WidgetTester tester) =>
@@ -69,7 +77,7 @@ void main() {
 
   Future<void> flip(WidgetTester tester) async {
     await tester.tap(find.byType(Switch));
-    await realIo(tester);
+    await applied(tester);
   }
 
   Future<void> submitChunk() async {
@@ -165,7 +173,7 @@ void main() {
         home: Scaffold(body: AutomaticBackupSwitchTile(control: automatic)),
       ),
     );
-    await realIo(tester);
+    await applied(tester);
 
     expect(shownOn(tester), isTrue);
     expect(
@@ -287,7 +295,7 @@ void main() {
         isNull,
         reason: 'a second flip waits for the first to be applied',
       );
-      await realIo(tester);
+      await applied(tester);
       expect(
         tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
         isNotNull,
