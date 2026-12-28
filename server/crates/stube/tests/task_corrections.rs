@@ -17,6 +17,7 @@ use uuid::Uuid;
 const SCOPES: &str = "core:read core:write tasks:read tasks:write";
 const SHOPPING: &str = "/api/tasks/v1/shopping";
 const CHORES: &str = "/api/tasks/v1/chores";
+const LISTS: &str = "/api/tasks/v1/lists";
 
 async fn setup() -> Fixture {
     Fixture::with_modules(vec![Box::new(stube_tasks::Tasks::default())]).await
@@ -461,6 +462,172 @@ async fn deletion_denied_and_retried() {
     f.stop().await;
 }
 
+fn list(f: &Fixture, user: &str, name: &str) -> Value {
+    let reply = f.rest(user, "POST", LISTS, Some(json!({"name": name})));
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    reply.body
+}
+
+fn names(f: &Fixture, user: &str) -> Vec<String> {
+    rows(f, user, LISTS)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn add_to(f: &Fixture, user: &str, list: &Value, label: &str) -> Value {
+    let body = json!({"label": label, "list_id": list["id"]});
+    let reply = f.rest(user, "POST", SHOPPING, Some(body));
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    reply.body
+}
+
+fn delete_path(row: &Value) -> String {
+    format!("{LISTS}/{}?revision={}", id(row), row["revision"])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_empty_list_parity() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let trip = list(&f, &user, "Trip");
+    let party = list(&f, &user, "Party");
+    assert_eq!(trip["deletable"], true);
+    for row in rows(&f, &user, LISTS).as_array().unwrap() {
+        assert_eq!(row["deletable"], row["legacy"].is_null(), "{row}");
+    }
+    let gone = f.rest(&user, "DELETE", &delete_path(&trip), None);
+    assert_eq!(gone.status, 200, "{}", gone.text);
+    assert_eq!(gone.body, json!({"id": trip["id"]}));
+    assert!(!names(&f, &user).contains(&"Trip".to_owned()));
+    let filtered = format!("{SHOPPING}?list_id={}", id(&trip));
+    let rename = format!("{LISTS}/{}", id(&trip));
+    for (method, target, body) in [
+        ("GET", filtered, None),
+        (
+            "POST",
+            SHOPPING.to_owned(),
+            Some(json!({"label": "Tent", "list_id": trip["id"]})),
+        ),
+        ("PUT", rename, Some(json!({"name": "Camp", "revision": 1}))),
+        ("DELETE", delete_path(&trip), None),
+    ] {
+        let missing = f.rest(&user, method, &target, body);
+        assert_eq!(missing.status, 404, "{method} {target}: {}", missing.text);
+    }
+    let deleted = f.mcp_call(
+        &agent,
+        "tasks_delete_list",
+        &json!({"id": id(&party), "revision": 0, "idempotency_key": "party"}),
+    );
+    assert_eq!(deleted.structured()["id"], party["id"], "{}", deleted.text);
+    assert!(!names(&f, &user).contains(&"Party".to_owned()));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_list_refusals() {
+    const NOT_EMPTY: &str = "urn:stube:problem:tasks:list-not-empty";
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let trip = list(&f, &user, "Trip");
+    let refused = |problem: &str| {
+        let reply = f.rest(&user, "DELETE", &delete_path(&trip), None);
+        assert_eq!(reply.status, 409, "{}", reply.text);
+        assert_eq!(reply.problem(), problem);
+    };
+    let tent = add_to(&f, &user, &trip, "Tent");
+    refused(NOT_EMPTY);
+    let tent_path = format!("{SHOPPING}/{}", id(&tent));
+    f.rest(
+        &user,
+        "PUT",
+        &format!("{tent_path}/checked"),
+        Some(json!({"checked": true, "revision": 0})),
+    );
+    refused(NOT_EMPTY);
+    let tool = f.mcp_call(
+        &agent,
+        "tasks_delete_list",
+        &json!({"id": id(&trip), "revision": 0, "idempotency_key": "full"}),
+    );
+    assert_eq!(tool.tool_problem()["type"], NOT_EMPTY, "{}", tool.text);
+    f.rest(&user, "DELETE", &format!("{tent_path}?revision=1"), None);
+    let pack = json!({"title": "Pack", "due_on": "2026-12-29", "assignee": f.account,
+        "list_id": trip["id"]});
+    assert_eq!(f.rest(&user, "POST", CHORES, Some(pack)).status, 201);
+    refused(NOT_EMPTY);
+    for row in rows(&f, &user, LISTS).as_array().unwrap() {
+        if row["legacy"].is_string() {
+            let original = f.rest(&user, "DELETE", &delete_path(row), None);
+            assert_eq!(
+                original.problem(),
+                "urn:stube:problem:tasks:default-list",
+                "{}",
+                original.text
+            );
+        }
+    }
+    let spare = list(&f, &user, "Spare");
+    let stale = format!("{LISTS}/{}?revision=9", id(&spare));
+    assert_eq!(
+        f.rest(&user, "DELETE", &stale, None).problem(),
+        "urn:stube:problem:conflict"
+    );
+    f.join_other().await;
+    let foreign = f.token("user", SCOPES, "/api", f.other);
+    let path = delete_path(&spare);
+    assert_eq!(f.rest(&foreign, "DELETE", &path, None).status, 404);
+    let remove = || f.rest_with_idempotency(&user, "DELETE", &path, None, "spare");
+    let first = remove();
+    assert_eq!(first.status, 200, "{}", first.text);
+    assert!(remove().idempotency_replayed());
+    demote(&f).await;
+    let denied = remove();
+    assert_eq!(denied.status, 403, "{}", denied.text);
+    let denied = f.mcp_call(
+        &agent,
+        "tasks_delete_list",
+        &json!({"id": id(&trip), "revision": 0, "idempotency_key": "guest"}),
+    );
+    assert_eq!(denied.tool_problem()["status"], 403, "{}", denied.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_revives_list() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let trip = list(&f, &user, "Trip");
+    let tent = add_to(&f, &user, &trip, "Tent");
+    let gone = f.rest(
+        &user,
+        "DELETE",
+        &format!("{SHOPPING}/{}?revision=0", id(&tent)),
+        None,
+    );
+    let removed = f.rest(&user, "DELETE", &delete_path(&trip), None);
+    assert_eq!(removed.status, 200, "{}", removed.text);
+    assert_eq!(undo(&f, &user, &gone.body).body, json!({"restored": 1}));
+    let lists = rows(&f, &user, LISTS);
+    let back = lists
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == trip["id"])
+        .unwrap();
+    assert_eq!(back["revision"], 2);
+    assert_eq!(
+        labels(&f, &user, &format!("{SHOPPING}?list_id={}", id(&trip))),
+        ["Tent"]
+    );
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn purge_removes_expired_deletions() {
     let f = setup().await;
@@ -475,11 +642,21 @@ async fn purge_removes_expired_deletions() {
     let old = remove(format!("{SHOPPING}/{}", id(&milk)));
     let recent = remove(format!("{SHOPPING}/{}", id(&bread)));
     let old_chore = remove(format!("{CHORES}/{}", id(&bins)));
+    // A list goes once its tasks have, 30 days after it was deleted itself.
+    let trip = list(&f, &user, "Trip");
+    let tent = add_to(&f, &user, &trip, "Tent");
+    remove(format!("{SHOPPING}/{}", id(&tent)));
+    let spare = list(&f, &user, "Spare");
+    for row in [&trip, &spare] {
+        assert_eq!(f.rest(&user, "DELETE", &delete_path(row), None).status, 200);
+    }
     let admin = sqlx::PgPool::connect(f.admin_url()).await.unwrap();
     for sql in [
         "UPDATE m_tasks.shopping_items SET deleted_at = now() - interval '31 days' WHERE label = 'Milk'",
         "UPDATE m_tasks.shopping_items SET deleted_at = now() - interval '29 days' WHERE label = 'Bread'",
         "UPDATE m_tasks.chores SET deleted_at = now() - interval '31 days'",
+        "UPDATE m_tasks.shopping_items SET deleted_at = now() - interval '31 days' WHERE label = 'Tent'",
+        "UPDATE m_tasks.lists SET deleted_at = now() - interval '31 days' WHERE name = 'Trip'",
     ] {
         sqlx::query(sql).execute(&admin).await.unwrap();
     }
@@ -495,11 +672,13 @@ async fn purge_removes_expired_deletions() {
     tx.commit().await.unwrap();
     assert_eq!(due.rows_affected(), 1, "the daily purge is scheduled");
     let count = "SELECT (SELECT count(*) FROM m_tasks.shopping_items)
-        + (SELECT count(*) FROM m_tasks.chores)";
+        + (SELECT count(*) FROM m_tasks.chores)
+        + (SELECT count(*) FROM m_tasks.lists WHERE legacy IS NULL)";
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let left: i64 = sqlx::query_scalar(count).fetch_one(&admin).await.unwrap();
-        if left == 1 {
+        // Bread and the Spare list are still within their 30 days.
+        if left == 2 {
             break;
         }
         assert!(tokio::time::Instant::now() < deadline, "{left} rows left");

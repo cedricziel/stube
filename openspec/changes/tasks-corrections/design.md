@@ -44,7 +44,7 @@ Tasks contributes search sources for `tasks/list`, `tasks/item` and `tasks/chore
 
 ### Portability, events and contracts
 
-Household exports keep their JSON files and omit deleted rows; account exports are unchanged. Tasks emits and consumes no CloudEvents. `Module` and `ModuleCtx` don't change.
+Household exports keep their JSON files and omit deleted rows; account exports are unchanged. List deletion waits for a running export, so an exported task never names a missing list. Tasks emits and consumes no CloudEvents. `Module` and `ModuleCtx` don't change.
 
 ### Migration
 
