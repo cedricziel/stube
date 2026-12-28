@@ -9,7 +9,9 @@ index. This workflow needs only contacts chosen for sharing.
 ## Goals / Non-Goals
 
 Support two independently authenticated members using a small shared book.
-Leave personal accounts and the default destination unchanged. No invitation
+Leave personal accounts and the default destination unchanged. Private books,
+whole contacts and import are in `member-address-books`, which also raises the
+limit of 2,000 contacts and replaces the first-number correction below. No invitation
 roles, search index, shared calendar infrastructure or background imports.
 
 ## Decisions
