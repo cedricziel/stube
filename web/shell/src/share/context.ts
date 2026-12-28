@@ -29,6 +29,8 @@ export interface LinkHost {
   /** `shared` when it is the title of the shared object itself, not of something in it. */
   setTitle(title: string, shared: boolean): void;
   close(): void;
+  /** Addresses the page's media worker answers; absent where there is none. */
+  readonly streamUrl?: ((path: string) => string | undefined) | undefined;
   readonly locale: string;
   readonly timeZone: string;
 }
@@ -108,6 +110,7 @@ export function createLinkContext(
     theme: host.theme,
     api: {
       mediaUrl: (path) => local(path).href,
+      ...(host.streamUrl ? { streamUrl: host.streamUrl } : {}),
       async fetch(path, init = {}) {
         local(path);
         const headers = new Headers(init.headers);

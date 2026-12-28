@@ -49,6 +49,7 @@ const NESTED = {
   api: {
     fetch: "function",
     mediaUrl: "function",
+    streamUrl: "function~",
   } satisfies Members<ModuleContext["api"]>,
   theme: {
     scheme: "string",

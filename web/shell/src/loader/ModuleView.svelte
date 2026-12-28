@@ -12,6 +12,7 @@
     context,
     onclose,
     unmountTimeoutMs = 5_000,
+    mountTimeoutMs,
     words,
   }: {
     module: ManifestModule;
@@ -20,6 +21,8 @@
     context: (signal: AbortSignal) => ModuleContext;
     onclose: () => void;
     unmountTimeoutMs?: number;
+    /** How long a mount may take before it counts as failed; without it, as long as it needs. */
+    mountTimeoutMs?: number | undefined;
     /** For a page that is not a desktop: it says when it is loading and offers no window to close. */
     words?: { loading: string; failed: string; advice: string } | undefined;
   } = $props();
@@ -30,6 +33,29 @@
   let current: { handle: MountHandle | null; abort: AbortController } | null =
     null;
 
+  /** `mounting`, or a failure after `ms`; what mounts later is ended at once. */
+  async function within(
+    mounting: Promise<MountHandle>,
+    ms: number | undefined,
+  ): Promise<MountHandle> {
+    if (ms === undefined) return mounting;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<never>((_, fail) => {
+      timer = setTimeout(() => {
+        fail(new LoadError(`${module.id} did not load in time`));
+        void mounting.then(
+          (late) => unmountWithin(late, unmountTimeoutMs),
+          () => undefined,
+        );
+      }, ms);
+    });
+    try {
+      return await Promise.race([mounting, limit]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function start(): Promise<void> {
     failure = null;
     mounted = false;
@@ -38,7 +64,10 @@
     current = mounting;
     let handle: MountHandle;
     try {
-      handle = await loader.mount(host, module, context(abort.signal));
+      handle = await within(
+        loader.mount(host, module, context(abort.signal)),
+        mountTimeoutMs,
+      );
     } catch (error) {
       console.error(error);
       abort.abort();

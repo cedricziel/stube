@@ -57,6 +57,9 @@ export interface LoaderOptions {
 const isBundle = (value: unknown): value is ModuleBundle =>
   typeof (value as Partial<ModuleBundle> | null)?.mount === "function";
 
+/** The longest a mount waits for its stylesheets. */
+const STYLES_WAIT = 5_000;
+
 export class ModuleLoader {
   /** By entry URL, so a changed bundle in a refreshed manifest is imported anew. */
   readonly #imports = new Map<string, Promise<ModuleBundle>>();
@@ -164,7 +167,15 @@ export class ModuleLoader {
           }),
       );
     root.replaceChildren(...styles, container);
-    await Promise.all(styled);
+    // A browser can leave a sheet without either event; the app is better shown than never.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all(styled),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, STYLES_WAIT);
+      }),
+    ]);
+    clearTimeout(timer);
     return bundle.mount(container, ctx);
   }
 }

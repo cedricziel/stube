@@ -18,7 +18,7 @@ interface Asked {
 }
 
 /** A page: answers with a token for its own nonce, and keeps what the worker tells it. */
-function page(nonce: string, token: () => string) {
+function page(nonce: string, token: () => string | null) {
   const told: unknown[] = [];
   const asked: Asked[] = [];
   return {
@@ -90,7 +90,7 @@ function worker(
     });
     return { response: answered && (await answered), signal };
   }
-  return { request, fetch, listeners };
+  return { request, fetch, listeners, claim: self.clients.claim };
 }
 
 describe("media worker", () => {
@@ -174,7 +174,7 @@ describe("media worker", () => {
   it("holds_no_token_between_requests", async () => {
     let token = "first";
     const owner = page(NONCE, () => token);
-    const { request, fetch, listeners } = worker([owner]);
+    const { request, fetch } = worker([owner]);
     await request(ADDRESS);
     token = "renewed";
     await request(ADDRESS);
@@ -182,8 +182,22 @@ describe("media worker", () => {
     expect(fetch.mock.calls[1]?.[1].headers).toEqual({
       authorization: "Bearer renewed",
     });
-    expect(listeners.has("message")).toBe(false);
     expect(SOURCE).not.toMatch(/caches|indexedDB|localStorage/);
+  });
+
+  it("takes_over_a_page_that_asks_and_nothing_else", async () => {
+    const { listeners, claim } = worker([]);
+    const waited: Promise<unknown>[] = [];
+    const told = (data: unknown) =>
+      listeners.get("message")?.({
+        data,
+        waitUntil: (done: Promise<unknown>) => waited.push(done),
+      });
+    told({ token: "x" });
+    expect(claim).not.toHaveBeenCalled();
+    told("stube-claim");
+    await Promise.all(waited);
+    expect(claim).toHaveBeenCalledOnce();
   });
 
   it("without_a_page_that_owns_the_address_it_requests_nothing", async () => {
@@ -196,6 +210,12 @@ describe("media worker", () => {
       expect(fetch).not.toHaveBeenCalled();
       vi.useRealTimers();
     }
+  });
+
+  it("a_page_without_a_token_is_answered_at_once_and_nothing_is_asked", async () => {
+    const { request, fetch } = worker([page(NONCE, () => null)]);
+    expect((await request(ADDRESS)).response?.status).toBe(503);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("one_pages_token_never_serves_another", async () => {

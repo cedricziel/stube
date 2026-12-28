@@ -65,6 +65,8 @@ export default defineConfig({
 
 Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded. Download individual files and managed folder ZIPs with `ctx.objects.save?.(id)` when the host has it (folder ZIPs also require `ctx.objects.folderArchives` from web contract 1.4). The Hub app opens its own save dialog and returns `{ saved }`, false on cancel, with no bytes in the page. A browser without a save host uses `ctx.api.fetch`.
 
+A view link (`session.kind === "link"`) signs requests in the page, which a media element's own are not. There, play from `ctx.api.streamUrl?.(path)` (web contract 1.5) when it answers an address, and keep the bounded read otherwise. Use it for playback only: save a file with `ctx.api.fetch`. The share page serves those addresses from its media worker (client-architecture D27); hosts whose `mediaUrl` already authorizes leave `streamUrl` out.
+
 A module UI that sends files uses `@stube/upload` (`createUpload`, `appendAll`, `hashInWorker`), never its own copy and never another module's.
 For a retry with a saved idempotency key, use `startUpload` and check its `completion` before sending bytes again.
 

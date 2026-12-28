@@ -153,6 +153,7 @@ describe("Link mode", () => {
   function open(
     root: ReturnType<typeof node>,
     api: Record<string, unknown>,
+    streamUrl?: (path: string) => string | undefined,
   ) {
     const el = document.createElement("div");
     document.body.append(el);
@@ -165,6 +166,7 @@ describe("Link mode", () => {
         ],
       },
       api,
+      ...(streamUrl ? { streamUrl } : {}),
     });
     const handle = mount(el, ctx);
     cleanup.push(() => handle.unmount());
@@ -280,6 +282,73 @@ describe("Link mode", () => {
     expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
       [],
     );
+  });
+
+  it.each([
+    ["video/mp4", "video"],
+    ["audio/mpeg", "audio"],
+  ])("plays a large %s file from a host's stream address", async (type, tag) => {
+    const film = node(fileId(26), "film", {
+      media_type: type,
+      size: 500 * 1024 * 1024,
+    });
+    const content = `/api/files/v1/files/${pathId(film.id)}/content`;
+    const asked: string[] = [];
+    const { el, ctx } = open(
+      film,
+      {
+        ...folder(film, []),
+        [`GET ${content}`]: () => new Response("bytes"),
+      },
+      (path) => {
+        asked.push(path);
+        return "https://stube.example/s/media/page/film";
+      },
+    );
+    // A video asks for its first picture, so that a phone does not show an empty area.
+    const start = tag === "video" ? "#t=0.001" : "";
+    await waitFor(() => {
+      expect(el.querySelector(tag)?.getAttribute("src")).toBe(
+        `https://stube.example/s/media/page/film${start}`,
+      );
+    });
+    // On the page, not in a phone's full-screen player.
+    if (tag === "video")
+      expect(el.querySelector(tag)?.hasAttribute("playsinline")).toBe(true);
+    expect(asked).toEqual([`${content}?disposition=inline`]);
+    expect(el.textContent).not.toContain("Too large to play here");
+    // Nothing of it is read to play it.
+    expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
+      [],
+    );
+    // A download does not go through the media element's address.
+    const saved: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:film");
+    vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved.push(this.href);
+    });
+    const save = button(el, "Download");
+    if (!save) throw new Error("no Download");
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(saved).toEqual(["blob:film"]);
+    });
+    expect(ctx.calls.api).toContain(`GET ${content}`);
+  });
+
+  it("offers a download where the host has no stream address for it", async () => {
+    const film = node(fileId(26), "film", {
+      media_type: "video/mp4",
+      size: 20 * 1024 * 1024,
+    });
+    const { el } = open(film, folder(film, []), () => undefined);
+    await waitFor(() => {
+      expect(button(el, "Download to watch")).toBeDefined();
+    });
+    expect(el.querySelector("video")).toBeNull();
   });
 
   /** Opened by its address, a saved file renders nothing on Stube's origin. */

@@ -15,7 +15,7 @@ export function contactsHostPage(): string {
     bridge: hostScript(),
     importMap: (JSON.parse(readFileSync(join(SHELL_DIST, "importmap.json"), "utf8")) as { imports: Record<string, string> }).imports,
     config: {
-      contractVersion: "1.4.0",
+      contractVersion: "1.5.0",
       module: { id: "contacts", version: "0.1.0" },
       bundle: { entry: at(bundle.entry), css: bundle.css.map(at), contract: bundle.contract },
       route: "/",

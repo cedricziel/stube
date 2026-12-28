@@ -16,6 +16,7 @@
   import { ModuleLoader } from "../loader/loader.ts";
   import ModuleView from "../loader/ModuleView.svelte";
   import { createLinkContext } from "./context.ts";
+  import { startMedia } from "./media.ts";
   import { type Grant, LinkSession, redeem } from "./redeem.ts";
 
   let {
@@ -42,6 +43,12 @@
     () => redeem(secret, fetch, password),
     () => (phase = "gone"),
   );
+  // What lets a recording play without being held: absent where the browser cannot.
+  const media = startMedia(link, () => {
+    toasts.show("Too many requests just now. Try again in a minute.", {
+      kind: "error",
+    });
+  });
   // The loader's own copy of the runtime's styles, beside what this page links itself.
   const loader = new ModuleLoader({
     contract: CONTRACT_VERSION,
@@ -65,6 +72,7 @@
     const id = link.grant.object.split(":")[1] ?? "";
     try {
       const response = await fetch(`/ui/link-entry/${id}`, {
+        signal: AbortSignal.timeout(15_000),
         credentials: "omit",
         referrerPolicy: "no-referrer",
       });
@@ -85,6 +93,7 @@
         bundle,
         content_reads: [],
       };
+      await media?.ready;
       phase = "open";
     } catch {
       phase = "failed";
@@ -107,6 +116,7 @@
           document.title = next;
         },
         close: () => (phase = "closed"),
+        streamUrl: media?.streamUrl,
         locale: navigator.language,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       },
@@ -116,7 +126,9 @@
 
   // A page that says it is over asks nothing more of the link.
   $effect(() => {
-    if (phase === "closed" || phase === "gone") link.stop();
+    if (phase !== "closed" && phase !== "gone") return;
+    link.stop();
+    media?.release();
   });
 
   onMount(() => {
@@ -124,6 +136,7 @@
   });
   onDestroy(() => {
     link.stop();
+    media?.release();
     stopProgress();
   });
 </script>
@@ -152,6 +165,7 @@
       <ModuleView
         {module}
         {loader}
+        mountTimeoutMs={20_000}
         context={context(module)}
         onclose={() => (phase = "closed")}
         words={{

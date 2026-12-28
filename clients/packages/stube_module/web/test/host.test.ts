@@ -161,7 +161,7 @@ describe("host page", () => {
     };
 
     it("host_needs_native_archive_support", async () => {
-      const run = await mountFiles({ config: { contractVersion: "1.4.0" } });
+      const run = await mountFiles({ config: { contractVersion: "1.5.0" } });
       expect(run.ctx.objects.folderArchives).not.toBe(true);
     });
 

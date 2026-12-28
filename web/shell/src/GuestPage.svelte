@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { clearLeftover } from "./share/media.ts";
   import type { Grant } from "./share/redeem.ts";
   // Part of the page: a part fetched later can fail on a weak signal for good.
   import View from "./share/View.svelte";
@@ -15,6 +16,7 @@
     history.replaceState(null, "", location.pathname + location.search);
   }
   onMount(() => {
+    void clearLeftover();
     if (location.hash) changeRequest();
     else secret = initial;
   });

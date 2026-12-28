@@ -168,7 +168,7 @@ In browsers that support it, the share page SHALL play audio and video through a
 
 #### Scenario: No worker
 
-- **WHEN** the worker cannot register, as in some private windows and older browsers, or the page does not offer it
+- **WHEN** the worker cannot register, as in some private windows and older browsers, does not come into control within about 1.5 s, or the page does not offer it
 - **THEN** the page shows no error and behaves as without it: small recordings play from memory and larger ones are offered for download
 
 #### Scenario: Link ends while playing
@@ -176,10 +176,25 @@ In browsers that support it, the share page SHALL play audio and video through a
 - **WHEN** the link expires, is revoked or is rate limited during playback
 - **THEN** the page shows its usual message for that, not a broken player
 
+#### Scenario: The network is lost while playing
+
+- **WHEN** the recording's bytes stop arriving and the player gives up
+- **THEN** the page says the preview could not be loaded and offers a retry and the download
+
 #### Scenario: Leaving
 
 - **WHEN** a visitor leaves the page, or the page opens and finds a worker registration of an earlier visit
-- **THEN** the page unregisters it
+- **THEN** the page unregisters it, one that controls the page when the page goes, and another tab that plays through its own link goes on playing and seeking
+
+#### Scenario: Another link in the same tab
+
+- **WHEN** a visitor opens one link after another in one tab, with or without playing
+- **THEN** each opens and plays, over one registration that is not removed in between
+
+#### Scenario: Something never answers
+
+- **WHEN** a request or a stylesheet that opening a link waits for never answers
+- **THEN** after a limit the page shows the recording or says it could not be opened, and never waits for good
 
 #### Scenario: Watching with much seeking
 

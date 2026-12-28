@@ -29,6 +29,8 @@ export interface TestContextOptions {
   readonly pointerDrag?: boolean;
   /** Gives `ctx.objects.save` this behaviour; without it the member is absent, as on the web desktop. */
   readonly save?: (id: string | ObjectRef) => Promise<SaveResult>;
+  /** Gives `ctx.api.streamUrl` this behaviour; without it the member is absent, as on the web desktop. */
+  readonly streamUrl?: (path: string) => string | undefined;
 }
 
 /** Every call the module made, in order. */
@@ -80,7 +82,7 @@ export function createTestContext(
     background: [],
     api: [],
   };
-  const { save } = options;
+  const { save, streamUrl } = options;
   const abort = new AbortController();
   const routeListeners = new Set<(route: Route) => void>();
   const closeGuards = new Set<() => boolean | Promise<boolean>>();
@@ -142,6 +144,7 @@ export function createTestContext(
       ...options.session,
     },
     api: {
+      ...(streamUrl ? { streamUrl } : {}),
       mediaUrl: (path) => {
         if (
           !path.startsWith("/") ||

@@ -15,7 +15,7 @@ export function moduleHost(id: "tasks" | "photos"): { page: string; asset: (path
     bridge: hostScript(),
     importMap: (json(join(SHELL_DIST, "importmap.json")) as { imports: Record<string, string> }).imports,
     config: {
-      contractVersion: "1.4.0",
+      contractVersion: "1.5.0",
       module: { id, version: "0.1.0" },
       bundle: { entry: base + bundle.entry, css: bundle.css.map((file) => base + file), contract: bundle.contract },
       route: "/",

@@ -11,6 +11,7 @@
   import {
     type FileNode,
     fileContent,
+    fileContentPath,
     fileContentUrl,
     getNode,
     toProblem,
@@ -66,7 +67,7 @@
   const LIMIT = {
     text: 1024 * 1024,
     buffered: 64 * 1024 * 1024,
-    /** A link holds all of a recording in memory before it plays. */
+    /** Without a stream address, a link holds all of a recording in memory before it plays. */
     played: 16 * 1024 * 1024,
   };
   /** A link's requests are signed in the page, which a media element's own are not. */
@@ -99,7 +100,12 @@
       // The share page allows no frames, and a browser without a PDF viewer would leave one empty.
       if (preview === "pdf" && (signed || !navigator.pdfViewerEnabled))
         preview = null;
-      const streamed = !signed && played(preview);
+      // A host whose media elements send no credential may still have an address they can play.
+      const address =
+        signed && played(preview)
+          ? ctx.api.streamUrl?.(fileContentPath(id, true))
+          : undefined;
+      const streamed = played(preview) && (!signed || address !== undefined);
       const limit =
         preview === "text"
           ? LIMIT.text
@@ -121,7 +127,10 @@
           kind: "file",
           node,
           preview,
-          body: fileContentUrl(ctx.api, id, true),
+          body: address
+            ? // A phone shows an empty area until a picture is asked for.
+              address + (preview === "video" ? "#t=0.001" : "")
+            : fileContentUrl(ctx.api, id, true),
         } as const;
       const response = await fileContent(ctx.api, id, true, signal);
       if (preview === "text")
@@ -181,10 +190,9 @@
         const { saved } = await ctx.objects.save(node.id);
         if (saved) ctx.toast(`Saved ${node.name}.`, { kind: "success" });
       } else if (
-        held &&
-        (preview === "image" ||
-          preview === "pdf" ||
-          (signed && played(preview)))
+        // Only bytes the page already holds; a media element's address is not for saving.
+        held?.startsWith("blob:") &&
+        (preview === "image" || preview === "pdf" || played(preview))
       )
         saveUrl(held, node.name);
       else {
@@ -291,6 +299,7 @@
           <video
             src={url}
             controls
+            playsinline
             preload="metadata"
             onerror={() => {
               mediaFailed = true;
