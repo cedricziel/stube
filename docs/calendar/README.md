@@ -6,6 +6,8 @@ slug: calendar
 
 # Check a weekly pickup on two phones
 
+<!-- contributors -->
+
 These synthetic files let you try your calendar apps before connecting them
 to Stube. Each contains the entire series. Importing a file makes a local
 copy and cannot test synchronization.
@@ -83,6 +85,8 @@ The reader needs UTF-8 with CRLF line ends and `VERSION:2.0`. It refuses:
 - more than 1 MiB, 20,000 lines, 2,000 changed days, 5,000 left-out or added
   days, or parts nested deeper than 8 levels
 
+<!-- /contributors -->
+
 ## See the month on the web
 
 The server image includes the web page. If you build the server yourself, run
@@ -104,6 +108,8 @@ says when events are missing because they need too much work. An event that repe
 often to work out appears once, marked **Repeats too often to show**. Personal calendars
 on your device stay separate.
 
+<!-- contributors -->
+
 ### Render the pictures again
 
 The picture is the real page with synthetic events. To render it again, run `make web`,
@@ -113,6 +119,8 @@ then this from the repository root, and copy `month-wide-light.png` to
 ```sh
 CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-month.test.ts
 ```
+
+<!-- /contributors -->
 
 ### Add an event
 
@@ -172,6 +180,8 @@ connected phones at their next refresh. If someone changed the event in the mean
 stays and the form shows the newer version. If no answer arrives, the page says that it
 is not known whether the event was deleted. Confirm again: it is deleted only once.
 There is no undo.
+
+<!-- contributors -->
 
 ### Check the same pickup in Hub
 
@@ -252,6 +262,8 @@ The corresponding MCP tools are `calendar_get_event`, `calendar_put_event`,
 revision as `if_match` when replacing, changing or deleting. Both interfaces require calendar:read for export and
 calendar:write for import and deletion. Every member can see the shared event.
 
+<!-- /contributors -->
+
 ## Connect a phone
 
 Your server needs HTTPS. Each person connects with their own account.
@@ -279,6 +291,8 @@ Your server needs HTTPS. Each person connects with their own account.
 **Disconnect** asks first and then revokes one, for example after a lost phone.
 It names any other app that the password also opens. If an older Hub
 cannot open the page, use **Settings → App passwords and tokens** on the web.
+
+<!-- contributors -->
 
 ### CalDAV details
 
@@ -314,3 +328,5 @@ checks both refresh methods and reimports the exact export into a fresh
 household. Run `uv run docs/calendar/test_pickup.py` to expand the same bytes
 in both zones. These checks cover HTTP clients and an independent file reader.
 Compatibility with specific phone apps still needs the two-phone check above.
+
+<!-- /contributors -->

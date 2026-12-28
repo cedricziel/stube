@@ -1,5 +1,5 @@
 // Assembles the public website in website/_site: the homepage and the guides from docs/.
-// Fails on a dead local link, image or section, and on an `omit` that matches nothing.
+// Fails on a dead local link, image or section, and on an unpaired contributors marker.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,25 +40,23 @@ function load(path) {
   return { meta: parse(header) ?? {}, tokens, ids: new Set(tokens.map((t) => t.id).filter(Boolean)) };
 }
 
-// Paragraphs that say how to run the repository's own tests are for contributors.
-const contributor = /\b(cargo test|pnpm exec|flutter test)\b/;
-
-function visible({ src, omit = [], intro = true }, tokens) {
-  const unused = new Set(omit);
-  let skip = intro ? 0 : 6;
+function visible(src, tokens) {
+  let hidden = false;
   const kept = tokens.filter((token) => {
-    if (token.type === "heading") {
-      if (token.depth === 1) return false;
-      if (token.depth <= skip) skip = 0;
-      if (!skip && unused.delete(token.plain)) skip = token.depth;
+    const marker = token.type === "html" && token.raw.match(/^<!-- (\/?)contributors -->\s*$/);
+    if (marker) {
+      if (hidden === !marker[1]) errors.push(`docs/${src}: unpaired ${token.raw.trim()}`);
+      hidden = !marker[1];
+    } else if (token.raw.includes("contributors -->") && token.type !== "code") {
+      errors.push(`docs/${src}: put each contributors marker on its own line, outside lists and between blank lines`);
     }
-    return !skip && !(token.type !== "heading" && contributor.test(token.raw));
+    return !marker && !hidden && token.depth !== 1;
   });
-  for (const title of unused) errors.push(`docs/${src}: no section "${title}" to omit`);
+  if (hidden) errors.push(`docs/${src}: unclosed <!-- contributors -->`);
   return kept;
 }
 
-const guides = groups.flatMap((group) => group.guides);
+const guides = groups.flatMap((group) => (group.guides = group.guides.map((src) => ({ src }))));
 for (const guide of guides) {
   Object.assign(guide, load(`docs/${guide.src}`));
   const { title, description, slug } = guide.meta;
@@ -66,7 +64,7 @@ for (const guide of guides) {
   if (guides.some((other) => other !== guide && other.slug === slug)) errors.push(`docs/${guide.src}: slug "${slug}" is taken`);
   Object.assign(guide, { slug, summary: description ?? "" });
   guide.title = title ?? guide.tokens.find((t) => t.depth === 1).plain;
-  guide.shown = visible(guide, guide.tokens);
+  guide.shown = visible(guide.src, guide.tokens);
   guide.shownIds = new Set(guide.shown.map((t) => t.id).filter(Boolean));
 }
 

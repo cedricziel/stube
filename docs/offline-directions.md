@@ -106,10 +106,14 @@ window, choose **More** for **Edit offline note**, **Resume note** and
    choose **Resume note** above the error to copy your draft. Delete device
    copies when finished.
 
+<!-- contributors -->
+
 The Chromium tests exercise the Hub host page with a simulated device picker,
 touch input at phone and tablet widths, and a synthetic API. Run `make web` then
 `pnpm exec vitest run clients/packages/stube_module/web/e2e/{files,files-link}.test.ts`.
 Physical phone picker and app suspension checks remain outstanding.
+
+<!-- /contributors -->
 
 ## Keep both copies through the API or MCP
 
