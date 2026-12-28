@@ -4,14 +4,18 @@
 (() => {
   const part = (name) => document.getElementById(`setup-${name}`);
   const show = (name) => {
-    for (const each of ["checking", "failed", "dead", "ready"]) part(each).hidden = each !== name;
+    for (const each of ["checking", "failed", "missing", "dead", "used", "ready"]) {
+      part(each).hidden = each !== name;
+    }
   };
+  const sent = part("sent").querySelector("p");
+  const again = part("sent").querySelector("button");
 
   // Another link opened in this tab changes only the fragment.
   addEventListener("hashchange", () => location.reload());
   const token = location.hash.slice(1);
   history.replaceState(null, "", location.pathname + location.search);
-  if (!token) return show("dead");
+  if (!token) return show("missing");
 
   // An iPad calls itself a Mac, but only the iPad has a touch screen. Anything else
   // sees the steps for both.
@@ -30,7 +34,7 @@
       redirect: "error",
       body: new URLSearchParams({ token }),
     }).catch(() => null);
-    if (response?.status === 404) return show("dead");
+    if (response?.status === 404) return show(sent.textContent ? "used" : "dead");
     const answer = await response?.json().catch(() => null);
     if (!response?.ok || !answer) {
       part("failed").querySelector("p").textContent =
@@ -42,14 +46,19 @@
       place.textContent = values[place.dataset.of];
     }
     part("ready").querySelector("[name=token]").value = token;
+    // The link still works, so no file was made.
+    sent.textContent = "";
+    again.hidden = true;
     show("ready");
   };
 
   part("failed").querySelector("button").addEventListener("click", check);
   part("ready").querySelector("form").addEventListener("submit", (event) => {
     // The link works once: a second tap would replace this page with an error.
-    if (part("sent").textContent) return event.preventDefault();
-    part("sent").textContent = "The file is on its way. Now follow the next step above.";
+    if (sent.textContent) return event.preventDefault();
+    sent.textContent = "The file is on its way. Now follow the next step above.";
+    again.hidden = false;
   });
+  again.addEventListener("click", check);
   check();
 })();

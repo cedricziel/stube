@@ -9,8 +9,16 @@
 <p class="error" role="alert"></p>
 <button type="button">Try again</button>
 </div>
+<div id="setup-missing" role="alert" hidden>
+<p>This page has no link anymore. Reloading it, or copying its address into another browser, leaves the link behind.</p>
+<p>Use Safari. Open the link again from Stube, or choose <b>Set up this device</b> there to make a new one.</p>
+</div>
 <div id="setup-dead" role="alert" hidden>
-<p>This link does not work. A link sets up one device and works for 10 minutes. Open Stube and choose <b>Set up this device</b> to make a new one.</p>
+<p>This link does not work. A link works once and for 10 minutes. Open Stube and choose <b>Set up this device</b> to make a new one.</p>
+</div>
+<div id="setup-used" role="alert" hidden>
+<p>This link is used up, so Stube has sent the file. Look for it in Settings or in Downloads.</p>
+<p>If it is not there, open Stube and choose <b>Set up this device</b> again with the same device name.</p>
 </div>
 <div id="setup-ready" hidden>
 <p class="intro">Adds <span data-of="apps"></span> of <b data-of="household"></b> to the device’s own apps.</p>
@@ -19,7 +27,8 @@
 <dt>Account</dt><dd data-of="username"></dd>
 <dt>Device</dt><dd data-of="device"></dd>
 </dl>
-<p class="warning">Continue only if you made this link yourself just now, and the server is yours. Someone else’s link would add their data to your device.</p>
+<p class="warning">Check that this account is yours. With someone else’s link, what you add to your calendar and contacts goes to them.</p>
+<p>If you added <span data-of="apps"></span> of this household to the device by hand before, remove those accounts first. Otherwise you see everything twice.</p>
 <div data-on="phone">
 <h2>On an iPhone or iPad</h2>
 <ol class="steps">
@@ -41,7 +50,10 @@
 <input type="hidden" name="token">
 <button type="submit" class="primary">Download setup file</button>
 </form>
-<p id="setup-sent" role="status"></p>
+<div id="setup-sent">
+<p role="status"></p>
+<button type="button" hidden>No file arrived</button>
+</div>
 <h2>To remove it later</h2>
 <p>Remove the profile in the same place. The accounts and their data then leave the device. To stop the device from syncing, disconnect it in Stube.</p>
 </div>

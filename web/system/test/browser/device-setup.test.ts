@@ -78,11 +78,59 @@ describe("Device setup page", () => {
     expect(screen.getByText(/The file is on its way/)).toBeTruthy();
   });
 
-  it("says when a link does not work", async () => {
+  it("says where the link went after a reload", () => {
     const fetch = open("", () => Response.json(details));
-    expect(visible("setup-dead")).toBe(true);
-    expect(fetch).not.toHaveBeenCalled();
 
+    expect(visible("setup-missing")).toBe(true);
+    expect(visible("setup-dead")).toBe(false);
+    expect(screen.getByText(/Open the link again from Stube/)).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("warns whose data a foreign link takes", async () => {
+    open(`#${TOKEN}`, () => Response.json(details));
+    await screen.findByText("Example family");
+
+    expect(document.body.textContent).toContain(
+      "With someone else’s link, what you add to your calendar and contacts goes to them.",
+    );
+    expect(document.body.textContent).toContain("remove those accounts first");
+  });
+
+  it("lets a person try again when no file arrived", async () => {
+    let answer = () => Response.json(details);
+    open(`#${TOKEN}`, () => answer());
+    const sent = vi.fn((event: Event) => {
+      const prevented = event.defaultPrevented;
+      event.preventDefault();
+      return prevented;
+    });
+    addEventListener("submit", sent);
+    const download = { name: "Download setup file" };
+    const again = { name: "No file arrived" };
+    await userEvent.click(await screen.findByRole("button", download));
+
+    await userEvent.click(screen.getByRole("button", again));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", again)).toBeNull();
+    });
+    await userEvent.click(await screen.findByRole("button", download));
+
+    expect(sent.mock.results.map((r) => r.value as boolean)).toEqual([
+      false,
+      false,
+    ]);
+
+    answer = () => Response.json({ message: "" }, { status: 404 });
+    await userEvent.click(screen.getByRole("button", again));
+    await waitFor(() => {
+      expect(visible("setup-used")).toBe(true);
+    });
+    expect(visible("setup-dead")).toBe(false);
+    removeEventListener("submit", sent);
+  });
+
+  it("says when a link does not work", async () => {
     open("#dead", () => Response.json({ message: "" }, { status: 404 }));
     await waitFor(() => {
       expect(visible("setup-dead")).toBe(true);

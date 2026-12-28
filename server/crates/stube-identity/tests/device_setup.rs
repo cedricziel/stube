@@ -832,11 +832,14 @@ async fn wrong_tokens_are_limited() {
     }
 
     for path in ["/device-setup", DETAILS] {
-        let limited = home.submit(path, &token).await;
+        let limited = home.submit(path, "wrong").await;
         assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
         assert!(limited.headers.contains_key(header::RETRY_AFTER));
     }
-    assert_eq!(home.listed().await, Vec::<uuid::Uuid>::new());
+    // Behind a proxy that hides the addresses, everyone shares one.
+    for path in [DETAILS, "/device-setup"] {
+        assert_eq!(home.submit(path, &token).await.status, StatusCode::OK);
+    }
 }
 
 #[tokio::test]

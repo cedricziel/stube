@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use sha2::{Digest as _, Sha256};
-use url::Url;
+use url::{Host, Url};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -88,7 +88,11 @@ pub(crate) fn profile(public_url: &Url, setup: &Redeemed) -> Zeroizing<String> {
         bytes.copy_from_slice(&hash[..16]);
         Uuid::new_v8(bytes)
     };
-    let host = public_url.host_str().unwrap_or_default();
+    // Without the brackets that an IPv6 address has in a URL.
+    let host = match public_url.host() {
+        Some(Host::Ipv6(ip)) => ip.to_string(),
+        host => host.map(|host| host.to_string()).unwrap_or_default(),
+    };
     let accounts: Vec<Dict> = account
         .apps
         .iter()
@@ -104,7 +108,7 @@ pub(crate) fn profile(public_url: &Url, setup: &Redeemed) -> Zeroizing<String> {
             let mut dict = Dict::default()
                 .payload(kind, id(&app.id), &name)
                 .text(&key("AccountDescription"), &name)
-                .text(&key("HostName"), host)
+                .text(&key("HostName"), &host)
                 .yes(&key("UseSSL"))
                 .text(&key("PrincipalURL"), principal.as_str())
                 .text(&key("Username"), &account.username)
@@ -314,5 +318,16 @@ mod tests {
             ["https://home.example:8443/dav/calendar/me/"]
         );
         assert_eq!(values(&read(URL, &setup), "CalDAVPort"), [""; 0]);
+    }
+
+    #[test]
+    fn names_an_ipv6_address_without_brackets() {
+        let found = read("https://[2001:db8::1]", &setup("Home", &[CALENDAR]));
+
+        assert_eq!(values(&found, "CalDAVHostName"), ["2001:db8::1"]);
+        assert_eq!(
+            values(&found, "CalDAVPrincipalURL"),
+            ["https://[2001:db8::1]/dav/calendar/me/"]
+        );
     }
 }

@@ -20,11 +20,11 @@ A used row stays until it expires, so that a second request can be recognised. I
 
 A browser does not send the fragment to the server. A link preview or a scanner that opens the link gets a page that is the same for everyone, and no access log holds the token. A static script reads the fragment, removes it from the address bar and puts it into a form. The person's tap sends the form with `POST /device-setup`. Without JavaScript the page says that it needs it.
 
-The page names the risk of a foreign link: "Continue only if you made this link yourself just now." Someone else's link would add someone else's calendar to the device.
+The page names the risk of a foreign link: "Check that this account is yours. With someone else's link, what you add to your calendar and contacts goes to them."
 
 Once the script has the token, it asks `POST /device-setup/details` what the link is for and shows the server, the household, the account name and the device name before the tap. This neither uses the link up nor counts as a wrong attempt. Whoever holds the token could redeem it anyway, and a request without a living token gets the answer of a dead link. The page itself stays the same for everyone.
 
-The script removes the token with `history.replaceState`, so neither the address bar nor the history entry keeps it. The page has the headers of the sign-in pages (`frame-ancestors 'none'`, no inline script, `no-store`, `Referrer-Policy: same-origin`). `no-referrer` would be no safer, because a referrer never holds the fragment, and it breaks the form: browsers then send `Origin: null`, which the origin check refuses.
+The script removes the token with `history.replaceState`, so neither the address bar nor the history entry keeps it. A reload, or the address copied into another browser, therefore has no link, and the page says so instead of calling the link dead. The page has the headers of the sign-in pages (`frame-ancestors 'none'`, no inline script, `no-store`, `Referrer-Policy: same-origin`). `no-referrer` would be no safer, because a referrer never holds the fragment, and it breaks the form: browsers then send `Origin: null`, which the origin check refuses.
 
 ### D3. The answer is a normal form response
 
@@ -32,11 +32,13 @@ The script removes the token with `history.replaceState`, so neither the address
 
 A `blob:` address made by a script is not used. We found no source that says it offers the install.
 
+The connection can fail after the tap and before the file arrives. The page then lets the person ask again: a link that still works brings the button back, and a used one means that the server made the file, so the page says where to look and how to make a new link. The first tap stays a plain form submit.
+
 The page stays open behind the download, so it shows the next steps before the tap: open Settings, choose the downloaded profile, choose Install. Apple deletes a profile that is not installed within 8 minutes.
 
 ### D4. The profile
 
-One `Configuration` with one `com.apple.caldav.account` and one `com.apple.carddav.account`, each only when its app was chosen. Each has the host, the port if it is not 443, SSL on, the username, the password, a description with the app's and the household's name, and the principal URL `<public_url>/dav/<module>/me/`. `PayloadScope` is `User`, because macOS takes these accounts in the user channel only. Every value is written through one function that escapes XML.
+One `Configuration` with one `com.apple.caldav.account` and one `com.apple.carddav.account`, each only when its app was chosen. Each has the host (an IPv6 address without the brackets of a URL), the port if it is not 443, SSL on, the username, the password, a description with the app's and the household's name, and the principal URL `<public_url>/dav/<module>/me/`. `PayloadScope` is `User`, because macOS takes these accounts in the user channel only. Every value is written through one function that escapes XML.
 
 Which app is which comes from the protocols `caldav` and `carddav` in the module manifests, so the core names no module.
 
@@ -92,7 +94,7 @@ A public URL that is not `https` or is a loopback address answers 409 `urn:stube
 
 ### D9. Limits and traces
 
-Failed redemptions count per client address, 20 in 15 minutes, as for invitations. Created links count per account, 10 in a minute. Nothing about a setup becomes an event or an activity entry, as for app passwords today. Tests search the log output for the token and the password.
+Requests with a dead link count per client address, 20 in 15 minutes, as for invitations. The link is looked up first, so a living one works even when others filled the limit of a shared address. A token has 256 random bits, so the limit protects the server and not the token. Created links count per account, 10 in a minute. Nothing about a setup becomes an event or an activity entry, as for app passwords today. Tests search the log output for the token and the password.
 
 ### D10. The page in the web and in Hub
 

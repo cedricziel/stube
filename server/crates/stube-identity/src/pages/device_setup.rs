@@ -18,7 +18,6 @@ use super::{
     Pages, asset, json_error, json_rate_limited, message, page_not_found, rate_limited, render,
 };
 use crate::authn::login::LoginError;
-use crate::authn::throttle::Reservation;
 use crate::device_setup::{DeviceSetupError, DeviceSetups, apple};
 
 const SCRIPT: &str = include_str!("../../static/device-setup.js");
@@ -61,8 +60,9 @@ impl Refused {
             Self::Dead => message(
                 StatusCode::NOT_FOUND,
                 "This link does not work",
-                "A link sets up one device and works for 10 minutes. Open Stube and choose \
-                 Set up this device to make a new one.",
+                "A link works once and for 10 minutes. If you used it just now, the setup file is \
+                 already in Settings or Downloads. Otherwise open Stube and choose Set up this \
+                 device to make a new one.",
             ),
             Self::Limited(limited) => rate_limited(&limited),
             Self::Unavailable => message(
@@ -88,46 +88,36 @@ impl Refused {
     }
 }
 
-/// The links, the request's token and a counted attempt from its client IP, which a
-/// living token gets back.
-async fn attempt(
+/// The answer of `ask` for the request's token. Only a link that does not work counts
+/// against the client's address, so nobody who shares the address can block a living one.
+async fn answer<T>(
     pages: &Pages,
     request: Request,
-) -> Result<(DeviceSetups, Zeroizing<String>, Reservation), Refused> {
+    ask: impl AsyncFnOnce(DeviceSetups, &str) -> Result<T, DeviceSetupError>,
+) -> Result<T, Refused> {
     let setups = pages.0.device_setups.clone().ok_or(Refused::NotFound)?;
     let ip: IpAddr = pages.request_ip(&request).ok_or(Refused::Unavailable)?;
-    let reservation = match pages.0.login.device_setup_attempt(ip).await {
-        Ok(reservation) => reservation,
-        Err(LoginError::RateLimited(limited)) => return Err(Refused::Limited(limited)),
-        Err(error) => return Err(Refused::unavailable(&error)),
+    let result = match Form::<TokenForm>::from_request(request, &()).await {
+        Ok(Form(form)) => ask(setups, &form.token).await,
+        Err(_) => Err(DeviceSetupError::Dead),
     };
-    let Ok(Form(form)) = Form::<TokenForm>::from_request(request, &()).await else {
-        return Err(Refused::Dead);
-    };
-    Ok((setups, form.token, reservation))
-}
-
-/// Settles the attempt: only a link that does not work counts.
-async fn settled<T>(
-    pages: &Pages,
-    reservation: Reservation,
-    result: Result<T, DeviceSetupError>,
-) -> Result<T, Refused> {
     match result {
-        Err(DeviceSetupError::Dead | DeviceSetupError::Repeated) => Err(Refused::Dead),
-        result => {
-            pages.0.login.release(reservation).await;
-            result.map_err(|error| Refused::unavailable(&error))
+        Err(DeviceSetupError::Dead | DeviceSetupError::Repeated) => {
+            Err(match pages.0.login.device_setup_failure(ip).await {
+                Ok(()) => Refused::Dead,
+                Err(LoginError::RateLimited(limited)) => Refused::Limited(limited),
+                Err(error) => Refused::unavailable(&error),
+            })
         }
+        result => result.map_err(|error| Refused::unavailable(&error)),
     }
 }
 
 /// `POST /device-setup/details`: what the link is for. It keeps working.
 pub(super) async fn details(State(pages): State<Pages>, request: Request) -> Response {
-    let found = async {
-        let (setups, token, reservation) = attempt(&pages, request).await?;
-        settled(&pages, reservation, setups.details(&token).await).await
-    };
+    let found = answer(&pages, request, async |setups, token| {
+        setups.details(token).await
+    });
     match found.await {
         Ok(account) => Json(json!({
             "server": pages.0.origin,
@@ -143,10 +133,9 @@ pub(super) async fn details(State(pages): State<Pages>, request: Request) -> Res
 
 /// `POST /device-setup`: uses up the link and answers with the Apple setup file.
 pub(super) async fn redeem(State(pages): State<Pages>, request: Request) -> Response {
-    let redeemed = async {
-        let (setups, token, reservation) = attempt(&pages, request).await?;
-        settled(&pages, reservation, setups.redeem(&token).await).await
-    };
+    let redeemed = answer(&pages, request, async |setups, token| {
+        setups.redeem(token).await
+    });
     match redeemed.await {
         Ok(setup) => (
             [

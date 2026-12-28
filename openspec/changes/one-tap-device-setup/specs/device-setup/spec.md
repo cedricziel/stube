@@ -83,6 +83,16 @@
 - **WHEN** the member left the household (even if they returned), became a guest, signed out of the session that made the link or everywhere, was signed out, changed the password, or a chosen app was switched off
 - **THEN** the answer is the same page as for a dead link
 
+#### Scenario: Page without its link
+
+- **WHEN** the page is reloaded, or its address is copied into another browser
+- **THEN** it says to open the link again from Stube, and does not call the link dead
+
+#### Scenario: No file arrived
+
+- **WHEN** the connection fails after the tap and the person says that no file arrived
+- **THEN** a link that still works can be sent again, and for a used one the page says where the file is and how to make a new link
+
 #### Scenario: Request from another site
 
 - **WHEN** a page of another origin sends the form
@@ -91,7 +101,7 @@
 #### Scenario: Too many wrong tokens
 
 - **WHEN** one address sent 20 wrong tokens within 15 minutes
-- **THEN** the next answer is 429 with `Retry-After`
+- **THEN** the next wrong one is answered with 429 and `Retry-After`, and a living link from the same address still works
 
 #### Scenario: Server fails
 
