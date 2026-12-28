@@ -71,26 +71,34 @@ both means converting on each request, with ETags for each version. So:
 
 - CardDAV keeps advertising 3.0 only and refuses others with
   `supported-address-data`.
-- Import reads 2.1, 3.0 and 4.0. A 3.0 card keeps its content lines. Others are
-  written as 3.0 by `calcard-next`: character sets and quoted-printable are decoded,
-  photos become inline data, `tel:` addresses become numbers. Properties that 3.0 does
-  not define, such as `GENDER`, are kept as extension lines, which RFC 2426 allows.
-  A birthday without a year uses the form phones already write in 3.0. The report
-  says how many cards were converted.
+- Import reads 2.1, 3.0 and 4.0. A 3.0 card keeps its content lines. `stube-vcard` writes
+  the others as 3.0, one line at a time. Only lines that 3.0 writes in another way change:
+  quoted-printable, character sets, bare types and escapes of 2.1, `data:` photos, `tel:`
+  addresses, quoted lists of types and `PREF=1` of 4.0. Every other line keeps its content,
+  also one that Stube does not know. Properties that 3.0 does not define, such as `GENDER`,
+  stay as extension lines, which RFC 2426 allows. A second `FN` or `N`, which only 4.0
+  allows, becomes `X-ALTERNATE-FN` or `X-ALTERNATE-N`. The report says how many cards were
+  converted.
+- A birthday without a year uses the form phones already write in 3.0.
+- Where a line is folded may change in converted cards. Line ends become CRLF in all.
+- Text is never guessed. A card with an unknown character set, or whose bytes do not fit
+  the one it names, is left out and reported. Decoded text cannot start a line or a
+  property, because its line breaks are escaped.
 
 Revisit when common phones offer 4.0 over CardDAV.
 
-A trial on December 27, 2026 converted samples of both versions with these results.
-Two values needed extra handling, which group 11 covers: the `tel:` address and the
-birthday without a year.
+**Why not `calcard-next`.** The design planned to convert with it. A trial of version 4.0.0
+on December 28, 2026 lost data: `TZ:+0030` became `Z`, a line break in a 2.1 note became
+the text `\r\n`, an unknown escape lost its backslash, and the parts of a structured `X-`
+property were joined into one text. It is also a fork of seven weeks with one maintainer.
+The converter needs `encoding_rs` for character sets, which the server already contained.
 
 ### 5. Fields are a projection. A change replaces only its lines
 
 A new helper crate `stube-vcard` reads the fields from the lines that
 `stube-content-lines`, from `member-calendars`, finds. The parser moves out of the
 module. Only stored 3.0 cards are read here, and an edit needs the exact line of each
-value, which a general parser does not give. `calcard-next` joins in group 11, where
-other versions are converted.
+value, which a general parser does not give. Group 11 adds the converter of decision 4.
 
 | Field | Property |
 | --- | --- |

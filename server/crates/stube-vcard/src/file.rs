@@ -1,0 +1,383 @@
+//! The cards of a file that another address book wrote, each as a vCard 3.0 to store.
+use crate::{
+    Card, MAX_CARD_BYTES, convert,
+    edit::arranged,
+    key,
+    read::{cut, part, split},
+};
+use sha2::{Digest as _, Sha256};
+use std::{borrow::Cow, fmt::Write as _};
+use stube_content_lines::{Line, escape, fold, lines, unescape};
+
+/// The most lines of one card, as the file has them.
+pub const MAX_CARD_LINES: usize = 5_000;
+const LONGEST_NAME: usize = 100;
+
+/// Why a card of a file cannot be stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOut {
+    /// Above [`MAX_CARD_BYTES`], in the file or as vCard 3.0.
+    TooLarge,
+    /// Above [`MAX_CARD_LINES`].
+    TooManyLines,
+    /// It has no end.
+    Unfinished,
+    /// It holds another card.
+    Nested,
+    /// Not vCard 2.1, 3.0 or 4.0.
+    Version,
+    /// Its character set is not known, or the text does not fit it.
+    Characters,
+    /// Nothing in it can serve as a name.
+    NoName,
+    /// A line of it cannot be read.
+    Unreadable,
+}
+
+/// Where a missing name came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Filled {
+    /// The name parts from the display name, or the other way round.
+    Name,
+    /// The company.
+    Company,
+    /// An email address.
+    Email,
+    /// A phone number.
+    Phone,
+}
+
+/// A card that can be stored.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Ready<'a> {
+    /// The whole vCard 3.0. [`Card::parse`] accepts it.
+    pub source: Cow<'a, str>,
+    /// Whether the file had it in another version.
+    pub converted: bool,
+    /// Where its name came from, when the file had none.
+    pub filled: Option<Filled>,
+}
+
+impl std::fmt::Debug for Ready<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ready").finish_non_exhaustive()
+    }
+}
+
+/// One card of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found<'a> {
+    /// The line of the file on which it begins, from 1.
+    pub line: usize,
+    /// The card to store, or why there is none.
+    pub card: Result<Ready<'a>, LeftOut>,
+    raw: &'a [u8],
+}
+
+impl Found<'_> {
+    /// What to call the card in a report, if that can be read. At most 100 characters on one
+    /// line.
+    #[must_use]
+    pub fn name(&self) -> Option<String> {
+        let mut parts = None;
+        // A card that is left out can be as large as the file.
+        for line in self.raw.split(|b| *b == b'\n').take(MAX_CARD_LINES) {
+            let Ok(text) = std::str::from_utf8(line.get(..4096).unwrap_or(line)) else {
+                continue;
+            };
+            for line in lines(text).take(1) {
+                let is_name = key(&line).eq_ignore_ascii_case("FN");
+                if !is_name && !key(&line).eq_ignore_ascii_case("N")
+                    || !crate::read::is_plain(&line)
+                    || convert::is_encoded(text.as_bytes())
+                {
+                    continue;
+                }
+                let value = line.value().unwrap_or_default();
+                let name = if is_name {
+                    unescape(value)
+                } else {
+                    joined(value)
+                };
+                let name: String = name
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect();
+                let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+                if name.is_empty() {
+                    continue;
+                }
+                let name = cut(&name, LONGEST_NAME);
+                if is_name {
+                    return Some(name);
+                }
+                parts = Some(name);
+            }
+        }
+        parts
+    }
+}
+
+/// Every card of a file in vCard 2.1, 3.0 or 4.0, one after the other and without fetching
+/// anything that it names. Text between cards is passed over.
+///
+/// A 3.0 card keeps its content lines. In the others only what 3.0 writes in another way
+/// changes. A card whose text cannot be read for certain is left out as a whole.
+#[must_use]
+pub fn cards(file: &[u8]) -> Cards<'_> {
+    Cards {
+        file: file.strip_prefix(b"\xef\xbb\xbf").unwrap_or(file),
+        at: 0,
+        line: 0,
+    }
+}
+
+/// The cards of a file, from [`cards`].
+#[derive(Clone)]
+pub struct Cards<'a> {
+    file: &'a [u8],
+    at: usize,
+    line: usize,
+}
+
+impl std::fmt::Debug for Cards<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cards").finish_non_exhaustive()
+    }
+}
+
+fn is(line: &[u8], wanted: &str) -> bool {
+    line.trim_ascii_end()
+        .eq_ignore_ascii_case(wanted.as_bytes())
+}
+
+impl<'a> Cards<'a> {
+    /// The next line of the file with its end.
+    fn next_line(&mut self) -> Option<&'a [u8]> {
+        let rest = self.file.get(self.at..).filter(|rest| !rest.is_empty())?;
+        let end = rest
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(rest.len(), |at| at + 1);
+        self.at += end;
+        self.line += 1;
+        Some(&rest[..end])
+    }
+}
+
+impl<'a> Iterator for Cards<'a> {
+    type Item = Found<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while !is(self.next_line()?, "BEGIN:VCARD") {}
+        let line = self.line;
+        let start = self.at - self.length_of_last();
+        let (mut version, mut count, mut inner, mut nested) = (None, 1, 0, false);
+        let (mut agent, mut open) = (false, false);
+        let finished = loop {
+            let (at, lines) = (self.at, self.line);
+            let Some(text) = self.next_line() else {
+                break false;
+            };
+            count += 1;
+            let continues = open || text.starts_with(b" ") || text.starts_with(b"\t");
+            // Only 2.1 goes on behind an equals sign.
+            let encoded = open || !continues && convert::is_encoded(text);
+            open = encoded
+                && !matches!(version, Some("3.0" | "4.0"))
+                && convert::before_break(text).is_some();
+            if continues || text.trim_ascii().is_empty() {
+                continue;
+            }
+            if is(text, "END:VCARD") {
+                if inner == 0 {
+                    break true;
+                }
+                inner -= 1;
+            } else if is(text, "BEGIN:VCARD") {
+                if !agent {
+                    // The next card begins although this one has no end.
+                    (self.at, self.line) = (at, lines);
+                    break false;
+                }
+                inner += 1;
+                nested = true;
+            } else if inner == 0 && version.is_none() {
+                version = convert::version(text);
+            }
+            agent = is(text, "AGENT:");
+        };
+        let raw = &self.file[start..self.at];
+        let card = if raw.len() > MAX_CARD_BYTES {
+            Err(LeftOut::TooLarge)
+        } else if count > MAX_CARD_LINES {
+            Err(LeftOut::TooManyLines)
+        } else if !finished {
+            Err(LeftOut::Unfinished)
+        } else if nested {
+            Err(LeftOut::Nested)
+        } else {
+            ready(raw, version)
+        };
+        Some(Found { line, card, raw })
+    }
+}
+
+impl Cards<'_> {
+    fn length_of_last(&self) -> usize {
+        let before = &self.file[..self.at - 1];
+        self.at
+            - before
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map_or(0, |at| at + 1)
+    }
+}
+
+fn ready<'a>(raw: &'a [u8], version: Option<&str>) -> Result<Ready<'a>, LeftOut> {
+    let text = |raw| std::str::from_utf8(raw).map_err(|_| LeftOut::Characters);
+    let source = match version {
+        Some("3.0") => tidy(text(raw)?),
+        Some("4.0") => Cow::Owned(convert::from_4_0(text(raw)?)),
+        Some("2.1") => Cow::Owned(convert::from_2_1(raw)?),
+        _ => return Err(LeftOut::Version),
+    };
+    let (source, filled) = complete(source, raw)?;
+    if source.len() > MAX_CARD_BYTES {
+        return Err(LeftOut::TooLarge);
+    }
+    Card::parse(&source).ok_or(LeftOut::Unreadable)?;
+    Ok(Ready {
+        source,
+        converted: version != Some("3.0"),
+        filled,
+    })
+}
+
+/// The same content lines, each ending in CRLF as the format wants it.
+fn tidy(text: &str) -> Cow<'_, str> {
+    let clean = |line: &str| line.ends_with("\r\n") && !line.trim_end().is_empty();
+    let first = text.split_inclusive('\n').next().unwrap_or_default();
+    if text.split_inclusive('\n').all(clean)
+        && first.trim_end().len() + 2 == first.len()
+        && text.trim_end().len() + 2 == text.len()
+    {
+        return Cow::Borrowed(text);
+    }
+    let mut tidy = String::with_capacity(text.len() + 16);
+    let mut rest = text.trim_end().lines();
+    tidy.push_str(rest.next().unwrap_or_default().trim_end());
+    tidy.push_str("\r\n");
+    for line in rest.filter(|line| !line.is_empty()) {
+        tidy.push_str(line);
+        tidy.push_str("\r\n");
+    }
+    Cow::Owned(tidy)
+}
+
+/// The name parts in the order in which people say them.
+fn joined(parts: &str) -> String {
+    let mut parts = split(parts, ';').into_iter().map(|p| part(p, " "));
+    let parts: [String; 5] = std::array::from_fn(|_| parts.next().unwrap_or_default());
+    arranged(parts.each_ref().map(String::as_str), 0)
+}
+
+/// Adds what a stored card must have and the file left out: names and an identifier.
+fn complete<'a>(
+    source: Cow<'a, str>,
+    raw: &[u8],
+) -> Result<(Cow<'a, str>, Option<Filled>), LeftOut> {
+    let mut found: [Option<String>; 6] = Default::default();
+    let mut blank = Vec::new();
+    for line in lines(&source) {
+        let kinds = ["UID", "FN", "N", "ORG", "EMAIL", "TEL"];
+        let Some(at) = kinds
+            .iter()
+            .position(|k| k.eq_ignore_ascii_case(key(&line)))
+        else {
+            continue;
+        };
+        let value = line.value().unwrap_or_default();
+        if !value.trim().is_empty() {
+            found[at].get_or_insert_with(|| value.to_owned());
+        } else if at < 3 {
+            blank.push(line.range.clone());
+        }
+    }
+    let [uid, name, parts, company, email, phone] = found;
+    if uid.is_some() && name.is_some() && parts.is_some() && blank.is_empty() {
+        return Ok((source, None));
+    }
+    let text = |value: Option<String>| unescape(&value.unwrap_or_default()).trim().to_owned();
+    let mut filled = None;
+    let mut added = String::new();
+    if uid.is_none() {
+        added.push_str(&fold(&format!("UID:{}", identifier(raw))));
+    }
+    let company = company
+        .and_then(|value| split(&value, ';').first().map(|name| part(name, ", ")))
+        .unwrap_or_default();
+    if name.is_none() {
+        let sources = [
+            (joined(parts.as_deref().unwrap_or_default()), Filled::Name),
+            (company, Filled::Company),
+            (text(email), Filled::Email),
+            (text(phone), Filled::Phone),
+        ];
+        let (name, from) = sources
+            .into_iter()
+            .find(|(name, _)| !name.is_empty())
+            .ok_or(LeftOut::NoName)?;
+        filled = Some(from);
+        added.push_str(&fold(&format!("FN:{}", escape(&name))));
+        if parts.is_none() {
+            added.push_str("N:;;;;\r\n");
+        }
+    } else if parts.is_none() {
+        let name = text(name);
+        // A company has no first name.
+        let first = if name == company { "" } else { &name };
+        filled = Some(Filled::Name);
+        added.push_str(&fold(&format!("N:;{};;;", escape(first))));
+    }
+    let end = source.trim_end().rfind('\n').map_or(0, |at| at + 1);
+    let mut all = String::with_capacity(source.len() + added.len());
+    let mut at = 0;
+    for range in blank {
+        all.push_str(&source[at..range.start]);
+        at = range.end;
+    }
+    all.push_str(&source[at..end]);
+    all.push_str(&added);
+    all.push_str(&source[end..]);
+    Ok((Cow::Owned(all), filled))
+}
+
+/// The same for the same card, so that importing a file again finds what it added. Line ends
+/// do not count, because programs change them on the way.
+fn identifier(raw: &[u8]) -> String {
+    let mut hash = Sha256::new();
+    for line in raw.split(|b| *b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if !line.is_empty() {
+            hash.update(line);
+            hash.update(b"\n");
+        }
+    }
+    let mut name = String::from("stube-import-");
+    for byte in &hash.finalize()[..16] {
+        // Writing to a string cannot fail.
+        let _ = write!(name, "{byte:02x}");
+    }
+    name
+}
+
+/// Whether two cards say the same. Where a line is folded and how it ends does not count.
+#[must_use]
+pub fn same_lines(one: &str, other: &str) -> bool {
+    one == other || lines(one).map(text).eq(lines(other).map(text))
+}
+
+fn text(line: Line<'_>) -> Cow<'_, str> {
+    line.text
+}

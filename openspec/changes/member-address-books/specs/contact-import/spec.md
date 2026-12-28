@@ -47,6 +47,22 @@ chooses to replace them.
 - **WHEN** a 4.0 card with a photo, a gender, a birthday without a year and a `tel:` number, and a 2.1 card with a name in another character set are imported
 - **THEN** a phone that reads only 3.0 shows the names, number, birthday and photo, and the gender is in the export
 
+#### Scenario: Lines that need no change
+
+- **WHEN** a 4.0 or 2.1 card has a time zone, a property that Stube does not know with several parts, or a parameter that Stube does not know
+- **THEN** the stored card has the same content line, which may be folded at other places
+
+#### Scenario: Text in an unknown character set
+
+- **WHEN** a card names a character set that Stube does not know, or its text does not fit the one that it names
+- **THEN** the card is left out and the report names it with this reason
+- **AND** no replacement characters are stored
+
+#### Scenario: Text that looks like a card
+
+- **WHEN** quoted-printable text of a 2.1 card holds a line break followed by `END:VCARD`
+- **THEN** the text is stored in its field, and no property or card begins in it
+
 #### Scenario: Import again
 
 - **WHEN** the same file is imported twice, also when its cards have no UID

@@ -1,0 +1,398 @@
+use crate::{
+    Card, Filled, LeftOut, MAX_CARD_BYTES, MAX_CARD_LINES, Ready, cards, same_lines,
+    tests::{OLD_APP, PHONE_A, PHONE_B, fields},
+};
+use std::time::{Duration, Instant};
+
+const JPEG: &str = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBD";
+
+fn only(file: &[u8]) -> Result<Ready<'_>, LeftOut> {
+    let mut all = cards(file);
+    let card = all.next().unwrap().card;
+    assert!(all.next().is_none());
+    card
+}
+
+fn card(version: &str, lines: &str) -> String {
+    format!("BEGIN:VCARD\r\nVERSION:{version}\r\n{lines}END:VCARD\r\n")
+}
+
+/// The lines of a converted card between its version and its end, unfolded.
+fn converted(version: &str, lines: &str) -> Vec<String> {
+    let file = card(version, lines);
+    let ready = only(file.as_bytes()).unwrap();
+    assert!(ready.converted);
+    let unfolded = ready.source.replace("\r\n ", "");
+    let all: Vec<_> = unfolded.split_terminator("\r\n").collect();
+    assert_eq!(all[..2], ["BEGIN:VCARD", "VERSION:3.0"]);
+    let inner = &all[2..all.len() - 1];
+    inner.iter().map(|line| (*line).to_owned()).collect()
+}
+
+/// A line of each version behind the names that every card needs, and how 3.0 has it.
+fn pairs(version: &str, pairs: &[(&str, &str)]) {
+    for (old, new) in pairs {
+        let lines = converted(
+            version,
+            &format!("UID:1\r\nFN:Ada\r\nN:Ada;;;;\r\n{old}\r\n"),
+        );
+        assert_eq!(lines[3..], [*new], "{old}");
+    }
+}
+
+#[test]
+fn converts_other_versions_and_keeps_every_property() {
+    let photo = format!("PHOTO:data:image/jpeg;base64,{JPEG}");
+    let photo_3 = format!("PHOTO;ENCODING=b;TYPE=JPEG:{JPEG}");
+    let kept = [
+        "TZ:+0030",
+        "TZ;VALUE=utc-offset:-0500",
+        "NOTE:one\\ntwo\\\\ back \\x keep",
+        "item1.URL:https://example.test/a;b,c",
+        "item1.X-ABLabel:_$!<HomePage>!$_",
+        "X-ANDROID-CUSTOM:vnd.example/nickname;Jo;1;;;",
+        "x-foo;X-P=a^nb;Y=\"c;d:e\":one\\,two;three,four\\;five",
+        "GENDER:F;she/her",
+        "GEO:geo:37.3861800,-122.0839000",
+        "ANNIVERSARY:--0905",
+        "REV:2020-01-01T10:11:12.345Z",
+        "ADR;LABEL=\"1 Main St\";TYPE=home:;;1 Main St;Town;;12345;Land",
+        "BDAY;VALUE=text:circa 1800",
+        "BDAY:1985-04",
+        "TEL;PREF=2;TYPE=cell:+1 202 555 0101",
+        "TEL;VALUE=uri:sip:ada@example.test",
+        "RELATED;TYPE=friend:urn:uuid:2",
+        "KIND:group",
+        "MEMBER:urn:uuid:3",
+    ];
+    pairs("4.0", &kept.map(|line| (line, line)));
+    pairs(
+        "4.0",
+        &[
+            (
+                "TEL;VALUE=uri;PREF=1;TYPE=\"voice,cell\":tel:+1-202-555-0100",
+                "TEL;TYPE=pref;TYPE=voice,cell:+1-202-555-0100",
+            ),
+            (
+                "TEL;VALUE=uri:tel:+1-202-555-0100;ext=5",
+                "TEL:+1-202-555-0100\\;ext=5",
+            ),
+            ("BDAY:--0412", "BDAY;X-APPLE-OMIT-YEAR=1604:1604-04-12"),
+            (&photo, &photo_3),
+            (
+                "KEY:data:application/pgp-keys;base64,AAAA",
+                "KEY;ENCODING=b;MEDIATYPE=application/pgp-keys:AAAA",
+            ),
+            (
+                "LOGO:https://example.test/l.png",
+                "LOGO;VALUE=uri:https://example.test/l.png",
+            ),
+            ("item2.FN:Ada in full", "item2.X-ALTERNATE-FN:Ada in full"),
+        ],
+    );
+    pairs(
+        "2.1",
+        &[
+            ("TZ:+0030", "TZ:+0030"),
+            ("TEL;CELL;PREF:+49 30 555", "TEL;TYPE=CELL,PREF:+49 30 555"),
+            ("TEL;TYPE=HOME;FAX:1", "TEL;TYPE=HOME,FAX:1"),
+            (
+                "NOTE;ENCODING=QUOTED-PRINTABLE:one=0D=0Atwo\\nthree, C:\\dir;x",
+                "NOTE:one\\ntwo\\\\nthree\\, C:\\\\dir\\;x",
+            ),
+            (
+                "NOTE;CHARSET=UTF-8;QUOTED-PRINTABLE:a=C3=\r\n=A9=\r\n b= \r\nBEGIN:VCARD",
+                "NOTE:aé bBEGIN:VCARD",
+            ),
+            (
+                "NOTE;QUOTED-PRINTABLE:a=0D=0AEND:VCARD=0AX-MORE:1=0D",
+                "NOTE:a\\nEND:VCARD\\nX-MORE:1\\n",
+            ),
+            (
+                "X-ANDROID-CUSTOM;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:v/nick;=4A=C3=B6;1;;;",
+                "X-ANDROID-CUSTOM:v/nick;Jö;1;;;",
+            ),
+            ("X-FOO;X-P=1:a\\n;b,c", "X-FOO;X-P=1:a\\n;b,c"),
+            ("ORG:A, B\\; C;Dept", "ORG:A\\, B\\; C;Dept"),
+            (
+                "URL:http://example.test/?a=1,2;3",
+                "URL:http://example.test/?a=1,2;3",
+            ),
+            ("BDAY:19850412", "BDAY:19850412"),
+            ("BDAY:--0412", "BDAY;X-APPLE-OMIT-YEAR=1604:1604-04-12"),
+            (
+                "PHOTO;VALUE=URL;GIF:http://x.test/a",
+                "PHOTO;TYPE=GIF;VALUE=uri:http://x.test/a",
+            ),
+        ],
+    );
+    let photo = "PHOTO;ENCODING=BASE64;JPEG:/9j/4AAQSkZJRgAB\r\n AQEASABI\r\nAAD/2wBD\r\n\r\nTZ:1";
+    let lines = converted("2.1", &format!("UID:1\r\nFN:Ada\r\nN:Ada\r\n{photo}\r\n"));
+    let expected = [format!("PHOTO;TYPE=JPEG;ENCODING=b:{JPEG}"), "TZ:1".into()];
+    assert_eq!(lines[3..], expected);
+    let read = |version: &str, line: &str| {
+        let file = card(version, &format!("FN:Ada\r\n{line}\r\n"));
+        fields(&only(file.as_bytes()).unwrap().source)
+    };
+    assert!(read("2.1", photo).has_photo && read("4.0", &pairs_photo()).has_photo);
+    assert_eq!(read("4.0", "BDAY:--0412").birthday.unwrap(), "--04-12");
+    assert_eq!(read("4.0", "TEL;VALUE=uri:tel:+1").phones[0].value, "+1");
+}
+
+fn pairs_photo() -> String {
+    format!("PHOTO:data:image/jpeg;base64,{JPEG}")
+}
+
+#[test]
+fn text_in_a_character_set_is_read_or_the_card_is_left_out() {
+    let latin =
+        b"BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=ISO-8859-1:M\xfcller;J\xf6rg\r\nEND:VCARD\r\n";
+    let ready = only(latin).unwrap();
+    assert_eq!(ready.filled, Some(Filled::Name));
+    let read = fields(&ready.source);
+    assert_eq!((&*read.name, &*read.last_name), ("Jörg Müller", "Müller"));
+    let quoted = card("2.1", "FN;CHARSET=Shift_JIS;QUOTED-PRINTABLE:=8E=52\r\n");
+    assert_eq!(fields(&only(quoted.as_bytes()).unwrap().source).name, "山");
+
+    let mut wrong =
+        vec![b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:J\xf6rg\r\nN:J\r\nEND:VCARD\r\n".to_vec()];
+    for line in [
+        "FN;CHARSET=X-UNKNOWN:Ada",
+        "FN;CHARSET=UTF-7:Ada",
+        "FN;CHARSET=US-ASCII;QUOTED-PRINTABLE:=C3=A9",
+        "FN;CHARSET=UTF-8;QUOTED-PRINTABLE:=C3",
+        "FN;QUOTED-PRINTABLE:=ZZ",
+        "FN;QUOTED-PRINTABLE:=C",
+        "FN;ENCODING=X-OTHER:Ada",
+    ] {
+        wrong.push(card("2.1", &format!("{line}\r\n")).into_bytes());
+    }
+    for file in wrong {
+        let text = String::from_utf8_lossy(&file);
+        assert_eq!(only(&file).unwrap_err(), LeftOut::Characters, "{text}");
+    }
+}
+
+#[test]
+fn a_card_in_3_0_keeps_its_lines() {
+    for card in [PHONE_A, PHONE_B, OLD_APP] {
+        let unix = card.replace("\r\n", "\n");
+        let blank = format!(
+            "\u{feff}noise\r\n{}",
+            card.replace("\r\nEND", "\r\n\r\nEND")
+        );
+        for file in [card, &unix, unix.trim_end(), &blank] {
+            let ready = only(file.as_bytes()).unwrap();
+            assert_eq!(ready.source, card);
+            assert_eq!((ready.converted, ready.filled), (false, None));
+        }
+        assert!(same_lines(card, &unix));
+        assert!(!same_lines(card, &card.replace("FN:", "FN:x")));
+    }
+    let folded = PHONE_A.replace("\r\nFN:", "\r\nF\r\n N:");
+    assert!(same_lines(PHONE_A, &folded));
+}
+
+#[test]
+fn fills_a_missing_name_and_says_so() {
+    for (lines, name, from) in [
+        (
+            "N:Example;Ada;Mary;Dr.;\r\n",
+            "Dr. Ada Mary Example",
+            Filled::Name,
+        ),
+        (
+            "FN:\r\nN:;;;;\r\nORG:Example\\, Works;Dept\r\n",
+            "Example, Works",
+            Filled::Company,
+        ),
+        (
+            "item1.EMAIL:ada@example.test\r\nTEL:1\r\n",
+            "ada@example.test",
+            Filled::Email,
+        ),
+        ("TEL:+1 202\r\n", "+1 202", Filled::Phone),
+        ("FN:Ada\\; Example\r\n", "Ada; Example", Filled::Name),
+    ] {
+        for version in ["2.1", "3.0", "4.0"] {
+            let lines = if version == "2.1" {
+                lines.replace("\\,", ",")
+            } else {
+                lines.into()
+            };
+            let file = card(version, &lines);
+            let ready = only(file.as_bytes()).unwrap();
+            assert_eq!(ready.filled, Some(from), "{lines}");
+            assert_eq!(fields(&ready.source).name, name);
+        }
+    }
+    let file = card("3.0", "FN:Ada Example\r\n");
+    assert_eq!(
+        fields(&only(file.as_bytes()).unwrap().source).first_name,
+        "Ada Example"
+    );
+    let file = card("3.0", "NOTE:Nobody\r\n");
+    assert_eq!(only(file.as_bytes()), Err(LeftOut::NoName));
+}
+
+#[test]
+fn a_card_without_uid_gets_the_same_one_every_time() {
+    let uid = |file: &str| {
+        let ready = only(file.as_bytes()).unwrap();
+        Card::parse(&ready.source).unwrap().uid().to_owned()
+    };
+    for version in ["2.1", "3.0", "4.0"] {
+        let file = card(version, "FN:Ada\r\nUID:\r\n");
+        assert_eq!(uid(&file), uid(&file.replace("\r\n", "\n")));
+        assert_ne!(uid(&file), uid(&file.replace("Ada", "Ben")));
+    }
+}
+
+#[test]
+fn says_why_a_card_is_left_out() {
+    let agent = "FN:Ada\r\nAGENT:\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nFN:Ben\r\nEND:VCARD\r\n";
+    let (large, lines) = (large(), "X:1\r\n".repeat(MAX_CARD_LINES));
+    let file = [
+        card("5.0", "FN:Version\r\n"),
+        card("3.0", "FN:Line\r\nN:x\r\nno colon\r\n"),
+        card("4.0", "FN:Line\r\nno colon\r\n"),
+        card("2.1", "FN:Line\r\nno colon\r\n"),
+        card("2.1", agent),
+        card("3.0", &format!("FN:Large\r\n{large}")),
+        card("3.0", &format!("N:Lines;Many\r\n{lines}")),
+        "BEGIN:VCARD\r\nVERSION:2.1\r\nFN;QUOTED-PRINTABLE:Open=\r\nEND:VCARD\r\n".into(),
+        card("3.0", "FN:Good\r\n"),
+        "BEGIN:VCARD\r\nFN:Last\r\n".into(),
+    ]
+    .concat();
+    let found: Vec<_> = cards(file.as_bytes())
+        .map(|found| (found.name().unwrap_or_default(), found.card.err()))
+        .collect();
+    let why = |name: &str, why| (name.to_owned(), Some(why));
+    assert_eq!(
+        found,
+        [
+            why("Version", LeftOut::Version),
+            why("Line", LeftOut::Unreadable),
+            why("Line", LeftOut::Unreadable),
+            why("Line", LeftOut::Unreadable),
+            why("Ada", LeftOut::Nested),
+            why("Large", LeftOut::TooLarge),
+            why("Many Lines", LeftOut::TooManyLines),
+            why("", LeftOut::Unfinished),
+            ("Good".to_owned(), None),
+            why("Last", LeftOut::Unfinished),
+        ]
+    );
+    let lines: Vec<_> = cards(file.as_bytes())
+        .take(3)
+        .map(|found| found.line)
+        .collect();
+    assert_eq!(lines, [1, 5, 11]);
+    assert_eq!(cards(b"a,b\r\n1,2\r\n").count(), 0);
+}
+
+fn large() -> String {
+    format!("NOTE:{}\r\n", "a".repeat(MAX_CARD_BYTES))
+}
+
+#[test]
+fn bounds_cards_lines_and_time() {
+    let mib = 1024 * 1024;
+    let hostile: [String; 8] = [
+        "BEGIN:VCARD\n".repeat(8 * mib / 12),
+        card("3.0", "").repeat(4 * mib / 40),
+        card("4.0", &format!("FN:{}", "\r\n ".repeat(4 * mib / 3))),
+        card(
+            "2.1",
+            &format!("FN;QUOTED-PRINTABLE:{}\r\n", "=\r\n".repeat(4 * mib / 3)),
+        ),
+        card(
+            "2.1",
+            &format!("FN;QUOTED-PRINTABLE:{}\r\n", "=0A".repeat(mib / 3 - 50)),
+        ),
+        card("4.0", &format!("FN{}:x\r\n", ";\"".repeat(mib / 2 - 50))),
+        card(
+            "2.1",
+            &format!(
+                "FN:x\r\n{}\r\n",
+                "AGENT:\r\nBEGIN:VCARD\r\n".repeat(mib / 8)
+            ),
+        ),
+        card(
+            "2.1",
+            &format!("FN;CHARSET=ISO-8859-1:{}\r\n", ";".repeat(mib - 100)),
+        ),
+    ];
+    for (at, file) in hostile.iter().enumerate() {
+        let started = Instant::now();
+        for found in cards(file.as_bytes()) {
+            let _ = found.name();
+            if let Ok(ready) = found.card {
+                assert!(ready.source.len() <= MAX_CARD_BYTES);
+            }
+        }
+        // A debug build of a slow machine. Work that grows with the square takes minutes.
+        assert!(started.elapsed() < Duration::from_secs(20), "{at}");
+    }
+}
+
+/// Small changes at places that a fixed sequence chooses.
+#[test]
+fn any_input_is_read_without_a_panic_and_only_once_converted() {
+    let quoted =
+        "FN;CHARSET=UTF-8;QUOTED-PRINTABLE:=C3=A9=\r\n;a\r\nPHOTO;BASE64;GIF:AA\r\n AA\r\n\r\n";
+    let new = format!(
+        "FN:Ada\r\nTEL;VALUE=uri:tel:+1;ext=2\r\nBDAY:--0412\r\n{}\r\n",
+        pairs_photo()
+    );
+    let samples = [
+        PHONE_A.to_owned(),
+        PHONE_B.to_owned(),
+        card("2.1", quoted),
+        card("4.0", &new),
+    ];
+    let pieces: [&[u8]; 16] = [
+        b"\r\n",
+        b"\n",
+        b" ",
+        b"=",
+        b":",
+        b";",
+        b"\\",
+        b"\"",
+        b",",
+        b"\xff",
+        b"\xc3",
+        b"\0",
+        b"--",
+        b"BEGIN:VCARD\r\n",
+        b"END:VCARD\r\n",
+        b";QUOTED-PRINTABLE",
+    ];
+    let mut state = 7_u64;
+    let mut next = |below: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(state >> 33).unwrap() % below
+    };
+    let mut stored = 0;
+    for round in 0..20_000 {
+        let mut file = samples[round % samples.len()].clone().into_bytes();
+        for _ in 0..=next(4) {
+            let at = next(file.len());
+            let end = (at + next(6)).min(file.len());
+            file.splice(at..end, pieces[next(pieces.len())].iter().copied());
+        }
+        for found in cards(&file) {
+            let _ = found.name();
+            let Ok(ready) = found.card else { continue };
+            stored += 1;
+            let again = only(ready.source.as_bytes()).unwrap();
+            assert_eq!(again.source, ready.source);
+            assert_eq!((again.converted, again.filled), (false, None));
+        }
+    }
+    assert!(stored > 1_000, "{stored}");
+}

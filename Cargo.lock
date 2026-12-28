@@ -5997,7 +5997,9 @@ name = "stube-vcard"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "encoding_rs",
  "serde",
+ "sha2 0.11.3",
  "stube-content-lines",
  "utoipa",
 ]
