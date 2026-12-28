@@ -42,7 +42,7 @@ expanding it, and SHALL say when a result is not complete.
 #### Scenario: Event that repeats every second
 
 - **WHEN** a member stores an event that repeats every second since 1970 and another member opens the month
-- **THEN** the month answers within 3 seconds with all other events, and that event appears on its first day with a note that it repeats too often to show
+- **THEN** the month answers within 3 seconds with all other events, and that event appears once, on its first day in view, with a note that it repeats too often to show
 
 #### Scenario: Too much for one answer
 

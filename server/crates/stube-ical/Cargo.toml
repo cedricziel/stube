@@ -13,6 +13,7 @@ kind = "helper"
 
 [dependencies]
 calcard-next = { workspace = true, default-features = false }
+jiff.workspace = true
 stube-content-lines.workspace = true
 
 [lints]

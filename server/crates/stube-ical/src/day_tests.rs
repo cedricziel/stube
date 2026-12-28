@@ -1,0 +1,331 @@
+use super::*;
+use jiff::Timestamp;
+use std::{fs, path::Path, time::Instant};
+
+const SAMPLES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../docs/calendar/samples"
+);
+
+fn window(from: &str, to: &str, zone: &str) -> Window {
+    Window::days(from, to, zone).unwrap()
+}
+
+fn spring() -> Window {
+    window("2027-03-01", "2027-05-01", "Europe/Berlin")
+}
+
+fn shown(moment: Moment) -> String {
+    match moment {
+        Moment::Day(day) => day.to_string(),
+        Moment::Time(at) => at.to_string(),
+    }
+}
+
+fn sample(name: &str) -> String {
+    fs::read_to_string(Path::new(SAMPLES).join(format!("{name}.ics"))).unwrap()
+}
+
+/// One event with these lines besides the required ones.
+fn event(lines: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:one\r\nSUMMARY:One\r\n{}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        lines.replace('\n', "\r\n")
+    )
+}
+
+fn starts(source: &str, window: &Window) -> Vec<String> {
+    assert!(Resource::parse(source).is_some());
+    occurrences(source, window)
+        .unwrap()
+        .iter()
+        .map(|day| shown(day.start))
+        .collect()
+}
+
+#[test]
+fn days_match_the_independent_reader() {
+    // RFC 5545 gives each day of a series the same exact length (section 3.8.5.3). The
+    // independent reader keeps the time on the clock instead, where the clock changes.
+    let exact = [
+        ("2027-03-28T01:15:00Z", "2027-03-28T02:15:00Z"),
+        ("2027-03-29T04:00:00Z", "2027-03-29T05:00:00Z"),
+    ];
+    let table = fs::read_to_string(Path::new(SAMPLES).join("days.tsv")).unwrap();
+    let mut wrong = Vec::new();
+    let mut samples = 0;
+    for file in fs::read_dir(SAMPLES).unwrap() {
+        let path = file.unwrap().path();
+        let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        if path.extension().unwrap() != "ics" {
+            continue;
+        }
+        samples += 1;
+        let mut expected: Vec<_> = table
+            .lines()
+            .filter_map(|line| line.strip_prefix(&format!("{name}\t")))
+            .map(str::to_owned)
+            .collect();
+        for (theirs, ours) in exact {
+            if name == "clock-gap" || name == "overnight" {
+                for line in &mut expected {
+                    *line = line.replace(&format!("\t{theirs}\t"), &format!("\t{ours}\t"));
+                }
+            }
+        }
+        let source = sample(&name);
+        assert!(Resource::parse(&source).is_some(), "{name}");
+        let mut found: Vec<_> = occurrences(&source, &spring())
+            .unwrap()
+            .iter()
+            .map(|day| format!("{}\t{}\t{}", shown(day.start), shown(day.end), day.title))
+            .collect();
+        found.sort();
+        if found != expected {
+            wrong.push((name, found, expected));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(samples, 17);
+}
+
+#[test]
+fn each_day_says_what_it_is() {
+    let days = occurrences(&sample("weekly-changed"), &spring()).unwrap();
+    assert!(days.iter().all(|day| day.repeats && !day.too_often));
+    let changed: Vec<_> = days.iter().filter(|day| day.changed).collect();
+    assert_eq!(changed.len(), 2);
+    assert_eq!(changed[0].title, "Swimming (other pool)");
+    // The day keeps the identity of the series, not the time it moved to.
+    assert_ne!(
+        changed[0].recurrence_id.as_deref(),
+        Some(&*shown(changed[0].start))
+    );
+
+    let one = &occurrences(
+        &sample("one-off"),
+        &window("2027-01-01", "2028-01-01", "UTC"),
+    )
+    .unwrap()[0];
+    assert!(!one.repeats && !one.changed && one.recurrence_id.is_none());
+
+    let long = event(&format!(
+        "DTSTART:20270301T080000Z\nLOCATION:{}",
+        "ä".repeat(300)
+    ));
+    let place = occurrences(&long, &spring()).unwrap()[0]
+        .place
+        .clone()
+        .unwrap();
+    assert_eq!(place.chars().count(), 255);
+    assert!(place.ends_with('…'));
+}
+
+#[test]
+fn a_window_starts_and_ends_at_midnight_of_its_zone() {
+    let late = event("DTSTART:20270314T230000Z\nDTEND:20270315T010000Z");
+    for (from, to, zone, found) in [
+        ("2027-03-14", "2027-03-15", "UTC", 1),
+        ("2027-03-14", "2027-03-15", "Europe/Berlin", 0),
+        // It is still going on when the window starts.
+        ("2027-03-15", "2027-03-16", "UTC", 1),
+        ("2027-03-16", "2027-03-17", "UTC", 0),
+    ] {
+        assert_eq!(
+            starts(&late, &window(from, to, zone)).len(),
+            found,
+            "{from} {zone}"
+        );
+    }
+    // An all-day event is on its day everywhere.
+    let day = event("DTSTART;VALUE=DATE:20270315");
+    for zone in ["Pacific/Kiritimati", "America/Los_Angeles"] {
+        assert_eq!(
+            starts(&day, &window("2027-03-15", "2027-03-16", zone)),
+            ["2027-03-15"]
+        );
+        for (from, to) in [("2027-03-16", "2027-03-17"), ("2027-03-14", "2027-03-15")] {
+            assert_eq!(starts(&day, &window(from, to, zone)).len(), 0);
+        }
+    }
+    for (from, to, zone) in [
+        ("2027-03-01", "2027-03-01", "UTC"),
+        ("2027-03-02", "2027-03-01", "UTC"),
+        ("2027-01-01", "2028-02-06", "UTC"),
+        ("20270301", "20270302", "UTC"),
+        ("2027-02-30", "2027-03-02", "UTC"),
+        ("2027-03-01", "2027-03-02", "Mars/Base"),
+        ("2027-03-01", "2027-03-02", "+01:00"),
+        ("2027-03-01", "2027-03-02", ""),
+    ] {
+        assert!(Window::days(from, to, zone).is_none(), "{from} {to} {zone}");
+    }
+    assert!(Window::days("2027-01-01", "2028-02-05", "UTC").is_some());
+}
+
+#[test]
+fn a_window_can_be_open_on_either_side() {
+    let daily = event("DTSTART:20270301T080000Z\nRRULE:FREQ=DAILY;UNTIL=20270310T080000Z");
+    let endless = event("DTSTART:20270301T080000Z\nRRULE:FREQ=DAILY");
+    let (early, late) = (Some("20270305T000000Z"), Some("20270320T000000Z"));
+    for (from, to, ends, goes_on) in [
+        (None, early, true, true),
+        (early, late, true, true),
+        (late, None, false, true),
+        (None, None, true, true),
+        (None, Some("20270301T080000Z"), false, false),
+    ] {
+        let window = Window::between(from, to).unwrap();
+        let any = |source| !occurrences(source, &window).unwrap().is_empty();
+        assert_eq!(
+            (any(&daily), any(&endless)),
+            (ends, goes_on),
+            "{from:?} {to:?}"
+        );
+    }
+    for (from, to) in [
+        (late, early),
+        (Some("20270305T000000"), None),
+        (Some("2027-03-05"), None),
+    ] {
+        assert!(Window::between(from, to).is_none());
+    }
+}
+
+#[test]
+fn times_are_shown_by_the_clocks_of_the_window() {
+    let window = spring();
+    let time = |text: &str| Moment::Time(text.parse().unwrap());
+    assert_eq!(
+        window.show(time("2027-03-27T08:00:00Z")),
+        "2027-03-27T09:00:00+01:00"
+    );
+    assert_eq!(
+        window.show(time("2027-03-28T07:00:00Z")),
+        "2027-03-28T09:00:00+02:00"
+    );
+    assert_eq!(
+        window.show(Moment::Day("2027-03-28".parse().unwrap())),
+        "2027-03-28"
+    );
+}
+
+#[test]
+fn refuses_to_expand_a_rule_with_too_many_steps() {
+    let window = spring();
+    let began = Instant::now();
+    for rule in [
+        "FREQ=SECONDLY",
+        "FREQ=MINUTELY",
+        "FREQ=SECONDLY;COUNT=4000000000",
+        "FREQ=SECONDLY;INTERVAL=7;BYMONTH=2;BYMONTHDAY=30",
+        "FREQ=MINUTELY;BYMONTH=2;BYMONTHDAY=30",
+        "FREQ=HOURLY;BYSECOND=0,1,2,3,4,5,6,7,8,9",
+    ] {
+        let days = occurrences(
+            &event(&format!("DTSTART:19700101T000000Z\nRRULE:{rule}")),
+            &window,
+        )
+        .unwrap();
+        assert_eq!(days.len(), 1, "{rule}");
+        assert!(days[0].too_often && days[0].repeats, "{rule}");
+        assert_eq!(shown(days[0].start), "1970-01-01T00:00:00Z", "{rule}");
+    }
+    let hours = (0..24).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+    let sixty = (0..60).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+    let within = format!("FREQ=YEARLY;BYHOUR={hours};BYMINUTE={sixty};BYSECOND={sixty}");
+    let many = format!("FREQ=DAILY;BYHOUR={}", vec!["1"; 1_001].join(","));
+    let recent = "FREQ=MINUTELY;INTERVAL=10".to_owned();
+    for rule in [within, many, recent] {
+        let source = event(&format!("DTSTART:20270201T000000Z\nRRULE:{rule}"));
+        assert!(occurrences(&source, &window).unwrap()[0].too_often);
+    }
+    // A shifted series must not send the search thousands of years ahead.
+    let far = event("DTSTART:20270201T000000Z\nRRULE:FREQ=DAILY").replace(
+        "END:VCALENDAR",
+        "BEGIN:VEVENT\r\nUID:one\r\nRECURRENCE-ID;RANGE=THISANDFUTURE:20270202T000000Z\r\nDTSTART:99990101T000000Z\r\nEND:VEVENT\r\nEND:VCALENDAR",
+    );
+    assert!(occurrences(&far, &window).unwrap()[0].too_often);
+    assert!(began.elapsed().as_millis() < 1_000, "{:?}", began.elapsed());
+}
+
+#[test]
+fn stops_after_the_time_or_byte_budget() {
+    let hour = std::time::Duration::from_secs(3_600);
+    let mut bytes = Budget::new(hour, 10);
+    assert!(bytes.take("12345"));
+    assert!(!bytes.take("123456"));
+    assert!(!bytes.take("1"));
+    assert!(!Budget::new(std::time::Duration::ZERO, 10).take("1"));
+}
+
+#[test]
+fn ordinary_rules_of_decades_are_expanded() {
+    for (rule, found) in [
+        ("FREQ=DAILY", 61),
+        ("FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU", 1),
+        ("FREQ=WEEKLY;BYDAY=MO,WE;BYHOUR=9,15", 36),
+        ("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", 2),
+        // These end long before the window, however often they repeat.
+        ("FREQ=SECONDLY;UNTIL=19700102T000000Z", 0),
+        ("FREQ=SECONDLY;COUNT=10", 0),
+        ("FREQ=DAILY;UNTIL=19600101T000000Z", 0),
+        // February has no 30th.
+        ("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30", 0),
+    ] {
+        let source = event(&format!("DTSTART:19700101T090000Z\nRRULE:{rule}"));
+        assert_eq!(starts(&source, &spring()).len(), found, "{rule}");
+    }
+}
+
+#[test]
+fn a_zone_from_the_file_changes_its_clocks() {
+    let source = |name: &str, lines: &str| {
+        event(&lines.replace("ZONE", name)).replace(
+            "BEGIN:VEVENT",
+            &format!(
+                "BEGIN:VTIMEZONE\r\nTZID:{name}\r\n\
+                 BEGIN:STANDARD\r\nDTSTART:19961027T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\n\
+                 RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\r\nEND:STANDARD\r\n\
+                 BEGIN:DAYLIGHT\r\nDTSTART:19810329T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\n\
+                 RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT"
+            ),
+        )
+    };
+    let away = window("2027-01-01", "2028-01-01", "Asia/Tokyo");
+    for lines in [
+        "DTSTART;TZID=ZONE:20270327T023000\nDTEND;TZID=ZONE:20270327T033000\nRRULE:FREQ=DAILY;COUNT=3",
+        "DTSTART;TZID=ZONE:20271030T023000\nDURATION:PT1H\nRRULE:FREQ=DAILY;UNTIL=20271101T013000Z",
+        "DTSTART;TZID=ZONE:20270601T090000\nRDATE;TZID=ZONE:20271101T090000,20271201T100000",
+        "DTSTART;TZID=ZONE:20270601T090000\nRRULE:FREQ=MONTHLY;COUNT=7\nEXDATE:20271101T080000Z",
+        "DTSTART;TZID=ZONE:20270328T023000\nDTEND;TZID=ZONE:20270328T050000",
+    ] {
+        let read = |name| occurrences(&source(name, lines), &away).unwrap();
+        let (own, known) = (read("Our own zone"), read("Europe/Berlin"));
+        assert_ne!(own.len(), 0);
+        assert_eq!(own, known, "{lines}");
+    }
+    // Without the changes the times would be wrong, so the event counts as unreadable.
+    let broken = source("Our own zone", "DTSTART;TZID=ZONE:20270327T023000")
+        .replace("FREQ=YEARLY", "FREQ=SECONDLY");
+    assert!(occurrences(&broken, &away).is_none());
+}
+
+#[test]
+fn hostile_text_never_panics() {
+    let window = spring();
+    for lines in [
+        "DTSTART:99991231T235959Z\nDURATION:P99999999W",
+        "DTSTART:00010101T000000Z\nDURATION:-P9999W",
+        "DTSTART:20270301T000000Z\nDTEND:20260301T000000Z",
+        "DTSTART:20270301T000000Z\nRRULE:FREQ=DAILY;BYDAY=99MO;BYMONTH=77;BYSETPOS=-999",
+        "DTSTART:20270301T000000Z\nRRULE:nonsense",
+        "DTSTART;TZID=\"\":20270301T000000\nRRULE:FREQ=DAILY;COUNT=0",
+        "DTSTART;VALUE=DATE:20270230",
+        "DTSTART;VALUE=DATE:20270301\nRRULE:FREQ=WEEKLY;BYWEEKNO=53,-53;BYYEARDAY=366",
+    ] {
+        for day in occurrences(&event(lines), &window).unwrap_or_default() {
+            assert!(day.at < Timestamp::MAX, "{lines}");
+        }
+    }
+}

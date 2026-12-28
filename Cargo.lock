@@ -5518,6 +5518,7 @@ name = "stube-ical"
 version = "0.1.0"
 dependencies = [
  "calcard-next",
+ "jiff 1.1.1",
  "stube-content-lines",
 ]
 

@@ -29,6 +29,11 @@ To reproduce the file check from the repository root, run
 `uv run docs/calendar/test_pickup.py`. This expands both files with an
 independent reader. It does not exercise a phone or contact a Stube server.
 
+[samples](samples) holds events as common calendar programs write them, all synthetic.
+`days.tsv` lists the days of each in March and April 2027. After changing a sample, run
+`uv run docs/calendar/write_days.py`, which finds the days with the independent reader.
+`cargo test -p stube-ical` checks that Stube finds the same ones.
+
 ## Two-phone acceptance check
 
 Use fresh test calendars. Connect two separate test members of the same

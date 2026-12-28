@@ -10,6 +10,16 @@ use calcard_next::{
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use stube_content_lines::{Line, lines};
 
+mod budget;
+mod days;
+mod guard;
+mod zones;
+
+pub use budget::Budget;
+pub use days::{Moment, Occurrence, Window, occurrences};
+
+#[cfg(test)]
+mod day_tests;
 #[cfg(test)]
 mod tests;
 
