@@ -3,15 +3,17 @@ use crate::{
     Card, MAX_CARD_BYTES, convert,
     edit::arranged,
     key,
-    read::{cut, part, split},
+    read::{cut, is_plain, number, part, split},
 };
 use sha2::{Digest as _, Sha256};
-use std::{borrow::Cow, fmt::Write as _};
+use std::{borrow::Cow, fmt::Write as _, iter::Peekable};
 use stube_content_lines::{Line, escape, fold, lines, unescape};
 
 /// The most lines of one card, as the file has them.
 pub const MAX_CARD_LINES: usize = 5_000;
 const LONGEST_NAME: usize = 100;
+/// How much of a line is read for its name or version, in bytes.
+const LONGEST_LINE: usize = 4096;
 
 /// Why a card of a file cannot be stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +74,8 @@ pub struct Found<'a> {
     /// The card to store, or why there is none.
     pub card: Result<Ready<'a>, LeftOut>,
     raw: &'a [u8],
+    /// 2.1 breaks a line before a space that belongs to the text.
+    spaced: bool,
 }
 
 impl Found<'_> {
@@ -81,38 +85,52 @@ impl Found<'_> {
     pub fn name(&self) -> Option<String> {
         let mut parts = None;
         // A card that is left out can be as large as the file.
-        for line in self.raw.split(|b| *b == b'\n').take(MAX_CARD_LINES) {
-            let Ok(text) = std::str::from_utf8(line.get(..4096).unwrap_or(line)) else {
-                continue;
+        let mut rest = self
+            .raw
+            .split(|b| *b == b'\n')
+            .take(MAX_CARD_LINES)
+            .peekable();
+        while let Some(line) = unfolded(&mut rest, self.spaced) {
+            let text = match std::str::from_utf8(&line) {
+                Ok(text) => text,
+                // The limit can fall within a character.
+                Err(e) if line.len() == LONGEST_LINE && e.error_len().is_none() => {
+                    std::str::from_utf8(&line[..e.valid_up_to()]).unwrap_or_default()
+                }
+                Err(_) => continue,
             };
-            for line in lines(text).take(1) {
-                let is_name = key(&line).eq_ignore_ascii_case("FN");
-                if !is_name && !key(&line).eq_ignore_ascii_case("N")
-                    || !crate::read::is_plain(&line)
-                    || convert::is_encoded(text.as_bytes())
-                {
-                    continue;
-                }
-                let value = line.value().unwrap_or_default();
-                let name = if is_name {
-                    unescape(value)
-                } else {
-                    joined(value)
-                };
-                let name: String = name
-                    .chars()
-                    .map(|c| if c.is_control() { ' ' } else { c })
-                    .collect();
-                let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-                if name.is_empty() {
-                    continue;
-                }
-                let name = cut(&name, LONGEST_NAME);
-                if is_name {
-                    return Some(name);
-                }
-                parts = Some(name);
+            let line = Line {
+                range: 0..0,
+                text: text.into(),
+            };
+            let is_name = key(&line).eq_ignore_ascii_case("FN");
+            if !is_name && !key(&line).eq_ignore_ascii_case("N")
+                || !is_plain(&line)
+                || convert::is_encoded(text.as_bytes())
+            {
+                continue;
             }
+            let value = line.value().unwrap_or_default();
+            let name = if is_name {
+                unescape(value)
+            } else {
+                joined(value)
+            };
+            let name: String = name
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            let mut name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            if name.is_empty() {
+                continue;
+            }
+            if name.chars().count() > LONGEST_NAME {
+                name = cut(&name, LONGEST_NAME - 1);
+            }
+            if is_name {
+                return Some(name);
+            }
+            parts = Some(name);
         }
         parts
     }
@@ -149,6 +167,26 @@ impl std::fmt::Debug for Cards<'_> {
 fn is(line: &[u8], wanted: &str) -> bool {
     line.trim_ascii_end()
         .eq_ignore_ascii_case(wanted.as_bytes())
+}
+
+/// The next line with the ones that continue it, up to [`LONGEST_LINE`]. The space that marks
+/// those stays when it is `spaced`.
+fn unfolded<'a>(
+    rest: &mut Peekable<impl Iterator<Item = &'a [u8]>>,
+    spaced: bool,
+) -> Option<Cow<'a, [u8]>> {
+    let clean = |line: &'a [u8]| line.strip_suffix(b"\r").unwrap_or(line);
+    let first = clean(rest.next()?);
+    let mut line = Cow::Borrowed(first.get(..LONGEST_LINE).unwrap_or(first));
+    while let Some(next) = rest.next_if(|l| l.starts_with(b" ") || l.starts_with(b"\t")) {
+        let next = &clean(next)[usize::from(!spaced)..];
+        let room = LONGEST_LINE - line.len();
+        if room > 0 {
+            line.to_mut()
+                .extend_from_slice(next.get(..room).unwrap_or(next));
+        }
+    }
+    Some(line)
 }
 
 impl<'a> Cards<'a> {
@@ -198,12 +236,14 @@ impl<'a> Iterator for Cards<'a> {
                 if !agent {
                     // The next card begins although this one has no end.
                     (self.at, self.line) = (at, lines);
+                    count -= 1;
                     break false;
                 }
                 inner += 1;
                 nested = true;
             } else if inner == 0 && version.is_none() {
-                version = convert::version(text);
+                let mut rest = self.file[at..].split(|b| *b == b'\n').peekable();
+                version = unfolded(&mut rest, false).and_then(|line| convert::version(&line));
             }
             agent = is(text, "AGENT:");
         };
@@ -219,7 +259,12 @@ impl<'a> Iterator for Cards<'a> {
         } else {
             ready(raw, version)
         };
-        Some(Found { line, card, raw })
+        Some(Found {
+            line,
+            card,
+            raw,
+            spaced: version == Some("2.1"),
+        })
     }
 }
 
@@ -287,7 +332,9 @@ fn complete<'a>(
     source: Cow<'a, str>,
     raw: &[u8],
 ) -> Result<(Cow<'a, str>, Option<Filled>), LeftOut> {
-    let mut found: [Option<String>; 6] = Default::default();
+    // Each with whether it can be read. A name that cannot be read stays, and nothing else
+    // is made of it.
+    let mut found: [Option<(String, bool)>; 6] = Default::default();
     let mut blank = Vec::new();
     for line in lines(&source) {
         let kinds = ["UID", "FN", "N", "ORG", "EMAIL", "TEL"];
@@ -298,8 +345,19 @@ fn complete<'a>(
             continue;
         };
         let value = line.value().unwrap_or_default();
+        let plain = is_plain(&line);
+        let value = match at {
+            0 | 2 => value.into(),
+            5 => number(&line)
+                .map_or_else(String::new, |number| escape(&number))
+                .into(),
+            _ if at > 2 && !plain => Cow::Borrowed(""),
+            // A line break alone is no text.
+            _ if unescape(value).trim().is_empty() => Cow::Borrowed(""),
+            _ => value.into(),
+        };
         if !value.trim().is_empty() {
-            found[at].get_or_insert_with(|| value.to_owned());
+            found[at].get_or_insert_with(|| (value.into_owned(), plain || at > 2));
         } else if at < 3 {
             blank.push(line.range.clone());
         }
@@ -308,18 +366,24 @@ fn complete<'a>(
     if uid.is_some() && name.is_some() && parts.is_some() && blank.is_empty() {
         return Ok((source, None));
     }
-    let text = |value: Option<String>| unescape(&value.unwrap_or_default()).trim().to_owned();
+    let read = |value: Option<(String, bool)>| {
+        let readable = value.filter(|(_, plain)| *plain);
+        readable.map(|(value, _)| value).unwrap_or_default()
+    };
+    let text = |value| unescape(&read(value)).trim().to_owned();
+    let no_parts = parts.is_none();
     let mut filled = None;
     let mut added = String::new();
     if uid.is_none() {
         added.push_str(&fold(&format!("UID:{}", identifier(raw))));
     }
-    let company = company
-        .and_then(|value| split(&value, ';').first().map(|name| part(name, ", ")))
+    let company = split(&read(company), ';')
+        .first()
+        .map(|name| part(name, ", "))
         .unwrap_or_default();
     if name.is_none() {
         let sources = [
-            (joined(parts.as_deref().unwrap_or_default()), Filled::Name),
+            (joined(&read(parts)), Filled::Name),
             (company, Filled::Company),
             (text(email), Filled::Email),
             (text(phone), Filled::Phone),
@@ -330,10 +394,10 @@ fn complete<'a>(
             .ok_or(LeftOut::NoName)?;
         filled = Some(from);
         added.push_str(&fold(&format!("FN:{}", escape(&name))));
-        if parts.is_none() {
+        if no_parts {
             added.push_str("N:;;;;\r\n");
         }
-    } else if parts.is_none() {
+    } else if no_parts {
         let name = text(name);
         // A company has no first name.
         let first = if name == company { "" } else { &name };

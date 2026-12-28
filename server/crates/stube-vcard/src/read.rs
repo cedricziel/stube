@@ -178,7 +178,7 @@ pub(crate) fn is_plain(line: &Line<'_>) -> bool {
 }
 
 /// A phone number, also as a `tel:` address without parameters.
-fn number(line: &Line<'_>) -> Option<String> {
+pub(crate) fn number(line: &Line<'_>) -> Option<String> {
     let value = line.value()?;
     if is_plain(line) {
         return Some(unescape(value).trim().to_owned());

@@ -235,6 +235,106 @@ fn fills_a_missing_name_and_says_so() {
     assert_eq!(only(file.as_bytes()), Err(LeftOut::NoName));
 }
 
+/// `QWNtZQ==` is "Acme" in base64.
+#[test]
+fn only_text_that_can_be_read_becomes_a_name() {
+    for version in ["3.0", "4.0"] {
+        for lines in [
+            "ORG;ENCODING=b:QWNtZQ==\r\n",
+            "EMAIL;ENCODING=b:QWNtZQ==\r\n",
+            "TEL;ENCODING=b:QWNtZQ==\r\n",
+            "N;ENCODING=b:QWNtZQ==\r\n",
+            "UID:1\r\nFN:\\n\r\nN:;;;;\r\n",
+        ] {
+            let file = card(version, lines);
+            assert_eq!(only(file.as_bytes()), Err(LeftOut::NoName), "{lines}");
+        }
+        for (lines, name, from) in [
+            (
+                "ORG;ENCODING=b:QWNtZQ==\r\nTEL;VALUE=uri:tel:+1202\r\n",
+                "+1202",
+                Filled::Phone,
+            ),
+            (
+                "UID:1\r\nFN: \\n\r\nN:;;;;\r\nEMAIL:\\n\r\nEMAIL:ada@example.test\r\n",
+                "ada@example.test",
+                Filled::Email,
+            ),
+        ] {
+            let file = card(version, lines);
+            let ready = only(file.as_bytes()).unwrap();
+            assert_eq!(ready.filled, Some(from), "{lines}");
+            assert_eq!(fields(&ready.source).name, name);
+        }
+        let file = card(version, "FN;ENCODING=b:QWNtZQ==\r\n");
+        let source = only(file.as_bytes()).unwrap().source;
+        assert!(source.contains("FN;ENCODING=b:QWNtZQ==\r\n"));
+        assert_eq!(fields(&source).first_name, "");
+    }
+}
+
+#[test]
+fn a_folded_version_is_read() {
+    for (version, folded) in [
+        ("3.0", "VERSION:3.\r\n 0"),
+        ("3.0", "VERS\r\n\tION:3.0"),
+        ("4.0", "VERSION:\r\n 4.0"),
+        ("2.1", "VERSION:2\n .1"),
+    ] {
+        let file = card(version, "FN:Ada\r\n").replace(&format!("VERSION:{version}"), folded);
+        let ready = only(file.as_bytes()).unwrap();
+        assert_eq!(ready.converted, version != "3.0", "{folded}");
+        assert_eq!(fields(&ready.source).name, "Ada");
+    }
+}
+
+#[test]
+fn a_report_has_the_whole_name_up_to_its_limit() {
+    let named = |version: &str, lines: &str| {
+        let file = card(version, lines);
+        cards(file.as_bytes()).next().unwrap().name()
+    };
+    let short = |c: &str| Some(format!("{}…", c.repeat(99)));
+    for (version, lines, name) in [
+        ("3.0", "FN:Ada\r\n  Exam\r\n\tple\r\n", "Ada Example"),
+        ("4.0", "F\n N:Ada\n  Example\n", "Ada Example"),
+        // 2.1 breaks a line before a space that belongs to the text.
+        ("2.1", "FN:Ada\r\n Example\r\n", "Ada Example"),
+        ("3.0", "N:Exam\r\n ple;Ada\r\n", "Ada Example"),
+    ] {
+        assert_eq!(named(version, lines).as_deref(), Some(name), "{lines}");
+    }
+    let exact = "é".repeat(100);
+    assert_eq!(named("3.0", &format!("FN:{exact}\r\n")), Some(exact));
+    assert_eq!(
+        named("3.0", &format!("FN:{}\r\n", "a".repeat(101))),
+        short("a")
+    );
+    // Wherever the part that is read ends within a character.
+    for before in ["", "X", "XY", "XYZ"] {
+        let lines = format!("FN;A={before}:{}\r\n", "𝄞".repeat(2048));
+        assert_eq!(named("3.0", &lines), short("𝄞"));
+        let lines = format!("FN;A={before}:{}\r\n", "𝄞𝄞\r\n ".repeat(1024));
+        assert_eq!(named("3.0", &lines), short("𝄞"));
+    }
+    let broken = [b"BEGIN:VCARD\nFN:".as_slice(), b"Ada\xc3", b"\nEND:VCARD\n"].concat();
+    assert_eq!(cards(&broken).next().unwrap().name(), None);
+}
+
+#[test]
+fn the_next_card_is_not_a_line_of_an_unfinished_one() {
+    let open = |lines: usize| format!("BEGIN:VCARD\r\n{}", "X:1\r\n".repeat(lines - 1));
+    for (lines, why) in [
+        (MAX_CARD_LINES, LeftOut::Unfinished),
+        (MAX_CARD_LINES + 1, LeftOut::TooManyLines),
+    ] {
+        let file = open(lines) + &card("3.0", "FN:Ada\r\n");
+        let found: Vec<_> = cards(file.as_bytes()).collect();
+        assert_eq!(found[0].card, Err(why));
+        assert_eq!((found[1].line, found[1].card.is_ok()), (lines + 1, true));
+    }
+}
+
 #[test]
 fn a_card_without_uid_gets_the_same_one_every_time() {
     let uid = |file: &str| {
