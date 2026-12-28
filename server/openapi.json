@@ -2304,12 +2304,16 @@
           "expires_at": {
             "type": "string"
           },
+          "qr_svg": {
+            "type": "string"
+          },
           "url": {
             "type": "string"
           }
         },
         "required": [
           "url",
+          "qr_svg",
           "expires_at"
         ],
         "type": "object"

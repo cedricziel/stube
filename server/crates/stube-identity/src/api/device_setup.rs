@@ -42,6 +42,8 @@ struct Request {
 #[derive(Serialize)]
 struct Link {
     url: String,
+    /// The same link for another device's camera.
+    qr_svg: String,
     #[serde(with = "time::serde::rfc3339")]
     expires_at: OffsetDateTime,
 }
@@ -78,6 +80,7 @@ async fn create(
         [(CACHE_CONTROL, "no-store")],
         Json(Link {
             url: made.url,
+            qr_svg: made.qr_svg,
             expires_at: made.expires_at,
         }),
     ))

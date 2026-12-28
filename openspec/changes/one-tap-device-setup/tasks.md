@@ -39,7 +39,7 @@ A member does the same inside Hub.
 
 Requires group 3.
 
-- [ ] 5.1 The answer carries the code, and the web shows it with its expiry. Prove with a failing test `the_code_holds_the_link` that reads the code back in `server/crates/stube-identity/tests/device_setup.rs`, and `shows_a_code_until_it_expires` in `web/system/test/settings/device-setup.test.ts`. Update both guides.
+- [x] 5.1 The answer carries the code, and the web shows it with its expiry. Prove with a failing test `the_code_holds_the_link` that reads the code back in `server/crates/stube-identity/tests/device_setup.rs`, and `shows_a_code_until_it_expires` and `offers_another_device_beside_this_one` in `web/system/test/settings/device-setup.test.ts`. Update both guides.
 
 A member sets up a phone from a computer.
 

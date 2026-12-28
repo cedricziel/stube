@@ -227,6 +227,7 @@ void main() {
       'calendar',
       answer: (_) => _json({
         'url': 'https://home.example/device-setup#token',
+        'qr_svg': '<svg/>',
         'expires_at': '2026-12-28T09:10:00Z',
       }, 201),
     );

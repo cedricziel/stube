@@ -9,6 +9,7 @@ vi.mock("../../src/settings/leave.ts", () => ({ leaveFor: vi.fn() }));
 
 const HOME = "stube:core:household:00000000-0000-7000-8000-000000000002";
 const LINK = "https://home.example/device-setup#a-token";
+const CODE = `<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>`;
 
 const password = (id: string, name: string, more = {}) => ({
   id,
@@ -49,7 +50,8 @@ function connect(more: Record<string, unknown> = {}, list: object[] = []) {
       },
       "POST /api/v1/me/device-setups": async (r: Request) => {
         bodies.push(await r.json());
-        return json({ url: LINK, expires_at: "2026-12-28T09:10:00Z" }, 201);
+        const expires_at = new Date(Date.now() + 600_000).toISOString();
+        return json({ url: LINK, qr_svg: CODE, expires_at }, 201);
       },
       ...more,
     },
@@ -245,12 +247,90 @@ describe("Settings: set up this device", () => {
     },
   );
 
+  it("shows_a_code_until_it_expires", async () => {
+    on("Win32", 0);
+    const list: object[] = [];
+    const user = userEvent.setup();
+    const { bodies, el } = connect({
+      "GET /api/v1/me/app-passwords": () => json({ items: list }),
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Set up another device" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    const show = dialog.getByRole("button", { name: "Show code" });
+    const name = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Device name",
+    });
+    // A guessed name could replace the connection of another phone.
+    expect(name.value).toBe("");
+    expect(show).toHaveProperty("disabled", true);
+    await user.type(name, "Kitchen iPad");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      show.click();
+      const code = await vi.waitFor(() =>
+        dialog.getByRole<HTMLImageElement>("img", { name: /QR code/ }),
+      );
+      expect(decodeURIComponent(code.src)).toContain(CODE);
+      expect(dialog.getByText(/works once, until/)).toBeTruthy();
+      expect(el.innerHTML).not.toContain("a-token");
+      expect(leaveFor).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(600_000);
+      await vi.waitFor(() => {
+        expect(dialog.queryByRole("img")).toBeNull();
+      });
+      expect(dialog.getByRole("status").textContent).toContain("expired");
+      dialog.getByRole("button", { name: "Make a new code" }).click();
+      const again = await vi.waitFor(() =>
+        dialog.getByRole("button", { name: "Show code" }),
+      );
+      await vi.waitFor(() => {
+        expect(again).toHaveProperty("disabled", false);
+      });
+      again.click();
+      await vi.waitFor(() => {
+        expect(dialog.getByRole("img", { name: /QR code/ })).toBeTruthy();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual({
+      name: "Kitchen iPad",
+      apps: ["calendar", "contacts"],
+    });
+    expect(await axeViolations(el)).toEqual([]);
+
+    list.push(password("ap-0", "Kitchen iPad"));
+    await user.click(dialog.getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Kitchen iPad")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /QR code/ })).toBeNull();
+  });
+
+  it("offers_another_device_beside_this_one", async () => {
+    const user = userEvent.setup();
+    connect();
+
+    const dialog = await start(user);
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await user.click(
+      screen.getByRole("button", { name: "Set up another device" }),
+    );
+
+    const other = within(await screen.findByRole("dialog"));
+    expect(other.getByRole("button", { name: "Show code" })).toBeTruthy();
+  });
+
   it("says_where_to_open_the_page_on_another_computer", async () => {
     on("Win32", 0);
     connect();
 
     expect(
-      await screen.findByText(/On an iPhone, iPad or Mac, open this page/),
+      await screen.findByText(/On a Mac, open this page there/),
     ).toBeTruthy();
     expect(
       screen.queryByRole("button", { name: "Set up this device" }),

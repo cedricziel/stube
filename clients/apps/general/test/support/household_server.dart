@@ -458,6 +458,7 @@ class HouseholdServer {
         return http.Response(
           jsonEncode({
             'url': '$home/device-setup#token-${setupRequests.length}',
+            'qr_svg': '<svg/>',
             'expires_at': '2026-12-28T09:10:00Z',
           }),
           201,
