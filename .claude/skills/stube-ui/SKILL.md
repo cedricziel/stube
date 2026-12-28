@@ -225,7 +225,8 @@ second screen needs a month. Take week start and names from the session's locale
 is the last day in the form and the day after it for the server. While a save is unconfirmed the form is locked and sends the same request again.
 The same form changes an event: it sends only the fields that differ from what it loaded, with the `etag` it loaded. Keep every
 byte question on the server. A 409 with `changed_days` asks before days are lost, and a 412 loads the newer event.
-What a person typed outlives a conflict, a lost connection and a 401; only 403, 404 and the end of the session close the form. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
+What a person typed outlives a conflict, a lost connection and a 401; only 403, 404 and the end of the session close the form. The form has its
+own route (`/form`), so Back in Hub and on a phone returns to the month, and `mayLeave` asks before anything typed is dropped. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
 
 ## Household shopping
 

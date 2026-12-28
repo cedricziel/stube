@@ -305,3 +305,64 @@ test("the list of time zones has the focus once it is asked for", async () => {
     );
   });
 });
+
+const routes = (fake: Fake) => fake.ctx.calls.navigate;
+/** What the host does when the person goes back. */
+const back = (fake: Fake) => {
+  fake.ctx.navigate("/", { replace: true });
+};
+
+test("Back closes the form, and asks when something was typed", async () => {
+  const { fake, view, press, type, value } = await open("new");
+  expect(fake.ctx.route.path).toBe("/form");
+  back(fake);
+  await view.findByRole("grid");
+
+  await press("New event");
+  await type("Title", "Dentist");
+  back(fake);
+  await view.findByRole("dialog", { name: "Discard what you entered?" });
+  expect(fake.ctx.route.path).toBe("/form");
+  await press("Keep editing");
+  expect(value("Title")).toBe("Dentist");
+  back(fake);
+  await view.findByRole("dialog");
+  await press("Discard");
+  await view.findByRole("grid");
+  expect(fake.ctx.route.path).toBe("/");
+});
+
+test("opening forms leaves at most one step for Back", async () => {
+  const { fake, view, press } = await open("new");
+  for (let n = 0; n < 3; n++) {
+    await press("Cancel");
+    await view.findByRole("grid");
+    await press("New event");
+  }
+  const added = routes(fake).filter(({ replace }) => !replace);
+  expect(added).toHaveLength(1);
+});
+
+test("closing the window or the page asks about a draft", async () => {
+  const { fake, view, press, type } = await open("new");
+  const leaving = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(leaving()).toBe(false);
+  await type("Title", "Dentist");
+  expect(leaving()).toBe(true);
+  fake.ctx.window.close();
+  await view.findByRole("dialog", { name: "Discard what you entered?" });
+  await press("Keep editing");
+  await settled();
+  expect(fake.ctx.signal.aborted).toBe(false);
+  fake.ctx.window.close();
+  await view.findByRole("dialog");
+  await press("Discard");
+  await waitFor(() => {
+    expect(fake.ctx.signal.aborted).toBe(true);
+  });
+  expect(leaving()).toBe(false);
+});

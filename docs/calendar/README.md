@@ -248,6 +248,9 @@ Everyone in the household except guests can see and change the event. **Save** a
 and shows its day. If the connection drops, **Try again** sends the same event, so it is
 added only once.
 
+**Back** returns to the month. If you entered something that is not saved, the page asks
+before it discards it.
+
 ### Change an event
 
 Choose its day and then the event. If it repeats, choose **Only this day** or **All

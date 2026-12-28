@@ -2,7 +2,15 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Checkbox, Dialog, Select, TextField } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
-  import { base, path, read, request, signedOut, type Opened } from "./api.ts";
+  import {
+    base,
+    FORM,
+    path,
+    read,
+    request,
+    signedOut,
+    type Opened,
+  } from "./api.ts";
   import Delete from "./Delete.svelte";
   import {
     changesOf,
@@ -70,6 +78,8 @@
   let gone = $state.raw<[string, string][]>();
   /** This page has no sign-in any more. */
   let out = $state(untrack(() => lost));
+  /** Whether what was typed may be thrown away. Waits for the person. */
+  let leaving = $state.raw<(discard: boolean) => void>();
   let form = $state<HTMLFormElement>();
   let heading = $state<HTMLElement>();
 
@@ -92,14 +102,60 @@
   );
   const clockName = (zone: string | undefined) =>
     zoneName(zone) + (zone ? " time" : "");
+  const typed = $derived(
+    JSON.stringify(draft) !== JSON.stringify(before) || !!newer?.typed.length,
+  );
   $effect(() => {
     if (lost) out = true;
+  });
+
+  function mayLeave() {
+    if (!typed) return Promise.resolve(true);
+    leaving?.(false);
+    return new Promise<boolean>((resolve) => {
+      leaving = (discard) => {
+        leaving = undefined;
+        resolve(discard);
+      };
+    });
+  }
+
+  $effect(() => {
+    if (!typed) return;
+    // Back in a desktop browser leaves the whole page.
+    const warn = (event: Event) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+    };
   });
 
   onMount(() => {
     // An event is read first. The keyboard of a phone would cover it.
     if (opened) heading?.focus();
     else form?.querySelector("input")?.focus();
+    const offs = [
+      ctx.window.onBeforeClose(mayLeave),
+      // On a phone, and in Hub, Back goes to the route before the form.
+      ctx.onRouteChange(({ path }) => {
+        if (path === FORM) return;
+        if (!typed && !sending && !deleting) {
+          done("closed");
+          return;
+        }
+        ctx.navigate(FORM);
+        if (!sending && !deleting)
+          void mayLeave().then((discard) => {
+            if (discard) done("closed");
+          });
+      }),
+    ];
+    return () => {
+      for (const off of offs) off();
+      leaving?.(false);
+    };
   });
 
   /** Where the server says that something is wrong, by the field that shows it. */
@@ -566,6 +622,37 @@
         }}
       >
         Save anyway
+      </Button>
+    {/snippet}
+  </Dialog>
+{/if}
+{#if leaving}
+  {@const answer = leaving}
+  <Dialog
+    bind:open={
+      () => true,
+      (open) => {
+        if (!open) answer(false);
+      }
+    }
+    title="Discard what you entered?"
+    description="It is not saved."
+  >
+    {#snippet actions()}
+      <Button
+        onclick={() => {
+          answer(false);
+        }}
+      >
+        Keep editing
+      </Button>
+      <Button
+        variant="danger"
+        onclick={() => {
+          answer(true);
+        }}
+      >
+        Discard
       </Button>
     {/snippet}
   </Dialog>

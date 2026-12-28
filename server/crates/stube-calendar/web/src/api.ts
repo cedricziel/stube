@@ -3,6 +3,8 @@ import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
 
 export const base = "/api/calendar/v1/events";
+/** The route while the form is open, so that Back has a step to close it. */
+export const FORM = "/form";
 export async function request(
   ctx: ModuleContext,
   path: string,

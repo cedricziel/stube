@@ -169,6 +169,24 @@ test.skipIf(
     await press("Only this day");
     await berlin.page.getByText("Only Sunday, March 28, 2027").waitFor();
     await berlin.page.getByLabel("Starts at").fill("11:00");
+    // Android's Back: Hub tells the module that the route before the form is current.
+    const back = () =>
+      berlin.page.evaluate(() => {
+        (
+          window as unknown as {
+            __stubeBridgePush: (type: string, payload: object) => void;
+          }
+        ).__stubeBridgePush("route", { path: "/agenda" });
+      });
+    const question = berlin.page.getByRole("dialog", {
+      name: "Discard what you entered?",
+    });
+    await back();
+    await question.waitFor();
+    await press("Keep editing");
+    expect(await berlin.page.getByLabel("Starts at").inputValue()).toBe(
+      "11:00",
+    );
     await press("Save");
     await berlin.page.getByText("Changed", { exact: true }).waitFor();
     expect(await berlin.page.locator("time").textContent()).toContain("11:00");

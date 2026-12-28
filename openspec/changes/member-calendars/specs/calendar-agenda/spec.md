@@ -63,6 +63,12 @@ local time. They SHALL name who can see an event before it is saved.
 - **THEN** the form stays open with everything that was entered
 - **AND** after a 401 it says that the member is signed out, that nothing was saved, and how to sign in again
 
+#### Scenario: Leave a form with something entered
+
+- **WHEN** the member uses Back, or closes the window, while the form holds something that is not saved
+- **THEN** the form asks whether to discard it and keeps it until the member confirms
+- **AND** Back from a form without changes returns to the month, on a phone browser and in Hub
+
 #### Scenario: An answer to a delete is lost
 
 - **WHEN** the connection drops or no answer arrives within 30 seconds of a confirmed delete
