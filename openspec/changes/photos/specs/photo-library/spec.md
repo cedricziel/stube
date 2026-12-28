@@ -133,6 +133,52 @@ A video SHALL become the motion partner of a photo when both are in one Files sp
 - **WHEN** more than 16 photos share one content identifier, or one folder and stem, with a video
 - **THEN** that group yields no pair, and a photo in it may still pair with the video through its other group (the identifier or the folder and stem)
 
+### Requirement: A guest's file changes only what the same link brought
+
+An XMP file that came through an upload link SHALL give details only to a photo that came through the same link. A photo and a clip SHALL become a Live Photo only when both came through the same link or neither is known to have come through one. A photo from a link SHALL NOT take an XMP file that belongs to another photo. New content from someone who may edit SHALL end the rule for that file. The files stay in Files.
+
+#### Scenario: Denied for a photo the link did not bring
+
+- **WHEN** a guest sends `IMG_1.HEIC.xmp` through an upload link into a folder with the owner's `IMG_1.HEIC`, before or after it
+- **THEN** the photo keeps its caption, capture time, place and rating, and the XMP file is in the folder
+
+#### Scenario: The file keeps its origin
+
+- **WHEN** the owner renames, moves, copies, trashes and restores that XMP file, or brings back that version after another one
+- **THEN** the photo still shows none of its values
+
+#### Scenario: An editor rewrites it
+
+- **WHEN** someone who may edit the folder stores new content in that XMP file
+- **THEN** the photo shows the new values
+- **WHEN** the file belonged to a guest's `IMG_1.AVIF` beside the owner's `IMG_1.HEIC`
+- **THEN** the HEIC shows the new values, and the AVIF no longer shows any of that file
+
+#### Scenario: A guest's own picture
+
+- **WHEN** a picture and its XMP file come through the same link
+- **THEN** the picture shows the values of the file, also in a copy of the folder, and an XMP file from another link does not change them
+
+#### Scenario: A guest's look-alike
+
+- **WHEN** a guest sends `IMG_1.AVIF` beside the owner's `IMG_1.HEIC` and `IMG_1.xmp`
+- **THEN** `IMG_1.xmp` still belongs to `IMG_1.HEIC`
+
+#### Scenario: The photo goes, its file stays
+
+- **WHEN** the photo that `IMG_1.xmp` belongs to is deleted for good and the XMP file stays in the folder
+- **THEN** the file belongs to the next photo that may own it, also one that arrives later
+
+#### Scenario: Many files from a link
+
+- **WHEN** more than 16 photos or clips, or more than 128 files, with the name and identifier of the owner's Live Photo come through a link
+- **THEN** the owner's photo keeps its clip, and a new clip from the owner still pairs
+
+#### Scenario: A guest's clip
+
+- **WHEN** a clip with the name and the identifier of the owner's photo comes through a link
+- **THEN** the photo gets no motion from it, and the clip is a video of its own
+
 ### Requirement: XMP sidecars belong to one photo, whatever the arrival order
 
 Photos SHALL pair an XMP sidecar with at most one photo in its folder, by an order that ignores arrival order and never picks a video. When an arrival changes an owner, the losing and the gaining asset SHALL be extracted again; an unchanged owner and version SHALL cause no extraction. Pairings from earlier releases SHALL be repaired once per sidecar after an upgrade, in bounded steps inside one household, without a re-upload. The order is in design D3.

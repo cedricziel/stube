@@ -858,6 +858,7 @@ struct PairingRow {
     taken_at: OffsetDateTime,
     duration_ms: Option<i32>,
     content_identifier: Option<String>,
+    link_id: Option<Uuid>,
     file_etag: Option<String>,
     state: String,
     hidden: bool,
@@ -878,6 +879,7 @@ impl PairingRow {
             taken_at: self.taken_at,
             duration_ms: self.duration_ms.and_then(|ms| u32::try_from(ms).ok()),
             content_identifier: self.content_identifier.clone(),
+            link_id: self.link_id,
         }
     }
 }
@@ -886,7 +888,7 @@ macro_rules! pairing_select {
     ($filter:literal) => {
         concat!(
             "SELECT a.id, a.file_id, a.kind, a.space_id, a.folder_path, a.file_name, a.taken_at, \
-             a.duration_ms, a.content_identifier, a.file_etag, a.state, COALESCE(s.hidden, false) AS hidden \
+             a.duration_ms, a.content_identifier, a.link_id, a.file_etag, a.state, COALESCE(s.hidden, false) AS hidden \
              FROM m_photos.assets a LEFT JOIN m_photos.asset_account_state s \
                ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
              WHERE a.household_id = $1 AND a.trashed_at IS NULL AND ",

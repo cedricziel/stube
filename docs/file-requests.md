@@ -47,3 +47,9 @@ your active links with `core_list_my_links`, then use the matching link ID
 with `core_revoke_share_link`. Check the ID before confirming. Revoking a link always
 asks for confirmation, even when you allow unattended changes.
 Keep the upload URL private. The app only needs the ID.
+
+## Photos from guests
+
+An `.xmp` file from a guest gives its caption, date and place only to a photo sent through
+the same link. It does not change your other photos. Create a link for each guest when
+they should not change each other's details either.

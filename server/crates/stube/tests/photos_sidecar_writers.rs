@@ -143,10 +143,14 @@ impl World {
     }
 
     /// `name` in `album` through its upload link.
-    fn submit(&self, album: &Album, name: &str, body: &str) {
+    fn submit(&self, album: &Album, name: &str, body: &[u8]) {
+        self.submit_with(&album.link, album, name, body);
+    }
+
+    fn submit_with(&self, link: &str, album: &Album, name: &str, body: &[u8]) {
         let path = format!("/api/files/v1/submissions/{}?name={name}", local(&album.id));
-        let auth = format!("Bearer {}", album.link);
-        let sent = self.bytes(&auth, "POST", &path, &[], body.as_bytes());
+        let auth = format!("Bearer {link}");
+        let sent = self.bytes(&auth, "POST", &path, &[], body);
         assert_eq!(sent.status, 204, "{}", sent.text);
     }
 
@@ -177,13 +181,9 @@ impl World {
         self.f.token_for(account, "user", SCOPES, "/api")
     }
 
-    async fn album(&self) -> Album {
-        let name = format!("Album-{}", Uuid::now_v7());
-        let folder = json!({"parent": self.home, "name": name});
-        let folder = self.call(&self.owner, "POST", "/api/files/v1/folders", folder);
-        assert_eq!(folder.status, 201, "{}", folder.text);
-        let id = folder.body["id"].as_str().unwrap().to_owned();
-        let link = json!({"object": id, "role": "uploader"});
+    /// A new upload link's token for `folder`.
+    fn upload_link(&self, folder: &str) -> String {
+        let link = json!({"object": folder, "role": "uploader"});
         let link = self.call(&self.owner, "POST", "/api/v1/share-links", link);
         assert_eq!(link.status, 201, "{}", link.text);
         let token = json!({"token": link.body["token"]});
@@ -191,42 +191,110 @@ impl World {
             .f
             .rest_anonymous("POST", "/api/v1/share-links/redeem", Some(token));
         assert_eq!(redeemed.status, 200, "{}", redeemed.text);
-        let mut album = Album {
-            id,
-            name,
-            asset: Uuid::nil(),
-            link: redeemed.body["access_token"].as_str().unwrap().to_owned(),
-        };
-        // Its own words keep each picture apart from the others.
-        let photo = heic_with_exif(&tiff(
-            vec![(tag::MODEL, TiffValue::Ascii(album.name.clone()))],
-            vec![(
-                tag::DATE_TIME_ORIGINAL,
-                TiffValue::Ascii("2024:07:15 12:00:00".into()),
-            )],
-            vec![],
-        ));
-        self.dav(&album, "IMG_1.HEIC", &photo);
+        redeemed.body["access_token"].as_str().unwrap().to_owned()
+    }
+
+    async fn album(&self) -> Album {
+        let mut album = self.empty_album();
+        self.dav(&album, "IMG_1.HEIC", &photo(&album.name));
         album.asset = self.asset_in(&album.name).await;
         album
     }
 
+    fn empty_album(&self) -> Album {
+        let name = format!("Album-{}", Uuid::now_v7());
+        let folder = json!({"parent": self.home, "name": name});
+        let folder = self.call(&self.owner, "POST", "/api/files/v1/folders", folder);
+        assert_eq!(folder.status, 201, "{}", folder.text);
+        let id = folder.body["id"].as_str().unwrap().to_owned();
+        let link = self.upload_link(&id);
+        Album {
+            id,
+            name,
+            asset: Uuid::nil(),
+            link,
+        }
+    }
+
+    /// The global ID of the file `name` in `folder`.
+    fn file(&self, folder: &str, name: &str) -> Option<String> {
+        let path = format!("/api/files/v1/folders/{}/children", local(folder));
+        let nodes = self.f.rest(&self.owner, "GET", &path, None);
+        let items = nodes.body["items"].as_array().unwrap();
+        let item = items.iter().find(|item| item["name"] == name)?;
+        Some(item["id"].as_str().unwrap().to_owned())
+    }
+
+    /// What `asset` shows, once Photos settled.
+    async fn details(&self, asset: Uuid) -> Value {
+        self.caption(asset).await;
+        let path = format!("/api/photos/v1/assets/{asset}");
+        let read = self.f.rest(&self.owner, "GET", &path, None).body;
+        let shown = [
+            "description",
+            "taken_local",
+            "taken_at",
+            "location",
+            "rating",
+            "camera",
+            "sources",
+        ];
+        shown
+            .iter()
+            .map(|key| ((*key).to_owned(), read[*key].clone()))
+            .collect()
+    }
+
     async fn asset_in(&self, folder: &str) -> Uuid {
+        self.asset_of(folder, "IMG_1.HEIC").await
+    }
+
+    async fn asset_of(&self, folder: &str, name: &str) -> Uuid {
         let started = Instant::now();
         loop {
             let mut admin = sqlx::PgConnection::connect(self.f.admin_url())
                 .await
                 .unwrap();
-            let found: Option<Uuid> =
-                sqlx::query_scalar("SELECT id FROM m_photos.assets WHERE folder_path = $1")
-                    .bind(folder)
-                    .fetch_optional(&mut admin)
-                    .await
-                    .unwrap();
+            let found: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM m_photos.assets WHERE folder_path = $1 AND file_name = $2",
+            )
+            .bind(folder)
+            .bind(name)
+            .fetch_optional(&mut admin)
+            .await
+            .unwrap();
             if let Some(id) = found {
                 return id;
             }
             assert!(started.elapsed() < DEADLINE, "no asset in {folder}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Moves the XMP file `id` to `album` and waits until Photos knows it there: `caption` waits
+    /// for a new name or content, not for a new folder.
+    async fn move_sidecar(&self, id: &str, album: &Album) {
+        let path = format!("/api/files/v1/nodes/{}", local(id));
+        let moved = self.call(&self.owner, "PATCH", &path, json!({ "parent": album.id }));
+        assert_eq!(moved.status, 200, "{}", moved.text);
+        let started = Instant::now();
+        let mut admin = sqlx::PgConnection::connect(self.f.admin_url())
+            .await
+            .unwrap();
+        loop {
+            let arrived: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM m_photos.sidecar_files \
+                 WHERE file_id = $1 AND folder_path = $2)",
+            )
+            .bind(Uuid::parse_str(local(id)).unwrap())
+            .bind(&album.name)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+            if arrived {
+                return;
+            }
+            assert!(started.elapsed() < DEADLINE, "not in {}", album.name);
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
@@ -262,6 +330,29 @@ impl World {
     }
 }
 
+/// A picture whose own EXIF names `model`, which also keeps it apart from the others.
+fn photo(model: &str) -> Vec<u8> {
+    heic_with_exif(&tiff(
+        vec![(tag::MODEL, TiffValue::Ascii(model.to_owned()))],
+        vec![(
+            tag::DATE_TIME_ORIGINAL,
+            TiffValue::Ascii("2024:07:15 12:00:00".into()),
+        )],
+        vec![],
+    ))
+}
+
+/// An XMP file that states every detail Photos takes from one.
+fn full_xmp(text: &str) -> String {
+    xmp(text, false).replace(
+        "<dc:description>",
+        "<exif:DateTimeOriginal xmlns:exif=\"http://ns.adobe.com/exif/1.0/\">2001-02-03T04:05:06</exif:DateTimeOriginal>\
+         <exif:GPSLatitude xmlns:exif=\"http://ns.adobe.com/exif/1.0/\">10,30.0N</exif:GPSLatitude>\
+         <exif:GPSLongitude xmlns:exif=\"http://ns.adobe.com/exif/1.0/\">20,30.0E</exif:GPSLongitude>\
+         <xmp:Rating xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">1</xmp:Rating><dc:description>",
+    )
+}
+
 fn local(id: &str) -> &str {
     id.rsplit(':').next().unwrap()
 }
@@ -274,7 +365,7 @@ async fn an_upload_link_never_gets_ahead_of_the_owners_details() {
     let after = w.album().await;
     w.dav(&after, "IMG_1.HEIC.xmp", ours.as_bytes());
     assert_eq!(w.caption(after.asset).await.as_deref(), Some(OURS));
-    w.submit(&after, "IMG_1.xmp", &theirs);
+    w.submit(&after, "IMG_1.xmp", theirs.as_bytes());
     assert_eq!(
         w.caption(after.asset).await.as_deref(),
         Some(OURS),
@@ -282,7 +373,7 @@ async fn an_upload_link_never_gets_ahead_of_the_owners_details() {
     );
 
     let before = w.album().await;
-    w.submit(&before, "IMG_1.xmp", &theirs);
+    w.submit(&before, "IMG_1.xmp", theirs.as_bytes());
     w.caption(before.asset).await;
     w.dav(&before, "IMG_1.HEIC.xmp", ours.as_bytes());
     assert_eq!(
@@ -314,10 +405,8 @@ async fn an_upload_link_never_gets_ahead_of_the_owners_details() {
         );
     }
     let elsewhere = w.album().await;
-    let moved = w.call(&w.owner, "PATCH", &path, json!({ "parent": elsewhere.id }));
-    assert_eq!(moved.status, 200, "{}", moved.text);
-    let back = w.call(&w.owner, "PATCH", &path, json!({ "parent": after.id }));
-    assert_eq!(back.status, 200, "{}", back.text);
+    w.move_sidecar(sent.as_str().unwrap(), &elsewhere).await;
+    w.move_sidecar(sent.as_str().unwrap(), &after).await;
     assert_eq!(w.caption(after.asset).await.as_deref(), Some(OURS), "moved");
     let copy = w.call(
         &w.owner,
@@ -379,7 +468,7 @@ async fn a_raised_version_floor_does_not_put_an_upload_link_ahead() {
         .unwrap();
     let album = w.album().await;
     w.dav(&album, "IMG_1.HEIC.xmp", xmp(OURS, true).as_bytes());
-    w.submit(&album, "IMG_1.xmp", &xmp(THEIRS, false));
+    w.submit(&album, "IMG_1.xmp", xmp(THEIRS, false).as_bytes());
     assert_eq!(w.caption(album.asset).await.as_deref(), Some(OURS));
     let version: i64 =
         sqlx::query_scalar("SELECT content_version FROM m_files.nodes WHERE name = 'IMG_1.xmp'")
@@ -387,5 +476,125 @@ async fn a_raised_version_floor_does_not_put_an_upload_link_ahead() {
             .await
             .unwrap();
     assert!(version > 1, "the floor did not apply: {version}");
+    w.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_from_an_upload_link_changes_no_photo_it_did_not_bring() {
+    let w = World::new().await;
+    let theirs = full_xmp(THEIRS);
+    let album = w.album().await;
+    let before = w.details(album.asset).await;
+
+    w.submit(&album, "IMG_1.HEIC.xmp", theirs.as_bytes());
+    assert_eq!(w.details(album.asset).await, before, "sent");
+    let sent = w.file(&album.id, "IMG_1.HEIC.xmp").expect("stays in Files");
+    let node = format!("/api/files/v1/nodes/{}", local(&sent));
+
+    let renamed = w.call(&w.owner, "PATCH", &node, json!({"name": "IMG_1.xmp"}));
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    assert_eq!(w.details(album.asset).await, before, "renamed");
+
+    let other = w.album().await;
+    let untouched = w.details(other.asset).await;
+    for (to, expected) in [(&other, &untouched), (&album, &before)] {
+        w.move_sidecar(&sent, to).await;
+        assert_eq!(&w.details(to.asset).await, expected, "moved");
+    }
+
+    let copy = json!({"parent": other.id, "name": "IMG_1.HEIC.xmp"});
+    let copied = w.call(&w.owner, "POST", &format!("{node}/copy"), copy);
+    assert_eq!(copied.status, 201, "{}", copied.text);
+    assert_eq!(w.details(other.asset).await, untouched, "copied");
+
+    let trashed = w.f.rest(&w.owner, "DELETE", &node, None);
+    assert_eq!(trashed.status, 204, "{}", trashed.text);
+    let restore = format!("/api/files/v1/trash/{}/restore", local(&sent));
+    let restored = w.call(&w.owner, "POST", &restore, json!({}));
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    assert_eq!(w.details(album.asset).await, before, "restored");
+
+    // New content from someone who may edit counts; the old version still does not.
+    w.dav(&album, "IMG_1.xmp", full_xmp("Mine").as_bytes());
+    let mine = w.details(album.asset).await;
+    assert_eq!(mine["description"], "Mine");
+    assert_eq!(mine["rating"], 1);
+    let versions = format!("/api/files/v1/files/{}/versions", local(&sent));
+    for (expected, step) in [(&before, "\"link\""), (&mine, "\"owner\"")] {
+        let list = w.f.rest(&w.owner, "GET", &versions, None).body;
+        let headers = [
+            ("If-Match", list["content_etag"].as_str().unwrap()),
+            ("Idempotency-Key", step),
+        ];
+        let path = format!("{versions}/{}/restore", list["previous"]["version"]);
+        let auth = format!("Bearer {}", w.owner);
+        let swapped = w.bytes(&auth, "POST", &path, &headers, b"");
+        assert_eq!(swapped.status, 200, "{}", swapped.text);
+        assert_eq!(&w.details(album.asset).await, expected, "{step}");
+    }
+
+    // The file may also be there before the photo.
+    let early = w.empty_album();
+    w.submit(&early, "IMG_1.HEIC.xmp", theirs.as_bytes());
+    w.dav(&early, "IMG_1.HEIC", &photo("Camera"));
+    let asset = w.asset_in(&early.name).await;
+    assert_eq!(w.details(asset).await["description"], Value::Null, "first");
+    w.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guests_picture_keeps_the_details_that_came_with_it() {
+    let w = World::new().await;
+    let album = w.empty_album();
+    w.submit(&album, "IMG_1.HEIC", &photo("Guest"));
+    w.submit(
+        &album,
+        "IMG_1.HEIC.xmp",
+        full_xmp("From the guest").as_bytes(),
+    );
+    let asset = w.asset_in(&album.name).await;
+    assert_eq!(w.caption(asset).await.as_deref(), Some("From the guest"));
+
+    let copy = json!({"parent": w.home, "name": "Kept"});
+    let path = format!("/api/files/v1/nodes/{}/copy", local(&album.id));
+    let copied = w.call(&w.owner, "POST", &path, copy);
+    assert_eq!(copied.status, 201, "{}", copied.text);
+    let kept = w.asset_in("Kept").await;
+    assert_eq!(w.caption(kept).await.as_deref(), Some("From the guest"));
+
+    // Another link does not reach that picture; the owner does.
+    let album = w.empty_album();
+    w.submit(&album, "IMG_1.HEIC", &photo("Another guest"));
+    let asset = w.asset_in(&album.name).await;
+    let other = w.upload_link(&album.id);
+    w.submit_with(
+        &other,
+        &album,
+        "IMG_1.HEIC.xmp",
+        full_xmp(THEIRS).as_bytes(),
+    );
+    assert_eq!(w.caption(asset).await, None);
+    w.dav(&album, "IMG_1.xmp", xmp("The owner", false).as_bytes());
+    assert_eq!(w.caption(asset).await.as_deref(), Some("The owner"));
+
+    // Nor does a guest's picture take the file that belongs to the owner's.
+    let album = w.album().await;
+    w.dav(&album, "IMG_1.xmp", xmp("The owner", false).as_bytes());
+    assert_eq!(w.caption(album.asset).await.as_deref(), Some("The owner"));
+    w.submit(&album, "IMG_1.AVIF", &photo("Look-alike"));
+    let guest = w.asset_of(&album.name, "IMG_1.AVIF").await;
+    assert_eq!(w.caption(guest).await, None);
+    assert_eq!(w.caption(album.asset).await.as_deref(), Some("The owner"));
+
+    // A file that came with the guest's picture goes to the owner's once the owner rewrites it.
+    let album = w.album().await;
+    w.submit(&album, "IMG_1.AVIF", &photo("Beside"));
+    let guest = w.asset_of(&album.name, "IMG_1.AVIF").await;
+    w.submit(&album, "IMG_1.xmp", xmp(THEIRS, false).as_bytes());
+    assert_eq!(w.caption(guest).await.as_deref(), Some(THEIRS));
+    assert_eq!(w.caption(album.asset).await, None);
+    w.dav(&album, "IMG_1.xmp", xmp("The owner", false).as_bytes());
+    assert_eq!(w.caption(album.asset).await.as_deref(), Some("The owner"));
+    assert_eq!(w.caption(guest).await, None);
     w.f.stop().await;
 }
