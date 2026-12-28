@@ -412,7 +412,7 @@ struct AuthorizePage {
     unverified: bool,
     display_name: String,
     username: String,
-    scopes: Vec<String>,
+    scopes: Vec<ScopeGroup>,
     admin_notes: Vec<&'static str>,
     households: Vec<HouseholdChoice>,
     csrf: String,
@@ -420,11 +420,33 @@ struct AuthorizePage {
     consent: Vec<ConsentBlock>,
 }
 
+/// Lines of the page under the heading that says what they allow.
+struct ScopeGroup {
+    title: &'static str,
+    lines: Vec<String>,
+}
+
+/// The headings, most far-reaching first. Writing also deletes, so the first says both.
+const GROUPS: [&str; 3] = [
+    "Can view, change and delete",
+    "Can view only",
+    "Your sign-in",
+];
+
+/// The index in [`GROUPS`] of `scope`. An unknown one counts as the most.
+fn group_of(scope: &str) -> usize {
+    match scope {
+        "openid" | "offline_access" => 2,
+        "profile" | "email" => 1,
+        _ => usize::from(scope.ends_with(":read")),
+    }
+}
+
 /// What the person is told `scopes` grant: one line per scope, but one per area for
 /// `<area>:read` and `<area>:write`. A write scope is said to see as well, because `/mcp`
 /// lets it read.
-fn describe(scopes: &[String]) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
+fn describe(scopes: &[String]) -> Vec<ScopeGroup> {
+    let mut lines: Vec<(usize, String)> = Vec::new();
     for scope in scopes {
         let line = match (scope.as_str(), scope.rsplit_once(':')) {
             ("openid", _) => "Confirm who you are".to_owned(),
@@ -444,15 +466,32 @@ fn describe(scopes: &[String]) -> Vec<String> {
                 } else {
                     area
                 };
-                format!("{verb} your {what}")
+                // A read scope beside its write scope is the write line again.
+                let group = usize::from(!writes);
+                let line = format!("{verb} your {what}");
+                if !lines.iter().any(|(_, said)| *said == line) {
+                    lines.push((group, line));
+                }
+                continue;
             }
             (other, _) => other.to_owned(),
         };
-        if !lines.contains(&line) {
-            lines.push(line);
+        if !lines.iter().any(|(_, said)| *said == line) {
+            lines.push((group_of(scope), line));
         }
     }
-    lines
+    GROUPS
+        .into_iter()
+        .enumerate()
+        .filter_map(|(group, title)| {
+            let lines: Vec<String> = lines
+                .iter()
+                .filter(|(of, _)| *of == group)
+                .map(|(_, line)| line.clone())
+                .collect();
+            (!lines.is_empty()).then_some(ScopeGroup { title, lines })
+        })
+        .collect()
 }
 
 fn is_admin(role: Role) -> bool {

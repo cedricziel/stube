@@ -979,6 +979,14 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
 
     let security = body(get_page(&pages, "/account/security", &cookie).await).await;
     assert!(!security.contains("You have no recovery codes"));
+    assert!(security.contains(r#"<p class="intro">"#), "{security}");
+    // "Open Stube" leads; saving a password is one of the settings below it.
+    assert_eq!(security.matches(r#"class="button primary""#).count(), 1);
+    assert_eq!(
+        security.matches(r#"class="primary""#).count(),
+        0,
+        "{security}"
+    );
     let again = get_page(&pages, OFFER, &cookie).await;
     assert_eq!(again.headers()[header::LOCATION], "/account/security");
 
@@ -1188,6 +1196,10 @@ async fn the_sign_in_pages_share_one_frame() {
         assert_eq!(html.matches(r#"<p class="intro""#).count(), 1, "{uri}");
         assert_eq!(html.matches(r#"class="primary""#).count(), 1, "{uri}");
     }
+
+    // Error pages use the same frame.
+    let dead = body(get("/invite/not-a-link").await.unwrap()).await;
+    assert!(dead.contains(r#"<p class="intro">"#), "{dead}");
 
     let css = body(get("/static/stube.css").await.unwrap()).await;
     // The house mark travels in the stylesheet: no new route, nothing from outside.

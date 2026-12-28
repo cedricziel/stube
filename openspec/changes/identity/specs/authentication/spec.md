@@ -323,3 +323,8 @@ The server-rendered pages SHALL show the Stube house mark over one card with one
 - **WHEN** a visitor opens a valid invitation
 - **THEN** the page names the household and role, and what happens next in at most three steps
 
+#### Scenario: App approval
+
+- **WHEN** a third-party app asks for read and write access
+- **THEN** the page lists what it can view only apart from what it can change and delete, with refusing next to allowing
+
