@@ -499,6 +499,20 @@ mod http {
         }
 
         #[tokio::test(flavor = "multi_thread")]
+        async fn clients_are_told_that_the_server_notifies() {
+            let f = fixture().await;
+            let reader = user(&f, f.home);
+
+            let found = f.rest(&reader, "GET", "/.well-known/stube", None);
+            let manifest = f.rest(&reader, "GET", "/api/v1/ui/manifest", None);
+
+            assert_eq!(found.body["notifications"], json!({"href": PATH}));
+            assert_eq!(manifest.status, 200, "{}", manifest.text);
+            assert_eq!(manifest.body["features"]["notifications"], true);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
         async fn the_writes_declare_a_refused_request() {
             let f = fixture().await;
             let document = f.rest(&user(&f, f.home), "GET", "/api/openapi.json", None);

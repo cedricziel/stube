@@ -1284,6 +1284,7 @@ pub(crate) mod tests {
                 Capability::Jobs,
                 Capability::Search,
                 Capability::Blobs,
+                Capability::Notify,
             ]
         } else {
             &[
@@ -1293,6 +1294,7 @@ pub(crate) mod tests {
                 Capability::Activity,
                 Capability::Jobs,
                 Capability::Search,
+                Capability::Notify,
             ]
         };
         let manifest = Manifest::new("photos", "0.1.0").capabilities(capabilities);
@@ -1326,6 +1328,7 @@ pub(crate) mod tests {
             .activity(activity_service)
             .changes(changes_service)
             .search(search.clone())
+            .notify(Arc::new(crate::album_notices::tests::Inbox::default()))
             .tx_source(Arc::new(
                 stube_db::ModuleTxSource::new(db.clone(), crate::MODULE_ID).unwrap(),
             ))

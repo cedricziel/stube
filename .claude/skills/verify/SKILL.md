@@ -147,6 +147,7 @@ assert {"tasks/chore", "tasks/item", "tasks/list"} <= set(doc["search"]["source_
 for module, protocol in (("calendar", "caldav"), ("contacts", "carddav")):
     found = next(m for m in doc["modules"] if m["id"] == module)
     assert protocol in found["protocols"], doc
+assert doc["notifications"] == {"href": "/api/v1/notifications"}, doc
 print("discovery ok:", doc)
 '
 for pair in caldav:calendar carddav:contacts; do
