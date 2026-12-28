@@ -71,6 +71,9 @@ describe("UploadQueue", () => {
     });
   });
 
+  const ACCOUNT_FULL =
+    "Your storage is full. Delete files for good or ask a household admin for more space.";
+
   it("quota_error_pauses_queue", async () => {
     const { server, queue, progress } = setup({ parallel: 1 });
     server.onCreate = (length) =>
@@ -78,7 +81,8 @@ describe("UploadQueue", () => {
         ? problem(
             507,
             "urn:stube:problem:insufficient-storage",
-            "Your storage is full",
+            "Insufficient storage",
+            { scope: "account" },
           )
         : undefined;
 
@@ -92,10 +96,10 @@ describe("UploadQueue", () => {
     expect(queue.paused).toBe(true);
     expect(queue.items.map((i) => [i.name, i.state, i.error])).toEqual([
       ["a.jpg", "done", null],
-      ["big.mov", "failed", "Your storage is full"],
+      ["big.mov", "failed", ACCOUNT_FULL],
       ["c.jpg", "queued", null],
     ]);
-    expect(progress.at(-1)?.label).toBe("Uploads paused: Your storage is full");
+    expect(progress.at(-1)?.label).toBe(`Uploads paused: ${ACCOUNT_FULL}`);
 
     // Space freed: retrying the failed file resumes the queue.
     server.onCreate = null;

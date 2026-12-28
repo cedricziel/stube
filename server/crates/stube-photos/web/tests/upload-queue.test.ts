@@ -339,6 +339,7 @@ describe("UploadQueue", () => {
       call.route === UPLOADS
         ? server.problem(507, {
             type: "urn:stube:problem:insufficient-storage",
+            scope: "household",
           })
         : null;
     const { queue, states } = setup(server, (file) =>
@@ -349,6 +350,11 @@ describe("UploadQueue", () => {
     await queue.idle();
     expect(states()).toEqual(names.map(() => "failed"));
     expect(queue.items.every((item) => item.retryable)).toBe(true);
+    expect(new Set(queue.items.map((item) => item.note))).toEqual(
+      new Set([
+        "This household's storage is full. Ask a household admin for more space.",
+      ]),
+    );
     expect(server.routes(UPLOADS).length).toBeLessThan(names.length);
   });
 

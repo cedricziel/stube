@@ -9,6 +9,7 @@ import {
   createUpload,
   deleteUpload,
   INSUFFICIENT_STORAGE,
+  noSpaceMessage,
   send,
   uploadOffset,
 } from "@stube/upload";
@@ -132,6 +133,7 @@ const full = (error: unknown): error is ProblemError =>
 function why(error: unknown): string {
   if (error instanceof Stop) return error.message;
   if (!(error instanceof ProblemError)) return "The connection was lost";
+  if (error.type === INSUFFICIENT_STORAGE) return noSpaceMessage(error);
   if (error.status === 413) return "Too large";
   return error.title;
 }

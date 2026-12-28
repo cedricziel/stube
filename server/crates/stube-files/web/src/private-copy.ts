@@ -1,4 +1,5 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
+import { INSUFFICIENT_STORAGE, noSpaceMessage } from "@stube/upload";
 import { listChildren, appendUpload, startUpload, pathId, post, send, type FileNode } from "./api.ts";
 import { hashInWorker } from "./hash.ts";
 import { inspect, manifest, type Preview, type Source } from "./nextcloud.ts";
@@ -161,7 +162,7 @@ export function copyProblem(error: unknown) {
   if (error instanceof ProblemError) {
     if (error.type === "urn:stube:problem:files:name-conflict")
       return "Name taken. Close and preview with another destination.";
-    if (error.type === "urn:stube:problem:insufficient-storage") return "Free up space before retrying.";
+    if (error.type === INSUFFICIENT_STORAGE) return noSpaceMessage(error);
   }
   if (error instanceof Error) {
     if (error.message === "Busy" || error.message === "Progress changed")
