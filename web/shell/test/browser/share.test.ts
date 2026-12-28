@@ -202,3 +202,89 @@ it("a reloaded page asks to open the link again, not for a new one", async () =>
     "",
   );
 });
+
+/** A link to `FOLDER` whose module is the script at `entry`. */
+function server(entry: string, grant: object = granted) {
+  return ({ path }: Sent) =>
+    path.endsWith("/redeem")
+      ? Response.json(grant)
+      : Response.json({
+          build: "1",
+          bundle: {
+            entry,
+            css: [],
+            contract: "^1",
+            runtime: "bundled",
+            windows: { multi: false },
+            backgrounds: [],
+            accepts: [],
+          },
+        });
+}
+
+/** A script as a URL that still loads with a `?retry=` behind it. */
+const script = (code: string) =>
+  `data:text/javascript,${encodeURIComponent(code)}//`;
+
+it("an app that did not load says to check the connection and loads again", async () => {
+  const entry = script(`
+    if (!globalThis.__weak) { globalThis.__weak = true; throw new Error("weak signal"); }
+    export function mount(el) { el.textContent = "Loaded now"; return { unmount() {} }; }
+  `);
+  await withPage(server(entry), async (target) => {
+    await says(target, "Check your connection, then try again.");
+    expect(words(target)).not.toContain("Close window");
+    (await button(target, "Try again")).click();
+    await says(target, "Loaded now");
+  });
+});
+
+it("says it is loading until the app is there", async () => {
+  const entry = script(`
+    await new Promise((done) => { globalThis.__arrive = done; });
+    export function mount(el) { el.textContent = "Arrived"; return { unmount() {} }; }
+  `);
+  await withPage(server(entry), async (target) => {
+    const arrive = await vi.waitFor(() => {
+      const found = (globalThis as { __arrive?: () => void }).__arrive;
+      if (!found) throw new Error("not asked for yet");
+      return found;
+    });
+    await says(target, "Opening your link…");
+    arrive();
+    await says(target, "Arrived");
+    expect(words(target)).not.toContain("Opening your link…");
+  });
+});
+
+it("a closed page stops renewing its link", async () => {
+  const entry = script(`
+    export function mount(el, ctx) { setTimeout(() => ctx.window.close()); return { unmount() {} }; }
+  `);
+  // Due for renewal a second after it was granted.
+  await withPage(
+    server(entry, { ...granted, expires_in: 61 }),
+    async (target, sent) => {
+      await says(target, "You can close this tab.");
+      await new Promise((done) => setTimeout(done, 1500));
+      expect(sent.filter(({ path }) => path.endsWith("/redeem"))).toHaveLength(
+        1,
+      );
+    },
+  );
+});
+
+it("counts a wait for too many tries down", async () => {
+  await withPage(
+    () => new Response(null, { status: 429, headers: { "retry-after": "61" } }),
+    async (target) => {
+      await says(target, "Try again in 2 minutes.");
+      await vi.waitFor(
+        () => {
+          expect(words(target)).toContain("Try again in a minute.");
+        },
+        { timeout: 4000 },
+      );
+    },
+  );
+});

@@ -114,6 +114,11 @@
       signal,
     );
 
+  // A page that says it is over asks nothing more of the link.
+  $effect(() => {
+    if (phase === "closed" || phase === "gone") link.stop();
+  });
+
   onMount(() => {
     void open();
   });
@@ -149,6 +154,11 @@
         {loader}
         context={context(module)}
         onclose={() => (phase = "closed")}
+        words={{
+          loading: "Opening your link…",
+          failed: "This did not load",
+          advice: "Check your connection, then try again.",
+        }}
       />
     {/if}
   </main>

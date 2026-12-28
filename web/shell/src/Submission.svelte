@@ -27,7 +27,7 @@
   } = $props();
   /** Minutes until a link that had too many tries takes another, when the server said. */
   let wait = $state<number>();
-  let ready: ReturnType<typeof setTimeout> | undefined;
+  let ready: ReturnType<typeof setInterval> | undefined;
   let submit = $state<Awaited<ReturnType<typeof redeemSubmission>>>();
   let phase = $state<
     | "checking"
@@ -58,7 +58,7 @@
   onDestroy(() => {
     gone = true;
     clearTimeout(resume);
-    clearTimeout(ready);
+    clearInterval(ready);
   });
   /** The pressed button is gone: focus lands on what took its place. */
   const land = (node: HTMLElement) => {
@@ -85,6 +85,20 @@
   const count = (files: number) =>
     files === 1 ? "1 file" : `${String(files)} files`;
 
+  /** Keeps the minutes left until another try up to date. */
+  function countDown(seconds: number | undefined) {
+    clearInterval(ready);
+    wait = undefined;
+    if (!seconds) return;
+    const until = Date.now() + seconds * 1000;
+    const tick = () => {
+      wait = Math.max(0, Math.ceil((until - Date.now()) / 60_000));
+      if (wait === 0) clearInterval(ready);
+    };
+    ready = setInterval(tick, 1000);
+    tick();
+  }
+
   async function open() {
     // The secret leaves the address bar at once, so a reloaded page has none.
     if (!secret) {
@@ -109,9 +123,7 @@
         onview(error.grant, password || undefined);
       else if (error instanceof ClosedRequest) phase = "closed";
       else if (error instanceof BusyRequest) {
-        const seconds = error.retryAfter;
-        wait = seconds && Math.ceil(seconds / 60);
-        if (seconds) ready = setTimeout(() => (wait = 0), seconds * 1000);
+        countDown(error.retryAfter);
         phase = "busy";
       } else phase = "failed";
     }

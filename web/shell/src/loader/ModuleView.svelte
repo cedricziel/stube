@@ -12,6 +12,7 @@
     context,
     onclose,
     unmountTimeoutMs = 5_000,
+    words,
   }: {
     module: ManifestModule;
     loader: ModuleLoader;
@@ -19,15 +20,19 @@
     context: (signal: AbortSignal) => ModuleContext;
     onclose: () => void;
     unmountTimeoutMs?: number;
+    /** For a page that is not a desktop: it says when it is loading and offers no window to close. */
+    words?: { loading: string; failed: string; advice: string } | undefined;
   } = $props();
 
   let host: HTMLDivElement;
   let failure: { message: string; retryable: boolean } | null = $state(null);
+  let mounted = $state(false);
   let current: { handle: MountHandle | null; abort: AbortController } | null =
     null;
 
   async function start(): Promise<void> {
     failure = null;
+    mounted = false;
     const abort = new AbortController();
     const mounting = { handle: null as MountHandle | null, abort };
     current = mounting;
@@ -44,7 +49,10 @@
         };
       return;
     }
-    if (current === mounting) mounting.handle = handle;
+    if (current === mounting) {
+      mounting.handle = handle;
+      mounted = true;
+    }
     // Closed or retried while mounting: end this mount now.
     else {
       await unmountWithin(handle, unmountTimeoutMs);
@@ -54,13 +62,13 @@
 
   /** Ends the mount: `unmount`, then aborts its signal. False when `unmount` failed or hung. */
   export async function teardown(): Promise<boolean> {
-    const mounted = current;
+    const ended = current;
     current = null;
-    if (!mounted) return true;
-    const ok = mounted.handle
-      ? await unmountWithin(mounted.handle, unmountTimeoutMs)
+    if (!ended) return true;
+    const ok = ended.handle
+      ? await unmountWithin(ended.handle, unmountTimeoutMs)
       : true;
-    mounted.abort.abort();
+    ended.abort.abort();
     if (!ok)
       failure = {
         message: `${module.id} did not stop within ${String(unmountTimeoutMs / 1000)} s`,
@@ -80,6 +88,9 @@
   });
 </script>
 
+{#if words && !mounted && failure === null}
+  <p role="status">{words.loading}</p>
+{/if}
 <div class="host" bind:this={host} hidden={failure !== null}></div>
 {#if failure !== null}
   <div class="failed">
@@ -87,15 +98,15 @@
       icon="error"
       tone="danger"
       title={failure.retryable
-        ? "This app stopped working"
+        ? (words?.failed ?? "This app stopped working")
         : "This app can't run in this version of Stube"}
-      description={failure.message}
+      description={words && failure.retryable ? words.advice : failure.message}
     >
       {#snippet actions()}
         {#if failure?.retryable}
           <Button variant="primary" onclick={retry}>Try again</Button>
         {/if}
-        <Button onclick={onclose}>Close window</Button>
+        {#if !words}<Button onclick={onclose}>Close window</Button>{/if}
       {/snippet}
     </EmptyState>
   </div>

@@ -26,6 +26,14 @@ describe("share page", () => {
     expect(shell.read("share.html")).not.toContain("manifest.webmanifest");
   });
 
+  /** A part loaded later can fail on a weak signal, and cannot be asked for again. */
+  it("needs no more of its own code to open a view link", () => {
+    const entry = /src="\/(assets\/share-[^"]+\.js)"/.exec(
+      shell.read("share.html"),
+    )?.[1];
+    expect(shell.read(entry ?? "missing")).not.toMatch(/import\([^)]*View-/);
+  });
+
   it("has its own, smaller budget", async () => {
     await expect(
       buildShell({ specifiersFile, shareBudget: 1_000 }),
