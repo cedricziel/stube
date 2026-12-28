@@ -1487,6 +1487,30 @@ void main() {
       expect(tester.widget<FilledButton>(signIn).onPressed, isNotNull);
     });
 
+    testWidgets('a sign-in the app cannot open yet leaves the button', (
+      tester,
+    ) async {
+      await paused(tester);
+      await tester.tap(signIn);
+      await tester.pumpAndSettle();
+      final panel = tester.widget<SignInPanel>(find.byType(SignInPanel));
+      final next = AccountSession(
+        record: alex.record,
+        server: alex.server,
+        tokens: alex.tokens,
+      );
+
+      // Something else is being saved when the new sign-in arrives.
+      panel.flow.hold(true);
+      panel.onSignedIn(next);
+      await tester.pumpAndSettle();
+      panel.flow.hold(false);
+      await tester.pumpAndSettle();
+
+      expect(made.single.runs, 0);
+      expect(tester.widget<FilledButton>(signIn).onPressed, isNotNull);
+    });
+
     testWidgets('another account is refused with what to do', (tester) async {
       await paused(tester, signedInAs: 'stube:identity:account:someone-else');
 

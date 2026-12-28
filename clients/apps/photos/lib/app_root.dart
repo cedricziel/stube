@@ -3241,9 +3241,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         }
         await _openAccount(adopted, reauthenticated: true);
         final page = _page;
-        return mounted &&
-            page is _SignedIn &&
-            _sameIdentity(expected, page.session);
+        // Not on screen if something else was being saved just then: the old session stays.
+        return mounted && page is _SignedIn && identical(page.session, adopted);
       } else if (wrongAccount && _isActiveSession(expected)) {
         _show(
           capturedChoice,

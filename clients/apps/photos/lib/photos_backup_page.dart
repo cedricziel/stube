@@ -138,6 +138,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   var _signingIn = false;
   // Whether the next backup the page is given is the one to start after that sign-in.
   var _runWhenRebound = false;
+  // Whether the run going was started by signing in, not by a press for a backup: that another
+  // one goes already is then nothing to tell.
+  var _runAfterSignIn = false;
 
   @override
   void initState() {
@@ -163,7 +166,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _runWhenRebound = false;
     unawaited(
       _look().then((_) {
-        if (run && mounted) unawaited(_backUpNow());
+        if (run && mounted) unawaited(_backUpNow(afterSignIn: true));
       }),
     );
   }
@@ -198,10 +201,21 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (signIn == null || _signingIn) return;
     setState(() => _signingIn = true);
     _runWhenRebound = true;
-    final signedIn = await signIn();
-    if (!mounted || signedIn) return;
-    _runWhenRebound = false;
-    setState(() => _signingIn = false);
+    final backup = widget.backup;
+    var signedIn = false;
+    try {
+      signedIn = await signIn();
+    } on Object catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+    } finally {
+      // A new sign-in rebinds the page, which takes it from there.
+      if (!signedIn && mounted && identical(backup, widget.backup)) {
+        _runWhenRebound = false;
+        setState(() => _signingIn = false);
+      }
+    }
   }
 
   // The person may have changed in the settings what the app may read.
@@ -218,7 +232,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   void _runChanged(FirstRunState state) {
     if (!mounted) return;
     setState(() {
-      if (state.result is RunNotStarted && _notice == null) {
+      if (state.result is RunNotStarted &&
+          _notice == null &&
+          !_runAfterSignIn) {
         _notice = const _Notice(
           'Another backup is already running on this phone. '
           'Press “Back up now” once it has finished.',
@@ -595,9 +611,12 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     }
   }
 
-  Future<void> _backUpNow() async {
+  Future<void> _backUpNow({bool afterSignIn = false}) async {
     final backup = widget.backup;
     if (backup == null || _starting) return;
+    _runAfterSignIn = afterSignIn;
+    // False once a new sign-in has taken the page over: how this press ends is then nobody's.
+    bool current() => mounted && identical(backup, widget.backup);
     setState(() {
       _starting = true;
       _notice = null;
@@ -607,14 +626,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       await backup.backUpNow();
     } on OnboardingAccessBroadened {
       // More can be read than the person confirmed: they are asked again.
-      if (!mounted) return;
+      if (!current()) return;
       setState(() => _starting = false);
       return _openSetup();
     } on Object catch (error) {
       // The status itself says that the server could not be reached.
       if (!_isUnreachable(error)) notice = _launchNotice(error);
     }
-    if (!mounted) return;
+    if (!current()) return;
     setState(() {
       _starting = false;
       _notice = notice ?? _notice;
@@ -625,7 +644,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final backup = widget.backup;
     final pressed = backup?.stopCount;
     await _controller?.retryFailed();
-    if (!mounted) return;
+    if (!mounted || !identical(backup, widget.backup)) return;
     if (backup != null && backup.stopCount != pressed) {
       // The app went to the background while the items were put back: the press is over.
       setState(() {

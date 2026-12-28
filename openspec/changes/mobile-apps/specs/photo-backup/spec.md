@@ -347,6 +347,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **WHEN** the person presses "Sign in" on a backup paused for the sign-in and signs the same account in
 - **THEN** the Backup screen stays where it is, on the new sign-in, and one backup starts under the usual network, battery and album rules, so that a missing Wi-Fi shows as "Waiting for Wi-Fi"
 - **AND** a cancelled or failed sign-in starts nothing and leaves the pause and the button
+- **AND** where another backup already goes at that moment, the app says nothing about it, since the person pressed only "Sign in"
 - **AND** another account is refused with a sentence that says to sign in as the account whose backup it is, and nothing of that account changes
 - **AND** the schedule of automatic backup is never taken back by signing in again in place, and after the app signed the account out it comes back on the same person's sign-in only if automatic backup was on; the part the phone does with it is read from the native code and was not run
 
