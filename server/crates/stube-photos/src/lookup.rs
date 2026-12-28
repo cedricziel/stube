@@ -38,6 +38,11 @@ pub(crate) struct PhotosLookupResult {
     /// timeline lists for that content in the caller's library; hashes without a match, or
     /// with a copy the caller has hidden, are absent.
     found: BTreeMap<String, String>,
+    /// The lowercase hash and the asset id of the caller's own copy: one that Stube stores in
+    /// their home space. The video of a Live Photo answers its photo, which `found` leaves out.
+    /// Copies that others share, that lie on an external mount, or that the caller has hidden
+    /// are absent.
+    own: BTreeMap<String, String>,
 }
 
 pub(crate) fn components() -> Components {
@@ -59,7 +64,8 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Maps BLAKE3 content hashes to the matching asset the caller's library lists, to tell \
          which files a device already has backed up. Hashes without a match, whose assets the \
          caller cannot see in their library, or with a copy the caller has hidden, are left \
-         out. Share-link callers are refused.",
+         out. `own` maps those with a copy that Stube stores in the caller's own home space, also \
+         for the video of a Live Photo, which answers its photo. Share-link callers are refused.",
     )
     .input_schema(serde_json::json!({
         "type": "object",
@@ -87,15 +93,15 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
 /// The schema of [`PhotosLookupResult`], with the shapes of its keys and values pinned.
 fn output_schema() -> serde_json::Value {
     let mut root = serde_json::to_value(PhotosLookupResult::schema()).unwrap_or_default();
-    if let Some(found) = root
-        .pointer_mut("/properties/found")
-        .and_then(|v| v.as_object_mut())
-    {
-        found.insert(
+    for field in ["/properties/found", "/properties/own"] {
+        let Some(map) = root.pointer_mut(field).and_then(|v| v.as_object_mut()) else {
+            continue;
+        };
+        map.insert(
             "propertyNames".to_owned(),
             serde_json::json!({"pattern": "^[0-9a-f]{64}$"}),
         );
-        found.insert(
+        map.insert(
             "additionalProperties".to_owned(),
             serde_json::json!({"type": "string", "pattern": "^stube:photos:asset:[0-9a-f-]{36}$"}),
         );
@@ -174,11 +180,31 @@ fn normalise(request: &PhotosLookupRequest) -> Result<Vec<Vec<u8>>, Problem> {
 }
 
 /// A live asset with the wanted content, and the live still it is the clip of, if any.
+#[derive(sqlx::FromRow)]
 struct Candidate {
     id: Uuid,
     hash: String,
     hidden: bool,
+    /// Stube stores it in the caller's home space. A file on a mount there can change or go
+    /// away without Stube.
+    own: bool,
     still: Option<Uuid>,
+    still_hidden: bool,
+}
+
+/// What the candidates of one hash gave so far.
+#[derive(Default)]
+struct Answer {
+    /// The caller hid the photo, so no other copy counts.
+    hidden: bool,
+    found: Option<Uuid>,
+    own: Option<Uuid>,
+}
+
+impl Answer {
+    fn needs(&self, candidate: &Candidate) -> bool {
+        !self.hidden && (self.found.is_none() || (candidate.own && self.own.is_none()))
+    }
 }
 
 /// The listed asset of the caller's library for each hash in `request`: the oldest one whose
@@ -193,6 +219,9 @@ struct Candidate {
 /// live and the caller may `view` that still, since the clip then belongs to the still. A
 /// caller who cannot see the still finds the clip as the ordinary video it is for them, and
 /// never learns of the pair.
+///
+/// `own` says which of them Stube stores in the caller's home space. A clip withheld for its still
+/// answers that still there, unless the caller has hidden it.
 pub(crate) async fn lookup(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -201,22 +230,32 @@ pub(crate) async fn lookup(
 ) -> Result<PhotosLookupResult, Problem> {
     ensure_member(principal)?;
     let hashes = normalise(request)?;
-    let mut found = BTreeMap::new();
     if hashes.is_empty() {
-        return Ok(PhotosLookupResult { found });
+        return Ok(PhotosLookupResult {
+            found: BTreeMap::new(),
+            own: BTreeMap::new(),
+        });
     }
     let authz = ctx.authz()?;
     let mut tx = ctx.begin(scope).await?;
-    let rows: Vec<(Uuid, String, bool, Option<Uuid>)> = sqlx::query_as(concat!(
-        "SELECT a.id, encode(a.content_blake3, 'hex'), COALESCE(s.hidden, false), still.id \
+    let rows: Vec<Candidate> = sqlx::query_as(concat!(
+        "SELECT a.id, encode(a.content_blake3, 'hex') AS hash, \
+           COALESCE(s.hidden, false) AS hidden, \
+           home.space_id IS NOT NULL AND a.origin = 'managed' AS own, still.id AS still, COALESCE(t.hidden, false) AS still_hidden \
          FROM m_photos.assets a \
          LEFT JOIN m_photos.asset_account_state s \
            ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
+         LEFT JOIN m_photos.home_spaces home \
+           ON home.household_id = a.household_id AND home.space_id = a.space_id \
+          AND home.account_id = $3 \
          LEFT JOIN m_photos.assets still \
            ON still.household_id = a.household_id AND still.id = a.motion_of \
           AND still.trashed_at IS NULL AND ",
         crate::timeline::pair_holds!("a", "still"),
-        " WHERE a.household_id = $1 AND a.content_blake3 = ANY($2) \
+        " LEFT JOIN m_photos.asset_account_state t \
+           ON t.household_id = still.household_id AND t.asset_id = still.id \
+          AND t.account_id = $3 \
+         WHERE a.household_id = $1 AND a.content_blake3 = ANY($2) \
            AND a.trashed_at IS NULL \
          ORDER BY a.content_blake3, COALESCE(s.hidden, false) DESC, a.state = 'failed', a.id"
     ))
@@ -227,41 +266,49 @@ pub(crate) async fn lookup(
     .await
     .map_err(|error| Problem::internal(&error))?;
     // The first eligible candidate of a hash decides it: a hidden one, which sorts first,
-    // leaves the hash out, and otherwise it is the listed copy.
+    // leaves the hash out, and otherwise it is the listed copy. The first in the caller's
+    // home is their own.
     let mut pending: Vec<Candidate> = Vec::new();
-    let mut decided: BTreeMap<String, Option<String>> = BTreeMap::new();
-    for (id, hash, hidden, still) in rows {
-        if decided.contains_key(&hash) {
+    let mut answers: BTreeMap<String, Answer> = BTreeMap::new();
+    for candidate in rows {
+        if answers
+            .get(&candidate.hash)
+            .is_some_and(|answer| !answer.needs(&candidate))
+        {
             continue;
         }
-        pending.push(Candidate {
-            id,
-            hash,
-            hidden,
-            still,
-        });
+        pending.push(candidate);
         if pending.len() == MAX_BATCH {
-            keep_eligible(authz, &mut tx, principal, &mut pending, &mut decided).await?;
+            keep_eligible(authz, &mut tx, principal, &mut pending, &mut answers).await?;
         }
     }
-    keep_eligible(authz, &mut tx, principal, &mut pending, &mut decided).await?;
+    keep_eligible(authz, &mut tx, principal, &mut pending, &mut answers).await?;
     tx.rollback().await?;
-    found.extend(
-        decided
-            .into_iter()
-            .filter_map(|(hash, id)| Some((hash, id?))),
-    );
-    Ok(PhotosLookupResult { found })
+    let ids = |pick: fn(&Answer) -> Option<Uuid>| {
+        answers
+            .iter()
+            .filter_map(|(hash, answer)| Some((hash, pick(answer)?)))
+            .map(|(hash, id)| {
+                let global = stube_sdk::GlobalId::from_parts("photos", "asset", id)
+                    .map_err(|error| Problem::internal(&error))?;
+                Ok((hash.clone(), global.to_string()))
+            })
+            .collect::<Result<BTreeMap<_, _>, Problem>>()
+    };
+    Ok(PhotosLookupResult {
+        found: ids(|answer| answer.found)?,
+        own: ids(|answer| answer.own)?,
+    })
 }
 
-/// Decides the hash of each candidate the caller holds `library` on, and that no viewable
-/// still withholds, unless an earlier one has.
+/// Adds to the answer of its hash each candidate the caller holds `library` on. One that a
+/// viewable still withholds only says that the caller has it.
 async fn keep_eligible(
     authz: &dyn stube_sdk::authz::Authz,
     tx: &mut stube_sdk::scope::HouseholdTx,
     principal: &Principal,
     pending: &mut Vec<Candidate>,
-    decided: &mut BTreeMap<String, Option<String>>,
+    answers: &mut BTreeMap<String, Answer>,
 ) -> Result<(), Problem> {
     if pending.is_empty() {
         return Ok(());
@@ -298,14 +345,27 @@ async fn keep_eligible(
         );
     }
     for (candidate, library) in pending.drain(..).zip(library) {
-        let withheld = candidate
-            .still
-            .is_some_and(|still| viewable.contains(&still));
-        if library && !withheld && !decided.contains_key(&candidate.hash) {
-            let global = stube_sdk::GlobalId::from_parts("photos", "asset", candidate.id)
-                .map_err(|error| Problem::internal(&error))?;
-            let listed = (!candidate.hidden).then(|| global.to_string());
-            decided.insert(candidate.hash, listed);
+        if !library {
+            continue;
+        }
+        let still = candidate.still.filter(|still| viewable.contains(still));
+        let answer = answers.entry(candidate.hash.clone()).or_default();
+        if !answer.needs(&candidate) {
+            continue;
+        }
+        if let Some(still) = still {
+            if candidate.own && !candidate.hidden && !candidate.still_hidden {
+                answer.own.get_or_insert(still);
+            }
+            continue;
+        }
+        if candidate.hidden {
+            answer.hidden = true;
+            continue;
+        }
+        answer.found.get_or_insert(candidate.id);
+        if candidate.own {
+            answer.own.get_or_insert(candidate.id);
         }
     }
     Ok(())
@@ -442,7 +502,7 @@ mod tests {
         assert_eq!(status, http::StatusCode::OK, "{body}");
         assert_eq!(
             body,
-            serde_json::json!({ "found": { hash(0xa1): global(backed_up) } })
+            serde_json::json!({ "found": { hash(0xa1): global(backed_up) }, "own": {} })
         );
     }
 
@@ -469,7 +529,7 @@ mod tests {
         let (status, body) = lookup(&app, &[hash(0xa1)]).await;
 
         assert_eq!(status, http::StatusCode::OK, "{body}");
-        assert_eq!(body, serde_json::json!({ "found": {} }));
+        assert_eq!(body, serde_json::json!({ "found": {}, "own": {} }));
     }
 
     /// The answer is the copy the timeline lists.
@@ -494,7 +554,7 @@ mod tests {
         assert_eq!(status, http::StatusCode::OK, "{body}");
         assert_eq!(
             body,
-            serde_json::json!({ "found": { hash(0xa1): global(listed) } })
+            serde_json::json!({ "found": { hash(0xa1): global(listed) }, "own": {} })
         );
     }
 
@@ -508,7 +568,7 @@ mod tests {
         let (status, body) = lookup(&app, &[]).await;
 
         assert_eq!(status, http::StatusCode::OK, "{body}");
-        assert_eq!(body, serde_json::json!({ "found": {} }));
+        assert_eq!(body, serde_json::json!({ "found": {}, "own": {} }));
     }
 
     #[tokio::test]
@@ -618,7 +678,7 @@ mod tests {
         let (status, body) = lookup(&app, &[hash(0xd1), hash(0xd2)]).await;
 
         assert_eq!(status, http::StatusCode::OK, "{body}");
-        assert_eq!(body, serde_json::json!({ "found": {} }));
+        assert_eq!(body, serde_json::json!({ "found": {}, "own": {} }));
     }
 
     /// A Live Photo pair made by `maker`: the still and the clip, each with its own file and
@@ -699,6 +759,190 @@ mod tests {
         .await;
     }
 
+    /// Puts the assets into `space`, and says it is the home of `owner` when there is one.
+    async fn put_into(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        ids: &[Uuid],
+        space: Uuid,
+        owner: Option<&Principal>,
+    ) {
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET space_id = $2 WHERE id = ANY($1)")
+            .bind(ids)
+            .bind(space)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        if let Some(owner) = owner {
+            sqlx::query(
+                "INSERT INTO m_photos.home_spaces (household_id, space_id, account_id) \
+                 VALUES (core.current_household(), $1, $2)",
+            )
+            .bind(space)
+            .bind(owner.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    async fn hide(db: &stube_db::Db, home: HouseholdId, id: Uuid, who: &Principal) {
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, hidden) \
+             VALUES (core.current_household(), $1, $2, true)",
+        )
+        .bind(id)
+        .bind(who.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn own_leaves_out_what_others_share() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup own").await;
+        let admin = member(db.db(), home, "owner").await;
+        let mine = member(db.db(), home, "member").await;
+        // Shared by someone else, and older than the caller's copy of the second hash.
+        let mut shared = Vec::new();
+        for blake3 in [hash(0x70), hash(0x71)] {
+            let file = Uuid::now_v7();
+            let mut tx = begin(db.db(), home).await;
+            let id = asset(&mut tx, &admin, file, "2026-07-12 10:00:00").await;
+            tx.commit().await.unwrap();
+            set_hash(db.db(), home, id, &blake3).await;
+            share_file(db.db(), home, &admin, file, &mine).await;
+            shared.push(id);
+        }
+        let own = hashed(db.db(), home, &mine, &hash(0x71)).await;
+        // In a space that is nobody's home.
+        let common = hashed(db.db(), home, &mine, &hash(0x72)).await;
+        put_into(db.db(), home, &shared, Uuid::now_v7(), Some(&admin)).await;
+        put_into(db.db(), home, &[own], Uuid::now_v7(), Some(&mine)).await;
+        put_into(db.db(), home, &[common], Uuid::now_v7(), None).await;
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) = lookup(&app, &(0x70..=0x72).map(hash).collect::<Vec<_>>()).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body["found"][&hash(0x71)], global(shared[1]));
+        assert_eq!(body["found"].as_object().unwrap().len(), 3);
+        assert_eq!(body["own"], serde_json::json!({ hash(0x71): global(own) }));
+    }
+
+    /// The files of an external mount are not Stube's, wherever the mount is attached.
+    #[tokio::test]
+    async fn own_leaves_out_an_external_mount_at_home() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup own mount").await;
+        let mine = member(db.db(), home, "member").await;
+        let mounted = hashed(db.db(), home, &mine, &hash(0x73)).await;
+        let twin = hashed(db.db(), home, &mine, &hash(0x74)).await;
+        let stored = hashed(db.db(), home, &mine, &hash(0x74)).await;
+        put_into(
+            db.db(),
+            home,
+            &[mounted, twin, stored],
+            Uuid::now_v7(),
+            Some(&mine),
+        )
+        .await;
+        for id in [mounted, twin] {
+            sql(
+                db.db(),
+                home,
+                id,
+                "UPDATE m_photos.assets SET origin = 'external' WHERE id = $1",
+            )
+            .await;
+        }
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) = lookup(&app, &[hash(0x73), hash(0x74)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "found": { hash(0x73): global(mounted), hash(0x74): global(twin) },
+                "own": { hash(0x74): global(stored) },
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn own_answers_the_still_for_a_live_photo_clip() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup own clip").await;
+        let mine = member(db.db(), home, "member").await;
+        let friend = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &mine, &hash(0x80), &hash(0x81)).await;
+        put_into(
+            db.db(),
+            home,
+            &[live.still, live.clip],
+            Uuid::now_v7(),
+            Some(&mine),
+        )
+        .await;
+        share_file(db.db(), home, &mine, live.still_file, &friend).await;
+        share_file(db.db(), home, &mine, live.clip_file, &friend).await;
+        let hashes = [hash(0x80), hash(0x81)];
+
+        let (status, body) = lookup(&gateway_app(db.db(), mine), &hashes).await;
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "found": { hash(0x80): global(live.still) },
+                "own": { hash(0x80): global(live.still), hash(0x81): global(live.still) },
+            })
+        );
+
+        // Denied: who only sees the pair learns nothing about the clip.
+        let (_, body) = lookup(&gateway_app(db.db(), friend), &hashes).await;
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0x80): global(live.still) }, "own": {} })
+        );
+    }
+
+    #[tokio::test]
+    async fn own_omits_hidden_and_trashed_copies() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup own hidden").await;
+        let mine = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &mine, &hash(0x90), &hash(0x91)).await;
+        let trashed = hashed(db.db(), home, &mine, &hash(0x92)).await;
+        put_into(
+            db.db(),
+            home,
+            &[live.still, live.clip, trashed],
+            Uuid::now_v7(),
+            Some(&mine),
+        )
+        .await;
+        hide(db.db(), home, live.still, &mine).await;
+        sql(
+            db.db(),
+            home,
+            trashed,
+            "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+        )
+        .await;
+
+        let app = gateway_app(db.db(), mine);
+        let (status, body) = lookup(&app, &(0x90..=0x92).map(hash).collect::<Vec<_>>()).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body, serde_json::json!({ "found": {}, "own": {} }));
+    }
+
     #[tokio::test]
     async fn lookup_clip_only_viewer_finds_clip() {
         let db = migrated().await;
@@ -714,7 +958,7 @@ mod tests {
         assert_eq!(status, http::StatusCode::OK, "{body}");
         assert_eq!(
             body,
-            serde_json::json!({ "found": { hash(0x11): global(live.clip) } })
+            serde_json::json!({ "found": { hash(0x11): global(live.clip) }, "own": {} })
         );
         assert!(!body.to_string().contains(&live.still.to_string()));
     }
@@ -735,7 +979,7 @@ mod tests {
         assert_eq!(status, http::StatusCode::OK, "{body}");
         assert_eq!(
             body,
-            serde_json::json!({ "found": { hash(0x20): global(live.still) } })
+            serde_json::json!({ "found": { hash(0x20): global(live.still) }, "own": {} })
         );
     }
 
@@ -765,7 +1009,7 @@ mod tests {
             serde_json::json!({ "found": {
                 hash(0x40): global(live.still),
                 hash(0x41): global(live.clip),
-            } })
+            }, "own": {} })
         );
     }
 
@@ -808,7 +1052,7 @@ mod tests {
         let (status, body) = lookup(&app, &[hash(0x30), hash(0x31)]).await;
 
         assert_eq!(status, http::StatusCode::OK, "{body}");
-        assert_eq!(body, serde_json::json!({ "found": {} }));
+        assert_eq!(body, serde_json::json!({ "found": {}, "own": {} }));
     }
 
     #[tokio::test]
@@ -834,7 +1078,7 @@ mod tests {
         assert_eq!(status, http::StatusCode::OK, "{body}");
         assert_eq!(
             body,
-            serde_json::json!({ "found": { hash(0x41): global(live.clip) } })
+            serde_json::json!({ "found": { hash(0x41): global(live.clip) }, "own": {} })
         );
     }
 
@@ -872,7 +1116,7 @@ mod tests {
         assert_eq!(status, http::StatusCode::OK, "{body}");
         assert_eq!(
             body,
-            serde_json::json!({ "found": { hash(0x55): global(theirs.clip) } })
+            serde_json::json!({ "found": { hash(0x55): global(theirs.clip) }, "own": {} })
         );
     }
 
@@ -938,7 +1182,7 @@ mod tests {
             serde_json::json!({ "found": {
                 hash(0xe0): global(kept),
                 hash(0xe4): global(hidden_elsewhere),
-            } })
+            }, "own": {} })
         );
     }
 
@@ -982,7 +1226,7 @@ mod tests {
         let (status, body) = lookup(&app, &[hash(0x77)]).await;
 
         assert_eq!(status, http::StatusCode::OK, "{body}");
-        assert_eq!(body, serde_json::json!({ "found": {} }));
+        assert_eq!(body, serde_json::json!({ "found": {}, "own": {} }));
     }
 
     #[tokio::test]
@@ -1072,6 +1316,14 @@ mod tests {
         assert_eq!(
             found["additionalProperties"]["pattern"],
             "^stube:photos:asset:[0-9a-f-]{36}$"
+        );
+        assert_eq!(
+            &tool.output_schema["properties"]["own"]["propertyNames"],
+            &found["propertyNames"]
+        );
+        assert_eq!(
+            &tool.output_schema["properties"]["own"]["additionalProperties"],
+            &found["additionalProperties"]
         );
         assert_eq!(tool.output_trust, stube_sdk::mcp::OutputTrust::Trusted);
     }

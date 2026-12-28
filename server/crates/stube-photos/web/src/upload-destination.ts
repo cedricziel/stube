@@ -42,7 +42,7 @@ export function accepted(file: {
 const FOLDER = "Uploaded to Photos";
 /** As many names as the share import tries. */
 const NAMES = 50;
-const NAME_CONFLICT = "urn:stube:problem:files:name-conflict";
+export const NAME_CONFLICT = "urn:stube:problem:files:name-conflict";
 
 export type Destination =
   | { readonly folder: string }
@@ -56,7 +56,7 @@ interface Page {
 }
 
 /** Whether a share or a link grants anything on `object` itself. */
-async function granted(
+export async function granted(
   api: ApiAccess,
   object: string,
   signal: AbortSignal,

@@ -217,6 +217,21 @@ async fn photos_get_asset_matches_rest() {
     assert_eq!(body["file_path"], "Photos/a.jpg");
     assert_eq!(body["account_state"]["favourite"], true);
 
+    // At home, both surfaces say whether anyone else sees it.
+    assert!(body.get("seen_by_others").is_none(), "{body}");
+    exec(
+        &f,
+        f.home,
+        "WITH home AS (INSERT INTO m_photos.home_spaces (household_id, space_id, account_id) \
+         VALUES (core.current_household(), $1, $2::uuid) RETURNING space_id) \
+         UPDATE m_photos.assets SET space_id = $1 WHERE id = $1",
+        id,
+        &f.account.uuid().to_string(),
+    )
+    .await;
+    let body = assert_same_object(&both(&f, f.account, &global_id));
+    assert_eq!(body["seen_by_others"], false);
+
     // A sharee of the asset alone sees the same object on both surfaces, without Files data.
     let sharee = f.new_member().await;
     f.approve_account(sharee).await;
@@ -233,6 +248,9 @@ async fn photos_get_asset_matches_rest() {
     // Not in their library: the name says when it was taken, not what the owner called it.
     assert_eq!(body["file_name"], "2026-07-12_100000.jpg");
     assert_eq!(body["account_state"]["favourite"], false);
+    assert!(body.get("seen_by_others").is_none(), "{body}");
+    let body = assert_same_object(&both(&f, f.account, &global_id));
+    assert_eq!(body["seen_by_others"], true);
 
     // A member without access, and an id of another household.
     let stranger = f.new_member().await;
@@ -568,6 +586,37 @@ async fn photos_lookup_withheld_clip_matches_rest() {
     let found = assert_same_found(&lookup_both(&f, friend, &json!([hash(0x20), hash(0x21)])));
 
     assert_eq!(found, json!({ hash(0x20): global(live.still) }));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_lookup_own_copies_match_rest() {
+    let f = fixture().await;
+    let live = seed_pair(&f, &hash(0x24), &hash(0x25)).await;
+    exec(
+        &f,
+        f.home,
+        "INSERT INTO m_photos.home_spaces (household_id, space_id, account_id) \
+         VALUES (core.current_household(), $2::uuid, $1)",
+        f.account.uuid(),
+        PAIR_SPACE,
+    )
+    .await;
+    let friend = friend(&f).await;
+    share_file(&f, live.still_file, friend).await;
+    share_file(&f, live.clip_file, friend).await;
+    let hashes = json!([hash(0x24), hash(0x25)]);
+
+    let mine = lookup_both(&f, f.account, &hashes);
+    assert_same_found(&mine);
+    assert_eq!(
+        mine.rest.body["own"],
+        json!({ hash(0x24): global(live.still), hash(0x25): global(live.still) })
+    );
+
+    let theirs = lookup_both(&f, friend, &hashes);
+    assert_same_found(&theirs);
+    assert_eq!(theirs.rest.body["own"], json!({}));
     f.stop().await;
 }
 

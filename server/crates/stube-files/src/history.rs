@@ -126,9 +126,9 @@ async fn adopt(
     authz.write(tx, principal, &[], &[key]).await?;
     sqlx::query(
         "INSERT INTO m_files.note_versions
-           (household_id,id,file_id,space_id,owner_account,content_version,replaced_at,size,media_type,blob_hash)
+           (household_id,id,file_id,space_id,owner_account,content_version,replaced_at,size,media_type,blob_hash,written_by)
          SELECT p.household_id,$2,p.file_id,n.space_id,p.account_id,p.content_version,p.replaced_at,
-           p.size,p.media_type,p.blob_hash
+           p.size,p.media_type,p.blob_hash,p.written_by
          FROM m_files.previous_versions p JOIN m_files.nodes n
            ON n.id = p.file_id AND n.household_id = p.household_id
          WHERE p.file_id = $1",
@@ -214,8 +214,8 @@ pub(crate) async fn retain(
     let media_type = kept_media_type(tx, id, meta.media_type.as_deref()).await?;
     sqlx::query(
         "INSERT INTO m_files.previous_versions
-         (household_id,file_id,account_id,content_version,size,media_type,blob_hash)
-         SELECT household_id,id,$2,content_version,$3,coalesce(media_type,pending_media_type,$4),blob_hash
+         (household_id,file_id,account_id,content_version,size,media_type,blob_hash,written_by)
+         SELECT household_id,id,$2,content_version,$3,coalesce(media_type,pending_media_type,$4),blob_hash,written_by
          FROM m_files.nodes WHERE id = $1",
     )
     .bind(id)
@@ -246,9 +246,9 @@ async fn append(
     let media_type = kept_media_type(tx, file.uuid(), meta.media_type.as_deref()).await?;
     sqlx::query(
         "INSERT INTO m_files.note_versions
-         (household_id,id,file_id,space_id,owner_account,content_version,saved_at,saved_by,size,media_type,blob_hash)
+         (household_id,id,file_id,space_id,owner_account,content_version,saved_at,saved_by,size,media_type,blob_hash,written_by)
          SELECT household_id,$2,id,space_id,$3,content_version,coalesce(content_modified_at,modified_at),
-           content_modified_by,$4,coalesce(media_type,pending_media_type,$5),blob_hash
+           content_modified_by,$4,coalesce(media_type,pending_media_type,$5),blob_hash,written_by
          FROM m_files.nodes WHERE id = $1",
     )
     .bind(file.uuid())

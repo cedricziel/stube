@@ -90,6 +90,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "phone-backups",
         sql: include_str!("../migrations/0017_phone_backups.sql"),
     },
+    Migration {
+        version: 18,
+        name: "sidecar-supplement",
+        sql: include_str!("../migrations/0018_sidecar_supplement.sql"),
+    },
+    Migration {
+        version: 19,
+        name: "link-uploads",
+        sql: include_str!("../migrations/0019_link_uploads.sql"),
+    },
 ];
 
 #[cfg(test)]

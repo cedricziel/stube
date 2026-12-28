@@ -247,10 +247,13 @@ Declared `EventType`s, all `client_visible: false` and therefore without a `read
   "name": "IMG_0042.HEIC", "path": "Photos/Pixel 9/IMG_0042.HEIC",
   "media_type": "image/heic", "size": 2345678, "modified_at": "2026-12-05T10:00:00Z",
   "origin": "managed", "blake3": "3fa9…", "mount": null,
-  "content_version": 3, "live": true, "changed": ["content"], "account": null }
+  "content_version": 3, "live": true, "changed": ["content"], "account": null,
+  "written_by": "stube:core:account:0190…" }
 ```
 
 `account` (additive, `photos-family-albums` 2.3) is `stube:core:account:<uuid>` for a node in a home space and `null` otherwise, in file and folder data alike, so a module can tell whose home a file is in without asking.
+
+`written_by` (additive, `photos-library-import` D7) is in file data only: the global ID of the account or the upload link that wrote the content, or `null` where that is unknown (files from before the column, and on mounts). It is `nodes.written_by` (migration 17), set when content is stored. A copy, a move and a restore keep it, and so does an earlier save (`previous_versions`, `note_versions`).
 
 - `origin: "external"` rows have `blake3: null` and `mount` set. Other modules read the bytes of every file, managed or external, through `ctx.content()` (D15) and key derived data on `content_version` or `ContentRead.meta.etag`; they never reference Files' blobs themselves.
 - `path` is informative at event time; an ancestor's rename or move emits no per-file event. Subscribers key on `id`, and keep folder-derived data (such as a stored folder path) current from folder events.

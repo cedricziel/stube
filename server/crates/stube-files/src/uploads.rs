@@ -899,6 +899,14 @@ async fn editable_parent(
     Ok(chain)
 }
 
+/// Who writes content as `principal`, the way `nodes.written_by` names it.
+fn writer(principal: &Principal) -> Option<String> {
+    let account = principal
+        .account_id()
+        .map(|account| format!("stube:core:account:{}", account.uuid()));
+    account.or_else(|| principal.link_id().map(ToString::to_string))
+}
+
 /// Inserts a managed file `name` below `parent` that will reference `hash`, and writes its
 /// `parent` tuple.
 async fn insert_file(
@@ -924,9 +932,9 @@ async fn insert_file(
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
-         origin, blob_hash, modified_at, created_by, unsettled) \
+         origin, blob_hash, modified_at, created_by, written_by, unsettled) \
          VALUES (core.current_household(), $1, 'file', $2, $3, $4, $5, 'managed', $6, \
-         coalesce($7, now()), $8, true)",
+         coalesce($7, now()), $8, $9, true)",
     )
     .bind(id)
     .bind(space)
@@ -936,6 +944,7 @@ async fn insert_file(
     .bind(hash.as_bytes().as_slice())
     .bind(modified_at)
     .bind(principal.account_id().map(|a| a.uuid()))
+    .bind(writer(principal))
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
@@ -992,7 +1001,7 @@ pub(crate) async fn attach(
             "UPDATE m_files.nodes SET blob_hash = $2, size = 0, media_type = $5, pending_media_type = NULL, \
              unsettled = false, content_version = core.next_version(content_version), \
              version = core.next_version(version), \
-             modified_at = coalesce($3, now()), modified_by = $4 \
+             modified_at = coalesce($3, now()), modified_by = $4, written_by = $6 \
              WHERE household_id = core.current_household() AND id = $1",
         )
         .bind(id)
@@ -1000,6 +1009,7 @@ pub(crate) async fn attach(
         .bind(modified_at)
         .bind(principal.account_id().map(|a| a.uuid()))
         .bind(requested)
+        .bind(writer(principal))
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;

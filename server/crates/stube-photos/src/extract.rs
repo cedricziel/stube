@@ -19,8 +19,10 @@ pub(crate) const HEADER_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
 
 /// The sidecar an asset imports, as `(file_id, content_version)`: the one named
-/// `<file name>.xmp` first, then the lowest file id. `$1` is the household and `$2` the
-/// asset. A macro so the read and the write guard splice in the same text.
+/// `<file name>.xmp` first, then the lowest file id. Beside one that only fills gaps, those
+/// without that mark that an account wrote come before all others; what came through an
+/// upload link never gets ahead that way, and counts only for a photo from the same link. `$1` is the household and `$2` the asset. A macro
+/// so the read and the write guards, also those of the derive job, splice in the same text.
 macro_rules! effective_sidecar {
     () => {
         "SELECT sidecar.file_id, sidecar.content_version \
@@ -30,11 +32,17 @@ macro_rules! effective_sidecar {
          WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
            AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
            AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
-         ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+           AND (sidecar.link_id IS NULL OR sidecar.link_id = asset.link_id) \
+         ORDER BY (sidecar.by_account \
+                   AND sidecar.supplement_version IS DISTINCT FROM sidecar.content_version \
+                   AND bool_or(sidecar.supplement_version = sidecar.content_version) OVER ()) \
+                  IS TRUE DESC, \
+                  (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
                   sidecar.file_id \
          LIMIT 1"
     };
 }
+pub(crate) use effective_sidecar;
 
 /// A sidecar's file id and content version.
 type SidecarIdentity = (Uuid, i64);
@@ -611,7 +619,45 @@ impl Seek for RangedMedia<'_> {
     }
 }
 
+/// The effective sidecar. A file with the supplement mark is remembered as such, which may
+/// put another one before it; that one is read then.
 async fn load_sidecar(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    asset: Uuid,
+) -> Result<SidecarRead, JobOutcome> {
+    loop {
+        let read = read_sidecar(ctx, scope, asset).await?;
+        let (Some((file, version)), Some(true)) = (
+            read.identity,
+            read.metadata.as_ref().map(|metadata| metadata.supplement),
+        ) else {
+            return Ok(read);
+        };
+        let mut tx = ctx.begin(scope).await.map_err(|_| retry("database"))?;
+        crate::sidecar::lock_pairing(&mut tx)
+            .await
+            .map_err(|_| retry("database"))?;
+        let marked = sqlx::query(
+            "UPDATE m_photos.sidecar_files SET supplement_version = content_version \
+             WHERE household_id = $1 AND file_id = $2 AND content_version = $3 \
+               AND supplement_version IS DISTINCT FROM content_version",
+        )
+        .bind(tx.household())
+        .bind(file)
+        .bind(version)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| retry("database"))?
+        .rows_affected();
+        tx.commit().await.map_err(|_| retry("database"))?;
+        if marked == 0 {
+            return Ok(read);
+        }
+    }
+}
+
+async fn read_sidecar(
     ctx: &ModuleCtx,
     scope: &TxScope,
     asset: Uuid,
@@ -1903,8 +1949,8 @@ pub(crate) mod tests {
         sqlx::query(
             "INSERT INTO m_photos.sidecar_files \
              (household_id, file_id, content_version, folder_path, stem, full_name, \
-              asset_id, space_id, pairing_revision) \
-             VALUES ($1, $2, $3, 'Camera', $4, $5, $6, $7, 1)",
+              asset_id, space_id, pairing_revision, by_account) \
+             VALUES ($1, $2, $3, 'Camera', $4, $5, $6, $7, 1, true)",
         )
         .bind(home)
         .bind(file)
@@ -2287,6 +2333,182 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(description.as_deref(), Some("Full filename sidecar"));
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_supplement_fills_only_what_the_photo_lacks() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) =
+            insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+        let file = Uuid::now_v7();
+        pair_sidecar(db, home, asset, file, ("IMG_1.JPG.xmp", 1)).await;
+        let xmp = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:stube="https://stube.dev/ns/1.0/"><stube:supplement>True</stube:supplement><exif:DateTimeOriginal>1999-01-01T00:00:00Z</exif:DateTimeOriginal><dc:description><rdf:Alt><rdf:li xml:lang="x-default">From the export</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes: exif_jpeg(),
+                etag: "etag-sidecar".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars: vec![(file, xmp.to_vec())],
+            },
+            Arc::new(JobsRecorder::default()),
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+
+        let mut tx = crate::test_support::begin(db, home).await;
+        let (description, source): (Option<String>, String) = sqlx::query_as(
+            "SELECT description, taken_source FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(description.as_deref(), Some("From the export"));
+        assert_eq!(source, "exif");
+        tx.commit().await.unwrap();
+    }
+
+    /// A caption that only fills gaps, as an import writes it.
+    fn supplement(text: &str) -> Vec<u8> {
+        format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+             <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+             <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+             xmlns:stube=\"https://stube.dev/ns/1.0/\"><stube:supplement>True</stube:supplement>\
+             <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{text}</rdf:li></rdf:Alt>\
+             </dc:description></rdf:Description></rdf:RDF></x:xmpmeta>"
+        )
+        .into_bytes()
+    }
+
+    #[tokio::test]
+    async fn an_editors_sidecar_wins_over_a_supplement_in_either_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let editor = || stube_xmp::render(&caption("From the editor")).into_bytes();
+        let ours = || supplement("From the export");
+        let (full, short) = ("IMG_1.JPG.xmp", "IMG_1.xmp");
+        // The sidecars in the order they arrive, and the caption after each.
+        let cases = [
+            [
+                (full, ours(), "From the export"),
+                (short, editor(), "From the editor"),
+            ],
+            [
+                (short, editor(), "From the editor"),
+                (full, ours(), "From the editor"),
+            ],
+            [
+                (short, ours(), "From the export"),
+                (full, editor(), "From the editor"),
+            ],
+            [
+                (full, editor(), "From the editor"),
+                (short, ours(), "From the editor"),
+            ],
+        ];
+        for (index, arrivals) in cases.into_iter().enumerate() {
+            let home = household(db, "Photos").await;
+            let (asset, _) =
+                insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+            let mut served = Vec::new();
+            for (name, xmp, expected) in arrivals {
+                let file = Uuid::now_v7();
+                pair_sidecar(db, home, asset, file, (name, 1)).await;
+                served.push((file, xmp));
+                let (outcome, enqueued) = run_extract(db, home, asset, served.clone(), None).await;
+                assert!(matches!(outcome, JobOutcome::Done), "{index}: {outcome:?}");
+                assert_eq!(kinds(&enqueued), ["photos.derive"], "{index}: {name}");
+                assert_eq!(
+                    revision_and_description(db, home, asset).await.1.as_deref(),
+                    Some(expected),
+                    "{index}: after {name}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_writer_keeps_the_order_by_name() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        for (index, (ours, theirs, expected)) in [
+            ("IMG_1.JPG.xmp", "IMG_1.xmp", "Export"),
+            ("IMG_1.xmp", "IMG_1.JPG.xmp", "Unknown"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let home = household(db, "Photos").await;
+            let (asset, _) =
+                insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+            let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
+            pair_sidecar(db, home, asset, first, (ours, 1)).await;
+            pair_sidecar(db, home, asset, second, (theirs, 1)).await;
+            let mut tx = crate::test_support::begin(db, home).await;
+            sqlx::query("UPDATE m_photos.sidecar_files SET by_account = false WHERE file_id = $1")
+                .bind(second)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            let unknown = stube_xmp::render(&caption("Unknown")).into_bytes();
+            let served = vec![(first, supplement("Export")), (second, unknown)];
+            run_extract(db, home, asset, served, None).await;
+            assert_eq!(
+                revision_and_description(db, home, asset).await.1.as_deref(),
+                Some(expected),
+                "{index}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_supplement_that_an_editor_rewrote_counts_as_the_editors() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) =
+            insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+        let (full, short) = (Uuid::now_v7(), Uuid::now_v7());
+        pair_sidecar(db, home, asset, full, ("IMG_1.JPG.xmp", 1)).await;
+        pair_sidecar(db, home, asset, short, ("IMG_1.xmp", 1)).await;
+        let other = stube_xmp::render(&caption("Short")).into_bytes();
+        let served = vec![(full, supplement("Export")), (short, other.clone())];
+        run_extract(db, home, asset, served, None).await;
+        assert_eq!(
+            revision_and_description(db, home, asset).await.1.as_deref(),
+            Some("Short")
+        );
+
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query("UPDATE m_photos.sidecar_files SET content_version = 2 WHERE file_id = $1")
+            .bind(full)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let rewritten = stube_xmp::render(&caption("Full")).into_bytes();
+        run_extract(
+            db,
+            home,
+            asset,
+            vec![(full, rewritten), (short, other)],
+            None,
+        )
+        .await;
+        assert_eq!(
+            revision_and_description(db, home, asset).await.1.as_deref(),
+            Some("Full"),
+            "the full name comes first again"
+        );
     }
 
     const LIVE_IDENTIFIER: &str = "6B5A1F3C-2D4E-4A7B-9C8D-0E1F2A3B4C5D";

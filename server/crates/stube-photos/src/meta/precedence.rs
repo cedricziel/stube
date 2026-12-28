@@ -1,5 +1,6 @@
 //! Field precedence (design D4): per field the first source that states it wins, in the
-//! order override, sidecar, embedded XMP, EXIF, video container, file name, file time.
+//! order override, sidecar, embedded XMP, EXIF, video container, file name, file time. A
+//! supplement sidecar only fills gaps: it ranks right after the video container.
 
 use ::time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 use stube_xmp::Metadata as Xmp;
@@ -57,6 +58,18 @@ pub struct Sources<'a> {
     pub file_name: &'a str,
     /// The file's modification time from the event.
     pub file_time: OffsetDateTime,
+}
+
+impl<'a> Sources<'a> {
+    /// The sidecar that ranks before the original's own metadata.
+    fn leading(&self) -> Option<&'a Xmp> {
+        self.sidecar.filter(|xmp| !xmp.supplement)
+    }
+
+    /// The sidecar that only states what the original does not.
+    fn supplement(&self) -> Option<&'a Xmp> {
+        self.sidecar.filter(|xmp| xmp.supplement)
+    }
 }
 
 impl Default for Sources<'_> {
@@ -167,19 +180,21 @@ fn named_regions(sources: &Sources<'_>) -> Vec<NamedRegion> {
     }
 }
 
-/// The description: override, sidecar, embedded XMP, then EXIF without camera junk.
+/// The description: override, sidecar, embedded XMP, EXIF without camera junk, supplement.
 fn description(sources: &Sources<'_>) -> Option<String> {
     let stated = sources
         .overrides
         .and_then(|overrides| overrides.description.clone())
-        .or_else(|| sources.sidecar.and_then(|xmp| xmp.description.clone()))
+        .or_else(|| sources.leading().and_then(|xmp| xmp.description.clone()))
         .or_else(|| sources.embedded.and_then(|xmp| xmp.description.clone()));
-    stated.or_else(|| {
-        sources
-            .exif
-            .and_then(|meta| meta.description.clone())
-            .filter(|description| !camera_junk(description))
-    })
+    stated
+        .or_else(|| {
+            sources
+                .exif
+                .and_then(|meta| meta.description.clone())
+                .filter(|description| !camera_junk(description))
+        })
+        .or_else(|| sources.supplement().and_then(|xmp| xmp.description.clone()))
 }
 
 /// Whether `description` is one of the placeholders cameras write.
@@ -200,7 +215,7 @@ fn taken(sources: &Sources<'_>) -> Taken {
             .and_then(|minutes| UtcOffset::from_whole_seconds(i32::from(minutes) * 60).ok());
         return Taken::new(local, offset, TakenSource::Override);
     }
-    if let Some(value) = sources.sidecar.map(Xmp::capture_time).and_then(|time| time) {
+    if let Some(value) = sources.leading().and_then(Xmp::capture_time) {
         return Taken::new(value.local, value.offset, TakenSource::Sidecar);
     }
     if let Some(value) = sources
@@ -225,13 +240,17 @@ fn taken(sources: &Sources<'_>) -> Taken {
     if let Some(taken) = sources.video.and_then(|meta| meta.taken) {
         return taken;
     }
+    if let Some(value) = sources.supplement().and_then(Xmp::capture_time) {
+        return Taken::new(value.local, value.offset, TakenSource::Sidecar);
+    }
     time::from_file_name(sources.file_name).map_or_else(
         || time::from_file_time(sources.file_time),
         |local| Taken::new(local, None, TakenSource::FileName),
     )
 }
 
-/// The location: the override (or its clearing), then sidecar, embedded, EXIF, video.
+/// The location: the override (or its clearing), then sidecar, embedded, EXIF, video,
+/// supplement.
 fn geo(sources: &Sources<'_>) -> Option<Geo> {
     if let Some(overrides) = sources.overrides {
         if overrides.location_cleared {
@@ -247,7 +266,7 @@ fn geo(sources: &Sources<'_>) -> Option<Geo> {
         })
     };
     xmp(sources
-        .sidecar
+        .leading()
         .and_then(|metadata| metadata.location.as_ref()))
     .or_else(|| {
         xmp(sources
@@ -256,6 +275,11 @@ fn geo(sources: &Sources<'_>) -> Option<Geo> {
     })
     .or_else(|| sources.exif.and_then(|meta| meta.geo))
     .or_else(|| sources.video.and_then(|meta| meta.geo))
+    .or_else(|| {
+        xmp(sources
+            .supplement()
+            .and_then(|metadata| metadata.location.as_ref()))
+    })
 }
 
 #[cfg(test)]
@@ -321,6 +345,61 @@ mod tests {
         );
         let geo = resolved.geo.unwrap();
         assert!((geo.latitude - 46.4417).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_supplement_only_fills_gaps() {
+        let (mut sidecar, embedded) = (sidecar(), embedded());
+        sidecar.supplement = true;
+        let exif = ExifMeta {
+            geo: Geo::checked(1.0, 2.0, None),
+            ..ExifMeta::default()
+        };
+
+        let resolved = resolve(&sources(&sidecar, &embedded, &exif));
+        assert_eq!(resolved.description.as_deref(), Some("Embedded caption"));
+        assert_eq!(resolved.taken.source, TakenSource::EmbeddedXmp);
+        assert_eq!(resolved.geo.map(|geo| geo.latitude), Some(1.0));
+
+        let exif = ExifMeta {
+            description: Some("DIGITAL CAMERA".into()),
+            ..ExifMeta::default()
+        };
+        let resolved = resolve(&sources(&sidecar, &Xmp::default(), &exif));
+        assert_eq!(resolved.description.as_deref(), Some("Sidecar caption"));
+        assert_eq!(resolved.taken.local, datetime!(2014-05-05 14:00:00));
+        assert_eq!(resolved.taken.source, TakenSource::Sidecar);
+        assert_eq!(resolved.geo.map(|geo| geo.latitude), Some(46.4417));
+    }
+
+    #[test]
+    fn a_supplement_dates_a_photo_before_its_name_does() {
+        let mut sidecar = sidecar();
+        sidecar.supplement = true;
+        let resolved = resolve(&Sources {
+            sidecar: Some(&sidecar),
+            file_name: "IMG_20260704_101500.jpg",
+            ..Sources::default()
+        });
+        assert_eq!(resolved.taken.local, datetime!(2014-05-05 14:00:00));
+    }
+
+    #[test]
+    fn an_override_beats_a_supplement() {
+        let mut sidecar = sidecar();
+        sidecar.supplement = true;
+        let overrides = Overrides {
+            description: Some("Mine".into()),
+            location_cleared: true,
+            ..Overrides::default()
+        };
+        let resolved = resolve(&Sources {
+            overrides: Some(&overrides),
+            sidecar: Some(&sidecar),
+            ..Sources::default()
+        });
+        assert_eq!(resolved.description.as_deref(), Some("Mine"));
+        assert_eq!(resolved.geo, None);
     }
 
     #[test]

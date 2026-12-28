@@ -6,7 +6,10 @@
 //! 1. Only photos own sidecars. A video never does.
 //! 2. A photo whose file name plus `.xmp` equals the sidecar's name (ignoring case) beats
 //!    every photo that only shares the sidecar's stem.
-//! 3. Within a tier the lowest lower-cased file name wins, then the lowest file name in
+//! 3. A sidecar from an upload link belongs only to a photo from the same link. For any other
+//!    sidecar a photo that came through no link goes before both rules, so a photo from a
+//!    link never takes the sidecar of another photo.
+//! 4. Within a tier the lowest lower-cased file name wins, then the lowest file name in
 //!    byte order, then the lowest asset id. The id only decides between rows that cannot
 //!    exist side by side in one Files folder.
 //!
@@ -43,9 +46,11 @@ WITH wanted AS ( \
     WHERE a.household_id = s.household_id AND a.folder_path = s.folder_path \
       AND a.kind = 'photo' \
       AND a.space_id = s.space_id AND s.space_id IS NOT NULL \
+      AND (s.link_id IS NULL OR s.link_id = a.link_id) \
       AND (lower(a.file_name || '.xmp') = lower(s.full_name) \
            OR lower(regexp_replace(a.file_name, '\\.[^.]*$', '')) = lower(s.stem)) \
-    ORDER BY (lower(a.file_name || '.xmp') = lower(s.full_name)) DESC, \
+    ORDER BY (a.link_id IS NOT DISTINCT FROM s.link_id) DESC, \
+             (lower(a.file_name || '.xmp') = lower(s.full_name)) DESC, \
              lower(a.file_name), a.file_name COLLATE \"C\", a.id \
     LIMIT 1) AS owner \
   FROM m_photos.sidecar_files AS s \

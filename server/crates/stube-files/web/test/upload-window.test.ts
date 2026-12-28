@@ -207,7 +207,7 @@ describe("Files uploads", () => {
       problem(
         507,
         "urn:stube:problem:insufficient-storage",
-        "Your storage is full",
+        "Insufficient storage",
       );
     const window = open(DOCS, server);
     const { el } = window;
@@ -216,7 +216,9 @@ describe("Files uploads", () => {
     const panel = await waitFor(() => {
       const found = el.querySelector<HTMLElement>("[aria-label=Uploads]");
       if (!found) throw new Error("no upload panel");
-      expect(found.textContent).toContain("Your storage is full");
+      expect(found.textContent).toContain(
+        "There is no space left for this upload. Ask a household admin.",
+      );
       return found;
     });
     server.onCreate = null;

@@ -30,6 +30,8 @@ pub(crate) struct Candidate {
     pub taken_at: OffsetDateTime,
     pub duration_ms: Option<u32>,
     pub content_identifier: Option<String>,
+    /// The upload link the file came through, `None` without one or where it is unknown.
+    pub link_id: Option<Uuid>,
 }
 
 /// The longest video that is a Live Photo's motion, in milliseconds.
@@ -48,8 +50,8 @@ struct Edge {
     gap_ms: i64,
 }
 
-/// The candidates that may pair with each other: those sharing a space, a folder and an
-/// identifier, or a space, a folder and a lower-cased stem.
+/// The candidates that may pair with each other: those that came the same way and share a
+/// space, a folder and an identifier, or a space, a folder and a lower-cased stem.
 #[derive(Debug, Default)]
 struct Group {
     photos: Vec<u32>,
@@ -58,8 +60,8 @@ struct Group {
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 enum GroupKey<'a> {
-    Identifier(Uuid, &'a str, &'a str),
-    Stem(Uuid, &'a str, &'a str),
+    Identifier(Uuid, Option<Uuid>, &'a str, &'a str),
+    Stem(Uuid, Option<Uuid>, &'a str, &'a str),
 }
 
 fn stem(file_name: &str) -> &str {
@@ -77,12 +79,13 @@ fn within_clip_limits(clip: &Candidate, gap_ms: i64) -> bool {
     clip.duration_ms.is_some_and(|ms| ms <= MAX_VIDEO_MS) && gap_ms <= MAX_GAP_MS
 }
 
-/// Whether `photo` and `video` may be paired, ignoring every other candidate: a still and
-/// a clip of one known space and folder with the same content identifier, or with the same
-/// lower-cased stem, the clip lasting at most 5 s and taken at most 2 s from the still.
-/// A pairing never reaches a file outside the folder whose editor caused it, so an
-/// identifier copied from a clip in another folder pairs nothing. [`match_motion`] only ever pairs eligible candidates; a read-time check calls
-/// this to refuse a pairing the data no longer supports.
+/// Whether `photo` and `video` may be paired, ignoring every other candidate: a still and a
+/// clip of one known space and folder, both through the same upload link or none, with the same
+/// content identifier, or with the same lower-cased stem, the clip lasting at most 5 s and
+/// taken at most 2 s from the still. A pairing never reaches a file outside the folder whose
+/// editor caused it, so an identifier copied from a clip in another folder pairs nothing.
+/// [`match_motion`] only ever pairs eligible candidates; a read-time check calls this to refuse
+/// a pairing the data no longer supports.
 pub(crate) fn eligible(photo: &Candidate, video: &Candidate) -> bool {
     if photo.kind != Kind::Photo || video.kind != Kind::Video {
         return false;
@@ -90,7 +93,7 @@ pub(crate) fn eligible(photo: &Candidate, video: &Candidate) -> bool {
     if photo.space_id.is_none() || photo.space_id != video.space_id {
         return false;
     }
-    if photo.folder != video.folder {
+    if photo.folder != video.folder || photo.link_id != video.link_id {
         return false;
     }
     let same_identifier = photo
@@ -112,7 +115,8 @@ pub(crate) fn eligible(photo: &Candidate, video: &Candidate) -> bool {
 /// A still and a clip pair when they share a known Files space (an unknown space never
 /// pairs) and folder and either carry the same content identifier or have the same stem,
 /// the clip lasting at most 5 s and taken at most 2 s from the still; both rules apply
-/// only within one space and one folder. Pairings are taken greedily in priority order:
+/// only within one space and one folder, and among files that came through the same upload
+/// link or none. Pairings are taken greedily in priority order:
 /// identifier match, closer capture time, then the still's and the clip's lower-cased
 /// name, byte-order name and id. This is not a maximum matching: a clip whose best still
 /// went to a higher-priority pairing may pair with its next eligible still or stay
@@ -146,11 +150,15 @@ pub(crate) fn match_motion_excluding(
         };
         let at = u32::try_from(at).unwrap_or(u32::MAX);
         let keys = [
-            candidate
-                .content_identifier
-                .as_deref()
-                .map(|identifier| GroupKey::Identifier(space, &candidate.folder, identifier)),
-            Some(GroupKey::Stem(space, &candidate.folder, stems[at as usize])),
+            candidate.content_identifier.as_deref().map(|identifier| {
+                GroupKey::Identifier(space, candidate.link_id, &candidate.folder, identifier)
+            }),
+            Some(GroupKey::Stem(
+                space,
+                candidate.link_id,
+                &candidate.folder,
+                stems[at as usize],
+            )),
         ];
         for key in keys.into_iter().flatten() {
             let group = groups.entry(key).or_default();
@@ -238,6 +246,7 @@ mod tests {
             taken_at: datetime!(2026-07-04 10:15:00 UTC),
             duration_ms: (kind == Kind::Video).then_some(2800),
             content_identifier: None,
+            link_id: None,
         }
     }
 

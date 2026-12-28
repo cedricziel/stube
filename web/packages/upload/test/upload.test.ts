@@ -1,6 +1,10 @@
 import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { describe, expect, it, vi } from "vitest";
-import { appendAll } from "../src/index.ts";
+import {
+  appendAll,
+  INSUFFICIENT_STORAGE,
+  noSpaceMessage,
+} from "../src/index.ts";
 
 const BYTES = new Uint8Array(10).fill(1);
 
@@ -74,5 +78,42 @@ describe("appendAll", () => {
     );
     await expect(done).rejects.toBeInstanceOf(ProblemError);
     expect(onGone).toHaveBeenCalledOnce();
+  });
+});
+
+describe("noSpaceMessage", () => {
+  const full = (scope?: string) =>
+    new ProblemError(
+      {
+        type: INSUFFICIENT_STORAGE,
+        title: "Insufficient storage",
+        ...(scope === undefined ? {} : { scope }),
+      },
+      new Response(null, { status: 507 }),
+    );
+
+  it.each([
+    [
+      "account",
+      "Your storage is full. Delete files for good or ask a household admin for more space.",
+    ],
+    [
+      "household",
+      "This household's storage is full. Ask a household admin for more space.",
+    ],
+    [
+      "instance",
+      "The server is out of space. Ask whoever runs it to make room.",
+    ],
+    [
+      "new-level",
+      "There is no space left for this upload. Ask a household admin.",
+    ],
+    [
+      undefined,
+      "There is no space left for this upload. Ask a household admin.",
+    ],
+  ])("says what is full for scope %s", (scope, words) => {
+    expect(noSpaceMessage(full(scope))).toBe(words);
   });
 });

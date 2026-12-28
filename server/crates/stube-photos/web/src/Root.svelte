@@ -6,6 +6,7 @@
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, Menu, ProblemView, RadioGroup, Spinner } from "@stube/ui";
   import Download from "./Download.svelte";
+  import FootLine from "./FootLine.svelte";
   import { offersDownload } from "./save-original.ts";
   import Albums from "./Albums.svelte";
   import AssetLink from "./AssetLink.svelte";
@@ -117,6 +118,17 @@
       // Asked again when the window gets the focus.
       if (!ctx.signal.aborted) console.warn(error);
     }
+  }
+  /** The dialog brings the ZIP reader along, so it is fetched when it is first asked for. */
+  let importLibrary: Promise<typeof import("./ImportLibrary.svelte")> | undefined = $state.raw();
+  let importing = $state(false);
+  function openImport(): void {
+    importLibrary ??= import("./ImportLibrary.svelte");
+    importLibrary.catch(() => {
+      importLibrary = undefined;
+      void announce("The import could not be opened. Try again.");
+    });
+    importing = true;
   }
   const carriesFiles = (event: DragEvent): boolean =>
     event.dataTransfer?.types.includes("Files") ?? false;
@@ -1562,6 +1574,14 @@
   {/await}
 {/snippet}
 
+{#snippet foot()}
+  <!-- An export is a download on a computer, so Hub leaves the way in out. -->
+  {#if canUpload && offersDownload(ctx)}
+    <FootLine onclick={openImport}>Import an exported library</FootLine>
+  {/if}
+  {@render phoneLine()}
+{/snippet}
+
 <!-- The button does by keyboard what a drop does. -->
 <main
   class="photos"
@@ -1592,7 +1612,7 @@
       onnew={() => {
         creating = true;
       }}
-      foot={albumsAllowed ? phoneLine : undefined}
+      foot={albumsAllowed ? foot : undefined}
     />
   {/if}
   <div class="main">
@@ -1613,7 +1633,7 @@
       onchange={() => {
         changes += 1;
       }}
-      phones={compact ? phoneLine : undefined}
+      phones={compact ? foot : undefined}
       phonesFirst={phoneStatus?.attention ?? false}
     />
     {/key}
@@ -1871,6 +1891,20 @@
     <PhotosNav api={ctx.api} signal={ctx.signal} {changes} current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
   {/if}
   </div>
+  {#if importLibrary}
+    {#await importLibrary then { default: ImportLibrary }}
+      <ImportLibrary
+        {ctx}
+        bind:open={importing}
+        onlanded={() => {
+          changes += 1;
+          if (timelineStarted) void showLanded();
+        }}
+      />
+    {:catch}
+      <!-- Said when it failed. -->
+    {/await}
+  {/if}
   {#if albumsAllowed}
     <NewAlbum
       bind:open={creating}

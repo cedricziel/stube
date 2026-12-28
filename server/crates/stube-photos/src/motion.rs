@@ -17,6 +17,7 @@ struct MotionRow {
     still_taken_at: OffsetDateTime,
     still_duration_ms: Option<i32>,
     still_identifier: Option<String>,
+    still_link: Option<Uuid>,
     clip_id: Uuid,
     clip_space: Option<Uuid>,
     clip_folder: String,
@@ -24,6 +25,7 @@ struct MotionRow {
     clip_taken_at: OffsetDateTime,
     clip_duration_ms: Option<i32>,
     clip_identifier: Option<String>,
+    clip_link: Option<Uuid>,
 }
 
 impl MotionRow {
@@ -38,6 +40,7 @@ impl MotionRow {
             taken_at: self.still_taken_at,
             duration_ms: duration(self.still_duration_ms),
             content_identifier: self.still_identifier,
+            link_id: self.still_link,
         };
         let clip = Candidate {
             id: self.clip_id,
@@ -48,6 +51,7 @@ impl MotionRow {
             taken_at: self.clip_taken_at,
             duration_ms: duration(self.clip_duration_ms),
             content_identifier: self.clip_identifier,
+            link_id: self.clip_link,
         };
         pairing::eligible(&still, &clip).then_some((still.id, clip.id))
     }
@@ -69,6 +73,7 @@ pub(crate) async fn playable_clips(
         "SELECT st.id AS still_id, st.space_id AS still_space, st.folder_path AS still_folder, \
            st.file_name AS still_name, st.taken_at AS still_taken_at, \
            st.duration_ms AS still_duration_ms, st.content_identifier AS still_identifier, \
+           st.link_id AS still_link, v.link_id AS clip_link, \
            v.id AS clip_id, v.space_id AS clip_space, v.folder_path AS clip_folder, \
            v.file_name AS clip_name, v.taken_at AS clip_taken_at, \
            v.duration_ms AS clip_duration_ms, v.content_identifier AS clip_identifier \
