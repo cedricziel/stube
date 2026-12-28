@@ -205,7 +205,7 @@ void main() {
 
       expect(backButton(tester).onPressed, isNull);
       expect(await pressBack(tester), isEmpty);
-      expect(c.text('Connected to $home'), findsOneWidget);
+      expect(c.text(home), findsOneWidget);
 
       await c.finish(tester, gate);
 
@@ -345,10 +345,7 @@ void main() {
         },
       );
       await typeAndConnect(tester);
-      await settle(
-        tester,
-        done: () => c.text('Connected to $home').evaluate().isNotEmpty,
-      );
+      await settle(tester, done: () => c.text('Found').evaluate().isNotEmpty);
       final gate = await c.keeping(tester);
       final selectionExisted = c.selectionFile.existsSync();
       final selectionBefore = selectionExisted
@@ -356,7 +353,7 @@ void main() {
           : null;
 
       expect(await pressBack(tester), isEmpty, reason: 'app is not closed');
-      expect(c.text('Connected to $home'), findsOneWidget);
+      expect(c.text(home), findsOneWidget);
       expect(c.sessions.adopted, ['$home $subject']);
 
       gate.complete();
@@ -392,15 +389,12 @@ void main() {
       await tester.pump();
 
       expect(await pressBack(tester), isEmpty, reason: 'app is not closed');
-      expect(c.text('Connected to $home'), findsNothing);
+      expect(c.text('Found'), findsNothing);
 
       c.server.discoveryGate!.complete();
-      await settle(
-        tester,
-        done: () => c.text('Connected to $home').evaluate().isNotEmpty,
-      );
+      await settle(tester, done: () => c.text('Found').evaluate().isNotEmpty);
       await elapse(tester);
-      expect(c.text('Connected to $home'), findsOneWidget);
+      expect(c.text(home), findsOneWidget);
       expect(await pressBack(tester), hasLength(1), reason: 'held no longer');
     });
 

@@ -174,10 +174,10 @@ void main() {
         expect(stored()['pendingServer'], _second, reason: 'nothing moved yet');
 
         gate.complete();
-        await until(tester, 'Connected to');
+        await until(tester, 'Found');
         await settle(tester, done: () => stored()['pendingServer'] == null);
 
-        expect(text('Connected to $_third'), findsOneWidget);
+        expect(text(_third), findsOneWidget);
         expect(stored(), {'account': null, 'pendingServer': null});
         final saved = await real(
           tester,
@@ -233,7 +233,7 @@ void main() {
     ) async {
       await pump(tester, _network([_second, _third]));
       await startConnecting(tester, _third);
-      await until(tester, 'Connected to');
+      await until(tester, 'Found');
 
       await tester.tap(find.text('Use a different address'));
       await tester.pump();

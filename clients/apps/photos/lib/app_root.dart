@@ -69,10 +69,6 @@ const photosOAuthApp = OAuthApp(
   modules: ['photos', 'files'],
 );
 
-/// What the connect page says under its heading in Photos.
-const photosConnectIntro =
-    'Enter the address of your Stube server. Your photos stay on it.';
-
 /// What the app has once account storage is granted.
 class _Services {
   _Services(
@@ -4307,7 +4303,6 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _Connect(:final notice, :final back, :final pending) =>
         ServerConnectScreen(
           registry: services!.registry,
-          intro: photosConnectIntro,
           signIn: (server, title, notice, useAnotherAddress) =>
               _panel(services, server, title, notice, useAnotherAddress),
           notice: notice,

@@ -79,7 +79,7 @@ void main() {
           await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
           await settle(
             tester,
-            done: () => c.text('Connected to $_second').evaluate().isNotEmpty,
+            done: () => c.text('Found').evaluate().isNotEmpty,
           );
           final before = c.kept();
           expect(c.signInEnabled(tester), isTrue, reason: 'not busy for S1');
@@ -91,7 +91,7 @@ void main() {
             reason: 'not kept under S2 or S1',
           );
           expect(c.kept(), before);
-          expect(c.text('Connected to $_second'), findsOneWidget);
+          expect(c.text(_second), findsOneWidget);
           expect(c.text('Sign-in was cancelled.'), findsNothing);
           expect(c.signInEnabled(tester), isTrue);
           expect(c.logged, ['sign_in_abandoned']);
@@ -162,10 +162,7 @@ void main() {
         await tester.pump();
 
         gate.complete();
-        await settle(
-          tester,
-          done: () => c.text('Connected to $_second').evaluate().isNotEmpty,
-        );
+        await settle(tester, done: () => c.text('Found').evaluate().isNotEmpty);
         await elapse(tester);
 
         expect(c.signInEnabled(tester), isTrue);

@@ -49,7 +49,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
     await settleOrFail(
       tester,
-      done: () => find.text('Sign in').evaluate().isNotEmpty,
+      done: () => find.text('Sign in with browser').evaluate().isNotEmpty,
       what: 'the sign-in page',
     );
   }
@@ -68,7 +68,7 @@ void main() {
       await tester.tap(find.text('Connect'));
       await settleOrFail(
         tester,
-        done: () => find.text('Sign in').evaluate().isNotEmpty,
+        done: () => find.text('Sign in with browser').evaluate().isNotEmpty,
         what: 'the sign-in page',
       );
     }
@@ -155,7 +155,7 @@ void main() {
     await tester.tap(find.text('Connect'));
     await settleOrFail(
       tester,
-      done: () => find.text('Sign in').evaluate().isNotEmpty,
+      done: () => find.text('Sign in with browser').evaluate().isNotEmpty,
       what: 'the sign-in page',
     );
     await changeAddress(tester);
@@ -173,11 +173,8 @@ void main() {
     expect(browser.opened, isEmpty);
     expect(phone.secrets.values, isEmpty);
     await tester.tap(find.text('Connect'));
-    await settle(
-      tester,
-      done: () => find.text('Connected to $home').evaluate().isNotEmpty,
-    );
-    expect(find.text('Connected to $home'), findsOneWidget);
+    await settle(tester, done: () => find.text('Found').evaluate().isNotEmpty);
+    expect(find.text(home), findsOneWidget);
     expect(browser.opened, isEmpty);
   });
 
@@ -254,9 +251,9 @@ void main() {
 
   testWidgets('connect_then_sign_in_opens_the_signed_in_page', (tester) async {
     await connect(tester);
-    expect(find.text('Connected to https://home.example.org'), findsOneWidget);
+    expect(find.text('https://home.example.org'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in with browser'));
     await settle(
       tester,
       done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
@@ -271,7 +268,7 @@ void main() {
   testWidgets('the_sign_in_asks_for_the_general_callback', (tester) async {
     await connect(tester);
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in with browser'));
     await settle(
       tester,
       done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
@@ -295,14 +292,17 @@ void main() {
     await connect(tester);
     phone.secrets.failWrites = true;
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in with browser'));
     await settle(
       tester,
       done: () => find.textContaining("Couldn't").evaluate().isNotEmpty,
     );
 
     expect(find.textContaining("Couldn't"), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+    expect(
+      find.widgetWithText(FilledButton, 'Sign in with browser'),
+      findsOneWidget,
+    );
     expect(find.text('Signed in as Alex'), findsNothing);
     expect(phone.secrets.values, isEmpty);
     expect(phone.accountsFile.existsSync(), isFalse);
@@ -312,7 +312,7 @@ void main() {
     await connect(tester);
     browser.answer = FakeBrowser.close;
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in with browser'));
     await settle(
       tester,
       done: () => find.textContaining("didn't complete").evaluate().isNotEmpty,

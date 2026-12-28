@@ -95,10 +95,10 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
     await settleOrFail(
       tester,
-      done: () => find.text('Sign in').evaluate().isNotEmpty,
+      done: () => find.text('Sign in with browser').evaluate().isNotEmpty,
       what: 'the sign-in page',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in with browser'));
     await settle(
       tester,
       done: () =>
@@ -412,8 +412,10 @@ void main() {
       await backgroundAndBack(tester);
       await settle(
         tester,
-        done: () =>
-            find.widgetWithText(FilledButton, 'Sign in').evaluate().isNotEmpty,
+        done: () => find
+            .widgetWithText(FilledButton, 'Sign in with browser')
+            .evaluate()
+            .isNotEmpty,
       );
 
       expect(find.text('Modules'), findsNothing);
@@ -434,8 +436,10 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await settle(
       tester,
-      done: () =>
-          find.widgetWithText(FilledButton, 'Sign in').evaluate().isNotEmpty,
+      done: () => find
+          .widgetWithText(FilledButton, 'Sign in with browser')
+          .evaluate()
+          .isNotEmpty,
     );
 
     expect(find.text('Open in browser'), findsNothing);
@@ -457,8 +461,10 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await settle(
       tester,
-      done: () =>
-          find.widgetWithText(FilledButton, 'Sign in').evaluate().isNotEmpty,
+      done: () => find
+          .widgetWithText(FilledButton, 'Sign in with browser')
+          .evaluate()
+          .isNotEmpty,
     );
 
     expect(find.byType(NavigationBar), findsNothing);

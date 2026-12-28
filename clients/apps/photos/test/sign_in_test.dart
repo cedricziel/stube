@@ -96,8 +96,12 @@ void main() {
   Finder text(String value) => find.text(value);
   Finder button(String label) => find.widgetWithText(FilledButton, label);
 
-  Future<void> tapSignIn(WidgetTester tester, bool Function() done) async {
-    await tester.tap(button('Sign in'));
+  Future<void> tapSignIn(
+    WidgetTester tester,
+    bool Function() done, {
+    String label = 'Sign in',
+  }) async {
+    await tester.tap(button(label));
     await settle(tester, done: done);
     await elapse(tester);
   }
@@ -383,13 +387,10 @@ void main() {
       await tester.enterText(find.byType(TextField), 'home.example.org');
       await tester.pump();
       await tester.tap(button('Connect'));
-      await settle(
-        tester,
-        done: () => text('Connected to $home').evaluate().isNotEmpty,
-      );
-      expect(text('Connected to $home'), findsOneWidget);
+      await settle(tester, done: () => text('Found').evaluate().isNotEmpty);
+      expect(text(home), findsOneWidget);
 
-      await tapSignIn(tester, signedInAsAlex);
+      await tapSignIn(tester, signedInAsAlex, label: 'Sign in with browser');
 
       expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(

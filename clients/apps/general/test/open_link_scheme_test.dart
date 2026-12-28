@@ -393,10 +393,12 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
       await settleOrFail(
         tester,
-        done: () => find.text('Sign in').evaluate().isNotEmpty,
+        done: () => find.text('Sign in with browser').evaluate().isNotEmpty,
         what: 'the sign-in page',
       );
-      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Sign in with browser'),
+      );
       await settleOrFail(
         tester,
         done: () => find.byType(NavigationBar).evaluate().isNotEmpty,

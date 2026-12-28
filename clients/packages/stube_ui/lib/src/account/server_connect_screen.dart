@@ -10,6 +10,7 @@ import '../layout/stube_choice_sheet.dart';
 import '../layout/touch_target.dart';
 import '../states/stube_message_block.dart';
 import '../theme/tokens.dart';
+import 'found_server_scope.dart';
 import 'server_switch_dialog.dart';
 
 /// The first screen: the person types the address of their Stube server and the app checks it
@@ -22,7 +23,8 @@ class ServerConnectScreen extends StatefulWidget {
   const ServerConnectScreen({
     required this.registry,
     required this.signIn,
-    this.intro = 'Enter the address of your Stube server.',
+    this.intro =
+        'Type the address you use at home. Whoever set up Stube can tell you.',
     this.notice,
     this.onAdded,
     this.onBack,
@@ -48,7 +50,7 @@ class ServerConnectScreen extends StatefulWidget {
   )
   signIn;
 
-  /// What the page says under its heading; the app adds what stays on the server, in its own words.
+  /// What the page says under its heading.
   final String intro;
 
   /// Why the person is here instead of signed in, when the app sent them back; null otherwise.
@@ -284,11 +286,13 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
             ),
       body: connected == null
           ? _formPage(context, tokens)
-          : widget.signIn(
-              connected,
-              'Connected to ${canonicalOrigin(connected.origin)}',
-              _addedNotice,
-              _useAnotherAddress,
+          : FoundServerScope(
+              child: widget.signIn(
+                connected,
+                'Find your Stube',
+                _addedNotice,
+                _useAnotherAddress,
+              ),
             ),
     );
   }

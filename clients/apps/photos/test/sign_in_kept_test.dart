@@ -153,7 +153,7 @@ void main() {
       );
       await tester.binding.handlePopRoute();
       await tester.pump();
-      expect(c.text('Connected to $home'), findsOneWidget);
+      expect(c.text(home), findsOneWidget);
 
       gate.complete();
       await settle(tester, done: () => signedInAs('Alex'));
