@@ -185,9 +185,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
       case ServerAdded(:final server):
         // Only at the server that was saved: a confirmed move leaves the pasted origin declined.
         if (link != null &&
-            !await _open(
-              server.origin.replace(pathSegments: link.pathSegments),
-            )) {
+            !await _open(server.origin.replace(path: link.path))) {
           if (mounted) {
             _fail("Couldn't open your browser. Try again.");
           }

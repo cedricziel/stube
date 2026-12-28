@@ -11,8 +11,8 @@ Uri? invitationLink(String text, bool Function(Uri origin) allowsOrigin) {
       !allowsOrigin(url)) {
     return null;
   }
-  return switch (url.pathSegments) {
-    ['invite', final token] when token.isNotEmpty => url,
-    _ => null,
-  };
+  // The path as written: decoding it can throw, and a server's token is base64url.
+  return _invitationPath.hasMatch(url.path) ? url : null;
 }
+
+final _invitationPath = RegExp(r'^/invite/[A-Za-z0-9_-]+$');
