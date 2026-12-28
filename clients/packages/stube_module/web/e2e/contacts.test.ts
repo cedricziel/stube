@@ -87,7 +87,7 @@ test.skipIf(!contactsBuilt)("shows a whole contact inside Hub", async () => {
   }
 });
 
-test.skipIf(!contactsBuilt)("corrects an address inside Hub", async () => {
+test.skipIf(!contactsBuilt)("corrects an address and chooses a photo inside Hub", async () => {
   const sent: { body: unknown; match: string | undefined; key: string | undefined }[] = [];
   const [address] = contact.addresses;
   let now = { href: "ada.vcf", revision: "one", contact };
@@ -109,18 +109,44 @@ test.skipIf(!contactsBuilt)("corrects an address inside Hub", async () => {
     await page.getByRole("button", { name: "Edit" }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     await page.getByRole("group", { name: "Address 1" }).getByLabel("City").fill("Shelbyville");
+    // Any picture will do.
+    await page.getByLabel("Photo file").setInputFiles({ name: "me.png", mimeType: "image/png", buffer: await page.screenshot() });
+    await page.getByRole("form").locator("img[src^='data:image/jpeg']").waitFor({ timeout: 5000 });
+    expect(await page.locator("form img").evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalHeight))).toBe(512);
     await page.getByRole("button", { name: "Save" }).click();
     const again = page.getByRole("button", { name: "Try again" });
     await again.waitFor({ timeout: 5000 });
     away = false;
     await again.click();
     await page.getByRole("article").getByText(/Shelbyville/).waitFor({ timeout: 5000 });
-    expect(sent.at(-1)).toMatchObject({ match: '"one"', body: { addresses: [{ id: 0, city: "Shelbyville" }] } });
+    expect(sent.at(-1)).toMatchObject({ match: '"one"', body: { addresses: [{ id: 0, city: "Shelbyville" }], photo: expect.stringMatching(/^\/9j\//) } });
     expect(new Set(sent.map(({ key }) => key)).size).toBe(1);
     // Hub's Back button leads from the contact to the list, not into the form.
     const moves = posted.filter((call) => call.method === "navigate").map((call) => [call.args["path"], call.args["replace"] ?? false]);
     expect(moves).toEqual([["/contact/ada.vcf", false], ["/contact/ada.vcf/edit", false], ["/contact/ada.vcf", true]]);
     expect(errors.filter((error) => !error.includes("503"))).toEqual([]);
+  } finally {
+    await browser.close();
+    await backend.close();
+  }
+});
+
+/** Set to a folder, it renders the pictures of the guide. */
+const shots = process.env["CONTACTS_SHOTS"];
+test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async () => {
+  const people = ["Ada Example", "Alma Beispiel", "Ben Muster", "Bo Sample", "Clara Probe", "David Test", "Elif Sample"];
+  const items = people.map((name, at) => ({ ...row, href: `${String(at)}.vcf`, name, sort_name: name, phone: `+1 202 555 010${String(at)}`, company: null }));
+  const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path }) => contactsAsset(path)
+    ?? (path === `${CARDS}/0.vcf` ? { body: { href: "0.vcf", revision: "one", contact } } : path.startsWith(CARDS) ? { body: { items, next_cursor: null } } : undefined) });
+  const browser = await chromium.launch();
+  try {
+    const { page } = await openFilesHost(browser, backend, { width: 900, height: 620 });
+    await page.getByRole("option", { name: /Ada Example/ }).click();
+    await page.getByRole("article").getByText("Ski hut").waitFor();
+    await page.screenshot({ path: `${shots ?? ""}/contact.png` });
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("form").waitFor();
+    await page.screenshot({ path: `${shots ?? ""}/form.png` });
   } finally {
     await browser.close();
     await backend.close();

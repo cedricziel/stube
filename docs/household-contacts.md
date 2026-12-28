@@ -23,6 +23,8 @@ it. Tap a number to call it and an email address to write to it. A website opens
 the browser. **Saved by another app** means that the contact holds a value that Stube
 keeps but cannot read.
 
+![The list of contacts with its letters, beside the page of Ada Example with her numbers, email and address and the buttons Delete and Edit](contacts/contact.png)
+
 Choose **More actions → Refresh** to see a change from another device.
 
 ## Try it on two phones
@@ -40,6 +42,11 @@ disappear. Use a disposable household for this role change.
 Choose **New contact**, or open a contact and choose **Edit**. A contact needs at
 least a name, a company, a number or an email address. Everything else is optional.
 
+![The form of Ada Example with Choose photo, name, company, job title and the first number with its label, a line about who can see the contact, and Save and Cancel](contacts/form.png)
+
+- **Photo:** **Choose photo** takes a picture from your device. It is saved at most 512
+  pixels wide and high, without the place and camera details of the file, and also
+  appears on the household's phones. **Remove photo** takes it away.
 - **Name:** choose **More name fields** for a title, a middle name, a suffix or
   another name to show in the list.
 - **Phone, Email and Address:** **Add number**, **Add email** and **Add address**
@@ -54,7 +61,7 @@ keep or remove, but not change here.
 | What you see | What to do |
 | --- | --- |
 | **Try again** | The answer got lost. Choose it to repeat the same save. It is made only once. |
-| Someone else changed this contact | You see the newer version and what you had entered. Enter it again where you still want it, then save. |
+| Someone else changed this contact | You see the newer version and what you had entered. Enter it again where you still want it, then save. A new photo stays chosen. |
 | You are signed out | Your text stays on the page. Copy what you need, reload the page and sign in again. |
 
 To remove a contact, open it and choose **Delete**, then **Delete contact**. It
@@ -144,3 +151,10 @@ may fail. Keep the source contacts until you have checked the export.
 The synthetic gateway test runs with
 `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change`. It exercises two
 accounts and membership removal. The phone steps above remain a separate check.
+
+The pictures are the real page with synthetic contacts. To render them again, run
+`make web`, then this from the repository root:
+
+```sh
+CONTACTS_SHOTS=docs/contacts pnpm exec vitest run --project module-host-page-e2e contacts
+```

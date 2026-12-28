@@ -23,6 +23,10 @@ use stube_content_lines::{Line, lines};
 /// Maximum accepted size of one card in bytes, including any inline photo.
 pub const MAX_CARD_BYTES: usize = 1024 * 1024;
 
+/// Maximum size of a picture that a change puts into a card, so that the card stays below its
+/// own limit.
+pub const MAX_PHOTO_BYTES: usize = 512 * 1024;
+
 /// A single vCard with its original physical lines intact.
 pub struct Card<'a> {
     source: &'a str,

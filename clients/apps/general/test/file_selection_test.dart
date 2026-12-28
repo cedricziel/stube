@@ -247,13 +247,18 @@ void main() {
     Future<Object?> Function() answer = () async => <String>[];
     final signedOut = <String?>[];
 
+    void only(String id, String name) {
+      for (final household in [homeId, cabinId]) {
+        server.modules[household] = [navModule(id, name, icon: 'folder')];
+      }
+    }
+
     setUp(() async {
       platform = AndroidHostPlatform();
       WebViewPlatform.instance = platform;
       phone = await Phone.create();
       server = HouseholdServer();
-      server.modules[homeId] = [navModule('files', 'Files', icon: 'folder')];
-      server.modules[cabinId] = [navModule('files', 'Files', icon: 'folder')];
+      only('files', 'Files');
       cookies = FakeCookieStore();
       cleanup = WebSessionCleanup(cookies);
       final signedIn = await signInTo(
@@ -319,7 +324,7 @@ void main() {
       );
     }
 
-    Future<void> mountFiles(WidgetTester tester) async {
+    Future<void> mount(WidgetTester tester, [String name = 'Files']) async {
       platform.page.post(
         bridgeChannelName,
         '{"id":1,"method":"session.verify","args":'
@@ -331,7 +336,7 @@ void main() {
       );
       await settle(
         tester,
-        done: () => find.textContaining('Opening Files').evaluate().isEmpty,
+        done: () => find.textContaining('Opening $name').evaluate().isEmpty,
       );
     }
 
@@ -347,7 +352,7 @@ void main() {
       tester,
     ) async {
       await open(tester);
-      await mountFiles(tester);
+      await mount(tester);
 
       final chosen = await ask();
 
@@ -355,6 +360,43 @@ void main() {
       expect(picks.single.method, 'pick');
       expect(picks.single.arguments, {
         'multiple': true,
+        'mimeTypes': ['image/*'],
+      });
+    });
+
+    testWidgets('contact_photo_picker_opens_for_one_picture', (tester) async {
+      only('contacts', 'Contacts');
+      server.extraManifestModules.add({
+        'id': 'contacts',
+        'version': '0.1.0',
+        'authorized': true,
+        'surface': {
+          'nav': {'name': 'Contacts', 'icon': 'user'},
+          'routes': ['/contacts/cards'],
+          'open_with': <Object>[],
+          'share_targets': <Object>[],
+        },
+        'bundle': {
+          'entry': '/ui/modules/contacts/index.js',
+          'css': <String>[],
+          'contract': '^1',
+          'runtime': 'shared',
+          'windows': {'multi': false},
+          'backgrounds': <Object>[],
+          'accepts': <String>[],
+        },
+        'content_reads': <String>[],
+      });
+      await open(tester);
+      await mount(tester, 'Contacts');
+
+      final chosen = await ask(
+        params(mode: FileSelectorMode.open, accept: ['image/*']),
+      );
+
+      expect(chosen, ['content://docs/1']);
+      expect(picks.single.arguments, {
+        'multiple': false,
         'mimeTypes': ['image/*'],
       });
     });
@@ -372,7 +414,7 @@ void main() {
       tester,
     ) async {
       await open(tester);
-      await mountFiles(tester);
+      await mount(tester);
       final open_ = Completer<Object?>();
       answer = () => open_.future;
 
@@ -406,7 +448,7 @@ void main() {
       'household_switch_while_the_picker_is_open_drops_the_selection',
       (tester) async {
         await open(tester);
-        await mountFiles(tester);
+        await mount(tester);
         final open_ = Completer<Object?>();
         answer = () => open_.future;
 

@@ -226,6 +226,8 @@ export class Fake {
       emails: list("emails", old.emails, entry("")),
       addresses: list("addresses", old.addresses, place({})),
     };
+    if (typeof body?.["photo"] === "string")
+      contact.has_photo = body["photo"] !== "";
     // As the server does for a name that is made of its parts.
     if (body?.["name"] === undefined && (!card || follows(old)))
       contact.name =

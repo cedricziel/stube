@@ -50,7 +50,7 @@ final class FileSelection {
     this.picker = const PlatformDocumentPicker(),
   });
 
-  /// Whether the page that asked is still the current verified Files page.
+  /// Whether the page that asked is still the current verified page of its module.
   final bool Function() isCurrent;
 
   /// Opens the system picker.

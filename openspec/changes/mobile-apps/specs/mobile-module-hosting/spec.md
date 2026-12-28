@@ -444,6 +444,11 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 - **WHEN** a web module requests the camera for the first time
 - **THEN** the app asks "Allow Files to use the camera?" and grants it only if the person agrees, remembering the choice per module
 
+#### Scenario: A module asks for a picture on Android
+
+- **WHEN** the person taps "Choose photo" for a contact, and the mounted Contacts page is the verified page of the active account and household
+- **THEN** the system document picker opens for one picture, under the same limits as Files' "Upload files", and only the chosen picture reaches the page
+
 #### Scenario: Sign-in page inside the webview
 
 - **WHEN** a module page navigates to `/oauth/authorize`

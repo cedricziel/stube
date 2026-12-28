@@ -104,6 +104,10 @@ pub struct ContactChange {
     /// Notes, in one or more lines.
     #[serde(default, deserialize_with = "given")]
     pub notes: Option<String>,
+    /// A picture as base64: JPEG, PNG, GIF or WebP, at most 512 KiB. Empty or null removes the
+    /// one that is there. Left out, it stays as it is.
+    #[serde(default, deserialize_with = "given")]
+    pub photo: Option<String>,
 }
 
 /// A field that cannot be saved as it was sent.
@@ -120,6 +124,7 @@ pub struct Fault {
 pub enum Refused {
     /// Some fields cannot be saved.
     Fields(Vec<Fault>),
-    /// The card would be larger than [`crate::MAX_CARD_BYTES`].
+    /// The photo is above [`crate::MAX_PHOTO_BYTES`], or the card would be larger than
+    /// [`crate::MAX_CARD_BYTES`].
     TooLarge,
 }

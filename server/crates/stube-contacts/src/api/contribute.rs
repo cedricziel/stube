@@ -152,7 +152,7 @@ pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), Mo
         Offer {
             name: "update_card",
             title: "Change a contact",
-            description: "Change any fields of a contact and keep all others, for every household member. Read it with contacts_get_card first: a list replaces the whole list, and entries stay by their id.",
+            description: "Change any fields of a contact and keep all others, for every household member. Read it with contacts_get_card first: a list replaces the whole list, and entries stay by their id. A photo replaces the one that is there.",
             destructive: true,
             arguments: of_one(inline("ContactChange", &schemas)),
             output: details::card_schema(),

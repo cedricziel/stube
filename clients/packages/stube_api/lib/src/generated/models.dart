@@ -1815,6 +1815,7 @@ class ContactChange {
     this.name,
     this.notes,
     this.phones,
+    this.photo,
     this.prefix,
     this.suffix,
   });
@@ -1884,6 +1885,11 @@ class ContactChange {
                     ContactEntryChange.fromJson(item as Map<String, dynamic>),
               )
               .toList(),
+    photo: json.containsKey('photo')
+        ? (json['photo'] == null
+              ? const Patch.clear()
+              : Patch.set(json['photo'] as String))
+        : null,
     prefix: json.containsKey('prefix')
         ? (json['prefix'] == null
               ? const Patch.clear()
@@ -1907,6 +1913,7 @@ class ContactChange {
   final Patch<String>? name;
   final Patch<String>? notes;
   final List<ContactEntryChange>? phones;
+  final Patch<String>? photo;
   final Patch<String>? prefix;
   final Patch<String>? suffix;
   Map<String, dynamic> toJson() => {
@@ -1954,6 +1961,11 @@ class ContactChange {
         PatchClear<String>() => null,
       },
     if (phones != null) 'phones': phones!.map((item) => item.toJson()).toList(),
+    if (photo != null)
+      'photo': switch (photo!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
     if (prefix != null)
       'prefix': switch (prefix!) {
         PatchSet<String>(:final value) => value,
@@ -1982,6 +1994,7 @@ class ContactCreate {
     this.notes,
     this.phone,
     this.phones,
+    this.photo,
     this.prefix,
     this.suffix,
   });
@@ -2022,6 +2035,7 @@ class ContactCreate {
                     ContactEntryChange.fromJson(item as Map<String, dynamic>),
               )
               .toList(),
+    photo: json['photo'] == null ? null : json['photo'] as String,
     prefix: json['prefix'] == null ? null : json['prefix'] as String,
     suffix: json['suffix'] == null ? null : json['suffix'] as String,
   );
@@ -2038,6 +2052,7 @@ class ContactCreate {
   final String? notes;
   final String? phone;
   final List<ContactEntryChange>? phones;
+  final String? photo;
   final String? prefix;
   final String? suffix;
   Map<String, dynamic> toJson() => {
@@ -2054,6 +2069,7 @@ class ContactCreate {
     if (notes != null) 'notes': notes!,
     if (phone != null) 'phone': phone!,
     if (phones != null) 'phones': phones!.map((item) => item.toJson()).toList(),
+    if (photo != null) 'photo': photo!,
     if (prefix != null) 'prefix': prefix!,
     if (suffix != null) 'suffix': suffix!,
   };

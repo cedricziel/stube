@@ -46,8 +46,8 @@ About 480 lines. A person can keep whole contacts without a phone.
 
 About 280 lines. A person can add a face to a contact.
 
-- [ ] 6.1 Start with `photo_change_keeps_every_other_line` and `large_photo_is_refused`. Take a photo in `PATCH` and `contacts_update_card`.
-- [ ] 6.2 Start with "scales a chosen picture". Allow Contacts' file choice in Hub on Android.
+- [x] 6.1 Start with `photo_change_keeps_every_other_line` and `large_photo_is_refused`. Take a photo in `PATCH` and `contacts_update_card`.
+- [x] 6.2 Start with "scales a chosen picture". Allow Contacts' file choice in Hub on Android.
 
 ## 7. Share the private collection code
 
