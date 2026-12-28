@@ -104,6 +104,11 @@ chooses to replace them.
 - **WHEN** an assistant that holds a standing approval for `contacts:write`, attended or not, imports a file
 - **THEN** the call waits for the person's confirmation, which names the target book, and without it nothing is stored
 
+#### Scenario: Question about a file that could not be checked
+
+- **WHEN** an assistant asks to replace contacts that differ, and the file cannot be compared with the book, for example because the server is busy
+- **THEN** the question still says that contacts that differ are replaced, and that the file could not be checked
+
 ### Requirement: Take a book out
 
 `GET /api/contacts/v1/books/{id}/export` SHALL return one `.vcf` file with every card of

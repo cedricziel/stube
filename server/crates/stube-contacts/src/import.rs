@@ -627,34 +627,39 @@ pub(crate) async fn call(
     Ok(value)
 }
 
-/// The book and who sees it, then what would happen. Nothing of the file is in it.
+/// The book and who sees it, then what the call asks for and what would happen. The choices
+/// come from the call, because it can succeed although its preview did not. Nothing of the
+/// file is in it.
 pub(crate) async fn target(ctx: &ModuleCtx, p: &Principal, args: &Value) -> String {
     let (book, choices) = asked(args);
     let place = match Books::open(ctx, p, true).await {
         Ok(books) => books.named(&book).ok(),
         Err(_) => None,
     };
-    let Some(place) = place else {
-        return "another book".to_owned();
-    };
-    let words = place.words();
-    let numbers = match text(ctx, p, args, true).await {
-        Ok((_, report)) => {
-            let counts = report.counts;
-            let replaced = if choices.replace {
-                format!("replaces {}, ", counts.replaced)
-            } else {
-                String::new()
-            };
-            format!(
-                "adds {}, {replaced}leaves out {}",
-                counts.added, counts.left_out
-            )
-        }
-        Err(_) => "a file that cannot be imported".to_owned(),
-    };
-    let preview = if choices.dry_run { "preview, " } else { "" };
-    format!("{words}: {preview}{numbers}")
+    let counts = match place {
+        Some(_) => text(ctx, p, args, true).await.ok(),
+        None => None,
+    }
+    .map(|(_, report)| report.counts);
+    let mut words = Vec::new();
+    if choices.dry_run {
+        words.push("preview".to_owned());
+    }
+    if let Some(counts) = &counts {
+        words.push(format!("adds {}", counts.added));
+    }
+    if choices.replace {
+        let number = counts
+            .as_ref()
+            .map_or_else(String::new, |counts| format!(" ({})", counts.replaced));
+        words.push(format!("replaces contacts that differ{number}"));
+    }
+    words.push(counts.map_or_else(
+        || "the file could not be checked".to_owned(),
+        |counts| format!("leaves out {}", counts.left_out),
+    ));
+    let book = place.map_or("another book", Place::words);
+    format!("{book}: {}", words.join(", "))
 }
 
 fn schemas() -> Vec<details::Named> {

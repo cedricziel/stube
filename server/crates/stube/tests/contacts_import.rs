@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::{
     io::{Read as _, Write as _},
     net::TcpStream,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError, RwLock},
     time::Duration,
 };
 use stube_sdk::db::sqlx;
@@ -89,12 +89,21 @@ fn args(book: &str, file: &str, dry_run: bool) -> Value {
            "idempotency_key": Uuid::now_v7().to_string()})
 }
 
-fn asked(f: &Fixture, agent: &str, args: &Value) -> Reply {
+/// Every test asks and answers at the same time, except the one that needs all the places for
+/// texts of assistants.
+static TEXTS: RwLock<()> = RwLock::new(());
+
+fn ask(f: &Fixture, agent: &str, args: &Value) -> Reply {
     f.mcp_call_as(agent, TOOL, args, &json!({"elicitation": {}}))
 }
 
-fn answered(f: &Fixture, agent: &str, args: &Value, answer: &Value) -> Reply {
-    let asked = asked(f, agent, args);
+fn asked(f: &Fixture, agent: &str, args: &Value) -> Reply {
+    let _shared = TEXTS.read().unwrap_or_else(PoisonError::into_inner);
+    ask(f, agent, args)
+}
+
+fn answer(f: &Fixture, agent: &str, args: &Value, answer: &Value) -> Reply {
+    let asked = ask(f, agent, args);
     let state = &asked.body["result"]["requestState"];
     if state.is_null() {
         return asked;
@@ -102,6 +111,11 @@ fn answered(f: &Fixture, agent: &str, args: &Value, answer: &Value) -> Reply {
     let params = json!({"arguments": args, "requestState": state,
                         "inputResponses": {"confirm": answer}});
     f.mcp_call_params(agent, TOOL, params, &json!({"elicitation": {}}))
+}
+
+fn answered(f: &Fixture, agent: &str, args: &Value, with: &Value) -> Reply {
+    let _shared = TEXTS.read().unwrap_or_else(PoisonError::into_inner);
+    answer(f, agent, args, with)
 }
 
 fn question(asked: &Reply) -> &str {
@@ -329,7 +343,7 @@ async fn foreign_book_is_refused_before_reading() {
         let args = args(book, &mixed(), false);
         let asked = asked(&f, &who.1, &args);
         assert!(
-            question(&asked).contains("\"another book\""),
+            question(&asked).contains("\"another book: "),
             "{}",
             asked.text
         );
@@ -429,7 +443,7 @@ async fn standing_approval_cannot_import() {
     assert_eq!(ask(&call), expected(household, &shared));
     let mut replace = args(&private, &file, true);
     replace["replace"] = true.into();
-    let own = "Private, seen only by you: preview, adds 4, replaces 0, leaves out 3";
+    let own = "Private, seen only by you: preview, adds 4, replaces contacts that differ (0), leaves out 3";
     assert_eq!(ask(&replace), expected(own, &private));
 
     let no = answered(&f, &who.1, &call, &json!({"action": "decline"}));
@@ -441,7 +455,9 @@ async fn standing_approval_cannot_import() {
     let other = args(&shared, PHONE_B, false);
     let params = json!({"arguments": other, "requestState": state,
                         "inputResponses": {"confirm": yes()}});
+    let shared_places = TEXTS.read().unwrap_or_else(PoisonError::into_inner);
     let again = f.mcp_call_params(&who.1, TOOL, params, &json!({"elicitation": {}}));
+    drop(shared_places);
     assert!(question(&again).contains("adds 1, leaves out 0"));
     assert_eq!(stored(&f).await, []);
 
@@ -533,5 +549,99 @@ async fn different_contacts_stay_unless_the_person_replaces_them() {
     assert_eq!(phone.card("a.vcf"), changed);
     assert_ne!(tag("a.vcf"), revision);
     assert_eq!(tag("b.vcf"), same);
+    f.stop().await;
+}
+
+/// The questions of an import and of its preview, each with and without `replace`, about a
+/// file that nobody could compare with the book.
+fn asks_without_numbers(f: &Fixture, agent: &str, book: &str, file: &str, words: &str) {
+    for (dry_run, replace, choices) in [
+        (false, false, ""),
+        (false, true, "replaces contacts that differ, "),
+        (true, false, "preview, "),
+        (true, true, "preview, replaces contacts that differ, "),
+    ] {
+        let mut args = args(book, file, dry_run);
+        args["replace"] = replace.into();
+        let asked = ask(f, agent, &args);
+        let expected = format!("\"{words}: {choices}the file could not be checked\"");
+        assert!(question(&asked).contains(&expected), "{}", asked.text);
+        assert!(!asked.text.contains("Ada"), "{}", asked.text);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_question_names_the_choices_of_an_unreadable_file() {
+    let f = enabled().await;
+    let who = callers(&f);
+    let [shared, private] = books(&f, &who);
+    let words = "Private, seen only by you";
+    asks_without_numbers(&f, &who.1, &private, "Ada, adds 1", words);
+    let words = "Household, seen by all but guests";
+    let large = PHONE_A.to_owned() + &" ".repeat(1024 * 1024);
+    asks_without_numbers(&f, &who.1, &shared, &large, words);
+
+    let nobody = format!("stube:contacts:book:{}", Uuid::now_v7());
+    asks_without_numbers(&f, &who.1, &nobody, PHONE_A, "another book");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_question_names_the_choices_while_the_server_is_busy() {
+    let modules: Vec<Box<dyn stube_sdk::Module>> =
+        vec![Box::new(stube_contacts::Contacts::default())];
+    let connections = [("STUBE_DATABASE__MAX_CONNECTIONS", "30")];
+    let f = Fixture::with_modules_and_env(modules, &connections).await;
+    let who = callers(&f);
+    let [shared, private] = books(&f, &who);
+
+    // Imports into a book that somebody else holds keep their places while they wait.
+    let pool = f.admin_pool().await;
+    let mut holds = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!(
+            "contacts:book:{}",
+            shared.rsplit(':').next().unwrap()
+        ))
+        .execute(&mut *holds)
+        .await
+        .unwrap();
+    let alone = TEXTS.write().unwrap_or_else(PoisonError::into_inner);
+    let agent = &who.1;
+    std::thread::scope(|threads| {
+        let (f, shared) = (&f, &shared);
+        let imports = [(); 8].map(|()| {
+            threads.spawn(move || answer(f, agent, &args(shared, PHONE_A, false), &yes()))
+        });
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::block_in_place(|| {
+            runtime.block_on(async {
+                let mut waiting = 0_i64;
+                for _ in 0..200 {
+                    waiting = sqlx::query_scalar(
+                        "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid=l.database
+                         WHERE d.datname=current_database() AND l.locktype='advisory' AND NOT l.granted",
+                    )
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                    if waiting == 8 {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                assert_eq!(waiting, 8);
+            });
+        });
+        asks_without_numbers(f, agent, &private, PHONE_A, "Private, seen only by you");
+        tokio::task::block_in_place(|| runtime.block_on(holds.commit())).unwrap();
+        for import in imports {
+            let done = import.join().unwrap();
+            assert_eq!(done.body["result"]["isError"], false, "{}", done.text);
+        }
+    });
+    drop(alone);
+    pool.close().await;
+    assert_eq!(stored(&f).await.len(), 1);
     f.stop().await;
 }
