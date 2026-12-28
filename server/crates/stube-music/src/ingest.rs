@@ -134,6 +134,19 @@ struct FileData {
     blake3: Option<String>,
     #[serde(default)]
     changed: Vec<String>,
+    /// Who wrote the content: an account or an upload link. Absent where Files does not know.
+    #[serde(default)]
+    written_by: Option<GlobalId>,
+}
+
+impl FileData {
+    /// The upload link the content came through; none also where the writer is unknown.
+    fn link(&self) -> Option<Uuid> {
+        self.written_by
+            .as_ref()
+            .filter(|writer| writer.type_name() == "link")
+            .map(GlobalId::uuid)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -701,14 +714,14 @@ async fn upsert_track(
     let row = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO m_music.tracks \
            (household_id, id, file_id, file_version, space_id, folder_id, size, mime, \
-            folder_path, file_name, trashed_at, state, title, sort_title, title_key) \
+            folder_path, file_name, trashed_at, state, title, sort_title, title_key, link_id) \
          VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, $7, $8, $9, \
-                 CASE WHEN $10 THEN NULL ELSE now() END, 'pending', $11, $12, $13) \
+                 CASE WHEN $10 THEN NULL ELSE now() END, 'pending', $11, $12, $13, $15) \
          ON CONFLICT (household_id, file_id) DO UPDATE SET \
            file_version = EXCLUDED.file_version, space_id = EXCLUDED.space_id, \
            folder_id = EXCLUDED.folder_id, size = EXCLUDED.size, mime = EXCLUDED.mime, \
            folder_path = EXCLUDED.folder_path, file_name = EXCLUDED.file_name, \
-           trashed_at = EXCLUDED.trashed_at, \
+           trashed_at = EXCLUDED.trashed_at, link_id = EXCLUDED.link_id, \
            state = CASE WHEN $14 THEN 'pending' ELSE tracks.state END, \
            error_code = CASE WHEN $14 THEN NULL ELSE tracks.error_code END, \
            tag_status = CASE WHEN $14 THEN 'none' ELSE tracks.tag_status END, \
@@ -739,6 +752,7 @@ async fn upsert_track(
     .bind(sort_title)
     .bind(title_key)
     .bind(reparse)
+    .bind(file.data.link())
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| {
@@ -775,15 +789,15 @@ async fn upsert_folder_image(
     let written = sqlx::query(
         "INSERT INTO m_music.folder_images \
            (household_id, file_id, file_version, space_id, folder_id, folder_path, \
-            role, priority, content_etag, size, trashed_at) \
+            role, priority, content_etag, size, trashed_at, link_id) \
          VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, $7, $8, $9, \
-                 CASE WHEN $10 THEN NULL ELSE now() END) \
+                 CASE WHEN $10 THEN NULL ELSE now() END, $11) \
          ON CONFLICT (household_id, file_id) DO UPDATE SET \
            file_version = EXCLUDED.file_version, space_id = EXCLUDED.space_id, \
            folder_id = EXCLUDED.folder_id, folder_path = EXCLUDED.folder_path, \
            role = EXCLUDED.role, priority = EXCLUDED.priority, \
            content_etag = EXCLUDED.content_etag, size = EXCLUDED.size, \
-           trashed_at = EXCLUDED.trashed_at \
+           trashed_at = EXCLUDED.trashed_at, link_id = EXCLUDED.link_id \
          WHERE folder_images.file_version < EXCLUDED.file_version",
     )
     .bind(file_id)
@@ -796,6 +810,7 @@ async fn upsert_folder_image(
     .bind(content_etag)
     .bind(data.size)
     .bind(data.live)
+    .bind(data.link())
     .execute(tx.conn())
     .await
     .map_err(|error| {
@@ -921,6 +936,7 @@ fn code(slug: &'static str) -> ErrorCode {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use stube_db::ModuleTxSource;
     use stube_sdk::GlobalId;
     use stube_sdk::HouseholdId;
@@ -2059,5 +2075,100 @@ mod tests {
         ).bind(id).bind(image_id).fetch_one(tx.conn()).await.unwrap();
         assert_eq!(remaining, (false, false, false, false));
         tx.commit().await.unwrap();
+    }
+
+    async fn stored_link(fixture: &Fixture, table: &str) -> Option<Uuid> {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let link = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT link_id FROM m_music.{table} WHERE household_id=core.current_household() AND file_id=$1"
+        )))
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        link
+    }
+
+    /// The writer of a file stays with it until someone writes new content.
+    #[tokio::test]
+    async fn tracks_and_folder_images_keep_the_link_they_came_through() {
+        let link = Uuid::now_v7();
+        let guest = format!("stube:core:link:{link}");
+        let owner = format!("stube:core:account:{}", Uuid::now_v7());
+        for (name, mime, table) in [
+            ("Rain.flac", "audio/flac", "tracks"),
+            ("cover.jpg", "image/jpeg", "folder_images"),
+        ] {
+            let fixture = fixture(name, mime).await;
+            let steps = [
+                ("file.snapshot", &guest, json!({}), Some(link)),
+                (
+                    "file.updated",
+                    &guest,
+                    json!({"changed": ["name"]}),
+                    Some(link),
+                ),
+                (
+                    "file.moved",
+                    &guest,
+                    json!({"path": format!("New/{name}")}),
+                    Some(link),
+                ),
+                ("file.trashed", &guest, json!({"live": false}), Some(link)),
+                ("file.restored", &guest, json!({"live": true}), Some(link)),
+                (
+                    "file.updated",
+                    &owner,
+                    json!({"changed": ["content"]}),
+                    None,
+                ),
+                (
+                    "file.updated",
+                    &guest,
+                    json!({"changed": ["content"]}),
+                    Some(link),
+                ),
+            ];
+            for (version, (type_, writer, mut changes, expected)) in (1..).zip(steps) {
+                changes["written_by"] = json!(writer);
+                let type_ = format!("dev.stube.files.{type_}");
+                let event = file_event(&fixture, &type_, version, changes);
+                deliver(&fixture, &event).await.unwrap();
+                assert_eq!(
+                    stored_link(&fixture, table).await,
+                    expected,
+                    "{type_} {version}"
+                );
+            }
+
+            let folder_id = Uuid::now_v7();
+            let data = folder_data(&fixture, folder_id, "Newer", "New");
+            let moved = folder_event(&fixture, "dev.stube.files.folder.moved", folder_id, data);
+            deliver(&fixture, &moved).await.unwrap();
+            assert_eq!(
+                stored_link(&fixture, table).await,
+                Some(link),
+                "{table} folder move"
+            );
+
+            // The same version again changes nothing, whoever it names.
+            let again = json!({"written_by": owner});
+            let again = file_event(&fixture, FILE_SNAPSHOT, 7, again);
+            deliver(&fixture, &again).await.unwrap();
+            assert_eq!(
+                stored_link(&fixture, table).await,
+                Some(link),
+                "{table} repeated"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_writer_is_no_link() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let event = file_event(&fixture, FILE_SNAPSHOT, 1, json!({"written_by": null}));
+        deliver(&fixture, &event).await.unwrap();
+        assert_eq!(stored_link(&fixture, "tracks").await, None);
     }
 }

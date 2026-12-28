@@ -28,6 +28,7 @@ pub mod manifest;
 pub mod migrations;
 /// Normalisation for metadata extracted from audio containers.
 pub mod normalise;
+mod origin;
 pub mod ranged;
 pub mod resolve;
 /// The four search sources and their documents (design D12).

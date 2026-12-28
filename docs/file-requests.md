@@ -53,3 +53,9 @@ Keep the upload URL private. The app only needs the ID.
 An `.xmp` file from a guest gives its caption, date and place only to a photo sent through
 the same link. It does not change your other photos. Create a link for each guest when
 they should not change each other's details either.
+
+## Music from guests
+
+A cover or an artist picture from a guest counts only for music sent through the same link.
+Your own albums and artists keep their pictures. To use a cover that a guest sent, upload it
+yourself in its place.
