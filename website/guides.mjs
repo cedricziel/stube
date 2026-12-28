@@ -17,6 +17,7 @@ export const groups = [
     guides: [
       "general-modules.md",
       "calendar/README.md",
+      "calendar-import.md",
       "household-contacts.md",
       "household-tasks.md",
       "settings/storage.md",

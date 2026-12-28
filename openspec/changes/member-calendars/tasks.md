@@ -116,7 +116,7 @@ About 490 lines. Unblocks the import screen; an assistant can already import sma
 About 420 lines. A person moves their calendar in without help.
 
 - [x] 15.1 Start with "shows counts and reasons before importing", "asks what to do with different events" and "retries the same import". Allow Calendar's file choice in Hub on Android, with a test in `clients/apps/general`.
-- [ ] 15.2 Write the guide for moving a calendar in, and check it with a synthetic export of 5,000 events.
+- [x] 15.2 Write the guide for moving a calendar in, and check it with a synthetic export of 5,000 events.
 
 ## 16. Save a calendar as one file
 
