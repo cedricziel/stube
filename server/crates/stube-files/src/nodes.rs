@@ -93,7 +93,7 @@ pub(crate) async fn item_in(
     if !chain.is_live() {
         return Err(Problem::core(CoreProblem::NotFound));
     }
-    let item = NodeItem::from_row(row(tx, id).await?)?;
+    let item = NodeItem::from_row(row(tx, id).await?)?.shown_to(principal);
     Ok(item.with_parent(path.parent().map(|p| global_id(p.kind, p.id))))
 }
 

@@ -3,6 +3,8 @@
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
 pub mod common;
+#[path = "sharing/link_view.rs"]
+mod link_view;
 
 use std::sync::{Arc, Mutex};
 
