@@ -91,7 +91,8 @@ impl Shopping {
         revision: i64,
     ) -> Result<Item, Problem> {
         let (label, current, version): (String, bool, i64) = sqlx::query_as(
-            "SELECT label, checked, revision FROM shopping_items WHERE id = $1 FOR UPDATE",
+            "SELECT label, checked, revision FROM shopping_items
+             WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
         )
         .bind(id)
         .fetch_optional(self.0.conn())
@@ -133,13 +134,15 @@ impl Shopping {
         revision: i64,
     ) -> Result<Item, Problem> {
         let label = valid_label(label)?;
-        let (checked, version): (bool, i64) =
-            sqlx::query_as("SELECT checked, revision FROM shopping_items WHERE id = $1 FOR UPDATE")
-                .bind(id)
-                .fetch_optional(self.0.conn())
-                .await
-                .map_err(|e| Problem::internal(&e))?
-                .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let (checked, version): (bool, i64) = sqlx::query_as(
+            "SELECT checked, revision FROM shopping_items
+                 WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(self.0.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
         if version != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
@@ -216,7 +219,8 @@ pub(super) async fn selected(
     let limit = request.limit();
     let mut rows: Vec<(Uuid, String, bool, i64)> = sqlx::query_as(
         "SELECT id, label, checked, revision FROM shopping_items
-         WHERE id > $1 AND list_id IS NOT DISTINCT FROM $3 ORDER BY id LIMIT $2",
+         WHERE id > $1 AND list_id IS NOT DISTINCT FROM $3 AND deleted_at IS NULL
+         ORDER BY id LIMIT $2",
     )
     .bind(after)
     .bind(i64::from(limit) + 1)

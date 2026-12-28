@@ -1,4 +1,5 @@
 use crate::chores::{self, Chore, Chores};
+use crate::deletions::{self, Kind};
 use crate::lists::{self, List, Selection};
 use crate::shopping::{self, Item, Shopping};
 use axum::{
@@ -72,6 +73,12 @@ pub(super) struct EditChore {
     revision: i64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Revision {
+    pub revision: i64,
+}
+
 pub(super) enum Write {
     Create(CreateList),
     Rename(Uuid, RenameList),
@@ -81,6 +88,8 @@ pub(super) enum Write {
     Check(Uuid, Check),
     RenameItem(Uuid, RenameItem),
     EditChore(Uuid, EditChore),
+    Delete(Kind, Uuid, Revision),
+    Restore(Uuid),
 }
 
 fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
@@ -106,6 +115,9 @@ impl Write {
             "set_checked" => Self::Check(id, parse(args)?),
             "rename_item" => Self::RenameItem(id, parse(args)?),
             "edit_chore" => Self::EditChore(id, parse(args)?),
+            "delete_item" => Self::Delete(Kind::Item, id, parse(args)?),
+            "delete_chore" => Self::Delete(Kind::Chore, id, parse(args)?),
+            "undo_delete" => Self::Restore(id),
             _ => return Err(Problem::core(CoreProblem::NotFound)),
         })
     }
@@ -162,6 +174,21 @@ impl Write {
                     )
                     .await?;
                 return Ok((json!(chore), service.into_transaction()));
+            }
+            Self::Delete(Kind::Chore, id, input) => {
+                let mut service = Chores::from(shop);
+                let deleted = service.delete(ctx, id, input.revision).await?;
+                return Ok((json!(deleted), service.into_transaction()));
+            }
+            Self::Delete(kind, id, input) => {
+                let mut tx = shop.into_transaction();
+                let deleted = deletions::delete(&mut tx, kind, id, input.revision).await?;
+                return Ok((json!(deleted), tx));
+            }
+            Self::Restore(id) => {
+                let mut service = Chores::from(shop);
+                let restored = service.restore(ctx, id).await?;
+                return Ok((json!(restored), service.into_transaction()));
             }
         };
         Ok((json!(result), shop.into_transaction()))
@@ -244,7 +271,9 @@ pub(super) async fn write(
         | Write::Check(..)
         | Write::Complete(..)
         | Write::RenameItem(..)
-        | Write::EditChore(..) => StatusCode::OK,
+        | Write::EditChore(..)
+        | Write::Delete(..)
+        | Write::Restore(..) => StatusCode::OK,
     };
     let (item, mut tx) = input.apply(&ctx, shop).await?;
     if let Some(Extension(ticket)) = completion {
@@ -282,7 +311,8 @@ pub(super) async fn call(
             Ok(json!(chores::selected(ctx, p, &page).await?))
         }
         "create_list" | "rename_list" | "add_item" | "set_checked" | "add_chore"
-        | "complete_chore" | "rename_item" | "edit_chore" => {
+        | "complete_chore" | "rename_item" | "edit_chore" | "delete_item" | "delete_chore"
+        | "undo_delete" => {
             let input = Write::from_tool(action, args)?;
             let shop = Shopping::open(ctx, p).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {

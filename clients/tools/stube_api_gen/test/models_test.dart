@@ -127,6 +127,37 @@ void main() {
     expect(source, isNot(contains('All({})')));
   });
 
+  test('a required query parameter is sent without a null check', () {
+    Map<String, Object?> query(String name, {required bool required}) => {
+      'in': 'query',
+      'name': name,
+      'required': required,
+      'schema': {'type': 'integer'},
+    };
+    final source = emitOperations({
+      'openapi': '3.1.0',
+      'info': {'title': 'test', 'version': '0.0.0'},
+      'paths': {
+        '/api/v1/notes': {
+          'delete': {
+            'operationId': 'clearNotes',
+            'tags': ['notes'],
+            'parameters': [
+              query('revision', required: true),
+              query('limit', required: false),
+            ],
+            'responses': {
+              '204': {'description': 'Cleared'},
+            },
+          },
+        },
+      },
+    })['notes.dart']!;
+
+    expect(source, contains("'revision': revision.toString()"));
+    expect(source, contains("'limit': limit?.toString()"));
+  });
+
   test('activity streams response media type generates its response model', () {
     final document = <String, Object?>{
       'openapi': '3.1.0',

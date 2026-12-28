@@ -1,4 +1,5 @@
 //! Household weekly assignments.
+use crate::deletions::{self, Deletion, Kind, Restored};
 use crate::shopping::Shopping;
 use futures_util::TryStreamExt as _;
 use serde::Serialize;
@@ -148,12 +149,14 @@ impl Chores {
         due_on: &str,
         take_over: bool,
     ) -> Result<Chore, Problem> {
-        let row: Option<(String, Date, Uuid)> =
-            sqlx::query_as("SELECT title,due_on,assignee FROM chores WHERE id=$1 FOR UPDATE")
-                .bind(id)
-                .fetch_optional(self.0.conn())
-                .await
-                .map_err(|e| Problem::internal(&e))?;
+        let row: Option<(String, Date, Uuid)> = sqlx::query_as(
+            "SELECT title,due_on,assignee FROM chores
+                 WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(self.0.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
         let allowed = editors(ctx, &mut self.0).await?;
         if !allowed.contains(&self.1.uuid()) {
             return Err(Problem::core(CoreProblem::Forbidden));
@@ -206,12 +209,13 @@ impl Chores {
     ) -> Result<Chore, Problem> {
         let title = valid_title(title)?;
         let due = date(due_on)?;
-        let version: Option<i64> =
-            sqlx::query_scalar("SELECT revision FROM chores WHERE id=$1 FOR UPDATE")
-                .bind(id)
-                .fetch_optional(self.0.conn())
-                .await
-                .map_err(|e| Problem::internal(&e))?;
+        let version: Option<i64> = sqlx::query_scalar(
+            "SELECT revision FROM chores WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(self.0.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
         let allowed = editors(ctx, &mut self.0).await?;
         if !allowed.contains(&self.1.uuid()) {
             return Err(Problem::core(CoreProblem::Forbidden));
@@ -241,6 +245,35 @@ impl Chores {
             assignee: Some(assignee),
             revision,
         })
+    }
+    /// Run once the rows are locked: a demotion may have committed since `open`.
+    async fn still_editor(&mut self, ctx: &ModuleCtx) -> Result<(), Problem> {
+        if editors(ctx, &mut self.0).await?.contains(&self.1.uuid()) {
+            Ok(())
+        } else {
+            Err(Problem::core(CoreProblem::Forbidden))
+        }
+    }
+    /// Deletes a chore for the revision the member saw.
+    pub(super) async fn delete(
+        &mut self,
+        ctx: &ModuleCtx,
+        id: Uuid,
+        revision: i64,
+    ) -> Result<Deletion, Problem> {
+        let deleted = deletions::delete(&mut self.0, Kind::Chore, id, revision).await;
+        self.still_editor(ctx).await?;
+        deleted
+    }
+    /// Undoes one deletion, which may hold chores.
+    pub(super) async fn restore(
+        &mut self,
+        ctx: &ModuleCtx,
+        deletion_id: Uuid,
+    ) -> Result<Restored, Problem> {
+        let restored = deletions::restore(&mut self.0, deletion_id).await;
+        self.still_editor(ctx).await?;
+        restored
     }
     /// Returns the transaction for atomic reply storage and commit.
     #[must_use]
@@ -285,7 +318,8 @@ pub(super) async fn selected(
     };
     let limit = request.limit();
     let mut rows: Vec<(Uuid, String, Date, Uuid, i64)> = sqlx::query_as(
-        "SELECT id,title,due_on,assignee,revision FROM chores WHERE id>$1 AND list_id IS NOT DISTINCT FROM $3 ORDER BY id LIMIT $2",
+        "SELECT id,title,due_on,assignee,revision FROM chores WHERE id>$1 AND list_id IS NOT DISTINCT FROM $3
+         AND deleted_at IS NULL ORDER BY id LIMIT $2",
     )
     .bind(after)
     .bind(i64::from(limit) + 1).bind(list_id)
@@ -335,12 +369,14 @@ impl ObjectResolver for Resolver {
                 .map(GlobalId::uuid)
                 .collect();
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> =
-                sqlx::query_as("SELECT id,title,updated_at,list_id FROM chores WHERE id=ANY($1)")
-                    .bind(ids)
-                    .fetch_all(tx.conn())
-                    .await
-                    .map_err(|e| Problem::internal(&e))?;
+            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> = sqlx::query_as(
+                "SELECT id,title,updated_at,list_id FROM chores
+                     WHERE id=ANY($1) AND deleted_at IS NULL",
+            )
+            .bind(ids)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
             tx.commit().await?;
             rows.into_iter()
                 .map(|(id, title, updated, list_id)| {
@@ -373,7 +409,8 @@ pub(super) async fn export(
     file.write_all(b"[")?;
     let mut rows = sqlx::query_scalar::<_, String>(
         "SELECT json_build_object('id',id,'list_id',list_id,'title',title,'due_on',due_on,'frequency','weekly',
- 'assignee',CASE WHEN assignee = ANY($1) THEN assignee END)::text FROM chores ORDER BY id",
+ 'assignee',CASE WHEN assignee = ANY($1) THEN assignee END)::text
+ FROM chores WHERE deleted_at IS NULL ORDER BY id",
     )
     .bind(allowed)
     .fetch(tx.conn());

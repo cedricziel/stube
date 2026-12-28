@@ -4487,6 +4487,16 @@ class Restore {
   Map<String, dynamic> toJson() => {'backup_taken_at': backupTakenAt, 'id': id};
 }
 
+class RestoredTasks {
+  const RestoredTasks({required this.restored});
+
+  factory RestoredTasks.fromJson(Map<String, dynamic> json) =>
+      RestoredTasks(restored: json['restored'] as int);
+
+  final int restored;
+  Map<String, dynamic> toJson() => {'restored': restored};
+}
+
 class RotatedSecret {
   const RotatedSecret({required this.clientId, required this.clientSecret});
 
@@ -5093,6 +5103,19 @@ class SyncedLyric {
   final int startMs;
   final String text;
   Map<String, dynamic> toJson() => {'start_ms': startMs, 'text': text};
+}
+
+class TaskDeletion {
+  const TaskDeletion({required this.count, required this.deletionId});
+
+  factory TaskDeletion.fromJson(Map<String, dynamic> json) => TaskDeletion(
+    count: json['count'] as int,
+    deletionId: json['deletion_id'] as String,
+  );
+
+  final int count;
+  final String deletionId;
+  Map<String, dynamic> toJson() => {'count': count, 'deletion_id': deletionId};
 }
 
 class TaskList {

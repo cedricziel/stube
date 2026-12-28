@@ -2,9 +2,12 @@
 
 use axum::{
     Extension,
-    extract::{Path, State, rejection::PathRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{PathRejection, QueryRejection},
+    },
     response::Response,
-    routing::{MethodRouter, put},
+    routing::{MethodRouter, delete, post, put},
 };
 use http::Method;
 use serde_json::{Value, json};
@@ -18,7 +21,8 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::api::{self, EditChore, RenameItem, Write};
+use crate::api::{self, EditChore, RenameItem, Revision, Write};
+use crate::deletions::Kind;
 
 type Id = Result<Path<Uuid>, PathRejection>;
 
@@ -63,6 +67,52 @@ async fn edit_chore(
     .await
 }
 
+type Seen = Result<Query<Revision>, QueryRejection>;
+
+async fn remove(
+    ctx: ModuleCtx,
+    p: HouseholdPrincipal,
+    (kind, path, seen): (Kind, Id, Seen),
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let Query(seen) = seen.map_err(|e| api::invalid(&e))?;
+    let input = Write::Delete(kind, id(path)?, seen);
+    api::write(ctx, p, completion, saved, input).await
+}
+
+async fn delete_item(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Id,
+    seen: Seen,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    remove(ctx, p, (Kind::Item, path, seen), completion, saved).await
+}
+
+async fn delete_chore(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Id,
+    seen: Seen,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    remove(ctx, p, (Kind::Chore, path, seen), completion, saved).await
+}
+
+async fn undo(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Id,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    api::write(ctx, p, completion, saved, Write::Restore(id(path)?)).await
+}
+
 /// One correction, declared once for REST and MCP.
 struct Correction {
     method: Method,
@@ -75,6 +125,9 @@ struct Correction {
     body: Option<(&'static str, Value)>,
     /// The component name and schema of the reply.
     reply: (&'static str, Value),
+    /// Whether the query string carries the revision the member saw.
+    revision_query: bool,
+    destructive: bool,
 }
 
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
@@ -97,6 +150,8 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
                     "properties":{"label":text,"revision":revision}}),
             )),
             reply: ("ShoppingItem", api::item_schema()),
+            revision_query: false,
+            destructive: false,
         },
     )?;
     declare(
@@ -118,6 +173,69 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
                     "revision":revision}}),
             )),
             reply: ("WeeklyChore", api::chore_schema()),
+            revision_query: false,
+            destructive: false,
+        },
+    )?;
+    deletion_routes(out)
+}
+
+fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
+    let count = json!({"type":"integer","format":"int64"});
+    let deletion = json!({"type":"object","required":["deletion_id","count"],
+        "properties":{"deletion_id":{"type":"string","format":"uuid"},"count":count}});
+    for (handler, path, operation_id, action, title, description) in [
+        (
+            delete(delete_item),
+            "/shopping/{id}",
+            "deleteShoppingItem",
+            "delete_item",
+            "Delete a task",
+            "Delete a simple task using its current revision. tasks_undo_delete brings it back for 30 days.",
+        ),
+        (
+            delete(delete_chore),
+            "/chores/{id}",
+            "deleteChore",
+            "delete_chore",
+            "Delete a weekly chore",
+            "Delete a weekly chore using its current revision. tasks_undo_delete brings it back for 30 days.",
+        ),
+    ] {
+        declare(
+            out,
+            handler,
+            Correction {
+                method: Method::DELETE,
+                path,
+                operation_id,
+                action,
+                title,
+                description,
+                body: None,
+                reply: ("TaskDeletion", deletion.clone()),
+                revision_query: true,
+                destructive: true,
+            },
+        )?;
+    }
+    declare(
+        out,
+        post(undo),
+        Correction {
+            method: Method::POST,
+            path: "/deletions/{id}/restore",
+            operation_id: "undoTaskDeletion",
+            action: "undo_delete",
+            title: "Undo a task deletion",
+            description: "Bring back the task one delete removed, by its deletion_id.",
+            body: None,
+            reply: (
+                "RestoredTasks",
+                json!({"type":"object","required":["restored"],"properties":{"restored":count}}),
+            ),
+            revision_query: false,
+            destructive: false,
         },
     )
 }
@@ -143,14 +261,27 @@ fn declare(
         input = schema.clone();
         schemas.insert((*name).to_owned(), schema.clone());
     }
+    let mut arguments = Vec::new();
     if c.path.contains("{id}") {
         spec["parameters"] = json!([{"in":"path","name":"id","required":true,"schema":id,
             "description":"Module-local UUID."}]);
-        input["properties"]["id"] = id;
+        arguments.push(("id", id));
+    }
+    if c.revision_query {
+        let revision = json!({"type":"integer","format":"int64"});
+        if let Some(parameters) = spec["parameters"].as_array_mut() {
+            parameters
+                .push(json!({"in":"query","name":"revision","required":true,"schema":revision}));
+        }
+        arguments.push(("revision", revision));
+    }
+    for (name, schema) in arguments {
+        input["properties"][name] = schema;
         if let Some(required) = input["required"].as_array_mut() {
-            required.insert(0, json!("id"));
+            required.push(json!(name));
         }
     }
+    schemas.insert(c.reply.0.to_owned(), c.reply.1.clone());
     let components: Components = serde_json::from_value(json!({ "schemas": schemas }))
         .map_err(|e| ModuleError(e.to_string()))?;
     out.add(
@@ -166,7 +297,7 @@ fn declare(
             .output_schema(c.reply.1)
             .output_trust(OutputTrust::UserControlled)
             .transactional_replay()
-            .annotations(ToolAnnotations::new(false, false, false, false))
+            .annotations(ToolAnnotations::new(false, c.destructive, false, false))
             .rest_counterpart(c.method.as_str(), c.path)
             .build()
             .map_err(|e| ModuleError(e.to_string()))?,
