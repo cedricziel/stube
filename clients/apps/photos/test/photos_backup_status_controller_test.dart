@@ -34,7 +34,7 @@ ScannedResource _scanned(String id, {String r = 'photo', DateTime? at}) =>
       localId: id,
       resource: r,
       modifiedAt: at ?? _t0,
-      takenAt: DateTime(2026, 2, 28, 12),
+      takenAt: at ?? DateTime(2026, 2, 28, 12),
     );
 
 void main() {
@@ -210,15 +210,35 @@ void main() {
           'The photo arrived changed and was refused',
         );
         final holds = {
-          for (final w in status.waiting) w.id.split('|').first: w.hold,
+          for (final w in [...status.waiting, ...status.tooLarge])
+            w.id.split('|').first: w.hold,
         };
         expect(holds['B'], PhotosBackupHold.retrying);
         expect(holds['C'], PhotosBackupHold.notStarted);
         expect(holds['D'], PhotosBackupHold.tooLarge);
         expect(holds['E'], PhotosBackupHold.notStarted);
-        expect(status.serverProcessing, 0);
+        expect(status.tooLargeCount, 1);
       },
     );
+
+    test('a too-large item is named however many newer ones wait', () async {
+      await ledger.recordScan('dev-1', [
+        _scanned('OLD', at: DateTime(2020)),
+        for (var i = 0; i < 60; i++) _scanned('N$i', at: DateTime(2026)),
+      ]);
+      await ledger.markHashing(_key('OLD'));
+      await ledger.markSkipped(_key('OLD'), problem: 'payload-too-large');
+
+      final status = await read();
+
+      expect(status.tooLarge.map((i) => i.id.split('|').first), ['OLD']);
+      expect(
+        status.waiting.where((i) => i.hold == PhotosBackupHold.tooLarge),
+        isEmpty,
+      );
+      expect(status.waitingCount, 61);
+      expect(status.tooLargeCount, 1);
+    });
 
     test('rows in flight with no run going are waiting, not hidden', () async {
       await scan(['A']);
@@ -998,8 +1018,8 @@ void main() {
       );
       await show(tester);
 
-      expect(find.text('2 items failed, 1 item not backed up'), findsOneWidget);
-      expect(find.text('Failed (2)'), findsOneWidget);
+      expect(find.text('2 items couldn’t be backed up'), findsOneWidget);
+      expect(find.text('Couldn’t back up · 2'), findsOneWidget);
       expect(find.text('This phone could not read the photo'), findsOneWidget);
       expect(
         find.text('The photo changed while it was being sent'),
@@ -1015,7 +1035,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.textContaining('Failed ('), findsNothing);
+      expect(find.textContaining('Couldn’t back up'), findsNothing);
       expect(find.text('3 items not backed up'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('photos-backup-retry-failed')),
@@ -1051,8 +1071,11 @@ void main() {
         find.text('The failed items could not be queued again. Try again.'),
         findsOneWidget,
       );
-      expect(find.text('Failed (1)'), findsOneWidget);
-      expect(find.text('Retry failed'), findsOneWidget);
+      expect(find.text('Couldn’t back up · 1'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('photos-backup-retry-failed')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a full store shows its words and when it looks again', (
@@ -1071,8 +1094,8 @@ void main() {
       );
       await show(tester);
 
-      expect(find.text('Backup paused'), findsOneWidget);
-      expect(find.text('Your storage on the server is full'), findsOneWidget);
+      expect(find.text('Your Stube storage is full'), findsOneWidget);
+      expect(find.text('Free up space, then try again.'), findsOneWidget);
       expect(find.text('Next try: today at 8:30 PM'), findsOneWidget);
       expect(find.textContaining('1 item isn’t backed up'), findsOneWidget);
       expect(find.textContaining('up to date'), findsNothing);
@@ -1160,7 +1183,6 @@ void main() {
       expect(find.text('2 items not backed up'), findsOneWidget);
       expect(find.text('Had a problem, will be tried again'), findsOneWidget);
       expect(find.text('Press “Back up now” to carry on'), findsOneWidget);
-      expect(find.textContaining('Processing on the server'), findsNothing);
     });
   });
 }

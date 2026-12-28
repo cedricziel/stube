@@ -167,7 +167,7 @@ In Stube Photos choose **Account → Backup → Phone backups**. On the web, cho
 
 The report shows when the phone last checked in and when a scan last finished. A scan can finish with failed or skipped items. Counts cover only media the phone could access and you selected. A Live Photo can count as two resources. Reports contain no filenames, photos or permission settings.
 
-If no report arrived, a scan was interrupted or the last completed scan is 24 hours old, open **Backup** on that phone. Check photo access, the selected albums, network and charging requirements. Review **Not backed up**, use **Retry failed** for failed items, then choose **Back up now**. An offline phone cannot update its report. An older report does not verify what is on the server today.
+If no report arrived, a scan was interrupted or the last completed scan is 24 hours old, open **Backup** on that phone. Check photo access, the selected albums, network and charging requirements. Review the lists on that screen. Use **Retry** for items that couldn’t be backed up, then choose **Back up now**. Items under **Too large for Stube** stay on the phone only. An offline phone cannot update its report. An older report does not verify what is on the server today.
 
 ## Set up backup
 

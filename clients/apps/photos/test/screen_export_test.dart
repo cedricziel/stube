@@ -59,6 +59,11 @@ final _screens = {
   'backup-restored',
   'backup-running',
   'backup-paused',
+  'backup-failed',
+  'backup-confirming',
+  'backup-storage-full',
+  'backup-household-full',
+  'backup-too-large',
   for (final capture in LibraryCapture.values) capture.screen,
   for (final capture in SearchCapture.all) capture.screen,
 };
@@ -128,7 +133,7 @@ void main() {
       await _export(tester, screen, _size, output!);
       return;
     }
-    if (screen == 'backup-running' || screen == 'backup-paused') {
+    if (screen.startsWith('backup-') && !screen.contains('restore')) {
       tester.view.physicalSize = _size * _pixelRatio;
       tester.view.devicePixelRatio = _pixelRatio;
       tester.platformDispatcher.textScaleFactorTestValue = _textScale;
@@ -137,7 +142,11 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: const ValueKey('photos-screen-capture'),
-          child: _backup(paused: screen == 'backup-paused'),
+          child: switch (screen) {
+            'backup-running' ||
+            'backup-paused' => _backup(paused: screen == 'backup-paused'),
+            _ => _backupLeft(screen),
+          },
         ),
       );
       await tester.pump(const Duration(milliseconds: 300));
@@ -751,6 +760,81 @@ Widget _backup({required bool paused}) => MaterialApp(
     onRetryFailed: () {},
     now: () => DateTime(2026, 6, 12, 9),
     destination: paused ? null : 'to home.example.org · on Wi-Fi, charging',
+  ),
+);
+
+final _queuedRows = [
+  for (final day in ['10', '11'])
+    PhotosBackupWaitingItem(
+      id: day,
+      name: 'Photo, $day Jun 2026',
+      hold: PhotosBackupHold.notStarted,
+    ),
+];
+
+Widget _backupLeft(String screen) => MaterialApp(
+  debugShowCheckedModeBanner: false,
+  theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
+  home: PhotosBackupStatusScreen(
+    status: ValueNotifier(switch (screen) {
+      'backup-failed' => PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        failed: const [
+          PhotosBackupFailedItem(
+            id: 'a',
+            name: 'Video, 8 Jun 2026',
+            reason: 'This phone could not read the photo',
+          ),
+          PhotosBackupFailedItem(
+            id: 'b',
+            name: 'Photo, 9 Jun 2026',
+            reason: 'The server could not finish filing the photo',
+          ),
+        ],
+        waitingCount: 1,
+        tooLargeCount: 1,
+        tooLarge: const [
+          PhotosBackupWaitingItem(
+            id: 'c',
+            name: 'Video, 10 Jun 2026',
+            hold: PhotosBackupHold.tooLarge,
+          ),
+        ],
+        lastRun: DateTime(2026, 6, 12, 8, 56),
+      ),
+      'backup-confirming' => PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        sentCount: 12,
+        waitingCount: 12,
+        waiting: _queuedRows,
+        lastRun: DateTime(2026, 6, 12, 8, 56),
+      ),
+      'backup-too-large' => PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        waitingCount: 1,
+        tooLargeCount: 1,
+        tooLarge: const [
+          PhotosBackupWaitingItem(
+            id: 'c',
+            name: 'Video, 10 Jun 2026',
+            hold: PhotosBackupHold.tooLarge,
+          ),
+        ],
+        lastRun: DateTime(2026, 6, 12, 8, 56),
+      ),
+      _ => PhotosBackupStatus(
+        phase: PhotosBackupPhase.paused,
+        hold: screen == 'backup-household-full'
+            ? PhotosBackupHold.storageFullHousehold
+            : PhotosBackupHold.storageFullAccount,
+        retryNotBefore: DateTime(2026, 6, 12, 15),
+        waitingCount: 7,
+        waiting: _queuedRows,
+        lastRun: DateTime(2026, 6, 12, 8, 56),
+      ),
+    }),
+    onRetryFailed: () {},
+    now: () => DateTime(2026, 6, 12, 9),
   ),
 );
 

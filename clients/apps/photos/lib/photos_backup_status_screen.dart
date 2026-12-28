@@ -19,7 +19,7 @@ const photosBackupListLimit = 50;
 /// the person can act on.
 ///
 /// It reads [status] and calls [onRetryFailed]; it owns no ledger, run, schedule or route, so
-/// the caller decides where it appears and what "Retry failed" does. A null status is the first
+/// the caller decides where it appears and what a retry does. A null status is the first
 /// read still under way. When everything is backed up it says so in one quiet line: no banner,
 /// no button, no list.
 class PhotosBackupStatusScreen extends StatelessWidget {
@@ -168,19 +168,82 @@ class _Body extends StatelessWidget {
   /// Whether the next automatic backup goes on without the person.
   final bool automatic;
 
+  /// Whether a row's words would only repeat, or contradict, a full storage's headline.
+  bool _saidAbove(PhotosBackupWaitingItem item) =>
+      status.hold?.isStorageFull == true &&
+      (item.hold.isStorageFull ||
+          const {
+            PhotosBackupHold.queued,
+            PhotosBackupHold.notStarted,
+            PhotosBackupHold.serverBusy,
+            PhotosBackupHold.stillWaiting,
+          }.contains(item.hold));
+
+  /// What a waiting row says under its name; nothing when the headline already says it.
+  String? _about(BuildContext context, PhotosBackupWaitingItem item) {
+    if (item.hold == status.hold &&
+        item.retryAt == null &&
+        _isHeadline(item.hold)) {
+      return null;
+    }
+    final label = item.hold.itemLabelOn(
+      defaultTargetPlatform,
+      automatic: automatic,
+    );
+    return item.retryAt == null
+        ? label
+        : '$label · next try ${_at(context, item.retryAt!, now())}';
+  }
+
+  /// A titled card of items: at most [photosBackupListLimit] [rows] of [count].
+  List<Widget> _group(
+    BuildContext context, {
+    required String title,
+    required IconData icon,
+    required Color color,
+    required int count,
+    required List<(String, String, String?)> rows,
+    required String moreKey,
+    String? note,
+  }) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final style = Theme.of(context).textTheme;
+    final shown = rows.take(photosBackupListLimit).toList();
+    return <Widget>[
+      _SectionHeader(title: title),
+      if (note != null) Text(note, style: style.bodyMedium),
+      SizedBox(height: tokens.space2),
+      Card.filled(
+        color: Theme.of(context).colorScheme.surfaceContainerLowest,
+        margin: EdgeInsets.zero,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (final (key, name, about) in shown)
+              ListTile(
+                key: ValueKey('photos-backup-$key'),
+                leading: ExcludeSemantics(child: Icon(icon, color: color)),
+                title: Text(name),
+                subtitle: about == null ? null : Text(about),
+              ),
+            if (count > shown.length)
+              ListTile(
+                title: Text(
+                  'and ${_items(count - shown.length)} more',
+                  key: ValueKey('photos-backup-$moreKey-more'),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final style = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final shown = status.waiting.length > photosBackupListLimit
-        ? status.waiting.sublist(0, photosBackupListLimit)
-        : status.waiting;
-    final more = status.waitingCount - shown.length;
-    final failedShown = status.failed.length > photosBackupListLimit
-        ? status.failed.sublist(0, photosBackupListLimit)
-        : status.failed;
-    final failedMore = status.failedCount - failedShown.length;
+    final othersCount = max(status.stillToSend, status.waiting.length);
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
@@ -194,6 +257,7 @@ class _Body extends StatelessWidget {
                     _Restored(restore: restore, limited: selection != null),
                   _StatusCard(
                     child: _Headline(
+                      onRetryFailed: onRetryFailed,
                       status: status,
                       destination: destination,
                       range: range,
@@ -217,121 +281,68 @@ class _Body extends StatelessWidget {
                         child: const Text('Try again'),
                       ),
                     ),
-                  if (status.serverProcessing > 0) ...<Widget>[
-                    SizedBox(height: tokens.space3),
-                    StubeMessageBlock.info(
-                      message:
-                          'Processing on the server: '
-                          '${_items(status.serverProcessing)}',
-                    ),
-                  ],
                 ],
               ),
             ),
-            if (status.failedCount > 0) ...<Widget>[
-              SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-                sliver: SliverToBoxAdapter(
-                  child: _SectionHeader(
-                    title: 'Failed (${status.failedCount})',
-                    action: TextButton(
-                      key: const ValueKey('photos-backup-retry-failed'),
-                      onPressed: status.retryingFailed ? null : onRetryFailed,
-                      child: Text(
-                        status.retryingFailed ? 'Retrying…' : 'Retry failed',
-                      ),
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+              sliver: SliverList.list(
+                children: <Widget>[
+                  if (status.failedCount > 0)
+                    ..._group(
+                      context,
+                      title: 'Couldn’t back up · ${status.failedCount}',
+                      icon: Icons.error_outline,
+                      color: scheme.error,
+                      count: status.failedCount,
+                      rows: [
+                        for (final item in status.failed)
+                          ('failed-${item.id}', item.name, item.reason),
+                      ],
+                      moreKey: 'failed',
                     ),
-                  ),
-                ),
-              ),
-              if (status.retryError)
-                SliverPadding(
-                  padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-                  sliver: const SliverToBoxAdapter(
-                    child: StubeMessageBlock.error(
-                      message:
-                          'The failed items could not be queued again. '
-                          'Try again.',
-                    ),
-                  ),
-                ),
-              SliverList.builder(
-                itemCount: failedShown.length,
-                itemBuilder: (context, i) {
-                  final item = failedShown[i];
-                  return ListTile(
-                    key: ValueKey('photos-backup-failed-${item.id}'),
-                    title: Text(item.name),
-                    subtitle: Text(
-                      item.reason,
-                      style: style.bodyMedium?.copyWith(color: scheme.error),
-                    ),
-                  );
-                },
-              ),
-            ],
-            if (failedMore > 0)
-              SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-                sliver: SliverToBoxAdapter(
-                  child: Text(
-                    'and ${_items(failedMore)} more',
-                    key: const ValueKey('photos-backup-failed-more'),
-                    style: style.bodyMedium?.copyWith(
+                  if (status.tooLargeCount > 0)
+                    ..._group(
+                      context,
+                      title: 'Too large for Stube · ${status.tooLargeCount}',
+                      note:
+                          'Only on this phone. Stube can’t take files this '
+                          'large, so don’t delete '
+                          '${status.tooLargeCount == 1 ? 'it' : 'them'}.',
+                      icon: Icons.phone_android,
                       color: scheme.onSurfaceVariant,
+                      count: status.tooLargeCount,
+                      rows: [
+                        for (final item in status.tooLarge)
+                          ('waiting-${item.id}', item.name, null),
+                      ],
+                      moreKey: 'too-large',
                     ),
-                  ),
-                ),
-              ),
-            if (status.waitingCount > 0) ...<Widget>[
-              SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-                sliver: SliverToBoxAdapter(
-                  child: _SectionHeader(
-                    title: 'Not backed up (${status.waitingCount})',
-                  ),
-                ),
-              ),
-              SliverList.builder(
-                itemCount: shown.length,
-                itemBuilder: (context, i) {
-                  final item = shown[i];
-                  return ListTile(
-                    key: ValueKey('photos-backup-waiting-${item.id}'),
-                    title: Text(item.name),
-                    // The headline above already says what this waits for.
-                    subtitle:
-                        item.hold == status.hold &&
-                            item.retryAt == null &&
-                            _isHeadline(item.hold)
-                        ? null
-                        : Text(
-                            item.retryAt == null
-                                ? item.hold.itemLabelOn(
-                                    defaultTargetPlatform,
-                                    automatic: automatic,
-                                  )
-                                : '${item.hold.itemLabelOn(defaultTargetPlatform, automatic: automatic)}'
-                                      ' · next try '
-                                      '${_at(context, item.retryAt!, now())}',
+                  if (othersCount > 0)
+                    ..._group(
+                      context,
+                      // Nothing of these is still to be sent, so no row says it is.
+                      title: _onlyUnconfirmed(status)
+                          ? 'Not confirmed yet · $othersCount'
+                          : 'Waiting · $othersCount',
+                      icon: Icons.schedule,
+                      color: scheme.onSurfaceVariant,
+                      count: othersCount,
+                      rows: [
+                        for (final item in status.waiting)
+                          (
+                            'waiting-${item.id}',
+                            item.name,
+                            _onlyUnconfirmed(status) || _saidAbove(item)
+                                ? null
+                                : _about(context, item),
                           ),
-                  );
-                },
-              ),
-              if (more > 0)
-                SliverPadding(
-                  padding: EdgeInsets.all(tokens.space4),
-                  sliver: SliverToBoxAdapter(
-                    child: Text(
-                      'and ${_items(more)} more',
-                      key: const ValueKey('photos-backup-waiting-more'),
-                      style: style.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      ],
+                      moreKey: 'waiting',
                     ),
-                  ),
-                ),
-            ],
+                ],
+              ),
+            ),
             if (rules case final rules?) SliverToBoxAdapter(child: rules),
             SliverPadding(padding: EdgeInsets.only(bottom: tokens.space6)),
           ],
@@ -343,6 +354,7 @@ class _Body extends StatelessWidget {
 
 class _Headline extends StatelessWidget {
   const _Headline({
+    required this.onRetryFailed,
     required this.status,
     required this.now,
     required this.start,
@@ -355,6 +367,7 @@ class _Headline extends StatelessWidget {
     required this.range,
   });
 
+  final VoidCallback onRetryFailed;
   final bool unchecked;
   final String? destination;
   final PhotosBackupRange? range;
@@ -449,6 +462,10 @@ class _Headline extends StatelessWidget {
       PhotosBackupPhase.unreadable => const StubeMessageBlock.error(
         message: 'The backup state could not be read.',
       ),
+      PhotosBackupPhase.idle when status.failedCount > 0 => Text(
+        '${_items(status.failedCount)} couldn’t be backed up',
+        style: style.titleMedium,
+      ),
       PhotosBackupPhase.idle => Text(
         allBackedUp ? _allBackedUp : _idleWords(),
         style: style.titleMedium,
@@ -467,6 +484,9 @@ class _Headline extends StatelessWidget {
       ),
     };
     final failed = status.lastRunError;
+    final failedAtRest =
+        status.phase == PhotosBackupPhase.idle && status.failedCount > 0;
+    final onlyUnconfirmed = _onlyUnconfirmed(status);
     return Semantics(
       container: true,
       liveRegion: status.phase != PhotosBackupPhase.backingUp,
@@ -476,7 +496,11 @@ class _Headline extends StatelessWidget {
           if (!claimsNothing) ...<Widget>[
             Row(
               children: <Widget>[
-                _Mark(phase: status.phase, done: allBackedUp),
+                _Mark(
+                  phase: status.phase,
+                  done: allBackedUp,
+                  failed: failedAtRest,
+                ),
                 SizedBox(width: tokens.space3),
                 Expanded(child: lead),
               ],
@@ -561,7 +585,29 @@ class _Headline extends StatelessWidget {
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
-          if (status.sentCount > 0 &&
+          if (failedAtRest) ...<Widget>[
+            SizedBox(height: tokens.space2),
+            Text(
+              _keepThem(
+                status.failedCount +
+                    max(
+                      status.stillToSend,
+                      status.sentCount + status.unreadSharedCount,
+                    ),
+              ),
+              style: style.bodyMedium,
+            ),
+          ],
+          if (onlyUnconfirmed) ...<Widget>[
+            SizedBox(height: tokens.space2),
+            Text(
+              status.sentCount == 1
+                  ? 'Keep this item on this phone until Stube has confirmed it.'
+                  : 'Keep these ${status.sentCount} items on this phone until '
+                        'Stube has confirmed them.',
+              style: style.bodyMedium,
+            ),
+          ] else if (status.sentCount > 0 &&
               status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
@@ -570,10 +616,10 @@ class _Headline extends StatelessWidget {
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
-          if (held && status.waitingCount + status.failedCount > 0) ...<Widget>[
+          if (held && status.stillToSend + status.failedCount > 0) ...<Widget>[
             SizedBox(height: tokens.space2),
             Text(
-              _keepThem(status.waitingCount + status.failedCount),
+              _keepThem(status.stillToSend + status.failedCount),
               style: style.bodyMedium,
             ),
             if (progress?.totalItems case final total?) ...<Widget>[
@@ -622,9 +668,34 @@ class _Headline extends StatelessWidget {
             ),
           ],
           if (running) _Sending(progress: progress!),
+          if (status.failedCount > 0) ...<Widget>[
+            if (status.retryError) ...<Widget>[
+              SizedBox(height: tokens.space3),
+              const StubeMessageBlock.error(
+                message:
+                    'The failed items could not be queued again. Try again.',
+              ),
+            ],
+            SizedBox(height: tokens.space3),
+            SizedBox(width: double.infinity, child: _retry(failedAtRest)),
+          ],
         ],
       ),
     );
+  }
+
+  /// The main button at rest; beside a run or a pause it is the quiet one.
+  Widget _retry(bool main) {
+    const key = ValueKey('photos-backup-retry-failed');
+    final onPressed = status.retryingFailed ? null : onRetryFailed;
+    final label = Text(
+      status.retryingFailed
+          ? 'Retrying…'
+          : 'Retry ${_items(status.failedCount)}',
+    );
+    return main
+        ? FilledButton(key: key, onPressed: onPressed, child: label)
+        : TextButton(key: key, onPressed: onPressed, child: label);
   }
 
   /// The headline of a held backup and the line under it. A reason that says what is waited
@@ -634,6 +705,9 @@ class _Headline extends StatelessWidget {
     TextStyle? headline,
     TextStyle? muted,
   ) {
+    if (_fullStorage(hold) case (final whose, final help)) {
+      return <Widget>[Text(whose, style: headline), Text(help)];
+    }
     final reason = hold.reasonOn(defaultTargetPlatform);
     if (_isHeadline(hold)) {
       return <Widget>[
@@ -667,6 +741,35 @@ class _Headline extends StatelessWidget {
   }
 }
 
+/// Whether everything left to do is on the server and only its word is missing.
+bool _onlyUnconfirmed(PhotosBackupStatus status) =>
+    status.phase == PhotosBackupPhase.idle &&
+    status.failedCount == 0 &&
+    status.unreadSharedCount == 0 &&
+    status.sentCount > 0 &&
+    status.stillToSend <= status.sentCount;
+
+/// The headline of a full storage, naming whose, and who can end it; null for another hold.
+(String, String)? _fullStorage(PhotosBackupHold hold) => switch (hold) {
+  PhotosBackupHold.storageFullAccount => (
+    'Your Stube storage is full',
+    'Free up space, then try again.',
+  ),
+  PhotosBackupHold.storageFullHousehold => (
+    'Your household’s Stube storage is full',
+    'Ask the people in your household to free up space.',
+  ),
+  PhotosBackupHold.storageFullInstance => (
+    'The Stube server is full',
+    'Ask the person who runs your Stube to make space.',
+  ),
+  PhotosBackupHold.storageFull => (
+    'Stube’s storage is full',
+    'Backup goes on once there is space again.',
+  ),
+  _ => null,
+};
+
 /// Whether the words of [hold] say what is waited for, so they are the headline themselves.
 bool _isHeadline(PhotosBackupHold hold) =>
     !hold.needsPerson &&
@@ -674,7 +777,10 @@ bool _isHeadline(PhotosBackupHold hold) =>
 
 /// The state as a picture. The words beside it say the same.
 class _Mark extends StatelessWidget {
-  const _Mark({required this.phase, required this.done});
+  const _Mark({required this.phase, required this.done, required this.failed});
+
+  /// Whether items failed and nothing goes on.
+  final bool failed;
 
   final PhotosBackupPhase phase;
 
@@ -690,6 +796,11 @@ class _Mark extends StatelessWidget {
         Icons.pause_circle_outline,
         Color(tokens.colors.warningSoft),
         Color(tokens.colors.warning),
+      ),
+      PhotosBackupPhase.idle when failed => (
+        Icons.error_outline,
+        scheme.errorContainer,
+        scheme.onErrorContainer,
       ),
       PhotosBackupPhase.unreadable => (
         Icons.error_outline,
@@ -930,26 +1041,18 @@ String? _bytes(PhotosBackupProgress progress) {
 }
 
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.title, this.action});
+  const _SectionHeader({required this.title});
 
   final String title;
-  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return Padding(
       padding: EdgeInsets.only(top: tokens.space4),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: <Widget>[
-          Semantics(
-            header: true,
-            child: Text(title, style: Theme.of(context).textTheme.titleSmall),
-          ),
-          ?action,
-        ],
+      child: Semantics(
+        header: true,
+        child: Text(title, style: Theme.of(context).textTheme.titleSmall),
       ),
     );
   }
@@ -980,7 +1083,8 @@ String _idleHeadline(PhotosBackupStatus status) {
   if (failed == 0 && unread > 0 && sent == 0 && waiting <= unread) {
     return 'Backed up, except ${_items(unread)}';
   }
-  if (failed == 0 && sent > 0 && unread == 0 && waiting <= sent) {
+  // What is too large will never be sent, so it does not keep this from being said.
+  if (failed == 0 && sent > 0 && unread == 0 && status.stillToSend <= sent) {
     return 'Sent, waiting for confirmation';
   }
   if (failed > 0 && waiting > 0) {
