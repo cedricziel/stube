@@ -23,7 +23,7 @@ mod zones;
 
 pub use budget::Budget;
 pub use days::{Moment, Occurrence, Window, occurrences};
-pub use edit::{Change, Details, Refusal, change, delete_day, details};
+pub use edit::{Change, Details, Refusal, change, delete_day, details, first_day};
 pub use fields::{End, Fault, Fields, Frequency, Point, Repeat, Rule, code, create, day};
 pub use jiff::{
     Timestamp,

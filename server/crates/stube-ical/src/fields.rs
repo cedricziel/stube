@@ -48,6 +48,22 @@ impl Point {
         }
     }
 
+    /// The date or time for a person, as in `28 March 2027, 09:00 (Europe/Berlin)`. The zone
+    /// is left out when it is no IANA zone, because its name is then only somebody's text.
+    #[must_use]
+    pub fn words(&self) -> String {
+        match self {
+            Self::Day(day) => day.strftime("%-d %B %Y").to_string(),
+            Self::Time(clock, zone) => {
+                let clock = clock.strftime("%-d %B %Y, %H:%M").to_string();
+                match zone.as_deref().filter(|zone| known_zone(zone).is_some()) {
+                    Some(zone) => format!("{clock} ({zone})"),
+                    None => clock,
+                }
+            }
+        }
+    }
+
     pub(crate) fn date(&self) -> Date {
         match self {
             Self::Day(day) => *day,

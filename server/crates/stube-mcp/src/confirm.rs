@@ -59,6 +59,9 @@ const MAX_IDS: usize = 10;
 
 /// The most characters of an object's name that a question shows.
 const MAX_NAME: usize = 60;
+/// The most characters of what a module calls its target, which can also say which part of
+/// it changes.
+const MAX_TARGET: usize = 120;
 
 /// Looks up the objects a question names.
 pub trait Names: Send + Sync {
@@ -469,9 +472,9 @@ fn hides_text(c: char) -> bool {
 }
 
 /// `title` as a question may show it between quotes: on one line, without characters that
-/// hide text or could close the quotes, and at most [`MAX_NAME`] long. `None` when nothing
+/// hide text or could close the quotes, and at most `max` characters long. `None` when nothing
 /// is left.
-fn harmless(title: &str) -> Option<String> {
+fn harmless(title: &str, max: usize) -> Option<String> {
     let plain: String = title
         .chars()
         .filter(|c| c.is_whitespace() || !hides_text(*c))
@@ -481,7 +484,7 @@ fn harmless(title: &str) -> Option<String> {
         })
         .collect();
     let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut name: String = words.chars().take(MAX_NAME).collect();
+    let mut name: String = words.chars().take(max).collect();
     if name.len() < words.len() {
         name.push('…');
     }
@@ -492,7 +495,8 @@ fn harmless(title: &str) -> Option<String> {
 /// somebody may have written to talk the person into agreeing, and its ID.
 fn object(id: &GlobalId, summary: Option<&ObjectSummary>) -> String {
     let kind = id.type_name();
-    let Some((summary, name)) = summary.and_then(|s| Some((s, harmless(&s.title)?))) else {
+    let Some((summary, name)) = summary.and_then(|s| Some((s, harmless(&s.title, MAX_NAME)?)))
+    else {
         return format!("{kind} {id}");
     };
     let by = if summary.by_others {
@@ -791,7 +795,7 @@ impl Confirm {
                 field("object")
             );
         }
-        let targets = Targets::of(request.args);
+        let mut targets = Targets::of(request.args);
         let own = match request.target {
             Some(Target { dispatch, ctx }) => {
                 let action = &request.tool.action;
@@ -802,10 +806,18 @@ impl Confirm {
             None => None,
         };
         let own = own.map(|name| {
-            harmless(&name).map_or_else(
+            let name = harmless(&name, MAX_TARGET).map_or_else(
                 || "something without a readable name".to_owned(),
                 |name| format!("\"{name}\""),
-            )
+            );
+            // Still shown, but not as if it were another object.
+            match request.args["id"].as_str().map(str::parse::<GlobalId>) {
+                Some(Ok(id)) => {
+                    targets.single.retain(|other| *other != id);
+                    format!("{name} ({id})")
+                }
+                _ => name,
+            }
         });
         let readable: Vec<GlobalId> = targets
             .single

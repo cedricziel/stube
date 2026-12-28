@@ -196,6 +196,11 @@ Tools with `destructiveHint` true SHALL require confirmation. Unattended approva
 - **WHEN** the module names what a destructive call changes, and a note, name or other argument also holds a global ID
 - **THEN** the question names the changed object first, and other objects only after it as "Also named"
 
+#### Scenario: Module names an object that has a global ID
+
+- **WHEN** the module names what a destructive call changes, and the argument `id` is its global ID
+- **THEN** the question shows that ID beside the module's text and not as "Also named"
+
 #### Scenario: Accepted confirmation runs the tool
 
 - **WHEN** the client retries the same call with the `requestState` and an `inputResponses` entry whose `action` is `accept` and `content.confirm` is true
