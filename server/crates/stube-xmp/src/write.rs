@@ -30,7 +30,7 @@ pub fn render(metadata: &Metadata) -> String {
     if metadata.document_id.is_some() {
         push_namespace(&mut packet, "xmpMM", crate::ns::XMP_MM);
     }
-    if metadata.revision.is_some() {
+    if metadata.revision.is_some() || metadata.supplement {
         push_namespace(&mut packet, "stube", crate::ns::STUBE);
     }
     packet.push_str(">\n");
@@ -42,6 +42,9 @@ pub fn render(metadata: &Metadata) -> String {
     write_subjects(&mut packet, metadata);
     write_document_id(&mut packet, metadata);
     write_revision(&mut packet, metadata);
+    if metadata.supplement {
+        packet.push_str("<stube:supplement>True</stube:supplement>\n");
+    }
     packet.push_str("</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>\n");
     packet
 }
