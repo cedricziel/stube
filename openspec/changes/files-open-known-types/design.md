@@ -34,7 +34,7 @@ This parses an untrusted file on the person's own device, in the system's viewer
 
 The sizes were computed on 28 December 2026 from the Debian trixie amd64 package index: the packages `libreoffice-writer-nogui`, `-calc-nogui` and `-impress-nogui` (25.2.3-2+deb13u9) with their required dependencies, less those the image installs already. Recommended packages and fonts are not counted.
 
-**Decision:** the system viewer in Hub and the text on the web. A family reads a letter or checks a number that way, and the original is one click away. Conversion adds almost half of today's system packages and a parser with frequent advisories for one gain, the layout in a browser. It can be added later behind the same button if a household misses it.
+**Decision** (approved on 28 December 2026): the system viewer in Hub and the text on the web. A family reads a letter or checks a number that way, and the original is one click away. Conversion adds almost half of today's system packages and a parser with frequent advisories for one gain, the layout in a browser. It can be added later behind the same button if a household misses it.
 
 Libraries that draw such documents in the browser were left out: they would parse an untrusted file inside the signed-in page, outside the sandbox.
 
@@ -70,7 +70,7 @@ A first page can show private content in a list. It is visible only to people wh
 
 Guests can open the content of a shared file, so a picture of it tells them nothing new. The reason to offer HEIC to them is that a relative without an Apple device cannot see such a photo after downloading it either. Group 10 lets a view link ask for the large picture of a file below the link. Requests without an account share a limit of 50 waiting pictures, so guests cannot fill the line.
 
-It touches the share page's rules, so it waits for approval and is coordinated with the thread that owns them. PDFs and active content stay downloads.
+This was approved on 28 December 2026. Because it touches the share page's rules, group 10 starts after group 4 and once its rules are agreed with the work on the share page. PDFs and active content stay downloads.
 
 ## Data, events and portability
 

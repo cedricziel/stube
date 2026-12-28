@@ -46,8 +46,6 @@ Requires: notes-daily-use group 2
 
 Requires: notes-daily-use group 4
 
-Starts only after the user's yes (design D7).
-
 - [ ] 6.1 Save when the editor closes; prove with `web/test/note-leave.test.ts` `closing_saves_one_version`, `an_unchanged_note_makes_no_version`, `an_empty_new_note_leaves_nothing`, `someone_elses_change_is_kept` and `a_refused_save_keeps_the_draft`.
 - [ ] 6.2 Save when the app or tab goes to the background; prove with `going_to_the_background_saves` and `coming_back_continues_from_the_saved_version`. Check it in Hub on the iPhone simulator and record the result.
 - [ ] 6.3 Amend `files-note-save-in-place` and the guide `docs/offline-directions.md`.

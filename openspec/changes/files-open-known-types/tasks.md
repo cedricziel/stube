@@ -78,7 +78,7 @@ Requires: files-open-known-types group 8
 
 Requires: files-open-known-types group 4
 
-Starts only after approval and with the thread that owns the share page (design D7).
+Approved. Starts once its rules are agreed with the work on the share page (design D7).
 
 - [ ] 10.1 Let a view link ask for the large picture of a file below it, with the shared limit; prove with `a_guest_sees_a_photo_below_the_link`, `a_guest_gets_no_picture_outside_the_link`, `an_upload_link_gets_no_picture`, `an_ended_link_gets_no_picture` and `waiting_guests_do_not_hold_up_a_member`.
 - [ ] 10.2 Show it on the share page; prove with `web/test/link-mode.test.ts` `a_guest_opens_an_iphone_photo` and `a_guest_still_downloads_a_pdf`. Amend `shared-thumbnails` and run the `verify` skill.

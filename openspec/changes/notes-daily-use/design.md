@@ -56,15 +56,15 @@ The editor keeps the source and adds buttons for a heading, a list, a checkbox, 
 
 An editor that hides the source was rejected. It rewrites the whole file in its own style, which hides the real change from other household members and from other apps that use the same files.
 
-## D7. Leaving saves (waits for the user's answer)
+## D7. Leaving saves
 
-Unsaved text is lost today when the Files window closes or a phone stops the app. Closing the editor or leaving the app then saves a changed note in place, and creates a new note that has text. The rules of **Save note** stay: another person's change is never overwritten. An empty new note leaves nothing behind.
+Unsaved text is lost today when the Files window closes or a phone stops the app. With group 6, closing the editor or leaving the app saves a changed note in place, and creates a new note that has text. The rules of **Save note** stay: another person's change is never overwritten. An empty new note leaves nothing behind.
 
 It saves when leaving and not while typing, so an evening of writing makes a few versions instead of hundreds. Versions count toward storage.
 
 A phone may stop the app before the save ends. The text is then still lost unless a locked copy exists; saving earlier by hand stays possible. A failed save keeps the draft as today.
 
-The group does not start before the answer. The rest of the change does not depend on it.
+This was approved on 28 December 2026. The rest of the change does not depend on it.
 
 ## D8. What works offline
 

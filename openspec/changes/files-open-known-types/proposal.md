@@ -12,7 +12,7 @@ Who benefits: every signed-in member who opens a file. The smallest usable outco
 - **Hub on iPhone, iPad and Mac:** **Open** shows PDFs, office documents and other types the device knows in the system's own viewer, from a private temporary copy.
 - **Web:** the text of word-processor files, spreadsheets and presentations can be read. The layout is not reproduced.
 - **Lists:** PDFs show their first page and videos a picture.
-- **Guests:** nothing changes for a share link in groups 1 to 9. Group 10 proposes HEIC pictures for guests and needs its own approval.
+- **Guests:** nothing changes for a share link in groups 1 to 9. Group 10 adds HEIC pictures for guests, which is approved, after group 4.
 
 ### What a household has
 
@@ -59,7 +59,7 @@ Everything belongs to the Files module except the larger picture and the list pi
 - Finding documents by their words: another change plans it.
 - Converting videos, opening archives, and reading e-books in Files.
 - A system viewer in Hub on Android. It keeps **Download**.
-- New file types for guests before group 10 is approved.
+- New file types for guests other than HEIC and HEIF (group 10).
 
 ## Capabilities
 
