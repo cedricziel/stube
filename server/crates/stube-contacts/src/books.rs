@@ -110,6 +110,14 @@ impl Books {
             .ok_or_else(|| Problem::core(CoreProblem::NotFound))
     }
 
+    /// The books that a list is about: one, or with [`ALL`] every one of the caller.
+    pub(crate) fn listed(&self, book: Option<&str>) -> Result<Vec<Place>, Problem> {
+        if book == Some(ALL) {
+            return Ok(self.places().collect());
+        }
+        self.asked(book).map(|place| vec![place])
+    }
+
     /// The book that a request is about. One that names none means the shared book.
     pub(crate) fn asked(&self, book: Option<&str>) -> Result<Place, Problem> {
         book.map_or_else(|| self.shared(), |book| self.named(book))
@@ -161,6 +169,9 @@ pub(crate) fn parameter() -> Parameter {
         .schema(Some(ObjectBuilder::new().schema_type(Type::String)))
         .build()
 }
+
+/// What a list names to read all books of the caller together.
+pub(crate) const ALL: &str = "all";
 
 const HERE: &str =
     "The global ID of the address book that the contact is in. Without it, the shared book";

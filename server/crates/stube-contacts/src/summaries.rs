@@ -33,8 +33,15 @@ pub(crate) struct Row {
     pub(crate) href: String,
     pub(crate) revision: Uuid,
     pub(crate) summary: Summary,
-    /// Where it is in the list.
-    pub(crate) order: String,
+    pub(crate) place: Place,
+    order: String,
+}
+
+impl Row {
+    /// Where it is in the list. Two books can hold the same name and address.
+    pub(crate) fn key(&self) -> (&String, &String, Uuid) {
+        (&self.order, &self.href, self.place.id())
+    }
 }
 
 pub(crate) fn of(card: &Card<'_>) -> Json<Summary> {
@@ -121,23 +128,25 @@ async fn fill(
     let started = Instant::now();
     loop {
         let mut books = Books::open(ctx, principal, false).await?;
-        let place = books.asked(book)?;
+        let (private, shared) = columns(&books.listed(book)?);
         let household = books.tx.household().uuid();
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT href,payload FROM cards
-             WHERE household_id=$1 AND summary IS NULL AND book_id IS NOT DISTINCT FROM $3
+        let rows: Vec<(Option<Uuid>, String, String)> = sqlx::query_as(
+            "SELECT book_id,href,payload FROM cards
+             WHERE household_id=$1 AND summary IS NULL
+               AND (book_id=$3 OR ($4 AND book_id IS NULL))
              ORDER BY href LIMIT $2 FOR UPDATE",
         )
         .bind(household)
         .bind(BATCH)
-        .bind(place.column())
+        .bind(private)
+        .bind(shared)
         .fetch_all(books.tx.conn())
         .await
         .map_err(database_error)?;
         if rows.is_empty() {
             return books.commit().await;
         }
-        for (href, source) in rows {
+        for (book, href, source) in rows {
             let summary = Card::parse(&source).map_or_else(unreadable, |card| of(&card));
             sqlx::query(
                 "UPDATE cards SET summary=$3
@@ -146,7 +155,7 @@ async fn fill(
             .bind(household)
             .bind(href)
             .bind(summary)
-            .bind(place.column())
+            .bind(book)
             .execute(books.tx.conn())
             .await
             .map_err(database_error)?;
@@ -158,14 +167,22 @@ async fn fill(
     }
 }
 
-/// The contacts of a book that `q` finds, by name without the title. Cards that describe a
+/// How a query names these books: the private one, and whether the shared one is among them.
+fn columns(places: &[Place]) -> (Option<Uuid>, bool) {
+    (
+        places.iter().find_map(|place| place.column()),
+        places.iter().any(|place| place.column().is_none()),
+    )
+}
+
+/// The contacts of one book, or of all books of the caller, that `q` finds, by name without the title. Cards that describe a
 /// group are not contacts.
 pub(crate) async fn find(
     ctx: &ModuleCtx,
     principal: &Principal,
     book: Option<&str>,
     q: &str,
-) -> Result<(Place, Vec<Row>), Problem> {
+) -> Result<Vec<Row>, Problem> {
     find_within(ctx, principal, book, q, PATIENCE).await
 }
 
@@ -175,16 +192,19 @@ pub(crate) async fn find_within(
     book: Option<&str>,
     q: &str,
     patience: Duration,
-) -> Result<(Place, Vec<Row>), Problem> {
+) -> Result<Vec<Row>, Problem> {
     fill(ctx, principal, book, patience).await?;
     let mut books = Books::open(ctx, principal, false).await?;
-    let place = books.asked(book)?;
-    let rows: Vec<(String, Uuid, Json<Summary>)> = sqlx::query_as(
-        "SELECT href,etag,summary FROM cards
-         WHERE household_id=$1 AND summary IS NOT NULL AND book_id IS NOT DISTINCT FROM $2",
+    let places = books.listed(book)?;
+    let (private, shared) = columns(&places);
+    let rows: Vec<(Option<Uuid>, String, Uuid, Json<Summary>)> = sqlx::query_as(
+        "SELECT book_id,href,etag,summary FROM cards
+         WHERE household_id=$1 AND summary IS NOT NULL
+           AND (book_id=$2 OR ($3 AND book_id IS NULL))",
     )
     .bind(books.tx.household().uuid())
-    .bind(place.column())
+    .bind(private)
+    .bind(shared)
     .fetch_all(books.tx.conn())
     .await
     .map_err(database_error)?;
@@ -192,16 +212,19 @@ pub(crate) async fn find_within(
     let wanted = Wanted::new(q);
     let mut found: Vec<_> = rows
         .into_iter()
-        .filter(|(_, _, Json(summary))| !summary.is_group && wanted.finds(summary))
-        .map(|(href, revision, Json(summary))| Row {
-            href,
-            revision,
-            order: folded(&summary.sort_name),
-            summary,
+        .filter(|(_, _, _, Json(summary))| !summary.is_group && wanted.finds(summary))
+        .filter_map(|(book, href, revision, Json(summary))| {
+            Some(Row {
+                place: *places.iter().find(|place| place.column() == book)?,
+                href,
+                revision,
+                order: folded(&summary.sort_name),
+                summary,
+            })
         })
         .collect();
-    found.sort_by(|a, b| (&a.order, &a.href).cmp(&(&b.order, &b.href)));
-    Ok((place, found))
+    found.sort_by(|a, b| a.key().cmp(&b.key()));
+    Ok(found)
 }
 
 #[cfg(test)]

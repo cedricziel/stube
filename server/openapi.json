@@ -7854,7 +7854,7 @@
             "name": "book",
             "required": false,
             "schema": {
-              "description": "The global ID of the address book, from contacts_list_books. Without it, the shared book",
+              "description": "The global ID of the address book, from contacts_list_books, or all for every book of the caller. Without it, the shared book",
               "type": "string"
             }
           }
@@ -7947,7 +7947,7 @@
                 }
               }
             },
-            "description": "The contacts of one address book by name"
+            "description": "The contacts by name, each with its address book"
           },
           "401": {
             "content": {

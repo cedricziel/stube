@@ -60,6 +60,9 @@ The name is unique in a book and safe in a path. REST uses `/cards/{name}?book={
 and MCP the fields `card` and `book`, with the global ID of the book in MCP. `POST
 /cards` needs `book` once private books exist (group 8): a contact is never shared
 because a field was left out. Reading without `book` means the shared book, as today.
+The list also takes `book=all` for every book of the caller, so that one search and one
+cursor cover both; the web and Hub screens use it. A screen link names the book and the
+contact, and a link from before private books, with the name alone, opens a shared one.
 
 ### 4. vCard 3.0 is stored and served. 4.0 and 2.1 are converted on import
 
