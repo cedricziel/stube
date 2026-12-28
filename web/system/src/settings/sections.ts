@@ -6,6 +6,7 @@ import MyData from "./MyData.svelte";
 import Profile from "./Profile.svelte";
 import Security from "./security/Security.svelte";
 import Sessions from "./Sessions.svelte";
+import Storage from "./Storage.svelte";
 
 export const SECTIONS: Sections = [
   { path: "/profile", label: "Profile", view: Profile },
@@ -17,6 +18,7 @@ export const SECTIONS: Sections = [
     view: Access,
   },
   { path: "/households", label: "Households", view: Households },
+  { path: "/storage", label: "Storage", view: Storage },
   { path: "/appearance", label: "Appearance", view: Appearance },
   { path: "/data", label: "My data", view: MyData },
 ];

@@ -13,12 +13,12 @@
   import { call, explain, listAll } from "../api.ts";
   import { bytes, GB } from "../format.ts";
   import Loaded from "../Loaded.svelte";
-  import type {
-    AccountQuota,
-    Member,
-    StorageLevel,
-    StorageUsage,
-  } from "./api.ts";
+  import {
+    householdStats,
+    type StorageLevel,
+    type StorageUsage,
+  } from "../storage.ts";
+  import type { AccountQuota, Member } from "./api.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -133,19 +133,9 @@
       limit: "",
     },
   });
-  const householdStats = $derived.by(() => {
-    const level = household;
-    if (!level) return [];
-    return [
-      { label: "Household used", value: size(level.used_bytes) },
-      { label: "Reserved for uploads", value: size(level.reserved_bytes) },
-      {
-        label: "Household quota",
-        value:
-          level.limit_bytes === null ? "No limit" : size(level.limit_bytes),
-      },
-    ];
-  });
+  const stats = $derived(
+    household ? householdStats(ctx.session, household) : [],
+  );
 
   async function load(): Promise<void> {
     const [quotas, members, usage] = await Promise.all([
@@ -233,8 +223,8 @@
     <p class="error" role="alert">{failure}</p>
   {/if}
   <div class="content">
-    {#if householdStats.length}
-      <StatGrid columns={3} stats={householdStats} />
+    {#if stats.length}
+      <StatGrid columns={3} {stats} />
     {/if}
     {#snippet cellContent(column: TableColumn<Account>, account: Account)}
       {#if column.id === "used"}
