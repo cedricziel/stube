@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:jose_plus/jose.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'fixture.dart';
@@ -27,8 +28,13 @@ String _segment(Map<String, Object?> json) =>
     base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
 
 /// An access token the way the server mints it: unsigned here, with the household claim.
-String accessFor(String household, {String account = subject}) =>
-    'e30.${_segment({'sub': account, 'hh': household})}.sig';
+/// [fresh] says that the person signed in just now, which the server reads from the grant.
+String accessFor(
+  String household, {
+  String account = subject,
+  bool fresh = false,
+}) =>
+    'e30.${_segment({'sub': account, 'hh': household, if (fresh) 'fresh': 'yes'})}.sig';
 
 /// One module of a household's `GET /household/modules`.
 Map<String, Object?> navModule(
@@ -118,6 +124,35 @@ class HouseholdServer {
 
   /// Number of removals applied whose reply is lost.
   int lostRemoves = 0;
+
+  /// Member sign-outs the server applied, with the choice about app passwords.
+  final signOuts = <({String id, bool revokeApps})>[];
+
+  /// Member sign-outs the app asked for, applied or not, by whether the sign-in was fresh.
+  final signOutRequests = <bool>[];
+
+  /// The sign-in of the app's own session is from the last 10 minutes.
+  bool recentSignIn = false;
+
+  /// The server never accepts a sign-in as recent enough.
+  bool neverFresh = false;
+
+  /// Optional refusal of a member sign-out.
+  int? signOutStatus;
+
+  /// Number of member sign-outs applied whose reply is lost.
+  int lostSignOuts = 0;
+
+  /// Signs ID tokens, and the browser and person a fresh sign-in comes from.
+  JsonWebKey? key;
+  FakeBrowser? browser;
+  String freshAccount = subject;
+
+  /// Answers a revocation only once this completes.
+  Completer<void>? holdRevocation;
+
+  /// The tokens the app revoked.
+  final revokedTokens = <String>[];
 
   /// The server ended every sign-in for the household, as when the account left it: requests
   /// and token refreshes are refused.
@@ -267,6 +302,10 @@ class HouseholdServer {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
     final household = _claim(bearer);
     requests.add((path: request.url.path, household: household));
+    if (request.url.path == '/oauth/revoke') {
+      if (holdRevocation case final gate?) await gate.future;
+      revokedTokens.add(request.bodyFields['token']!);
+    }
     if (left) {
       return switch (request.url.path) {
         '/oauth/token' => http.Response('{"error":"invalid_grant"}', 400),
@@ -308,8 +347,44 @@ class HouseholdServer {
           201,
           headers: {'content-type': 'application/json'},
         );
+      case '/oauth/revoke':
+        return http.Response('', 200);
+      case '/.well-known/jwks.json':
+        return _json({
+          'keys': [key!.toJson()],
+        });
+      case '/oauth/token'
+          when request.bodyFields['grant_type'] == 'authorization_code':
+        return _json({
+          'access_token': accessFor(homeId, account: freshAccount, fresh: true),
+          'refresh_token': 'fresh-refresh',
+          'id_token': signedIdToken(
+            key!,
+            nonce: browser!.opened.last.queryParameters['nonce'],
+            account: freshAccount,
+          ),
+          'expires_in': 900,
+        });
       case '/oauth/token':
         return _exchange(request);
+      case final path when path.endsWith('/sign-out'):
+        if (household != homeId) return _problem(403);
+        if (signOutStatus case final status?) return _problem(status);
+        final fresh = _claim(bearer, 'fresh') != null;
+        signOutRequests.add(fresh);
+        if (neverFresh || !(fresh || recentSignIn)) {
+          return _problem(401, type: 'step-up-required');
+        }
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        signOuts.add((
+          id: request.url.pathSegments[4],
+          revokeApps: body['revoke_app_credentials']! as bool,
+        ));
+        if (lostSignOuts > 0) {
+          lostSignOuts--;
+          throw http.ClientException('Lost reply');
+        }
+        return http.Response('', 204);
       case '/api/v1/me/sessions':
         if (household != homeId || request.method != 'GET') {
           return _problem(403);
@@ -485,13 +560,13 @@ class HouseholdServer {
     });
   }
 
-  static String? _claim(String token) {
+  static String? _claim(String token, [String name = 'hh']) {
     final parts = token.split('.');
     if (parts.length != 3) return null;
     final payload = jsonDecode(
       utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
     ) as Map<String, dynamic>;
-    return payload['hh'] as String?;
+    return payload[name] as String?;
   }
 
   static http.Response _json(Object body) => http.Response(
@@ -500,9 +575,10 @@ class HouseholdServer {
     headers: {'content-type': 'application/json'},
   );
 
-  static http.Response _problem(int status) => http.Response(
+  static http.Response _problem(int status, {String? type}) => http.Response(
     jsonEncode({
       'type': switch (status) {
+        _ when type != null => 'urn:stube:problem:$type',
         403 => 'urn:stube:problem:forbidden',
         401 => 'urn:stube:problem:unauthenticated',
         409 => 'urn:stube:problem:conflict',
@@ -525,10 +601,11 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
   String account = subject,
   AccountSignOutHooks hooks = const AccountSignOutHooks.none(),
   Duration signOutLockTimeout = const Duration(seconds: 5),
+  bool revokes = false,
 }) async {
   await phone.accounts.create(recursive: true);
   await FileServerStorage(File('${phone.root.path}/servers.json'))
-      .save([serverAt(home)]);
+      .save([serverAt(home, revokes: revokes)]);
   final sessions = AccountSessions(
     base: phone.accounts,
     secrets: phone.secrets,
@@ -537,7 +614,7 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
     signOutLockTimeout: signOutLockTimeout,
   );
   final result = await sessions.adopt(
-    serverAt(home),
+    serverAt(home, revokes: revokes),
     SignInSucceeded(
       tokens: TokenSet(
         accessToken: accessFor(household, account: account),

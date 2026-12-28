@@ -126,3 +126,51 @@ async fn there_is_no_link_for_an_unknown_name() {
         .await;
     assert!(refused.is_err());
 }
+
+/// Whether each audit entry of the account was used, in the order the links were made.
+async fn used_entries(fx: &Fixture, account: AccountId) -> Vec<bool> {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query_scalar(
+        "SELECT used_at IS NOT NULL FROM core.recovery_audit WHERE account_id = $1 ORDER BY id",
+    )
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_used_link_marks_its_own_audit_entry() {
+    let fx = Fixture::new().await;
+    let alice = alice(&fx).await;
+    link(&fx).await;
+    // The second link comes from a host whose clock is behind.
+    let url = fx
+        .bootstrap()
+        .issue_recovery_link("alice", fx.clock.now() - time::Duration::minutes(5))
+        .await
+        .unwrap();
+    let path = url.strip_prefix("https://home.example").unwrap();
+    let used = call(&fx, Method::POST, path).await;
+    assert_eq!(used.status(), StatusCode::SEE_OTHER);
+    assert_eq!(used_entries(&fx, alice).await, [false, true]);
+}
+
+#[tokio::test]
+async fn a_link_from_before_the_update_still_marks_its_audit_entry() {
+    let fx = Fixture::new().await;
+    let alice = alice(&fx).await;
+    let path = link(&fx).await;
+    // Until then the entry had an ID of its own.
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.recovery_audit SET id = $2 WHERE account_id = $1")
+        .bind(alice)
+        .bind(uuid::Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    call(&fx, Method::POST, &path).await;
+    assert_eq!(used_entries(&fx, alice).await, [true]);
+}

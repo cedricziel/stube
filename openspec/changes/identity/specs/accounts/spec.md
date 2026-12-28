@@ -517,31 +517,96 @@ When a person who had to add a sign-in method has added it and has no unused rec
 
 ### Requirement: Admin-issued account recovery
 
-An instance admin SHALL be able to issue a one-time recovery link for another account, valid 24 hours. This lets the admin take over that account, and the spec accepts it as the price of family-run recovery. Using the link revokes all sessions, refresh families, PATs, app passwords, passkeys, password, TOTP, recovery codes and federated links of the account, then requires a new credential. An audit entry is visible to the account and to the owners and admins of its households.
+An instance admin SHALL be able to make a one-time recovery link for another active person with `POST /api/v1/admin/accounts/{id}/recovery-link`, and revoke an unused one with `DELETE`. Each request needs a first-party `instance:admin` token, the account's flag and authentication within 10 minutes. The link follows the rules of `stube admin recovery-link`: once, one hour, replacing an unused one. An owner's or admin's household role SHALL NOT be enough.
+
+#### Scenario: Used, expired, replaced or revoked link
+
+- **WHEN** a link is opened after it was used, after an hour, after a newer one was made or after it was revoked
+- **THEN** the response is 404 with the generic invalid-link page and nothing changes
+
+#### Scenario: Not an instance admin
+
+- **WHEN** a member, a household owner or admin, a third-party client, or an account whose flag was cleared calls either route
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and no link is made or revoked
+
+#### Scenario: Without step-up
+
+- **WHEN** the admin's authentication is older than 10 minutes
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required` and no link is made or revoked
+
+#### Scenario: Unknown or disabled account
+
+- **WHEN** the ID names no active person
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Nothing to revoke
+
+- **WHEN** an admin revokes a link that was used or revoked, has expired or never existed
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+### Requirement: Power of a recovery link
+
+A recovery link SHALL let whoever opens it take over the account. Continuing ends the account's browser sessions and refresh families and starts a restricted session, which becomes a full one once it adds a passkey or sets a new password and authenticator. Passkeys, an unreplaced password, recovery codes, app passwords, access tokens and linked identities stay, so clients that use them stay connected. The spec accepts this for family-run recovery; the ended sign-ins tell the owner.
 
 #### Scenario: Recovery link used
 
-- **WHEN** the account holder opens a valid recovery link and enrolls a new passkey
-- **THEN** all previous credentials, recovery codes, federated links and tokens are invalid and the new passkey signs in
+- **WHEN** an instance admin makes a link and the person continues from it
+- **THEN** every earlier sign-in of the account has ended, the new session can only add a sign-in method, and the audit entry has `used_at`
+
+### Requirement: No web recovery link for administrators
+
+Both routes SHALL refuse an account that administers the instance, the caller's own included, so no admin can make or cancel another's link; its link comes only from the server host. A link made on the web SHALL stop working when its account becomes an instance admin, or when its maker is disabled, deleted or loses the flag.
+
+#### Scenario: Another administrator or oneself
+
+- **WHEN** either route names an instance admin, also one with an unused link from the server host
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict`, its detail points to the server host, and that link still works
+
+#### Scenario: Rights change while a link waits
+
+- **WHEN** the person becomes an instance admin, or the admin who made the link loses the flag
+- **THEN** opening the link answers 404 and nothing changes
+
+### Requirement: Recovery link secrecy
+
+The server SHALL store only the link's hash and send the link once, with `Cache-Control: no-store`. It ignores `Idempotency-Key` and writes no replay record. No log, listing, audit entry or problem contains the link. No MCP tool exists: `/mcp` tokens never carry `instance:admin`, and credentials stay away from models.
+
+#### Scenario: Retried request
+
+- **WHEN** the request is repeated with the same `Idempotency-Key`
+- **THEN** a new link is made, the first one no longer works, and nothing was stored under the key
+
+#### Scenario: Model asks for a link
+
+- **WHEN** an MCP client lists the tools, or calls `/mcp` with an `instance:admin` token
+- **THEN** there is no recovery tool, and the token is refused with 401
+
+### Requirement: Recovery audit
+
+Each link made SHALL leave its own audit entry with who made it, for whom, when, and when that link was used, which the owners and admins of the person's households read, and a server-log warning naming both accounts by ID.
 
 #### Scenario: Recovery is visible to household owners
 
-- **WHEN** an admin issues a recovery link for a member of household H
-- **THEN** H's owners and admins see an audit entry naming the admin, the account and the time in `GET /api/v1/household/audit/recoveries`
+- **WHEN** an admin makes a recovery link for a member of household H
+- **THEN** H's owners and admins see an audit entry naming the admin, the account and the time, without the link, in `GET /api/v1/household/audit/recoveries`
 
 #### Scenario: Member cannot read recovery audit
 
 - **WHEN** a `member` of H calls `GET /api/v1/household/audit/recoveries`
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
-#### Scenario: Recovery link reused
+### Requirement: Account list for recovery
 
-- **WHEN** a recovery link that was already used is opened
-- **THEN** the page shows the generic invalid-link message and nothing changes
+`GET /api/v1/admin/accounts` SHALL list the people with an account to an instance admin: `id`, `username`, `display_name`, `status`, `instance_admin`, and `recovery_link_expires_at` while an unused link still works. It SHALL NOT contain households, memberships, credentials or the link.
 
-#### Scenario: Non-admin issues a recovery link
+#### Scenario: A waiting link is visible
 
-- **WHEN** an account without the flag calls `POST /api/v1/admin/accounts/{id}/recovery-link`
+- **WHEN** a link was made for a person and not used
+- **THEN** the person's entry has `recovery_link_expires_at`, and it is null once the link was used, expired or was revoked
+
+#### Scenario: Household owner lists accounts
+
+- **WHEN** a household owner without the instance-admin flag calls it
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
 ### Requirement: Host-issued recovery link

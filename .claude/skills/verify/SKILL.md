@@ -189,7 +189,7 @@ grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$work/login-header
 test -n "$(find "$work/data/setup-token" -perm 600)"
 curl -sf -o /dev/null "http://127.0.0.1:$port/setup?token=$(cat "$work/data/setup-token")"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/setup?token=wrong" | grep -q '^404$'
-# A recovery link comes only from `stube admin recovery-link`: an unknown one is a page,
+# A recovery link comes from `stube admin recovery-link` or Admin: an unknown one is a page,
 # never a cookie.
 curl -s -D "$work/recover-headers" -o /dev/null -X POST -H "Origin: http://127.0.0.1:$port" "http://127.0.0.1:$port/recover/wrong"
 head -n1 "$work/recover-headers" | grep -q ' 404'
@@ -208,6 +208,11 @@ curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login/federated/u
 curl -s -D "$work/h" -o /dev/null "http://127.0.0.1:$port/account/link/idp"
 grep -qi '^location: /login' "$work/h"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/identity-providers" | grep -q '^401$'
+# Listing accounts, and making or revoking a recovery link, needs an instance administrator.
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/accounts" | grep -q '^401$'
+for method in POST DELETE; do
+  curl -s -o /dev/null -w '%{http_code}' -X "$method" "http://127.0.0.1:$port/api/v1/admin/accounts/019f0000-0000-7000-8000-000000000001/recovery-link" | grep -q '^401$'
+done
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/me/federated-identities" | grep -q '^401$'
 # The sign-in pages serve their own typeface.
 curl -sf -D "$work/font-headers" -o /dev/null "http://127.0.0.1:$port/static/fonts/atkinson-hyperlegible-next-latin.woff2"

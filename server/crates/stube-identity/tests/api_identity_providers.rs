@@ -1,19 +1,14 @@
 //! `/api/v1/admin/identity-providers`: instance admins manage the sign-in
 //! providers; nobody else does, and no answer carries the client secret.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "test helpers outside #[test] functions fail loudly on setup errors"
-)]
-
 pub mod common;
 
 use common::Fixture;
-use common::api::Api;
+use common::api::{Api, instance_admin};
 use common::upstream::{MockUpstream, UPSTREAM_CLIENT, UPSTREAM_ISSUER, UPSTREAM_SECRET};
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
-use stube_sdk::{Principal, Role};
+use stube_sdk::Role;
 
 const PATH: &str = "/admin/identity-providers";
 
@@ -23,21 +18,6 @@ async fn admin_api(f: &Fixture) -> Api {
             .with_federation(f.federation(&MockUpstream::new())),
     )
     .await
-}
-
-/// An account with the instance admin flag set to `flag`, holding an
-/// `instance:admin` token.
-async fn admin(f: &Fixture, username: &str, flag: bool) -> Principal {
-    let account = f.account(username).await;
-    let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.accounts SET instance_admin = $2 WHERE id = $1")
-        .bind(account)
-        .bind(flag)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    f.principal(account, None, &["openid", "instance:admin"])
 }
 
 fn body() -> Value {
@@ -66,7 +46,7 @@ fn settings() -> Value {
 async fn provider_secret_never_returned() {
     let f = Fixture::new().await;
     let api = admin_api(&f).await;
-    let admin = admin(&f, "ada", true).await;
+    let admin = instance_admin(&f, "ada", true).await;
 
     let created = api
         .send(&admin, Method::POST, PATH, Some(body()), &[])
@@ -122,7 +102,7 @@ async fn non_admin_gets_403() {
         &["openid", "core:read", "core:write", "core:admin"],
     );
     // A token issued before the account lost the flag.
-    let former = admin(&f, "fred", false).await;
+    let former = instance_admin(&f, "fred", false).await;
 
     for principal in [&owner, &former] {
         let one = format!("{PATH}/{}", uuid::Uuid::now_v7());
@@ -144,7 +124,7 @@ async fn non_admin_gets_403() {
 async fn change_without_recent_authentication_needs_step_up() {
     let f = Fixture::new().await;
     let api = admin_api(&f).await;
-    let admin = admin(&f, "ada", true).await;
+    let admin = instance_admin(&f, "ada", true).await;
     f.clock.advance(time::Duration::minutes(11));
 
     let refused = api
@@ -159,7 +139,7 @@ async fn change_without_recent_authentication_needs_step_up() {
 async fn unreachable_issuer_is_a_validation_problem() {
     let f = Fixture::new().await;
     let api = admin_api(&f).await;
-    let admin = admin(&f, "ada", true).await;
+    let admin = instance_admin(&f, "ada", true).await;
     let mut new = body();
     new["issuer"] = json!("https://missing.example");
     let refused = api.send(&admin, Method::POST, PATH, Some(new), &[]).await;

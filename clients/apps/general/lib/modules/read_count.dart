@@ -1,35 +1,39 @@
 import 'package:flutter/foundation.dart';
 
-/// What the Photos tab counts as new: albums, as the Albums button in Photos.
+/// A count read from the server, shown on the Photos tab and on the notifications bell.
 ///
-/// The app reads it itself, at most once a minute, and takes what open Photos
-/// pages report in between.
-final class PhotosTabCount extends ValueNotifier<int> {
+/// The last count stays when a read fails.
+final class ReadCount extends ValueNotifier<int> {
   /// Creates an empty count.
-  PhotosTabCount({this.now = DateTime.now}) : super(0);
+  ReadCount({this.now = DateTime.now}) : super(0);
 
   /// The clock the minute is measured on; it goes on while the app sleeps.
   final DateTime Function() now;
 
   DateTime? _readAt;
   int _reports = 0;
+  int _reads = 0;
   int _run = 0;
   bool _disposed = false;
 
-  /// Takes what [read] answers, unless a read was begun less than a minute ago.
-  /// A report or [clear] while it runs outdates its answer. A null answer is a
+  /// Takes what [read] answers. With [throttled], not when a read was begun less than a minute
+  /// ago. A report, [clear] or a later read while it runs outdates its answer. A null answer is a
   /// read that failed: the count stays and the next call reads again.
-  Future<void> refresh(Future<int?> Function() read) async {
+  Future<void> refresh(
+    Future<int?> Function() read, {
+    bool throttled = true,
+  }) async {
     final at = now();
     if (_readAt case final last?
-        when at.difference(last) < const Duration(minutes: 1)) {
+        when throttled && at.difference(last) < const Duration(minutes: 1)) {
       return;
     }
     _readAt = at;
     final run = _run;
     final reports = _reports;
+    final turn = ++_reads;
     final count = await read();
-    if (_disposed || run != _run) return;
+    if (_disposed || run != _run || turn != _reads) return;
     if (count == null) {
       _readAt = null;
       return;
@@ -37,7 +41,7 @@ final class PhotosTabCount extends ValueNotifier<int> {
     if (reports == _reports) value = count;
   }
 
-  /// What a Photos page counted; null is nothing.
+  /// What a page counted itself; null is nothing.
   void report(int? count) {
     _reports++;
     value = count ?? 0;
