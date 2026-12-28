@@ -41,7 +41,7 @@ An entry that is encrypted, is a link, has an unsafe path, or claims to unpack o
 
 ### Requirement: Pictures find their details
 
-The client SHALL match a picture and its JSON file across cut-off names, counters, edited copies, Live Photo videos and ZIP parts, as in design D3. A picture without a certain match SHALL be imported and listed as needing attention. It SHALL NOT get another picture's details.
+The client SHALL match a picture and its JSON file across cut-off names, counters, edited copies, Live Photo videos and ZIP parts, as in design D3. A picture without a certain match SHALL be imported and listed as needing attention. It SHALL NOT get another picture's details, nor be left out because another picture is in the trash. Where a name in the export is cut off, the title inside the JSON file SHALL agree with the picture's name.
 
 #### Scenario: Counter
 
@@ -52,6 +52,30 @@ The client SHALL match a picture and its JSON file across cut-off names, counter
 
 - **WHEN** two pictures fit one cut-off JSON name and its title decides for neither
 - **THEN** both are imported without details and listed
+
+#### Scenario: The details of a missing picture
+
+- **WHEN** a cut-off JSON name fits only one picture, but its title names another picture, which is trashed and missing from the selection
+- **THEN** the picture is imported without details and listed
+
+#### Scenario: Two originals
+
+- **WHEN** a folder holds `IMG_1.HEIC`, `IMG_1.JPG` and `IMG_1-edited.JPG`
+- **THEN** the edited copy gets the details of `IMG_1.JPG`
+
+### Requirement: Parts are one export
+
+The same path in several ZIP parts SHALL count as one picture with the details of all parts. An album SHALL keep its title when parts are imported one at a time. Files a Mac adds to a ZIP (`__MACOSX/` and `._*`) SHALL be left out.
+
+#### Scenario: One path in two parts
+
+- **WHEN** two ZIP parts hold the same picture, and its JSON file, which says `trashed`, is in one of them
+- **THEN** neither copy is imported
+
+#### Scenario: Two albums with one title
+
+- **WHEN** the parts with the folders `Holiday` and `Holiday(1)`, both titled "Holiday", are imported one at a time
+- **THEN** they become the albums "Holiday" and "Holiday (2)", in either order
 
 ### Requirement: Preview before import
 

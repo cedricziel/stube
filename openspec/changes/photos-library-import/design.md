@@ -17,7 +17,7 @@ The export is on the person's computer. The browser opens it and sends ordinary 
 A source is a path, a size and a way to read the bytes. Two inputs give sources:
 
 - A folder chosen with the folder picker, by its relative paths.
-- One or more ZIP files, read in place through their directory. Nothing is extracted to disk. Parts are merged by path, so a JSON file in one part finds its picture in another.
+- One or more ZIP files, read in place through their directory. Nothing is extracted to disk. Parts are merged by path, so a JSON file in one part finds its picture in another. Pictures of one path and size in several parts are one picture, and JSON files of one path are one description: when any of them says `trashed`, no copy is imported. Pictures of one path but different sizes are different pictures, and each takes only the details from its own part.
 
 The export is untrusted. An entry is refused, listed as needing attention and never read when it is encrypted, a link, has an absolute path or a `.`, `..`, empty or backslash segment or a control character, lies deeper than 32 folders, or claims to unpack to more than 200 times its packed size plus 1 MiB. Unpacking stops at the size the entry claims. A JSON file above 1 MiB is not read. A selection above 500,000 entries is refused. A ZIP that cannot be read is named, and the others go on.
 
@@ -31,9 +31,9 @@ Within one folder, after NFC normalization, the first rule that gives exactly on
 
 1. The JSON name without `.json` is the picture's full name.
 2. The same after removing `.supplemental-metadata` or a cut-off part of it, and moving a counter: `IMG_1.JPG(2).json` and `IMG_1.JPG.supplemental-metadata(2).json` belong to `IMG_1(2).JPG`.
-3. Names in exports are cut at about 46 characters. A JSON name of at least 40 characters that begins the picture's name, or the other way round, matches when the counters agree. When several do, the `title` inside must decide, or nothing matches.
+3. Names in exports are cut at about 46 characters. A JSON name of at least 40 characters that begins the picture's name, or the other way round, matches when the counters agree and the `title` inside, the picture's name before the export, agrees with the picture. That holds for a single candidate too: its own JSON file may be in a missing part, and a wrong match would give it another picture's date or drop it as trashed. A title agrees when type and name are equal, or when the picture's name was cut (46 characters or more) and begins the title. A `_` in the picture's name stands for any character that is not a letter or digit in ASCII. Only a JSON file without a title may match by name alone. When several pictures agree, nothing matches.
 
-A picture left without JSON takes that of its original when its name is the original's plus a known edited suffix, such as `-edited` or `-bearbeitet`. A video takes that of the photo with the same stem, because the two are a Live Photo. Identical bytes in another folder lend their details as well.
+A picture left without JSON takes that of its original when its name is the original's plus a known edited suffix, such as `-edited` or `-bearbeitet`. When several originals share the stem, the one of the same kind and type counts. A video takes that of the photo with the same stem, because the two are a Live Photo. When several still fit and their details differ, or one has none, nothing is taken. Identical bytes in another folder lend their details as well.
 
 A picture still without details is imported and listed as needing attention. A JSON file without a picture is listed too: a part of the export is probably missing.
 
@@ -41,11 +41,11 @@ A picture still without details is imported and listed as needing attention. A J
 
 A folder with folder JSON is an album with that title. A folder without one that holds pictures is an album named like the folder, unless the name is a year folder ("Photos from 2019" in any of the known languages, or any name without folder JSON that starts or ends with a year), an archive or trash folder, or the folder only contains the others. A title that matches the year-folder pattern is no album either.
 
-Two folders with one title become two albums, `Title` and `Title (2)`, in path order.
+Exports number the folders of albums with one title: `Holiday`, `Holiday(1)`. The second becomes the album `Holiday (2)`, whether or not the first is in the selection, so parts imported one at a time do not mix the two. Other folders with one title are numbered in path order. Their number can depend on the parts chosen, and the preview says when an album will be added to one the person has.
 
 ### D5: What is left out
 
-Items whose JSON says `trashed`, and those in a trash folder, are skipped. Archived items are imported like any other. The preview says both. Other files, such as HTML pages, are left out and listed. Pictures and videos of a type Photos does not index are saved to the same folder in Files and need attention.
+Items whose JSON says `trashed`, and those in a trash folder, are skipped. Archived items are imported like any other. The preview says both. Other files, such as HTML pages, are left out and listed. So is what a Mac adds to a ZIP, `__MACOSX/` and `._` files, which are named like pictures and hold none. Pictures and videos of a type Photos does not index are saved to the same folder in Files and need attention.
 
 ### D6: Preview
 

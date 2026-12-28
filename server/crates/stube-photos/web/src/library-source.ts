@@ -8,6 +8,8 @@ import { BlobReader, ZipReader, type FileEntry } from "@zip.js/zip.js/index-nati
 export interface Source {
   /** `/`-separated, NFC, without unsafe segments. */
   readonly path: string;
+  /** Which ZIP it came from; 0 for loose files. Two parts can hold the same path. */
+  readonly part: number;
   readonly size: number;
   /** The file's own date, in milliseconds; in a ZIP usually the day of the export. */
   readonly modified: number;
@@ -86,6 +88,7 @@ export async function readSelection(files: readonly File[], signal: AbortSignal)
   const count = (): void => {
     if (sources.length + refused.length >= MAX_ENTRIES) throw new TooManyEntries();
   };
+  let part = 0;
   for (const file of files) {
     signal.throwIfAborted();
     // A ZIP inside a chosen folder is a part too: people often keep them together.
@@ -96,12 +99,14 @@ export async function readSelection(files: readonly File[], signal: AbortSignal)
       else
         sources.push({
           path,
+          part: 0,
           size: file.size,
           modified: file.lastModified,
           open: () => Promise.resolve(file),
         });
       continue;
     }
+    const from = (part += 1);
     // Closing the reader would only drop its state; entries are read later, on demand.
     // One bad name may not cost the whole part, so names are judged here, one by one.
     const reader = new ZipReader(new BlobReader(file), {
@@ -119,6 +124,7 @@ export async function readSelection(files: readonly File[], signal: AbortSignal)
         else
           sources.push({
             path,
+            part: from,
             size: entry.uncompressedSize,
             modified: entry.lastModDate.getTime(),
             open: (reading) => unpack(entry, reading),
