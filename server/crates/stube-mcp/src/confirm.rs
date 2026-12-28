@@ -238,6 +238,24 @@ pub struct Request<'a> {
     /// Whether the call only repeats a stored result. It changes nothing, so the person is
     /// not asked again, but the approval still has to cover it.
     pub replayed: bool,
+    /// Asks the module what the call changes. Without it, the question names only objects
+    /// with a global ID.
+    pub target: Option<Target<'a>>,
+}
+
+/// Where a question gets the name of an object that no global ID names.
+#[derive(Clone, Copy)]
+pub struct Target<'a> {
+    /// Reaches the module.
+    pub dispatch: &'a dyn crate::pipeline::Dispatch,
+    /// Who calls.
+    pub ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+}
+
+impl std::fmt::Debug for Target<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target").finish_non_exhaustive()
+    }
 }
 
 /// How a client can show a question.
@@ -485,10 +503,13 @@ fn object(id: &GlobalId, summary: Option<&ObjectSummary>) -> String {
     format!("{kind}{by} \"{name}\" ({id})")
 }
 
-/// The question: the tool's title, every object named on its own, then how many each list
-/// holds and its first [`MAX_IDS`], each on its own line.
+/// The question: the tool's title, `own` as the module's word for what is changed, every
+/// object named on its own, then how many each list holds and its first [`MAX_IDS`], each
+/// on its own line. The assistant can put an ID into any text, so with `own` the others only
+/// follow it.
 fn message(
     tool: &ToolSpec,
+    own: Option<String>,
     targets: &Targets,
     summaries: &HashMap<GlobalId, ObjectSummary>,
 ) -> String {
@@ -505,10 +526,13 @@ fn message(
         let what = plural(tool, field, ids);
         format!("{what} ({}): {}", ids.len(), shown.join(", "))
     }));
-    if parts.is_empty() {
-        return format!("{}?", tool.title);
+    let others = parts.join("\n");
+    match (own, parts.is_empty()) {
+        (Some(own), true) => format!("{}: {own}", tool.title),
+        (Some(own), false) => format!("{}: {own}\nAlso named: {others}", tool.title),
+        (None, true) => format!("{}?", tool.title),
+        (None, false) => format!("{}: {others}", tool.title),
     }
-    format!("{}: {}", tool.title, parts.join("\n"))
 }
 
 /// The form that asks `message`.
@@ -768,6 +792,21 @@ impl Confirm {
             );
         }
         let targets = Targets::of(request.args);
+        let own = match request.target {
+            Some(Target { dispatch, ctx }) => {
+                let action = &request.tool.action;
+                dispatch
+                    .target(request.owner, action, ctx, request.args)
+                    .await
+            }
+            None => None,
+        };
+        let own = own.map(|name| {
+            harmless(&name).map_or_else(
+                || "something without a readable name".to_owned(),
+                |name| format!("\"{name}\""),
+            )
+        });
         let readable: Vec<GlobalId> = targets
             .single
             .iter()
@@ -790,7 +829,7 @@ impl Confirm {
                 })
         };
         let summaries = found.into_iter().map(|s| (s.id.clone(), s)).collect();
-        message(request.tool, &targets, &summaries)
+        message(request.tool, own, &targets, &summaries)
     }
 
     /// Whether a call would still be let in after its person said yes, which may be minutes

@@ -62,6 +62,19 @@ impl Dispatch for McpDispatch {
         })
     }
 
+    fn target<'a>(
+        &'a self,
+        owner: &'a str,
+        action: &'a str,
+        ctx: &'a dyn ToolCallCtx,
+        args: &'a Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        match self.modules.get(owner) {
+            Some(module) => module.call_target(ctx, action, args),
+            None => Box::pin(async { None }),
+        }
+    }
+
     fn call<'a>(
         &'a self,
         owner: &'a str,

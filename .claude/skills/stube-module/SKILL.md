@@ -129,6 +129,12 @@ exclude `replace` from both the tool schema and its input type.
 
 ### Requiring confirmation for each MCP call
 
+The approval question names objects by their global IDs. When the arguments of a tool
+name an object only by a module-local ID or a protocol name, implement
+`Module::call_target` (contract 1.26): return its name, read with the caller's own
+authorization, or the reference in the arguments when they may not read it. The question
+shows it first, whatever IDs the other arguments hold.
+
 Use `ToolSpecBuilder::always_confirm()` (module contract 1.22) when a person
 must approve the exact arguments even after allowing unattended writes.
 Stube refuses the call if the client cannot ask. Keep annotations and
