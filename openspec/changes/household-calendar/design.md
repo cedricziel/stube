@@ -9,8 +9,8 @@ capabilities in use. No SDK or module contract change is needed.
 ## Goals / Non-Goals
 
 One household collection, with the same rights for every current non-guest
-member. No personal collection in Stube. Never scan device calendars or copy
-a mixed calendar into the household. Start with one weekly series per file.
+member. This change has no personal collection; `member-calendars` adds one beside
+it. Never scan device calendars or copy a mixed calendar into the household. Start with one weekly series per file.
 Support multiple independent resources so importing never replaces a neighbour.
 
 ## Decisions
@@ -38,7 +38,7 @@ Support multiple independent resources so importing never replaces a neighbour.
    Document a ParityExemption for transport discovery and sync. Content
    operations share the REST/MCP service. Recheck access on every request.
    Start with full refresh and ETags. Limit new series to 2,000 per household
-   so a full listing always fits. Do not advertise incremental sync.
+   so a full listing always fits (`member-calendars` raises this for each calendar). Do not advertise incremental sync.
    A visibility change advances the core ACL epoch and forces resync.
 
 ## Risks / Trade-offs
@@ -52,6 +52,9 @@ actual requests before claiming compatibility. A member can keep an already
 downloaded copy after leaving. Revocation prevents future access.
 
 ## Initial file profile
+
+This profile is replaced by `member-calendars` group 1, which accepts the events
+that calendar programs write. The rest of this section describes the first version.
 
 The local check and import reader share the pure stube-ical helper. Start
 with the two drill files' explicit VTIMEZONE, zoned start and end, uppercase

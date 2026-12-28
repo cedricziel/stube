@@ -19,11 +19,10 @@ const school = {
   phone: null,
 };
 function mount(fetch: typeof window.fetch) {
-  const ctx = createTestContext();
-  const { container } = render(Root, {
-    ctx: { ...ctx, api: { ...ctx.api, fetch } },
-  });
-  return { view: within(container), container };
+  const base = createTestContext();
+  const ctx = { ...base, api: { ...base.api, fetch } };
+  const { container } = render(Root, { ctx });
+  return { view: within(container), container, ctx };
 }
 test("finds shared numbers and clears on denial", async () => {
   const fetch = vi
@@ -147,4 +146,36 @@ test("expired retry checks the list without creating a duplicate", async () => {
   expect(
     fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
   ).toHaveLength(1);
+});
+
+test("connect_a_phone_opens_settings", async () => {
+  const { view, ctx } = mount(() => Promise.resolve(pageOf(shop)));
+  await fireEvent.click(await view.findByText("Connect a phone"));
+  expect(ctx.calls.openModule).toEqual([
+    {
+      moduleId: "system:settings",
+      path: "/app-passwords?connect=contacts",
+    },
+  ]);
+  // A host that cannot open Settings says where to go instead.
+  ctx.openModule = () => Promise.reject(new Error("unavailable"));
+  await fireEvent.click(view.getByText("Connect a phone"));
+  await vi.waitFor(() => {
+    expect(ctx.calls.toast[0]?.message).toContain("Settings on the web");
+  });
+  // At the window limit the desktop already said why.
+  ctx.calls.toast.length = 0;
+  ctx.openModule = () =>
+    Promise.reject(new DOMException("limit", "QuotaExceededError"));
+  await fireEvent.click(view.getByText("Connect a phone"));
+  await Promise.resolve();
+  expect(ctx.calls.toast).toEqual([]);
+});
+
+test("connect_a_phone_needs_access", async () => {
+  const { view } = mount(() =>
+    Promise.resolve(new Response(null, { status: 403 })),
+  );
+  await view.findByRole("alert");
+  expect(view.queryByText("Connect a phone")).toBeNull();
 });

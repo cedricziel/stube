@@ -323,8 +323,8 @@ enum PhotosBackupPhase {
 
 /// How far the run in progress is.
 final class PhotosBackupProgress {
-  /// A run that has sent [doneItems] of [totalItems] ([totalItems] is null while the run is
-  /// still reading the library, so the total is not known). [doneBytes] of [totalBytes] are the
+  /// A run that has sent [doneItems] of [totalItems] ([totalItems] is null until the library was
+  /// listed, so the total is not known). [doneBytes] of [totalBytes] are the
   /// sizes of the items made done and of all the run's items. [currentName] is the item under
   /// way and [currentBytesSent] of [currentBytesTotal] its bytes, when known.
   const PhotosBackupProgress({
@@ -342,7 +342,8 @@ final class PhotosBackupProgress {
   /// Those of [endedItems] that failed.
   final int failedItems;
 
-  /// Items of this run that will not be sent in it: failed, or never taken by the server.
+  /// Items of this run that will not be sent in it: failed, unreadable, or never taken by the
+  /// server.
   final int endedItems;
 
   /// Items still to go, or null while the total is not known.
@@ -351,16 +352,17 @@ final class PhotosBackupProgress {
     null => null,
   };
 
-  /// Items sent in this run.
+  /// Items sent in this run, or found on the server already.
   final int doneItems;
 
-  /// Items in this run, or null while the run has not read the whole library yet.
+  /// Items in this run, or null while the run has not listed the library yet or finds nothing to
+  /// do.
   final int? totalItems;
 
   /// Bytes of the items made done in this run. An item under way adds nothing until it is done.
   final int doneBytes;
 
-  /// Bytes of all items of this run, or null while [totalItems] is not known.
+  /// Bytes of all items of this run, or null until the whole library has been read.
   final int? totalBytes;
 
   /// The file the run is sending now.

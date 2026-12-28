@@ -147,6 +147,19 @@
       if (current === generation) status = "failed";
     }
   }
+  /** Settings owns app passwords, so this window never handles one. */
+  function connectPhone() {
+    ctx
+      .openModule("system:settings", "/app-passwords?connect=contacts")
+      .catch((error: unknown) => {
+        // The host already told the person about its window limit.
+        if ((error as Error).name === "QuotaExceededError") return;
+        ctx.toast(
+          "Open Settings on the web and choose App passwords and tokens.",
+          { kind: "error" },
+        );
+      });
+  }
   onMount(() => {
     ctx.signal.addEventListener("abort", clear);
     let focused = ctx.window.focused;
@@ -171,6 +184,12 @@
 <section bind:this={section} aria-label="Household contacts">
   <header>
     <h2>Contacts</h2>
+    {#if status === "ready" && editing === undefined}<Button
+        variant="quiet"
+        onclick={connectPhone}
+      >
+        Connect a phone
+      </Button>{/if}
     {#if status !== "denied" && !saving}<Button onclick={() => void refresh()}>
         Refresh
       </Button>{/if}

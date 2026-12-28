@@ -433,6 +433,55 @@ async fn rows(fx: &Fixture, module: &str) -> Vec<(Option<AccountId>, Value)> {
     rows
 }
 
+const FILES_SETTINGS: &str = "/api/v1/settings/files/household";
+
+#[tokio::test]
+async fn a_member_cannot_turn_scan_reading_off() {
+    let fx = fixture().await;
+
+    let refused = send(
+        &fx,
+        Method::PATCH,
+        FILES_SETTINGS,
+        "bob",
+        &[],
+        Some(json!({"read_scans": false})),
+    )
+    .await;
+
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(rows(&fx, "files").await, vec![]);
+}
+
+#[tokio::test]
+async fn a_repeated_switch_is_the_same() {
+    let fx = fixture().await;
+    let off = || async {
+        send(
+            &fx,
+            Method::PATCH,
+            FILES_SETTINGS,
+            "alice",
+            &[],
+            Some(json!({"read_scans": false})),
+        )
+        .await
+    };
+
+    let first = off().await;
+    let second = off().await;
+
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!((second.status, &second.body), (first.status, &first.body));
+    assert_eq!(
+        rows(&fx, "files").await,
+        vec![(
+            None,
+            json!({"read_scans": false, "trash_retention_days": 30})
+        )]
+    );
+}
+
 #[tokio::test]
 async fn member_patches_own_account_settings() {
     let fx = fixture().await;

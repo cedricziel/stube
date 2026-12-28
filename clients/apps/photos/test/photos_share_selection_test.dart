@@ -203,7 +203,9 @@ void main() {
     await select(tester, [1, 2]);
 
     await share(tester);
+    await waitFor(tester, find.text('2 selected'));
 
+    expect(sharer.sheets, hasLength(1));
     expect(find.text('2 selected'), findsOneWidget);
   });
 

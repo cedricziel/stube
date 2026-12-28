@@ -55,6 +55,8 @@ final class _CountingKeeper implements RunKeeper {
     required int? total,
     int bytes = 0,
     int? bytesTotal,
+    String? words,
+    int? bar,
   }) async {}
 
   @override

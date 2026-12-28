@@ -5,7 +5,13 @@
     removable = false,
     bottom = false,
     filled = false,
-  }: { removable?: boolean; bottom?: boolean; filled?: boolean } = $props();
+    locked = false,
+  }: {
+    removable?: boolean;
+    bottom?: boolean;
+    filled?: boolean;
+    locked?: boolean;
+  } = $props();
   let open = $state(false);
   let shown = $state(true);
   let page = $state(false);
@@ -18,6 +24,7 @@
     title="Rename folder"
     description="Names must be unique."
     placement={bottom ? "bottom" : "center"}
+    {locked}
   >
     <input aria-label="Name" />
     {#snippet actions()}

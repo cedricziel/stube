@@ -58,6 +58,7 @@ final class WebModuleMount extends ChangeNotifier {
     required this.onAuthenticationFailure,
     this.openProgress,
     this.saveDialog,
+    this.onConnectPhone,
     this.isBusy,
   }) : expectedHouseholdId = session.tokens.household;
 
@@ -96,6 +97,9 @@ final class WebModuleMount extends ChangeNotifier {
 
   /// Where `ctx.objects.save` puts a file the person chose; null answers it `unavailable`.
   final SaveDialog? saveDialog;
+
+  /// Shows how to connect a phone to [moduleId] and answers whether it did; null leaves `ctx.openModule` unavailable.
+  final bool Function()? onConnectPhone;
 
   /// Whether the module is running a task that a new page would end, such as an upload it
   /// reports through `ctx.progress`; null means it never is.
@@ -398,6 +402,17 @@ final class WebModuleMount extends ChangeNotifier {
       },
       onToast: (message, kind) {
         if (_live(run)) onToast(message, kind);
+      },
+      openModule: (id, path) {
+        final connect = onConnectPhone;
+        // The one place outside its own page that a hosted module may open.
+        if (connect == null ||
+            !_live(run) ||
+            id != 'system:settings' ||
+            path != '/app-passwords?connect=$moduleId') {
+          return false;
+        }
+        return connect();
       },
       resolveObjects: resolve,
       saveObject: saver?.save,

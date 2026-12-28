@@ -171,6 +171,11 @@ final class StageStopped extends StagePassOutcome {
 /// uploader can take it. It must not throw: an error from it ends the pass like any failure of the
 /// source.
 ///
+/// [onCounted] is told, once the library was listed and before anything is read, which resources
+/// this pass will take a turn on. [onPassed] is told of each one the pass is done with and did not
+/// hand over (read in vain, already backed up, adopted, left waiting), with the tally so far.
+/// Neither may throw.
+///
 /// **Continuing a folder.** With [continued] (mobile-apps 17.2) the device's folder must be
 /// [ContinuedFolder.folderId] ([ContinueRefused] before anything is read otherwise), and a
 /// resource whose fresh hash the folder holds is not handed over: its row becomes `done`,
@@ -200,6 +205,8 @@ Future<StagePassOutcome> stageBackup({
   required Future<int> Function() freeBytes,
   required Future<void> Function(StagedBackupItem item) onStaged,
   Future<void> Function(AssetKey key)? onUploading,
+  void Function(List<AssetKey> due)? onCounted,
+  void Function(AssetKey key, StageCounts counts)? onPassed,
   Future<void>? cancel,
   ContinuedFolder? continued,
   Future<Set<String>?> Function()? sharedStillThere,
@@ -234,6 +241,16 @@ Future<StagePassOutcome> stageBackup({
     }
   }
 
+  if (scan is ScanCompleted) onCounted?.call(scan.summary.due);
+
+  // The resource whose turn it is, until it is handed over or passed.
+  AssetKey? turn;
+  void passed() {
+    final key = turn;
+    turn = null;
+    if (key != null) onPassed?.call(key, counts);
+  }
+
   StageCounts waitingShared(StageCounts counts) => counts.copy(
     waitingForOriginal: counts.waitingForOriginal + 1,
     waitingForShared: counts.waitingForShared + 1,
@@ -249,6 +266,7 @@ Future<StagePassOutcome> stageBackup({
       // the asset's resources, and a library that is up to date needs none.
       Future<LibraryAsset?>? named;
       for (final kind in asset.resources) {
+        passed();
         if (signal.cancelled) return stopped(StageStopReason.cancelled);
         final key = AssetKey(
           deviceId: deviceId,
@@ -258,6 +276,7 @@ Future<StagePassOutcome> stageBackup({
         final row = await ledger.asset(key);
         if (row == null) continue;
         if (row.status != 'pending' && row.status != 'hashing') continue;
+        turn = key;
         final notBefore = row.retryNotBefore;
         if (asset.shared &&
             !retrySharedNow &&
@@ -438,6 +457,7 @@ Future<StagePassOutcome> stageBackup({
                   throw const ContinueRefused(ContinueRefusal.folderNotBound);
                 }
                 counts = counts.copy(staged: counts.staged + 1);
+                turn = null;
                 await onUploading?.call(key);
               case NotDecidable():
                 // recordHash just ran, so this cannot be reached; never keep a copy
@@ -448,6 +468,7 @@ Future<StagePassOutcome> stageBackup({
         }
       }
     }
+    passed();
     return StageFinished(counts);
   } on _HandoverFailed catch (failure) {
     Error.throwWithStackTrace(failure.cause, failure.stack);
