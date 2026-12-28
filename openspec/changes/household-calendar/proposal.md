@@ -10,7 +10,9 @@ phone calendars while their personal appointments stay private.
 ## What Changes
 
 - Give the household one explicitly shared calendar. Members opt in by saving
-  or importing a series there. Leave personal calendars on their devices.
+  or importing a series there. Personal calendars stay on their devices until
+  [`member-calendars`](../member-calendars/proposal.md) adds a private one for
+  each member. That change also replaces the weekly-only event profile.
 - Start with one timed weekly series, its time zone and a moved occurrence.
   Preserve the series and exception together as a portable iCalendar file.
 - Demonstrate a change on phone A and a refresh on phone B across a daylight

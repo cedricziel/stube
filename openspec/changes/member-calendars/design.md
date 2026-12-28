@@ -1,0 +1,354 @@
+# Design
+
+## Context
+
+Calendar stores one iCalendar resource for each row in `m_calendar.events`, exactly
+as it was sent. All rows belong to the household. `stube-ical` accepts one weekly
+series with a count and one moved day. The web fetches every series and expands it
+with `ical.js`. REST lists IDs, reads and replaces. CalDAV has no `DELETE`.
+
+Contacts has the same shape and the same need for a private collection. Decisions
+1 to 5 are the shared design for both modules. The change `member-address-books`
+refers to them and does not repeat them.
+
+## Goals / Non-Goals
+
+Goals: a person can move their real calendar in, use it daily and take it out
+without loss, and private events stay private on every path inside the product.
+Non-goals are in the proposal.
+
+## Decisions: private and shared collections
+
+### 1. A collection decides who can read. An item has no access rule of its own
+
+A collection is a calendar here and an address book in Contacts. Each household has
+one shared collection, and each member has one private collection.
+
+```rust
+AuthzTypeDef::new("calendar")
+    .relation("owner", [S::ACCOUNT])
+    .relation("member", [S::HOUSEHOLD_MEMBERS])   // core/household#edit
+    .permission("view", ["owner", "member"])
+    .permission("edit", ["owner", "member"])
+    .visibility("view")
+```
+
+A private calendar has one `owner` tuple. The shared one has one `member` tuple. The
+type has no `household:manage` term and no share role. So a household owner or admin
+has no path to a private calendar, and nobody can share one by accident.
+
+Each request opens a collection first, through one function that checks `view` or
+`edit`, and then reads items `WHERE calendar_id = …`. Every surface uses that
+function: REST, MCP, CalDAV, import and export. Items get no authorization tuples.
+Their audience is always that of their collection, so tuples for each item would only
+be a second copy that can go wrong.
+
+Alternative: one tuple for each event. Rejected. It adds 20,000 tuples for each
+member and a backfill, and answers no question that the collection does not.
+
+### 2. Existing items are the shared collection
+
+`calendar_id IS NULL` means the household's shared calendar, as Tasks does for its
+original lists. No row is rewritten and no existing event changes its audience.
+
+When someone joins, and when anyone opens Calendar while a calendar is missing, one
+transaction creates the shared calendar and a private one for **every** current member
+except guests, with their tuples. `ON CONFLICT DO NOTHING` on the unique keys makes
+two first requests safe. Creating only the caller's would tell owners and admins, who
+can read the authorization audit, when each person first used Calendar.
+
+Connected phones keep `/dav/calendar/household/` with the same names and ETags. The
+private calendar appears beside it as `/dav/calendar/private/` when the phone next
+looks for calendars. Some phones look only when the account is added again; the
+guide says so.
+
+### 3. Nothing says that a private item exists
+
+- A foreign calendar, a foreign event and an unknown ID get the same
+  `404 urn:stube:problem:not-found`.
+- Uniqueness of UID and resource name is for each collection. Today's
+  household-wide rule would tell one member that another already has that UID.
+- Limits and their `507` count one collection.
+- `GET /calendars` lists only what the caller can read and reports no other number.
+- Calendar emits no CloudEvents and writes no activity, notification or search
+  document. A test asserts that a private write leaves none. A later search source
+  must take its audience from the collection.
+- Logs carry IDs, sizes and counts, never titles, places, notes or file contents.
+- The authorization audit, which household owners and admins can read, shows that a
+  private calendar was created for a member. It is created for everyone at once or on
+  joining (decision 2), so neither the row nor its time says whether that person uses
+  Calendar. Opening Calendar, saving and reading add no row. Leaving and returning
+  add rows only at the moment the membership changes, which the household sees anyway.
+
+An app password, a session or an assistant with `calendar:read` acts for its account
+and so reads that account's private calendar, as `files:read` does for a Home
+folder. The guide says so. Contacts follows the same rule.
+
+What remains outside this promise: whoever runs the server holds the database, the
+backups and the keys, and can read everything with tools outside Stube. The
+privacy text in the product and the guide says this in one sentence. Encryption with
+a key that only the member holds would end server-side time range queries, import
+and phone sync for these events, so it is not offered.
+
+### 4. Moving an item makes a new item
+
+Moving an event deletes it from one calendar and creates it in the other in one
+transaction, with the same bytes and UID, and a new ID, name and ETag. The old ID
+then answers 404 for everyone, including people who had read it while it was shared.
+Each collection reports an ordinary deletion or creation to its own readers, which is
+also what CalDAV clients do. No object changes its audience in place, so the ACL
+epoch does not have to move. Creating or removing a collection's tuples does move it.
+
+The caller needs `edit` on both. Moving to the shared calendar says "Everyone in
+your household except guests will see and can change this". Moving out says "The
+others will no longer see it. Copies on their phones go away at the next refresh."
+The MCP tool uses `always_confirm`, since an assistant must not publish a private
+event on a standing approval. `calendar_import_events` uses it too, on every call: the
+host does not inspect arguments, and an import into the shared calendar can include
+events marked private. The prompt shows the target calendar and whether private
+events are included. A UID that the target already holds is a `409`.
+
+### 5. Leaving, guests and deletion
+
+| What happens | Private collection | Shared collection |
+| --- | --- | --- |
+| Member becomes a guest | The owner keeps full use | No access: 403 for the list, 404 by ID |
+| Guest who never had one | None is created | No access |
+| Member leaves or is removed | Nobody can read it. Kept 30 days | Stays, with what they added |
+| Same account returns within 30 days | It is theirs again | Access again |
+| After 30 days, or the account is deleted | Deleted | Stays |
+| Household is deleted, or the module's data purged | Deleted | Deleted |
+
+A guest keeps their private data, as they keep a Files Home. The core removes a
+former member's tuples in the transaction that ends the membership, so access ends
+at once and does not depend on this module. A subscriber on
+`dev.stube.core.membership.removed` sets `left_at`. `membership.created` clears it and
+writes the `owner` tuple again. `dev.stube.core.account.deleted` deletes the
+collection. A daily job deletes collections whose `left_at` is older than 30 days.
+Handlers are repeatable and act on current state, so a late event is harmless.
+
+Household owners do not receive the collection. This differs from Files, where the
+Home goes to the owners, and is deliberate: here the promise is that only the owner
+ever reads it. A former member who needs their data asks to be let in again within
+the 30 days, then exports it.
+
+This code lives in one file, `collections.rs`, that names no calendar term, so
+that Contacts can move it into the SDK as the second consumer.
+
+## Decisions: events
+
+### 6. Keep bytes, read a projection
+
+The stored text is always the truth. `calcard-next` reads it to answer questions. It
+never writes a stored event. A change made in Stube replaces only the content lines
+of the properties it changes and leaves every other line, its folding and its
+order as it was. `stube-content-lines` finds those lines. It returns the byte range,
+name and parameters of each logical line, unfolds, escapes and folds, and does
+nothing else. Contacts already does this for one phone number.
+
+A stored resource holds one UID and only `VEVENT` and `VTIMEZONE` components, plus
+unknown components, which are kept. It may consist only of changed days without a
+series, which clients write when someone is invited to one day. Refused with
+`valid-calendar-object-resource`, as RFC 4791 section 4.1 requires: a second UID,
+no event, a `METHOD`, tasks and journals. Also refused: more than 1 MiB, nesting
+deeper than 8, more than 20,000 content lines, 2,000 changed days, 5,000 left-out or
+added days, or bytes that are not UTF-8. Embedded addresses are never fetched.
+People listed as invited are kept and never contacted.
+
+An event marked `CLASS:PRIVATE` is kept as sent. In the shared calendar it is as
+visible as any other, and import warns before that happens (decision 10).
+
+### 7. Library: `calcard-next`, with a guard in front
+
+`stube-ical` keeps its place as the only crate that knows the library.
+
+| Candidate | Result |
+| --- | --- |
+| `rrule` 0.14 | Most used. Needs `chrono-tz`, which RUSTSEC-2026-0555 marks unmaintained, so `cargo deny` fails. A rule that repeats every second since 1970 did not finish in 30 s |
+| `icalendar` 0.17 | No repeats without `rrule`. 0.18 is a release candidate without them |
+| `calcard` 0.3 | Archived by its authors. Needs `chrono-tz` |
+| `calcard-next` 4.0 | Its maintained successor. Apache-2.0 or MIT, built on `jiff`, which Stube already uses. Reads iCalendar and vCard. `cargo deny` passes |
+| `occur` 0.2, `kernoid-pim` 0.11 | Built on `jiff`, pass `cargo deny`, each has bounded work. Both are weeks old with almost no users |
+| Our own | Repeat rules with time zones are known for subtle errors. No reason to own them |
+
+Trial on December 27, 2026: 16 sample calendars (clock changes, last Friday, `UNTIL`
+in UTC and as a date, `BYSETPOS`, left-out, added and moved days, floating times, a
+time zone defined only in the file) gave the same days as the independent reader the
+repository already uses in `docs/calendar`. A file with 5,000 events is parsed in
+4 ms. A daily event since 1970 expands in 4 ms.
+
+The same trial showed the gap. The library's limit counts days inside the range
+only, so an event that repeats every minute since 2000 took 2.7 s and one every
+second since 1970 did not finish. `stube-ical` therefore checks each rule before it
+expands it, see decision 8.
+
+Risk: one maintainer. The version is pinned exactly, only `stube-ical` and later
+the vCard helper use it, stored bytes do not depend on it, and the sample calendars
+are a test that a replacement must pass. `chrono` leaves `stube-ical`.
+
+### 8. Bounded work for each request
+
+- Before expanding, estimate the steps from the start of the series to the end of the
+  range. Above 50,000 the event is not expanded. That covers a daily event for 136
+  years. The event is still stored, synced and exported, and its first day is shown
+  with "Repeats too often to show".
+- A range is at most 400 days. Parsing and expanding run off the request threads
+  and stop between resources after 2 seconds or 64 MiB of text.
+- When a bound is hit the answer carries `incomplete: true` with the days found, and
+  the screen says so. An event is never missing in silence.
+- 20,000 events for each calendar. One import file has at most 32 MiB and 50,000
+  components.
+
+`first_start` and `last_end` on each row let the database leave out events outside
+the range. A series without an end has `last_end` null.
+
+### 9. Structured create and change
+
+`POST` and `PATCH` take and return the same fields on both surfaces: `calendar`,
+`title`, `start`, `end`, `repeat`, `location`, `notes`. `start` and `end` are either
+`{"date": "2027-03-21"}` or `{"date_time": "2027-03-21T09:00:00", "time_zone":
+"Europe/Berlin"}`. An all-day `end` is the day after the last, as in RFC 5545; the
+form shows the last day. `repeat` is null or a frequency, an interval, weekdays and an
+end (never, a date or a count). A rule that these fields cannot express is returned
+as `custom` and kept when other fields change.
+
+`POST` requires `calendar`. It has no default, so no client publishes an event by
+leaving a field out. From group 10 on, `PUT /events/{id}` and
+`calendar_put_event` need it too when they create. This breaks older callers with a
+400 on purpose: the alternative is that they publish. Replacing an event does not
+need it.
+
+`PATCH` and `DELETE` need `If-Match`. With `recurrence_id`, the value that
+`GET /occurrences` returned for that day, they act on one day: a change writes one
+changed `VEVENT`, a deletion adds an `EXDATE` and removes a changed day. Without it
+they act on the series. Changing the time or the repeat of a series that has changed
+or left-out days would leave them pointing at nothing. The server refuses with
+`409 urn:stube:problem:calendar:changed-days` and the count, until the request
+says `discard_changed_days: true`. Changing only text keeps them.
+
+The server writes `VTIMEZONE` for any IANA zone from the time zone data in `jiff`: a
+yearly rule where the zone follows one, and single transitions for 20 years where
+it does not. The browser then needs neither the zone table nor `ical.js`.
+
+### 10. Import in two requests, without a staging area
+
+`POST /calendars/{id}/import?dry_run=true` with the file returns the report and
+stores nothing. The same request without `dry_run` does it. The browser holds the
+file between the two. No unconfirmed private file rests on the server and nothing
+needs cleaning up.
+
+The reader groups events by UID and builds one resource for each: the event lines as
+in the file, with the time zones they use. Line ends become CRLF. An event without a
+UID gets one derived from its bytes, so importing the file again does not duplicate
+it. A `METHOD` line is dropped. An import is one transaction: all or nothing.
+
+The report counts events that are new, already there and identical, and already there
+but different, and lists what is left out with the line, the title and a reason:
+tasks and journals, unreadable events, too large, over the limit. Different ones are
+kept as they are in Stube unless the person chooses to replace them. When the target
+is the shared calendar, events marked private or confidential are left out unless the
+person includes them.
+
+The MCP tool takes the text of a file up to 1 MiB, with the same two steps. For more
+it answers `413` and names the web.
+
+### 11. Taking it out again
+
+- `GET /calendars/{id}/export` returns one `.ics` file with every event, which other
+  calendar programs import. Identical time zones appear once. Two different
+  definitions under one name that is not an IANA name are kept apart by renaming the
+  second.
+- The account export contains the caller's private calendar as stored, one file for
+  each event under `calendar/private/`.
+- The household export contains only the shared calendar, as today, and a fixed note
+  that private calendars are left out and each member exports their own. The note
+  does not say whether any exist.
+
+In Hub the file is saved with the system dialog. The page passes the calendar's
+global ID to `ctx.objects.save`, and Hub fetches the file. This needs an
+`ObjectResolver` for `calendar/calendar` and one more object type in Hub's saver.
+
+### 12. Reminders stay with the phone for now
+
+Alarms are stored, synced and exported, so a connected phone rings for them. An alarm
+in the shared calendar rings on every connected phone. Stube itself sends nothing,
+and the form does not offer a reminder; when an event has one, the form says so and
+keeps it. The first later step is a reminder field in the form, which needs no
+server job. Reminders sent by Stube need a job and the notification service and
+only help people without a connected phone.
+
+### 13. Refreshing a large calendar
+
+A full list of 20,000 names and ETags is about 6 MB for each refresh. RFC 6578 lets a
+phone ask what changed. The token wraps the state from `ctx.changes()` for the
+collection, which carries the ACL epoch, so an old one answers the standard
+`valid-sync-token` error and the phone lists again. Deleted names are kept for 30
+days, as long as the change log. The module's change filter lets every ID of a
+collection through, because the caller has just been checked on that collection.
+
+## Data
+
+Schema `m_calendar`, one schema-only migration for each group that needs it:
+
+```sql
+CREATE TABLE calendars (
+    household_id uuid NOT NULL,
+    id uuid NOT NULL,
+    account_id uuid,                -- null: the shared calendar
+    left_at timestamptz,
+    PRIMARY KEY (household_id, id),
+    UNIQUE NULLS NOT DISTINCT (household_id, account_id)
+);
+ALTER TABLE events
+    ADD COLUMN calendar_id uuid,    -- null: the shared calendar
+    ADD COLUMN first_start timestamptz,
+    ADD COLUMN last_end timestamptz,
+    ADD COLUMN indexed boolean NOT NULL DEFAULT false;
+-- UNIQUE (household_id, href) and (household_id, uid) become
+-- UNIQUE NULLS NOT DISTINCT (household_id, calendar_id, href) and (…, uid)
+CREATE TABLE removed_events (household_id uuid, calendar_id uuid, id uuid, href text, removed_at timestamptz, …);
+```
+
+Every table has forced row-level security. A row with `indexed = false` is read in
+every range query until the daily job fills it. At most 2,000 rows can be in that
+state, the old limit for a household.
+
+**Rollback.** Restore the pre-upgrade backup and start the previous binary. Do not
+start the previous binary on the new data: it would treat private events as shared.
+It refuses to start on a migration it does not know, which prevents this. Export
+what was added since the backup first.
+
+**Events.** Emits none. Consumes `dev.stube.core.membership.removed`,
+`dev.stube.core.membership.created` and `dev.stube.core.account.deleted`.
+
+**On disk.** Exports hold RFC 5545 files. Nothing else is written.
+
+**Capabilities.** The manifest adds `events` and `jobs`.
+
+## Problems
+
+| Type | Status | When |
+| --- | --- | --- |
+| `urn:stube:problem:validation` | 400 | Unreadable event, bad range or fields, missing `If-Match` |
+| `urn:stube:problem:forbidden` | 403 | Missing scope, or a guest without a private calendar |
+| `urn:stube:problem:not-found` | 404 | Unknown, foreign or moved calendar or event |
+| `urn:stube:problem:conflict` | 409 | The calendar already holds this UID |
+| `urn:stube:problem:calendar:changed-days` | 409 | The change would lose changed or left-out days |
+| `urn:stube:problem:precondition-failed` | 412 | Someone saved a newer version |
+| `urn:stube:problem:payload-too-large` | 413 | Event or import file above its limit |
+| `urn:stube:problem:insufficient-storage` | 507 | The calendar holds 20,000 events |
+
+CalDAV answers with its own status codes and XML preconditions.
+
+## Risks / Trade-offs
+
+- Phones differ in what they send. Group 1 collects synthetic samples in the shape of
+  common clients. The two-phone check of `household-calendar` stays open until real
+  phones pass, and Calendar stays off by default until then.
+- A person may put a private matter into the shared calendar. New events start in the
+  private calendar, and the form names the audience next to Save.
+- Repeat rules read by two programs can differ at the edges. The sample calendars
+  compare Stube with an independent reader.
+- A series whose later days are changed at once by another client (`RANGE=
+  THISANDFUTURE`) is kept, but Stube shows the change on its first day only and marks
+  the event as "Changed in another app".
