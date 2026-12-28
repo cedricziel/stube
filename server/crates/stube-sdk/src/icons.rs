@@ -50,6 +50,7 @@ pub const NAMES: &[&str] = &[
     "trash",
     "upload",
     "user",
+    "video",
     "warning",
 ];
 

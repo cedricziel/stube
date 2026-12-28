@@ -11,6 +11,7 @@
     selection = "single",
     selected = $bindable([]),
     scrollTop = $bindable(0),
+    initialActiveKey,
     onselectionchange,
     onactivate,
     onpreview,
@@ -35,7 +36,7 @@
   let height = $state(0);
   let width = $state(0);
   // Focus and the range anchor follow their items by key when `items` changes.
-  let activeKey: string | undefined = $state();
+  let activeKey: string | undefined = $state(untrack(() => initialActiveKey));
   /** Where focus was, for when its item disappears. */
   let activeHint = 0;
   let anchorKey: string | undefined;
