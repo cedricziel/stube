@@ -1,6 +1,13 @@
 <script lang="ts">
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, Dialog, Select, TextField } from "@stube/ui";
+  import {
+    Button,
+    Dialog,
+    Select,
+    TextField,
+    tooOldToRepeat,
+    unanswered,
+  } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import {
     base,
@@ -52,11 +59,6 @@
   } = $props();
 
   const uid = $props.id();
-  /** Answers after which nobody knows whether the save was made, or is still made. */
-  const unsure = (status: number) =>
-    [408, 409, 425, 429].includes(status) || (status >= 500 && status !== 507);
-  /** A server forgets a repeated request after a day. This leaves time for delivery. */
-  const REPEATS = 23 * 60 * 60 * 1000;
   let card = $state.raw(untrack(() => first));
   const draftNow = () =>
     card
@@ -273,7 +275,7 @@
     failed = false;
     refused = undefined;
     out = false;
-    if (!card && unconfirmed && Date.now() - unconfirmed.started > REPEATS) {
+    if (!card && unconfirmed && tooOldToRepeat(unconfirmed.started)) {
       // It would make a second contact when the first save had worked.
       unconfirmed = undefined;
       refused =
@@ -340,7 +342,7 @@
       } finally {
         sending = false;
       }
-    } else if (problem && !unsure(status)) {
+    } else if (problem && !unanswered(problem)) {
       unconfirmed = undefined;
       const found = refusalOf(problem, draft);
       problems = found.problems;

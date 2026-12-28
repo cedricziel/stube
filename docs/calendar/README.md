@@ -245,8 +245,9 @@ can have several days. It goes on forever unless **Stops** names a date or a num
 times. **Place** and **Notes** are optional.
 
 Everyone in the household except guests can see and change the event. **Save** adds it
-and shows its day. If the connection drops, **Try again** sends the same event, so it is
-added only once.
+and shows its day. If the connection drops or the server is too busy, **Try again** sends
+the same event, so it is added only once. After a day, the page asks you to look for the
+event in the calendar first.
 
 **Back** returns to the month. If you entered something that is not saved, the page asks
 before it discards it. While a question is open, **Back** closes the question only.

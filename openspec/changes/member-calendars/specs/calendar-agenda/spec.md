@@ -49,6 +49,12 @@ local time. They SHALL name who can see an event before it is saved.
 - **THEN** refreshing in New York shows 04:00, 05:00 and 03:00 with no duplicate
 - **AND** retrying a save with the same Idempotency-Key creates no second revision
 
+#### Scenario: Save without a clear answer
+
+- **WHEN** a save ends without an answer, or with 408, 409 while the first request still runs, 425, 429 or a server error other than 507
+- **THEN** the form keeps what was entered, cannot be edited, and sends only the same request with the same Idempotency-Key again, so that no second event exists
+- **AND** a new event is not repeated more than 23 hours after its first request: the form says to look for it in the calendar first
+
 #### Scenario: Permission lost or revision changed
 
 - **WHEN** access is denied during refresh or save with 403 urn:stube:problem:forbidden
