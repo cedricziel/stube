@@ -112,9 +112,9 @@ void main() {
         digest,
         '7e03c1f9d08252073c639730f11c673d8c512f769c0ffdbaae828f9de89371e1',
       );
-      // Buffering the input would grow the process by 1 GiB; hashing it in place
-      // grows it by a few MiB (VM allocation noise).
-      expect(peak - start, lessThan(64 * 1024 * 1024));
+      // Buffering the input would grow the process by 1 GiB. The rest is the VM's own
+      // heap, and that of tests that run beside this one: up to 70 MiB in CI.
+      expect(peak - start, lessThan(256 * 1024 * 1024));
     }, timeout: const Timeout(Duration(minutes: 3)));
   });
 }
