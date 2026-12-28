@@ -3,6 +3,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/overdue_backup.dart';
+import 'device_word.dart';
 import 'when_words.dart';
 
 /// The signed-in household's latest phone reports, read afresh on each visit.
@@ -59,7 +60,9 @@ class _PhoneReportsState extends State<PhoneReports> {
       if (reports.isEmpty) {
         return StubeEmptyState(
           title: 'No phone reports yet',
-          description: 'Open Backup in Stube Photos on your phone and choose Back up now.',
+          description:
+              'Open Backup in Stube Photos on your ${deviceWord()} and choose Back '
+              'up now.',
           icon: 'photos',
           action: TextButton(onPressed: _refresh, child: const Text('Refresh')),
         );
@@ -78,10 +81,10 @@ class _PhoneReportsState extends State<PhoneReports> {
           ),
           for (final report in reports) ...[
             Text(
-              '${report.deviceId == widget.localId ? "This phone" : "Phone"} ${report.deviceId.substring((report.deviceId.length - 6).clamp(0, report.deviceId.length))} · ${whenWords(context, DateTime.fromMillisecondsSinceEpoch(report.observedMs), now)}',
+              '${report.deviceId == widget.localId ? "This ${deviceWord()}" : "Phone or tablet"} ${report.deviceId.substring((report.deviceId.length - 6).clamp(0, report.deviceId.length))} · ${whenWords(context, DateTime.fromMillisecondsSinceEpoch(report.observedMs), now)}',
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            if (!report.completed) const Text('Scan interrupted.'),
+            if (!report.completed) const Text('The last check stopped early.'),
             Text(_scan(context, report, now)),
             Text(
               '${report.done} backed up · ${report.failed} failed · ${report.queued} waiting · ${report.skipped} skipped · ${report.unreadShared} unread in shared albums',
@@ -89,7 +92,8 @@ class _PhoneReportsState extends State<PhoneReports> {
             SizedBox(height: tokens.space4),
           ],
           const Text(
-            'Only selected, accessible media count. To review missed items or retry, open Backup on that phone.',
+            'Counts only what backup includes and may read. To review missed '
+            'items or retry, open Backup on that phone or tablet.',
           ),
         ],
       );
@@ -98,12 +102,12 @@ class _PhoneReportsState extends State<PhoneReports> {
 
   String _scan(BuildContext context, PhotosPhoneBackup report, DateTime now) {
     final ms = report.lastCompletedMs;
-    if (ms == null) return 'No completed scan yet.';
+    if (ms == null) return 'Not checked all the way through yet.';
     final last = DateTime.fromMillisecondsSinceEpoch(ms);
     final when = whenWords(context, last, now);
     if (now.difference(last) >= overdueBackupAfter) {
-      return 'No completed scan in 24 hours. Last completed $when.';
+      return 'Not fully checked in 24 hours. Last checked $when.';
     }
-    return 'Scan completed $when.';
+    return 'Last checked $when.';
   }
 }

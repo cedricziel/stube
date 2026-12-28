@@ -51,6 +51,7 @@ import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
 import 'backup/staged_copies.dart';
 import 'backup/staging_space.dart';
+import 'device_word.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_host.dart';
 import 'photos_backup_onboarding_library.dart';
@@ -469,9 +470,7 @@ base class PhotosBackup {
       countItems: inner.countItems,
       albums: inner.albums,
       suggestedDeviceName: inner.suggestedDeviceName,
-      automaticPhone: _offered
-          ? (defaultTargetPlatform == TargetPlatform.iOS ? 'iPhone' : 'phone')
-          : null,
+      automaticPhone: _offered ? deviceWord() : null,
       registerDevice: (submission) async {
         _setupEpoch = _epoch;
         await inner.registerDevice(submission);

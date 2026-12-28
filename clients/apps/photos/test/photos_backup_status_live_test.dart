@@ -743,7 +743,7 @@ void main() {
       );
 
       expect(now().phase, PhotosBackupPhase.waiting);
-      expect(now().hold!.message, 'Waiting for your home server');
+      expect(now().hold!.message, 'Waiting for Stube');
       expect(now().holdEnded, isFalse);
     });
 
@@ -1094,7 +1094,7 @@ void main() {
       await tester.runAsync(controller.refresh);
       await show(tester);
       expect(
-        find.text("Backup has not finished looking at this phone's photos yet"),
+        find.text('Still looking through the photos on this phone'),
         findsOneWidget,
       );
 
@@ -1115,7 +1115,7 @@ void main() {
       expect(end.phase, PhotosBackupPhase.idle);
       expect(end.isClean, isTrue);
       expect(end.lastRun, isNotNull);
-      expect(find.text('All backed up'), findsOneWidget);
+      expect(find.text('All photos and videos backed up'), findsOneWidget);
       final first = seen.firstWhere((s) => s.progress != null).progress!;
       expect(
         (first.doneItems, first.totalItems),
@@ -1168,7 +1168,7 @@ void main() {
           await controller.refresh();
         });
         await show(tester);
-        expect(find.text('All backed up'), findsOneWidget);
+        expect(find.text('All photos and videos backed up'), findsOneWidget);
         final read = reads.holdRead(reads.reads);
 
         controller.runObserver(_p(found: 1, total: 1, active: 1));
@@ -1179,9 +1179,7 @@ void main() {
         expect(find.textContaining('up to date'), findsNothing);
         expect(find.textContaining('0 items'), findsNothing);
         expect(
-          find.text(
-            "Backup has not finished looking at this phone's photos yet",
-          ),
+          find.text('Still looking through the photos on this phone'),
           findsOneWidget,
         );
         expect(
@@ -1279,7 +1277,7 @@ void main() {
       controller.runObserver(_p(found: 2, total: 2, holding: 'offline'));
       await until(tester, (s) => s.hold == PhotosBackupHold.offline);
       // The run goes on by itself, so nobody is asked to press anything.
-      expect(find.text('Waiting for a network connection'), findsOneWidget);
+      expect(find.text('Waiting for a connection'), findsOneWidget);
 
       controller.runObserver(_p(found: 2, total: 2, done: 1, active: 1));
       await until(tester, (s) => s.phase == PhotosBackupPhase.backingUp);

@@ -138,14 +138,13 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
   }
 
   static String _restoreWords(RestoreAttention restore) => [
-    if (restore.gone == 1)
-      '1 item is gone from the server since it was restored.',
+    if (restore.gone == 1) '1 item is gone from Stube since it was restored.',
     if (restore.gone > 1)
-      '${restore.gone} items are gone from the server since it was restored.',
+      '${restore.gone} items are gone from Stube since it was restored.',
     if (restore.heldUp)
       'A shared album is holding up the check of your photos'
           // Already said by the count before it.
-          '${restore.gone > 0 ? '' : ' after the server was restored'}.',
+          '${restore.gone > 0 ? '' : ' after Stube was restored'}.',
   ].join(' ');
 
   static String _words(OverdueBackup overdue) {

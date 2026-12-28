@@ -17,6 +17,7 @@ import 'backup/foreground_run.dart';
 import 'backup/pending_continue.dart';
 import 'backup/restore_check.dart';
 import 'backup/screen_awake.dart';
+import 'device_word.dart';
 import 'phone_reports.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
@@ -235,8 +236,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       if (state.result is RunNotStarted &&
           _notice == null &&
           !_runAfterSignIn) {
-        _notice = const _Notice(
-          'Another backup is already running on this phone. '
+        _notice = _Notice(
+          'Another backup is already running on this ${deviceWord()}. '
           'Press “Back up now” once it has finished.',
         );
       }
@@ -851,9 +852,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                     ? null
                     : AutomaticBackupSwitchTile(
                         control: backup.automatic!,
-                        phone: defaultTargetPlatform == TargetPlatform.iOS
-                            ? 'iPhone'
-                            : 'phone',
+                        phone: deviceWord(),
                       ),
               ),
         now: widget.now,
@@ -863,14 +862,15 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       appBar: AppBar(title: const Text('Backup'), actions: actions),
       body: SafeArea(
         child: switch (found) {
-          null || BackupEnrolled() => const StubeLoading(
-            label: "Looking for this phone's backup",
+          null || BackupEnrolled() => StubeLoading(
+            label: 'Looking for this ${deviceWord()}’s backup',
           ),
           BackupNotEnrolled() when backup != null => StubeEmptyState(
-            title: 'Backup is not set up on this phone',
+            title: 'Backup is not set up on this ${deviceWord()}',
             icon: 'photos',
             description:
-                'Nothing is backed up from this phone to this account yet. '
+                'Nothing is backed up from this ${deviceWord()} to this account '
+                'yet. '
                 '${_leavingNote(defaultTargetPlatform, endsWhenLeft: backup.endsWhenLeft.value, automaticOn: _automaticOn)}',
             action: Column(
               mainAxisSize: MainAxisSize.min,
@@ -891,10 +891,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
             ),
           ),
           BackupNotEnrolled() => StubeEmptyState(
-            title: 'Backup is not set up on this phone',
+            title: 'Backup is not set up on this ${deviceWord()}',
             icon: 'photos',
             description:
-                'Nothing is being backed up from this phone to this account.',
+                'Nothing is being backed up from this ${deviceWord()} to this '
+                'account.',
             action: _lookAgainButton(),
           ),
           BackupEnrollmentUnresolved(:final reason) => _Unresolved(
@@ -915,13 +916,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
 
 String _unresolvedMessage(BackupEnrollmentProblem reason) => switch (reason) {
   BackupEnrollmentProblem.severalDevices =>
-    'Backup could not tell which device this phone is, so it shows nothing.',
+    'Stube Photos couldn’t identify this ${deviceWord()}, so it shows nothing.',
   BackupEnrollmentProblem.otherAccount =>
-    'The backup record on this phone belongs to another account.',
+    'The backup history on this ${deviceWord()} belongs to another account.',
   BackupEnrollmentProblem.unreadable =>
-    'The backup record on this phone could not be read.',
+    'The backup history on this ${deviceWord()} could not be read.',
   BackupEnrollmentProblem.unavailable =>
-    'This version of Photos cannot open the backup record on this phone.',
+    'This version of Stube Photos can’t open the backup history on this '
+        '${deviceWord()}.',
 };
 
 class _Unresolved extends StatelessWidget {
@@ -955,42 +957,45 @@ String _leavingNote(
   TargetPlatform platform, {
   required bool endsWhenLeft,
   required bool automaticOn,
-}) => switch (platform) {
-  TargetPlatform.android when automaticOn && endsWhenLeft =>
-    'New photos are backed up by themselves. “Back up now” sends them '
-        'right away, but this phone stops it when you leave Photos.',
-  TargetPlatform.android when automaticOn =>
-    'New photos are backed up by themselves. “Back up now” sends them '
-        'right away and goes on when you leave Photos. Closing Photos '
-        'from the recent apps ends it.',
-  TargetPlatform.android when endsWhenLeft =>
-    'This phone does not let a backup go on without Photos. Keep Photos '
-        'open until it is done. If it stops, “Back up now” carries on, and '
-        'nothing already sent is sent again.',
-  TargetPlatform.android =>
-    'A backup you start goes on when you leave Photos, and shows a '
-        'notification if you allow it. Closing Photos from the recent apps '
-        'ends it; “Back up now” carries on, and nothing already sent is '
-        'sent again.',
-  TargetPlatform.iOS when automaticOn && endsWhenLeft =>
-    'New photos are backed up by themselves. “Back up now” sends them '
-        'right away, until you leave Photos or the screen locks.',
-  TargetPlatform.iOS when automaticOn =>
-    'New photos are backed up by themselves. “Back up now” sends them '
-        'right away and goes on when you leave Photos, and the phone shows '
-        'how far it is. Closing Photos from the app switcher ends it.',
-  TargetPlatform.iOS =>
-    endsWhenLeft
-        ? _stopsWhenLeft
-        : 'A backup you start goes on when you leave Photos, and the phone '
-              'shows how far it is. Closing Photos from the app switcher ends '
-              'it; “Back up now” carries on, and nothing already sent is sent '
-              'again.',
-  _ => _stopsWhenLeft,
-};
+}) {
+  final device = deviceWord(platform);
+  return switch (platform) {
+    TargetPlatform.android when automaticOn && endsWhenLeft =>
+      'New photos are backed up by themselves. “Back up now” sends them '
+          'right away, but your $device stops it when you leave Stube Photos.',
+    TargetPlatform.android when automaticOn =>
+      'New photos are backed up by themselves. “Back up now” sends them '
+          'right away and goes on when you leave Stube Photos. Closing it '
+          'from Recents ends it.',
+    TargetPlatform.android when endsWhenLeft =>
+      'Your $device does not let a backup go on without Stube Photos. Keep '
+          'the app open until it is done. If it stops, “Back up now” carries '
+          'on, and nothing already sent is sent again.',
+    TargetPlatform.android =>
+      'A backup you start goes on when you leave Stube Photos, and shows a '
+          'notification if you allow it. Closing the app from Recents ends it; '
+          '“Back up now” carries on, and nothing already sent is sent again.',
+    TargetPlatform.iOS when automaticOn && endsWhenLeft =>
+      'New photos are backed up by themselves. “Back up now” sends them '
+          'right away, until you leave Stube Photos or the screen locks.',
+    TargetPlatform.iOS when automaticOn =>
+      'New photos are backed up by themselves. “Back up now” sends them '
+          'right away and goes on when you leave Stube Photos, and your '
+          '$device shows how far it is. Closing the app from the app switcher '
+          'ends it.',
+    TargetPlatform.iOS =>
+      endsWhenLeft
+          ? _stopsWhenLeft
+          : 'A backup you start goes on when you leave Stube Photos, and your '
+                '$device shows how far it is. Closing the app from the app '
+                'switcher ends it; “Back up now” carries on, and nothing '
+                'already sent is sent again.',
+    _ => _stopsWhenLeft,
+  };
+}
 
 const _stopsWhenLeft =
-    'A backup you start stops when you leave Photos or the screen locks. '
+    'A backup you start stops when you leave Stube Photos or the screen locks. '
     'Open Backup and press “Back up now” to carry on. Nothing already '
     'sent is sent again.';
 
@@ -1011,12 +1016,14 @@ bool _endedByLeaving(FirstRunState? state) => switch (state?.result) {
 };
 
 const _leftNotice = _Notice(
-  'The backup stopped when you left Photos. Press “Back up now” to carry on.',
+  'The backup stopped when you left Stube Photos. Press “Back up now” to '
+  'carry on.',
 );
 
 /// [_leftNotice] while the phone also backs up by itself.
 const _leftNoticeAutomatic = _Notice(
-  'The backup stopped when you left Photos. The rest is backed up by itself; '
+  'The backup stopped when you left Stube Photos. The rest is backed up by '
+  'itself; '
   '“Back up now” carries on right away.',
 );
 
@@ -1042,7 +1049,7 @@ bool _isUnreachable(Object? error) =>
 
 _Notice _launchNotice(Object error) => switch (error) {
   PhotosBackupAccessOff() => const _Notice(
-    'Stube Photos cannot read your photos right now, so nothing was backed up. '
+    'Stube Photos can’t read your photos right now, so nothing was backed up. '
     'Allow access in Settings, then press “Back up now” again.',
     settings: true,
   ),
@@ -1051,11 +1058,10 @@ _Notice _launchNotice(Object error) => switch (error) {
     BackupRunRefusal.enrollmentMissing ||
     BackupRunRefusal.setupUnfinished =>
       'Backup was not set up completely on '
-          'this phone, so nothing was backed up. Set it up again from here.',
+          'this ${deviceWord()}, so nothing was backed up. Set it up again from here.',
     BackupRunRefusal.householdUnknown || BackupRunRefusal.householdChanged =>
-      'The household of this account '
-          'changed or cannot be checked, so nothing was backed up. Try again '
-          'later.',
+      'Your household changed or couldn’t be checked, so nothing was '
+          'backed up. Try again later.',
     BackupRunRefusal.turnedOff =>
       'Backup is off, so nothing was backed up. Turn it on in Backup '
           'settings.',
@@ -1063,7 +1069,7 @@ _Notice _launchNotice(Object error) => switch (error) {
       'Your sign-in changed, so nothing was backed up. Close this screen '
           'and open Backup again to carry on.',
     _ =>
-      'Backup could not start for this phone, so nothing was backed up. '
+      'Backup could not start for this ${deviceWord()}, so nothing was backed up. '
           'Try again later.',
   }),
   FirstRunRefused(:final reason) => _Notice(switch (reason) {
@@ -1071,7 +1077,7 @@ _Notice _launchNotice(Object error) => switch (error) {
       'Your sign-in changed, so nothing was backed up. Close this screen '
           'and open Backup again to carry on.',
     FirstRunRefusal.cancelled =>
-      'Backup stopped when you left the app, so nothing was backed up. '
+      'Backup stopped when you left Stube Photos, so nothing was backed up. '
           'Press “Back up now” to carry on.',
     _ => 'Backup could not start, so nothing was backed up. Try again.',
   }),
@@ -1212,10 +1218,10 @@ class _BackupBar extends StatelessWidget {
                   ],
                   SizedBox(height: tokens.space3),
                   if (off)
-                    const StubeMessageBlock.info(
+                    StubeMessageBlock.info(
                       message:
                           'Backup is off. Nothing new is backed up from this '
-                          'phone.',
+                          '${deviceWord()}.',
                     )
                   else if (pending)
                     FilledButton(

@@ -1,13 +1,14 @@
 import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart'
-    show ValueListenable, defaultTargetPlatform;
+    show TargetPlatform, ValueListenable, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_start.dart';
 import 'backup/restore_check.dart';
 import 'byte_size.dart';
+import 'device_word.dart';
 import 'photos_backup_status.dart';
 import 'when_words.dart';
 
@@ -306,7 +307,7 @@ class _Body extends StatelessWidget {
                       context,
                       title: 'Too large for Stube · ${status.tooLargeCount}',
                       note:
-                          'Only on this phone. Stube can’t take files this '
+                          'Only on this ${deviceWord()}. Stube can’t take files this '
                           'large, so don’t delete '
                           '${status.tooLargeCount == 1 ? 'it' : 'them'}.',
                       icon: Icons.phone_android,
@@ -456,11 +457,11 @@ class _Headline extends StatelessWidget {
     final muted = style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant);
     final Widget lead = switch (status.phase) {
       PhotosBackupPhase.unknown => Text(
-        "Backup has not finished looking at this phone's photos yet",
+        'Still looking through the photos on this ${deviceWord()}',
         style: style.titleMedium,
       ),
       PhotosBackupPhase.unreadable => const StubeMessageBlock.error(
-        message: 'The backup state could not be read.',
+        message: 'Couldn’t read how your backup is doing.',
       ),
       PhotosBackupPhase.idle when status.failedCount > 0 => Text(
         '${_items(status.failedCount)} couldn’t be backed up',
@@ -557,7 +558,7 @@ class _Headline extends StatelessWidget {
             ],
             if (range?.videosLeftOut ?? false) ...<Widget>[
               SizedBox(height: tokens.space1),
-              Text('Videos are not backed up.', style: style.bodyMedium),
+              Text('Videos aren’t included.', style: style.bodyMedium),
             ],
           ],
           if (start is BackupStartsOn &&
@@ -565,7 +566,7 @@ class _Headline extends StatelessWidget {
               status.isClean) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
-              'Older photos and videos on this phone are not backed up.',
+              'Older photos and videos on this ${deviceWord()} aren’t included.',
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
@@ -602,8 +603,9 @@ class _Headline extends StatelessWidget {
             SizedBox(height: tokens.space2),
             Text(
               status.sentCount == 1
-                  ? 'Keep this item on this phone until Stube has confirmed it.'
-                  : 'Keep these ${status.sentCount} items on this phone until '
+                  ? 'Keep this item on this ${deviceWord()} until Stube has '
+                        'confirmed it.'
+                  : 'Keep these ${status.sentCount} items on this ${deviceWord()} until '
                         'Stube has confirmed them.',
               style: style.bodyMedium,
             ),
@@ -672,8 +674,7 @@ class _Headline extends StatelessWidget {
             if (status.retryError) ...<Widget>[
               SizedBox(height: tokens.space3),
               const StubeMessageBlock.error(
-                message:
-                    'The failed items could not be queued again. Try again.',
+                message: 'Couldn’t retry those items. Try again.',
               ),
             ],
             SizedBox(height: tokens.space3),
@@ -882,12 +883,13 @@ class _Restored extends StatelessWidget {
           ? 'Stube can’t read '
                 '${held == null ? 'a shared album you ticked' : 'the shared album “$held”'}'
                 ', so the check stays open. Switch it off under '
-                '“Albums on this iPhone” to finish.'
+                '“${defaultTargetPlatform == TargetPlatform.android ? 'Folders' : 'Albums'} '
+                'on this ${deviceWord()}” to finish.'
           : status.unanswered
-          ? 'The server didn’t answer for some items. Stube checks again later.'
+          ? 'Stube didn’t answer for some items. It checks again later.'
           : 'The check hasn’t finished. Stube checks again later.';
       return [
-        'The server was restored from an older backup.',
+        'Stube was restored from an older backup.',
         why,
         ?sending,
       ].join(' ');
@@ -896,9 +898,10 @@ class _Restored extends StatelessWidget {
     final nothingLost =
         resent == 0 && status.notOnPhone == 0 && status.notCovered == 0;
     return [
-      'The server was restored.',
+      'Stube was restored.',
       ?sending,
-      if (nothingLost) 'Everything this phone sent since then is still there.',
+      if (nothingLost)
+        'Everything this ${deviceWord()} sent since then is still there.',
     ].join(' ');
   }
 
@@ -909,7 +912,7 @@ class _Restored extends StatelessWidget {
     final lost = status.notOnPhone;
     final left = status.notCovered;
     String gone(int n) =>
-        '${_items(n)} ${n == 1 ? 'is' : 'are'} gone from the server';
+        '${_items(n)} ${n == 1 ? 'is' : 'are'} gone from Stube';
     final lines = [
       ?_lead,
       if (lost > 0)
@@ -917,7 +920,7 @@ class _Restored extends StatelessWidget {
             ? '${gone(lost)}. Stube can’t see all your photos, so it can’t send '
                   '${lost == 1 ? 'it' : 'them'} again.'
             : '${gone(lost)} and Stube can’t find '
-                  '${lost == 1 ? 'it' : 'them'} on this phone.',
+                  '${lost == 1 ? 'it' : 'them'} on this ${deviceWord()}.',
       if (left > 0)
         '${gone(left)} and ${left == 1 ? 'is' : 'are'} not part of what is '
             'backed up now.',
@@ -1067,7 +1070,7 @@ String _selectionHeadline(PhotosBackupSelection selection, BackupStart start) {
   };
   return switch (selection.count) {
     1 => 'The item you selected$from is backed up',
-    null => 'The items you selected$from are backed up',
+    null => 'The photos and videos you selected$from are backed up',
     final n => 'The $n items you selected$from are backed up',
   };
 }
@@ -1105,7 +1108,7 @@ String _backingUp(PhotosBackupProgress progress) {
 }
 
 const _checking = 'Checking for photos that aren’t backed up yet…';
-const _allBackedUp = 'All backed up';
+const _allBackedUp = 'All photos and videos backed up';
 
 const _carriesOn = 'The next automatic backup carries on.';
 
@@ -1116,8 +1119,10 @@ String _notRecorded(int n, {required bool automatic}) =>
 String _items(int n) => n == 1 ? '1 item' : '$n items';
 
 String _keepThem(int n) => n == 1
-    ? '1 item isn’t backed up yet, so keep it on this phone until it is.'
-    : '$n items aren’t backed up yet, so keep them on this phone until they are.';
+    ? '1 item isn’t backed up yet, so keep it on this ${deviceWord()} until '
+          'it is.'
+    : '$n items aren’t backed up yet, so keep them on this ${deviceWord()} '
+          'until they are.';
 
 /// A time in the future ("today at 14:05", "tomorrow at …" falls back to the date).
 String _at(BuildContext context, DateTime at, DateTime now) {

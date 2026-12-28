@@ -125,7 +125,7 @@ void main() {
       'through its run', (tester) async {
     final backup = await waiting(tester);
     expect((keeper.holds, keeper.releases, backup.keptAlive), (1, 0, true));
-    expect(keeper.said, ['Waiting for your home server']);
+    expect(keeper.said, ['Waiting for Stube']);
     final read = w.source.hold = Completer<void>();
 
     w.askHousehold = null;

@@ -8,6 +8,7 @@ import 'backup/backup_problem.dart' show StorageScope;
 import 'backup/backup_status_reader.dart';
 import 'backup/media_store_content.dart' show OriginalWait;
 import 'backup/run_progress.dart';
+import 'device_word.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_screen.dart' show photosBackupListLimit;
 
@@ -433,7 +434,10 @@ class PhotosBackupStatusController {
           PhotosBackupFailedItem(
             id: _idOf(row),
             name: _describe(row),
-            reason: photosBackupFailureReason(row.lastProblem),
+            reason: photosBackupFailureReason(
+              row.lastProblem,
+              resource: row.resource,
+            ),
           ),
       ],
       waitingCount: snapshot.notBackedUp,
@@ -502,7 +506,7 @@ String photosBackupItemName(AssetRow row) {
   final kind = switch (row.resource) {
     'photo' => 'Photo',
     'video' => 'Video',
-    'paired_video' => 'Live photo video',
+    'paired_video' => 'Live Photo (video)',
     _ => 'Other version',
   };
   final day = DateTime.fromMillisecondsSinceEpoch(
@@ -512,12 +516,27 @@ String photosBackupItemName(AssetRow row) {
   return '$kind, ${day.year}-${two(day.month)}-${two(day.day)}';
 }
 
-/// The words for a failed item's problem [code]. Only a fixed set of codes has words; any other
-/// code, and no code, gets a plain sentence, so a row never shows raw text.
-String photosBackupFailureReason(String? code) => switch (code) {
-  'read-failed' => 'This phone could not read the photo',
-  'source-changed' => 'The photo changed while it was being sent',
-  'digest-mismatch' => 'The photo arrived changed and was refused',
-  'claim-lost' => 'The server could not finish filing the photo',
-  _ => 'The backup of this item did not work',
-};
+/// The words for a failed item's problem [code], naming what [resource] is. Only a fixed set
+/// of codes has words; any other code, and no code, gets a plain sentence, so a row never shows
+/// raw text.
+String photosBackupFailureReason(
+  String? code, {
+  required String resource,
+  TargetPlatform? platform,
+}) {
+  final kind = switch (resource) {
+    'video' => 'video',
+    'paired_video' => 'Live Photo',
+    _ => 'photo',
+  };
+  return switch (code) {
+    'read-failed' =>
+      'Your ${deviceWord(platform)} couldn’t read this $kind. '
+          'Open it once in Photos, then retry.',
+    'source-changed' => 'This $kind changed while it was being sent.',
+    'digest-mismatch' =>
+      'This $kind arrived damaged, so Stube did not keep it.',
+    'claim-lost' => 'Stube couldn’t finish saving this $kind.',
+    _ => 'This $kind couldn’t be backed up.',
+  };
+}

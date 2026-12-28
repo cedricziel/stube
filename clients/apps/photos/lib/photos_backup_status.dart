@@ -1,6 +1,9 @@
 import 'dart:math' show max;
 
-import 'package:flutter/foundation.dart' show TargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+
+import 'device_word.dart';
 
 /// Why the backup is not sending, or why one item is not backed up yet.
 ///
@@ -12,13 +15,21 @@ enum PhotosBackupHold {
   waitingForWifi('waiting-for-wifi', 'Waiting for Wi-Fi', needsPerson: false),
 
   /// There is no network.
-  offline('offline', 'Waiting for a network connection', needsPerson: false),
+  offline('offline', 'Waiting for a connection', needsPerson: false),
 
   /// Mobile data while roaming, which never uploads.
-  roaming('roaming', 'Paused while roaming', needsPerson: false),
+  roaming(
+    'roaming',
+    'Paused while your {device} is roaming',
+    needsPerson: false,
+  ),
 
   /// Battery saver or Low Power Mode is on.
-  batterySaver('battery-saver', 'Paused: battery saver', needsPerson: false),
+  batterySaver(
+    'battery-saver',
+    'Paused: Low Power Mode is on',
+    needsPerson: false,
+  ),
 
   /// The person asked to back up only while charging.
   waitingForCharger(
@@ -31,24 +42,24 @@ enum PhotosBackupHold {
   /// reached for now. The app asks again by itself.
   serverBusy(
     'server-busy',
-    'Waiting: the server is busy. The app asks again by itself.',
+    'Waiting: Stube is busy and will be tried again',
     needsPerson: false,
-    shortMessage: 'Waiting for the server',
+    shortMessage: 'Waiting for Stube',
   ),
 
   /// A run ended because the server kept asking it to wait. Nothing asks again by itself.
   serverStillBusy(
     'server-still-busy',
-    'The server is busy, so some items are not backed up yet. '
+    'Stube is busy, so some items are not backed up yet. '
         'Press “Back up now” to try again later.',
     needsPerson: true,
-    shortMessage: 'The server is busy',
+    shortMessage: 'Stube is busy',
   ),
 
   /// The server gives no answer. The run waits for it and goes on by itself.
   serverUnreachable(
     'server-unreachable',
-    'Waiting for your home server',
+    'Waiting for Stube',
     needsPerson: false,
   ),
 
@@ -74,7 +85,7 @@ enum PhotosBackupHold {
   /// goes with the next run. The normal end of a scheduled run on a big library.
   systemFull(
     'system-full',
-    'More photos go out with the next backup',
+    'More items go with the next backup',
     needsPerson: false,
   ),
 
@@ -86,7 +97,7 @@ enum PhotosBackupHold {
   ),
 
   /// The server refused the item as too large, so it is left out.
-  tooLarge('payload-too-large', 'Too large for the server', needsPerson: true),
+  tooLarge('payload-too-large', 'Too large for Stube', needsPerson: true),
 
   /// The backup left the item out for a reason it has no words for here.
   leftOut('left-out', 'Left out of the backup', needsPerson: true),
@@ -94,44 +105,44 @@ enum PhotosBackupHold {
   /// The server said a storage level is full.
   storageFull(
     'storage-full',
-    'Paused: the storage on the server is full',
+    'Paused: Stube’s storage is full',
     needsPerson: true,
   ),
 
   /// The person's own storage on the server is full (507 with scope `account`).
   storageFullAccount(
     'storage-full-account',
-    'Paused: your storage on the server is full',
+    'Paused: your Stube storage is full',
     needsPerson: true,
   ),
 
   /// The household's storage is full (507 with scope `household`).
   storageFullHousehold(
     'storage-full-household',
-    "Paused: the household's storage on the server is full",
+    'Paused: your household’s Stube storage is full',
     needsPerson: true,
   ),
 
   /// The whole server's storage is full (507 with scope `instance`).
   storageFullInstance(
     'storage-full-instance',
-    "Paused: the server's storage is full",
+    'Paused: Stube’s storage is full',
     needsPerson: true,
   ),
 
   /// The phone has too little free space to copy the next item, or cannot tell how much it has.
   waitingForSpace(
     'waiting-for-space',
-    'Paused: this phone has too little free space to copy the next item. '
-        'Free some space, then back up again.',
+    'Paused: your {device} is too full to send the next item. '
+        'Free up space, then press “Back up now”.',
     needsPerson: true,
-    shortMessage: 'Not enough free space on this phone',
+    shortMessage: 'Not enough free space on this {device}',
   ),
 
   /// The phone or iCloud could not hand out an item's bytes.
   waitingForOriginal(
     'waiting-for-original',
-    'Some items could not be read from this phone or iCloud, so they are not backed up yet. '
+    'Some items could not be read from this {device} or iCloud, so they are not backed up yet. '
         'Press “Back up now” to try again.',
     needsPerson: true,
     shortMessage: 'Some items could not be read',
@@ -140,8 +151,8 @@ enum PhotosBackupHold {
   /// Images are not read, because Android would hand them out without their location.
   waitingForLocation(
     'waiting-for-location',
-    'Your photos wait until you allow access to their location in your '
-        "phone's settings. Then press “Back up now”.",
+    'Your photos wait until you allow access to their location: allow '
+        '“Photos and videos” in Settings. Then press “Back up now”.',
     needsPerson: true,
     shortMessage: 'Waits until you allow access to its location',
   ),
@@ -149,7 +160,7 @@ enum PhotosBackupHold {
   /// One item's bytes were not handed out.
   unreadableOriginal(
     'unreadable-original',
-    'Could not be read from this phone or iCloud',
+    'Could not be read from this {device} or iCloud',
     needsPerson: true,
   ),
 
@@ -194,7 +205,7 @@ enum PhotosBackupHold {
   /// The app could not check whether the backup folder is shared, so it sends nothing.
   folderUnverified(
     'backup-folder-unverified',
-    'Paused: the app could not check whether the backup folder is shared, so '
+    'Paused: Stube Photos could not check whether the backup folder is shared, so '
         'nothing is sent. It checks again on the next run. If this stays, '
         "check this account's access in Files.",
     needsPerson: true,
@@ -205,28 +216,28 @@ enum PhotosBackupHold {
   /// uses a folder it did not make.
   folderNameTaken(
     'folder-name-taken',
-    "Paused: a folder with this phone's backup name already exists, and the "
-        'app does not use a folder it did not make. Rename or move it in '
-        'Files, then try again.',
+    "Paused: a folder with this {device}'s backup name already exists, and "
+        'Stube Photos does not use a folder it did not make. Rename or move '
+        'it in Files, then try again.',
     needsPerson: true,
     shortMessage: 'Backup folder name already exists',
   );
 
   const PhotosBackupHold(
     this.code,
-    this.message, {
+    this._message, {
     required this.needsPerson,
-    this.shortMessage,
-  });
+    String? shortMessage,
+  }) : _short = shortMessage;
 
   /// The stop reason a run reports for this hold.
   final String code;
 
-  /// What the person reads.
-  final String message;
+  final String _message;
+  final String? _short;
 
-  /// A short form of [message], or null when [message] is short enough already.
-  final String? shortMessage;
+  /// What the person reads.
+  String get message => messageOn(defaultTargetPlatform);
 
   /// [messageOn] without its "Paused:" or "Waiting:", for under a headline that says so.
   String reasonOn(TargetPlatform platform, {bool automatic = false}) {
@@ -239,39 +250,42 @@ enum PhotosBackupHold {
 
   /// The short form for a row in the "Not backed up" list, where a long [message] repeated
   /// per item would bury the list. Most holds are short enough to be their own label.
-  String get itemLabel => shortMessage ?? message;
+  String get itemLabel => itemLabelOn(defaultTargetPlatform);
 
-  /// [message] as [platform] reads it: only an iPhone has an iCloud. With [automatic] the phone
-  /// also backs up by itself, so a hold that a later run can end says so.
+  /// [message] as [platform] reads it, with the device's name: only Apple's have an iCloud.
+  /// With [automatic] the phone also backs up by itself, so a hold that a later run can end
+  /// says so.
   String messageOn(TargetPlatform platform, {bool automatic = false}) =>
-      _on(platform, automatic ? _message ?? message : message);
+      _on(platform, (automatic ? _automatic : null) ?? _message);
 
   /// [itemLabel] as [platform] reads it; for [automatic] see [messageOn].
-  String itemLabelOn(TargetPlatform platform, {bool automatic = false}) => _on(
-    platform,
-    automatic ? shortMessage ?? _message ?? message : itemLabel,
-  );
+  String itemLabelOn(TargetPlatform platform, {bool automatic = false}) =>
+      _on(platform, _short ?? (automatic ? _automatic : null) ?? _message);
 
   /// The words while the phone also backs up by itself; null where they are the same.
-  String? get _message => switch (this) {
+  String? get _automatic => switch (this) {
     notStarted => 'Goes with the next automatic backup',
     stillWaiting => 'Still waiting. The next automatic backup tries again.',
     serverStillBusy =>
-      'The server is busy, so some items are not backed up yet. '
+      'Stube is busy, so some items are not backed up yet. '
           'The next automatic backup tries again.',
     waitingForOriginal =>
-      'Some items could not be read from this phone or iCloud, so they are not backed up yet. '
+      'Some items could not be read from this {device} or iCloud, so they are not backed up yet. '
           'The next automatic backup tries again.',
     _ => null,
   };
 
   /// Whether the next automatic backup goes on with what this holds, without the person.
-  bool get endsByItself => !needsPerson || _message != null;
+  bool get endsByItself => !needsPerson || _automatic != null;
 
-  static String _on(TargetPlatform platform, String words) =>
-      platform == TargetPlatform.android
-      ? words.replaceFirst(' or iCloud', '')
-      : words;
+  String _on(TargetPlatform platform, String words) {
+    final named = words.replaceAll('{device}', deviceWord(platform));
+    if (platform != TargetPlatform.android) return named;
+    // Android has no iCloud, and calls its saving mode by another name.
+    return this == batterySaver
+        ? 'Paused: Battery Saver is on'
+        : named.replaceFirst(' or iCloud', '');
+  }
 
   /// Whether nothing changes until the person does something. A hold that passes by itself
   /// (the network, the battery, the charger, a busy server) is only mentioned.

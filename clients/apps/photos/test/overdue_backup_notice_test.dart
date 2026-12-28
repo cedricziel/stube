@@ -105,7 +105,7 @@ void main() {
 
     expect(
       find.text(
-        '3 items are gone from the server since it was restored. Automatic '
+        '3 items are gone from Stube since it was restored. Automatic '
         'backup has not finished since 8 Mar 2026. Last try: Sign in to '
         'continue backup.',
       ),
@@ -123,7 +123,7 @@ void main() {
 
     expect(
       find.text(
-        '1 item is gone from the server since it was restored. A shared album '
+        '1 item is gone from Stube since it was restored. A shared album '
         'is holding up the check of your photos.',
       ),
       findsOneWidget,
@@ -139,8 +139,8 @@ void main() {
 
     expect(
       find.text(
-        'A shared album is holding up the check of your photos after the '
-        'server was restored.',
+        'A shared album is holding up the check of your photos after '
+        'Stube was restored.',
       ),
       findsOneWidget,
     );

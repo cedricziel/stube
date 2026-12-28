@@ -120,7 +120,7 @@ void main() {
     await tester.pump();
 
     expect(find.byType(StubeMessageBlock), findsOneWidget);
-    expect(find.textContaining('could not tell which'), findsOneWidget);
+    expect(find.textContaining('couldn’t identify this phone'), findsOneWidget);
     expect(find.textContaining('up to date'), findsNothing);
   });
 
@@ -176,7 +176,7 @@ void main() {
 
     expect(find.textContaining('up to date'), findsNothing);
     expect(
-      find.text("Backup has not finished looking at this phone's photos yet"),
+      find.text('Still looking through the photos on this phone'),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox());

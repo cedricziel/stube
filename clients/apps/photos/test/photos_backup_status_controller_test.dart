@@ -207,7 +207,7 @@ void main() {
         expect(status.waitingCount, 4);
         expect(
           status.failed.single.reason,
-          'The photo arrived changed and was refused',
+          'This photo arrived damaged, so Stube did not keep it.',
         );
         final holds = {
           for (final w in [...status.waiting, ...status.tooLarge])
@@ -281,11 +281,8 @@ void main() {
 
       final reasons = {for (final f in (await read()).failed) f.id: f.reason};
 
-      expect(reasons['A|photo'], 'The backup of this item did not work');
-      expect(
-        reasons['B|photo'],
-        'The server could not finish filing the photo',
-      );
+      expect(reasons['A|photo'], 'This photo couldn’t be backed up.');
+      expect(reasons['B|photo'], 'Stube couldn’t finish saving this photo.');
       for (final reason in reasons.values) {
         expect(reason, isNot(contains('weird')));
         expect(reason, isNot(contains('claim-lost')));
@@ -984,7 +981,7 @@ void main() {
       await show(tester);
 
       expect(
-        find.text("Backup has not finished looking at this phone's photos yet"),
+        find.text('Still looking through the photos on this phone'),
         findsOneWidget,
       );
       expect(find.textContaining('up to date'), findsNothing);
@@ -1000,7 +997,7 @@ void main() {
       );
       await show(tester);
 
-      expect(find.text('All backed up'), findsOneWidget);
+      expect(find.text('All photos and videos backed up'), findsOneWidget);
       expect(find.byType(TextButton), findsNothing);
       expect(find.byType(StubeMessageBlock), findsNothing);
     });
@@ -1020,9 +1017,14 @@ void main() {
 
       expect(find.text('2 items couldn’t be backed up'), findsOneWidget);
       expect(find.text('Couldn’t back up · 2'), findsOneWidget);
-      expect(find.text('This phone could not read the photo'), findsOneWidget);
       expect(
-        find.text('The photo changed while it was being sent'),
+        find.text(
+          'Your phone couldn’t read this photo. Open it once in Photos, then retry.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('This photo changed while it was being sent.'),
         findsOneWidget,
       );
       expect(find.textContaining('read-failed'), findsNothing);
@@ -1068,7 +1070,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.text('The failed items could not be queued again. Try again.'),
+        find.text('Couldn’t retry those items. Try again.'),
         findsOneWidget,
       );
       expect(find.text('Couldn’t back up · 1'), findsOneWidget);
@@ -1116,7 +1118,7 @@ void main() {
 
       expect(find.textContaining('up to date'), findsNothing);
       expect(
-        find.text("Backup has not finished looking at this phone's photos yet"),
+        find.text('Still looking through the photos on this phone'),
         findsOneWidget,
       );
     });
@@ -1160,7 +1162,10 @@ void main() {
       await tester.runAsync(controller.refresh);
       await show(tester);
 
-      expect(find.text('The backup state could not be read.'), findsOneWidget);
+      expect(
+        find.text('Couldn’t read how your backup is doing.'),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const ValueKey('photos-backup-reload')),
         findsOneWidget,
