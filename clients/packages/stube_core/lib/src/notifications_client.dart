@@ -51,6 +51,29 @@ class NotificationsClient implements NotificationsSource {
       (await _api.markNotificationsRead(body: const MarkRead(all: true)))
           .unreadCount;
 
+  @override
+  Future<List<NoticeCategory>> categories() async =>
+      _categories(await _api.getNotificationPreferences());
+
+  @override
+  Future<List<NoticeCategory>> setCategory(
+    String id, {
+    required bool inApp,
+  }) async => _categories(
+    await _api.updateNotificationPreferences(
+      body: {
+        'categories': {
+          id: {'in_app': inApp},
+        },
+      },
+    ),
+  );
+
+  static List<NoticeCategory> _categories(Preferences preferences) => [
+    for (final category in preferences.categories)
+      (id: category.id, title: category.title, inApp: category.channels.inApp),
+  ];
+
   static Notice _notice(NotificationItem item) => Notice(
     id: item.id,
     title: item.title,

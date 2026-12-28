@@ -184,6 +184,50 @@ void main() {
     expect(jsonDecode(requests.single.body), {'all': true});
   });
 
+  Map<String, Object?> preferences({bool albums = true}) => {
+    'categories': [
+      {
+        'id': 'photos-albums',
+        'title': 'Photo albums',
+        'channels': {'in_app': albums},
+        'source': albums ? 'default' : 'user',
+      },
+      {
+        'id': 'sharing',
+        'title': 'Shared with you',
+        'channels': {'in_app': true},
+        'source': 'default',
+      },
+    ],
+  };
+
+  test('categories_come_with_their_switches', () async {
+    final categories = await client((_) => _json(preferences(albums: false)))
+        .categories();
+
+    expect(requests.single.method, 'GET');
+    expect(requests.single.url.path, '/api/v1/notifications/preferences');
+    expect(categories, [
+      (id: 'photos-albums', title: 'Photo albums', inApp: false),
+      (id: 'sharing', title: 'Shared with you', inApp: true),
+    ]);
+  });
+
+  test('a_switch_patches_only_its_category', () async {
+    final saved = await client((_) => _json(preferences(albums: false)))
+        .setCategory('photos-albums', inApp: false);
+
+    expect(requests.single.method, 'PATCH');
+    expect(requests.single.url.path, '/api/v1/notifications/preferences');
+    expect(jsonDecode(requests.single.body), {
+      'categories': {
+        'photos-albums': {'in_app': false},
+      },
+    });
+    expect(requests.single.headers['idempotency-key'], isNotNull);
+    expect(saved.first.inApp, isFalse);
+  });
+
   test('a_refused_list_is_a_problem', () async {
     await expectLater(
       client(
