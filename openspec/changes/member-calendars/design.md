@@ -333,7 +333,8 @@ it. A `METHOD` line is dropped. An import is one transaction: all or nothing.
 
 The order of work is: check the calendar, take one of two places for reading files, read
 the file, parse it off the request threads, then lock the calendar, compare and store.
-Someone who may not use the calendar gets their 404 before a byte is read. Without a free
+Someone who may not use the calendar gets their 404 before a byte is read. Access is asked
+again for the account once the file is there, because the role in the request is from its start. Without a free
 place the answer is 429 with `Retry-After`; there is no queue. A file has two minutes to
 arrive, and a silence of 15 seconds ends the request.
 

@@ -58,6 +58,11 @@ they are unless the person chooses to replace them.
 - **THEN** the request succeeds, each event exists once, and the report shows the events that the first request stored as already there
 - **AND** the route ignores the key, because with one the server would hold the whole file before it checks the calendar
 
+#### Scenario: Access ends on the way
+
+- **WHEN** a member becomes a guest or leaves while their file for the household's calendar arrives
+- **THEN** the answer, also for the preview, is 404 `urn:stube:problem:not-found` and nothing is stored
+
 #### Scenario: Two imports at once
 
 - **WHEN** two requests import the same file into one calendar at the same time

@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use stube_sdk::{
     CoreProblem, ModuleCtx, Principal, Problem, RouteSpec,
+    authz::ObjectRef,
     collections::Collections,
     http::HouseholdPrincipal,
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec},
@@ -101,6 +102,30 @@ impl Store {
         self.places()
             .find(|place| place.global() == calendar)
             .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+    }
+
+    /// Asks again what the caller may do with a calendar now. The role in a principal is from
+    /// the start of the request, which can be minutes ago when a file travels. The answer to
+    /// someone who has lost the calendar is the one for an unknown calendar.
+    pub(crate) async fn still(
+        &mut self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        place: Place,
+        permission: &str,
+    ) -> Result<(), Problem> {
+        let account = principal
+            .account_id()
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        let calendar = ObjectRef::new("calendar/calendar", place.id());
+        let held = ctx
+            .authz()?
+            .check_batch_as(&mut self.tx, account, permission, &[calendar])
+            .await?;
+        if held == [true] {
+            return Ok(());
+        }
+        Err(Problem::core(CoreProblem::NotFound))
     }
 }
 

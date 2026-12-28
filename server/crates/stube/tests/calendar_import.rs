@@ -343,7 +343,7 @@ async fn import_is_all_or_nothing() {
 }
 
 /// Sends the head of an import with a body that never comes to an end.
-fn endless(f: &Fixture, token: &str, calendar: &str, key: bool) -> TcpStream {
+fn endless(f: &Fixture, token: &str, calendar: &str, choices: &str, key: bool) -> TcpStream {
     let mut stream = TcpStream::connect(&f.addr).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -358,7 +358,7 @@ fn endless(f: &Fixture, token: &str, calendar: &str, key: bool) -> TcpStream {
         "POST {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\
          Content-Type: text/calendar\r\n{key}Transfer-Encoding: chunked\r\n\r\n\
          11\r\nBEGIN:VCALENDAR\r\n\r\n",
-        address(calendar, PLAIN),
+        address(calendar, choices),
         f.addr
     )
     .unwrap();
@@ -394,7 +394,7 @@ async fn foreign_calendar_is_refused_before_reading() {
     ] {
         for key in [false, true] {
             let started = Instant::now();
-            let mut waiting = endless(&f, &who.rest, calendar, key);
+            let mut waiting = endless(&f, &who.rest, calendar, PLAIN, key);
             assert_eq!(status(&mut waiting), "HTTP/1.1 404");
             assert!(started.elapsed() < Duration::from_secs(5));
         }
@@ -416,16 +416,33 @@ async fn foreign_calendar_is_refused_before_reading() {
     }
     // The report tells what the calendar holds.
     let writer = f.token("user", "core:read calendar:write", "/api", f.home);
-    let mut waiting = endless(&f, &writer, &owner.shared, false);
+    let mut waiting = endless(&f, &writer, &owner.shared, PLAIN, false);
     assert_eq!(status(&mut waiting), "HTTP/1.1 403");
     let never = Person::joined(&f).await;
     demote(&f, never.account).await;
-    let mut waiting = endless(&f, &never.rest, &never.shared, false);
+    let mut waiting = endless(&f, &never.rest, &never.shared, PLAIN, false);
     assert_eq!(status(&mut waiting), "HTTP/1.1 403");
     // A guest keeps the use of their own calendar.
     let own = guest.import(&f, &guest.private, PLAIN, &mixed());
     assert_eq!(counts(&own.body), [3, 0, 0, 0, 1], "{}", own.text);
     assert_eq!(stored(&f).await.len(), 3);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_is_stored_when_access_ends_on_the_way() {
+    let f = enabled().await;
+    let rest = event("late", "") + "END:VCALENDAR\r\n";
+    for choices in [PLAIN, "?dry_run=true"] {
+        let anna = Person::joined(&f).await;
+        let mut sending = endless(&f, &anna.rest, &anna.shared, choices, false);
+        // By now the server knows Anna as a member.
+        std::thread::sleep(Duration::from_millis(300));
+        demote(&f, anna.account).await;
+        write!(sending, "{:x}\r\n{rest}\r\n0\r\n\r\n", rest.len()).unwrap();
+        assert_eq!(status(&mut sending), "HTTP/1.1 404", "{choices}");
+    }
+    assert_eq!(stored(&f).await, []);
     f.stop().await;
 }
 
@@ -594,7 +611,7 @@ async fn two_imports_at_once_store_each_event_once() {
 async fn a_busy_server_says_when_to_try_again() {
     let f = enabled().await;
     let anna = Person::new(&f, f.account, callers(&f));
-    let wait = || [false, true].map(|key| endless(&f, &anna.rest, &anna.private, key));
+    let wait = || [false, true].map(|key| endless(&f, &anna.rest, &anna.private, PLAIN, key));
     let mut held = wait();
     let mut busy = anna.import(&f, &anna.private, PLAIN, &mixed());
     // This import can come before the other two and take the place of one.

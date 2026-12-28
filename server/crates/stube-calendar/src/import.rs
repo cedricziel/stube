@@ -258,6 +258,7 @@ async fn import(
     if !choices.dry_run {
         store.lock(place).await?;
     }
+    store.still(ctx, principal, place, "edit").await?;
     let plan = store
         .compare(place, &file, public_only, !choices.dry_run, slot)
         .await?;
