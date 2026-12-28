@@ -1,0 +1,8 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:group-1
+N:Family;;;;
+FN:Family
+X-ADDRESSBOOKSERVER-KIND:group
+X-ADDRESSBOOKSERVER-MEMBER:urn:uuid:phone-a@example.test
+END:VCARD

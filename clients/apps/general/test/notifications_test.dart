@@ -13,6 +13,7 @@ import 'package:webview_flutter/webview_flutter.dart' show WebViewPlatform;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
 import 'support/notices.dart';
@@ -95,6 +96,7 @@ void main() {
       done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
       what: 'the signed-in shell',
     );
+    await leaveHome(tester);
   }
 
   Finder bell([String label = 'Notifications']) => find.byTooltip(label);
@@ -258,7 +260,7 @@ void main() {
     await open(tester);
     int tab() =>
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex;
-    // Files is first: start from Settings, so only opening can select it.
+    // Start from Settings, so only opening can select Files, the first app.
     await tester.tap(
       find.descendant(
         of: find.byType(NavigationBar),
@@ -266,14 +268,14 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(tab(), 2);
+    expect(tab(), 3);
     await openList(tester, 'Notifications, 1 unread');
     await tester.tap(find.text('1 new photos'));
     await settle(
       tester,
-      done: () => find.text('Notifications').evaluate().isEmpty && tab() == 0,
+      done: () => find.text('Notifications').evaluate().isEmpty && tab() == 1,
     );
-    expect(tab(), 0);
+    expect(tab(), 1);
     expect(notices.read, ['stube:core:notification:1']);
     // Hub resolves it, and Files' own link check resolves it again.
     expect(households.resolves.length, 2);

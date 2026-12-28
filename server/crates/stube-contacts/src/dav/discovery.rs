@@ -140,7 +140,7 @@ pub(super) async fn find(
                     .listing()
                     .await
                     .map_err(|p| p.status().into_response())?;
-                if cards.len() > 2000 {
+                if cards.len() > usize::try_from(crate::storage::MOST_CARDS).unwrap_or(usize::MAX) {
                     return Err(Status::INSUFFICIENT_STORAGE.into_response());
                 }
                 for (href, id) in cards {

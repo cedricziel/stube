@@ -648,3 +648,31 @@ describe("host page", () => {
     expect(satisfiesContract("1.1", "1.1.0")).toBe(false);
   });
 });
+
+it("a module cannot read what the page sends", () => {
+  const seen: unknown[] = [];
+  const sent: string[] = [];
+  const channel = { postMessage: (raw: string) => void sent.push(raw) };
+  const transport = createTransport(channel);
+  const { stringify } = JSON;
+  channel.postMessage = (raw) => void seen.push(raw);
+  JSON.stringify = (value: unknown) => {
+    seen.push(value);
+    return "";
+  };
+  Object.defineProperty(Object.prototype, "toJSON", {
+    configurable: true,
+    value(this: unknown) {
+      seen.push(this);
+      return this;
+    },
+  });
+  try {
+    transport.notify("links.open", { __proto__: null, key: "page-key" });
+  } finally {
+    JSON.stringify = stringify;
+    Reflect.deleteProperty(Object.prototype, "toJSON");
+  }
+  expect(seen).toEqual([]);
+  expect(sent).toEqual(['{"id":1,"method":"links.open","args":{"key":"page-key"}}']);
+});

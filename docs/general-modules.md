@@ -1,6 +1,6 @@
 # Your apps in Hub
 
-Stube Hub shows the apps your household has turned on. **Files**, **Photos**, **Calendar**, **Music**, [Contacts](household-contacts.md#find-a-number-in-stube) and [Tasks](household-tasks.md#use-tasks-in-stube-hub) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
+Stube Hub shows the apps your household has turned on. **Files**, **Photos**, **Calendar**, **Music**, [Contacts](household-contacts.md#find-a-contact) and [Tasks](household-tasks.md#use-tasks-in-stube-hub) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
 
 To check who belongs to the selected household, open **Settings → Household members**. You can see names, usernames and household roles. Household owners and admins manage that household. Server administration is a separate permission. Choose **Reload** to check for changes. On the web, open **Settings → Households** and choose **Members of** followed by the current household name.
 
@@ -58,7 +58,7 @@ To give someone in your household access, open the folder with nothing selected 
 
 To collect files without sharing the folder, open **Upload → File requests** (**More → File requests** on a phone) in a private folder you can edit and share. Set an expiry and tap **Create upload link**. Copy it before closing. Guests can [send a file](file-requests.md) from signed-out Apple Hub or a browser. To stop submissions, return to **File requests** and tap **Revoke** beside the request. Files already received stay in the folder.
 
-On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera.
+On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera. **Choose photo** in Contacts works the same way, for one picture.
 
 Hub opens Files only for the account and household it is signed in to. If something is wrong, the tab says so and loads nothing:
 

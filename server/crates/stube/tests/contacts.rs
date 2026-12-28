@@ -4,6 +4,8 @@
     reason = "fixture failures abort the integration test"
 )]
 
+#[path = "common/contacts.rs"]
+mod household;
 #[path = "common/inprocess.rs"]
 mod inprocess;
 #[path = "common/net.rs"]
@@ -11,65 +13,13 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use base64::Engine as _;
-use parity::{Fixture, Reply};
-use std::sync::Arc;
-use stube_identity::{
-    clock::SystemClock,
-    tokens::app_passwords::{AppPasswords, NewAppPassword},
-};
-use stube_sdk::{AccountId, db::sqlx};
+use household::Phone;
+use parity::Fixture;
+use stube_sdk::db::sqlx;
 
 const BOOK: &str = "/dav/contacts/household/";
 const SHOP: &str = "/dav/contacts/household/shop.vcf";
 const CARD: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:shop\r\nN:Shop;;;;\r\nFN:Shop\r\nTEL:+12025550100\r\nEND:VCARD\r\n";
-
-struct Phone {
-    address: String,
-    auth: String,
-}
-
-impl Phone {
-    async fn new(f: &Fixture, account: AccountId) -> Self {
-        let mut tx = f.db().instance_tx().await.unwrap();
-        let name: String = sqlx::query_scalar("SELECT username FROM core.accounts WHERE id=$1")
-            .bind(account)
-            .fetch_one(tx.conn())
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        let password = AppPasswords::new(f.db().clone(), Arc::new(SystemClock))
-            .create(
-                account,
-                f.home,
-                &NewAppPassword {
-                    name: "test phone",
-                    scopes: &["contacts:read", "contacts:write"],
-                },
-            )
-            .await
-            .unwrap();
-        let encoded = base64::engine::general_purpose::STANDARD
-            .encode(format!("{name}:{}", password.value.as_str()));
-        Self {
-            address: f.addr.clone(),
-            auth: format!("Basic {encoded}"),
-        }
-    }
-
-    fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
-        let mut all = vec![
-            ("Authorization".into(), self.auth.clone()),
-            ("Content-Length".into(), body.len().to_string()),
-        ];
-        all.extend(
-            headers
-                .iter()
-                .map(|(k, v)| (String::from(*k), String::from(*v))),
-        );
-        parity::request(&self.address, method, path, &all, Some(body))
-    }
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_accounts_share_one_number() {
@@ -227,11 +177,12 @@ async fn shared_directory_parity() {
         201
     );
     let first = f.rest(&user, "GET", &format!("{LIST}?limit=1"), None);
-    assert_eq!(first.body["items"], page.body["items"]);
+    // By name, so the later "Shop" comes before "Shop, Café".
+    assert_eq!(first.body["items"][0]["href"], "z.vcf");
     let cursor = first.body["next_cursor"].as_str().unwrap();
     let next = format!("{LIST}?cursor={cursor}");
     let last = f.rest(&user, "GET", &next, None);
-    assert_eq!(last.body["items"][0]["href"], "z.vcf");
+    assert_eq!(last.body["items"], page.body["items"]);
     assert!(last.body["next_cursor"].is_null());
     let mut tx = f.db().instance_tx().await.unwrap();
     sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")

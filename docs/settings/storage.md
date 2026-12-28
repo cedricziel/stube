@@ -8,4 +8,11 @@ The section warns you when less than a tenth of your quota is left. A file that 
 ![The list in a narrow window](list-phone.png)
 ![Storage in a narrow window, evening theme](storage-phone.png)
 
+## Find your way in Settings
+
+Each section has one title and one sentence. Actions that sign you out everywhere, leave a household or delete your account come last.
+
+![Sessions and devices in a wide window](sessions-wide.png)
+![Households in a narrow window](households-phone.png)
+
 The pictures are renders of the Settings components in headless Chromium with made-up data.

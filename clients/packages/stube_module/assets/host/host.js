@@ -120,6 +120,10 @@ export function isModulePath(path) {
  * `receive` is what `window.__stubeBridgeReply` calls.
  */
 export function createTransport(channel) {
+  // Taken before a module runs, so that it cannot put its own in their place and read along.
+  // For the same reason a message has no prototype: a `toJSON` there would see it.
+  const { stringify } = JSON;
+  const post = channel.postMessage.bind(channel);
   let next = 0;
   const pending = new Map();
   const warned = new Set();
@@ -134,7 +138,7 @@ export function createTransport(channel) {
       const id = ++next;
       return new Promise((resolve, reject) => {
         pending.set(id, { method, resolve, reject });
-        channel.postMessage(JSON.stringify({ id, method, args }));
+        post(stringify({ __proto__: null, id, method, args }));
       });
     },
     /** For calls whose contract has no result: reports a refusal instead of dropping it. */
@@ -586,7 +590,10 @@ export async function startHost(env) {
 
 /** Wires the page to the app: the channel, the push entry point and the reply entry point. */
 export async function boot(global = globalThis) {
-  const config = JSON.parse(global.document.getElementById("stube-host").textContent);
+  const source = global.document.getElementById("stube-host");
+  const { linkKey, ...config } = JSON.parse(source.textContent);
+  // The module must not find the key: with it, a script could call or write without a tap.
+  source.remove();
   const transport = createTransport(global.StubeBridge);
   global.__stubeBridgeReply = (id, reply) => {
     transport.receive(id, reply);
@@ -609,6 +616,22 @@ export async function boot(global = globalThis) {
       else if (type === "unmount") await host.unmount();
     });
   };
+  // The app has one page. A link that asks for a new window opens where the app sends any other
+  // link out, and a request for a second window would be refused on some phones.
+  // A navigation does not tell the app whether a person or a script asked for it, so the app
+  // refuses calls and mails there. Only a real tap or key press on a link asks for them here.
+  global.addEventListener(
+    "click",
+    (event) => {
+      const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
+      link?.removeAttribute("target");
+      if (!link || !/^(?:tel|mailto):/i.test(link.href)) return;
+      event.preventDefault();
+      if (!event.isTrusted) return;
+      transport.notify("links.open", { __proto__: null, url: link.href, key: linkKey });
+    },
+    true,
+  );
   global.addEventListener("pagehide", () => {
     void starting.then((host) => host?.unmount());
   });

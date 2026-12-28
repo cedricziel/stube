@@ -1,7 +1,7 @@
 // MCP host interface (mcp-host design D3). A module contributes its tools, resources and
 // prompts through the generic contributions import; the host calls back into the
 // `mcp-handler` export this document declares.
-package stube:core@1.25.0;
+package stube:core@1.26.0;
 
 interface mcp-types {
   record tool-annotations {
@@ -61,6 +61,9 @@ interface mcp-handler {
 
   call-tool: func(ctx: borrow<call-ctx>, action: string, arguments: string)
     -> result<string, problem>;
+  // What the question before a destructive call shows as the changed object.
+  call-target: func(ctx: borrow<call-ctx>, action: string, arguments: string)
+    -> option<string>;
   read-resource: func(ctx: borrow<call-ctx>, global-id: string)
     -> result<resource-contents, problem>;
   get-prompt: func(ctx: borrow<call-ctx>, action: string, arguments: list<tuple<string, string>>)

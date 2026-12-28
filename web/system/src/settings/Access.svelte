@@ -25,6 +25,9 @@
 
 {#snippet everything()}
   <h2 class="type-title">App passwords and tokens</h2>
+  <p class="intro type-body">
+    Sign-ins for the apps and scripts that act as you.
+  </p>
   <div class="parts">
     <AppPasswords {ctx} />
     <Tokens {ctx} />
@@ -64,6 +67,5 @@
 <style>
   .parts {
     display: grid;
-    gap: var(--space-8);
   }
 </style>

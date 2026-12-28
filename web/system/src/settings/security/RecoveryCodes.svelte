@@ -53,7 +53,7 @@
     });
 </script>
 
-<section aria-labelledby="recovery-heading">
+<section class="card" aria-labelledby="recovery-heading">
   <h3 id="recovery-heading" class="type-heading">Recovery codes</h3>
   {#if codes}
     {@const text = codes.join("\n")}

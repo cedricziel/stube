@@ -79,10 +79,17 @@ async fn handle(
     let Ok(bytes) = to_bytes(body, MAX_CARD_BYTES).await else {
         return Status::PAYLOAD_TOO_LARGE.into_response();
     };
-    let mut book = match Book::open(&ctx, &principal).await {
+    let write = matches!(request.method, Method::PUT | Method::DELETE);
+    let mut book = match Book::open(&ctx, &principal, write).await {
         Ok(book) => book,
         Err(p) => return p.status().into_response(),
     };
+    // The conditions of a PUT and its conflicts tell which contacts exist.
+    if request.method == Method::PUT
+        && let Err(p) = book.readable()
+    {
+        return p.status().into_response();
+    }
     let result = match request.method.as_str() {
         "OPTIONS" => Ok(discovery::options()),
         "REPORT" if request.uri.path() == BOOK => report::multiget(&mut book, &bytes).await,

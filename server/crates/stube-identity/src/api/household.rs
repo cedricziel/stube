@@ -16,6 +16,7 @@ use stube_sdk::{
 use time::OffsetDateTime;
 
 use super::{ApiHandle, Route, account_of, account_problem, authorize, json, own_scope, permitted};
+use crate::accounts::AccountError;
 use crate::config::HouseholdCreation;
 use crate::household::{HouseholdInfo, Member};
 
@@ -425,12 +426,22 @@ async fn change_role(
         .map_err(account_problem)?
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     // `Accounts` repeats the role rules under lock: the target's current
-    // role decides too, and the last owner stays.
-    services
-        .accounts
-        .change_role(household, actor, target, role)
-        .await
-        .map_err(account_problem)?;
+    // role decides too, and the last owner stays. A promotion outlives this
+    // sign-in, so it needs step-up; no other change does.
+    let accounts = &services.accounts;
+    match services.stepped_up(&principal).await {
+        Ok(_) => accounts
+            .change_role(household, actor, target, role)
+            .await
+            .map_err(account_problem)?,
+        Err(refused) => accounts
+            .change_role_without_promotion(household, actor, target, role)
+            .await
+            .map_err(|error| match error {
+                AccountError::Promotion => refused,
+                error => account_problem(error),
+            })?,
+    }
     member.role = role;
     // An owner who demoted themselves no longer sees emails.
     let show_email = target != actor || matches!(role, Role::Owner | Role::Admin);

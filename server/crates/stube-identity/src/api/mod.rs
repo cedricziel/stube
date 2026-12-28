@@ -453,7 +453,7 @@ fn account_problem(error: AccountError) -> Problem {
             .with_detail(error.to_string())
             .with_extension("household_id", household),
         AccountError::NotFound => Problem::core(CoreProblem::NotFound),
-        AccountError::Forbidden => Problem::core(CoreProblem::Forbidden),
+        AccountError::Forbidden | AccountError::Promotion => Problem::core(CoreProblem::Forbidden),
         AccountError::VersionMismatch => Problem::core(CoreProblem::PreconditionFailed),
         error @ (AccountError::Db(_) | AccountError::Random(_) | AccountError::Event(_)) => {
             internal(error)

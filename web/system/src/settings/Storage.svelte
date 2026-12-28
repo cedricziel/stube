@@ -36,10 +36,11 @@
 </script>
 
 <h2 class="type-title">Storage</h2>
+<p class="intro type-body">How much space you use.</p>
 <Loaded {load}>
   {#snippet children(usage: StorageUsage)}
     {@const room = space(usage)}
-    <section class="part">
+    <section class="card">
       <h3 class="type-heading">Your storage</h3>
       {#if room}
         {@const words = `${size(usage.account.used_bytes)} of ${size(room.limit)} used`}
@@ -74,7 +75,7 @@
       {/if}
     </section>
     {#if usage.household}
-      <section class="part">
+      <section class="card">
         <h3 class="type-heading">Household</h3>
         <StatGrid
           columns={3}
@@ -86,13 +87,7 @@
 </Loaded>
 
 <style>
-  .part {
-    display: grid;
-    gap: var(--space-2);
-    margin-block-end: var(--space-6);
-  }
-
-  .part > :global(*),
+  .card > :global(*),
   .notice p {
     margin: 0;
   }

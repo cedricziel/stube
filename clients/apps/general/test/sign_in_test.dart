@@ -7,6 +7,7 @@ import 'package:stube_ui/stube_ui.dart' show StubeFilterField;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 
 void main() {
   late Phone phone;
@@ -258,8 +259,9 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await settle(
       tester,
-      done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+      done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
     );
+    await leaveHome(tester);
 
     expect(find.text('Signed in as Alex'), findsOneWidget);
     expect(phone.secrets.values.values, contains(refreshToken));

@@ -250,10 +250,10 @@ Identity writes no tuples for roles: authorization derives `core/household` rela
 | `PATCH /household`                           | `manage`                                             |
 | `DELETE /household`                          | `delete`                                             |
 | member role change / removal (member, guest) | `manage_members`                                     |
-| grant or change `owner`/`admin`              | `manage_owners`                                      |
-| invitations                                  | `manage_members` (`manage_owners` for admin invites) |
+| grant or change `owner`/`admin`              | `manage_owners` (step-up for a promotion)            |
+| invitations                                  | `manage_members` (`manage_owners` and step-up for owner and admin invites) |
 | join rules                                   | `manage_join_rules`                                  |
-| service accounts                             | `manage_service_accounts`                            |
+| service accounts                             | `manage_service_accounts` (step-up for a new secret) |
 | `GET /household/audit/recoveries`            | `view_audit`                                         |
 
 Leaving the household needs only membership. `/api/v1/admin/*` checks the `instance:admin` scope plus the account's `instance_admin` flag, not `Authz`: `core/household` permissions model household roles, and authorization grants nothing for the flag. This deviates from R9's wording on purpose; an admin endpoint guarded by a household permission would let household owners administer the instance.

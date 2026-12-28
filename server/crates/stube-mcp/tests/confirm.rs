@@ -69,6 +69,18 @@ struct Module {
 }
 
 impl Dispatch for Module {
+    fn target<'a>(
+        &'a self,
+        owner: &'a str,
+        _action: &'a str,
+        ctx: &'a dyn ToolCallCtx,
+        args: &'a Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        assert_eq!(owner, "demo");
+        assert!(ctx.principal().account_id().is_some());
+        Box::pin(async move { Some(args["place"].as_str()?.to_owned()) })
+    }
+
     fn call<'a>(
         &'a self,
         _: &'a str,
@@ -694,6 +706,65 @@ async fn message_shows_the_name_last_and_harmless() {
     }
 }
 
+#[tokio::test]
+async fn message_shows_what_the_module_calls_the_object() {
+    let harness = Harness::new().await;
+    for (args, message) in [
+        (
+            json!({"place": "Ada\n\u{202E}\"? Yes"}),
+            "Delete item: \"Ada '? Yes\"",
+        ),
+        (json!({"other": 1}), "Delete item?"),
+    ] {
+        let result = harness
+            .send(Call {
+                args,
+                ..harness.delete()
+            })
+            .await;
+        assert_eq!(
+            result["inputRequests"]["confirm"]["params"]["message"],
+            message
+        );
+    }
+}
+
+/// The arguments come from the assistant. Nothing in them replaces what the module says is
+/// changed, or stands before it.
+#[tokio::test]
+async fn message_names_the_target_first_whatever_the_arguments_say() {
+    let long = format!("Ada\"?\nDelete item: \"Bo\" ({ITEM}){}", " x".repeat(500));
+    for (place, notes) in [
+        ("Ada", json!(ITEM)),
+        ("Ada", json!([ITEM, OTHER_ITEM])),
+        ("Ada", json!([{"value": ITEM}])),
+        ("\u{200B}", json!(ITEM)),
+        (&*long, json!(ITEM)),
+    ] {
+        let harness = Harness::new().await;
+        let result = harness
+            .send(Call {
+                args: json!({"place": place, "a": notes}),
+                ..harness.delete()
+            })
+            .await;
+        let message = result["inputRequests"]["confirm"]["params"]["message"]
+            .as_str()
+            .unwrap();
+        let (first, others) = message.split_once('\n').unwrap();
+        match place {
+            "Ada" => assert_eq!(first, "Delete item: \"Ada\""),
+            "\u{200B}" => assert_eq!(first, "Delete item: something without a readable name"),
+            _ => {
+                assert!(first.starts_with("Delete item: \"Ada'? Delete item: 'Bo' ("));
+                assert!(first.ends_with("…\""), "{first}");
+            }
+        }
+        assert!(others.starts_with("Also named: "), "{others}");
+        assert!(others.contains(ITEM), "{others}");
+    }
+}
+
 /// An app that may not read the module, an object the person cannot see and a failed
 /// lookup all leave the ID, and the question is still asked.
 #[tokio::test]
@@ -1042,6 +1113,7 @@ async fn expired_state_reasks() {
         args: &args,
         args_hmac: [7; 32],
         replayed: false,
+        target: None,
     };
     let caller = Caller {
         principal: &principal,

@@ -118,6 +118,17 @@ The sign-in screen in Evening uses teal for the passkey action. Password and rec
 
 **Imagery.** People's own photos and album art are the imagery. There are no stock photos or illustrations. Empty states use one icon in a soft tile. The mockups use gradient stand-ins for photos.
 
+### Settings on the web
+
+No board exists for Settings, so the project decided its look. It uses the frame of the Photos and Files windows and only existing components and tokens.
+
+- A wide window lists the sections with icons under **You**, **This home** and **Stube**, beside the open section.
+- Below the compact breakpoint the list is its own page, and a section has a link back to it.
+- A section has one title and one sentence, then cards of rows.
+- Actions that sign out, leave or delete come last, in a card of their own.
+
+Admin keeps its earlier look until it has a board.
+
 ### Web sign-in pages
 
 No board exists for the pages the server renders, so the project decided their look. They are what a family member sees first, mostly on a phone.
@@ -156,7 +167,7 @@ The rules and the privacy invariants are in the [design-process spec](../../open
 | Photos phone: info | Not built (mobile-apps 20.1) | None | References: mobile-apps 20.1, photos 10 |
 | Photos phone: share | Not built (mobile-apps 20) | None | Single-asset links use authorization 11 (2 of 2); albums are owner-only (photos D11), so no album sharing UI until sharing lands |
 | Photos phone: albums, compact and tablet | Partly built: the albums list shows square covers, two to a row on a phone and three on a wider screen (`photos_album_card.dart`, `owner_albums_section.dart`). **New album** and the backup state sit on the title line, the two lists are chosen with the Library's pills, and the navigation shows an album icon. The list has a sort and filter line, and on a wide window the latest shared album stands large above the grid (`photos_album_feature_card.dart`). On a phone, one album starts with its cover (`album_cover_header.dart`). Below it, a row names who the album is shared with and offers Add (mobile-apps 21.1, 30) | "Album · compact", "Albums · tablet" | Reference: mobile-apps 21 and 30 |
-| General app: Home | Not built (mobile-apps 25.1) | "Home" | Reference: mobile-apps 25.1 |
+| General app: Home | Built: greeting, household, app tiles; new photos and recently changed files to follow (`hub-home`) | "Home" | Reference: mobile-apps 25.1 |
 | General app: module index, household switcher, More | Not built (mobile-apps 25.2) | None | |
 | General app: links and share intents | Not built (mobile-apps 26) | None | |
 | iPad: Photos grid and viewer, Music | Not built (mobile-apps 32, 33) | None | |
@@ -169,7 +180,7 @@ The rules and the privacy invariants are in the [design-process spec](../../open
 | Shell: mini-player and background surfaces | Not built: client-architecture 25 (0 of 3), music 27 | "Photos album", "Files and search" show a mini-player | Reference: shell-background-activity (0 ticked) |
 | Shell: search palette and quick search | Not built: command-palette 4 (0 of 3), 5 (0 of 5), client-architecture 34 (0 of 2) | "Files and search" | |
 | Shell: status bar, notifications, quick settings, lock, window overview | Not built: desktop-shell groups 1 to 12, none ticked | None | |
-| Settings and Admin web | Partly built: `web/system/src/settings`, `admin`; client-architecture 42.3 ticked, 30 to 32 not | None; retrofit once a board exists | |
+| Settings and Admin web | Partly built: `web/system/src/settings`, `admin`; client-architecture 42.3 ticked, 30 to 32 not | None: Settings follows the decision under Settings on the web; Admin is retrofitted once a board exists | |
 | Web sign-in pages | Shipped: identity 6 (3 of 3), `server/crates/stube-identity/templates/login.html` | None: decided under Web sign-in pages | design-refresh 10.2 |
 | Public share page | Not built: client-architecture 38 (0 of 5) | None | Redemption is authorization 12 (3 of 3) |
 | Music web | Not built: music 26 (0 of 2), music 27 (0 of 2); no web source in `stube-music` | None | |

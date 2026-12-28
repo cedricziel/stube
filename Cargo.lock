@@ -971,9 +971,9 @@ dependencies = [
 
 [[package]]
 name = "croner"
-version = "5.1.0"
+version = "5.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ce2669da8c43cfc155b0dd009b7e179e9b38ced20406300f5fe109e7f62d0c1"
+checksum = "2a43a7a5e466026996d96573b8cdec6a2f634375d36c05353a78489409dd3d0f"
 dependencies = [
  "chrono",
  "jiff 1.1.1",
@@ -5376,6 +5376,7 @@ name = "stube-contacts"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "caseless",
  "futures-util",
  "http",
  "quick-xml 0.43.0",
@@ -5388,9 +5389,12 @@ dependencies = [
  "stube-identity",
  "stube-sdk",
  "stube-testkit",
+ "stube-vcard",
  "stube-web-embed",
  "tokio",
  "tower",
+ "unicode-normalization",
+ "utoipa",
  "uuid",
 ]
 
@@ -5924,6 +5928,16 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "stube-vcard"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "stube-content-lines",
+ "utoipa",
 ]
 
 [[package]]

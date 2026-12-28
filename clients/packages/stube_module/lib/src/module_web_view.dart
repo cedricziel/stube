@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -355,6 +357,10 @@ final class ModuleWebViewHost extends ChangeNotifier {
       _uploads = null;
       return _fail('uploads-denied');
     }
+    final random = Random.secure();
+    final linkKey = base64Url.encode([
+      for (var i = 0; i < 16; i++) random.nextInt(256),
+    ]);
     final HostPage page;
     try {
       page = _assets.render(
@@ -365,19 +371,21 @@ final class ModuleWebViewHost extends ChangeNotifier {
           theme: _theme,
           uploadsPending: uploads != null,
           folderArchives: saveObject != null && folderArchives,
+          linkKey: linkKey,
         ),
       );
     } on FormatException {
       return _fail('manifest');
     }
     _hosts = hosts;
-    await _install(page, run);
+    await _install(page, run, linkKey);
   }
 
-  Future<void> _install(HostPage page, int run) async {
+  Future<void> _install(HostPage page, int run, String linkKey) async {
     final bridge = ModuleBridge(
       moduleId: moduleId,
       run: _controller.runJavaScript,
+      linkKey: linkKey,
       closeAnswerTimeout: closeAnswerTimeout,
       handlers: ModuleBridgeHandlers(
         verifySession: (account, household) =>
@@ -417,6 +425,9 @@ final class ModuleWebViewHost extends ChangeNotifier {
                 if (_live(run)) progress!.report(taskId, state);
               },
         onTakeUploads: () => _takeUploads(run),
+        onOpenLink: (uri) {
+          if (_live(run)) unawaited(_openLink(uri));
+        },
       ),
     );
     _bridge = bridge;
@@ -516,6 +527,14 @@ final class ModuleWebViewHost extends ChangeNotifier {
     if (path == null) throw NoModuleForObject(target.route);
     _onNavigate(path, replace: false);
     unawaited(routeChanged(path).catchError((Object _) {}));
+  }
+
+  Future<void> _openLink(Uri uri) async {
+    try {
+      await _openExternal(uri);
+    } on Object {
+      // The person stays on the module; there is no one to tell.
+    }
   }
 
   Future<void> _installNavigation(Uri base) async {

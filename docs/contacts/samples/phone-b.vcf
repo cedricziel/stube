@@ -1,0 +1,16 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:phone-b
+FN:Bo Sample
+N:Sample;Bo;;;
+TEL;TYPE=CELL:0151 555 0103
+TEL;TYPE=HOME,VOICE:030/555 0104
+TEL;VALUE=uri;TYPE=work:tel:+49-30-555-0105
+EMAIL;TYPE=HOME:bo@example.test
+ADR;TYPE=WORK:PO 12;2nd floor;Example Allee 5;Berlin;;10115;Germany
+ORG:Sample GmbH
+BDAY:19850412
+NOTE:First note
+NOTE:Second note
+URL:https://bo.example.test
+END:VCARD

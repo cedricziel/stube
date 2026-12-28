@@ -12,6 +12,8 @@ use common::Fixture;
 use common::api::{Api, Response};
 use http::{Method, StatusCode};
 use serde_json::json;
+use stube_identity::api::STEP_UP_MAX_AGE;
+use stube_sdk::principal::ClientId;
 use stube_sdk::{AccountId, HouseholdId, Principal, Role};
 
 const SCOPES: [&str; 3] = ["openid", "core:read", "core:write"];
@@ -87,6 +89,42 @@ async fn retried_create_returns_same_secret() {
             .starts_with("stube_cs_")
     );
     assert_eq!(service_accounts(&f, home.id).await, 1);
+}
+
+/// A service account's secret outlives the sign-in that asked for it, so a
+/// stolen access token must not be enough to get one.
+#[tokio::test]
+async fn secrets_need_a_recent_sign_in() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    let created = create(&api, &owner, "create-1").await;
+    let id = created.body["id"].as_str().unwrap();
+    let secret = format!("/household/service-accounts/{id}/secret");
+
+    let stale = f.signed_in_ago(owner.clone(), STEP_UP_MAX_AGE + time::Duration::seconds(1));
+    let refused = [
+        create(&api, &stale, "create-2").await,
+        api.send(&stale, Method::POST, &secret, None, &[]).await,
+    ];
+    for answer in refused {
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{}", answer.text);
+        assert_eq!(answer.problem(), "urn:stube:problem:step-up-required");
+    }
+    // Another app's token is refused however recent its sign-in is.
+    let other = owner.clone().with_client_id(ClientId::new("cl_other"));
+    let refused = create(&api, &other, "create-3").await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    // Those who may not manage service accounts are not asked to sign in.
+    let member = f.signed_in_ago(home.as_(&f, home.member, Role::Member), STEP_UP_MAX_AGE * 2);
+    let refused = create(&api, &member, "create-4").await;
+    assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+    assert_eq!(service_accounts(&f, home.id).await, 1);
+
+    let recent = f.signed_in_ago(owner, STEP_UP_MAX_AGE);
+    let rotated: Response = api.send(&recent, Method::POST, &secret, None, &[]).await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.text);
 }
 
 #[tokio::test]

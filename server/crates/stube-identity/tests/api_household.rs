@@ -11,6 +11,7 @@ use common::Fixture;
 use common::oauth::{Browser, TOOL, TOOL_REDIRECT, code_for, dynamic_client, exchange, refresh};
 use http::{Method, StatusCode};
 use serde_json::json;
+use stube_identity::api::STEP_UP_MAX_AGE;
 use stube_identity::config::HouseholdCreation;
 use stube_sdk::principal::{ClientId, Jti, PrincipalKind, Scopes};
 use stube_sdk::{AccountId, HouseholdId, Principal, Role};
@@ -514,6 +515,65 @@ async fn admin_cannot_grant_admin_is_403() {
     assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.text);
     let listed = api.get(&owner, "/household/members").await;
     assert_eq!(listed.body["items"].as_array().unwrap().len(), 2);
+}
+
+/// Rights as owner or admin outlive the sign-in that gave them, so a stolen access
+/// token must not be enough to promote the member it invited.
+#[tokio::test]
+async fn promotion_to_owner_or_admin_needs_a_recent_sign_in() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let patch = async |who: &Principal, target: AccountId, role: &str| {
+        let path = format!("/household/members/{target}");
+        let body = Some(json!({ "role": role }));
+        api.send(who, Method::PATCH, &path, body, &[]).await
+    };
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    let late = STEP_UP_MAX_AGE + time::Duration::seconds(1);
+    let stale = f.signed_in_ago(owner.clone(), late);
+    let other = owner.clone().with_client_id(ClientId::new("cl_other"));
+    for (target, before, role) in [
+        (home.guest, "guest", "admin"),
+        (home.member, "member", "admin"),
+        (home.member, "member", "owner"),
+        (home.admin, "admin", "owner"),
+    ] {
+        let refused = patch(&stale, target, role).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::UNAUTHORIZED,
+            "{before} to {role}"
+        );
+        assert_eq!(refused.problem(), "urn:stube:problem:step-up-required");
+        let challenge = refused.headers["www-authenticate"].to_str().unwrap();
+        assert!(challenge.contains("max_age=600"), "{challenge}");
+        // Another app's token is refused however recent its sign-in is.
+        let refused = patch(&other, target, role).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{before} to {role}");
+        assert_eq!(role_in(&f, home.id, target).await, before);
+    }
+
+    // Those who may not grant the role are not asked to sign in for it.
+    let admin = f.signed_in_ago(home.as_(&f, home.admin, Role::Admin), late);
+    let refused = patch(&admin, home.member, "admin").await;
+    assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+
+    let recent = f.signed_in_ago(owner, STEP_UP_MAX_AGE);
+    let promoted = patch(&recent, home.member, "owner").await;
+    assert_eq!(promoted.status, StatusCode::OK, "{}", promoted.text);
+
+    // What gives no such right asks for nothing: the same role, and less of one.
+    for (target, role) in [
+        (home.member, "owner"),
+        (home.member, "admin"),
+        (home.member, "admin"),
+        (home.member, "guest"),
+        (home.guest, "member"),
+    ] {
+        let changed = patch(&stale, target, role).await;
+        assert_eq!(changed.status, StatusCode::OK, "{role}: {}", changed.text);
+    }
 }
 
 #[tokio::test]
