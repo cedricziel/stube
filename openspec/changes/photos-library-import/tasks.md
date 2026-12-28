@@ -14,8 +14,8 @@ Unblocks group 4: an import could otherwise replace a photo's own date.
 
 Unblocks group 3. Reads only; nothing is sent.
 
-- [ ] 2.1 Read folders and ZIP parts within the limits of D2; prove with `tests/browser/library-source.browser.test.ts` (`merges_parts`, `refuses_unsafe_paths`, `refuses_a_bomb`, `stops_at_the_claimed_size`, `names_a_broken_zip`).
-- [ ] 2.2 Match details, find albums and sort out what is left out; prove with `library-export.test.ts`.
+- [x] 2.1 Read folders and ZIP parts within the limits of D2; prove with `tests/browser/library-source.browser.test.ts` (`merges_parts`, `refuses_unsafe_paths`, `refuses_a_bomb`, `stops_at_the_claimed_size`, `names_a_broken_zip`).
+- [x] 2.2 Match details, find albums and sort out what is left out; prove with `library-export.test.ts`.
 
 ## 3. Preview an export (scope `photos`)
 
