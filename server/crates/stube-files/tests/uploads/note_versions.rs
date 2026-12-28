@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "note_versions_access.rs"]
 mod access;
+#[path = "note_versions_rename.rs"]
+mod rename;
 
 impl World {
     /// The test root is someone's Home until it is made a shared space.

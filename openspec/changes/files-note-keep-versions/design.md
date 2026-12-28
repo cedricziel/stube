@@ -92,16 +92,23 @@ file for someone who may edit only the file) and removes it again.
 
 ## Saving by rename
 
-Some editors write a temporary file and move it over the note. WebDAV `MOVE`
-trashes the note, and trash is purged after 30 days, which would drop its
-versions. The note's versions and last text move to the incoming file, unless
-that file has versions of its own or somebody may edit it who may not edit the
-note; then they stay with the trashed note. Its content version is bumped past
-the note's, so numbers stay unique.
+Some editors write a temporary file and move or copy it over the note. WebDAV
+`MOVE` and `COPY` trash the note, and trash is purged after a while (30 days by
+default), which would
+drop its versions. So the note's versions and last text go to the incoming file,
+unless somebody may edit it who may not edit the note; then they stay with the
+trashed note. A copy sits in the note's folder and inherits its editors.
+The two audiences are compared under the household's authorization lock, so no
+grant lands between the comparison and the handover.
+
+The incoming file's own earlier saves are numbered after the note's, so numbers
+stay unique and nothing is dropped. Its empty ones are released: many clients
+create a file empty before writing it. An identical file adds no version. The
+content version is bumped past every number used.
 
 Not covered: an editor that renames the note away and then writes a new file, or
-deletes it first, leaves the history with the renamed or trashed file. `COPY`
-over a note does the same.
+deletes it first. That is indistinguishable from a new note, so the history stays
+with the renamed or trashed file. The guide says so.
 
 ## Deletion
 

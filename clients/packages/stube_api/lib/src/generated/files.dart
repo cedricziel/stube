@@ -216,16 +216,6 @@ class FilesApi {
     decode: (json) => FileVersions.fromJson(json as Map<String, dynamic>),
   );
 
-  /// restoreFileVersion, all pages.
-  Stream<SavedVersion> restoreFileVersionAll({
-    required String id,
-    required String version,
-  }) => _client.pages(
-    '/api/files/v1/files/${id}/versions/${version}/restore',
-
-    item: (json) => SavedVersion.fromJson(json as Map<String, dynamic>),
-  );
-
   /// restoreNode
   Future<void> restoreNode({required String id}) =>
       _client.post<void>('/api/files/v1/trash/${id}/restore');
