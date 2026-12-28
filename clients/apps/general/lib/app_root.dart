@@ -399,6 +399,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       ),
       _Connect(:final back, :final firstLaunch) => ServerConnectScreen(
         welcome: firstLaunch ? _welcome : null,
+        openLink: widget.openInBrowser,
         showSavedServers: true,
         onGuestUpload: switch (Theme.of(context).platform) {
           TargetPlatform.iOS || TargetPlatform.macOS => () => Navigator.push(

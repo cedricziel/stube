@@ -64,6 +64,7 @@ class StubeApp extends StatefulWidget {
     this.createSessions,
     this.createSessionsWithHooks,
     this.browser,
+    this.openInBrowser,
     this.debugServers,
     this.selectionLog,
     this.selectionWrite,
@@ -118,6 +119,9 @@ class StubeApp extends StatefulWidget {
 
   /// Opens the server's sign-in page; the platform's authentication browser when null.
   final BrowserAuthenticator? browser;
+
+  /// Opens a pasted invitation in the person's browser; the platform's browser when null.
+  final Future<bool> Function(Uri url)? openInBrowser;
 
   /// Watches the app's routes; a test passes one to see when a route is removed.
   final List<NavigatorObserver> navigatorObservers;
@@ -240,6 +244,7 @@ class _StubeAppState extends State<StubeApp> {
         createSessions: widget.createSessions,
         createSessionsWithHooks: widget.createSessionsWithHooks,
         browser: widget.browser ?? defaultPhotosBrowserAuthenticator(),
+        openInBrowser: widget.openInBrowser ?? openInPlatformBrowser,
         debugServers: widget.debugServers,
         selectionLog: widget.selectionLog,
         selectionWrite: widget.selectionWrite,

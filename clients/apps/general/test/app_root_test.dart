@@ -32,6 +32,7 @@ void main() {
     required String what,
     Future<AppStorage> Function()? openStorage,
     List<Map<String, Object?>>? notifications,
+    Future<bool> Function(Uri url)? openInBrowser,
   }) async {
     final server = FakeServer(JsonWebKey.generate('RS256', keyBitLength: 2048))
       ..notifications = notifications;
@@ -43,6 +44,7 @@ void main() {
         openStorage: openStorage ?? phone.open,
         secrets: phone.secrets,
         browser: browser,
+        openInBrowser: openInBrowser,
         webviewCookies: FakeCookieStore(),
         debugServers: false,
         themeMode: ThemeMode.light,
@@ -281,6 +283,36 @@ void main() {
     );
 
     expect(find.text('Connect to your Stube'), findsNothing);
+  });
+
+  testWidgets('a_first_launch_opens_a_pasted_invitation', (tester) async {
+    platform(TargetPlatform.android);
+    final opened = <Uri>[];
+    await launch(
+      tester,
+      waitFor: find.text('I have an invitation link'),
+      what: 'the welcome',
+      openInBrowser: (url) async {
+        opened.add(url);
+        return true;
+      },
+    );
+
+    await tester.tap(find.text('I have an invitation link'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextField),
+      'https://home.example.org/invite/abc',
+    );
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Open invitation'));
+    await settleOrFail(
+      tester,
+      done: () => find.text('Sign in with browser').evaluate().isNotEmpty,
+      what: 'the sign-in step',
+    );
+
+    expect(opened, [Uri.parse('https://home.example.org/invite/abc')]);
   });
 
   testWidgets('unreadable_account_data_sees_no_welcome', (tester) async {
