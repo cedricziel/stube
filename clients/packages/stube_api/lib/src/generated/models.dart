@@ -1555,10 +1555,24 @@ class FailedIndex {
 }
 
 class FileVersions {
-  const FileVersions({required this.contentEtag, this.previous, this.etag});
+  const FileVersions({
+    required this.contentEtag,
+    required this.items,
+    required this.keepsAll,
+    this.nextCursor,
+    this.previous,
+    this.etag,
+  });
 
   factory FileVersions.fromJson(Map<String, dynamic> json) => FileVersions(
     contentEtag: json['content_etag'] as String,
+    items: (json['items'] as List<dynamic>)
+        .map((item) => SavedVersion.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    keepsAll: json['keeps_all'] as bool,
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
     previous: json['previous'] == null
         ? null
         : PreviousSave.fromJson(json['previous'] as Map<String, dynamic>),
@@ -1566,10 +1580,16 @@ class FileVersions {
   );
 
   final String contentEtag;
+  final List<SavedVersion> items;
+  final bool keepsAll;
+  final String? nextCursor;
   final PreviousSave? previous;
   final String? etag;
   Map<String, dynamic> toJson() => {
     'content_etag': contentEtag,
+    'items': items.map((item) => item.toJson()).toList(),
+    'keeps_all': keepsAll,
+    if (nextCursor != null) 'next_cursor': nextCursor!,
     if (previous != null) 'previous': previous!.toJson(),
   };
 }
@@ -4532,6 +4552,37 @@ class RotatedSecret {
   Map<String, dynamic> toJson() => {
     'client_id': clientId,
     'client_secret': clientSecret,
+  };
+}
+
+class SavedVersion {
+  const SavedVersion({
+    required this.replacedAt,
+    this.savedAt,
+    this.savedBy,
+    required this.size,
+    required this.version,
+  });
+
+  factory SavedVersion.fromJson(Map<String, dynamic> json) => SavedVersion(
+    replacedAt: json['replaced_at'] as String,
+    savedAt: json['saved_at'] == null ? null : json['saved_at'] as String,
+    savedBy: json['saved_by'] == null ? null : json['saved_by'] as String,
+    size: json['size'] as int,
+    version: json['version'] as int,
+  );
+
+  final String replacedAt;
+  final String? savedAt;
+  final String? savedBy;
+  final int size;
+  final int version;
+  Map<String, dynamic> toJson() => {
+    'replaced_at': replacedAt,
+    if (savedAt != null) 'saved_at': savedAt!,
+    if (savedBy != null) 'saved_by': savedBy!,
+    'size': size,
+    'version': version,
   };
 }
 

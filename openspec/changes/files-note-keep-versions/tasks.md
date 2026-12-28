@@ -11,8 +11,8 @@
 
 ## 3. List and restore
 
-- [ ] 3.1 Start with `note_versions_page_and_restore`, `shared_note_versions_deny_viewers_and_outsiders` and `home_versions_stay_private_in_a_shared_folder`. Page the REST route, apply the audience rule, keep restore working for every editor. Run `make api-client`.
-- [ ] 3.2 Start with `note_versions_rest_mcp_parity`. Page `files_versions` with denied variants.
+- [x] 3.1 Start with `note_versions_page_and_restore`, `shared_note_versions_deny_viewers_and_outsiders` and `home_versions_stay_private_in_a_shared_folder`. Page the REST route, apply the audience rule, keep restore working for every editor. Run `make api-client`.
+- [x] 3.2 Start with `note_versions_rest_mcp_parity`. Page `files_versions` with denied variants.
 
 ## 4. Saving by rename
 

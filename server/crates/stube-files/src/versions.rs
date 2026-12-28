@@ -1,8 +1,11 @@
-//! Owner-only recovery of the previous distinct save of a Home file.
+//! Earlier saves of a file: every one of a Markdown note, one of any other file in
+//! a Home. A save displaced from a Home stays readable by that owner alone; any
+//! other save of a note is for whoever may edit it, or only the owner while the
+//! note is in a Home.
 use crate::tree::Chain;
 use axum::{
     Extension, Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -26,15 +29,46 @@ use stube_sdk::openapi::openapi::{
 use stube_sdk::openapi::{PartialSchema as _, ToSchema};
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
-    CoreProblem, GlobalId, Grant, HouseholdTx, IdempotencyCompletion, ModuleCtx, Principal,
-    Problem, RouteMeta, RouteSpec, StoredResponse, TxScope,
+    CoreProblem, FieldError, GlobalId, Grant, HouseholdTx, IdempotencyCompletion, ModuleCtx,
+    PageRequest, Principal, Problem, RouteMeta, RouteSpec, StoredResponse, TxScope,
+    query_fingerprint,
 };
 use uuid::Uuid;
+
+/// The saves shown to `$2` of file `$1`, whose Home owner is `$3` (NULL outside a
+/// Home). A note's single save from before the update stays in `previous_versions`.
+macro_rules! shown {
+    () => {
+        "(SELECT id, file_id, owner_account, content_version, saved_at, saved_by, replaced_at, \
+            size, media_type, blob_hash FROM m_files.note_versions \
+          UNION ALL \
+          SELECT file_id, file_id, account_id, content_version, NULL::timestamptz, NULL::uuid, \
+            replaced_at, size, media_type, blob_hash FROM m_files.previous_versions) v \
+         WHERE v.file_id = $1 AND (v.owner_account = $2 \
+           OR (v.owner_account IS NULL AND ($3::uuid IS NULL OR $3 = $2)))"
+    };
+}
 
 #[derive(Serialize, ToSchema)]
 struct FileVersions {
     content_etag: String,
+    /// The newest save shown, for clients that read only one.
     previous: Option<PreviousSave>,
+    items: Vec<SavedVersion>,
+    next_cursor: Option<String>,
+    /// Every save of this file is kept, not just the newest.
+    keeps_all: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+struct SavedVersion {
+    version: i64,
+    size: i64,
+    replaced_at: String,
+    /// When these bytes were saved; unknown for a save from before the update.
+    saved_at: Option<String>,
+    /// The account that saved them, when known.
+    saved_by: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -48,23 +82,30 @@ fn missing() -> Problem {
     Problem::core(CoreProblem::NotFound)
 }
 
+/// What a caller may see of a file's history.
+struct Access {
+    content_version: i64,
+    account: Uuid,
+    /// The owner of the Home the file is in.
+    home: Option<Uuid>,
+    keeps_all: bool,
+}
+
 async fn authorize(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     p: &Principal,
     id: Uuid,
-) -> Result<i64, Problem> {
+) -> Result<Access, Problem> {
     let account = crate::spaces::home_owner(p).ok_or_else(missing)?;
-    let version: i64 = sqlx::query_scalar(
-        "SELECT n.content_version FROM m_files.nodes n JOIN m_files.spaces s
+    let (content_version, home): (i64, Option<Uuid>) = sqlx::query_as(
+        "SELECT n.content_version, s.account_id FROM m_files.nodes n JOIN m_files.spaces s
            ON s.id = n.space_id AND s.household_id = n.household_id
-         WHERE n.id = $1 AND n.kind = 'file' AND n.origin = 'managed'
-           AND s.kind = 'home' AND s.account_id = $2 AND NOT n.purging
+         WHERE n.id = $1 AND n.kind = 'file' AND n.origin = 'managed' AND NOT n.purging
            AND n.guarded_version IS DISTINCT FROM 0
          FOR UPDATE OF n FOR SHARE OF s",
     )
     .bind(id)
-    .bind(account)
     .fetch_optional(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?
@@ -75,51 +116,153 @@ async fn authorize(
         || !Chain::load(tx, id)
             .await?
             .is_some_and(|chain| chain.is_live())
-        || !authz.check(tx, p, "own", &file).await?
         || !authz.check(tx, p, "view", &file).await?
         || !authz.check(tx, p, "edit", &file).await?
     {
         return Err(missing());
     }
-    Ok(version)
-}
-
-async fn read(
-    tx: &mut HouseholdTx,
-    p: &Principal,
-    id: Uuid,
-    version: i64,
-) -> Result<FileVersions, Problem> {
-    let row: Option<(i64, i64, OffsetDateTime)> = sqlx::query_as(
-        "SELECT content_version,size,replaced_at FROM m_files.previous_versions
-         WHERE file_id = $1 AND account_id = $2",
-    )
-    .bind(id)
-    .bind(crate::spaces::home_owner(p))
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?;
-    let previous = if let Some((version, size, at)) = row {
-        Some(PreviousSave {
-            version,
-            size,
-            replaced_at: at
-                .format(&time::format_description::well_known::Rfc3339)
-                .map_err(|e| Problem::internal(&e))?,
-        })
-    } else {
-        None
-    };
-    Ok(FileVersions {
-        content_etag: format!("\"{version}\""),
-        previous,
+    let keeps_all = crate::history::keeps_all(tx, id).await?;
+    let owns = home == Some(account) && authz.check(tx, p, "own", &file).await?;
+    // Somebody else's Home note shows nothing but the saves made in your own.
+    let allowed = owns
+        || (keeps_all
+            && (home.is_none_or(|home| home == account)
+                || sqlx::query_scalar(concat!("SELECT EXISTS (SELECT 1 FROM ", shown!(), ")"))
+                    .bind(id)
+                    .bind(account)
+                    .bind(home)
+                    .fetch_one(tx.conn())
+                    .await
+                    .map_err(|e| Problem::internal(&e))?));
+    if !allowed {
+        return Err(missing());
+    }
+    Ok(Access {
+        content_version,
+        account,
+        home,
+        keeps_all,
     })
 }
 
-async fn list(ctx: &ModuleCtx, p: &Principal, id: Uuid) -> Result<FileVersions, Problem> {
+/// Up to `limit` shown saves older than `before`, newest first.
+async fn saves(
+    tx: &mut HouseholdTx,
+    access: &Access,
+    id: Uuid,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<SavedVersion>, Problem> {
+    type Row = (
+        i64,
+        i64,
+        OffsetDateTime,
+        Option<OffsetDateTime>,
+        Option<Uuid>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(concat!(
+        "SELECT v.content_version, v.size, v.replaced_at, v.saved_at, v.saved_by FROM ",
+        shown!(),
+        " AND ($4::bigint IS NULL OR v.content_version < $4) \
+         ORDER BY v.content_version DESC LIMIT $5"
+    ))
+    .bind(id)
+    .bind(access.account)
+    .bind(access.home)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let time = |at: OffsetDateTime| {
+        at.format(&time::format_description::well_known::Rfc3339)
+            .map_err(|e| Problem::internal(&e))
+    };
+    rows.into_iter()
+        .map(|(version, size, replaced_at, saved_at, saved_by)| {
+            Ok(SavedVersion {
+                version,
+                size,
+                replaced_at: time(replaced_at)?,
+                saved_at: saved_at.map(time).transpose()?,
+                saved_by: saved_by.map(|account| account.to_string()),
+            })
+        })
+        .collect()
+}
+
+async fn read(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    p: &Principal,
+    access: &Access,
+    id: Uuid,
+    page: &PageRequest,
+) -> Result<FileVersions, Problem> {
+    let op = format!("files/{id}/versions");
+    let fingerprint = query_fingerprint(&id)?;
+    let before = page
+        .cursor
+        .as_deref()
+        .map(|cursor| {
+            ctx.cursors()
+                .open(p, &op, fingerprint, cursor)?
+                .as_i64()
+                .ok_or_else(|| {
+                    Problem::validation([FieldError::new("/cursor", "not a versions cursor")])
+                })
+        })
+        .transpose()?;
+    let limit = i64::from(page.limit());
+    let mut items = saves(tx, access, id, before, limit + 1).await?;
+    let next_cursor = if i64::try_from(items.len()).unwrap_or(i64::MAX) > limit {
+        items.pop();
+        items
+            .last()
+            .map(|last| {
+                ctx.cursors()
+                    .seal(p, &op, fingerprint, &json!(last.version))
+            })
+            .transpose()?
+    } else {
+        None
+    };
+    // `previous` is the newest save on every page, for clients that read only it.
+    let previous = match before {
+        None => items.first().map(PreviousSave::from),
+        Some(_) => saves(tx, access, id, None, 1)
+            .await?
+            .first()
+            .map(PreviousSave::from),
+    };
+    Ok(FileVersions {
+        content_etag: format!("\"{}\"", access.content_version),
+        previous,
+        items,
+        next_cursor,
+        keeps_all: access.keeps_all,
+    })
+}
+
+impl From<&SavedVersion> for PreviousSave {
+    fn from(save: &SavedVersion) -> Self {
+        Self {
+            version: save.version,
+            size: save.size,
+            replaced_at: save.replaced_at.clone(),
+        }
+    }
+}
+
+async fn list(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    id: Uuid,
+    page: &PageRequest,
+) -> Result<FileVersions, Problem> {
     let mut tx = ctx.begin(&TxScope::from_principal(p)?).await?;
-    let version = authorize(ctx, &mut tx, p, id).await?;
-    let result = read(&mut tx, p, id, version).await?;
+    let access = authorize(ctx, &mut tx, p, id).await?;
+    let result = read(ctx, &mut tx, p, &access, id, page).await?;
     tx.commit().await?;
     Ok(result)
 }
@@ -128,8 +271,9 @@ async fn list_route(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
     Path(id): Path<Uuid>,
+    Query(page): Query<PageRequest>,
 ) -> Result<Json<FileVersions>, Problem> {
-    list(&ctx, &p, id).await.map(Json)
+    list(&ctx, &p, id, &page).await.map(Json)
 }
 
 const LIST: &str = "/files/{id}/versions";
@@ -146,6 +290,17 @@ fn parameter(name: &str, location: ParameterIn, description: &str) -> Parameter 
         .build()
 }
 
+fn query(name: &str, schema: Type, description: &str) -> Parameter {
+    Parameter::builder()
+        .name(name)
+        .parameter_in(ParameterIn::Query)
+        .description(Some(description))
+        .schema(Some(Schema::Object(
+            ObjectBuilder::new().schema_type(schema).build(),
+        )))
+        .build()
+}
+
 pub(crate) fn route() -> RouteSpec {
     let mut components = Components::new();
     components
@@ -154,7 +309,10 @@ pub(crate) fn route() -> RouteSpec {
     components
         .schemas
         .insert("PreviousSave".into(), PreviousSave::schema());
-    let mut response = ApiResponse::new("Current content tag and the previous save, if available");
+    components
+        .schemas
+        .insert("SavedVersion".into(), SavedVersion::schema());
+    let mut response = ApiResponse::new("Current content tag and earlier saves, newest first");
     response.content.insert(
         "application/json".into(),
         Content::new(Some(Ref::from_schema_name("FileVersions"))).into(),
@@ -168,8 +326,14 @@ pub(crate) fn route() -> RouteSpec {
             .operation_id(Some("listFileVersions"))
             .tag("files")
             .parameter(parameter("id", ParameterIn::Path, "The file’s UUID"))
+            .parameter(query("cursor", Type::String, "The last page's next_cursor"))
+            .parameter(query(
+                "limit",
+                Type::Integer,
+                "Saves per page, 50 unless given, at most 200",
+            ))
             .response("200", response)
-            .response("404", ApiResponse::new("No editable Home file"))
+            .response("404", ApiResponse::new("No history you may see"))
             .build(),
     )
     .with_components(components)
@@ -178,18 +342,24 @@ pub(crate) fn route() -> RouteSpec {
 fn output() -> Value {
     let mut schema = json!(FileVersions::schema());
     schema["properties"]["previous"] = json!({"anyOf":[PreviousSave::schema(),{"type":"null"}]});
+    // A tool's schema stands alone, so it cannot point at the document's components.
+    schema["properties"]["items"] = json!({"type":"array","items":SavedVersion::schema()});
     schema
 }
 
 pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "versions",
-        "Previous save",
-        "Shows the previous distinct save and current content tag of a file in your Home.",
+        "Earlier saves",
+        "Lists earlier saves of a file, newest first, with the current content tag. Every save of a Markdown note is kept; other files in your Home keep one. Pass next_cursor as cursor to continue.",
     )
     .input_schema(json!({
         "type": "object",
-        "properties": {"id": {"type": "string", "description": "Global Files file ID"}},
+        "properties": {
+            "id": {"type": "string", "description": "Global Files file ID"},
+            "cursor": {"type": "string"},
+            "limit": {"type": "integer"}
+        },
         "required": ["id"],
         "additionalProperties": false
     }))
@@ -213,10 +383,14 @@ pub(crate) async fn call(
         .filter(|id| id.module() == "files" && id.type_name() == "file")
         .ok_or_else(missing)?;
     match action {
-        "versions" => Ok(json!(list(ctx, p, file.uuid()).await?)),
+        "versions" => {
+            let page = serde_json::from_value(args.clone())
+                .map_err(|e| Problem::validation([FieldError::new("/limit", e.to_string())]))?;
+            Ok(json!(list(ctx, p, file.uuid(), &page).await?))
+        }
         "restore_version" => {
             let mut tx = ctx.begin(call.scope()).await?;
-            let current = authorize(ctx, &mut tx, p, file.uuid()).await?;
+            let access = authorize(ctx, &mut tx, p, file.uuid()).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {
                 tx.commit().await?;
                 return Ok(value.clone());
@@ -226,7 +400,7 @@ pub(crate) async fn call(
                 version: args["version"].as_i64().unwrap_or_default(),
                 tag: args["if_match"].as_str().unwrap_or_default(),
             };
-            let result = json!(swap(ctx, &mut tx, p, selection, current).await?);
+            let result = json!(swap(ctx, &mut tx, p, selection, access).await?);
             if let Some(replay) = call.replay() {
                 replay.complete(&mut tx, &result).await?;
             }
@@ -248,30 +422,32 @@ async fn swap(
     tx: &mut HouseholdTx,
     p: &Principal,
     selection: Selection<'_>,
-    current: i64,
+    access: Access,
 ) -> Result<FileVersions, Problem> {
     let stale = || Problem::core(CoreProblem::PreconditionFailed);
     let id = selection.id;
-    if selection.tag != format!("\"{current}\"") {
+    if selection.tag != format!("\"{}\"", access.content_version) {
         return Err(stale());
     }
     crate::dav::locks::check_rest_lock(tx, p, id).await?;
-    let account = crate::spaces::home_owner(p).ok_or_else(missing)?;
-    let (bytes, size, media_type): (Vec<u8>, i64, Option<String>) = sqlx::query_as(
-        "SELECT blob_hash,size,media_type FROM m_files.previous_versions
-         WHERE file_id=$1 AND account_id=$2 AND content_version=$3 FOR UPDATE",
-    )
-    .bind(id)
-    .bind(account)
-    .bind(selection.version)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?
-    .ok_or_else(stale)?;
+    let (source, bytes, size, media_type): (Uuid, Vec<u8>, i64, Option<String>) =
+        sqlx::query_as(concat!(
+            "SELECT v.id, v.blob_hash, v.size, v.media_type FROM ",
+            shown!(),
+            " AND v.content_version = $4"
+        ))
+        .bind(id)
+        .bind(access.account)
+        .bind(access.home)
+        .bind(selection.version)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?
+        .ok_or_else(stale)?;
     let hash = crate::uploads::blake3_of(&bytes).ok_or_else(missing)?;
     let file = crate::uploads::writable_file(ctx, tx, p, id).await?;
     let previous = file.previous.as_ref().ok_or_else(missing)?;
-    let source = crate::history::object(id)?;
+    let source = crate::history::object(source)?;
     // The blob store requires a view grant on the source. It exists only
     // inside this transaction, after live authorization, never on a share.
     let parent: Uuid = sqlx::query_scalar("SELECT parent_id FROM m_files.nodes WHERE id=$1")
@@ -279,12 +455,15 @@ async fn swap(
         .fetch_one(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
-    let key = TupleKey::new(
-        ObjectRef::from(&source),
-        "parent",
-        SubjectRef::new("files/folder", parent),
-    );
     let authz = ctx.authz()?;
+    // Someone who may edit only this file has no right on its folder.
+    let folder = ObjectRef::new("files/folder", parent);
+    let beside = if authz.check(tx, p, "edit", &folder).await? {
+        SubjectRef::new("files/folder", parent)
+    } else {
+        SubjectRef::new("files/file", id)
+    };
+    let key = TupleKey::new(ObjectRef::from(&source), "parent", beside);
     authz
         .write(tx, p, &[TupleWrite::permanent(key.clone())], &[])
         .await?;
@@ -309,7 +488,11 @@ async fn swap(
         .await
         .map_err(|e| Problem::internal(&e))?;
     crate::uploads::published(ctx, tx, p, id, crate::events::Verb::Updated).await?;
-    read(tx, p, id, current + 1).await
+    let access = Access {
+        content_version: access.content_version + 1,
+        ..access
+    };
+    read(ctx, tx, p, &access, id, &PageRequest::default()).await
 }
 
 async fn restore_route(
@@ -321,7 +504,7 @@ async fn restore_route(
     headers: http::HeaderMap,
 ) -> Result<Response, Problem> {
     let mut tx = ctx.begin(&TxScope::from_principal(&p)?).await?;
-    let current = authorize(&ctx, &mut tx, &p, id).await?;
+    let access = authorize(&ctx, &mut tx, &p, id).await?;
     if let Some(Extension(stored)) = replay {
         tx.commit().await?;
         let mut response = Response::builder().status(stored.status);
@@ -340,7 +523,7 @@ async fn restore_route(
         .filter(|_| tags.next().is_none())
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
-    let result = swap(&ctx, &mut tx, &p, Selection { id, version, tag }, current).await?;
+    let result = swap(&ctx, &mut tx, &p, Selection { id, version, tag }, access).await?;
     let etag =
         http::HeaderValue::from_str(&result.content_etag).map_err(|e| Problem::internal(&e))?;
     if let Some(Extension(completion)) = completion {
@@ -365,8 +548,8 @@ const RESTORE: &str = "/files/{id}/versions/{version}/restore";
 pub(crate) fn restore_tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "restore_version",
-        "Restore previous save",
-        "Replace the current contents with the selected save. Current recipients can read the restored contents. The displaced save becomes the previous one.",
+        "Restore an earlier save",
+        "Replace the current contents with the selected save. Current recipients can read the restored contents. The displaced contents become the newest earlier save.",
     )
     .input_schema(json!({
         "type": "object",
@@ -407,7 +590,7 @@ pub(crate) fn restore_route_spec() -> RouteSpec {
         .parameter(parameter(
             "version",
             ParameterIn::Path,
-            "The previous save number listed for this file UUID",
+            "A save number listed for this file UUID",
         ))
         .parameter(parameter(
             "If-Match",
@@ -415,10 +598,10 @@ pub(crate) fn restore_route_spec() -> RouteSpec {
             "The current quoted content_etag from listFileVersions",
         ))
         .response("200", response)
-        .response("404", ApiResponse::new("No editable Home file"))
+        .response("404", ApiResponse::new("No history you may see"))
         .response(
             "412",
-            ApiResponse::new("Select a previous save with the current content tag"),
+            ApiResponse::new("Select a listed save with the current content tag"),
         )
         .build();
     RouteSpec::new(1, Method::POST, RESTORE, post(restore_route), operation).with_meta(

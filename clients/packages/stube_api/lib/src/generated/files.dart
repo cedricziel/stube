@@ -112,11 +112,26 @@ class FilesApi {
       _client.get<void>('/api/files/v1/mounts/available');
 
   /// listFileVersions
-  Future<FileVersions> listFileVersions({required String id}) =>
-      _client.get<FileVersions>(
-        '/api/files/v1/files/${id}/versions',
-        decode: (json) => FileVersions.fromJson(json as Map<String, dynamic>),
-      );
+  Future<FileVersions> listFileVersions({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.get<FileVersions>(
+    '/api/files/v1/files/${id}/versions',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) => FileVersions.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listFileVersions, all pages.
+  Stream<SavedVersion> listFileVersionsAll({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/files/v1/files/${id}/versions',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) => SavedVersion.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listFolderChildren
   Future<void> listFolderChildren({required String id}) =>
@@ -199,6 +214,16 @@ class FilesApi {
     '/api/files/v1/files/${id}/versions/${version}/restore',
     ifMatch: ifMatch,
     decode: (json) => FileVersions.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// restoreFileVersion, all pages.
+  Stream<SavedVersion> restoreFileVersionAll({
+    required String id,
+    required String version,
+  }) => _client.pages(
+    '/api/files/v1/files/${id}/versions/${version}/restore',
+
+    item: (json) => SavedVersion.fromJson(json as Map<String, dynamic>),
   );
 
   /// restoreNode
