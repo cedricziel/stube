@@ -22,6 +22,8 @@ sent until you choose one of these:
 - **Save note** updates the note you opened. Saving again updates it again.
 - **Save a copy** adds a separate file and leaves the note unchanged.
 
+![The note Directions.md open in the editor, with Save note and Save a copy below the text](images/files/note.png)
+
 If someone else changed the note since you opened it, **Save note**
 overwrites nothing. Your text is saved as a separate file, such as
 `directions (1).md`, Files tells you the name, and the editor continues with
@@ -36,6 +38,8 @@ no longer open or change the note, nothing is written; copy your text or try
 Files keeps every earlier save of the note. **Details** lists them under
 **Versions**, where you can restore one. See
 [Use Files in Hub](general-modules.md#use-files-in-hub) for who can see them.
+
+![Details of Directions.md: under Versions, two earlier saves by Grace and Sam, each with Restore](images/files/versions.png)
 
 Each Files window holds one draft. **Resume note** brings it back even when
 you select another note. To start another, save it and close the editor, or
@@ -182,3 +186,15 @@ need them.
 If the upload fails, keep your local edit. Check your connection and use
 **Retry** in Uploads. If you lost access, ask the folder owner before
 trying again. Nothing uploads automatically.
+
+<!-- contributors -->
+
+These pictures use synthetic data. To render them again, run this from the repository root:
+
+```sh
+make web
+GUIDE_SHOTS="$PWD/docs/images" \
+  pnpm exec vitest run --project module-host-page-e2e guide-pictures
+```
+
+<!-- /contributors -->

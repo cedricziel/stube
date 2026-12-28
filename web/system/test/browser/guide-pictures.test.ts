@@ -1,0 +1,116 @@
+import { screen, within } from "@testing-library/svelte";
+import { describe, expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import "../../../packages/tokens/dist/fonts.css";
+import "../../../packages/tokens/dist/tokens.css";
+import "../../../packages/tokens/dist/typography.css";
+import { json, openAdmin, SELF } from "../admin/fixtures.ts";
+
+/** Set to a folder, this draws the pictures of the server guides. */
+const shots = import.meta.env["VITE_GUIDE_SHOTS"] as string | undefined;
+
+const ADA = "stube:core:account:00000000-0000-7000-8000-00000000000b";
+const person = (id: string, name: string, instance_admin = false) => ({
+  id,
+  username: name.toLowerCase(),
+  display_name: name,
+  status: "active",
+  instance_admin,
+  recovery_link_expires_at: null,
+});
+const api = {
+  "GET /api/v1/me": { instance_admin: true },
+  "GET /api/v1/household": json(
+    {
+      id: "stube:core:household:1",
+      name: "Example family",
+      created_at: "2026-01-01T00:00:00Z",
+    },
+    200,
+    { etag: '"3"' },
+  ),
+  "GET /api/v1/household/join-rules": { items: [], providers: [] },
+  "GET /api/v1/household/audit/recoveries": { items: [] },
+  "GET /.well-known/stube": { public_url: "https://home.example.org" },
+  "GET /api/v1/admin/identity-providers": { items: [] },
+  "GET /api/v1/admin/accounts": {
+    items: [
+      person(SELF, "Sam", true),
+      person(ADA, "Ada"),
+      person("stube:core:account:x", "Grace"),
+    ],
+    next_cursor: null,
+  },
+  [`POST /api/v1/admin/accounts/${encodeURIComponent(ADA)}/recovery-link`]:
+    () =>
+      json(
+        {
+          url: "https://home.example.org/recover/example-only",
+          expires_at: "2026-12-27T15:00:00Z",
+        },
+        201,
+      ),
+};
+
+describe.skipIf(!shots)("draws the pictures of the server guides", () => {
+  const open = (route: string, more: object = {}): HTMLElement => {
+    document.documentElement.dataset["theme"] = "light";
+    document.body.style.cssText =
+      "margin:0;background:var(--surface);color:var(--ink);font:var(--type-body);font-family:var(--font-sans)";
+    const { el } = openAdmin({ route, api: { ...api, ...more } });
+    el.style.cssText = "width:1000px;height:640px";
+    return el;
+  };
+  const save = async (name: string): Promise<void> => {
+    await document.fonts.ready;
+    await Promise.all(
+      document.getAnimations().map((a) => a.finished.catch(() => undefined)),
+    );
+    await page.screenshot({ path: `${shots ?? ""}/${name}` });
+  };
+  const press = async (name: string | RegExp): Promise<void> => {
+    await userEvent.click(await screen.findByRole("button", { name }));
+  };
+
+  it("backups", async () => {
+    await page.viewport(1000, 420);
+    const el = open("/", {
+      "GET /api/v1/system/backup": {
+        backup: {
+          last_success_at: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+          last_outcome: "ok",
+        },
+        last_update: null,
+      },
+    });
+    el.style.height = "420px";
+    await screen.findByText("Last good backup: 3 hours ago");
+    await save("backups.png");
+  });
+
+  it("recovery link", async () => {
+    await page.viewport(1000, 640);
+    open("/sign-in");
+    await press("Choose a person");
+    await press("Make a recovery link for Ada");
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    await save("recovery-link.png");
+  });
+
+  it("sign-in provider", async () => {
+    await page.viewport(1000, 760);
+    open("/sign-in").style.height = "760px";
+    await press("Manage sign-in providers");
+    await press("Add provider");
+    const dialog = within(screen.getByRole("dialog"));
+    for (const [field, value] of [
+      ["Name", "Kanidm"],
+      ["Short name", "kanidm"],
+      ["Issuer URL", "https://idm.example.org/oauth2/openid/stube"],
+      ["Client ID", "stube"],
+      ["Client secret", "example-only"],
+    ] as const)
+      await userEvent.type(dialog.getByLabelText(field), value);
+    await save("sign-in-provider.png");
+  });
+});
