@@ -1134,12 +1134,13 @@ async fn visible_genre_counts(
     let mut counts = BTreeMap::<(String, String), GenreCounts>::new();
     let mut scan_after = None;
     loop {
-        let tracks = sqlx::query_as::<_, (Uuid, Option<Uuid>, Vec<String>)>(
-            "SELECT id,album_id,genres FROM m_music.tracks \
-             WHERE household_id=core.current_household() AND state='indexed' \
-               AND trashed_at IS NULL AND cardinality(genres)>0 \
-               AND ($1::uuid IS NULL OR id>$1) \
-             ORDER BY id LIMIT $2",
+        let tracks = sqlx::query_as::<_, (Uuid, Option<Uuid>, Vec<String>, Vec<String>)>(
+            "SELECT t.id,t.album_id,t.genres,COALESCE(a.genres,'{}') FROM m_music.tracks t \
+             LEFT JOIN m_music.albums a ON a.household_id=t.household_id AND a.id=t.album_id \
+             WHERE t.household_id=core.current_household() AND t.state='indexed' \
+               AND t.trashed_at IS NULL AND cardinality(t.genres)>0 \
+               AND ($1::uuid IS NULL OR t.id>$1) \
+             ORDER BY t.id LIMIT $2",
         )
         .bind(scan_after)
         .bind(i64::try_from(MAX_BATCH).unwrap_or(i64::MAX))
@@ -1150,14 +1151,16 @@ async fn visible_genre_counts(
             break;
         }
         let batch_len = tracks.len();
-        scan_after = tracks.last().map(|(id, _, _)| *id);
-        let track_ids: Vec<_> = tracks.iter().map(|(id, _, _)| *id).collect();
+        scan_after = tracks.last().map(|(id, ..)| *id);
+        let track_ids: Vec<_> = tracks.iter().map(|(id, ..)| *id).collect();
         let visible = visibility::candidates(ctx.authz()?, tx, principal, &track_ids).await?;
-        for (track_id, album_id, genres) in tracks {
+        for (track_id, album_id, genres, album_genres) in tracks {
             if !visible.contains(&track_id) {
                 continue;
             }
             for name in genres {
+                // An album does not show the genres of a track that does not decide it.
+                let album_id = album_id.filter(|_| album_genres.contains(&name));
                 let name_key = name.to_lowercase();
                 let count = counts.entry((name_key, name)).or_default();
                 count.tracks.insert(track_id);
@@ -2125,24 +2128,21 @@ pub async fn detail_in(
     let row = sqlx::query_as::<_, (String,Option<i16>,bool)>("SELECT title,year,compilation FROM m_music.albums WHERE household_id=core.current_household() AND id=$1")
         .bind(id).fetch_optional(tx.conn()).await.map_err(|error| Problem::internal(&error))?
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-    let tracks = sqlx::query_as::<_, (Uuid,String,Option<i16>,Option<String>,Option<i16>,Option<i32>)>(
-        "SELECT id,title,disc_no,disc_subtitle,track_no,duration_ms FROM m_music.tracks \
+    let tracks = sqlx::query_as::<_, (Uuid,String,Option<i16>,Option<String>,Option<i16>,Option<i32>,Option<Uuid>)>(
+        "SELECT id,title,disc_no,disc_subtitle,track_no,duration_ms,link_id FROM m_music.tracks \
          WHERE household_id=core.current_household() AND album_id=$1 AND state='indexed' AND trashed_at IS NULL \
          ORDER BY COALESCE(disc_no,1),COALESCE(track_no,32767),title_key,id",
     ).bind(id).fetch_all(tx.conn()).await.map_err(|error| Problem::internal(&error))?;
-    let candidates: Vec<_> = tracks.iter().map(|(id, _, _, _, _, _)| *id).collect();
+    let candidates: Vec<_> = tracks.iter().map(|(id, ..)| *id).collect();
     let allowed = visibility::candidates(ctx.authz()?, tx, principal, &candidates).await?;
     if allowed.is_empty() {
         return Err(Problem::core(CoreProblem::NotFound));
     }
     let mut visible_tracks: Vec<_> = tracks
         .into_iter()
-        .filter(|(track_id, _, _, _, _, _)| allowed.contains(track_id))
+        .filter(|(track_id, ..)| allowed.contains(track_id))
         .collect();
-    let ids: Vec<_> = visible_tracks
-        .iter()
-        .map(|(id, _, _, _, _, _)| *id)
-        .collect();
+    let ids: Vec<_> = visible_tracks.iter().map(|(id, ..)| *id).collect();
     let credits = sqlx::query_as::<_, (Uuid,Uuid,String)>(
         "SELECT ta.track_id,a.id,ta.credited_name FROM m_music.track_artists ta \
          JOIN m_music.artists a ON a.household_id=ta.household_id AND a.id=ta.artist_id \
@@ -2155,16 +2155,30 @@ pub async fn detail_in(
             name,
         });
     }
+    let links = sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT link_id FROM m_music.tracks \
+         WHERE household_id=core.current_household() AND album_id=$1 AND trashed_at IS NULL",
+    )
+    .bind(id)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let leading = crate::origin::leading(links);
     let mut discs: BTreeMap<i16, Disc> = BTreeMap::new();
+    let mut named = HashSet::new();
     let mut duration_ms = 0_i64;
-    for (track_id, title, disc_no, subtitle, track_no, duration) in visible_tracks.drain(..) {
+    for (track_id, title, disc_no, subtitle, track_no, duration, link) in visible_tracks.drain(..) {
         duration_ms += i64::from(duration.unwrap_or_default());
         let number = disc_no.unwrap_or(1);
         let disc = discs.entry(number).or_insert_with(|| Disc {
             number,
-            subtitle: subtitle.clone(),
+            subtitle: None,
             tracks: Vec::new(),
         });
+        // The first track of the disc names it, of those that decide what the album shows.
+        if link == leading && named.insert(number) {
+            disc.subtitle = subtitle;
+        }
         disc.tracks.push(AlbumTrack {
             id: global_id("track", track_id),
             title,
@@ -2820,6 +2834,8 @@ mod tests {
         let other = common::member(fixture.db.db(), fixture.household, "member").await;
         let caller_album = seed_artist_album(&fixture, "Caller Genres").await;
         let owner_album = seed_artist_album(&fixture, "Owner Genres").await;
+        set_album_genres(&fixture, caller_album, &["Rock", "Jazz"]).await;
+        set_album_genres(&fixture, owner_album, &["Rock", "Metal"]).await;
         seed_genre_track(
             &fixture,
             "Caller track",
@@ -2880,6 +2896,48 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("Metal", 1, 1), ("Rock", 1, 1)]
         );
+    }
+
+    /// The album shows the genres of the tracks that decide it, and so does the count.
+    #[tokio::test]
+    async fn a_genre_counts_the_albums_that_show_it() {
+        let fixture = fixture().await;
+        let album = seed_artist_album(&fixture, "Rock Album").await;
+        set_album_genres(&fixture, album, &["Rock"]).await;
+        for (title, genre) in [("Ours", "Rock"), ("Sent", "Pop")] {
+            seed_genre_track(&fixture, title, &[genre], Some(album), &[&fixture.caller]).await;
+        }
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let page = list_genres_in(
+            &fixture.world.music,
+            &mut tx,
+            &fixture.caller,
+            &GenresQuery::default(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|genre| (genre.name.as_str(), genre.track_count, genre.album_count))
+                .collect::<Vec<_>>(),
+            [("Pop", 1, 0), ("Rock", 1, 1)]
+        );
+    }
+
+    async fn set_album_genres(fixture: &Fixture, album: Uuid, genres: &[&str]) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "UPDATE m_music.albums SET genres=$2 WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(album)
+        .bind(genres)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
     }
 
     #[tokio::test]
@@ -3428,5 +3486,50 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.status(), http::StatusCode::NOT_FOUND);
+    }
+
+    /// The guest's track comes first in the disc and has a name for it.
+    #[tokio::test]
+    async fn a_track_from_a_link_names_no_disc_of_the_households_album() {
+        for (named, state, expected) in [
+            (true, "indexed", Some("Ours")),
+            (false, "indexed", None),
+            (true, "pending", None),
+        ] {
+            let fixture = fixture().await;
+            let tracks = [("Guest", 1, 1, 1000, true), ("Mine", 1, 2, 1000, true)];
+            let album = seed_album(&fixture, "Mixed", &tracks).await;
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            for (title, subtitle, link) in [
+                ("Guest", Some("Theirs"), Some(Uuid::now_v7())),
+                ("Mine", named.then_some("Ours"), None),
+            ] {
+                sqlx::query(
+                    "UPDATE m_music.tracks SET disc_subtitle=$2, link_id=$3 \
+                     WHERE household_id=core.current_household() AND title=$1",
+                )
+                .bind(title)
+                .bind(subtitle)
+                .bind(link)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            }
+            sqlx::query(
+                "UPDATE m_music.tracks SET state=$1 \
+                 WHERE household_id=core.current_household() AND title='Mine'",
+            )
+            .bind(state)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            let detail = detail_in(&fixture.world.music, &mut tx, &fixture.caller, album)
+                .await
+                .unwrap();
+            assert_eq!(detail.discs[0].subtitle.as_deref(), expected);
+            let listed = if state == "indexed" { 2 } else { 1 };
+            assert_eq!(detail.discs[0].tracks.len(), listed);
+            tx.commit().await.unwrap();
+        }
     }
 }
