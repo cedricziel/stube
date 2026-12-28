@@ -277,20 +277,13 @@ fn bounded(body: ByteStream, stall: Duration, longest: Duration) -> ByteStream {
 type Refusal = Arc<Mutex<Option<Problem>>>;
 
 fn interrupted(error: &std::io::Error) -> Problem {
-    let (slug, status, title) = if error.kind() == std::io::ErrorKind::TimedOut {
-        (
-            "upload-stalled",
-            StatusCode::REQUEST_TIMEOUT,
-            "The upload stopped arriving",
-        )
+    let (slug, title) = if error.kind() == std::io::ErrorKind::TimedOut {
+        ("upload-stalled", "The upload stopped arriving")
     } else {
-        (
-            "upload-interrupted",
-            StatusCode::BAD_REQUEST,
-            "The upload broke off",
-        )
+        ("upload-interrupted", "The upload broke off")
     };
-    Problem::module(crate::MODULE_ID, slug, status, title).not_replayable()
+    // Both are about the connection, not the file: the client sends it again.
+    Problem::module(crate::MODULE_ID, slug, StatusCode::REQUEST_TIMEOUT, title).not_replayable()
 }
 
 /// `body`, holding its bytes against the link before they reach the blob store.

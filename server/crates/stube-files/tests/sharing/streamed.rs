@@ -125,6 +125,12 @@ async fn a_photo_larger_than_the_default_body_limit_arrives() {
     assert_eq!(status, StatusCode::NO_CONTENT, "{problem}");
     assert_eq!(charged(&f).await, (1, 3 * MIB));
     assert_eq!(holds(&f).await, (0, 0));
+    // A visitor signed in on the same browser sends their cookie along: the link acts.
+    let cookie = [("cookie", "__Host-stube=somebody; __Host-stube-csrf=x")];
+    let signed_in = open(&f, token, "b.jpg", &cookie);
+    signed_in.chunk(b"b").await;
+    assert_eq!(signed_in.finish().await.0, StatusCode::NO_CONTENT);
+
     // No other route took the larger limit with it.
     let owner = app(&f.db, f.ctx.clone(), f.alice.clone(), "owner");
     let (status, _, _) = common::send(
@@ -137,6 +143,7 @@ async fn a_photo_larger_than_the_default_body_limit_arrives() {
     )
     .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(charged(&f).await, (2, 3 * MIB + 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -214,7 +221,8 @@ async fn a_broken_or_abandoned_upload_leaves_nothing() {
     body.send(Err(std::io::ErrorKind::ConnectionReset.into()))
         .await
         .unwrap();
-    assert_eq!(answered(broken.answer).await.0, StatusCode::BAD_REQUEST);
+    // 408, so that no client takes it for a refused file.
+    assert_eq!(answered(broken.answer).await.0, StatusCode::REQUEST_TIMEOUT);
     until_holds(&f, (0, 0)).await;
 
     // The server drops the request when the guest goes away.
