@@ -18,7 +18,10 @@ use base64::Engine as _;
 use parity::{CLIENT, Fixture};
 use serde_json::Value;
 use stube_identity::clock::SystemClock;
-use stube_identity::oauth::clients::{APP_GENERAL_CLAIMED_REDIRECT, APP_PRIVATE_USE_REDIRECT};
+use stube_identity::oauth::clients::{
+    APP_GENERAL_CLAIMED_REDIRECT, APP_GENERAL_SCHEME_REDIRECT, APP_PHOTOS_SCHEME_REDIRECT,
+    APP_PRIVATE_USE_REDIRECT,
+};
 use stube_identity::tokens::app_passwords::{AppPasswords, NewAppPassword};
 use stube_identity::tokens::pat::{NewPersonalToken, PersonalAccessTokens};
 use stube_sdk::db::sqlx;
@@ -66,6 +69,18 @@ async fn session(
 
 async fn web(f: &Fixture, account: AccountId) -> String {
     session(f, account, "stube-web", false, None).await.0
+}
+
+/// Rewrites where the account's app sign-ins came back.
+async fn came_back_on(f: &Fixture, redirect: &str) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.authorization_codes SET redirect_uri = $1 WHERE account_id = $2")
+        .bind(redirect)
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn set_instance_admin(f: &Fixture, admin: bool) {
@@ -273,7 +288,7 @@ async fn backup_health_matches_across_first_party_sessions() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn private_redirect_and_its_handoff_are_refused() {
+async fn only_hubs_callbacks_and_their_handoff_are_accepted() {
     let f = fixture().await;
     set_instance_admin(&f, true).await;
     f.approve_client(f.account, "stube-app").await;
@@ -281,16 +296,15 @@ async fn private_redirect_and_its_handoff_are_refused() {
     let (agent, _) = session(&f, f.account, "stube-app", true, None).await;
     let (child, _) = session(&f, f.account, "stube-web", false, Some(sid)).await;
     assert_eq!(f.rest(&child, "GET", PATH, None).status, 200);
-    let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.authorization_codes SET redirect_uri = $1 WHERE account_id = $2")
-        .bind(APP_PRIVATE_USE_REDIRECT)
-        .bind(f.account)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    for token in [app, child] {
-        assert_eq!(f.rest(&token, "GET", PATH, None).status, 403);
+    came_back_on(&f, APP_GENERAL_SCHEME_REDIRECT).await;
+    for token in [&app, &child] {
+        assert_eq!(f.rest(token, "GET", PATH, None).status, 200);
+    }
+    for redirect in [APP_PHOTOS_SCHEME_REDIRECT, APP_PRIVATE_USE_REDIRECT] {
+        came_back_on(&f, redirect).await;
+        for token in [&app, &child] {
+            assert_eq!(f.rest(token, "GET", PATH, None).status, 403, "{redirect}");
+        }
     }
     let denied = f.mcp_call(&agent, "core_backup_status", &serde_json::json!({}));
     assert_eq!(denied.tool_problem()["status"], 403);

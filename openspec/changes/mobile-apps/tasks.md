@@ -39,7 +39,7 @@ Requires: core-foundation group 13 ("Discovery (`stube`, `clients/packages/stube
 
 Requires: identity group 10 ("Client registry and dynamic registration")
 
-- [x] 6.1 Seed `stube-app` with the claimed redirects `https://<app-link domain>/oauth/app-callback/photos` and `…/general`, adding no private-use redirect; failing tests `tests/clients.rs::stube_app_registers_per_app_claimed_redirects`, `tests/clients.rs::stube_app_has_no_per_app_private_use_redirect`, `tests/clients.rs::stube_app_admin_scope_refused_on_per_app_redirect` (`invalid_scope`).
+- [x] 6.1 Seed `stube-app` with the claimed redirects `https://<app-link domain>/oauth/app-callback/photos` and `…/general` (amended by A39: group 58 adds a private-use redirect each); failing tests `tests/clients.rs::stube_app_registers_per_app_claimed_redirects`, `tests/clients.rs::stube_app_admin_scope_refused_on_per_app_redirect` (`invalid_scope`).
 - [x] 6.2 `[identity.app_links]` accepts several apps (one entry per app: Android package and fingerprints, iOS team and bundle id); the Apple association file lists each app only for its own callback path and `assetlinks.json` lists both packages; failing tests `pages::tests::assetlinks_lists_both_apps`, `pages::tests::aasa_maps_each_callback_path_to_one_app`, `config::tests::single_app_section_still_parses`.
 
 ## 7. stube_core: browser sign-in with PKCE (scope `sdk`)
@@ -628,3 +628,7 @@ Requires: photos-album-leave-household group 1
 
 - [x] 57.1 With automatic backup on, opening Photos or returning to it starts the automatic run in the open app: at most once a minute, never beside another run, "Back up now" first. Failing tests `apps/photos/test/photos_backup_on_open_test.dart`, `opening and returning to the app back up on an iPhone`, `opening the app starts nothing on Android`.
 - [x] 57.2 Leave what the system is sending, show the run in the pill and the Backup screen, and do not read an unchanged library. Failing tests `opening and leaving never cancels what the system sends`, `is shown as going, and its end by itself`, `reads again at once when a run starts or ends`, `opening does not read the library`, `apps/photos/test/backup/library_change_stamp_test.dart`.
+
+## 58. Sign-in returns through a private-use scheme (amendment A39, scopes `server`, `sdk`, `app-photos`, `app-files`)
+
+- [x] 58.1 Register `dev.stube.photos.auth:/oauth/callback` and `dev.stube.general.auth:/oauth/callback` for `stube-app`, keep the claimed redirects for installed builds, refuse `instance:admin` on all of them, and accept Hub's scheme for the backup status. Failing tests `tests/clients.rs::stube_app_registers_per_app_scheme_redirects`, `tests/clients.rs::stube_app_admin_scope_refused_on_per_app_redirect`, `tests/system_backup.rs::only_hubs_callbacks_and_their_handoff_are_accepted`.
