@@ -245,6 +245,12 @@ class CoreApi {
   /// getMySession
   Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
 
+  /// getNotificationPreferences
+  Future<Preferences> getNotificationPreferences() => _client.get<Preferences>(
+    '/api/v1/notifications/preferences',
+    decode: (json) => Preferences.fromJson(json as Map<String, dynamic>),
+  );
+
   /// getRecoveryCodeStatus
   Future<RecoveryCodeStatus> getRecoveryCodeStatus() =>
       _client.get<RecoveryCodeStatus>(
@@ -734,6 +740,15 @@ class CoreApi {
 
   /// updateMe
   Future<void> updateMe() => _client.patch<void>('/api/v1/me');
+
+  /// updateNotificationPreferences
+  Future<Preferences> updateNotificationPreferences({
+    required Map<String, dynamic> body,
+  }) => _client.patch<Preferences>(
+    '/api/v1/notifications/preferences',
+    body: body,
+    decode: (json) => Preferences.fromJson(json as Map<String, dynamic>),
+  );
 
   /// updateShare
   Future<ShareItem> updateShare({

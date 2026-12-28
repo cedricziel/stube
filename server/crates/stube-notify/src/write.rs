@@ -208,6 +208,10 @@ pub(crate) fn routes(handle: &ApiHandle) -> [RouteSpec; 2] {
         .tag("notifications")
         .request_body(Some(body))
         .response("200", marked)
+        .response(
+            "400",
+            crate::http::problem_response("Not exactly one selector, or not an id"),
+        )
         .build();
     let mut id = Parameter::new("id");
     id.parameter_in = ParameterIn::Path;

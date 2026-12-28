@@ -1213,6 +1213,34 @@
         ],
         "type": "object"
       },
+      "CategoryPreference": {
+        "description": "One category a person can switch.",
+        "properties": {
+          "channels": {
+            "$ref": "#/components/schemas/PreferenceChannels",
+            "description": "Where its notices arrive."
+          },
+          "id": {
+            "description": "The category's id.",
+            "type": "string"
+          },
+          "source": {
+            "description": "`default`, or `user` once the person chose.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its name for people.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "channels",
+          "source"
+        ],
+        "type": "object"
+      },
       "CheckRequest": {
         "additionalProperties": false,
         "description": "The body of `POST /authz/check`.",
@@ -4235,6 +4263,35 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "PreferenceChannels": {
+        "description": "The channels this server delivers on.",
+        "properties": {
+          "in_app": {
+            "description": "The inbox.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "in_app"
+        ],
+        "type": "object"
+      },
+      "Preferences": {
+        "description": "The caller's preferences as they apply.",
+        "properties": {
+          "categories": {
+            "description": "By id.",
+            "items": {
+              "$ref": "#/components/schemas/CategoryPreference"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "categories"
+        ],
         "type": "object"
       },
       "PreviousSave": {
@@ -19343,6 +19400,162 @@
         ]
       }
     },
+    "/api/v1/notifications/preferences": {
+      "get": {
+        "operationId": "getNotificationPreferences",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            },
+            "description": "The caller's preferences"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read",
+              "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      },
+      "patch": {
+        "operationId": "updateNotificationPreferences",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "An RFC 7396 merge patch of `{categories: {<id>: {in_app}}}`; `null` restores the default",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            },
+            "description": "The caller's preferences"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The patch is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write",
+              "core:write"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
     "/api/v1/notifications/read": {
       "post": {
         "operationId": "markNotificationsRead",
@@ -19377,6 +19590,16 @@
               }
             },
             "description": "How many were marked"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not exactly one selector, or not an id"
           },
           "401": {
             "content": {

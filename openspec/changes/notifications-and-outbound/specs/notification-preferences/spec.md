@@ -136,7 +136,7 @@ When `push_preview` is `false`, push payloads SHALL carry the title `New notific
 
 ### Requirement: MCP parity and export
 
-The tools `core_get_notification_preferences` and `core_update_notification_preferences` SHALL call the same service functions as the REST routes and return the same result for the same user. The household export SHALL contain `core/notification-preferences.json`, a JSON array of `{account, push_preview, categories}` overrides keyed by account global ID.
+The tools `core_get_notification_preferences` and `core_update_notification_preferences` SHALL call the same service functions as the REST routes and return the same result for the same user. The household export SHALL contain `core/notification-preferences.json`, a JSON array of `{account, push_preview, categories}` overrides keyed by account global ID, without `push_preview` while there is no push. An account export SHALL hold only that account's entry.
 
 #### Scenario: Read parity
 

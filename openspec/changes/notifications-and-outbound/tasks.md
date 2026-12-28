@@ -71,8 +71,8 @@ Requires: jobs-and-events group 6 ("Recurring jobs"); jobs-and-events group 15 (
 
 Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)")
 
-- [ ] 19.1 Register `GET` and `PATCH /api/v1/notifications/preferences` (resolved view, RFC 7396 patch with `null` reset, per household and account, `Replay`), regenerating the client; prove with failing tests `http::prefs::tests::defaults_for_a_new_member`, `http::prefs::tests::patch_turns_off_a_category`, `http::prefs::tests::a_channel_that_does_not_exist_is_a_validation_problem`, `http::prefs::tests::null_restores_the_default`, `http::prefs::tests::preferences_are_per_household`, `http::prefs::tests::patch_never_touches_another_accounts_row`, `http::prefs::tests::module_disabled_hides_its_categories`
-- [ ] 19.2 Contribute the `Exporter` writing `core/notification-preferences.json`; prove with failing test `export::tests::export_lists_overrides_without_titles`
+- [x] 19.1 Register `GET` and `PATCH /api/v1/notifications/preferences` (resolved view, RFC 7396 patch with `null` reset, per household and account, `Replay`), regenerating the client; prove with failing tests `http::prefs::tests::defaults_for_a_new_member`, `http::prefs::tests::patch_turns_off_a_category`, `http::prefs::tests::a_channel_that_does_not_exist_is_a_validation_problem`, `http::prefs::tests::null_restores_the_default`, `http::prefs::tests::preferences_are_per_household`, `http::prefs::tests::patch_never_touches_another_accounts_row`, `http::prefs::tests::module_disabled_hides_its_categories`
+- [x] 19.2 Contribute the `Exporter` writing `core/notification-preferences.json`; prove with failing test `export::tests::export_lists_overrides_without_titles`
 
 ## 32. Web: the notification list
 
