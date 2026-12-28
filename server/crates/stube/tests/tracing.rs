@@ -348,6 +348,10 @@ async fn exports_spans_to_configured_collector() {
         Redactor::default(),
     );
     assert!(telemetry.exports(), "{:?}", telemetry.export_error());
+    // Leaked, like the server's global dispatcher: another test's `Dispatch::new` may
+    // otherwise drop it under tracing's callsite lock, where the provider's drop logs and
+    // deadlocks (tokio-rs/tracing#3644).
+    std::mem::forget(dispatch.clone());
 
     {
         let _guard = tracing::dispatcher::set_default(&dispatch);
