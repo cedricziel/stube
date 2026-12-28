@@ -40,20 +40,26 @@ const TYPES: Record<string, string> = {
 /** Far more than a page may hold; its bytes are made as they are asked for. */
 const SIZE = 300 * 1024 * 1024;
 const CHUNK = Buffer.alloc(64 * 1024, 128);
+/** Small enough that the page reads it whole where it has no address to stream from. */
+const SMALL = 1024 * 1024;
+const sizeOf = (link: string): number => (link === "c" ? SMALL : SIZE);
 /** The start of a WAV file of that size: 8 kHz mono silence, which a media element can seek. */
-const HEAD = Buffer.alloc(44);
-HEAD.write("RIFF", 0);
-HEAD.writeUInt32LE(SIZE - 8, 4);
-HEAD.write("WAVEfmt ", 8);
-HEAD.writeUInt32LE(16, 16);
-HEAD.writeUInt16LE(1, 20);
-HEAD.writeUInt16LE(1, 22);
-HEAD.writeUInt32LE(8000, 24);
-HEAD.writeUInt32LE(8000, 28);
-HEAD.writeUInt16LE(1, 32);
-HEAD.writeUInt16LE(8, 34);
-HEAD.write("data", 36);
-HEAD.writeUInt32LE(SIZE - 44, 40);
+function head(size: number): Buffer {
+  const bytes = Buffer.alloc(44);
+  bytes.write("RIFF", 0);
+  bytes.writeUInt32LE(size - 8, 4);
+  bytes.write("WAVEfmt ", 8);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(8000, 24);
+  bytes.writeUInt32LE(8000, 28);
+  bytes.writeUInt16LE(1, 32);
+  bytes.writeUInt16LE(8, 34);
+  bytes.write("data", 36);
+  bytes.writeUInt32LE(size - 44, 40);
+  return bytes;
+}
 
 /** A link's secret is one letter; its file's id ends in it. */
 const fileOf = (link: string): string =>
@@ -68,6 +74,9 @@ interface Read {
 let reads: Read[] = [];
 const ended = new Set<string>();
 let limited = false;
+/** The network is gone: every read of a file's bytes is cut off. */
+let offline = false;
+const openReads = new Set<ServerResponse>();
 let server: Server;
 let origin: string;
 let browser: Browser;
@@ -107,9 +116,17 @@ function content(
   range: string | undefined,
 ): void {
   const link = file.slice(-1);
+  if (offline) {
+    response.socket?.destroy();
+    return;
+  }
+  openReads.add(response);
+  response.on("close", () => openReads.delete(response));
+  const size = sizeOf(link);
+  const header = head(size);
   const asked = /^bytes=(\d+)-(\d*)$/.exec(range ?? "");
   const start = Number(asked?.[1] ?? 0);
-  const end = asked?.[2] ? Number(asked[2]) : SIZE - 1;
+  const end = asked?.[2] ? Number(asked[2]) : size - 1;
   reads.push({ file, authorization, from: start });
   if (ended.has(link) || authorization !== `Bearer token-${link}`) {
     response.writeHead(401).end();
@@ -127,13 +144,13 @@ function content(
     "content-security-policy": "sandbox",
     ...(asked
       ? {
-          "content-range": `bytes ${String(start)}-${String(end)}/${String(SIZE)}`,
+          "content-range": `bytes ${String(start)}-${String(end)}/${String(size)}`,
         }
       : {}),
   });
   let left = end - start + 1;
-  if (start < HEAD.length) {
-    const part = HEAD.subarray(start, Math.min(end + 1, HEAD.length));
+  if (start < header.length) {
+    const part = header.subarray(start, Math.min(end + 1, header.length));
     left -= part.length;
     response.write(part);
   }
@@ -228,7 +245,7 @@ beforeAll(async () => {
         id: `stube:files:file:${node}`,
         kind: "file",
         name: "recording.mp4",
-        size: SIZE,
+        size: sizeOf(node.slice(-1)),
         media_type: "video/mp4",
         modified_at: "2026-01-01T00:00:00Z",
         modified_by: null,
@@ -262,6 +279,7 @@ beforeEach(() => {
   reads = [];
   ended.clear();
   limited = false;
+  offline = false;
 });
 
 afterAll(async () => {
@@ -460,6 +478,63 @@ describe("a large recording through a view link", { timeout: 90_000 }, () => {
     expect(reads).toEqual([]);
     await context.close();
   });
+
+  it.each(["register", "getRegistration"])(
+    "opens_and_plays_from_memory_when_%s_never_settles",
+    async (call) => {
+      const context = await browser.newContext();
+      await context.addInitScript(
+        `navigator.serviceWorker.${call} = () => new Promise(() => {});`,
+      );
+      const page = await watch(context, "c");
+      expect(await source(page)).toMatch(/^blob:/);
+      await context.close();
+    },
+  );
+
+  it(
+    "leaves_no_registration_when_register_settles_after_the_page_left",
+    run(async (context) => {
+      await context.addInitScript(`
+        const real = navigator.serviceWorker.register.bind(navigator.serviceWorker);
+        navigator.serviceWorker.register = async (...args) => {
+          await new Promise((done) => setTimeout(done, 4000));
+          const registration = await real(...args);
+          window.registeredLate = true;
+          return registration;
+        };`);
+      const page = await watch(context, "c");
+      // Another link in the same tab: the first one's page is gone.
+      await page.evaluate(`location.hash = "0"`);
+      await page.getByText("This link does not work").first().waitFor();
+      await vi.waitFor(
+        async () => {
+          expect(await page.evaluate("window.registeredLate")).toBe(true);
+          expect(await registrations(page)).toEqual([]);
+        },
+        { timeout: 15_000 },
+      );
+    }),
+  );
+
+  it(
+    "a_network_lost_while_playing_ends_in_the_apps_message_with_the_download",
+    run(async (context) => {
+      const page = await watch(context, "a");
+      offline = true;
+      for (const response of openReads) response.socket?.destroy();
+      await page.evaluate(
+        `(${PLAYER}).currentTime = (${PLAYER}).duration * 0.5`,
+      );
+      // The browser keeps trying for a while before the element gives up.
+      const lost = Date.now();
+      await page
+        .getByText("This preview could not be loaded.")
+        .waitFor({ timeout: 75_000 });
+      console.log("MESSAGE_AFTER_MS", Date.now() - lost);
+      await page.getByRole("button", { name: "Download" }).waitFor();
+    }),
+  );
 
   it("gives_firefox_no_worker", () => {
     expect(

@@ -48,7 +48,8 @@ worker.addEventListener("fetch", (event) => {
 });
 
 /**
- * The token of the page that owns `nonce`, and the line back to it; `null` with no such page.
+ * The token of the page that owns `nonce`, and the line back to it; `null` with no such page or
+ * no token.
  * @param {string} nonce
  * @param {string} file
  * @returns {Promise<Owner | null>}
@@ -61,11 +62,11 @@ async function ownerOf(nonce, file) {
     for (const page of pages) {
       const { port1, port2 } = new MessageChannel();
       port1.onmessage = (
-        /** @type {MessageEvent<{ token: string }>} */ event,
+        /** @type {MessageEvent<{ token: string | null }>} */ event,
       ) => {
         clearTimeout(timer);
         const { token } = event.data;
-        resolve({ token, line: port1 });
+        resolve(token ? { token, line: port1 } : null);
       };
       // Only the page whose nonce this is answers.
       page.postMessage({ type: "stube-media", nonce, file }, [port2]);

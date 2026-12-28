@@ -16,7 +16,7 @@
   import { ModuleLoader } from "../loader/loader.ts";
   import ModuleView from "../loader/ModuleView.svelte";
   import { createLinkContext } from "./context.ts";
-  import { type Media, startMedia } from "./media.ts";
+  import { startMedia } from "./media.ts";
   import { type Grant, LinkSession, redeem } from "./redeem.ts";
 
   let {
@@ -44,17 +44,11 @@
     () => (phase = "gone"),
   );
   // What lets a recording play without being held: absent where the browser cannot.
-  let media: Media | undefined;
-  let left = false;
-  const starting = startMedia(link, () => {
+  const media = startMedia(link, () => {
     toasts.show("Too many requests just now. Try again in a minute.", {
       kind: "error",
     });
   });
-  function leave() {
-    left = true;
-    media?.leave();
-  }
   // The loader's own copy of the runtime's styles, beside what this page links itself.
   const loader = new ModuleLoader({
     contract: CONTRACT_VERSION,
@@ -98,9 +92,8 @@
         bundle,
         content_reads: [],
       };
-      media = await starting;
-      if (left) media?.leave();
-      else phase = "open";
+      await media?.ready;
+      phase = "open";
     } catch {
       phase = "failed";
     }
@@ -134,7 +127,7 @@
   $effect(() => {
     if (phase !== "closed" && phase !== "gone") return;
     link.stop();
-    leave();
+    media?.leave();
   });
 
   onMount(() => {
@@ -142,7 +135,7 @@
   });
   onDestroy(() => {
     link.stop();
-    leave();
+    media?.leave();
     stopProgress();
   });
 </script>
@@ -150,7 +143,7 @@
 <!-- A page kept for Back still needs the worker when it returns. -->
 <svelte:window
   onpagehide={(event: PageTransitionEvent) => {
-    if (!event.persisted) leave();
+    if (!event.persisted) media?.leave();
   }}
 />
 

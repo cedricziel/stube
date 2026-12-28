@@ -18,7 +18,7 @@ interface Asked {
 }
 
 /** A page: answers with a token for its own nonce, and keeps what the worker tells it. */
-function page(nonce: string, token: () => string) {
+function page(nonce: string, token: () => string | null) {
   const told: unknown[] = [];
   const asked: Asked[] = [];
   return {
@@ -210,6 +210,12 @@ describe("media worker", () => {
       expect(fetch).not.toHaveBeenCalled();
       vi.useRealTimers();
     }
+  });
+
+  it("a_page_without_a_token_is_answered_at_once_and_nothing_is_asked", async () => {
+    const { request, fetch } = worker([page(NONCE, () => null)]);
+    expect((await request(ADDRESS)).response?.status).toBe(503);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("one_pages_token_never_serves_another", async () => {
