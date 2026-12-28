@@ -1,3 +1,8 @@
+---
+description: Make a recovery link for someone who is locked out.
+slug: account-recovery
+---
+
 # Get back into a locked account
 
 If the person has a recovery code, they choose **Use a recovery code** on the

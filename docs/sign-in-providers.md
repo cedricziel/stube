@@ -1,3 +1,8 @@
+---
+description: Let people sign in with an account they already have.
+slug: sign-in-providers
+---
+
 # Sign in to Stube with your own identity provider
 
 The people in your household can sign in to Stube with an account they have at an OpenID Connect provider you choose. This guide uses Kanidm; any OpenID Connect provider works. You need to be an instance administrator, and each person links their own account once.

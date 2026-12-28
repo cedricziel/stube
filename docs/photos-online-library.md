@@ -1,3 +1,8 @@
+---
+description: Browse by date, play videos and send copies.
+slug: photo-library
+---
+
 # Browse your photos online with the Photos Library
 
 The Library tab in the Stube Photos app shows the photos your server lets you see, whether or not they belong to an album. The app reads your photos from your server each time you look. When it can't reach the server, the Photos app shows the photos you have already looked at.

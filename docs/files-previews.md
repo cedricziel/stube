@@ -1,3 +1,8 @@
+---
+description: Picture previews and reading notes.
+slug: file-previews
+---
+
 # Picture previews in Files
 
 A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC), in the list and in the grid.

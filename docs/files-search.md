@@ -1,3 +1,8 @@
+---
+description: Search the text of PDFs and scanned pages.
+slug: search-pdfs
+---
+
 # Find a PDF by the words inside it
 
 Search in Stube Files finds a PDF by its name and by the words in its text, including the printed words on a scanned page. Type a word from a letter, a bill or a manual in Search or in **Launcher** (**Ctrl+K** or **Command+K**) and the file appears under the usual results, with a short sentence around the match.

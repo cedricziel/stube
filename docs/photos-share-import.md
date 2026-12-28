@@ -1,3 +1,8 @@
+---
+description: Send pictures to Stube from another app.
+slug: share-to-photos
+---
+
 # Share photos and videos to Stube Photos
 
 You can send photos and videos to your Stube server from another app: choose **Share** in the Photos or gallery app of your phone, then **Stube Photos**. The files go to your own library and, if you choose, into one of your albums or a shared album you can add to.

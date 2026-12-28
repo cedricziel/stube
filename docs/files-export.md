@@ -1,3 +1,8 @@
+---
+description: Copy your files out of Stube and check every one.
+slug: export
+---
+
 # Take a checked copy of your files and phone photos
 
 Use your own account in Files on a desktop browser with folder write access, such as Chrome or Edge over HTTPS. Each household member should do this for their own private files.

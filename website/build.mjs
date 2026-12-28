@@ -5,6 +5,7 @@ import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import GithubSlugger from "github-slugger";
 import { Marked } from "marked";
+import { parse } from "yaml";
 import { groups } from "./guides.mjs";
 
 const site = dirname(fileURLToPath(import.meta.url));
@@ -29,13 +30,14 @@ const marked = new Marked({
 });
 
 function load(path) {
-  const tokens = marked.lexer(read(path));
+  const [, header = "", text] = read(path).match(/^(?:---\n([^]*?\n)---\n)?([^]*)$/);
+  const tokens = marked.lexer(text);
   const slugger = new GithubSlugger();
   const plain = (list) => list.map((t) => (t.tokens ? plain(t.tokens) : (t.text ?? ""))).join("");
   for (const token of tokens) {
     if (token.type === "heading") token.id = slugger.slug((token.plain = plain(token.tokens)));
   }
-  return { tokens, ids: new Set(tokens.map((t) => t.id).filter(Boolean)) };
+  return { meta: parse(header) ?? {}, tokens, ids: new Set(tokens.map((t) => t.id).filter(Boolean)) };
 }
 
 // Paragraphs that say how to run the repository's own tests are for contributors.
@@ -59,7 +61,11 @@ function visible({ src, omit = [], intro = true }, tokens) {
 const guides = groups.flatMap((group) => group.guides);
 for (const guide of guides) {
   Object.assign(guide, load(`docs/${guide.src}`));
-  guide.title ??= guide.tokens.find((t) => t.depth === 1).plain;
+  const { title, description, slug } = guide.meta;
+  if (!description || !slug) errors.push(`docs/${guide.src}: front matter needs a description and a slug`);
+  if (guides.some((other) => other !== guide && other.slug === slug)) errors.push(`docs/${guide.src}: slug "${slug}" is taken`);
+  Object.assign(guide, { slug, summary: description ?? "" });
+  guide.title = title ?? guide.tokens.find((t) => t.depth === 1).plain;
   guide.shown = visible(guide, guide.tokens);
   guide.shownIds = new Set(guide.shown.map((t) => t.id).filter(Boolean));
 }

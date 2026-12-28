@@ -1,3 +1,8 @@
+---
+description: Free disk space that nothing uses any more.
+slug: clean-up-unused-files
+---
+
 # Cleaning up unused files
 
 Stube keeps the content of a file for as long as something uses it: a file or photo, including one in the trash, a thumbnail, an export. When nothing has used it for `blobs.gc_grace` (7 days by default), an hourly job can remove it.

@@ -1,3 +1,9 @@
+---
+title: Set up Stube, back it up and restore it
+description: Start with Compose, schedule backups and practise a restore.
+slug: set-up-and-back-up
+---
+
 # Back up and restore a Compose household
 
 Use a server image built from this revision for all commands. Run them in
