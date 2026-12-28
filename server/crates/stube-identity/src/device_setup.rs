@@ -3,6 +3,8 @@
 //! made only when it is redeemed, so none is ever stored readable. Used, replaced,
 //! expired and unknown links, and those whose owner lost access, are told apart nowhere.
 
+pub(crate) mod apple;
+
 use std::fmt;
 use std::sync::Arc;
 

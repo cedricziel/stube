@@ -160,7 +160,19 @@ impl Fixture {
         &self,
         federation: Option<stube_identity::federation::flow::Federation>,
     ) -> axum::Router {
-        let mut services = PageServices::new(
+        let mut services = self.page_services();
+        services.federation = federation;
+        Pages::new(
+            PagesConfig::new(authenticator::ORIGIN.parse().unwrap()),
+            services,
+        )
+        .router()
+    }
+
+    /// What [`Self::pages`] calls.
+    #[must_use]
+    pub fn page_services(&self) -> PageServices {
+        PageServices::new(
             self.sessions(),
             self.login(),
             self.passkeys(),
@@ -173,13 +185,7 @@ impl Fixture {
             self.db().clone(),
             authenticator::ORIGIN.parse().unwrap(),
             self.clock.clone(),
-        ));
-        services.federation = federation;
-        Pages::new(
-            PagesConfig::new(authenticator::ORIGIN.parse().unwrap()),
-            services,
-        )
-        .router()
+        ))
     }
 
     /// The sign-in pages for `public_url` serving `/oauth/authorize`, with the `files` module enabled,

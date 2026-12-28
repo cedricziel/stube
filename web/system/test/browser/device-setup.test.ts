@@ -1,0 +1,133 @@
+import { screen, waitFor } from "@testing-library/svelte";
+import axe from "axe-core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import "../../../packages/tokens/dist/tokens.css";
+import script from "../../../../server/crates/stube-identity/static/device-setup.js?raw";
+import styles from "../../../../server/crates/stube-identity/static/pages.css?raw";
+import template from "../../../../server/crates/stube-identity/templates/device_setup.html?raw";
+
+const TOKEN = "a-token-that-nobody-else-sees";
+const details = {
+  server: "https://home.example",
+  household: "Example family",
+  username: "ada",
+  device: "iPhone",
+  apps: ["Calendar", "Contacts"],
+};
+
+/** Opens the server's page with `hash`, as identity renders it. */
+function open(hash: string, answer: () => Response) {
+  const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(answer()));
+  vi.stubGlobal("fetch", fetch);
+  history.replaceState(null, "", location.pathname + location.search + hash);
+  const content = template.split("{% block content %}")[1] ?? "";
+  document.body.innerHTML = `<style>${styles}</style><main class="card">${content.replace("{% endblock %}", "")}</main>`;
+  const run = document.createElement("script");
+  run.textContent = script;
+  document.body.append(run);
+  return fetch;
+}
+
+const visible = (id: string) => !document.getElementById(id)?.hidden;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+describe("Device setup page", () => {
+  it("the_token_leaves_the_address", async () => {
+    const entries = history.length;
+    const fetch = open(`#${TOKEN}`, () => Response.json(details));
+
+    expect(location.href).not.toContain(TOKEN);
+    expect(history.length).toBe(entries);
+    await screen.findByText("Example family");
+
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect(url).toBe("/device-setup/details");
+    expect(String(init?.body as URLSearchParams)).toBe(`token=${TOKEN}`);
+    expect(document.body.textContent).toContain("https://home.example");
+    expect(document.body.textContent).not.toContain(TOKEN);
+    const form = document.querySelector("form");
+    expect(form?.getAttribute("action")).toBe("/device-setup");
+    expect(new FormData(form ?? undefined).get("token")).toBe(TOKEN);
+  });
+
+  it("sends the form once", async () => {
+    open(`#${TOKEN}`, () => Response.json(details));
+    const sent = vi.fn((event: Event) => {
+      const prevented = event.defaultPrevented;
+      event.preventDefault();
+      return prevented;
+    });
+    addEventListener("submit", sent);
+
+    const button = await screen.findByRole("button", {
+      name: "Download setup file",
+    });
+    await userEvent.click(button);
+    await userEvent.click(button);
+
+    removeEventListener("submit", sent);
+    expect(sent.mock.results.map((r) => r.value as boolean)).toEqual([
+      false,
+      true,
+    ]);
+    expect(screen.getByText(/The file is on its way/)).toBeTruthy();
+  });
+
+  it("says when a link does not work", async () => {
+    const fetch = open("", () => Response.json(details));
+    expect(visible("setup-dead")).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+
+    open("#dead", () => Response.json({ message: "" }, { status: 404 }));
+    await waitFor(() => {
+      expect(visible("setup-dead")).toBe(true);
+    });
+    expect(visible("setup-ready")).toBe(false);
+  });
+
+  it("keeps the link for another try after a failure", async () => {
+    let up = false;
+    open(`#${TOKEN}`, () =>
+      up
+        ? Response.json(details)
+        : Response.json({ message: "Try later." }, { status: 503 }),
+    );
+    await screen.findByText("Try later.");
+
+    up = true;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    await screen.findByText("Example family");
+  });
+
+  it.each([
+    ["iPhone", 5, "On an iPhone or iPad", "On a Mac"],
+    ["MacIntel", 5, "On an iPhone or iPad", "On a Mac"],
+    ["MacIntel", 0, "On a Mac", "On an iPhone or iPad"],
+  ])("shows the steps of a %s with %i touches", async (...device) => {
+    const [platform, touches, own, other] = device;
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(touches);
+    open(`#${TOKEN}`, () => Response.json(details));
+
+    expect(await screen.findByRole("heading", { name: own })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: other })).toBeNull();
+    vi.restoreAllMocks();
+  });
+
+  it.each(["light", "dark"])("is readable on a phone in %s", async (theme) => {
+    await page.viewport(390, 844);
+    document.documentElement.dataset["theme"] = theme;
+    open(`#${TOKEN}`, () => Response.json(details));
+    await screen.findByText("Example family");
+
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    const found = await axe.run(document.querySelector("main") ?? document);
+    expect(found.violations).toEqual([]);
+  });
+});

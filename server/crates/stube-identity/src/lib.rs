@@ -226,6 +226,8 @@ pub const PAGE_PATHS: &[&str] = &[
     "/setup",
     "/invite/{*rest}",
     "/recover/{*rest}",
+    "/device-setup",
+    "/device-setup/{*rest}",
     "/account/security",
     "/account/security/{*rest}",
     "/account/link/{*rest}",
@@ -453,6 +455,7 @@ impl Identity {
             )
             .with_authorizer(oauth::authorize::Authorizer::new(authorizer))
             .with_invitations(api.invitations())
+            .with_device_setups(device_setups.clone())
             .with_federation(federation),
         );
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer, clock.clone());

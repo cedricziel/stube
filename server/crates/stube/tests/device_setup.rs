@@ -1,0 +1,191 @@
+//! The setup file of a device, used against the real calendar and contacts routes as the
+//! device would.
+#![expect(
+    clippy::unwrap_used,
+    reason = "fixture failures abort the integration test"
+)]
+
+#[path = "common/calendar.rs"]
+#[expect(dead_code, reason = "only the switch is used here")]
+mod household;
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+
+use std::io;
+use std::sync::{Arc, LazyLock, Mutex};
+
+use base64::Engine as _;
+use parity::{Fixture, Reply};
+use serde_json::json;
+
+const HOME: &str = "https://home.example";
+
+/// The log of every server in this process.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+static LOG: LazyLock<Log> = LazyLock::new(|| {
+    let log = Log::default();
+    let writer = log.clone();
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || writer.clone())
+        .init();
+    log
+});
+
+async fn home() -> Fixture {
+    LazyLock::force(&LOG);
+    let f = Fixture::with_modules_and_env(
+        vec![
+            Box::new(stube_calendar::Calendar::default()),
+            Box::new(stube_contacts::Contacts::default()),
+        ],
+        &[("STUBE_SERVER__PUBLIC_URL", HOME)],
+    )
+    .await;
+    household::enable(&f, f.home).await;
+    f
+}
+
+/// The link's token.
+fn link(f: &Fixture, apps: &[&str]) -> String {
+    let token = f.web_token(HOME, "core:read core:write");
+    let made = f.rest(
+        &token,
+        "POST",
+        "/api/v1/me/device-setups",
+        Some(json!({ "name": "iPhone", "apps": apps })),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let url = made.body["url"].as_str().unwrap();
+    url.strip_prefix("https://home.example/device-setup#")
+        .unwrap()
+        .to_owned()
+}
+
+fn redeem(f: &Fixture, token: &str) -> Reply {
+    let body = format!("token={token}");
+    let headers = [
+        ("Origin", HOME.to_owned()),
+        ("Content-Type", "application/x-www-form-urlencoded".into()),
+        ("Content-Length", body.len().to_string()),
+    ]
+    .map(|(name, value)| (name.to_owned(), value));
+    parity::request(&f.addr, "POST", "/device-setup", &headers, Some(&body))
+}
+
+/// The setup file, read as the device reads it.
+struct File(String);
+
+impl File {
+    fn new(f: &Fixture, apps: &[&str]) -> Self {
+        let answer = redeem(f, &link(f, apps));
+        assert_eq!(answer.status, 200, "{}", answer.text);
+        Self(answer.text)
+    }
+
+    fn value(&self, key: &str) -> Option<&str> {
+        let (_, after) = self.0.split_once(&format!("<key>{key}</key><string>"))?;
+        after.split_once("</string>").map(|(value, _)| value)
+    }
+
+    /// Asks for `path`, or the account's principal, with the values of the `kind` account.
+    fn ask(&self, f: &Fixture, kind: &str, path: Option<&str>) -> Reply {
+        let value = |name: &str| self.value(&format!("{kind}{name}")).unwrap();
+        assert_eq!(value("HostName"), "home.example");
+        let login = format!("{}:{}", value("Username"), value("Password"));
+        let login = base64::engine::general_purpose::STANDARD.encode(login);
+        let principal = value("PrincipalURL").strip_prefix(HOME).unwrap();
+        let headers = [
+            ("Authorization".to_owned(), format!("Basic {login}")),
+            ("Depth".to_owned(), "1".to_owned()),
+        ];
+        parity::request(
+            &f.addr,
+            "PROPFIND",
+            path.unwrap_or(principal),
+            &headers,
+            None,
+        )
+    }
+}
+
+const ACCOUNTS: [(&str, &str); 2] = [
+    ("CalDAV", "/dav/calendar/household/"),
+    ("CardDAV", "/dav/contacts/household/"),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_file_signs_in_to_calendar_and_contacts() {
+    let f = home().await;
+    let file = File::new(&f, &["calendar", "contacts"]);
+
+    for (kind, collection) in ACCOUNTS {
+        let principal = file.ask(&f, kind, None);
+        assert_eq!(principal.status, 207, "{}", principal.text);
+        assert!(principal.text.contains("home-set"), "{}", principal.text);
+        let found = file.ask(&f, kind, Some(collection));
+        assert_eq!(found.status, 207, "{}", found.text);
+        assert!(found.text.contains(collection), "{}", found.text);
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn contacts_alone_opens_no_calendar() {
+    let f = home().await;
+    let file = File::new(&f, &["contacts"]);
+
+    assert_eq!(file.value("CalDAVPassword"), None);
+    assert_eq!(file.ask(&f, "CardDAV", None).status, 207);
+    let refused = file.ask(&f, "CardDAV", Some("/dav/calendar/household/"));
+    assert_eq!(refused.status, 403);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn leaving_the_household_ends_both() {
+    let f = home().await;
+    let file = File::new(&f, &["calendar", "contacts"]);
+
+    f.leave_home(f.account).await;
+
+    for (kind, collection) in ACCOUNTS {
+        let refused = file.ask(&f, kind, Some(collection));
+        assert_eq!(refused.status, 401);
+        assert!(!refused.text.contains(collection));
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_secret_reaches_the_log() {
+    let f = home().await;
+    let token = link(&f, &["calendar", "contacts"]);
+    let file = File(redeem(&f, &token).text);
+    assert_eq!(redeem(&f, &token).status, 404);
+    assert_eq!(file.ask(&f, "CalDAV", None).status, 207);
+    f.stop().await;
+
+    let log = String::from_utf8(LOG.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("requested again within a minute of its use"));
+    for secret in [token.as_str(), file.value("CalDAVPassword").unwrap()] {
+        assert!(!log.contains(secret));
+    }
+}

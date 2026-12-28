@@ -840,6 +840,20 @@ impl Fixture {
         )
     }
 
+    /// A token of the fixture account's web session at a server whose public URL is `origin`.
+    pub fn web_token(&self, origin: &str, scopes: &str) -> String {
+        use stube_identity::tokens::jwt;
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = serde_json::json!({
+            "iss": origin, "sub": self.account.to_string(), "aud": format!("{origin}/api"),
+            "exp": now + 600, "iat": now, "jti": Uuid::now_v7(), "client_id": "stube-web",
+            "scope": scopes, "kind": "user", "sid": Uuid::now_v7(), "auth_time": now,
+            "hh": self.home.to_string(),
+        });
+        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
+    }
+
     /// A signed access token for a persisted share-link fixture.
     pub fn link_token(&self, id: &GlobalId) -> String {
         self.link_token_with_scope(id, "notes:read")

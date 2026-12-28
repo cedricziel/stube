@@ -11,9 +11,9 @@ This unblocks the setup page of group 2.
 
 Requires group 1.
 
-- [ ] 2.1 The profile writer. Prove with failing unit tests beside it: `escapes_names`, `keeps_its_identifiers`, `holds_only_chosen_apps`, `can_be_removed` and `names_an_unusual_port`.
-- [ ] 2.2 `GET` and `POST /device-setup` with the static script. Prove with failing tests `a_preview_does_not_use_the_link`, `the_details_need_a_living_token`, `the_page_is_not_framed`, `every_dead_link_looks_the_same`, `another_site_cannot_redeem` and `wrong_tokens_are_limited` in `server/crates/stube-identity/tests/device_setup.rs`, and `the_token_leaves_the_address` in `web/system/test/browser/device-setup.test.ts`, which runs the script in Chromium.
-- [ ] 2.3 The file works against the real server. Prove with failing tests in `server/crates/stube/tests/device_setup.rs`: `the_file_signs_in_to_calendar_and_contacts`, `contacts_alone_opens_no_calendar`, `leaving_the_household_ends_both` and `no_secret_reaches_the_log`.
+- [x] 2.1 The profile writer. Prove with failing unit tests beside it: `escapes_names`, `keeps_its_identifiers`, `holds_only_chosen_apps`, `can_be_removed` and `names_an_unusual_port`.
+- [x] 2.2 `GET` and `POST /device-setup` with the static script. Prove with failing tests `a_preview_does_not_use_the_link`, `the_details_need_a_living_token`, `the_page_is_not_framed`, `every_dead_link_looks_the_same`, `another_site_cannot_redeem`, `a_failure_keeps_the_link` and `wrong_tokens_are_limited` in `server/crates/stube-identity/tests/device_setup.rs`, and `the_token_leaves_the_address` in `web/system/test/browser/device-setup.test.ts`, which runs the script in Chromium.
+- [x] 2.3 The file works against the real server. Prove with failing tests in `server/crates/stube/tests/device_setup.rs`: `the_file_signs_in_to_calendar_and_contacts`, `contacts_alone_opens_no_calendar`, `leaving_the_household_ends_both` and `no_secret_reaches_the_log`.
 
 A person with a link can download a setup file that works.
 
