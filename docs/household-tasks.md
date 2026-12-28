@@ -1,3 +1,8 @@
+---
+description: Shopping lists and weekly chores.
+slug: tasks
+---
+
 # Organize household tasks
 
 Open **Tasks** on the web. Everyone in the household except guests can read and edit all lists. Shopping and Chores keep their existing tasks. You can rename either one.

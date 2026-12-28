@@ -1,3 +1,8 @@
+---
+description: Keep one address book and connect it to a phone.
+slug: contacts
+---
+
 # Household contacts
 
 Everyone in the household except guests sees, changes and deletes the same

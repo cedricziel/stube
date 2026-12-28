@@ -1,3 +1,9 @@
+---
+title: Use the household calendar
+description: See the month, change events and connect a phone.
+slug: calendar
+---
+
 # Check a weekly pickup on two phones
 
 These synthetic files let you try your calendar apps before connecting them

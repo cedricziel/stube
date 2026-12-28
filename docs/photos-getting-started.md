@@ -1,3 +1,8 @@
+---
+description: Connect the Photos app, share albums and set up backup.
+slug: photos
+---
+
 # Photos getting started
 
 This guide covers Stube Photos **0.1.0, Build 3**.

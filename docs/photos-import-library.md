@@ -1,3 +1,8 @@
+---
+description: Bring in ZIP files from another photo service.
+slug: import-photos
+---
+
 # Import a photo library you exported from another service
 
 Many photo services let you download your library as ZIP files. Next to each picture lies a small JSON file with its date, place and caption, and folders stand for albums. Photos on the web can read such an export and bring all of it into your own private library.

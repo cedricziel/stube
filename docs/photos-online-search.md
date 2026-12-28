@@ -1,3 +1,8 @@
+---
+description: Find a photo by place, date, camera or description.
+slug: photo-search
+---
+
 # Search your photos online
 
 Search in the Stube Photos app finds photos on your server by a word you type. It is online-only: the app asks your server each time you search, and it keeps no query, result, thumbnail or preview on the phone once you leave the screen.

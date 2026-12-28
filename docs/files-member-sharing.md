@@ -1,3 +1,8 @@
+---
+description: See, change and remove access.
+slug: file-access
+---
+
 # Check who has access to a file or folder
 
 ## Change a person’s role in Files

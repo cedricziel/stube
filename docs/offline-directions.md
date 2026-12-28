@@ -1,3 +1,8 @@
+---
+description: Keep a note readable and editable without a connection.
+slug: offline-notes
+---
+
 # Take directions offline
 
 ## Start from a shared note
