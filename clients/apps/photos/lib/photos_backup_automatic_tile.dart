@@ -60,6 +60,8 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
     super.didUpdateWidget(old);
     if (!identical(old.control, widget.control)) {
       _on = null;
+      // A save the old control still runs is not this one's: its answer is dropped.
+      _saving = false;
       _applied = null;
       _notSaved = false;
       unawaited(_load());

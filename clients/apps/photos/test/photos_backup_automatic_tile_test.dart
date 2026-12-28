@@ -2,6 +2,7 @@
 // it shows the saved choice, saves a flip at once, makes the system follow it, and says in words
 // when the system has not caught up.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -17,6 +18,7 @@ import 'package:photos/photos_backup_automatic_tile.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/support/fake_native_uploads.dart';
+import 'support/app_fixture.dart';
 
 const _scope = AccountScope(server: 'https://home.example.org', account: 'ada');
 final _key = nativeAccountKey(_scope);
@@ -50,6 +52,23 @@ void main() {
       );
       await tester.pump();
     }
+  }
+
+  bool takesFlips(WidgetTester tester) =>
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged !=
+      null;
+
+  /// The switch takes a flip once the file is read or the flip before it is applied. That ends
+  /// on the real clock, however many steps the files need: wait for it, never a number of them.
+  Future<void> applied(WidgetTester tester) async {
+    // A tap shows only with the next frame.
+    await tester.pump();
+    await settleOrFail(
+      tester,
+      done: () => takesFlips(tester),
+      what: 'the switch to take flips again',
+      timeout: const Duration(seconds: 30),
+    );
   }
 
   Future<void> show(WidgetTester tester, {String phone = 'iPhone'}) async {
@@ -273,6 +292,50 @@ void main() {
     expect(find.textContaining('Saved, but'), findsNothing);
     expect(asked, isEmpty, reason: 'nothing was asked of the system');
   });
+
+  for (final fails in [false, true]) {
+    testWidgets('a_control_replaced_during_a_save_leaves_a_switch_that_works_'
+        'and_the_old_save_${fails ? 'failing' : 'ending'}_changes_nothing', (
+      tester,
+    ) async {
+      final policy = Completer<BackupPolicy>();
+      var asking = false;
+      final first = AutomaticBackupControl(
+        switchFile: file,
+        uploads: uploads,
+        accountKey: _key,
+        policy: () {
+          asking = true;
+          return policy.future;
+        },
+        wanted: (_) async => true,
+        tasks: BackgroundTasks(),
+      );
+      Widget tile(AutomaticBackupControl control) => MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(body: AutomaticBackupSwitchTile(control: control)),
+      );
+      await tester.pumpWidget(tile(first));
+      await applied(tester);
+      await tester.tap(find.byType(Switch));
+      await settleOrFail(tester, done: () => asking, what: 'the save held');
+
+      // Signing in again gives the screen the new sign-in's control.
+      await tester.pumpWidget(tile(control()));
+      await applied(tester);
+      expect(shownOn(tester), isTrue, reason: 'the choice was saved');
+
+      fails
+          ? policy.completeError(StateError('no policy'))
+          : policy.complete(const BackupPolicy());
+      await tester.runAsync(pumpEventQueue);
+      await applied(tester);
+
+      expect(shownOn(tester), isTrue);
+      expect(await tester.runAsync(file.isOn), isTrue);
+      expect(_note, findsNothing, reason: 'the old answer is dropped');
+    });
+  }
 
   testWidgets(
     'the_switch_waits_for_the_answer_before_it_can_be_flipped_again',
