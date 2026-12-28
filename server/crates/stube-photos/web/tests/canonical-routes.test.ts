@@ -9,7 +9,7 @@ const UUID = "00000000-0000-7000-8000-000000000007";
 const ASSET = `stube:photos:asset:${UUID}`;
 const ASSET_PATH = `/api/photos/v1/assets/${UUID}`;
 const taken = "2026-07-12 10:00:00.0";
-const details = () =>
+const details = (extra: object = {}) =>
   json({
     id: ASSET,
     kind: "photo",
@@ -21,6 +21,7 @@ const details = () =>
     width: 1200,
     height: 800,
     duration_ms: null,
+    ...extra,
   });
 const reads = (app: ReturnType<typeof open>, prefix: string) =>
   app.requests.filter((request) => request.startsWith(prefix));
@@ -29,7 +30,7 @@ const asset = (answer: () => Response) => (url: URL) =>
 
 describe("The canonical asset route", () => {
   it("canonical_asset_route_opens_the_viewer", async () => {
-    const app = open(`/asset/${encodeURIComponent(ASSET)}`, { other: asset(details) });
+    const app = open(`/asset/${encodeURIComponent(ASSET)}`, { other: asset(() => details()) });
 
     const viewer = await screen.findByRole("dialog", { name: photoLabel(taken) });
 
@@ -39,8 +40,19 @@ describe("The canonical asset route", () => {
     expect(within(viewer).queryByRole("button", { name: /archive/i })).toBeNull();
   });
 
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])("asset_route_with_motion_%s_offers_%i_play_buttons", async (has_motion, count) => {
+    open(`/asset/${encodeURIComponent(ASSET)}`, { other: asset(() => details({ has_motion })) });
+
+    const viewer = await screen.findByRole("dialog", { name: photoLabel(taken) });
+
+    expect(within(viewer).queryAllByRole("button", { name: "Play Live Photo" })).toHaveLength(count);
+  });
+
   it("closing_the_asset_route_returns_to_the_timeline", async () => {
-    const app = open(`/asset/${encodeURIComponent(ASSET)}`, { other: asset(details) });
+    const app = open(`/asset/${encodeURIComponent(ASSET)}`, { other: asset(() => details()) });
     const dialog = await screen.findByRole("dialog", { name: photoLabel(taken) });
 
     await fireEvent.keyDown(dialog, { key: "Escape" });

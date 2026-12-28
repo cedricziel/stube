@@ -21,6 +21,8 @@ export interface AssetDetails {
   readonly width: number | null;
   readonly height: number | null;
   readonly duration_ms: number | null;
+  /** The caller may play this photo's Live Photo clip; absent counts as false. */
+  readonly has_motion?: boolean;
   readonly location?: {
     readonly latitude: number;
     readonly longitude: number;
