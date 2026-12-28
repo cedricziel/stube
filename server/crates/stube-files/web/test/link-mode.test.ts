@@ -305,11 +305,16 @@ describe("Link mode", () => {
         return "https://stube.example/s/media/page/film";
       },
     );
+    // A video asks for its first picture, so that a phone does not show an empty area.
+    const start = tag === "video" ? "#t=0.001" : "";
     await waitFor(() => {
       expect(el.querySelector(tag)?.getAttribute("src")).toBe(
-        "https://stube.example/s/media/page/film",
+        `https://stube.example/s/media/page/film${start}`,
       );
     });
+    // On the page, not in a phone's full-screen player.
+    if (tag === "video")
+      expect(el.querySelector(tag)?.hasAttribute("playsinline")).toBe(true);
     expect(asked).toEqual([`${content}?disposition=inline`]);
     expect(el.textContent).not.toContain("Too large to play here");
     // Nothing of it is read to play it.

@@ -49,6 +49,7 @@ function show(
   loader: ModuleLoader,
   windowId = "w_1",
   unmountTimeoutMs = 5_000,
+  mountTimeoutMs?: number,
 ) {
   const target = document.createElement("div");
   document.body.append(target);
@@ -57,6 +58,7 @@ function show(
     module,
     loader,
     unmountTimeoutMs,
+    mountTimeoutMs,
     context: (signal: AbortSignal): ModuleContext => {
       const test = createTestContext({ module });
       ctx = { ...test, signal, window: { ...test.window, id: windowId } };
@@ -96,6 +98,37 @@ const moduleButton = (
   target.querySelector(".host")?.shadowRoot?.querySelector("button");
 
 describe("module loader", () => {
+  /** A browser can leave a copied stylesheet without ever reporting it loaded. */
+  it("mounts_when_a_stylesheet_never_reports_it_loaded", async () => {
+    const silent = vi
+      .spyOn(HTMLLinkElement.prototype, "addEventListener")
+      .mockImplementation(() => undefined);
+    const { target } = show(
+      moduleWith("files", RENDERS, { css: ".a{}" }),
+      loaderWith(),
+    );
+    await vi.waitFor(
+      () => {
+        expect(moduleButton(target)).toBeTruthy();
+      },
+      { timeout: 8000 },
+    );
+    silent.mockRestore();
+  });
+
+  it("an_app_that_never_loads_is_said_to_have_failed_after_the_limit", async () => {
+    const { target } = show(
+      moduleWith("files", RENDERS),
+      loaderWith(() => new Promise<never>(() => undefined)),
+      "w_1",
+      5_000,
+      50,
+    );
+    await vi.waitFor(() => {
+      expect(target.textContent).toContain("This app stopped working");
+    });
+  });
+
   it("imports_bundle_once_for_two_windows", async () => {
     const importModule = vi.fn((url: string) => import(/* @vite-ignore */ url));
     const loader = loaderWith(importModule);

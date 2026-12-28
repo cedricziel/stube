@@ -160,9 +160,17 @@ void main() {
     });
 
     test('a_bundle_needing_a_newer_app_than_this_one_is_not_accepted', () {
+      // The next minor of this app's own, so a version bump does not stale it.
+      final [major, minor, _] = webContractVersion
+          .split('.')
+          .map(int.parse)
+          .toList();
       expect(
-        ModuleHostRegistry([])
-            .acceptsUploads(files(bundleContract: '^1.5'), 'files', '/save'),
+        ModuleHostRegistry([]).acceptsUploads(
+          files(bundleContract: '^$major.${minor + 1}'),
+          'files',
+          '/save',
+        ),
         isFalse,
       );
     });

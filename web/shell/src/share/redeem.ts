@@ -43,6 +43,8 @@ export async function redeem(
   if (!secret) throw new ClosedRequest();
   const response = await send("/api/v1/share-links/redeem", {
     ...options,
+    // Opening a link never waits for good.
+    signal: AbortSignal.timeout(20_000),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ token: secret, password }),
   });

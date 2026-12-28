@@ -72,6 +72,7 @@
     const id = link.grant.object.split(":")[1] ?? "";
     try {
       const response = await fetch(`/ui/link-entry/${id}`, {
+        signal: AbortSignal.timeout(15_000),
         credentials: "omit",
         referrerPolicy: "no-referrer",
       });
@@ -127,7 +128,7 @@
   $effect(() => {
     if (phase !== "closed" && phase !== "gone") return;
     link.stop();
-    media?.leave();
+    media?.release();
   });
 
   onMount(() => {
@@ -135,17 +136,10 @@
   });
   onDestroy(() => {
     link.stop();
-    media?.leave();
+    media?.release();
     stopProgress();
   });
 </script>
-
-<!-- A page kept for Back still needs the worker when it returns. -->
-<svelte:window
-  onpagehide={(event: PageTransitionEvent) => {
-    if (!event.persisted) media?.leave();
-  }}
-/>
 
 <div class="page">
   <header>
@@ -171,6 +165,7 @@
       <ModuleView
         {module}
         {loader}
+        mountTimeoutMs={20_000}
         context={context(module)}
         onclose={() => (phase = "closed")}
         words={{

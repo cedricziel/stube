@@ -127,7 +127,10 @@
           kind: "file",
           node,
           preview,
-          body: address ?? fileContentUrl(ctx.api, id, true),
+          body: address
+            ? // A phone shows an empty area until a picture is asked for.
+              address + (preview === "video" ? "#t=0.001" : "")
+            : fileContentUrl(ctx.api, id, true),
         } as const;
       const response = await fileContent(ctx.api, id, true, signal);
       if (preview === "text")
@@ -296,6 +299,7 @@
           <video
             src={url}
             controls
+            playsinline
             preload="metadata"
             onerror={() => {
               mediaFailed = true;

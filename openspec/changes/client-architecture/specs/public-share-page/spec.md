@@ -184,7 +184,17 @@ In browsers that support it, the share page SHALL play audio and video through a
 #### Scenario: Leaving
 
 - **WHEN** a visitor leaves the page, or the page opens and finds a worker registration of an earlier visit
-- **THEN** the page unregisters it, and another tab that plays through its own link goes on playing and seeking
+- **THEN** the page unregisters it, one that controls the page when the page goes, and another tab that plays through its own link goes on playing and seeking
+
+#### Scenario: Another link in the same tab
+
+- **WHEN** a visitor opens one link after another in one tab, with or without playing
+- **THEN** each opens and plays, over one registration that is not removed in between
+
+#### Scenario: Something never answers
+
+- **WHEN** a request or a stylesheet that opening a link waits for never answers
+- **THEN** after a limit the page shows the recording or says it could not be opened, and never waits for good
 
 #### Scenario: Watching with much seeking
 

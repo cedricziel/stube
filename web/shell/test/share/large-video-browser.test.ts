@@ -76,6 +76,8 @@ const ended = new Set<string>();
 let limited = false;
 /** The network is gone: every read of a file's bytes is cut off. */
 let offline = false;
+/** Requests under this path are never answered. */
+let silent: string | undefined;
 const openReads = new Set<ServerResponse>();
 let server: Server;
 let origin: string;
@@ -183,6 +185,7 @@ beforeAll(async () => {
 
   server = createServer((request, response) => {
     const { pathname } = new URL(request.url ?? "/", "http://stand.in");
+    if (silent && pathname.startsWith(silent)) return;
     if (pathname === "/s/") {
       response.writeHead(200, {
         "content-type": "text/html",
@@ -280,6 +283,7 @@ beforeEach(() => {
   ended.clear();
   limited = false;
   offline = false;
+  silent = undefined;
 });
 
 afterAll(async () => {
@@ -323,9 +327,15 @@ const PLAYER_READY = `(${PLAYER})?.readyState >= 1`;
 const seek = (page: Page, part: number) =>
   page.evaluate(`new Promise((done, failed) => {
     const video = ${PLAYER};
-    video.addEventListener("seeked", () => done(), { once: true });
+    const target = video.duration * ${String(part)};
+    // Not the player's own start-up seek, whose event may still be on its way.
+    video.addEventListener("seeked", function there() {
+      if (video.seeking || Math.abs(video.currentTime - target) > 1) return;
+      video.removeEventListener("seeked", there);
+      done();
+    });
     video.addEventListener("error", () => failed(new Error("did not load")), { once: true });
-    video.currentTime = video.duration * ${String(part)};
+    video.currentTime = target;
   })`);
 
 /** Seeks far, and requires bytes from there to have been read with the link's own token. */
@@ -371,7 +381,7 @@ describe("a large recording through a view link", { timeout: 90_000 }, () => {
     run(async (context) => {
       const page = await watch(context, "a");
       expect(await source(page)).toMatch(
-        new RegExp(`/s/media/[0-9a-f]{32}/${fileOf("a")}$`),
+        new RegExp(`/s/media/[0-9a-f]{32}/${fileOf("a")}#t=0\\.001$`),
       );
       for (let n = 0; n < 20; n += 1)
         await seek(page, ((n * 7) % 19) / 20 + 0.02);
@@ -417,8 +427,10 @@ describe("a large recording through a view link", { timeout: 90_000 }, () => {
     run(async (context) => {
       const playing = await watch(context, "a");
       // A closed link's page: it removes what it finds and registers nothing.
+      // The worker controls it, so it goes when this page does.
       const closed = await open(context, "0");
       await closed.getByText("This link does not work").first().waitFor();
+      await closed.goto(`${origin}/app`);
       await vi.waitFor(async () => {
         expect(await registrations(closed)).toEqual([]);
       });
@@ -492,29 +504,48 @@ describe("a large recording through a view link", { timeout: 90_000 }, () => {
     },
   );
 
-  it(
-    "leaves_no_registration_when_register_settles_after_the_page_left",
-    run(async (context) => {
+  it.each([false, true])(
+    "switching_links_in_one_tab_keeps_working_playing_%s",
+    async (playing) => {
+      const context = await browser.newContext();
       await context.addInitScript(`
-        const real = navigator.serviceWorker.register.bind(navigator.serviceWorker);
-        navigator.serviceWorker.register = async (...args) => {
-          await new Promise((done) => setTimeout(done, 4000));
-          const registration = await real(...args);
-          window.registeredLate = true;
-          return registration;
+        const real = ServiceWorkerRegistration.prototype.unregister;
+        ServiceWorkerRegistration.prototype.unregister = function () {
+          window.unregisters = (window.unregisters ?? 0) + 1;
+          return real.call(this);
         };`);
-      const page = await watch(context, "c");
-      // Another link in the same tab: the first one's page is gone.
-      await page.evaluate(`location.hash = "0"`);
-      await page.getByText("This link does not work").first().waitFor();
-      await vi.waitFor(
-        async () => {
-          expect(await page.evaluate("window.registeredLate")).toBe(true);
-          expect(await registrations(page)).toEqual([]);
-        },
-        { timeout: 15_000 },
-      );
-    }),
+      const page = await watch(context, "a");
+      for (let n = 1; n <= 10; n += 1) {
+        const link = n % 2 ? "b" : "a";
+        await page.evaluate(`location.hash = "${link}"`);
+        await vi.waitFor(
+          async () => {
+            expect(await page.evaluate(PLAYER_READY)).toBe(true);
+            expect(await source(page)).toContain(`${fileOf(link)}#`);
+          },
+          { timeout: 20_000 },
+        );
+        if (playing) await seeksFrom(page, link, 0.3 + n / 20);
+      }
+      expect(await page.evaluate("window.unregisters ?? 0")).toBe(0);
+      expect(await registrations(page)).toEqual(["/s/"]);
+      await context.close();
+    },
+  );
+
+  it.each([
+    ["/api/v1/share-links/redeem", "Could not open the link"],
+    ["/ui/link-entry/", "Check your connection, then try again."],
+    ["/ui/modules/files/index-", "This did not load"],
+  ])(
+    "opening_ends_with_a_message_when_%s_never_answers",
+    async (path, words) => {
+      silent = path;
+      const context = await browser.newContext();
+      const page = await open(context, "a");
+      await page.getByText(words).first().waitFor({ timeout: 45_000 });
+      await context.close();
+    },
   );
 
   it(

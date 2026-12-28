@@ -23,59 +23,72 @@ export interface Media {
   readonly ready: Promise<void>;
   /** Looks at how things stand now: a worker that arrives late is used from then on. */
   readonly streamUrl: (path: string) => string | undefined;
-  /** Unregisters the worker. A page still playing through it keeps it until that page goes. */
-  readonly leave: () => void;
+  /** This link is done with: its token is handed out no more. */
+  readonly release: () => void;
 }
 
 /** Absent in a private window of some browsers, and without a secure context. */
 const workers = (): ServiceWorkerContainer | undefined =>
   (navigator as { serviceWorker?: ServiceWorkerContainer }).serviceWorker;
 
+const script = (): string => new URL(WORKER, location.origin).href;
+const controlled = (container: ServiceWorkerContainer): boolean =>
+  container.controller?.scriptURL === script();
+
+/** When the page itself goes; one kept for Back still needs its worker then. */
+function onLeave(run: () => void): void {
+  addEventListener("pagehide", (event) => {
+    if (!event.persisted) run();
+  });
+}
+
+const unregister = (registration: ServiceWorkerRegistration): void => {
+  void registration.unregister().catch(() => undefined);
+};
+
 let cleared: Promise<void> | undefined;
 
-/** Unregisters a worker an earlier page left behind; once for this page. */
+/**
+ * Removes a worker an earlier page left behind; once for this page. One that controls this page
+ * goes only when the page does: a browser may hold up the requests of a page whose worker is
+ * unregistered under it.
+ */
 export function clearLeftover(): Promise<void> {
   cleared ??= (async () => {
-    const found = await workers()?.getRegistration(SCOPE);
+    const container = workers();
+    const found = await container?.getRegistration(SCOPE);
     // The app's own worker also covers this address; only ours has this scope.
-    if (found?.scope === new URL(SCOPE, location.origin).href)
-      await found.unregister();
+    if (!container || found?.scope !== new URL(SCOPE, location.origin).href)
+      return;
+    if (controlled(container))
+      onLeave(() => {
+        unregister(found);
+      });
+    else await found.unregister();
   })().catch(() => undefined);
   return cleared;
 }
 
-/**
- * `undefined` where this browser plays without the worker. Nothing here is waited for without
- * a limit: a browser may never answer.
- */
-export function startMedia(
-  link: Pick<LinkSession, "token" | "refused">,
-  busy: () => void,
-): Media | undefined {
-  const container = workers();
-  if (!container || !takesWorker(navigator.userAgent)) return undefined;
-  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  const script = new URL(WORKER, location.origin).href;
-  const mine = (): boolean => container.controller?.scriptURL === script;
-  const listening = new AbortController();
-  const { signal } = listening;
+/** The link the page shows now, under its own address. */
+interface Current {
+  readonly nonce: string;
+  readonly link: Pick<LinkSession, "token" | "refused">;
+  readonly busy: () => void;
+}
+
+/** One worker for the page, whichever links it shows in turn. */
+function helper(container: ServiceWorkerContainer) {
+  let current: Current | undefined;
   let registration: ServiceWorkerRegistration | undefined;
-  let left = false;
-  /** Asked anew each time: the page may be left while something is awaited. */
-  const gone = (): boolean => left;
-  const unregister = (): void => {
-    void registration?.unregister().catch(() => undefined);
-  };
 
   container.addEventListener(
     "message",
     (event: MessageEvent<{ type?: string; nonce?: string } | null>) => {
       const port = event.ports[0];
-      if (event.data?.type !== "stube-media" || event.data.nonce !== nonce)
-        return;
-      if (!port) return;
+      const open = current;
+      if (event.data?.type !== "stube-media" || !port) return;
+      if (!open || event.data.nonce !== open.nonce) return;
+      const { link, busy } = open;
       port.onmessage = (told: MessageEvent<{ refused: number }>) => {
         const { refused } = told.data;
         if (refused === 429) busy();
@@ -92,49 +105,66 @@ export function startMedia(
         },
       );
     },
-    { signal },
   );
   container.startMessages();
 
+  /** Settles when the worker controls the page; never, where the browser does not answer. */
   const started = (async () => {
     await clearLeftover();
-    if (gone()) return;
     registration = await container.register(WORKER);
-    // Registered after the page was left: nothing else would remove it.
-    if (gone()) {
-      unregister();
-      return;
-    }
-    if (mine()) return;
-    const controlled = new Promise<void>((done) => {
-      container.addEventListener(
-        "controllerchange",
-        () => {
-          if (mine()) done();
-        },
-        { signal },
-      );
+    onLeave(() => {
+      if (registration) unregister(registration);
+    });
+    if (controlled(container)) return;
+    const taken = new Promise<void>((done) => {
+      container.addEventListener("controllerchange", () => {
+        if (controlled(container)) done();
+      });
     });
     // A worker another page already runs does not claim this one by itself.
     registration.active?.postMessage("stube-claim");
-    await controlled;
+    await taken;
   })().catch(() => undefined);
 
-  return {
-    ready: Promise.race([
-      started,
-      new Promise<void>((done) => setTimeout(done, WAIT)),
-    ]),
-    streamUrl: (path) => {
-      const file = CONTENT.exec(path)?.[1];
-      return file && !gone() && registration && mine()
-        ? new URL(`${SCOPE}media/${nonce}/${file}`, location.origin).href
-        : undefined;
-    },
-    leave: () => {
-      left = true;
-      listening.abort();
-      unregister();
-    },
+  return (link: Current["link"], busy: Current["busy"]): Media => {
+    const nonce = Array.from(
+      crypto.getRandomValues(new Uint8Array(16)),
+      (byte) => byte.toString(16).padStart(2, "0"),
+    ).join("");
+    current = { nonce, link, busy };
+    return {
+      ready: Promise.race([
+        started,
+        new Promise<void>((done) => setTimeout(done, WAIT)),
+      ]),
+      streamUrl: (path) => {
+        const file = CONTENT.exec(path)?.[1];
+        return file &&
+          current?.nonce === nonce &&
+          registration &&
+          controlled(container)
+          ? new URL(`${SCOPE}media/${nonce}/${file}`, location.origin).href
+          : undefined;
+      },
+      release: () => {
+        if (current?.nonce === nonce) current = undefined;
+      },
+    };
   };
+}
+
+let shared: ReturnType<typeof helper> | undefined;
+
+/**
+ * `undefined` where this browser plays without the worker. Nothing here is waited for without
+ * a limit: a browser may never answer.
+ */
+export function startMedia(
+  link: Current["link"],
+  busy: Current["busy"],
+): Media | undefined {
+  const container = workers();
+  if (!container || !takesWorker(navigator.userAgent)) return undefined;
+  shared ??= helper(container);
+  return shared(link, busy);
 }
