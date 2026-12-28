@@ -97,6 +97,16 @@ The share page SHALL load the module's bundle from `GET /ui/link-entry/<module>`
 - **WHEN** the Files bundle in link mode opens an id outside the shared folder
 - **THEN** the API answers 404 with problem type `urn:stube:problem:not-found` and the window shows the problem's title
 
+#### Scenario: File on a mounted folder
+
+- **WHEN** a link shows a folder that holds a file on a mounted folder
+- **THEN** the file is named "Can't be downloaded from this link" with no download button, and the page says the ZIP leaves it out
+
+#### Scenario: Previews without a session
+
+- **WHEN** a link opens an audio or video file, or a PDF
+- **THEN** audio and video of up to 16 MiB play from bytes the page read with the link token, larger ones are offered as "Download to watch" or "Download to listen", and a PDF is offered as a download only
+
 #### Scenario: Other module
 
 - **WHEN** the module calls `ctx.objects.open` with a Photos id or `ctx.openModule("photos")`

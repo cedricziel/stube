@@ -1,6 +1,13 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, Icon, IconButton, ProblemView, Spinner } from "@stube/ui";
+  import {
+    Button,
+    EmptyState,
+    Icon,
+    IconButton,
+    ProblemView,
+    Spinner,
+  } from "@stube/ui";
   import {
     type FileNode,
     fileContent,
@@ -9,7 +16,12 @@
     toProblem,
   } from "./api.ts";
   import { Formats, iconOf } from "./format.ts";
-  import { type Preview, previewOf } from "./open.ts";
+  import {
+    NOT_FROM_LINK,
+    type Preview,
+    mounted,
+    previewOf,
+  } from "./open.ts";
   import { saveBlob, saveUrl } from "./save.ts";
 
   let {
@@ -43,13 +55,25 @@
         readonly preview: Preview | null;
         /** Text, a buffered object URL, or a native media URL; null for download only. */
         readonly body: string | null;
+        /** What a link's button says where a recording is too large to play. */
+        readonly offer?: string | undefined;
       };
 
   /**
    * Buffered previews stay bounded. Native media uses the authenticated content route, which
    * lets the browser request only the ranges needed for playback and seeking.
    */
-  const LIMIT = { text: 1024 * 1024, buffered: 64 * 1024 * 1024 };
+  const LIMIT = {
+    text: 1024 * 1024,
+    buffered: 64 * 1024 * 1024,
+    /** A link holds all of a recording in memory before it plays. */
+    played: 16 * 1024 * 1024,
+  };
+  /** A link's requests are signed in the page, which a media element's own are not. */
+  const signed = $derived(ctx.session.kind === "link");
+  /** A link cannot read a file on a mounted folder. */
+  const withheld = (node: FileNode): boolean =>
+    signed && mounted(node);
   let shown = $state.raw<Shown>({ kind: "loading" });
   let downloading = $state(false);
   let mediaFailed = $state(false);
@@ -70,14 +94,28 @@
         return null;
       }
       ctx.window.setTitle(node.name);
-      let preview = node.available ? previewOf(node.media_type) : null;
-      const buffered = preview !== "audio" && preview !== "video";
-      const limit = preview === "text" ? LIMIT.text : LIMIT.buffered;
-      if (buffered && (node.size ?? 0) > limit) preview = null;
+      let preview =
+        node.available && !withheld(node) ? previewOf(node.media_type) : null;
+      // The share page allows no frames.
+      if (signed && preview === "pdf") preview = null;
+      const streamed = !signed && played(preview);
+      const limit =
+        preview === "text"
+          ? LIMIT.text
+          : signed && played(preview)
+            ? LIMIT.played
+            : LIMIT.buffered;
+      let offer: string | undefined;
+      if (!streamed && (node.size ?? 0) > limit) {
+        if (signed && played(preview))
+          offer =
+            preview === "video" ? "Download to watch" : "Download to listen";
+        preview = null;
+      }
       // An unknown type is never read, so nothing of it reaches the page.
       if (preview === null)
-        return { kind: "file", node, preview, body: null } as const;
-      if (preview === "audio" || preview === "video")
+        return { kind: "file", node, preview, body: null, offer } as const;
+      if (streamed)
         return {
           kind: "file",
           node,
@@ -111,6 +149,9 @@
     };
   });
 
+  const played = (preview: Preview | null): boolean =>
+    preview === "audio" || preview === "video";
+
   /**
    * Saves the file. A host with its own save dialog gets the id and nothing else, and no bytes
    * pass through the page; cancelling it is not an outcome. Otherwise the browser downloads the
@@ -126,11 +167,23 @@
       if (ctx.objects.save) {
         const { saved } = await ctx.objects.save(node.id);
         if (saved) ctx.toast(`Saved ${node.name}.`, { kind: "success" });
-      } else if (held && (preview === "image" || preview === "pdf"))
+      } else if (
+        held &&
+        (preview === "image" ||
+          preview === "pdf" ||
+          (signed && played(preview)))
+      )
         saveUrl(held, node.name);
       else {
         const response = await fileContent(ctx.api, node.id, false, ctx.signal);
-        saveBlob(await response.blob(), node.name);
+        const blob = await response.blob();
+        // Saved as plain bytes, a link's file renders nothing on this origin if it is opened.
+        saveBlob(
+          signed
+            ? new Blob([blob], { type: "application/octet-stream" })
+            : blob,
+          node.name,
+        );
       }
     } catch (error) {
       console.error(error);
@@ -165,24 +218,26 @@
     {/if}
     <ProblemView problem={shown.problem} />
   {:else}
-    {@const { node, preview, body } = shown}
+    {@const { node, preview, body, offer } = shown}
     {@const url = preview === "text" ? null : body}
     <header class="bar">
       {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
       <span class="size">{formats.size(node.size)}</span>
-      <Button
-        class="download"
-        loading={downloading}
-        disabled={!node.available}
-        onclick={() => void download(node, preview, url)}
-      >
-        Download
-      </Button>
+      {#if !withheld(node) && !offer}
+        <Button
+          class="download"
+          loading={downloading}
+          disabled={!node.available}
+          onclick={() => void download(node, preview, url)}
+        >
+          Download
+        </Button>
+      {/if}
     </header>
     <div class="body">
-      {#if mediaFailed && (preview === "audio" || preview === "video")}
+      {#if mediaFailed && played(preview)}
         <div class="center" role="alert">
           <div>
             <p>This preview could not be loaded. Try again or download the file.</p>
@@ -226,11 +281,29 @@
         <iframe src={url} title={node.name}></iframe>
       {:else}
         <div class="center">
+          {#if offer}
+            <EmptyState icon={iconOf(node)} title="Too large to play here">
+              {#snippet actions()}
+                <Button
+                  variant="primary"
+                  loading={downloading}
+                  onclick={() => void download(node, preview, url)}
+                >
+                  {offer}
+                </Button>
+              {/snippet}
+            </EmptyState>
+          {:else}
           <p>
-            {node.available
-              ? "This file can't be shown here. Download it to open it."
-              : "This file is on a disk that is not available right now."}
+            {#if withheld(node)}
+              {NOT_FROM_LINK}.
+            {:else}
+              {node.available
+                ? "This file can't be shown here. Download it to open it."
+                : "This file is on a disk that is not available right now."}
+            {/if}
           </p>
+          {/if}
         </div>
       {/if}
     </div>
@@ -268,6 +341,8 @@
     min-block-size: 0;
     overflow: auto;
     display: grid;
+    /* The row takes the height there is, so a tall picture shrinks instead of scrolling. */
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
   }
   pre {

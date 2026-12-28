@@ -28,6 +28,7 @@
     sharing,
     onvisible,
     previews,
+    note,
   }: {
     /** Already filtered and sorted. */
     items: readonly FileNode[];
@@ -68,6 +69,8 @@
       | undefined;
     /** With it a picture in view shows its preview in place of the icon. */
     previews?: Previews | undefined;
+    /** Said under a row's name, in place of its date and size on a narrow list. */
+    note?: ((item: FileNode) => string | undefined) | undefined;
   } = $props();
 
   const ROW = 48;
@@ -242,6 +245,7 @@
         {empty}
       >
         {#snippet row(item: FileNode)}
+          {@const said = note?.(item)}
           <div class="row" data-node={item.id}>
             <span class="title">
               <span
@@ -254,10 +258,11 @@
               </span>
               <span class="names">
                 <span class="name">{item.name}</span>
-                <span class="under">
-                  {[formats.day(item.modified_at), amount(item)]
-                    .filter(Boolean)
-                    .join(" · ")}
+                <span class="under" class:noted={said}>
+                  {said ??
+                    [formats.day(item.modified_at), amount(item)]
+                      .filter(Boolean)
+                      .join(" · ")}
                 </span>
               </span>
             </span>
@@ -284,11 +289,13 @@
         {empty}
       >
         {#snippet row(item: FileNode)}
+          {@const said = note?.(item)}
           <div class="tile" data-node={item.id}>
             <span class="glyph" {@attach previews?.watch(item)}>
               {@render face(item, "lg")}
             </span>
             <span class="name">{item.name}</span>
+            {#if said}<span class="said">{said}</span>{/if}
           </div>
         {/snippet}
       </GridView>
@@ -407,6 +414,17 @@
     color: var(--ink-muted);
     font: var(--type-meta);
     white-space: nowrap;
+  }
+
+  .under.noted {
+    display: block;
+    text-overflow: ellipsis;
+  }
+
+  .said {
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    text-align: center;
   }
 
   .spoken {
