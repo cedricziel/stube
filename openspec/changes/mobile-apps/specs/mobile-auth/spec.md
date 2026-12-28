@@ -46,7 +46,7 @@ With no saved server or account and nothing pending, each app SHALL open on a we
 
 ### Requirement: Joining from an invitation link
 
-The welcome SHALL offer "I have an invitation link". The app SHALL accept only a whole https invitation link, find the server by its origin alone, open the link in the system browser and then show that server's sign-in, saying to come back after joining. The link is a secret: it SHALL NOT be stored, logged, shown in errors or sent to the registry, and the field SHALL be cleared once used and on leaving. The app SHALL NOT read the clipboard itself.
+The welcome SHALL offer "I have an invitation link". The app SHALL accept only a whole https invitation link, find the server by its origin alone, open the invitation in the system browser only at the origin it saved, and then show that server's sign-in, saying to come back after joining. The link is a secret: it SHALL NOT be stored, logged, shown in errors or sent to the registry, and the field SHALL be cleared once used and on leaving. The app SHALL NOT read the clipboard itself.
 
 #### Scenario: Pasted link
 

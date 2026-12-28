@@ -33,31 +33,36 @@ void main() {
     headers: {'content-type': 'application/json'},
   );
 
-  http.Client serving({bool down = false}) => MockClient((request) async {
-    requests.add(request.url);
-    if (down) throw http.ClientException('no route', request.url);
-    return switch (request.url.path) {
-      '/.well-known/stube' => json({
-        'name': 'stube',
-        'version': '0.1.0',
-        'modules': const <Object?>[],
-        'links': {
-          'openid-configuration': '$home/.well-known/openid-configuration',
-        },
-      }),
-      '/.well-known/openid-configuration' => json({
-        'issuer': home,
-        'authorization_endpoint': '$home/oauth/authorize',
-        'token_endpoint': '$home/oauth/token',
-        'jwks_uri': '$home/.well-known/jwks.json',
-      }),
-      _ => http.Response('', 404),
-    };
-  });
+  /// Every origin answers; [publicUrl] is the address they all say they are at.
+  http.Client serving({bool down = false, String? publicUrl}) =>
+      MockClient((request) async {
+        requests.add(request.url);
+        final at = publicUrl ?? request.url.origin;
+        if (down) throw http.ClientException('no route', request.url);
+        return switch (request.url.path) {
+          '/.well-known/stube' => json({
+            'name': 'stube',
+            'public_url': ?publicUrl,
+            'version': '0.1.0',
+            'modules': const <Object?>[],
+            'links': {
+              'openid-configuration': '$at/.well-known/openid-configuration',
+            },
+          }),
+          '/.well-known/openid-configuration' => json({
+            'issuer': at,
+            'authorization_endpoint': '$at/oauth/authorize',
+            'token_endpoint': '$at/oauth/token',
+            'jwks_uri': '$at/.well-known/jwks.json',
+          }),
+          _ => http.Response('', 404),
+        };
+      });
 
   Widget app({
     ThemeData? theme,
     bool down = false,
+    String? publicUrl,
     bool opener = true,
     Future<bool> Function()? answer,
     ValueChanged<String>? onAddressChanged,
@@ -65,7 +70,7 @@ void main() {
     theme: theme ?? StubeTheme.light(),
     home: ServerConnectScreen(
       registry: ServerRegistry.release(
-        httpClient: serving(down: down),
+        httpClient: serving(down: down, publicUrl: publicUrl),
         storage: storage,
       ),
       welcome: const (title: 'Stube Photos', line: 'A line.'),
@@ -149,6 +154,43 @@ void main() {
 
     expect(find.text('Server address'), findsOneWidget);
     expect(typed(tester), isEmpty);
+  });
+
+  const moved = 'https://new.example.org';
+
+  testWidgets('a_confirmed_move_opens_the_invitation_only_where_it_saved', (
+    tester,
+  ) async {
+    await tester.pumpWidget(app(publicUrl: moved));
+    await tap(tester, find.text(offer));
+    await paste(tester, link);
+    expect(opened, isEmpty, reason: 'nothing before the answer');
+
+    await tap(tester, button('Use $moved'));
+
+    expect(opened, [Uri.parse('$moved/invite/$token')]);
+    expect((await storage.load()).map((s) => '${s.origin}'), [moved]);
+    expect(requests.map((url) => '$url'), everyElement(isNot(contains(token))));
+  });
+
+  testWidgets('a_declined_move_opens_nothing', (tester) async {
+    await tester.pumpWidget(app(publicUrl: moved));
+    await tap(tester, find.text(offer));
+    await paste(tester, link);
+
+    await tap(tester, find.byType(TextButton).last);
+
+    expect(opened, isEmpty);
+    expect(await storage.load(), isEmpty);
+  });
+
+  testWidgets('a_default_port_or_capitals_open_the_same_link', (tester) async {
+    await tester.pumpWidget(app());
+    await tap(tester, find.text(offer));
+
+    await paste(tester, 'https://HOME.example.org:443/invite/$token');
+
+    expect(opened, [Uri.parse(link)]);
   });
 
   testWidgets('anything_but_an_https_invitation_is_refused_unasked', (

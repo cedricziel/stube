@@ -183,7 +183,11 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   Future<void> _handle(AddServerResult result, Uri? link) async {
     switch (result) {
       case ServerAdded(:final server):
-        if (link != null && !await _open(link)) {
+        // Only at the server that was saved: a confirmed move leaves the pasted origin declined.
+        if (link != null &&
+            !await _open(
+              server.origin.replace(pathSegments: link.pathSegments),
+            )) {
           if (mounted) {
             _fail("Couldn't open your browser. Try again.");
           }
