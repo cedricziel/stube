@@ -741,6 +741,7 @@ impl Fixture {
                     "tasks_create_list".to_owned(),
                     "tasks_rename_list".to_owned(),
                     "contacts_list_cards".to_owned(),
+                    "contacts_get_card".to_owned(),
                     "contacts_create_card".to_owned(),
                     "contacts_update_phone".to_owned(),
                     "tasks_list_chores".to_owned(),

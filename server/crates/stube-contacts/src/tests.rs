@@ -1,46 +1,4 @@
-use super::Card;
-
-const CARD: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:shop\r\nFN:Café\r\nN:Shop;;;;\r\nitem1.TEL;TYPE=WORK:+15550100\r\nX-NOTE:unchanged\r\n text\r\nEND:VCARD\r\n";
-
-#[test]
-fn selected_card_round_trip() {
-    let card = Card::parse(CARD).unwrap_or_else(|| unreachable!());
-    assert_eq!(card.uid(), "shop");
-    assert_eq!(card.source(), CARD);
-    let folded = CARD.replace("UID:shop", "uid:sh\r\n op");
-    assert_eq!(
-        Card::parse(&folded).map(|c| c.uid().to_owned()),
-        Some("shop".into())
-    );
-}
-
-#[test]
-fn reject_ambiguous_import() {
-    for invalid in [
-        CARD.repeat(2),
-        CARD.replace("UID:shop", r#"UID;X-SOURCE="urn:example:shop"#),
-        CARD.replace("FN:", "BEGIN:VCARD\r\nFN:"),
-        CARD.replace("FN:", "item.BEGIN:VCARD\r\nFN:"),
-        CARD.replace("UID:shop", "UID:a\r\nUID:b"),
-        CARD.replace("UID:shop", "UID: "),
-        CARD.replace("FN:Café", "NOTE:other"),
-        CARD.replace("N:Shop;;;;", "NOTE:other"),
-        CARD.replace("3.0", "4.0"),
-        CARD.replace("shop", "x\rprivate"),
-        CARD.replace("shop", "x\0"),
-        CARD.replace("unchanged", &"x".repeat(1 << 20)),
-    ] {
-        assert!(Card::parse(&invalid).is_none());
-    }
-}
-
-#[test]
-fn quoted_parameter_does_not_change_identity() {
-    let source = CARD.replace("UID:shop", r#"UID;X-SOURCE="urn:example":shop"#);
-    assert_eq!(Card::parse(&source).as_ref().map(Card::uid), Some("shop"));
-}
-
-use super::{Book, Contacts};
+use super::{Book, Card, Contacts};
 use std::sync::Arc;
 use stube_db::{
     ModuleTxSource,
@@ -56,6 +14,8 @@ use stube_sdk::{
     principal::{Jti, Role, Scopes},
 };
 use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
+
+const CARD: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:shop\r\nFN:Café\r\nN:Shop;;;;\r\nitem1.TEL;TYPE=WORK:+15550100\r\nX-NOTE:unchanged\r\n text\r\nEND:VCARD\r\n";
 
 async fn setup() -> (TestDb, ModuleCtx) {
     let db = TestDb::new().await.unwrap();
@@ -98,7 +58,8 @@ async fn setup() -> (TestDb, ModuleCtx) {
 }
 
 fn user(household: HouseholdId, role: Role) -> Principal {
-    Principal::mint(PrincipalKind::User, Jti::new("phone"), Scopes::default())
+    let scopes = Scopes::from_iter(["contacts:read", "contacts:write"]);
+    Principal::mint(PrincipalKind::User, Jti::new("phone"), scopes)
         .with_account_id(AccountId::new())
         .with_household_id(household)
         .with_membership_role(role)
@@ -112,7 +73,9 @@ async fn guest_cannot_open_book() {
         .await
         .unwrap()
         .id;
-    let denied = Book::open(&ctx, &user(h, Role::Guest)).await.unwrap_err();
+    let denied = Book::open(&ctx, &user(h, Role::Guest), true)
+        .await
+        .unwrap_err();
     assert_eq!(denied.status().as_u16(), 403);
 }
 
@@ -122,14 +85,16 @@ async fn household_card_isolation() {
     let homes = Households::new(db.db().clone());
     for name in ["North", "South"] {
         let h = homes.create(name).await.unwrap().id;
-        let mut book = Book::open(&ctx, &user(h, Role::Member)).await.unwrap();
+        let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+            .await
+            .unwrap();
         assert!(book.get("shop.vcf").await.unwrap().is_none());
         let tag = book
             .create("shop.vcf", &Card::parse(CARD).unwrap())
             .await
             .unwrap();
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM cards")
-            .fetch_one(book.0.conn())
+            .fetch_one(book.tx.conn())
             .await
             .unwrap();
         assert_eq!(count, 1);
@@ -147,7 +112,9 @@ async fn stale_phone_cannot_overwrite() {
         .await
         .unwrap()
         .id;
-    let mut book = Book::open(&ctx, &user(h, Role::Member)).await.unwrap();
+    let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+        .await
+        .unwrap();
     let card = Card::parse(CARD).unwrap();
     let old = book.create("shop.vcf", &card).await.unwrap();
     assert_eq!(
@@ -182,7 +149,9 @@ async fn stale_phone_cannot_overwrite() {
         .unwrap();
     book.commit().await.unwrap();
 
-    let mut second = Book::open(&ctx, &user(h, Role::Member)).await.unwrap();
+    let mut second = Book::open(&ctx, &user(h, Role::Member), true)
+        .await
+        .unwrap();
     assert_eq!(
         second
             .replace("shop.vcf", old, &card)
@@ -408,9 +377,11 @@ async fn capacity_preserves_export() {
         .await
         .unwrap()
         .id;
-    let mut book = Book::open(&ctx, &user(h, Role::Member)).await.unwrap();
-    sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), $2 FROM generate_series(1,2000) AS i")
-        .bind(h.uuid()).bind(CARD).execute(book.0.conn()).await.unwrap();
+    let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), $2 FROM generate_series(1,10000) AS i")
+        .bind(h.uuid()).bind(CARD).execute(book.tx.conn()).await.unwrap();
     assert_eq!(
         book.create("shop.vcf", &Card::parse(CARD).unwrap())
             .await
@@ -419,7 +390,7 @@ async fn capacity_preserves_export() {
             .as_u16(),
         507
     );
-    assert_eq!(book.listing().await.unwrap().len(), 2000);
+    assert_eq!(book.listing().await.unwrap().len(), 10_000);
 }
 const MULTIGET: &str = r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">
 <D:prop><D:getetag/><C:address-data/></D:prop>
@@ -509,10 +480,12 @@ async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
         .await
         .unwrap()
         .id;
-    let mut book = Book::open(&ctx, &user(h, Role::Member)).await.unwrap();
+    let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), replace($2, 'UID:shop', 'UID:' || i) FROM generate_series(100,199) AS i")
         .bind(h.uuid()).bind(CARD.replace("unchanged", &"x".repeat(400_000)))
-        .execute(book.0.conn()).await.unwrap();
+        .execute(book.tx.conn()).await.unwrap();
     book.commit().await.unwrap();
     let phone = app(&ctx, user(h, Role::Member));
 
@@ -591,7 +564,7 @@ async fn household_export_keeps_its_own_cards_and_an_account_export_none() {
         ("B", vec![("other.vcf", CARD)]),
     ] {
         let member = user(homes.create(name).await.unwrap().id, Role::Member);
-        let mut book = Book::open(&ctx, &member).await.unwrap();
+        let mut book = Book::open(&ctx, &member, true).await.unwrap();
         for (href, card) in cards {
             book.create(href, &Card::parse(card).unwrap())
                 .await
@@ -620,4 +593,116 @@ async fn household_export_keeps_its_own_cards_and_an_account_export_none() {
         .await
         .unwrap();
     assert!(own.0.is_empty());
+}
+
+async fn put(ctx: &ModuleCtx, h: HouseholdId, href: &str, source: &str) {
+    let mut book = Book::open(ctx, &user(h, Role::Member), true).await.unwrap();
+    book.create(href, &Card::parse(source).unwrap())
+        .await
+        .unwrap();
+    book.commit().await.unwrap();
+}
+
+async fn sql(ctx: &ModuleCtx, h: HouseholdId, statement: &'static str) {
+    let mut book = Book::open(ctx, &user(h, Role::Member), true).await.unwrap();
+    sqlx::query(statement)
+        .execute(book.tx.conn())
+        .await
+        .unwrap();
+    book.commit().await.unwrap();
+}
+
+async fn names(ctx: &ModuleCtx, h: HouseholdId, q: &str) -> Vec<String> {
+    let found = super::summaries::find(ctx, &user(h, Role::Member), q).await;
+    found
+        .unwrap()
+        .into_iter()
+        .map(|row| row.summary.name)
+        .collect()
+}
+
+#[tokio::test]
+async fn lists_older_cards_before_they_have_a_summary() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    for n in 0..40 {
+        let source = CARD.replace("shop", &format!("shop-{n}"));
+        put(&ctx, h, &format!("{n}.vcf"), &source).await;
+    }
+    sql(&ctx, h, "UPDATE cards SET summary=NULL WHERE href<>'7.vcf'").await;
+    assert_eq!(names(&ctx, h, "").await.len(), 40);
+    // Two people can open the list at once, and the revisions stay.
+    sql(&ctx, h, "UPDATE cards SET summary=NULL").await;
+    let (one, two) = tokio::join!(names(&ctx, h, "cafe"), names(&ctx, h, "5550100"));
+    assert_eq!((one.len(), two.len()), (40, 40));
+}
+
+#[tokio::test]
+async fn a_slow_book_shows_what_is_read_so_far() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    for n in 0..20 {
+        let source = CARD.replace("shop", &format!("shop-{n}"));
+        put(&ctx, h, &format!("{n}.vcf"), &source).await;
+    }
+    sql(&ctx, h, "UPDATE cards SET summary=NULL").await;
+    let member = user(h, Role::Member);
+    for shown in [15, 20] {
+        let none = std::time::Duration::ZERO;
+        let found = super::summaries::find_within(&ctx, &member, "", none).await;
+        assert_eq!(found.unwrap().len(), shown);
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_card_never_stops_the_list() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    // The version before took this line.
+    let odd = CARD
+        .replace("X-NOTE", "\"x:y\".NOTE")
+        .replace("shop", "odd");
+    put(&ctx, h, "odd.vcf", &odd).await;
+    put(&ctx, h, "shop.vcf", CARD).await;
+    sql(&ctx, h, "UPDATE cards SET summary=NULL").await;
+    sql(
+        &ctx,
+        h,
+        "UPDATE cards SET payload='no card' WHERE href='shop.vcf'",
+    )
+    .await;
+    assert_eq!(names(&ctx, h, "").await, ["Café", "Unreadable contact"]);
+}
+
+#[tokio::test]
+async fn list_does_not_read_photos() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    put(&ctx, h, "shop.vcf", CARD).await;
+    // Reading this card would fail.
+    sql(&ctx, h, "UPDATE cards SET payload='not a card'").await;
+    assert_eq!(names(&ctx, h, "").await, ["Café"]);
+}
+
+#[tokio::test]
+async fn searches_ten_thousand_contacts() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    put(&ctx, h, "shop.vcf", CARD).await;
+    sql(
+        &ctx,
+        h,
+        "INSERT INTO cards SELECT household_id,n||'.vcf',n::text,etag,payload,
+                jsonb_set(summary,'{name}',to_jsonb('Contact '||n))
+         FROM cards, generate_series(1,9999) AS n WHERE href='shop.vcf'",
+    )
+    .await;
+    let started = std::time::Instant::now();
+    assert_eq!(names(&ctx, h, "contact 999").await.len(), 19);
+    assert!(started.elapsed().as_secs() < 10);
 }

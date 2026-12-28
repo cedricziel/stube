@@ -1,15 +1,18 @@
 mod write;
-use crate::{Book, Card};
+use crate::{
+    details,
+    summaries::{self, Summary},
+};
 use axum::{
     extract::{Query, State, rejection::QueryRejection},
     routing::get,
 };
 use http::Method;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stube_sdk::{
     Contributions, CoreProblem, FieldError, ModuleCtx, ModuleError, Page, PageRequest, Principal,
     Problem, RouteSpec,
-    db::sqlx,
     http::{HouseholdPrincipal, Json},
     mcp::{OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec},
     query_fingerprint,
@@ -18,80 +21,59 @@ use uuid::Uuid;
 
 const PATH: &str = "/cards";
 
-fn display(value: &str) -> String {
-    let mut chars = value.chars();
-    let mut result = String::new();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some('N' | 'n') => result.push(' '),
-                Some(c @ (',' | ';' | '\\')) => result.push(c),
-                other => {
-                    result.push(c);
-                    result.extend(other);
-                }
-            }
-        } else {
-            result.push(c);
-        }
-    }
-    result
+/// The longest text to look for.
+const LONGEST_SEARCH: usize = 200;
+
+/// Which contacts a list is about.
+#[derive(Serialize, Deserialize)]
+struct Search {
+    #[serde(flatten)]
+    page: PageRequest,
+    #[serde(default)]
+    q: String,
 }
 
-// Clients collect every page to filter locally. A single imported field can
-// otherwise be almost as large as an entire vCard, even without a photo.
-fn preview(text: &str) -> String {
-    let mut chars = text.chars();
-    let mut result: String = chars.by_ref().take(256).collect();
-    if chars.next().is_some() {
-        result.push('…');
-    }
-    result
+pub(crate) fn missing() -> Problem {
+    Problem::core(CoreProblem::NotFound)
 }
 
-fn summary(href: &str, revision: Uuid, card: &Card<'_>) -> Value {
-    json!({"href":href,"revision":revision,"name":preview(&display(&card.name)),"phone":card.phone.as_deref().map(preview)})
+fn item(href: &str, revision: Uuid, summary: &Summary) -> Value {
+    json!({"href":href,"revision":revision,"name":summary.name,"sort_name":summary.sort_name,"phone":summary.phones.first(),
+        "phones":summary.phones,"emails":summary.emails,"company":summary.company,"has_photo":summary.has_photo})
 }
 
-async fn directory(
-    ctx: &ModuleCtx,
-    p: &Principal,
-    request: &PageRequest,
-) -> Result<Page<Value>, Problem> {
+async fn directory(ctx: &ModuleCtx, p: &Principal, search: Search) -> Result<Page<Value>, Problem> {
     const OP: &str = "contacts_list_cards";
-    let mut book = Book::open(ctx, p).await?;
-    let fp = query_fingerprint(request)?;
-    let after: String = match &request.cursor {
-        None => String::new(),
-        Some(cursor) => serde_json::from_value(ctx.cursors().open(p, OP, fp, cursor)?)
-            .map_err(|e| Problem::internal(&e))?,
-    };
-    // Each payload can include a 1 MiB photo.
-    let limit = request.limit().min(15);
-    let mut rows: Vec<(String, Uuid, String)> = sqlx::query_as(
-        "SELECT href, etag, payload FROM cards
-         WHERE household_id=$1 AND href > $2 ORDER BY href LIMIT $3",
-    )
-    .bind(book.0.household().uuid())
-    .bind(after)
-    .bind(i64::from(limit) + 1)
-    .fetch_all(book.0.conn())
-    .await
-    .map_err(|_| Problem::core(CoreProblem::Internal))?;
-    book.commit().await?;
-    let next_cursor = if rows.len() > limit as usize {
-        rows.pop();
-        rows.last()
-            .map(|row| ctx.cursors().seal(p, OP, fp, &json!(row.0)))
-            .transpose()?
-    } else {
-        None
-    };
-    let mut items = Vec::new();
-    for (href, revision, source) in rows {
-        let card = Card::parse(&source).ok_or_else(|| Problem::core(CoreProblem::Internal))?;
-        items.push(summary(&href, revision, &card));
+    // Access comes before a problem with the question.
+    let mut rows = summaries::find(ctx, p, &search.q).await?;
+    if search.q.chars().count() > LONGEST_SEARCH {
+        return Err(Problem::validation([FieldError::new(
+            "/q",
+            "Look for a shorter text.",
+        )]));
     }
+    let fp = query_fingerprint(&search)?;
+    if let Some(cursor) = &search.page.cursor {
+        let after: (String, String) =
+            serde_json::from_value(ctx.cursors().open(p, OP, fp, cursor)?)
+                .map_err(|e| Problem::internal(&e))?;
+        rows.retain(|row| (&row.order, &row.href) > (&after.0, &after.1));
+    }
+    let limit = search.page.limit() as usize;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let next_cursor = rows
+        .last()
+        .filter(|_| more)
+        .map(|row| {
+            ctx.cursors()
+                .seal(p, OP, fp, &json!((&row.order, &row.href)))
+        })
+        .transpose()?;
+    let items = rows
+        .iter()
+        .map(|row| item(&row.href, row.revision, &row.summary))
+        .collect();
     Ok(Page { items, next_cursor })
 }
 
@@ -102,9 +84,9 @@ fn invalid(error: &impl ToString) -> Problem {
 async fn list(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
-    query: Result<Query<PageRequest>, QueryRejection>,
+    query: Result<Query<Search>, QueryRejection>,
 ) -> Result<Json<Page<Value>>, Problem> {
-    directory(&ctx, &p, &query.map_err(|e| invalid(&e))?.0)
+    directory(&ctx, &p, query.map_err(|e| invalid(&e))?.0)
         .await
         .map(Json)
 }
@@ -115,30 +97,41 @@ pub(super) async fn call(
     action: &str,
     args: Value,
 ) -> Result<Value, Problem> {
-    if action != "list_cards" {
-        return write::tool(ctx, call, action, args).await;
+    match action {
+        "list_cards" => {
+            let search = serde_json::from_value(args).map_err(|e| invalid(&e))?;
+            Ok(json!(directory(ctx, call.principal(), search).await?))
+        }
+        "get_card" => details::call(ctx, call.principal(), &args).await,
+        _ => write::tool(ctx, call, action, args).await,
     }
-    let request = serde_json::from_value(args).map_err(|e| invalid(&e))?;
-    Ok(json!(directory(ctx, call.principal(), &request).await?))
 }
 
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
-    let item = json!({"type":"object","required":["href","revision","name","phone"],"properties":{
-        "href":{"type":"string"},"revision":{"type":"string","format":"uuid"},"name":{"type":"string"},"phone":{"type":["string","null"]}}});
+    let item = json!({"type":"object","required":["href","revision","name","sort_name","phone","phones","emails","company","has_photo"],"properties":{
+        "href":{"type":"string"},"revision":{"type":"string","format":"uuid"},"name":{"type":"string"},
+        "sort_name":{"type":"string","description":"The name without its title. The list is in this order"},
+        "phone":{"type":["string","null"],"description":"The first of phones"},
+        "phones":{"type":"array","items":{"type":"string"}},"emails":{"type":"array","items":{"type":"string"}},
+        "company":{"type":["string","null"]},"has_photo":{"type":"boolean"}}});
     write::contribute(out, &item)?;
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
-    let query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"}}});
+    let query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"},
+        "q":{"type":"string","maxLength":LONGEST_SEARCH,"description":"Finds this in names, numbers, emails and companies. A number is found however it is written"}}});
     let op=serde_json::from_value(json!({"operationId":"listSharedContacts","tags":["contacts"],"parameters":[
         {"in":"query","required":false,"name":"cursor","schema":query["properties"]["cursor"]},
-        {"in":"query","required":false,"name":"limit","schema":query["properties"]["limit"]}],
-        "responses":{"200":{"description":"Shared contact names and first numbers","content":{"application/json":{"schema":page}}}}}))
+        {"in":"query","required":false,"name":"limit","schema":query["properties"]["limit"]},
+        {"in":"query","required":false,"name":"q","schema":query["properties"]["q"]}],
+        "responses":{"200":{"description":"Shared contacts by name","content":{"application/json":{"schema":page}}}}}))
         .map_err(|e|ModuleError(e.to_string()))?;
     out.add(RouteSpec::new(1, Method::GET, PATH, get(list), op));
+    out.add(details::route());
+    out.add(details::tool().map_err(|e| ModuleError(e.to_string()))?);
     out.add(
         ToolSpec::builder(
             "list_cards",
             "Shared contacts",
-            "List household names and first phone numbers. Pass next_cursor as cursor to continue.",
+            "List household contacts by name, or find them with q by any name, number, email or company. Pass next_cursor as cursor to continue. contacts_get_card reads a whole contact.",
         )
         .input_schema(query)
         .output_schema(page)
@@ -149,9 +142,4 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         .map_err(|e| ModuleError(e.to_string()))?,
     );
     Ok(())
-}
-
-#[test]
-fn bounds_imported_previews_without_splitting_characters() {
-    assert_eq!(preview(&"é".repeat(257)), format!("{}…", "é".repeat(256)));
 }

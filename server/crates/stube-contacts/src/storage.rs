@@ -1,6 +1,6 @@
 //! A book is always bound to one authorized request transaction.
 
-use crate::Card;
+use crate::{Card, summaries};
 use stube_sdk::{
     CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem,
     authz::ObjectRef,
@@ -9,16 +9,21 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+/// How many contacts a book holds.
+pub(crate) const MOST_CARDS: i64 = 10_000;
+
 /// Access to the requesting member's household book.
 #[derive(Debug)]
-pub struct Book(pub(crate) HouseholdTx);
+pub struct Book {
+    pub(crate) tx: HouseholdTx,
+}
 
 fn failed() -> Problem {
     Problem::core(CoreProblem::PreconditionFailed)
 }
 
 // SQL diagnostics can include a contact's UID or a failing row.
-fn database_error(_: sqlx::Error) -> Problem {
+pub(crate) fn database_error(_: sqlx::Error) -> Problem {
     Problem::core(CoreProblem::Internal)
 }
 
@@ -26,10 +31,20 @@ impl Book {
     /// Authorize discovery, reads and writes with the same membership check.
     ///
     /// # Errors
-    /// Denies non-members and propagates database or authorization failures.
-    pub async fn open(ctx: &ModuleCtx, principal: &Principal) -> Result<Self, Problem> {
+    /// Denies non-members and missing scopes, and propagates database or authorization
+    /// failures.
+    pub async fn open(
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        write: bool,
+    ) -> Result<Self, Problem> {
         if !matches!(principal.kind(), PrincipalKind::User | PrincipalKind::Agent)
             || principal.account_id().is_none()
+            || !principal.scopes().has(if write {
+                "contacts:write"
+            } else {
+                "contacts:read"
+            })
         {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
@@ -43,7 +58,7 @@ impl Book {
         {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
-        Ok(Self(tx))
+        Ok(Self { tx })
     }
 
     /// Fetch the current validator and unchanged vCard.
@@ -52,9 +67,9 @@ impl Book {
     /// Returns an internal problem on database failure.
     pub async fn get(&mut self, href: &str) -> Result<Option<(Uuid, String)>, Problem> {
         sqlx::query_as("SELECT etag, payload FROM cards WHERE household_id=$1 AND href=$2")
-            .bind(self.0.household().uuid())
+            .bind(self.tx.household().uuid())
             .bind(href)
-            .fetch_optional(self.0.conn())
+            .fetch_optional(self.tx.conn())
             .await
             .map_err(database_error)
     }
@@ -66,24 +81,24 @@ impl Book {
     pub async fn create(&mut self, href: &str, card: &Card<'_>) -> Result<Uuid, Problem> {
         // A new phone must always be able to enumerate the entire book.
         // Serialize only creates in this household across the count and insert.
-        let household = self.0.household().uuid();
+        let household = self.tx.household().uuid();
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
             .bind(format!("contacts:book:{household}"))
-            .execute(self.0.conn())
+            .execute(self.tx.conn())
             .await
             .map_err(database_error)?;
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM cards WHERE household_id=$1")
             .bind(household)
-            .fetch_one(self.0.conn())
+            .fetch_one(self.tx.conn())
             .await
             .map_err(database_error)?;
-        if count >= 2000 {
+        if count >= MOST_CARDS {
             return Err(Problem::core(CoreProblem::InsufficientStorage));
         }
         let etag = Uuid::now_v7();
-        let result=sqlx::query("INSERT INTO cards (household_id,href,uid,etag,payload) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
-            .bind(self.0.household().uuid()).bind(href).bind(card.uid()).bind(etag).bind(card.source())
-            .execute(self.0.conn()).await.map_err(database_error)?;
+        let result=sqlx::query("INSERT INTO cards (household_id,href,uid,etag,payload,summary) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING")
+            .bind(self.tx.household().uuid()).bind(href).bind(card.uid()).bind(etag).bind(card.source()).bind(summaries::of(card))
+            .execute(self.tx.conn()).await.map_err(database_error)?;
         if result.rows_affected() == 1 {
             Ok(etag)
         } else if self.get(href).await?.is_some() {
@@ -104,9 +119,9 @@ impl Book {
         card: &Card<'_>,
     ) -> Result<Uuid, Problem> {
         let etag = Uuid::now_v7();
-        let result=sqlx::query("UPDATE cards SET etag=$1,payload=$2 WHERE household_id=$3 AND href=$4 AND etag=$5 AND uid=$6")
-            .bind(etag).bind(card.source()).bind(self.0.household().uuid()).bind(href).bind(expected).bind(card.uid())
-            .execute(self.0.conn()).await.map_err(database_error)?;
+        let result=sqlx::query("UPDATE cards SET etag=$1,payload=$2,summary=$7 WHERE household_id=$3 AND href=$4 AND etag=$5 AND uid=$6")
+            .bind(etag).bind(card.source()).bind(self.tx.household().uuid()).bind(href).bind(expected).bind(card.uid()).bind(summaries::of(card))
+            .execute(self.tx.conn()).await.map_err(database_error)?;
         if result.rows_affected() == 1 {
             Ok(etag)
         } else if self
@@ -126,10 +141,10 @@ impl Book {
     /// Fails on an absent or stale card or database error.
     pub async fn delete(&mut self, href: &str, expected: Uuid) -> Result<(), Problem> {
         let result = sqlx::query("DELETE FROM cards WHERE household_id=$1 AND href=$2 AND etag=$3")
-            .bind(self.0.household().uuid())
+            .bind(self.tx.household().uuid())
             .bind(href)
             .bind(expected)
-            .execute(self.0.conn())
+            .execute(self.tx.conn())
             .await
             .map_err(database_error)?;
         if result.rows_affected() == 0 {
@@ -143,24 +158,25 @@ impl Book {
     /// # Errors
     /// Propagates commit failures, including a disabled module.
     pub async fn commit(self) -> Result<(), Problem> {
-        self.0.commit().await
+        self.tx.commit().await
     }
 }
 
 impl Book {
     pub(crate) async fn href_for_uid(&mut self, uid: &str) -> Result<Option<String>, Problem> {
         sqlx::query_scalar("SELECT href FROM cards WHERE household_id=$1 AND uid=$2")
-            .bind(self.0.household().uuid())
+            .bind(self.tx.household().uuid())
             .bind(uid)
-            .fetch_optional(self.0.conn())
+            .fetch_optional(self.tx.conn())
             .await
             .map_err(database_error)
     }
 
     pub(crate) async fn listing(&mut self) -> Result<Vec<(String, Uuid)>, Problem> {
-        sqlx::query_as("SELECT href,etag FROM cards WHERE household_id=$1 ORDER BY href LIMIT 2001")
-            .bind(self.0.household().uuid())
-            .fetch_all(self.0.conn())
+        sqlx::query_as("SELECT href,etag FROM cards WHERE household_id=$1 ORDER BY href LIMIT $2")
+            .bind(self.tx.household().uuid())
+            .bind(MOST_CARDS + 1)
+            .fetch_all(self.tx.conn())
             .await
             .map_err(database_error)
     }

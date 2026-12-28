@@ -79,7 +79,8 @@ async fn handle(
     let Ok(bytes) = to_bytes(body, MAX_CARD_BYTES).await else {
         return Status::PAYLOAD_TOO_LARGE.into_response();
     };
-    let mut book = match Book::open(&ctx, &principal).await {
+    let write = matches!(request.method, Method::PUT | Method::DELETE);
+    let mut book = match Book::open(&ctx, &principal, write).await {
         Ok(book) => book,
         Err(p) => return p.status().into_response(),
     };
