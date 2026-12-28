@@ -105,6 +105,16 @@ caller's private events as they are stored.
 - **WHEN** two events define the same non-standard zone name differently
 - **THEN** both keep their correct times in the file
 
+#### Scenario: Old events in a known zone
+
+- **WHEN** a stored event defines `America/New_York` only from 2026 on, and another event in the same zone is from 1987
+- **THEN** the file defines the zone once and since 1987, so a program without time zone data reads both at the correct time
+
+#### Scenario: Saving is interrupted
+
+- **WHEN** the caller loses access, or the server stops, while the file is being saved
+- **THEN** the file ends without `END:VCALENDAR`, and an import of it is refused because its end is missing
+
 #### Scenario: Someone else's calendar
 
 - **WHEN** a household owner asks for a member's private calendar, or a caller lacks `calendar:read`

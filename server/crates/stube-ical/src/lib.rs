@@ -17,6 +17,7 @@ mod edit;
 mod fields;
 mod file;
 mod guard;
+mod join;
 mod span;
 mod values;
 mod zone_text;
@@ -31,6 +32,7 @@ pub use jiff::{
     Timestamp,
     civil::{Date, Weekday},
 };
+pub use join::JoinedFile;
 pub use span::Span;
 
 #[cfg(test)]
@@ -41,6 +43,8 @@ mod day_tests;
 mod edit_tests;
 #[cfg(test)]
 mod file_tests;
+#[cfg(test)]
+mod join_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]

@@ -364,7 +364,16 @@ it answers `413` and names the web.
 - `GET /calendars/{id}/export` returns one `.ics` file with every event, which other
   calendar programs import. Identical time zones appear once. Two different
   definitions under one name that is not an IANA name are kept apart by renaming the
-  second.
+  second. An IANA zone gets one new definition that holds since the first year in which
+  an event uses it: the stored ones can begin later than another event, and a program
+  that reads only the file would show that event at the wrong time.
+- The file is read in steps of 500 events or 8 MiB, each with its own access check, so a
+  slow download holds no database connection. An event that is there the whole time is in
+  the file. One that is added, changed or moved meanwhile can be missing or be the older
+  version. When a step fails, the download ends without the last line, and an import of
+  it answers that the end is missing.
+- The route has no tool: a file with every event does not fit in an answer, and an
+  assistant reads the same events with the list and get tools (`ParityExemption`).
 - The account export contains the caller's private calendar as stored, one file for
   each event under `calendar/private/`. Someone who left since they asked gets nothing.
 - The household export contains only the shared calendar, as today, and a fixed note

@@ -1134,7 +1134,7 @@ async fn assistant_asks_before_every_move() {
         format!(
             "Move an event to another calendar: \"To Household, seen by all but guests: \
              23 March 2027, 10:00 (Europe/Berlin): {SECRET}\" (stube:calendar:event:{id})\n\
-             Also named: calendar {shared}"
+             Also named: calendar \"Household calendar\" ({shared})"
         )
     );
     let no = anna.move_by_tool(&f, &args, &json!({"action": "decline"}));

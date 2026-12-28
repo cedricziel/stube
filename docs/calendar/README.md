@@ -298,6 +298,10 @@ Idempotency-Key, and the route ignores one. A file has at most 32 MiB and 50,000
 a calendar holds 20,000 events. A 429 means that two other files are being read: wait as
 long as `Retry-After` says. Importing needs calendar:read and calendar:write.
 
+To save a calendar as one .ics file, send GET to `/api/calendar/v1/calendars/{id}/export`.
+It needs calendar:read. A file that does not end with `END:VCALENDAR` was cut off: save it
+again. There is no tool for it, because the file does not fit in an answer to an assistant.
+
 An assistant uses `calendar_import_events` for a file of at most 1 MiB. It asks you before
 every import, also when you allowed it to change things unattended. The question names the
 calendar and who sees it, says when private events are shared or different ones replaced, and

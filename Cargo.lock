@@ -5421,6 +5421,7 @@ dependencies = [
  "stube-web-embed",
  "tokio",
  "tower",
+ "tracing",
  "utoipa",
  "uuid",
 ]
