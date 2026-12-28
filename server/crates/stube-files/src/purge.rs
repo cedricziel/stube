@@ -315,6 +315,15 @@ async fn delete_batch(
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
+    // What a link delivered into a folder is forgotten with the folder.
+    sqlx::query(
+        "DELETE FROM m_files.link_uploads \
+         WHERE household_id = core.current_household() AND folder_id = ANY($1)",
+    )
+    .bind(&ids)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
     // Record in collection order, as every other writer does, so concurrent purges
     // take the change log's locks in one order.
     let mut by_collection: BTreeMap<Uuid, Vec<(GlobalId, ChangeKind)>> = BTreeMap::new();

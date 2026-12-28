@@ -607,6 +607,22 @@ async fn permanent_delete_revokes_share_links() {
         .unwrap();
         tx.commit().await.unwrap();
     }
+    {
+        let mut tx = begin(db.db(), h).await;
+        sqlx::query(
+            "INSERT INTO m_files.link_uploads (household_id, link_id, id, folder_id, \
+               idempotency_key, content_hash) \
+             VALUES (core.current_household(), $1, $2, $3, 'key', $4)",
+        )
+        .bind(link.to_string())
+        .bind(Uuid::now_v7())
+        .bind(folder)
+        .bind([7u8; 32].to_vec())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
 
     let (status, body) = call(
         app,
@@ -633,6 +649,11 @@ async fn permanent_delete_revokes_share_links() {
         .fetch_one(tx.conn())
         .await
         .unwrap();
+        let remembered: i64 = sqlx::query_scalar("SELECT count(*) FROM m_files.link_uploads")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(remembered, 0, "what the link delivered is forgotten too");
         tx.commit().await.unwrap();
         (rows, revoked)
     };
