@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { createTestContext } from "@stube/sdk/testing";
 import { cleanup, render, fireEvent } from "@testing-library/svelte";
-import { afterEach, test, expect } from "vitest";
+import { afterEach, test, expect, vi } from "vitest";
 import moved from "../../../../../docs/calendar/pickup-moved.ics?raw";
 import Root from "../src/Root.svelte";
 
@@ -9,7 +9,7 @@ afterEach(cleanup);
 const id = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10";
 const path = "/api/calendar/v1/events";
 function open(ical = moved) {
-  const ctx = createTestContext();
+  const base = createTestContext();
   let denied = false;
   function reply(url: string) {
     if (denied)
@@ -25,14 +25,14 @@ function open(ical = moved) {
     expect(url).toBe(path + "/" + id);
     return Response.json({ ical, etag: '"tag"' });
   }
-  const view = render(Root, {
-    ctx: {
-      ...ctx,
-      api: { ...ctx.api, fetch: (url: string) => Promise.resolve(reply(url)) },
-    },
-  });
+  const ctx = {
+    ...base,
+    api: { ...base.api, fetch: (url: string) => Promise.resolve(reply(url)) },
+  };
+  const view = render(Root, { ctx });
   return {
     view,
+    ctx,
     revoke: () => {
       denied = true;
     },
@@ -143,3 +143,28 @@ test.each([
     expect(result[0]?.start.toISOString()).toBe(expected);
   },
 );
+
+test("connect_a_phone_opens_settings", async () => {
+  const { view, ctx } = open();
+  await fireEvent.click(await view.findByText("Connect a phone"));
+  expect(ctx.calls.openModule).toEqual([
+    {
+      moduleId: "system:settings",
+      path: "/app-passwords?connect=calendar",
+    },
+  ]);
+  // A host that cannot open Settings says where to go instead.
+  ctx.openModule = () => Promise.reject(new Error("unavailable"));
+  await fireEvent.click(view.getByText("Connect a phone"));
+  await vi.waitFor(() => {
+    expect(ctx.calls.toast[0]?.message).toContain("Settings on the web");
+  });
+});
+
+test("connect_a_phone_needs_access", async () => {
+  const { view, revoke } = open();
+  revoke();
+  await fireEvent.click(await view.findByText("Refresh"));
+  await view.findByText("Access revoked");
+  expect(view.queryByText("Connect a phone")).toBeNull();
+});
