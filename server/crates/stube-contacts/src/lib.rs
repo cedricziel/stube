@@ -16,20 +16,27 @@ pub use books::Place;
 pub use storage::Books;
 pub use stube_vcard::{Card, MAX_CARD_BYTES};
 
+use std::sync::{Arc, OnceLock};
 use stube_sdk::{
     BoxFuture, Capability, Manifest, Migration, Module, ModuleCtx, ModuleError, Problem,
 };
 
 /// The household Contacts module.
 #[derive(Debug, Default)]
-pub struct Contacts(std::sync::OnceLock<ModuleCtx>);
+pub struct Contacts(Arc<OnceLock<ModuleCtx>>);
 
 impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
             .contract("^1.27")
             .protocols(&["carddav"])
-            .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
+            .capabilities(&[
+                Capability::Db,
+                Capability::Authz,
+                Capability::Mcp,
+                Capability::Jobs,
+                Capability::Events,
+            ])
     }
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
@@ -38,6 +45,12 @@ impl Module for Contacts {
                 .set(ctx)
                 .map_err(|_| ModuleError("Contacts already started".into()))
         })
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        // A server that also runs jobs may have started the module already.
+        let _ = self.0.set(ctx);
+        Ok(())
     }
 
     fn call_tool<'a>(
@@ -66,6 +79,7 @@ impl Module for Contacts {
 
     fn contribute(&self, contributions: &mut stube_sdk::Contributions) -> Result<(), ModuleError> {
         contributions.add(COLLECTIONS.authz_type());
+        COLLECTIONS.contribute(contributions, self.0.clone());
         api::contribute(contributions)?;
         contributions.add::<Box<dyn stube_sdk::exports::Exporter>>(Box::new(Self::default()));
         contributions.add(stube_web_embed::bundle!("web/dist"));
