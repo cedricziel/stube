@@ -525,6 +525,107 @@ async fn write_renames_on_request() {
     Arc::into_inner(f).unwrap().stop().await;
 }
 
+/// Uploads `bytes` as `token` and answers the blob's hash.
+fn uploaded(f: &Fixture, token: &str, bytes: &str) -> Value {
+    let headers = [
+        ("Upload-Complete", "?1".to_owned()),
+        ("Upload-Length", bytes.len().to_string()),
+        ("Content-Type", "text/markdown".to_owned()),
+    ];
+    let reply = f.rest_with_headers(token, "POST", "/api/v1/uploads", &headers, Some(bytes));
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    reply.body["blake3"].clone()
+}
+
+/// Makes a new member who may view `file` and nothing else.
+async fn viewer_of(f: &Fixture, file: &str) -> stube_sdk::AccountId {
+    let reader = f.new_member().await;
+    f.approve_account(reader).await;
+    let core = stube_authz::builtins::builtins();
+    let files = stube_files::authz::types();
+    let schema = stube_authz::schema::compile(
+        core.iter()
+            .map(|d| (CORE_ID, d))
+            .chain(files.iter().map(|d| ("files", d))),
+    )
+    .unwrap();
+    let owner = Principal::mint(
+        PrincipalKind::User,
+        Jti::new("test"),
+        stube_sdk::principal::Scopes::from_iter(["files:write"]),
+    )
+    .with_household_id(f.home)
+    .with_account_id(f.account);
+    let source = ModuleTxSource::core(f.db().clone());
+    let mut tx = source
+        .begin(&TxScope::for_job(f.home, "trial.test"))
+        .await
+        .unwrap();
+    let id = Uuid::parse_str(file.rsplit(':').next().unwrap()).unwrap();
+    Engine::new(Arc::new(schema))
+        .write(
+            &mut tx,
+            &owner,
+            &[TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/file", id),
+                "viewer",
+                SubjectRef::new("core/account", reader.uuid()),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    reader
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replace_reports_its_version() {
+    let (f, user, agent, root) = setup().await;
+    let file = stored_file(&f, &agent, &root, "Trip.md", b"one");
+    let path = download_path(&file["id"]);
+    let get = || f.rest(&user, "GET", &path, None);
+    let tag = |reply: &parity::Reply| reply.headers["etag"].clone();
+    let first = tag(&get());
+    let put = |token: &str, blob: &Value, if_match: &str, key: &str| {
+        let body = json!({"blob":blob}).to_string();
+        let headers = [
+            ("Content-Type", "application/json".to_owned()),
+            ("If-Match", if_match.to_owned()),
+            ("Idempotency-Key", format!("\"{key}\"")),
+        ];
+        f.rest_with_headers(token, "PUT", &path, &headers, Some(&body))
+    };
+    let two = uploaded(&f, &user, "two");
+    let saved = put(&user, &two, &first, "save");
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    let second = tag(&saved);
+    assert_ne!(second, first);
+    assert_eq!(tag(&get()), second);
+    let replayed = put(&user, &two, &first, "save");
+    assert_eq!((replayed.status, tag(&replayed)), (200, second.clone()));
+
+    let same = put(&user, &uploaded(&f, &user, "two"), &second, "same");
+    assert_eq!(same.status, 200, "{}", same.text);
+    assert_eq!(tag(&same), second);
+    assert_eq!(same.body["content_version"], saved.body["content_version"]);
+
+    let stale = put(&user, &uploaded(&f, &user, "three"), &first, "stale");
+    assert_eq!(stale.status, 412, "{}", stale.text);
+
+    let reader = viewer_of(&f, file["id"].as_str().unwrap()).await;
+    let reader = f.token_for(reader, "user", SCOPES, "/api");
+    let refused = put(&reader, &uploaded(&f, &reader, "mine"), &second, "view");
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let outsider = f.token_for(other, "user", SCOPES, "/api");
+    let hidden = put(&outsider, &uploaded(&f, &outsider, "mine"), &second, "out");
+    assert_eq!(hidden.status, 404, "{}", hidden.text);
+    assert_eq!((get().text, tag(&get())), ("two".to_owned(), second));
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
 fn stored_file(f: &Fixture, agent: &str, parent: &str, name: &str, bytes: &[u8]) -> Value {
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);

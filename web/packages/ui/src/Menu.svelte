@@ -178,7 +178,11 @@
     inset: auto;
     top: anchor(bottom);
     left: anchor(left);
-    position-try-fallbacks: flip-block, flip-inline;
+    /* Both flips together for a button in a corner, where one flip alone still overflows. */
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
     min-width: 10rem;
     /* A long menu scrolls instead of leaving the window. */
     max-height: min(24rem, 70vh);

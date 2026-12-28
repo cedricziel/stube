@@ -71,6 +71,21 @@ describe("MenuButton", () => {
     expect(onselect).toHaveBeenCalledWith("rename");
   });
 
+  it("opens_away_from_a_corner_without_covering_its_button", async () => {
+    render(MenuHarness, { onselect: vi.fn(), icon: "menu" });
+    const button = screen.getByRole("button", { name: "Actions" });
+    button.style.cssText += "; position: fixed; inset: auto 0 0 auto";
+    await userEvent.click(button);
+
+    const box = screen
+      .getByRole("menu", { name: "Actions" })
+      .getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(box.bottom).toBeLessThanOrEqual(button.getBoundingClientRect().top);
+  });
+
   it("keeps_focus_that_an_item_moved", async () => {
     render(MenuHarness, { onselect: () => undefined });
     await userEvent.click(screen.getByRole("button", { name: "Actions" }));

@@ -1,8 +1,14 @@
 name: Release Please
 
+# A run asks GitHub for the files of 400 commits, against the hourly limit of the token's
+# account. So it does not follow every merge: it updates the release PR once a day, and tags
+# when that PR is merged.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
 
 permissions:
   actions: write
@@ -11,6 +17,7 @@ permissions:
 
 jobs:
   release-please:
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, 'release-please--branches--main')
     runs-on: ubuntu-latest
     env:
       RELEASE_PLEASE_TOKEN_AVAILABLE: ${{ secrets.RELEASE_PLEASE_TOKEN != '' }}

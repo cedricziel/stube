@@ -302,7 +302,8 @@ impl PrivateFile {
 }
 
 /// `PUT /files/{id}/content`: replaces a managed file's content in place, releasing the
-/// previous blob and bumping the content version (files design D7).
+/// previous blob and bumping the content version (files design D7). Answers the file and
+/// the content version this call left it at; identical bytes bump nothing.
 ///
 /// # Errors
 ///
@@ -315,7 +316,7 @@ pub async fn replace(
     id: Uuid,
     request: ReplaceContent,
     if_match: &IfMatch,
-) -> Result<NodeItem, Problem> {
+) -> Result<(NodeItem, i64), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let hash = blob_hash(&request.blob)?;
     let mut tx = ctx.begin(&scope).await?;
@@ -328,9 +329,12 @@ pub async fn replace(
     if_match.check(&ETag::strong(
         u64::try_from(file.content_version).unwrap_or_default(),
     ))?;
-    Ok(publish(ctx, principal, id, tx, file, request, hash)
-        .await?
-        .0)
+    if request.modified_at.is_none() && file.holds(&hash, request.media_type.as_deref()) {
+        let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+        tx.commit().await?;
+        return Ok((item, file.content_version));
+    }
+    publish(ctx, principal, id, tx, file, request, hash).await
 }
 
 async fn publish(
@@ -715,9 +719,25 @@ pub(crate) struct Writable {
     content_version: i64,
     /// The blob the file holds now.
     pub(crate) previous: Option<BlobHash>,
+    /// The media type, `None` until a write has settled.
+    media_type: Option<String>,
     /// The reference hint of the file's current location.
     pub(crate) hint: String,
 }
+
+impl Writable {
+    /// Whether the file already is `hash` with the requested type, settled.
+    fn holds(&self, hash: &BlobHash, requested: Option<&str>) -> bool {
+        self.previous.as_ref() == Some(hash)
+            && self
+                .media_type
+                .as_deref()
+                .is_some_and(|current| requested.is_none_or(|wanted| wanted == current))
+    }
+}
+
+/// `origin`, `blob_hash`, `content_version` and `media_type` of a file row.
+type WritableRow = (String, Option<Vec<u8>>, i64, Option<String>);
 
 /// The file `id` a content write may replace, checked for liveness and `edit`.
 pub(crate) async fn writable_file(
@@ -739,8 +759,8 @@ pub(crate) async fn writable_file(
     // The lock makes a concurrent replace wait here and re-read the version, so two
     // requests cannot both pass the same `If-Match`. Only the private retry can
     // publish a guarded reference, including when a new editor has gained access.
-    let row: Option<(String, Option<Vec<u8>>, i64)> = sqlx::query_as(
-        "SELECT origin, blob_hash, content_version FROM m_files.nodes \
+    let row: Option<WritableRow> = sqlx::query_as(
+        "SELECT origin, blob_hash, content_version, media_type FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = $1 \
            AND guarded_version IS DISTINCT FROM 0 FOR UPDATE",
     )
@@ -748,12 +768,13 @@ pub(crate) async fn writable_file(
     .fetch_optional(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    let Some((origin, previous, content_version)) = row else {
+    let Some((origin, previous, content_version, media_type)) = row else {
         return Err(not_found());
     };
     Ok(Writable {
         origin,
         content_version,
+        media_type,
         previous: previous.as_deref().and_then(blake3_of),
         hint: file_hint(tx, &chain).await?,
     })

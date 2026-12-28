@@ -322,6 +322,60 @@ impl Fixture {
         tx.commit().await.unwrap();
     }
 
+    /// A `Create` of `object` that `actor` did.
+    pub async fn seed_activity_by(
+        &self,
+        actor: AccountId,
+        object: &GlobalId,
+        published: stube_sdk::time::OffsetDateTime,
+    ) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "activity.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.activities \
+               (household_id, id, type, actor_kind, actor_id, object_kind, object_id, published) \
+             VALUES ($1, $2, 'Create', 'core/account', $3, $4, $5, $6)",
+        )
+        .bind(self.home)
+        .bind(Uuid::now_v7())
+        .bind(actor)
+        .bind(format!("{}/{}", object.module(), object.type_name()))
+        .bind(object.uuid())
+        .bind(published)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Removes `account` from the home household.
+    pub async fn leave_home(&self, account: AccountId) {
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
+            .bind(self.home)
+            .bind(account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// An account that is a member of the other household only.
+    pub async fn stranger(&self) -> AccountId {
+        let account = self.new_member().await;
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        sqlx::query("UPDATE core.memberships SET household_id = $1 WHERE account_id = $2")
+            .bind(self.other)
+            .bind(account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        account
+    }
+
     /// Inserts a Delete whose shared origin is visible to the fixture account.
     pub async fn seed_delete_activity_from(
         &self,
@@ -491,6 +545,22 @@ impl Fixture {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    /// An `instance:admin` token of the web client for the account, which signed in `age`
+    /// ago. It names no household; the account needs the flag as well.
+    pub fn instance_admin_token(&self, age: Duration) -> String {
+        use stube_identity::tokens::jwt;
+
+        let now = time::OffsetDateTime::now_utc();
+        let claims = serde_json::json!({
+            "iss": format!("http://{}", self.addr), "sub": self.account.to_string(),
+            "aud": format!("http://{}/api", self.addr), "exp": now.unix_timestamp() + 600,
+            "iat": now.unix_timestamp(), "jti": Uuid::now_v7(), "client_id": "stube-web",
+            "scope": "openid instance:admin", "kind": "user", "sid": Uuid::now_v7(),
+            "auth_time": (now - age).unix_timestamp(),
+        });
+        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
     }
 
     /// Adds a member to the household. Approve it with [`Self::approve_account`] before
