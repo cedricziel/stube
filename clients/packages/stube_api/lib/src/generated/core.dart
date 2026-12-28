@@ -627,7 +627,7 @@ class CoreApi {
   Future<SearchResponse> search({
     String? query,
     String? type,
-    String? facetKey,
+    Map<String, List<String>>? facet,
     String? facets,
     String? mode,
     String? space,
@@ -640,7 +640,9 @@ class CoreApi {
     query: {
       'query': query?.toString(),
       'type': type?.toString(),
-      'facet.<key>': facetKey?.toString(),
+      for (final entry
+          in facet?.entries ?? const <MapEntry<String, List<String>>>[])
+        'facet.${entry.key}': entry.value,
       'facets': facets?.toString(),
       'mode': mode?.toString(),
       'space': space?.toString(),
@@ -656,7 +658,7 @@ class CoreApi {
   Stream<SearchItem> searchAll({
     String? query,
     String? type,
-    String? facetKey,
+    Map<String, List<String>>? facet,
     String? facets,
     String? mode,
     String? space,
@@ -669,7 +671,9 @@ class CoreApi {
     query: {
       'query': query?.toString(),
       'type': type?.toString(),
-      'facet.<key>': facetKey?.toString(),
+      for (final entry
+          in facet?.entries ?? const <MapEntry<String, List<String>>>[])
+        'facet.${entry.key}': entry.value,
       'facets': facets?.toString(),
       'mode': mode?.toString(),
       'space': space?.toString(),
