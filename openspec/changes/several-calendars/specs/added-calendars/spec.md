@@ -196,6 +196,12 @@ the account.
 - **WHEN** A is made a guest
 - **THEN** A reads Private and none of the added calendars, the others keep what they could see, nothing is deleted, and all is as before when A is a member again
 
+#### Scenario: Before someone goes
+
+- **WHEN** the dialog for leaving a household, removing a member or deleting an account opens
+- **THEN** it says that calendars which only that person can see are deleted, after 30 days or with the account at once, and that shared ones stay for the people who see them
+- **AND** it holds no name and no number of calendars, and it is the same for a person without any
+
 #### Scenario: A chosen person leaves and returns
 
 - **WHEN** B leaves and joins again

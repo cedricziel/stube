@@ -37,7 +37,8 @@ like Private.
 - [ ] 3.1 Start with `deleted_calendar_is_unknown_everywhere`, `restored_calendar_keeps_ids_and_etags`, `only_the_owner_deletes_or_restores`, `delete_calendar_parity`, `retried_deletion_answers_once` and `standing_approval_cannot_delete_a_calendar`. Add `DELETE`, `restore`, `deleted=true` and the tools.
 - [ ] 3.2 Start with `calendar_is_gone_after_30_days`, `returning_owner_finds_added_calendars`, `deleted_account_leaves_no_added_calendar` and `added_calendars_wait_for_a_guest`. Extend the subscriber and the daily job.
 - [ ] 3.3 Start with `account_export_holds_my_added_calendars`, also for a guest.
-- [ ] 3.4 Start with "says how many events go and that they can come back" and "restores a calendar". Add the question and **Deleted calendars** to the screens.
+- [ ] 3.4 Start with the tests of the dialogs for leaving a household, removing a member and deleting an account, each "says that calendars only … can see are deleted", in `web/system` and in Hub. Add the sentences of design decision 7 for calendars that nobody else sees, without a name or a number.
+- [ ] 3.5 Start with "says how many events go and that they can come back" and "restores a calendar". Add the question and **Deleted calendars** to the screens.
 
 ## 4. Added calendars on the phone
 
@@ -102,6 +103,7 @@ About 430 lines. Others keep a shared calendar when its owner leaves.
 - [ ] 11.1 Start with `shared_calendar_outlives_its_owner`, `returning_owner_owns_it_again`, `calendar_that_nobody_sees_is_deleted`, `take_over_parity`, `viewer_takes_over_only_when_nobody_can_change`, `second_take_over_conflicts` and `late_return_makes_no_second_owner`. Extend the job, and add the route and its tool with `always_confirm`.
 - [ ] 11.2 Start with `household_export_holds_only_what_everyone_sees`. Add those calendars and the new fixed note.
 - [ ] 11.3 Start with "offers to take over a calendar without an owner". Say in the list that the owner has left.
+- [ ] 11.4 Start with "says that shared calendars stay" for the same three dialogs, in `web/system` and in Hub. Add the sentences of design decision 7 for shared calendars, without a name or a number.
 
 ## 12. See a week and a work week
 
@@ -118,10 +120,17 @@ About 330 lines. The same calendar works on a phone in the browser and in Hub.
 - [ ] 13.1 Start with "opens with Day at 360 pixels", "opens the calendars as a panel and returns the focus", "fits a week into 360 pixels" and "has touch targets of 44 pixels in Day".
 - [ ] 13.2 Extend `clients/packages/stube_module/web/e2e/calendar.test.ts` for Hub, with Back closing the panel first. Add pictures at phone width.
 
-## 14. Show that it holds
+## 14. Add an event at an empty hour
+
+About 150 lines. A person taps 15:00 on Thursday and types a title.
+
+- [ ] 14.1 Start with "opens the form at the hour that was chosen", in Day, Work week and Week, "ends at midnight after 23:00", "opens the hour after the missing one", "an event above the hour still opens itself" and "adds no tab stop and no name for empty hours". Pointer and touch only. The keyboard path is **New event** on the chosen day, with the test "New event starts on the chosen day in each view".
+- [ ] 14.2 Extend the guide by one sentence for touch and one for the keyboard.
+
+## 15. Show that it holds
 
 About 150 lines of guide and results.
 
-- [ ] 14.1 Measure a week over 12 calendars with 20,000 synthetic events in all. It answers within 3 seconds, or says that it is incomplete.
-- [ ] 14.2 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone also change a name and a colour, try to add a calendar and write to a "can see" one. Record versions and results in #1829 and #2453.
-- [ ] 14.3 Run `make check`, the `verify` skill and applicable CI.
+- [ ] 15.1 Measure a week over 12 calendars with 20,000 synthetic events in all. It answers within 3 seconds, or says that it is incomplete.
+- [ ] 15.2 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone also change a name and a colour, try to add a calendar and write to a "can see" one. Record versions and results in #1829 and #2453.
+- [ ] 15.3 Run `make check`, the `verify` skill and applicable CI.

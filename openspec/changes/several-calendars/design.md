@@ -235,6 +235,17 @@ When 30 days have passed, the job takes the owner relation that the core keeps f
 return away before it clears `account_id`, so a later return never makes two owners. If
 nobody can see a calendar without an owner any more, the job deletes it.
 
+**What the dialogs say.** Three dialogs come before these cases. They speak of kinds of
+calendars only, never of a name or a number, and they say the same to everyone, also when
+there is no added calendar. The dialog for removing a member is read by somebody else, who
+would otherwise learn what exists.
+
+| Dialog | Seen by only the owner, from group 3 | Shared, from group 11 |
+| --- | --- | --- |
+| Leave the household (web and Hub) | "Unless you join again, your private calendar, calendars that only you can see and your private contacts are deleted after 30 days." | "Calendars that you share stay for the people who can see them." |
+| Remove a member (web and Hub) | "Unless they join again, their private calendar, any calendars that only they can see and their private contacts are deleted after 30 days." | "Any calendars that they share stay for the people who can see them." |
+| Delete your account (web) | "Your private calendar, calendars that only you can see and your private contacts are deleted at once, in every household." | "Calendars that you share stay for the people who can see them." |
+
 ### 8. What the authorization audit shows
 
 Household owners and admins can read the audit. Private is made for everyone at once so
@@ -287,7 +298,7 @@ too. Its token holds the ACL epoch, so a share that changes makes the phone list
 Whichever of the two changes comes second adds the test for it.
 
 Client behaviour is known here from standards, public documentation and bug reports, not
-from a trial with phones. Group 14 tries it.
+from a trial with phones. Group 15 tries it.
 
 ### 10. Files, moves and exports
 
@@ -350,6 +361,12 @@ Day, Work week and Week are one component with one or more columns.
   is by the clock not after its start gets the smallest height.
 - A block has at least the height of one line of text. The grid opens at 7:00, or at the
   first event of the days when that is earlier. A line marks the present time.
+
+**An empty hour.** A click or a tap on an empty place in the grid opens the form with that
+day and the full hour that was hit, one hour long, in Private. 23:00 ends at midnight. In the night when an hour is missing, that hour opens the next one,
+because the time does not exist. There is no dragging and no keyboard stop for each hour.
+With the keyboard **New event** starts on the chosen day, as it does today. The empty places
+have no role and no name, so a screen reader does not meet 24 silent targets for each day.
 
 **Keyboard and screen reader.** The column heads are one tab stop. Left and Right move by
 a day and Page Up and Page Down by the length of the view, as arrow keys do in the month.
@@ -447,11 +464,11 @@ that the sharing tools serve Files only, in the pull request that changes them.
 - **A person shares the wrong calendar.** Only the owner can, one share at a time, after
   a question with the number of events. Private cannot be shared at all.
 - **Many calendars in one range.** A person can see up to 20 for each member of the
-  household. The limits of one answer hold, and hidden ones are not read. Group 14
+  household. The limits of one answer hold, and hidden ones are not read. Group 15
   measures a week over 12 calendars with 20,000 events in all.
 - **Phones find a new calendar late**, some only when the account is added again. The
   guide already says so.
-- **A phone may nag when a change of name is refused.** Group 14 tries it. If one does,
+- **A phone may nag when a change of name is refused.** Group 15 tries it. If one does,
   that goes to #1829 with the client's version before anything is built for it.
 - **A calendar without an owner that nobody takes over** stays readable for those who
   could read it. That is the safe side.

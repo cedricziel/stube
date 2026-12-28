@@ -32,7 +32,7 @@ gets the answer for an unknown calendar everywhere. A deleted calendar comes bac
   people. Each of them either can see or can change it.
 - Delete a calendar with its events, and restore it for 30 days.
 - Day, work week and week beside the month, with overlapping events next to each other
-  and all-day events in a row above the hours.
+  and all-day events in a row above the hours. Choosing an empty hour adds an event there.
 - Added calendars on the phone with name and colour. "Can see" is read-only there.
 - Import, export, moving an event, the event form and both data exports work with
   every calendar.
@@ -91,5 +91,5 @@ Standards: RFC 4791 (CalDAV), RFC 4918 (WebDAV), RFC 3744 (privileges), RFC 5545
 - Giving a calendar to another person while its owner is there.
 - Creating, renaming or deleting a calendar from the phone's calendar app.
 - Free choice of a colour, a colour for one event, and sorting the list by hand.
-- Dragging events, adding one by choosing an empty hour, and printing.
+- Dragging events, or dragging to choose how long one lasts, and printing.
 - Deleting a calendar for good before the 30 days are over.

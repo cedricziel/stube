@@ -95,6 +95,27 @@ events beside each other and SHALL show all-day events in a row above the hours.
 - **WHEN** the server answers `incomplete`, or the range has more days than the screen loads
 - **THEN** every view says that events are missing and that hiding a calendar can help, and none says "No events"
 
+### Requirement: Add an event at an empty hour
+
+Choosing an empty hour in Day, Work week or Week by pointer or touch SHALL open the form for
+a new event on that day at that hour, one hour long. With the keyboard, **New event** SHALL
+start on the chosen day.
+
+#### Scenario: Tap an hour
+
+- **WHEN** a member taps the empty place at 15:00 on a Thursday in Week
+- **THEN** the form opens with that Thursday from 15:00 to 16:00 in Private, and nothing is saved before Save
+
+#### Scenario: An event is there
+
+- **WHEN** the member taps an event, or the button that says how many are not drawn
+- **THEN** that opens, and no form for a new event
+
+#### Scenario: Keyboard
+
+- **WHEN** a member moves to a day with the arrow keys and chooses New event
+- **THEN** the form starts on that day, and no empty hour is a tab stop
+
 ### Requirement: Views for everyone
 
 Each view SHALL work with keyboard only, with a screen reader, by touch and at 360 pixels
