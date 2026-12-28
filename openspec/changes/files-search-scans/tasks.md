@@ -8,10 +8,10 @@ Groups 1 and 2 are the smallest slice: a person finds one scanned PDF by a print
 
 About 300 lines. Unblocks group 2; no visible change.
 
-- [ ] 1.1 The launcher accepts the stages `page-image` and `page-text` and gives only the second `OMP_THREAD_LIMIT=1`; prove with the launcher's `a_request_for_each_known_stage_is_valid_and_an_unknown_one_is_not` and `only_page_text_runs_on_one_thread`.
-- [ ] 1.2 `tesseract-ocr` and `tesseract-ocr-deu` join the runtime packages, and a page reader renders and reads one page within its limits; prove in the server image's packages with `tests/scan_text.rs::real_a_scanned_page_gives_its_printed_word`, `real_a_sideways_page_is_read`, `real_an_english_page_is_read` and `real_a_page_past_the_end_is_the_end`.
-- [ ] 1.3 A page that hits a limit is stopped, and nothing of it reaches the log; prove with `real_a_huge_page_is_bounded`, `real_a_noise_page_is_stopped_or_empty` and `nothing_of_the_page_reaches_the_log`.
-- [ ] 1.4 The decoder tests run for changes to the new files; prove with a case in `scripts/tests/test_pr_jobs.py`.
+- [x] 1.1 The launcher accepts the stages `page-image` and `page-text` and gives only the second `OMP_THREAD_LIMIT=1`; prove with the launcher's `a_request_for_each_known_stage_is_valid_and_an_unknown_one_is_not` and `only_page_text_runs_on_one_thread`.
+- [x] 1.2 `tesseract-ocr` and `tesseract-ocr-deu` join the runtime packages, and a page reader renders and reads one page within its limits; prove in the server image's packages with `tests/scan_text.rs::real_a_scanned_page_gives_its_printed_word`, `real_a_sideways_page_is_read`, `real_an_english_page_is_read` and `real_a_page_past_the_end_is_the_end`.
+- [x] 1.3 A page that hits a limit is stopped, and nothing of it reaches the log; prove with `real_a_huge_page_is_bounded`, `real_a_noise_page_is_stopped_or_empty` and `nothing_of_the_page_reaches_the_log`.
+- [x] 1.4 The decoder tests run for changes to the new files; prove with a case in `scripts/tests/test_pr_jobs.py`.
 
 ## 2. A scan is found by a printed word
 

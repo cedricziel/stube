@@ -17,7 +17,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::{
-    FakeBlobs, begin, context_with_recorders, file_with_content, folder, household, migrated, space,
+    FakeBlobs, begin, capture, context_with_recorders, file_with_content, folder, household,
+    migrated, space,
 };
 use stube_files::content_text::{self, Status};
 use stube_files::pdf_text::{self, Budget, Counts, Extract, Raw};
@@ -690,48 +691,6 @@ async fn another_households_copy_of_the_same_file_is_read_by_that_household() {
         "B read its own copy itself"
     );
     assert_eq!(before.calls.load(Ordering::SeqCst), 1);
-}
-
-/// What tracing wrote while a test ran.
-#[derive(Clone, Default)]
-struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl Log {
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-    }
-}
-
-impl std::io::Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self {
-        self.clone()
-    }
-}
-
-/// Starts capturing the tracing output of the current thread until the guard drops: the test
-/// runs on one thread (`current_thread`), so nothing of other tests lands in it.
-fn capture() -> (Log, tracing::subscriber::DefaultGuard) {
-    let log = Log::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(log.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::DEBUG)
-        .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
-    (log, guard)
 }
 
 // The tests below run the real `pdftotext` through the real sandbox launcher, so they need a
