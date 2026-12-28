@@ -30,6 +30,11 @@ Lets a person without an account open a share link: a chrome-less page at `/s/` 
 - **WHEN** the redeem answers 404 with problem type `urn:stube:problem:not-found`
 - **THEN** the page says the link does not work and to ask the sender for a new one, and mounts nothing
 
+#### Scenario: Reload
+
+- **WHEN** a visitor reloads the page after the token left the address
+- **THEN** the page says to open the link again from the message, not that it expired, and redeems nothing
+
 #### Scenario: Signed-in visitor
 
 - **WHEN** a member with a web session opens a share link

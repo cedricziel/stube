@@ -36,6 +36,7 @@
     | "sending"
     | "sent"
     | "closed"
+    | "reopen"
     | "failed"
     | "busy"
     | "full"
@@ -77,6 +78,7 @@
     sent: "Add files",
     full: "Add files",
     closed: "This link does not work",
+    reopen: "Open your link again",
     failed: "Could not open the link",
     busy: "Please wait",
   } as const;
@@ -84,6 +86,11 @@
     files === 1 ? "1 file" : `${String(files)} files`;
 
   async function open() {
+    // The secret leaves the address bar at once, so a reloaded page has none.
+    if (!secret) {
+      phase = "reopen";
+      return;
+    }
     phase = "checking";
     message = "";
     try {
@@ -200,6 +207,11 @@
       <p role="status">
         Open it again from the message you got. If it still does not work, ask
         the person who sent it for a new one.
+      </p>
+    {:else if phase === "reopen"}
+      <p role="status">
+        To keep your link private, this page does not remember it. Open it again
+        from the message you got.
       </p>
     {:else if phase === "full"}
       <p role="status" tabindex="-1" use:land>
