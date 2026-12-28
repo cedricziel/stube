@@ -52,7 +52,7 @@ function server(items = [notice(1), notice(2, true)], unread?: number) {
       const ids = (body as { ids?: string[] }).ids;
       state.items = state.items.map((item) =>
         !ids || ids.includes(item.id)
-          ? notice(Number(item.id.at(-1)), true)
+          ? { ...item, read_at: "2026-07-04T11:00:00Z" }
           : item,
       );
       return Promise.resolve(
@@ -262,6 +262,151 @@ describe("notification tray", () => {
 
     await vi.waitFor(() => {
       expect(panel()).toContain("Summer 1");
+    });
+  });
+
+  /** Three notices, one to a page; `fail` rejects that many requests for later pages. */
+  function paged(count = 3) {
+    const remote = server(
+      Array.from({ length: count }, (_, i) => ({
+        ...notice(i + 1),
+        subject: undefined as never,
+        body: `Row ${String(i + 1)}`,
+      })),
+    );
+    const state = { fail: 0 };
+    remote.fetch.mockImplementation(async (path, init = {}) => {
+      const [route = "", query = ""] = path.split("?");
+      const response = await remote.answer(route, init);
+      if ((init.method ?? "GET") !== "GET" || route.endsWith("/preferences"))
+        return response;
+      const at = Number(new URLSearchParams(query).get("cursor") ?? 0);
+      if (at && state.fail) {
+        state.fail--;
+        throw new TypeError("offline");
+      }
+      const body = (await response.json()) as {
+        items: unknown[];
+        unread_count: number;
+      };
+      return Response.json({
+        items: body.items.slice(at, at + 1),
+        unread_count: body.unread_count,
+        ...(at + 1 < body.items.length ? { next_cursor: String(at + 1) } : {}),
+      });
+    });
+    return { ...remote, state };
+  }
+
+  async function openPages(remote: ReturnType<typeof paged>): Promise<void> {
+    show(remote);
+    await vi.waitFor(() => {
+      expect(bell()).not.toBeNull();
+    });
+    await userEvent.click(present());
+    await userEvent.click(page.getByRole("button", { name: "Show more" }));
+    await vi.waitFor(() => {
+      expect(panel()).toContain("Row 2");
+    });
+  }
+
+  const focused = () => document.activeElement?.textContent;
+
+  it("keeps_the_loaded_pages_after_a_dismissal", async () => {
+    await openPages(paged());
+    await userEvent.click(page.getByRole("button", { name: "Show more" }));
+    await vi.waitFor(() => {
+      expect(panel()).toContain("Row 3");
+    });
+
+    await userEvent.click(
+      page.getByRole("button", { name: /^Dismiss/ }).nth(1),
+    );
+
+    await vi.waitFor(() => {
+      expect(panel()).not.toContain("Row 2");
+      expect(panel()).toContain("Dismissed");
+    });
+    expect(panel()).toContain("Row 3");
+    expect(document.activeElement?.closest("li")?.textContent).toContain(
+      "Row 3",
+    );
+  });
+
+  it("keeps_the_loaded_pages_and_moves_on_after_reading_a_row", async () => {
+    await openPages(paged());
+
+    await userEvent.click(page.getByRole("button", { name: /Row 1/ }).first());
+
+    await counted("Notifications, 2 unread");
+    await vi.waitFor(() => {
+      expect(focused()).toContain("Row 2");
+    });
+  });
+
+  it("keeps_the_loaded_pages_after_marking_all_read", async () => {
+    await openPages(paged());
+
+    await userEvent.click(page.getByRole("button", { name: "Mark all read" }));
+
+    await counted("Notifications");
+    await vi.waitFor(() => {
+      expect(focused()).toContain("Row 1");
+    });
+    expect(panel()).toContain("Row 2");
+  });
+
+  it("retries_the_page_that_show_more_could_not_load", async () => {
+    const remote = paged();
+    await openPages(remote);
+    remote.state.fail = 1;
+    await userEvent.click(page.getByRole("button", { name: "Show more" }));
+    await vi.waitFor(() => {
+      expect(panel()).toContain("Older notifications could not be loaded.");
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Try again" }));
+
+    await vi.waitFor(() => {
+      expect(panel()).toContain("Row 3");
+    });
+    expect(panel()).toContain("Row 2");
+    expect(panel()).not.toContain("could not be loaded");
+  });
+
+  it("says_when_the_subject_cannot_be_opened", async () => {
+    const { open } = show();
+    open.mockImplementation(() => Promise.reject(new TypeError("offline")));
+    await openList();
+
+    await userEvent.click(
+      page.getByRole("button", { name: /Summer 1/ }).first(),
+    );
+
+    await expect
+      .element(page.getByText("That could not be opened. Try again."))
+      .toBeVisible();
+  });
+
+  it("names_an_actor_who_left", async () => {
+    show(server([{ ...notice(1), actor: { id: "a" } as never }]));
+    await openList();
+
+    expect(panel()).toMatch(/From someone who left · \S/);
+  });
+
+  it("says_when_the_settings_cannot_load", async () => {
+    const remote = server();
+    remote.fetch.mockImplementation((path, init = {}) =>
+      path.endsWith("/preferences")
+        ? Promise.resolve(new Response(null, { status: 500 }))
+        : remote.answer(path, init),
+    );
+    show(remote);
+    await openList();
+
+    await vi.waitFor(() => {
+      expect(panel()).toContain("Notification settings could not be loaded.");
     });
   });
 });
