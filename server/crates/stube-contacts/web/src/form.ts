@@ -3,7 +3,7 @@ import type { Address, Entry, Fields } from "./api.ts";
 import { addressLines, dayInWords, labelWord } from "./words.ts";
 
 /** How the form ends. */
-export type Result = "saved" | "closed" | "gone" | "denied";
+export type Result = "saved" | "imported" | "closed" | "gone" | "denied";
 
 /** The choice in a label list that asks for own words. */
 export const OWN = "own";

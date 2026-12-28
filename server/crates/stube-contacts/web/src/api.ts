@@ -89,10 +89,14 @@ export async function request(
   ctx: ModuleContext,
   path: string,
   init?: RequestInit,
+  /** The longest time for all of it, in milliseconds. */
+  wait = 30_000,
 ) {
+  const ends = [ctx.signal, AbortSignal.timeout(wait)];
+  if (init?.signal) ends.push(init.signal);
   const response = await ctx.api.fetch(path, {
     ...init,
-    signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]),
+    signal: AbortSignal.any(ends),
   });
   if (!response.ok)
     throw (

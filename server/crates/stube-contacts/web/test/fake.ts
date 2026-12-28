@@ -174,7 +174,9 @@ export class Fake {
     if (url.pathname.endsWith("/books") && !this.refuses)
       return Response.json({ items: this.books });
     const body =
-      typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : null;
+      typeof init.body === "string"
+        ? (JSON.parse(init.body) as unknown)
+        : (init.body ?? null);
     const key = new Headers(init.headers).get("Idempotency-Key");
     this.requests.push({ method, url: path, body, key });
     init.signal?.throwIfAborted();
@@ -329,6 +331,8 @@ export function show(fake: Fake, width = 360) {
 
 /** No accessibility problem, and nothing wider than the window. */
 export async function sound(container: HTMLElement) {
+  // A button that changes its colors has too little contrast on the way.
+  await Promise.all(document.getAnimations().map(({ finished }) => finished));
   expect((await axe.run(container)).violations.map((v) => v.id)).toEqual([]);
   expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth);
 }

@@ -29,6 +29,7 @@
   import ContactForm from "./ContactForm.svelte";
   import Delete from "./Delete.svelte";
   import type { Result } from "./form.ts";
+  import Import from "./Import.svelte";
   import List from "./List.svelte";
   import Move from "./Move.svelte";
 
@@ -36,6 +37,7 @@
   const CONTACT = "/contact/";
   const NEW = "/new";
   const EDIT = "/edit";
+  const IMPORT = "/import";
   const PAGE = 200;
   const BOOK = "stube:contacts:book:";
 
@@ -63,7 +65,7 @@
       ...selected,
     },
   );
-  /** The form is open on its own route, for a new contact or for this one. */
+  /** The form is open on its own route, for a new contact, for this one or for a file. */
   let form = $state.raw<{ card?: Card; route: string }>();
   let view = $state<{ mayLeave: () => Promise<boolean> }>();
   /** Asked again after a wait, in which it may have opened or closed. */
@@ -197,8 +199,9 @@
   /** The route says which contact is open, so that Back and a link lead there. */
   function follow(path: string) {
     // A form that was open before a reload, or that Forward leads to, is empty now.
-    if (path === NEW || (path.startsWith(CONTACT) && path.endsWith(EDIT))) {
-      const behind = path === NEW ? "/" : path.slice(0, -EDIT.length);
+    const edits = path.startsWith(CONTACT) && path.endsWith(EDIT);
+    if (path === NEW || path === IMPORT || edits) {
+      const behind = edits ? path.slice(0, -EDIT.length) : "/";
       ctx.navigate(behind, { replace: true });
       path = behind;
     }
@@ -251,12 +254,12 @@
     void refresh();
   }
 
-  async function openForm(card?: Card) {
+  async function openForm(card?: Card, empty = NEW) {
     if (!(await closeForm())) return;
     notice = "";
     home = ctx.route.path;
     out = false;
-    const route = card ? routeOf(card) + EDIT : NEW;
+    const route = card ? routeOf(card) + EDIT : empty;
     form = card ? { card, route } : { route };
     ctx.navigate(route);
   }
@@ -291,7 +294,7 @@
     }
     returned = true;
     // A contact that does not match the search would not be in the list.
-    if (about && !changed) {
+    if (result === "imported" || (about && !changed)) {
       query = "";
       hidden = [];
     }
@@ -433,6 +436,12 @@
                 onselect: connectPhone,
               },
               {
+                id: "import",
+                label: "Import contacts",
+                disabled: !places,
+                onselect: () => void openForm(undefined, IMPORT),
+              },
+              {
                 id: "refresh",
                 label: "Refresh",
                 onselect: () => void refresh(),
@@ -498,16 +507,28 @@
           <EmptyState
             icon="contacts"
             title="No contacts yet"
-            description="Add someone, or connect a phone."
+            description="Add someone, import a file from another address book, or connect a phone."
           >
             {#snippet actions()}
+              <Button onclick={() => void openForm(undefined, IMPORT)}>
+                Import contacts
+              </Button>
               <Button onclick={connectPhone}>Connect a phone</Button>
             {/snippet}
           </EmptyState>
         {/if}
       </div>
       <div class="person" data-beside={beside || undefined}>
-        {#if form}
+        {#if form?.route === IMPORT}
+          <Import
+            bind:this={view}
+            {ctx}
+            places={places ?? []}
+            route={IMPORT}
+            done={(result: Result, about?: ProblemError) =>
+              void closed(result, about)}
+          />
+        {:else if form}
           {#key form}
             <ContactForm
               bind:this={view}
