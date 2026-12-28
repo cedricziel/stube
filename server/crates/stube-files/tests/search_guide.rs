@@ -19,6 +19,7 @@ fn the_guide_says_what_is_read_what_is_not_and_who_finds_it() -> std::io::Result
         "A PDF over 100 MiB is never given to the reader, so it is not counted at all.",
         "**Photographs of paper.**",
         "German and English print is read.",
+        "a crooked one of up to 7 degrees is straightened",
         "Only the first 30 pages of a scan are read.",
         "A PDF with any text layer counts as text, so a scan with a typed cover page is found by the cover page only.",
         "Nothing leaves your server.",

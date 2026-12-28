@@ -35,8 +35,8 @@ About 300 lines. Requires: files-search-scans group 2 ("A scan is found by a pri
 
 About 250 lines. Requires: files-search-scans group 2 ("A scan is found by a printed word").
 
-- [ ] 4.1 The launcher estimates and corrects the angle of a rendered page; prove with its tests `the_angle_of_a_tilted_page_is_found`, `a_straight_or_empty_page_is_left_alone` and `a_malformed_bitmap_is_refused`.
-- [ ] 4.2 A page tilted by 2.5 and by 4 degrees gives the words of the straight page, and earlier scans are read again; prove with `real_a_crooked_page_gives_the_words_of_the_straight_one` and `a_raised_version_keeps_the_old_words_meanwhile`.
+- [x] 4.1 The launcher estimates and corrects the angle of a rendered page; prove with its tests `the_angle_of_a_tilted_page_is_found`, `a_straight_or_empty_page_is_left_alone` and `a_malformed_bitmap_is_refused`.
+- [x] 4.2 A page tilted by 2.5 and by 4 degrees gives the words of the straight page, and earlier scans are read again; prove with `real_a_crooked_page_gives_the_words_of_the_straight_one` and `a_raised_version_keeps_the_old_words_meanwhile`.
 
 ## 5. A person sees whether a scan was read
 

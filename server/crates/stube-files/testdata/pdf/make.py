@@ -15,6 +15,8 @@ owner-scan.pdf      a scanned letter, encrypted like owner-open.pdf
 scan-letter.pdf     a scanned German letter, "Zaunpfosten" among its printed words
 scan-sideways.pdf   the same letter scanned lying on its side
 scan-english.pdf    a scanned English statement
+scan-tilted-25.pdf  the letter lying 2.5 degrees crooked
+scan-tilted-40.pdf  the letter lying 4 degrees crooked the other way
 """
 import math
 import os
@@ -214,6 +216,8 @@ if sys.argv[1:2] == ["--set"]:
 open("scan-letter.pdf", "wb").write(scanned(LETTER))
 open("scan-sideways.pdf", "wb").write(scanned(LETTER, quarter_turns=1))
 open("scan-english.pdf", "wb").write(scanned(STATEMENT))
+open("scan-tilted-25.pdf", "wb").write(scanned(LETTER, tilt=2.5))
+open("scan-tilted-40.pdf", "wb").write(scanned(LETTER, tilt=-4.0))
 
 open("text.pdf", "wb").write(
     text_page([b"Rechnung Nr. 4711", b"Der Zaunpfosten im Garten wurde ersetzt.", b"Betrag 120 Euro"])

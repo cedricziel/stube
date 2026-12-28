@@ -18,7 +18,7 @@ The server reads a PDF in the background after you upload or change it, so a new
 
 A scan is a PDF that holds pictures of paper and no text layer. The server renders its pages and recognizes the printed words with [Tesseract](https://github.com/tesseract-ocr/tesseract). This is on for every household. A scan is found by its name at once and by its words later. The server reads one scan at a time, so an existing library takes a while: newest files first.
 
-- German and English print is read. A page that lies sideways or upside down is turned first.
+- German and English print is read. A page that lies sideways or upside down is turned first, and a crooked one of up to 7 degrees is straightened.
 - Only the first 30 pages of a scan are read. One file gets 5 minutes, and only the first 256 KiB of its text is kept.
 - Only PDFs are read. A photo or a `.jpg` of a letter is found by its name.
 - A PDF with any text layer counts as text, so a scan with a typed cover page is found by the cover page only.
