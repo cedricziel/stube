@@ -515,9 +515,9 @@ async fn wait_for_enqueuers(db: &Db, job: &Claimed, dedup_key: &str) {
 }
 
 /// Runs one claimed attempt to its end: waits for the transactions that asked for the job
-/// again ([`wait_for_enqueuers`]), calls the handler, heartbeats every
-/// `lease / 3`, and records the outcome fenced on the claim token. When a heartbeat
-/// finds the claim lost, `cancelled()` fires and the outcome is dropped.
+/// again, calls the handler, heartbeats every `lease / 3`, and records the outcome fenced
+/// on the claim token. When a heartbeat finds the claim lost, `cancelled()` fires and the
+/// outcome is dropped.
 pub async fn run_claimed(
     db: Db,
     registry: Arc<KindRegistry>,
