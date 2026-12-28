@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/staging_area.dart';
 
+import 'foreground_support.dart' show until;
 import 'staging_support.dart';
 import 'support.dart';
 
@@ -96,7 +97,8 @@ void main() {
           ]),
         );
         await entered.future;
-        expect(partials(), isNotEmpty);
+        // The cap can be reached before the file is open.
+        await until(() => partials().isNotEmpty);
 
         final other = await competing('b2', custom('b', () => stream(4)));
 
