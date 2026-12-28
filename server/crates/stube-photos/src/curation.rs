@@ -202,6 +202,7 @@ pub(crate) async fn after_add(
         enqueue_now(ctx, tx, album)
             .await
             .map_err(|error| Problem::internal(&JobFailed(error)))?;
+        crate::album_notices::schedule(ctx, tx, album).await?;
     }
     Ok(())
 }
@@ -352,6 +353,30 @@ impl JobHandler for CheckJob {
             }
         })
     }
+}
+
+/// The check that follows a share, for tests elsewhere in the crate.
+#[cfg(test)]
+pub(crate) async fn check_now(
+    context: Arc<OnceLock<ModuleCtx>>,
+    home: stube_sdk::HouseholdId,
+    album: Uuid,
+) {
+    let job = JobCtx::new(
+        stube_sdk::jobs::JobId::new(),
+        NOW_KIND,
+        Some(home),
+        1,
+        Arc::new(crate::extract::tests::JobControl),
+    );
+    let payload = serde_json::json!({ "album": album }).to_string();
+    let outcome = NowJob {
+        context,
+        budget: BUDGET,
+    }
+    .run(job, payload)
+    .await;
+    assert_eq!(outcome, JobOutcome::Done);
 }
 
 struct NowJob {
@@ -1844,7 +1869,7 @@ mod tests {
 
         // Both carry one key and lie ahead, so the job system keeps one of them.
         let jobs = world.jobs.0.lock().unwrap();
-        for job in jobs.iter() {
+        for job in jobs.iter().filter(|job| job.kind == NOW_KIND) {
             assert_at_once(job, world.album);
             assert!(job.run_at.unwrap() > OffsetDateTime::now_utc());
         }

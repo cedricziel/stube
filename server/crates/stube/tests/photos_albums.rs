@@ -1205,6 +1205,57 @@ async fn a_shared_album_shows_its_photos_at_once() {
     f.stop().await;
 }
 
+/// Runs the waiting album notice as if the adding had stopped 20 minutes ago.
+async fn let_the_album_notice_fall_due(f: &Fixture) {
+    f.admin_sql(&[
+        "UPDATE m_photos.album_items SET added_at = added_at - interval '20 minutes'",
+        "UPDATE core.jobs SET run_at = now(), payload = jsonb_set(payload, '{since}', \
+         to_jsonb((payload->>'since')::bigint - 1200000000)) \
+         WHERE kind = 'photos.album-notice'",
+    ])
+    .await;
+}
+
+/// The viewer of a shared album is told of new photos, and looking at the album reads it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_albums_viewer_is_told_of_new_photos() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let owner = token(&f, f.account);
+    let named = member(&f, "member").await;
+    let viewer = token(&f, named);
+    share_as(&f, &album, &account_gid(named), "viewer", "tell");
+    let photo = passable_photo(&f).await;
+    let body = json!({"assets": [format!("stube:photos:asset:{photo}")]});
+    let items = format!("{}/assets", album_path(&album));
+    let added = f.rest(&owner, "POST", &items, Some(body));
+    assert!(added.status < 300, "{}", added.text);
+    sees_at_once(&f, &viewer, &album, 1);
+    let reader = f.token_for(named, "user", "core:read core:write photos:read", "/api");
+    let inbox = || f.rest(&reader, "GET", "/api/v1/notifications", None).body;
+
+    let_the_album_notice_fall_due(&f).await;
+
+    let start = std::time::Instant::now();
+    while inbox()["unread_count"] != 1 {
+        assert!(start.elapsed().as_secs() < 30, "{}", inbox());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let told = &inbox()["items"][0];
+    assert_eq!(told["title"], "1 new photo", "{told}");
+    assert_eq!(told["subject"]["id"], global(&album), "{told}");
+    let seen = json!({"through": "2999-01-01T00:00:00Z"});
+    let looked = f.rest(
+        &viewer,
+        "POST",
+        &format!("{}/seen", album_path(&album)),
+        Some(seen),
+    );
+    assert_eq!(looked.status, 204, "{}", looked.text);
+    assert_eq!(inbox()["unread_count"], 0);
+    f.stop().await;
+}
+
 /// A share of `album` with `account` as `role`, made or changed by the fixture's account.
 fn share_as(f: &Fixture, album: &Value, subject: &str, role: &str, key: &str) -> Value {
     let mut share = json!({ "object": global(album), "subject": subject, "role": role });

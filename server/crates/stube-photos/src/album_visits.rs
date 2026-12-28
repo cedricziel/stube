@@ -5,8 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
+use stube_sdk::notify::SubjectRead;
 use stube_sdk::scope::TxScope;
-use stube_sdk::{Authz, HouseholdTx, ModuleCtx, Principal, Problem};
+use stube_sdk::{AccountId, Authz, GlobalId, HouseholdTx, ModuleCtx, Principal, Problem};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -15,8 +16,8 @@ use crate::album_items::readable_album;
 /// The most new photos counted: clients show it as "99+".
 const COUNT_CAP: i64 = 100;
 
-/// Records that the caller saw `album` as it was at `through`. It never moves back, and never
-/// past now.
+/// Records that the caller saw `album` as it was at `through`, and reads their notices about
+/// it. The visit never moves back, and never past now.
 pub(crate) async fn mark_seen(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -37,6 +38,13 @@ pub(crate) async fn mark_seen(
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    let visitor = AccountId::from_uuid(readable.account).map_err(|e| Problem::internal(&e))?;
+    let subject = GlobalId::from_parts(crate::MODULE_ID, "album", album)
+        .map_err(|error| Problem::internal(&error))?;
+    ctx.notify()
+        .map_err(|error| Problem::internal(&error))?
+        .mark_subject_read(tx, SubjectRead::new(visitor, subject))
+        .await?;
     Ok(())
 }
 
@@ -176,4 +184,50 @@ pub(crate) async fn prune(
         .await
         .map_err(|error| Problem::internal(&error))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::album_notices::tests::World;
+
+    /// Bob opens the album; who had notices about what marked read.
+    async fn visit(world: &World) -> Vec<(Uuid, GlobalId)> {
+        let ctx = world.context.get().unwrap();
+        let scope = TxScope::from_principal(&world.bob).unwrap();
+        mark_seen_in_own_tx(
+            ctx,
+            &scope,
+            &world.bob,
+            world.album,
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .unwrap();
+        let reads = world.inbox.1.lock().unwrap();
+        reads
+            .iter()
+            .map(|read| (read.recipient.uuid(), read.subject.clone()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_recorded_visit_reads_the_notices() {
+        let world = World::new().await;
+        let album = GlobalId::from_parts("photos", "album", world.album).unwrap();
+
+        let reads = visit(&world).await;
+
+        assert_eq!(reads, [(world.bob.account_id().unwrap().uuid(), album)]);
+    }
+
+    #[tokio::test]
+    async fn another_members_notice_stays_unread() {
+        let world = World::new().await;
+        let visitor = world.bob.account_id().unwrap().uuid();
+
+        let reads = visit(&world).await;
+
+        assert!(reads.iter().all(|(recipient, _)| *recipient == visitor));
+    }
 }
