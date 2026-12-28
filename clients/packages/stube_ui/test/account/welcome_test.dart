@@ -127,4 +127,22 @@ void main() {
       expect(tester.getRect(find.text(line)).right, lessThanOrEqualTo(320));
     }
   });
+
+  testWidgets('the_doorway_is_lit_in_both_themes', (tester) async {
+    for (final theme in [StubeTheme.light(), StubeTheme.dark()]) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(app(theme: theme));
+      await tester.pumpAndSettle();
+
+      final inside =
+          tester
+                  .widget<Container>(
+                    find.byKey(const ValueKey('doorway-light')),
+                  )
+                  .decoration!
+              as BoxDecoration;
+      expect(inside.color!.computeLuminance(), greaterThan(0.6));
+      expect(inside.color, isNot(theme.colorScheme.secondary), reason: 'sun');
+    }
+  });
 }

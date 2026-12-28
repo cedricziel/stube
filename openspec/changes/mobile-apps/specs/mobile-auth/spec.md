@@ -32,7 +32,7 @@ Lets the Flutter apps find a Stube server and sign a person in through the serve
 
 ### Requirement: A first launch says what the app is
 
-With no saved server or account and nothing pending, each app SHALL open on a welcome with its name, one line about it and "Connect to your Stube"; Hub SHALL also offer guest sending where it supports it. The address form SHALL have a Back to the welcome. A person who is set up, signed out or sent back with a notice SHALL NOT see the welcome.
+With no saved server or account and nothing pending, each app SHALL open on a welcome with its name, one line about it and "Connect to your Stube"; Hub SHALL also offer guest sending where it supports it. The address form SHALL have a Back to the welcome. A person who is set up, signed out, sent back with a notice or whose saved account data cannot be read SHALL NOT see the welcome. The welcome's doorway SHALL look lit in both themes.
 
 #### Scenario: First launch
 

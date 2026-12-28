@@ -349,7 +349,9 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final saved = registry.servers;
     if (saved.isNotEmpty) return _SignIn(saved.first);
     // An account that was signed out, even with its server gone, is not a first launch.
-    return _Connect(firstLaunch: result.signedOut.isEmpty);
+    return _Connect(
+      firstLaunch: result.signedOut.isEmpty && result.unreadableEntries == 0,
+    );
   }
 
   static Server? _serverOf(AccountRecord record, ServerRegistry registry) {

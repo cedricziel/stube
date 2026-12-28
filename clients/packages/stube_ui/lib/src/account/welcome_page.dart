@@ -76,14 +76,22 @@ class _Doorway extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final door = tokens.space16;
-    Widget arch(Color color, double width, double height) => Container(
-      width: width,
-      height: height,
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(width / 2)),
-      ),
-    );
+    // Warm light in both themes: dark's container tone would read as a shut door.
+    final light = colors.brightness == Brightness.dark
+        ? Color.lerp(colors.onSecondaryContainer, colors.onSurface, 0.5)!
+        : colors.secondaryContainer;
+    Widget arch(Color color, double width, double height, {Key? key}) =>
+        Container(
+          key: key,
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(width / 2),
+            ),
+          ),
+        );
     return ExcludeSemantics(
       child: Container(
         height: door * 3,
@@ -113,7 +121,12 @@ class _Doorway extends StatelessWidget {
             ),
             Padding(
               padding: EdgeInsets.only(bottom: tokens.space3),
-              child: arch(colors.secondaryContainer, door, door * 1.75),
+              child: arch(
+                light,
+                door,
+                door * 1.75,
+                key: const ValueKey('doorway-light'),
+              ),
             ),
             Container(height: tokens.space3, color: colors.outlineVariant),
           ],

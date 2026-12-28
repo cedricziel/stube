@@ -283,6 +283,23 @@ void main() {
     expect(find.text('Connect to your Stube'), findsNothing);
   });
 
+  testWidgets('unreadable_account_data_sees_no_welcome', (tester) async {
+    platform(TargetPlatform.android);
+    await real(tester, () async {
+      await phone.accounts.create(recursive: true);
+      await phone.accountsFile.writeAsString('{"accounts":[{"v":"later"}]}');
+    });
+
+    await launch(
+      tester,
+      waitFor: find.byType(FilledButton),
+      what: 'a page with a way on',
+    );
+
+    expect(find.text('Connect to your Stube'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
   testWidgets('no_saved_server_shows_the_welcome', (tester) async {
     platform(TargetPlatform.android);
 
