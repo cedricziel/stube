@@ -130,3 +130,25 @@ test.skipIf(!contactsBuilt)("corrects an address and chooses a photo inside Hub"
     await backend.close();
   }
 });
+
+/** Set to a folder, it renders the pictures of the guide. */
+const shots = process.env["CONTACTS_SHOTS"];
+test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async () => {
+  const people = ["Ada Example", "Alma Beispiel", "Ben Muster", "Bo Sample", "Clara Probe", "David Test", "Elif Sample"];
+  const items = people.map((name, at) => ({ ...row, href: `${String(at)}.vcf`, name, sort_name: name, phone: `+1 202 555 010${String(at)}`, company: null }));
+  const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path }) => contactsAsset(path)
+    ?? (path === `${CARDS}/0.vcf` ? { body: { href: "0.vcf", revision: "one", contact } } : path.startsWith(CARDS) ? { body: { items, next_cursor: null } } : undefined) });
+  const browser = await chromium.launch();
+  try {
+    const { page } = await openFilesHost(browser, backend, { width: 900, height: 620 });
+    await page.getByRole("option", { name: /Ada Example/ }).click();
+    await page.getByRole("article").getByText("Ski hut").waitFor();
+    await page.screenshot({ path: `${shots ?? ""}/contact.png` });
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("form").waitFor();
+    await page.screenshot({ path: `${shots ?? ""}/form.png` });
+  } finally {
+    await browser.close();
+    await backend.close();
+  }
+});
