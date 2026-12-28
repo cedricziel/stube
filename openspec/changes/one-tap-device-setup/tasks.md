@@ -30,8 +30,8 @@ A member sets up an iPhone, iPad or Mac from the web.
 
 Requires group 2.
 
-- [ ] 4.1 `AppPasswordsClient` creates the link and `ConnectPhonePage` opens it in the system browser. Prove with failing tests in `clients/packages/stube_core/test/app_passwords_client_test.dart` and `clients/apps/general/test/connect_phone_test.dart`: `opens_the_setup_in_the_browser`, `signs_in_again_first`, `a_refusal_opens_nothing` and `asks_before_replacing_a_device`, also with large text. Run `make check-dart-visuals`.
-- [ ] 4.2 Add Hub to the steps in both guides.
+- [x] 4.1 `AppPasswordsClient` creates the link and `ConnectPhonePage` opens it in the system browser. Prove with failing tests in `clients/packages/stube_core/test/app_passwords_client_test.dart` and `clients/apps/general/test/connect_phone_test.dart`: `opens_the_setup_in_the_browser`, `signs_in_again_first`, `a_refusal_opens_nothing` and `asks_before_replacing_a_device`, also with large text, and `no_setup_for_an_unusable_address`. The request names the sign-in that ends the link: `the_link_ends_with_the_sign_in_it_names` in `server/crates/stube-identity/tests/device_setup.rs`. Run `make check-dart-visuals`.
+- [x] 4.2 Add Hub to the steps in both guides.
 
 A member does the same inside Hub.
 

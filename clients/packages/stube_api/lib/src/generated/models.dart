@@ -2369,6 +2369,7 @@ class DeviceSetupRequest {
     required this.apps,
     required this.name,
     this.replaces,
+    this.session,
   });
 
   factory DeviceSetupRequest.fromJson(Map<String, dynamic> json) =>
@@ -2382,15 +2383,18 @@ class DeviceSetupRequest {
             : (json['replaces'] as List<dynamic>)
                   .map((item) => item as String)
                   .toList(),
+        session: json['session'] == null ? null : json['session'] as String,
       );
 
   final List<String> apps;
   final String name;
   final List<String>? replaces;
+  final String? session;
   Map<String, dynamic> toJson() => {
     'apps': apps.map((item) => item).toList(),
     'name': name,
     if (replaces != null) 'replaces': replaces!.map((item) => item).toList(),
+    if (session != null) 'session': session!,
   };
 }
 

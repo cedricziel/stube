@@ -190,6 +190,11 @@ The connect page SHALL offer **Set up this device** first, on the web and in Hub
 - **WHEN** a member does the same in Hub
 - **THEN** Hub asks for a fresh sign-in if the server wants one, and opens the same page in the system browser
 
+#### Scenario: Fresh sign-in that ends at once
+
+- **WHEN** a request with a fresh sign-in names another sign-in of the account as `session`, and the fresh one ends
+- **THEN** the link works until the named sign-in ends, and a named sign-in that ended or belongs to someone else is answered with 404 `urn:stube:problem:not-found`
+
 #### Scenario: Refused
 
 - **WHEN** the server refuses the link

@@ -8,7 +8,7 @@ Identity serves the sign-in pages under a strict policy: scripts and forms from 
 
 ### D1. The link holds a token, and redeeming it makes the password
 
-`POST /api/v1/me/device-setups` takes `{ "name", "apps", "replaces"? }` and answers 201 with `{ "url", "expires_at" }`. It asks for the same recent sign-in from a first-party app as creating an app password does. The URL is `<public_url>/device-setup#<token>`, with 256 random bits. Only the SHA-256 hash is stored.
+`POST /api/v1/me/device-setups` takes `{ "name", "apps", "replaces"?, "session"? }` and answers 201 with `{ "url", "expires_at" }`. It asks for the same recent sign-in from a first-party app as creating an app password does. The URL is `<public_url>/device-setup#<token>`, with 256 random bits. Only the SHA-256 hash is stored.
 
 Redeeming runs in one transaction: it marks the row as used if it is not yet (`UPDATE … RETURNING`, so of two attempts only one wins), checks access again and inserts the app password. A failure rolls everything back and the link still works. No password exists before that moment, and none is stored readable after it.
 
@@ -76,7 +76,7 @@ Only the server's side is replaced. Accounts that someone added by hand stay on 
 
 Any failure at the second check gives the same page as a used, expired or unknown link. It names no reason.
 
-A link keeps the ID of the sign-in that made it. Signing out in the web or in an app, or ending that session in the list, lists the ID as revoked, and the check then fails. Signing out everywhere, account recovery, a new password, signing a member out, and leaving or being removed from the household delete the open links, so returning revives none. Signing out of the sign-in page alone (`/logout`) ends no app session and so no link.
+A link keeps the ID of the sign-in that made it. Hub asks for a fresh sign-in, uses it for one request and ends it at once, which would end the link too. Its request therefore names the sign-in of the app as `session`. The server takes only a living one of the same account, else it answers 404. Signing out in the web or in an app, or ending that session in the list, lists the ID as revoked, and the check then fails. Signing out everywhere, account recovery, a new password, signing a member out, and leaving or being removed from the household delete the open links, so returning revives none. Signing out of the sign-in page alone (`/logout`) ends no app session and so no link.
 
 What a device shows later:
 
@@ -102,7 +102,7 @@ One button **Set up this device** opens one short form: the device's name and th
 
 The page also says before the download that the device shows the file as "Unsigned" (a Mac may word it differently), because the home server has no certificate that Apple knows, and that the person should check that the server address is theirs.
 
-On the web the link opens in the same tab. Hub opens it in the system browser with `launchUrl` and `externalApplication`. Hub never keeps the link after that. Safari is the only browser in which Apple describes the install, so the page asks a person in another browser to open Safari.
+On the web the link opens in the same tab. Hub shows the form as its own page on an iPhone, iPad or Mac and opens the link in the system browser with `launchUrl` and `externalApplication`. Hub never keeps the link after that. Safari is the only browser in which Apple describes the install, so the forms ask for Safari. The system opens the default browser, and Hub says that this must be Safari, because the page cannot move the link to another one.
 
 ### D11. QR code
 
