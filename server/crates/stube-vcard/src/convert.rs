@@ -211,7 +211,7 @@ fn decoded(text: &[u8]) -> Result<Vec<u8>, LeftOut> {
 }
 
 /// Text in the character set that the card names. Nothing is guessed or replaced.
-fn text(bytes: &[u8], charset: Option<&str>) -> Result<String, LeftOut> {
+pub(crate) fn text(bytes: &[u8], charset: Option<&str>) -> Result<String, LeftOut> {
     let ascii = |name: &str| {
         ["US-ASCII", "ASCII"]
             .iter()

@@ -169,6 +169,19 @@ fn text_in_a_character_set_is_read_or_the_card_is_left_out() {
     ] {
         wrong.push(card("2.1", &format!("{line}\r\n")).into_bytes());
     }
+    for version in ["3.0", "4.0"] {
+        for line in [
+            "FN;CHARSET=X-UNKNOWN:Ada",
+            "FN;CHARSET=\"UTF-7\":Ada",
+            "F\r\n N;X=\"a:b\";CHAR\r\n SET=X-UNKNOWN:Ada",
+            "FN;CHARSET=US-ASCII:J\u{f6}rg",
+        ] {
+            wrong.push(card(version, &format!("UID:1\r\nN:Ada\r\n{line}\r\n")).into_bytes());
+        }
+        let file = card(version, "UID:1\r\nFN;CHARSET=utf-8:J\u{f6}rg\r\nN:J\r\n");
+        let ready = only(file.as_bytes()).unwrap();
+        assert_eq!(fields(&ready.source).name, "J\u{f6}rg");
+    }
     for file in wrong {
         let text = String::from_utf8_lossy(&file);
         assert_eq!(only(&file).unwrap_err(), LeftOut::Characters, "{text}");
@@ -188,6 +201,8 @@ fn a_card_in_3_0_keeps_its_lines() {
             assert_eq!(ready.source, card);
             assert_eq!((ready.converted, ready.filled), (false, None));
         }
+        let source = only(card.as_bytes()).unwrap().source;
+        assert!(matches!(source, std::borrow::Cow::Borrowed(_)));
         assert!(same_lines(card, &unix));
         assert!(!same_lines(card, &card.replace("FN:", "FN:x")));
     }
@@ -287,6 +302,53 @@ fn a_folded_version_is_read() {
         let ready = only(file.as_bytes()).unwrap();
         assert_eq!(ready.converted, version != "3.0", "{folded}");
         assert_eq!(fields(&ready.source).name, "Ada");
+    }
+}
+
+#[test]
+fn a_folded_begin_or_end_is_read() {
+    for version in ["2.1", "3.0", "4.0"] {
+        let whole = card(version, "FN:Ada\r\n");
+        let expected = only(whole.as_bytes()).unwrap();
+        for (line, folded) in [
+            ("BEGIN:VCARD", "BEGIN:VC\r\n ARD"),
+            ("BEGIN:VCARD", "b\n\tegin:\n vcard"),
+            ("END:VCARD", "END:VC\r\n ARD"),
+            ("END:VCARD", "E\n\tND:VCAR\n D"),
+        ] {
+            let file = whole.replace(line, folded);
+            let two = format!("END:V\r\n\r\n BEGIN:VCARD\r\n{file}{whole}");
+            let found: Vec<_> = cards(two.as_bytes()).collect();
+            assert_eq!(found.len(), 2, "{folded}");
+            assert_eq!(found[0].line, 4);
+            assert_eq!(found[0].card.as_ref(), Ok(&expected), "{folded}");
+            assert_eq!(found[1].card.as_ref(), Ok(&expected), "{folded}");
+        }
+    }
+    // The next card begins although this one has no end.
+    let file = format!(
+        "BEGIN:VCARD\r\nFN:Open\r\n{}",
+        card("3.0", "FN:Ada\r\n").replace("BEGIN:", "BEGIN\r\n :")
+    );
+    let found: Vec<_> = cards(file.as_bytes()).collect();
+    assert_eq!(found[0].card, Err(LeftOut::Unfinished));
+    assert_eq!((found[1].line, found[1].card.is_ok()), (3, true));
+}
+
+#[test]
+fn a_report_has_the_name_that_is_stored() {
+    for (version, lines, name) in [
+        (
+            "2.1",
+            "FN;CHARSET=Shift_JIS;QUOTED-PRINTABLE:=8E=52\r\n",
+            "\u{5c71}",
+        ),
+        ("4.0", "ORG:Example\r\n", "Example"),
+    ] {
+        let file = card(version, lines);
+        let found = cards(file.as_bytes()).next().unwrap();
+        assert_eq!(found.name().as_deref(), Some(name));
+        assert_eq!(fields(&found.card.unwrap().source).name, name);
     }
 }
 
@@ -456,7 +518,7 @@ fn large() -> String {
 fn bounds_cards_lines_and_time() {
     let mib = 1024 * 1024;
     let short = |version, lines: &str| card(version, &lines.repeat(mib / lines.len() - 20));
-    let hostile: [String; 12] = [
+    let hostile: [String; 14] = [
         short("2.1", "X:\n").repeat(8),
         short("3.0", "FN:\n").repeat(8),
         short("4.0", "TEL:1\n").repeat(8),
@@ -483,6 +545,15 @@ fn bounds_cards_lines_and_time() {
         card(
             "2.1",
             &format!("FN;CHARSET=ISO-8859-1:{}\r\n", ";".repeat(mib - 100)),
+        ),
+        "END:VC\n BEGIN:VC\n".repeat(mib / 4),
+        card(
+            "3.0",
+            &format!(
+                "FN{}:{}\r\n",
+                ";CHARSET=UTF-8".repeat(mib / 32),
+                "a".repeat(mib / 2 - 100)
+            ),
         ),
     ];
     for (at, file) in hostile.iter().enumerate() {

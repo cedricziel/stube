@@ -85,10 +85,16 @@ impl Found<'_> {
     #[must_use]
     pub fn name(&self) -> Option<String> {
         let mut parts = None;
-        // A card that is left out can be as large as the file.
-        let raw = self.raw.get(..MAX_CARD_BYTES).unwrap_or(self.raw);
-        let mut rest = raw.split(|b| *b == b'\n').peekable();
-        while let Some(line) = unfolded(&mut rest, self.spaced) {
+        let (text, spaced) = match &self.card {
+            Ok(ready) => (ready.source.as_bytes(), false),
+            // A card that is left out can be as large as the file.
+            Err(_) => (
+                self.raw.get(..MAX_CARD_BYTES).unwrap_or(self.raw),
+                self.spaced,
+            ),
+        };
+        let mut rest = text.split(|b| *b == b'\n').peekable();
+        while let Some(line) = unfolded(&mut rest, spaced) {
             let text = match std::str::from_utf8(&line) {
                 Ok(text) => text,
                 // The limit can fall within a character.
@@ -162,6 +168,9 @@ impl std::fmt::Debug for Cards<'_> {
     }
 }
 
+const BEGIN: &str = "BEGIN:VCARD";
+const END: &str = "END:VCARD";
+
 fn is(line: &[u8], wanted: &str) -> bool {
     line.trim_ascii_end()
         .eq_ignore_ascii_case(wanted.as_bytes())
@@ -199,21 +208,56 @@ impl<'a> Cards<'a> {
         self.line += 1;
         Some(&rest[..end])
     }
+
+    /// Whether a line that begins at `at` is only the start of `wanted`, and the lines that
+    /// continue it are the rest.
+    fn is_folded(&self, at: usize, line: &[u8], wanted: &str) -> bool {
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let start = wanted.as_bytes().get(..line.len());
+        if line.is_empty()
+            || line.len() == wanted.len()
+            || !start.is_some_and(|start| start.eq_ignore_ascii_case(line))
+        {
+            return false;
+        }
+        let mut rest = self.file[at..].split(|b| *b == b'\n').peekable();
+        unfolded(&mut rest, false).is_some_and(|line| is(&line, wanted))
+    }
+
+    /// Passes over the lines that continue the last one.
+    fn pass_folds(&mut self) {
+        while matches!(self.file.get(self.at), Some(b' ' | b'\t')) {
+            self.next_line();
+        }
+    }
 }
 
 impl<'a> Iterator for Cards<'a> {
     type Item = Found<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        while !is(self.next_line()?, "BEGIN:VCARD") {}
+        let (start, mut folded) = loop {
+            let at = self.at;
+            let text = self.next_line()?;
+            if is(text, BEGIN) {
+                break (at, false);
+            }
+            if self.is_folded(at, text, BEGIN) {
+                break (at, true);
+            }
+        };
         let line = self.line;
-        let start = self.at - self.length_of_last();
+        if folded {
+            self.pass_folds();
+        }
+        let inside = self.at;
         let (mut version, mut count, mut inner, mut nested) = (None, 0, 0, false);
         let (mut agent, mut open) = (false, false);
-        let finished = loop {
+        let end = loop {
             let (at, lines) = (self.at, self.line);
             let Some(text) = self.next_line() else {
-                break false;
+                break None;
             };
             let continues = open || text.starts_with(b" ") || text.starts_with(b"\t");
             // Only 2.1 goes on behind an equals sign.
@@ -226,16 +270,21 @@ impl<'a> Iterator for Cards<'a> {
             }
             // Base64 of 2.1 goes on without a mark, and has no colon.
             count += usize::from(text.contains(&b':'));
-            if is(text, "END:VCARD") {
+            let folded_end = self.is_folded(at, text, END);
+            if folded_end || is(text, END) {
                 if inner == 0 {
-                    break true;
+                    if folded_end {
+                        self.pass_folds();
+                        folded = true;
+                    }
+                    break Some(at);
                 }
                 inner -= 1;
-            } else if is(text, "BEGIN:VCARD") {
+            } else if is(text, BEGIN) || self.is_folded(at, text, BEGIN) {
                 if !agent {
                     // The next card begins although this one has no end.
                     (self.at, self.line) = (at, lines);
-                    break false;
+                    break None;
                 }
                 inner += 1;
                 nested = true;
@@ -248,15 +297,28 @@ impl<'a> Iterator for Cards<'a> {
         let raw = &self.file[start..self.at];
         let card = if raw.len() > MAX_CARD_BYTES {
             Err(LeftOut::TooLarge)
-        } else if !finished {
-            Err(LeftOut::Unfinished)
-        } else if nested {
-            Err(LeftOut::Nested)
-        } else if count > 2 * MAX_CARD_LINES {
-            // Far above the limit, so it is not worth preparing.
-            Err(LeftOut::TooManyLines)
+        } else if let Some(end) = end {
+            if nested {
+                Err(LeftOut::Nested)
+            } else if count > 2 * MAX_CARD_LINES {
+                // Far above the limit, so it is not worth preparing.
+                Err(LeftOut::TooManyLines)
+            } else if folded {
+                let whole = [
+                    b"BEGIN:VCARD\r\n",
+                    &self.file[inside..end],
+                    b"END:VCARD\r\n",
+                ];
+                ready(&whole.concat(), version).map(|ready| Ready {
+                    source: Cow::Owned(ready.source.into_owned()),
+                    converted: ready.converted,
+                    filled: ready.filled,
+                })
+            } else {
+                ready(raw, version)
+            }
         } else {
-            ready(raw, version)
+            Err(LeftOut::Unfinished)
         };
         Some(Found {
             line,
@@ -267,19 +329,26 @@ impl<'a> Iterator for Cards<'a> {
     }
 }
 
-impl Cards<'_> {
-    fn length_of_last(&self) -> usize {
-        let before = &self.file[..self.at - 1];
-        self.at
-            - before
-                .iter()
-                .rposition(|b| *b == b'\n')
-                .map_or(0, |at| at + 1)
+/// Whether the text fits the character sets that its lines name. 3.0 and 4.0 are always UTF-8,
+/// but programs name one all the same.
+fn fits(text: &str) -> Result<(), LeftOut> {
+    for line in lines(text) {
+        let set = line
+            .params()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("CHARSET"))
+            .last();
+        if let (Some((_, set)), Some(value)) = (set, line.value()) {
+            convert::text(value.as_bytes(), Some(set))?;
+        }
     }
+    Ok(())
 }
 
 fn ready<'a>(raw: &'a [u8], version: Option<&str>) -> Result<Ready<'a>, LeftOut> {
-    let text = |raw| std::str::from_utf8(raw).map_err(|_| LeftOut::Characters);
+    let text = |raw| {
+        let text = std::str::from_utf8(raw).map_err(|_| LeftOut::Characters)?;
+        fits(text).map(|()| text)
+    };
     let source = match version {
         Some("3.0") => tidy(text(raw)?),
         Some("4.0") => Cow::Owned(convert::from_4_0(text(raw)?)),
