@@ -80,7 +80,7 @@
 
 #### Scenario: Access ended after the link was made
 
-- **WHEN** the member left the household, became a guest, was signed out or signed out everywhere, or a chosen app was switched off
+- **WHEN** the member left the household (even if they returned), became a guest, signed out of the session that made the link or everywhere, was signed out, changed the password, or a chosen app was switched off
 - **THEN** the answer is the same page as for a dead link
 
 #### Scenario: Request from another site
@@ -129,7 +129,7 @@ For an iPhone, iPad or Mac the answer SHALL be a configuration profile with one 
 
 ### Requirement: One password per device
 
-Each setup SHALL appear in the existing list under the name of its device, with its last use, and SHALL be disconnected there alone. Setting up a device again under its name SHALL end its previous password when the new one is first used.
+Each setup SHALL appear in the existing list under the name of its device, with its last use, and SHALL be disconnected there alone. Setting up a device again under its name SHALL end its previous passwords when the new one is first used. `replaces` SHALL name only the account's own passwords of this household whose apps are all set up now.
 
 #### Scenario: Disconnect one device
 
@@ -140,6 +140,16 @@ Each setup SHALL appear in the existing list under the name of its device, with 
 
 - **WHEN** a member confirms that a setup replaces the listed device and the device then syncs with the new password
 - **THEN** the previous password is gone, and one that was in use worked until then
+
+#### Scenario: Connections made by hand
+
+- **WHEN** a device has one password for Calendar and one for Contacts, and both are replaced by one setup
+- **THEN** both work until the new password is first used, and are gone after that
+
+#### Scenario: Replace a password that opens more
+
+- **WHEN** `replaces` names a password that also opens an app which is not chosen
+- **THEN** the answer is 400 `urn:stube:problem:validation` with a pointer to its ID, and the page names no such password but says that it stays
 
 #### Scenario: Several setups before the first use
 

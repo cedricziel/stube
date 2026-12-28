@@ -553,14 +553,14 @@ fn created_recovery_link() -> Schema {
     )
 }
 
-/// The device to set up: its name, the apps and the app password it replaces.
+/// The device to set up: its name, the apps and the app passwords it replaces.
 fn device_setup_request() -> Schema {
-    let texts = Schema::Array(Array::new(inline(text())));
+    let texts = || inline(Schema::Array(Array::new(inline(text()))));
     object(
         &[
             ("name", inline(text())),
-            ("apps", inline(texts)),
-            ("replaces", inline(nullable_text())),
+            ("apps", texts()),
+            ("replaces", texts()),
         ],
         &["name", "apps"],
     )

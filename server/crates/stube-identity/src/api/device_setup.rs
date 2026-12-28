@@ -32,7 +32,8 @@ pub(super) fn routes() -> Vec<Route> {
 struct Request {
     name: String,
     apps: Vec<String>,
-    replaces: Option<Uuid>,
+    #[serde(default)]
+    replaces: Vec<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -52,13 +53,17 @@ async fn create(
     let account = services.stepped_up(&principal).await?;
     // What Calendar and Contacts ask of a member, so guests cannot.
     let household = authorize(&ctx, &principal, "edit").await?;
+    let session = principal
+        .session_id()
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
     let request: Request = json(&body)?;
     let made = services
         .device_setups
         .create(
             account,
             household,
-            &NewSetup::new(&request.name, &request.apps, request.replaces),
+            session,
+            &NewSetup::new(&request.name, &request.apps, &request.replaces),
         )
         .await
         .map_err(problem)?;
@@ -83,7 +88,8 @@ fn problem(error: DeviceSetupError) -> Problem {
             "A device can only use a public https address. The person who runs this server can \
              change it.",
         ),
-        DeviceSetupError::Replaces => Problem::core(CoreProblem::NotFound),
+        DeviceSetupError::Unknown => Problem::core(CoreProblem::NotFound),
+        DeviceSetupError::Wider(at) => field(format!("/replaces/{at}")),
         DeviceSetupError::RateLimited(limited) => limited.problem(),
         DeviceSetupError::Modules(problem) => problem,
         error => internal(error),

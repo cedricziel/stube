@@ -2377,16 +2377,20 @@ class DeviceSetupRequest {
             .map((item) => item as String)
             .toList(),
         name: json['name'] as String,
-        replaces: json['replaces'] == null ? null : json['replaces'] as String,
+        replaces: json['replaces'] == null
+            ? null
+            : (json['replaces'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
       );
 
   final List<String> apps;
   final String name;
-  final String? replaces;
+  final List<String>? replaces;
   Map<String, dynamic> toJson() => {
     'apps': apps.map((item) => item).toList(),
     'name': name,
-    if (replaces != null) 'replaces': replaces!,
+    if (replaces != null) 'replaces': replaces!.map((item) => item).toList(),
   };
 }
 

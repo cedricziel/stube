@@ -2431,10 +2431,10 @@
             "type": "string"
           },
           "replaces": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [

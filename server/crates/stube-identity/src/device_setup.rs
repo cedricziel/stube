@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use stube_db::{Db, DbError, InstanceTx};
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::{AccountId, HouseholdId, Problem, Role};
+use stube_sdk::{AccountId, HouseholdId, Problem, Role, SessionId};
 use time::{Duration, OffsetDateTime};
 use url::{Host, Url};
 use uuid::Uuid;
@@ -81,14 +81,15 @@ pub struct NewSetup<'a> {
     pub name: &'a str,
     /// The ids of the modules to set up.
     pub apps: &'a [String],
-    /// The app password of the same device that the new one ends.
-    pub replaces: Option<Uuid>,
+    /// The app passwords of the same device that the new one ends. None of them may open an
+    /// app that is not set up now.
+    pub replaces: &'a [Uuid],
 }
 
 impl<'a> NewSetup<'a> {
     /// A setup of `apps` for the device `name`.
     #[must_use]
-    pub const fn new(name: &'a str, apps: &'a [String], replaces: Option<Uuid>) -> Self {
+    pub const fn new(name: &'a str, apps: &'a [String], replaces: &'a [Uuid]) -> Self {
         Self {
             name,
             apps,
@@ -157,9 +158,12 @@ pub enum DeviceSetupError {
     /// A device cannot use the server's public address.
     #[error("a device cannot use this server's address")]
     Address,
-    /// The app password to replace is not the account's own in this household.
+    /// An app password to replace is not the account's own in this household.
     #[error("no such app password")]
-    Replaces,
+    Unknown,
+    /// The app password to replace at this position opens an app that is not set up now.
+    #[error("this app password also opens another app")]
+    Wider(usize),
     /// The account made too many links.
     #[error("too many device setup links")]
     RateLimited(RateLimited),
@@ -218,10 +222,12 @@ fn reachable(url: &Url) -> bool {
     url.scheme() == "https" && !loopback
 }
 
-/// A living link's row: account, household, its name, the device's name, apps, created.
+/// A living link's row: account, household, sign-in, the household's name, the device's
+/// name, apps, created.
 type LiveRow = (
     AccountId,
     HouseholdId,
+    Uuid,
     String,
     String,
     Vec<String>,
@@ -308,8 +314,9 @@ impl DeviceSetups {
         Ok(apps)
     }
 
-    /// Makes `account`'s link in `household`, ending its last one there. The caller has
-    /// checked that the account may use the apps' data and signed in recently.
+    /// Makes `account`'s link in `household`, ending its last one there. The link ends with
+    /// the sign-in `session`. The caller has checked that the account may use the apps' data
+    /// and signed in recently.
     ///
     /// # Errors
     ///
@@ -319,6 +326,7 @@ impl DeviceSetups {
         &self,
         account: AccountId,
         household: HouseholdId,
+        session: SessionId,
         request: &NewSetup<'_>,
     ) -> Result<CreatedSetup, DeviceSetupError> {
         if !reachable(&self.public_url) {
@@ -343,25 +351,32 @@ impl DeviceSetups {
         let token = OpaqueToken::generate(OpaqueKind::Bare)?;
         let expires_at = now + LIFETIME;
         let mut tx = self.db.instance_tx().await?;
-        if let Some(replaced) = request.replaces {
-            let own: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM core.app_passwords \
-                   WHERE id = $1 AND account_id = $2 AND household_id = $3)",
-            )
-            .bind(replaced)
-            .bind(account)
-            .bind(household)
-            .fetch_one(tx.conn())
-            .await?;
-            if !own {
-                return Err(DeviceSetupError::Replaces);
+        let own: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
+            "SELECT id, scopes FROM core.app_passwords \
+             WHERE id = ANY($1) AND account_id = $2 AND household_id = $3",
+        )
+        .bind(request.replaces)
+        .bind(account)
+        .bind(household)
+        .fetch_all(tx.conn())
+        .await?;
+        let allowed = scopes_of(&apps);
+        for (at, replaced) in request.replaces.iter().enumerate() {
+            let (_, scopes) = own
+                .iter()
+                .find(|(id, _)| id == replaced)
+                .ok_or(DeviceSetupError::Unknown)?;
+            if !scopes.iter().all(|scope| allowed.contains(scope)) {
+                return Err(DeviceSetupError::Wider(at));
             }
         }
         sqlx::query(
             "INSERT INTO core.device_setups \
-               (account_id, household_id, token_hash, name, apps, replaces, created_at, expires_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+               (account_id, household_id, token_hash, name, apps, replaces, created_at, \
+                expires_at, session_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
              ON CONFLICT (account_id, household_id) DO UPDATE SET \
+               session_id = EXCLUDED.session_id, \
                token_hash = EXCLUDED.token_hash, name = EXCLUDED.name, apps = EXCLUDED.apps, \
                replaces = EXCLUDED.replaces, created_at = EXCLUDED.created_at, \
                expires_at = EXCLUDED.expires_at, used_at = NULL",
@@ -374,6 +389,7 @@ impl DeviceSetups {
         .bind(request.replaces)
         .bind(now)
         .bind(expires_at)
+        .bind(session.uuid())
         .execute(tx.conn())
         .await?;
         tx.commit().await?;
@@ -399,7 +415,8 @@ impl DeviceSetups {
     async fn live(&self, token: &OpaqueToken) -> Result<Account, DeviceSetupError> {
         let mut tx = self.db.instance_tx().await?;
         let row: Option<LiveRow> = sqlx::query_as(
-            "SELECT s.account_id, s.household_id, h.name, s.name, s.apps, s.created_at \
+            "SELECT s.account_id, s.household_id, s.session_id, h.name, s.name, s.apps, \
+               s.created_at \
              FROM core.device_setups s JOIN core.households h ON h.id = s.household_id \
              WHERE s.token_hash = $1 AND s.used_at IS NULL AND s.expires_at > $2",
         )
@@ -407,13 +424,9 @@ impl DeviceSetups {
         .bind(self.clock.now())
         .fetch_optional(tx.conn())
         .await?;
-        let (account, household, household_name, device, apps, created_at) =
+        let (account, household, session, household_name, device, apps, created_at) =
             row.ok_or(DeviceSetupError::Dead)?;
-        let standing = standing_since(&mut tx, account, Some(household), Some(created_at))
-            .await?
-            // Guests may not use the apps; the modules check it again on every request.
-            .filter(|standing| !matches!(standing.role, None | Some(Role::Guest)))
-            .ok_or(DeviceSetupError::Dead)?;
+        let username = member(&mut tx, account, household, session, created_at).await?;
         tx.commit().await?;
         let apps = self
             .offered(household, &apps)
@@ -424,7 +437,7 @@ impl DeviceSetups {
             })?;
         Ok(Account {
             account,
-            username: standing.username().to_owned(),
+            username,
             household,
             household_name,
             device,
@@ -448,27 +461,30 @@ impl DeviceSetups {
         };
         let now = self.clock.now();
         let mut tx = self.db.instance_tx().await?;
-        let claimed: Option<Option<Uuid>> = sqlx::query_scalar(
+        let claimed: Option<(Vec<Uuid>, Uuid, OffsetDateTime)> = sqlx::query_as(
             "UPDATE core.device_setups SET used_at = $2 \
-             WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2 RETURNING replaces",
+             WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2 \
+             RETURNING replaces, session_id, created_at",
         )
         .bind(token.hash().as_bytes().as_slice())
         .bind(now)
         .fetch_optional(tx.conn())
         .await?;
-        let Some(replaces) = claimed else {
+        let Some((replaces, session, created_at)) = claimed else {
             drop(tx);
             return Err(self.dead(&token).await?);
         };
-        let replaces = match replaces {
-            Some(id) => supersede(&mut tx, &account, id).await?,
-            None => None,
-        };
-        let scopes: Vec<String> = account
-            .apps
-            .iter()
-            .flat_map(|app| [format!("{}:read", app.id), format!("{}:write", app.id)])
-            .collect();
+        // Again: access may have ended since, and a removal now waits for this transaction.
+        member(
+            &mut tx,
+            account.account,
+            account.household,
+            session,
+            created_at,
+        )
+        .await?;
+        let scopes = scopes_of(account.apps.iter().map(|app| &app.id));
+        let replaces = supersede(&mut tx, &account, &scopes, replaces).await?;
         let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
         let password = self
             .passwords
@@ -480,7 +496,7 @@ impl DeviceSetups {
                     name: &account.device,
                     scopes: &scopes,
                 },
-                replaces,
+                &replaces,
             )
             .await?;
         tx.commit().await?;
@@ -525,47 +541,84 @@ impl DeviceSetups {
     }
 }
 
-/// The password a device really uses, looking behind `replaced` and whatever it was to
-/// replace. Those that were never used are deleted, so a device set up several times
-/// keeps at most the one it uses.
+/// The username of the `account` that made a link at `created_at`, while it may still use the
+/// apps of `household` and its sign-in `session` has not ended.
+async fn member(
+    tx: &mut InstanceTx,
+    account: AccountId,
+    household: HouseholdId,
+    session: Uuid,
+    created_at: OffsetDateTime,
+) -> Result<String, DeviceSetupError> {
+    let signed_out: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM core.revoked_sids WHERE sid = $1)")
+            .bind(session)
+            .fetch_one(tx.conn())
+            .await?;
+    if signed_out {
+        return Err(DeviceSetupError::Dead);
+    }
+    standing_since(tx, account, Some(household), Some(created_at))
+        .await?
+        // Guests may not use the apps; the modules check it again on every request.
+        .filter(|standing| !matches!(standing.role, None | Some(Role::Guest)))
+        .map(|standing| standing.username().to_owned())
+        .ok_or(DeviceSetupError::Dead)
+}
+
+/// The scopes that an app password for `apps` gets.
+fn scopes_of<'a>(apps: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    apps.into_iter()
+        .flat_map(|app| [format!("{app}:read"), format!("{app}:write")])
+        .collect()
+}
+
+/// The passwords a device really uses, looking behind `replaced` and whatever those were to
+/// replace. Those that were never used are deleted, and so are others that wait to replace
+/// the same ones, unless they open more than `scopes`. A device set up several times then
+/// keeps only what it uses.
 async fn supersede(
     tx: &mut InstanceTx,
     account: &Account,
-    replaced: Uuid,
-) -> Result<Option<Uuid>, sqlx::Error> {
-    let mut next = Some(replaced);
-    while let Some(id) = next {
-        let row: Option<(bool, Option<Uuid>)> = sqlx::query_as(
-            "SELECT last_used_at IS NOT NULL, replaces FROM core.app_passwords \
-             WHERE id = $1 AND account_id = $2 AND household_id = $3 FOR UPDATE",
-        )
-        .bind(id)
-        .bind(account.account)
-        .bind(account.household)
-        .fetch_optional(tx.conn())
-        .await?;
-        match row {
-            None => return Ok(None),
-            Some((true, _)) => break,
-            Some((false, before)) => {
-                sqlx::query("DELETE FROM core.app_passwords WHERE id = $1")
-                    .bind(id)
-                    .execute(tx.conn())
-                    .await?;
-                next = before;
+    scopes: &[String],
+    replaced: Vec<Uuid>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let mut used = Vec::new();
+    let mut next = replaced;
+    while !next.is_empty() {
+        while let Some(id) = next.pop() {
+            let row: Option<(bool, Vec<Uuid>)> = sqlx::query_as(
+                "SELECT last_used_at IS NOT NULL, replaces FROM core.app_passwords \
+                 WHERE id = $1 AND account_id = $2 AND household_id = $3 FOR UPDATE",
+            )
+            .bind(id)
+            .bind(account.account)
+            .bind(account.household)
+            .fetch_optional(tx.conn())
+            .await?;
+            match row {
+                Some((true, _)) if !used.contains(&id) => used.push(id),
+                Some((false, before)) => {
+                    sqlx::query("DELETE FROM core.app_passwords WHERE id = $1")
+                        .bind(id)
+                        .execute(tx.conn())
+                        .await?;
+                    next.extend(before);
+                }
+                _ => {}
             }
         }
-    }
-    if let Some(used) = next {
-        sqlx::query(
-            "DELETE FROM core.app_passwords \
-             WHERE replaces = $1 AND account_id = $2 AND household_id = $3",
+        next = sqlx::query_scalar(
+            "SELECT id FROM core.app_passwords \
+             WHERE replaces && $1 AND account_id = $2 AND household_id = $3 \
+               AND last_used_at IS NULL AND scopes <@ $4",
         )
-        .bind(used)
+        .bind(&used)
         .bind(account.account)
         .bind(account.household)
-        .execute(tx.conn())
+        .bind(scopes)
+        .fetch_all(tx.conn())
         .await?;
     }
-    Ok(next)
+    Ok(used)
 }

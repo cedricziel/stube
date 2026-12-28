@@ -54,25 +54,27 @@ One unconfirmed report describes a password prompt after installing the same con
 
 ### D6. The previous password ends when the new one is first used
 
-The server cannot see which device opens a link. The name decides: when a person enters a name that is already in their list for this household, the page says that the setup replaces that device's connection, and sends its ID as `replaces`. Another device needs another name.
+The server cannot see which device opens a link. The name decides: when a person enters a name that is already in their list for this household, the page says that the setup replaces that device's connections, and sends their IDs as `replaces`. Another device needs another name.
 
-The replaced password is not deleted when the file is downloaded, because the person can still cancel the install. The new password records whom it replaces, and its first successful sign-in deletes that one in the same transaction. Until then both are in the list.
+`replaces` is a list, because a person who added Calendar and Contacts by hand has one password for each. Each ID must be the account's own in this household, else the answer is 404. A password that opens an app which is not set up now cannot be replaced: that app would stop working on the device. The answer is then 400 with a pointer to the ID, and the page leaves such a password out and says so.
 
-A person can make several setups before a device uses one. Redeeming a link therefore looks behind passwords that were never used: they are deleted at once, and the new password replaces the one that the device really uses. At most one used and one waiting password exist for a device. If the waiting one is first used while another link is open, that link then replaces it.
+The replaced passwords are not deleted when the file is downloaded, because the person can still cancel the install. The new password records which ones it replaces, and its first successful sign-in deletes them in the same transaction. Until then all are in the list.
 
-An ID that is not the account's own in this household answers 404.
+A person can make several setups before a device uses one. Redeeming a link therefore looks behind passwords that were never used: they are deleted at once, and the new password replaces those that the device really uses. If a waiting password is first used while another link is open, that link then replaces it. In both cases a password that opens more than the new one stays.
+
+Only the server's side is replaced. Accounts that someone added by hand stay on the device beside the new ones and show everything twice, or ask for a password. The page and the guides say to remove them first.
 
 ### D7. Access is checked three times
 
 | When | Check |
 | --- | --- |
 | Creating the link | Recent sign-in, `edit` on the household (so no guests), each app switched on and offering CalDAV or CardDAV |
-| Redeeming it | Account active, membership present and not a guest, no sign-out since the link was made, every app still on |
+| Redeeming it | Account active, membership present and not a guest, the sign-in that made the link not ended, no sign-out of the member since, every app still on. All but the last are read in the transaction that uses the link up |
 | Every sync request | The existing checks of app passwords and modules |
 
 Any failure at the second check gives the same page as a used, expired or unknown link. It names no reason.
 
-Signing out everywhere, account recovery, and signing a member out delete the open links. Removing a member makes the check fail.
+A link keeps the ID of the sign-in that made it. Signing out in the web or in an app, or ending that session in the list, lists the ID as revoked, and the check then fails. Signing out everywhere, account recovery, a new password, signing a member out, and leaving or being removed from the household delete the open links, so returning revives none. Signing out of the sign-in page alone (`/logout`) ends no app session and so no link.
 
 What a device shows later:
 
@@ -119,9 +121,9 @@ The page says to install DAVx5 first, because a link without an app does nothing
 
 ## Data
 
-`core.device_setups`: `account_id`, `household_id` (together the primary key), `token_hash` (unique), `name`, `apps`, `replaces`, `created_at`, `expires_at`, `used_at`. Both references cascade. Like `app_passwords` it is in instance scope, because the redeeming request has no household until the token is found. Every query names the account and household or the hash. The sweep that clears old counters every 15 minutes also deletes expired rows.
+`core.device_setups`: `account_id`, `household_id` (together the primary key), `session_id`, `token_hash` (unique), `name`, `apps`, `replaces`, `created_at`, `expires_at`, `used_at`. Both references cascade. Like `app_passwords` it is in instance scope, because the redeeming request has no household until the token is found. Every query names the account and household or the hash. The sweep that clears old counters every 15 minutes also deletes expired rows.
 
-`core.app_passwords` gets `replaces uuid`, null for every other password.
+`core.app_passwords` gets `replaces uuid[]`, empty for every other password.
 
 Migration `0019_device_setups.sql` is schema-only. Rollback: restore the backup taken before the upgrade and start the previous binary. An open link is lost and has to be made again.
 

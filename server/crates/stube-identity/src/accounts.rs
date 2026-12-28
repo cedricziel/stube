@@ -669,6 +669,7 @@ impl Accounts {
         if current == Role::Owner {
             ensure_other_owner(&mut tx, household, target).await?;
         }
+        crate::sign_out::end_device_setups(&mut tx, target, Some(household)).await?;
         sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
             .bind(household)
             .bind(target)

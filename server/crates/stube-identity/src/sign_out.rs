@@ -92,7 +92,7 @@ pub(crate) fn accepts(
 /// Deletes `account`'s open device setup links, of `household` only when given. Before
 /// its app passwords: a link being redeemed holds its row, so this waits for the
 /// password it makes, and the next statement sees that.
-async fn end_device_setups(
+pub(crate) async fn end_device_setups(
     tx: &mut InstanceTx,
     account: AccountId,
     household: Option<HouseholdId>,

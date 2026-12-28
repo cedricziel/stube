@@ -13,23 +13,31 @@ use common::api::{Api, Response};
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use stube_identity::accounts::Accounts;
+use stube_identity::authn::totp::TotpSecret;
+use stube_identity::clock::Clock as _;
 use stube_identity::device_setup::{
     Account, DeviceApp, DeviceSetupError, DeviceSetups, Protocol, Redeemed,
 };
-use stube_identity::tokens::app_passwords::{AppPassword, AppPasswords};
+use stube_identity::tokens::app_passwords::{
+    AppPassword, AppPasswords, CreatedAppPassword, NewAppPassword,
+};
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::{AccountId, BoxFuture, HouseholdId, Principal, Problem, Role};
+use stube_sdk::{AccountId, BoxFuture, HouseholdId, Principal, Problem, Role, SessionId};
 use time::Duration;
 
 const PATH: &str = "/me/device-setups";
 
 /// The modules that are on, as the test switches them.
 #[derive(Clone, Default)]
-struct Switches(Arc<Mutex<BTreeSet<String>>>);
+struct Switches {
+    on: Arc<Mutex<BTreeSet<String>>>,
+    /// What else happens while they are read next.
+    meanwhile: Arc<Mutex<Option<BoxFuture<'static, ()>>>>,
+}
 
 impl Switches {
     fn set(&self, on: &[&str]) {
-        *self.0.lock().unwrap() = on.iter().map(|&id| id.to_owned()).collect();
+        *self.on.lock().unwrap() = on.iter().map(|&id| id.to_owned()).collect();
     }
 }
 
@@ -39,11 +47,17 @@ impl HouseholdModules for Switches {
         _: HouseholdId,
         module: &'a str,
     ) -> BoxFuture<'a, Result<bool, Problem>> {
-        Box::pin(async move { Ok(self.0.lock().unwrap().contains(module)) })
+        Box::pin(async move { Ok(self.on.lock().unwrap().contains(module)) })
     }
 
     fn enabled_set(&self, _: HouseholdId) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
-        Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
+        Box::pin(async {
+            let meanwhile = self.meanwhile.lock().unwrap().take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile.await;
+            }
+            Ok(self.on.lock().unwrap().clone())
+        })
     }
 }
 
@@ -55,6 +69,8 @@ struct Home {
     modules: Switches,
     household: HouseholdId,
     alice: AccountId,
+    /// The sign-in that makes the links.
+    session: SessionId,
 }
 
 impl Home {
@@ -93,15 +109,18 @@ impl Home {
             fx,
             household,
             alice,
+            session: SessionId::new(),
         }
     }
 
     fn me(&self, role: Role) -> Principal {
-        self.fx.principal(
-            self.alice,
-            Some((self.household, role)),
-            &["openid", "core:read", "core:write"],
-        )
+        self.fx
+            .principal(
+                self.alice,
+                Some((self.household, role)),
+                &["openid", "core:read", "core:write"],
+            )
+            .with_session_id(self.session)
     }
 
     async fn post(&self, body: Value) -> Response {
@@ -120,7 +139,7 @@ impl Home {
             .post(json!({
                 "name": name,
                 "apps": ["calendar", "contacts"],
-                "replaces": replaces.map(|password| password.id),
+                "replaces": Vec::from_iter(replaces.map(|password| password.id)),
             }))
             .await;
         assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
@@ -135,6 +154,32 @@ impl Home {
     async fn sync(&self, setup: &Redeemed) -> bool {
         self.passwords
             .authenticate(&setup.account.username, &setup.password.value)
+            .await
+            .is_ok()
+    }
+
+    /// A connection made by hand for one app and already in use.
+    async fn by_hand(&self, app: &str) -> CreatedAppPassword {
+        let scopes = [format!("{app}:read"), format!("{app}:write")];
+        let made = self
+            .passwords
+            .create(
+                self.alice,
+                self.household,
+                &NewAppPassword {
+                    name: "iPhone",
+                    scopes: &scopes.each_ref().map(String::as_str),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(self.works(&made).await);
+        made
+    }
+
+    async fn works(&self, password: &CreatedAppPassword) -> bool {
+        self.passwords
+            .authenticate("alice", &password.value)
             .await
             .is_ok()
     }
@@ -400,15 +445,18 @@ async fn replaces_only_its_own() {
     let home = Home::new().await;
     let account = home.fx.account("eve").await;
     home.fx.member(home.household, account, "member").await;
-    let eve = home.fx.principal(
-        account,
-        Some((home.household, Role::Member)),
-        &["openid", "core:write"],
-    );
+    let eve = home
+        .fx
+        .principal(
+            account,
+            Some((home.household, Role::Member)),
+            &["openid", "core:write"],
+        )
+        .with_session_id(SessionId::new());
     let mine = home.set_up("iPhone", None).await;
 
     let mut body = both();
-    body["replaces"] = json!(mine.password.password.id);
+    body["replaces"] = json!([mine.password.password.id]);
     let refused = home.post_as(&eve, body).await;
 
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
@@ -480,4 +528,129 @@ async fn too_many_links_are_refused() {
 
     assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(refused.headers.contains_key("retry-after"));
+}
+
+#[tokio::test]
+async fn replaces_every_connection_of_the_device() {
+    let home = Home::new().await;
+    let calendar = home.by_hand("calendar").await;
+    let contacts = home.by_hand("contacts").await;
+    let mut body = both();
+    body["replaces"] = json!([calendar.password.id, contacts.password.id]);
+    let made = home.post(body).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let first = home.setups.redeem(&token(&made)).await.unwrap();
+
+    // Naming one of them is enough: the setup that waits passes on what it replaces.
+    let second = home.set_up("iPhone", Some(&calendar.password)).await;
+
+    assert!(home.works(&calendar).await && home.works(&contacts).await);
+    assert!(!home.sync(&first).await);
+    assert!(home.sync(&second).await);
+    assert_eq!(home.listed().await, [second.password.password.id]);
+}
+
+#[tokio::test]
+async fn replaces_no_connection_that_opens_more() {
+    let home = Home::new().await;
+    let contacts = home.by_hand("contacts").await;
+    let calendar = home.by_hand("calendar").await;
+
+    let refused = home
+        .post(json!({
+            "name": "iPhone",
+            "apps": ["contacts"],
+            "replaces": [contacts.password.id, calendar.password.id],
+        }))
+        .await;
+
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+    assert_eq!(refused.body["errors"][0]["pointer"], "/replaces/1");
+}
+
+#[tokio::test]
+async fn a_narrower_setup_keeps_a_wider_one_that_waits() {
+    let home = Home::new().await;
+    let calendar = home.by_hand("calendar").await;
+    let wide = home.set_up("iPhone", Some(&calendar.password)).await;
+    let made = home
+        .post(json!({
+            "name": "iPhone", "apps": ["calendar"], "replaces": [calendar.password.id],
+        }))
+        .await;
+
+    let narrow = home.setups.redeem(&token(&made)).await.unwrap();
+
+    assert!(home.sync(&narrow).await);
+    assert!(!home.works(&calendar).await);
+    assert!(home.sync(&wide).await);
+}
+
+#[tokio::test]
+async fn the_sign_out_of_its_session_kills_the_link() {
+    let home = Home::new().await;
+    let token = home.link("iPhone", None).await;
+    let mut tx = home.fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
+         VALUES ($1, now(), now() + interval '1 day')",
+    )
+    .bind(home.session)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    home.assert_dead(&token, "signed out").await;
+}
+
+#[tokio::test]
+async fn a_new_password_kills_the_link() {
+    let home = Home::new().await;
+    let token = home.link("iPhone", None).await;
+    let secret = TotpSecret::generate().unwrap();
+    let code = secret.code_at(home.fx.clock.now_unix());
+
+    home.fx
+        .passwords()
+        .set(home.alice, "correct horse battery staple", &secret, &code)
+        .await
+        .unwrap();
+
+    home.assert_dead(&token, "the password changed").await;
+}
+
+#[tokio::test]
+async fn returning_to_the_household_revives_no_link() {
+    let home = Home::new().await;
+    let token = home.link("iPhone", None).await;
+
+    Accounts::new(home.fx.db().clone())
+        .remove_member(home.household, home.alice, home.alice)
+        .await
+        .unwrap();
+    home.fx.member(home.household, home.alice, "member").await;
+
+    home.assert_dead(&token, "left and came back").await;
+}
+
+#[tokio::test]
+async fn access_that_ends_midway_makes_no_password() {
+    let home = Home::new().await;
+    let token = home.link("iPhone", None).await;
+    let (db, alice) = (home.fx.db().clone(), home.alice);
+    *home.modules.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+        let mut tx = db.instance_tx().await.unwrap();
+        sqlx::query("UPDATE core.memberships SET role = 'guest' WHERE account_id = $1")
+            .bind(alice)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }));
+
+    let redeemed = home.setups.redeem(&token).await;
+
+    assert!(matches!(redeemed, Err(DeviceSetupError::Dead)));
+    assert_eq!(home.listed().await, Vec::<uuid::Uuid>::new());
 }
