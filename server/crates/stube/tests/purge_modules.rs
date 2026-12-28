@@ -55,6 +55,9 @@ VALUES (current_setting('stube.household_id')::uuid,
 INSERT INTO content_text (household_id, blob_hash, status, extractor_version, text)
 VALUES (current_setting('stube.household_id')::uuid, decode(repeat('ab', 32), 'hex'), 'text', 1,
         'Zaunpfosten');
+INSERT INTO scan_text (household_id, blob_hash, status, reader_version, step, text)
+VALUES (current_setting('stube.household_id')::uuid, decode(repeat('ab', 32), 'hex'), 'read', 1, 1,
+        'Zaunpfosten');
 ";
 
 /// One row in every table of Photos: a still with its motion clip, in an album. The

@@ -128,8 +128,8 @@ final class StorageFullStop {
 ///
 /// **Progress.** An optional [observer] is told, in order, how the run stands: found and total
 /// items (the total stays unknown until the whole library has been read, and for good when it
-/// could not be), done, skipped, failed, waiting and active items, bytes and, in the last
-/// report, why it stopped. Nothing in a report names an asset.
+/// could not be), the items left (known as soon as the library was listed), done, skipped,
+/// failed, waiting and active items, bytes and, in the last report, why it stopped. Nothing in a report names an asset.
 ///
 /// **Staging directory.** Once the folder is verified and before anything is staged, the run
 /// removes the orphans a dead run left in its own staging directory ([sweepOrphans]); it never
@@ -496,6 +496,13 @@ final class _Session {
   var _plannedUnknownSizes = 0;
   final _parked = <AssetKey, _Item>{};
 
+  // The resources that still have a turn in this run, with the item that has it once one is
+  // queued, and those whose turn is over, however it ended. The library is listed before anything
+  // is read, so what is left is known long before the pass is over.
+  final _open = <AssetKey, _Item?>{};
+  final _over = <AssetKey>{};
+  var _listed = false;
+
   var _uploaded = 0;
   var _skipped = 0;
   var _failed = 0;
@@ -504,7 +511,7 @@ final class _Session {
 
   // Bytes the server confirmed of each item under way, and what the last report said of them: a
   // report is made when they moved by a step, not at every chunk.
-  final _underWay = <AssetKey, int>{};
+  final _underWay = <_Item, int>{};
   var _underWayReported = 0;
 
   bool get _halted => _halt.isCompleted;
@@ -773,12 +780,14 @@ final class _Session {
           ? null
           : DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
       _plan(item);
+      _takeTurn(item);
       if (deadline != null && deadline.isAfter(now)) {
         _setParked(item);
         if (deadline.difference(now) > run.maxInRunWait) {
           // Only the server asks for a wait that long.
           _serverBusy = true;
           _leave(item, deadline);
+          _endTurn(item);
           continue;
         }
         item.notBefore = deadline;
@@ -959,6 +968,19 @@ final class _Session {
           await _room();
           await run.copies.accept(item);
         },
+        onCounted: (due) {
+          if (_observer == null) return;
+          for (final key in due) {
+            _open.putIfAbsent(key, () => null);
+          }
+          _listed = true;
+          _emit();
+        },
+        onPassed: (key, counts) {
+          _already = counts.alreadyBackedUp + counts.adopted;
+          _pass(key);
+          _emit();
+        },
         onUploading: (key) async {
           final row = await run.ledger.asset(key);
           if (row != null) {
@@ -977,6 +999,7 @@ final class _Session {
             _held.add(item);
             _queue.add(item);
             _plan(item);
+            _takeTurn(item);
             _emit();
           }
           _wake.wake();
@@ -986,8 +1009,15 @@ final class _Session {
         case StageNoAccess():
           _stageReason ??= 'no-library-access';
         case StageFinished(:final counts):
-          _already += counts.alreadyBackedUp + counts.adopted;
+          _already = counts.alreadyBackedUp + counts.adopted;
           _discovered = true;
+          // Counted, and gone from the library before their turn came.
+          for (final key in [
+            for (final MapEntry(:key, :value) in _open.entries)
+              if (value == null) key,
+          ]) {
+            _pass(key);
+          }
           // An album that could not be listed is not backed up either.
           if (sharedUnlisted) _stageReason ??= 'waiting-for-original';
           if (counts.waitingForOriginal > 0) {
@@ -999,7 +1029,7 @@ final class _Session {
           }
           _emit();
         case StageStopped(:final reason, :final counts):
-          _already += counts.alreadyBackedUp + counts.adopted;
+          _already = counts.alreadyBackedUp + counts.adopted;
           switch (reason) {
             case StageStopReason.waitingForSpace:
               _stageReason ??= 'waiting-for-space';
@@ -1021,7 +1051,9 @@ final class _Session {
     } on Object catch (error, stack) {
       _fail(error, stack);
     } finally {
+      // Without a listing, what an earlier run left is all there is.
       _producerDone = true;
+      _emit();
       _wake.wake();
     }
   }
@@ -1239,6 +1271,7 @@ final class _Session {
     _queue.remove(item);
     _unplan(item);
     _unpark(item);
+    _endTurn(item);
     if (_held.remove(item)) _wake.wake();
   }
 
@@ -1317,6 +1350,7 @@ final class _Session {
         await run.ledger.deferItem(item.key, at, ifGeneration: generation);
     if (!kept) {
       _unplan(item);
+      _endTurn(item);
       if (_held.remove(item)) _wake.wake();
       return;
     }
@@ -1334,6 +1368,7 @@ final class _Session {
       return;
     }
     _leave(item, at);
+    _endTurn(item);
     if (tooBusy) _stopWith('server-busy');
     if (_held.remove(item)) _wake.wake();
   }
@@ -1366,17 +1401,52 @@ final class _Session {
     }
   }
 
+  void _takeTurn(_Item item) {
+    if (_observer == null) return;
+    _over.remove(item.key);
+    _open[item.key] = item;
+  }
+
+  // An item that was replaced meanwhile does not end the turn of the one that replaced it.
+  void _endTurn(_Item item) {
+    if (identical(_open[item.key], item)) _close(item.key);
+  }
+
+  void _pass(AssetKey key) {
+    if (_open.containsKey(key) && _open[key] == null) _close(key);
+  }
+
+  void _close(AssetKey key) {
+    _open.remove(key);
+    _over.add(key);
+  }
+
+  // Whether nothing moves until the server's wait for one of the parked items ends: the
+  // lookahead is full of them, so the pass stands still too.
+  bool get _allParked =>
+      !_discovered &&
+      _active.isEmpty &&
+      _parked.isNotEmpty &&
+      _held.length >= run.stagedAhead &&
+      _queue.every((item) => identical(_parked[item.key], item));
+
   // The server confirmed [bytes] of [item]. The item may be over already (a late report of a
   // cancelled request), and then nothing is kept.
   void _movedOn(_Item item, int bytes) {
-    final known = _underWay.containsKey(item.key);
+    final known = _underWay.containsKey(item);
     if (_observer == null || _halted || !known) return;
-    _underWay[item.key] = bytes;
+    _underWay[item] = bytes;
     if ((_underWayTotal - _underWayReported).abs() >= run.progressStep) _emit();
   }
 
   int get _underWayTotal =>
       _underWay.values.fold(0, (sum, bytes) => sum + bytes);
+
+  // How much of the items under way is sent, in items.
+  double get _underWayShare => _underWay.entries.fold(0, (sum, e) {
+    final size = e.key.row.size ?? 0;
+    return size <= 0 ? sum : sum + (e.value / size).clamp(0, 1);
+  });
 
   void _setParked(_Item item) {
     if (_observer != null) _parked[item.key] = item;
@@ -1405,8 +1475,11 @@ final class _Session {
       itemsFailed: _failed,
       itemsWaiting: _parked.length,
       itemsActive: _active.length,
-      alreadyBackedUp: _discovered ? _already : null,
-      holding: last ? null : _holding,
+      itemsLeft: _listed || _producerDone ? _open.length : null,
+      itemsOver: _over.length,
+      activeShare: last ? 0 : _underWayShare,
+      alreadyBackedUp: _listed ? _already : null,
+      holding: last ? null : _holding ?? (_allParked ? 'server-busy' : null),
       bytesDone: _bytes,
       bytesActive: last ? 0 : _underWayTotal,
       bytesTotal: _discovered && _plannedUnknownSizes == 0
@@ -1432,10 +1505,10 @@ final class _Session {
     _queue.remove(item);
     _unpark(item);
     late final Future<void> turn;
-    _underWay[item.key] = 0;
+    _underWay[item] = 0;
     turn = _upload(item).whenComplete(() {
       _active.remove(turn);
-      _underWay.remove(item.key);
+      _underWay.remove(item);
       _emit();
       _wake.wake();
     });
@@ -1466,6 +1539,7 @@ final class _Session {
           confirmed =
               hash != null && (given?.present.containsKey(hash) ?? false);
           _uploaded++;
+          _endTurn(item);
           _bytes += item.row.size ?? 0;
           if (_paused && _storage == null) {
             // The store took a file: the pause is over, unless a 507 of this run says it is
@@ -1501,6 +1575,7 @@ final class _Session {
           _stopWith('storage-full');
         case ItemSkipped():
           _skipped++;
+          _endTurn(item);
         case ItemSignInRequired():
           _stopWith('sign-in-required');
         case ItemAccessDenied():
@@ -1509,12 +1584,15 @@ final class _Session {
           _stopWith(reason);
         case ItemFailed():
           _failed++;
+          _endTurn(item);
         case ItemRestage() || ItemStale() || ItemNotReady():
           // Not this run's work any more (replaced, released, not there).
           _unplan(item);
+          _endTurn(item);
         case ItemHandedOver(:final full, :final stop):
           // With the system now. When it takes no more, nothing further is staged or started.
           _unplan(item);
+          _endTurn(item);
           if (full) _systemFull = true;
           if (stop != null) _stopWith(stop);
         case ItemCancelled():

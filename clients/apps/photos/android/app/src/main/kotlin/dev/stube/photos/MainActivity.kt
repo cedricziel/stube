@@ -61,6 +61,8 @@ class MainActivity : FlutterActivity() {
                             total = call.argument<Int>("total"),
                             bytes = call.argument<Number>("bytes")?.toLong() ?: 0,
                             bytesTotal = call.argument<Number>("bytesTotal")?.toLong(),
+                            words = call.argument<String>("words"),
+                            bar = call.argument<Int>("bar"),
                         ),
                     )
                     result.success(null)

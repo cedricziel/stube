@@ -3,7 +3,7 @@ import 'package:stube_api/stube_api.dart';
 
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
-import 'guarded_transport.dart';
+import 'household_request.dart';
 import 'notifications_source.dart';
 
 /// The notification list of one account session, over `/api/v1/notifications`.

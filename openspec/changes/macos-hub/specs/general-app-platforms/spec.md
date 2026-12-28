@@ -52,5 +52,5 @@ The signing workflow SHALL distribute the arm64-only macOS Runner as a signed in
 
 #### Scenario: Refuse the wrong platform or missing signature
 
-- **WHEN** the app targets iOS, includes an Intel executable slice, lacks its Mac sandbox or fails signature verification
+- **WHEN** the app targets iOS, includes an Intel executable slice, lacks its Mac sandbox, lacks the associated domain of the sign-in callback or fails signature verification
 - **THEN** the workflow stops before upload and leaves the existing builds available

@@ -98,6 +98,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     this.onBadge,
     this.onClose,
     this.onToast,
+    this.openModule,
     this.resolveObjects,
     this.saveObject,
     this.folderArchives = false,
@@ -131,6 +132,10 @@ final class ModuleWebViewHost extends ChangeNotifier {
   /// `ctx.toast`: shows the message as a transient notice, for example with
   /// `showStubeToast`; null answers it `unavailable`, so nothing is hidden.
   final void Function(String message, ToastKind kind)? onToast;
+
+  /// `ctx.openModule`; null or false answers it `unavailable`
+  /// (see [ModuleBridgeHandlers.onOpenModule]).
+  final bool Function(String moduleId, String? path)? openModule;
 
   /// Looks up the objects among the ids that the household can see, as
   /// `POST /objects/resolve` does (`resolveObjects`); null answers
@@ -402,6 +407,9 @@ final class ModuleWebViewHost extends ChangeNotifier {
         onOpenObject: resolveObjects == null
             ? null
             : (id) => _openObject(run, id),
+        onOpenModule: openModule == null
+            ? null
+            : (id, path) => _live(run) && openModule!(id, path),
         onSaveObject: saveObject == null ? null : (id) => _saveObject(run, id),
         onProgress: progress == null
             ? null

@@ -87,13 +87,31 @@ calendar:write for import. Every member can see the shared event.
 
 ## Connect a test account
 
-Use HTTPS and a separate household member account for each client. In
-**Settings → App passwords and tokens → Create app password**, select only
-**Calendar** and create a different password for each device. Use the
-member's username and this password in the client's CalDAV account setup.
-Start at the server's HTTPS address or specify `/dav/calendar/` with the
-trailing slash. Select **Household**. Leave the personal calendar as the
-default and decline any prompt to merge or upload existing calendars.
+Use HTTPS and a separate household member account for each client.
+
+1. Open **Calendar** on the web or in Hub and choose **Connect a phone**. The
+   page shows the server address, which ends in `/dav/calendar/`, and the
+   username.
+2. Choose **Create app password** and name the phone. The password opens
+   Calendar only and is shown once. The server may ask for a new sign-in first.
+   Create one password for each phone.
+3. Add the account on the phone.
+   - **iPhone:** open **Settings → Apps → Calendar → Calendar Accounts → Add
+     Account → Add Other Account → Add CalDAV Account**. Before iOS 18,
+     start at **Settings → Calendar → Accounts**.
+   - **Mac:** open **System Settings → Internet Accounts → Add Account → Add
+     Other Account → CalDAV account**. If the Mac asks for an account type,
+     choose **Manual**.
+   - **Android:** Android has no CalDAV account of its own. Install an app
+     that syncs CalDAV and add the account there.
+4. Enter the server address, username and app password. Select **Household**.
+   Leave the personal calendar as the default and decline any prompt to merge
+   or upload existing calendars.
+
+**Connected phones** on the same page lists each password with its last use.
+**Disconnect** asks first and then revokes one, for example after a lost phone.
+It names any other app that the password also opens. If an older Hub
+cannot open the page, use **Settings → App passwords and tokens** on the web.
 
 Discovery and collection refresh use CalDAV protocol requests. Their
 `ParityExemption` covers client negotiation only. Event content has the

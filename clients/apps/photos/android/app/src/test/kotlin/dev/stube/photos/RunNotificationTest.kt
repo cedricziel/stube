@@ -19,7 +19,7 @@ class RunNotificationTest {
     fun `two runs have one short count, and each its own in the text below`() {
         val text = RunNotification.text(mapOf("backup" to at(4, 6), "share" to at(1, 2)))
         assertEquals("Backing up and sharing", text.title)
-        assertEquals("5 of 8", text.count)
+        assertEquals("3 left", text.count)
         assertEquals("Backup: 4 of 6 · Shared: 1 of 2", text.detail)
         assertNull(text.bar)
     }
@@ -28,7 +28,7 @@ class RunNotificationTest {
     fun `with a total unknown the short count says how many are done`() {
         val text = RunNotification.text(mapOf("backup" to at(4, null), "share" to at(1, 2)))
         assertEquals("5 done", text.count)
-        assertEquals("Backup: 4 done so far · Shared: 1 of 2", text.detail)
+        assertEquals("Backup: Starting · Shared: 1 of 2", text.detail)
     }
 
     @Test
@@ -43,6 +43,26 @@ class RunNotificationTest {
         assertEquals(RunNotification.Bar(6, 4), RunNotification.text(mapOf("backup" to at(4, 6))).bar)
         val unknown = RunNotification.text(mapOf("backup" to at(3, null)))
         assertNull(unknown.bar)
-        assertEquals("3 done so far", unknown.count)
+        assertEquals("Starting", unknown.count)
+    }
+
+    @Test
+    fun `a backup says its own words and its bar moves by them`() {
+        val run = RunNotification.Reading(12, 300, words = "288 left", bar = 41_000)
+        val text = RunNotification.text(mapOf("backup" to run))
+        assertEquals("Backing up your photos", text.title)
+        assertEquals("288 left", text.count)
+        assertEquals(RunNotification.Bar(1_000_000, 41_000), text.bar)
+        val both = RunNotification.text(mapOf("backup" to run, "share" to at(1, 2)))
+        assertEquals("289 left", both.count)
+        assertEquals("Backup: 288 left · Shared: 1 of 2", both.detail)
+    }
+
+    @Test
+    fun `a backup that waits before it is counted has words and no bar`() {
+        val run = RunNotification.Reading(0, null, words = "Waiting for Wi-Fi")
+        val text = RunNotification.text(mapOf("backup" to run))
+        assertEquals("Waiting for Wi-Fi", text.count)
+        assertNull(text.bar)
     }
 }

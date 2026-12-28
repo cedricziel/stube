@@ -89,11 +89,12 @@ final class ContinuedRun {
   private var waiting: [(Bool) -> Void] = []
 
   private struct Shown {
-    var done: Int
-    var total: Int?
-    var bytes: Int
-    var bytesTotal: Int?
+    var words: String
+    var bar: Int?
   }
+
+  /// What a full bar counts. It never changes, so the bar does not jump when more becomes known.
+  static let barSteps: Int64 = 1_000_000
 
   /// Called whenever the system takes the task back, in front of the person or not: Dart ends the run
   /// only when the app is out of sight, and says that leaving it ends the run from then on.
@@ -124,6 +125,8 @@ final class ContinuedRun {
       if task != nil { answer(true) } else { waiting.append(answer) }
       return
     }
+    // What a run the system did not hold said is not this one's.
+    shown = nil
     let id = makeIdentifier()
     let registered = scheduler.register(identifier: id) { [weak self] task in
       self?.onMain { self?.started(task, identifier: id) }
@@ -159,15 +162,15 @@ final class ContinuedRun {
       guard let self, let task else { return }
       self.onMain { self.expired(task) }
     }
-    task.updateTitle(Self.title, subtitle: Self.startingSubtitle)
-    if let shown { apply(shown, to: task) }
+    apply(shown ?? Shown(words: Self.startingSubtitle, bar: nil), to: task)
     answerWaiting(true)
   }
 
-  /// How far the run is. [total] is nil while it is not known. [bytes] of [bytesTotal] moves inside an
-  /// item too, so the system sees progress while one large item goes.
-  func show(done: Int, total: Int?, bytes: Int = 0, bytesTotal: Int? = nil) {
-    let now = Shown(done: done, total: total, bytes: bytes, bytesTotal: bytesTotal)
+  /// How far the run is, in the words Dart made: how many items are left, or what the run waits for.
+  /// [bar] is of [barSteps] and nil while it is not known. It moves inside an item too, so the system
+  /// sees progress while one large item goes. What is said before the system started the task is kept.
+  func show(words: String, bar: Int?) {
+    let now = Shown(words: words, bar: bar)
     shown = now
     guard let task else { return }
     apply(now, to: task)
@@ -204,26 +207,11 @@ final class ContinuedRun {
   }
 
   private func apply(_ shown: Shown, to task: ContinuedTaskHandle) {
-    let done = shown.done
-    let words: String
-    if let total = shown.total, total > 0 {
-      words = "\(min(done, total)) of \(total)"
-    } else {
-      words = done == 0 ? Self.startingSubtitle : "\(done) so far"
+    task.progress.totalUnitCount = Self.barSteps
+    if let bar = shown.bar {
+      task.progress.completedUnitCount = min(max(Int64(bar), 0), Self.barSteps)
     }
-    if let bytesTotal = shown.bytesTotal, bytesTotal > 0 {
-      // Inside an item the bytes move, so one large video is not a task that appears stalled.
-      task.progress.totalUnitCount = Int64(bytesTotal)
-      task.progress.completedUnitCount = Int64(min(max(shown.bytes, 0), bytesTotal))
-    } else if let total = shown.total, total > 0 {
-      task.progress.totalUnitCount = Int64(total)
-      task.progress.completedUnitCount = Int64(min(done, total))
-    } else {
-      // The system must hear that something moves; without a total there is no honest fraction.
-      task.progress.totalUnitCount = Int64(done) + 1
-      task.progress.completedUnitCount = Int64(done)
-    }
-    task.updateTitle(Self.title, subtitle: words)
+    task.updateTitle(Self.title, subtitle: shown.words)
   }
 
   private func expired(_ expired: ContinuedTaskHandle) {
@@ -256,8 +244,8 @@ enum ContinuedRunChannel {
         run.hold { result($0) }
       case "show":
         run.show(
-          done: arguments?["done"] as? Int ?? 0, total: arguments?["total"] as? Int,
-          bytes: arguments?["bytes"] as? Int ?? 0, bytesTotal: arguments?["bytesTotal"] as? Int)
+          words: arguments?["words"] as? String ?? ContinuedRun.startingSubtitle,
+          bar: arguments?["bar"] as? Int)
         result(nil)
       case "release":
         run.release()

@@ -11,3 +11,5 @@
 - [x] 2.1 Fail `test_signing_workflow_testflight_request_check` for the Mac choice and `test_mac_testflight_dispatch` for platform routing. Fail `test_mac_build_number_continues_across_version_bumps` before removing the version filter. Add the signed native build, internal upload and operator instructions.
 - [x] 2.2 Fail `test_apple_silicon_only` before limiting the Mac archive to arm64 and checking the exported executable.
 - [ ] 2.3 Run the Fastlane tests, strict spec validation, disposable verify and required CI. Verify native build and record App Store Connect processing separately.
+- [x] 2.4 Fail `the_signed_mac_app_claims_the_callback_domain`, `test_mac_lane_signs_and_verifies_the_sign_in_domain` and `test_native_signed_hub_only` before the signed Mac app claims the callback domain. Without it macOS ends every sign-in at once.
+- [ ] 2.5 Sign in from the next internal TestFlight build on a real Mac and record the macOS version.
