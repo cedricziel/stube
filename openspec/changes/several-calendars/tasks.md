@@ -8,7 +8,8 @@ skill, and passes every applicable required CI check. A group that changes the A
 The import pull requests of `member-calendars` (groups 14 to 16) are merged first. Groups
 1 to 3 ship in one release, so that no calendar can be made whose owner cannot leave
 cleanly. Groups 8 to 11 ship in one release, so that sharing, its screens and the phone
-agree and nobody loses a shared calendar when its owner leaves.
+agree and nobody loses a shared calendar when its owner leaves. What an export of a guest
+leaves out is in group 8, the first that makes a share possible.
 
 ## 1. Add a calendar
 
@@ -36,7 +37,7 @@ like Private.
 
 - [ ] 3.1 Start with `deleted_calendar_is_unknown_everywhere`, `restored_calendar_keeps_ids_and_etags`, `only_the_owner_deletes_or_restores`, `delete_calendar_parity`, `retried_deletion_answers_once` and `standing_approval_cannot_delete_a_calendar`. Add `DELETE`, `restore`, `deleted=true` and the tools.
 - [ ] 3.2 Start with `calendar_is_gone_after_30_days`, `returning_owner_finds_added_calendars`, `deleted_account_leaves_no_added_calendar` and `added_calendars_wait_for_a_guest`. Extend the subscriber and the daily job.
-- [ ] 3.3 Start with `account_export_holds_my_added_calendars`, also for a guest.
+- [ ] 3.3 Start with `account_export_holds_my_added_calendars`, also for a guest. Nobody else can view an added calendar yet. Group 8 adds the rule for shared ones.
 - [ ] 3.4 Start with the tests of the dialogs for leaving a household, removing a member and deleting an account, each "says that calendars only … can see are deleted", in `web/system` and in Hub. Add the sentences of design decision 7 for calendars that nobody else sees, without a name or a number.
 - [ ] 3.5 Start with "says how many events go and that they can come back" and "restores a calendar". Add the question and **Deleted calendars** to the screens.
 
@@ -74,12 +75,13 @@ About 490 lines. A person sees how full a day is.
 
 ## 8. Share a calendar over the API and through an assistant
 
-About 480 lines. A person can let a chosen member or the household see or change a calendar.
+About 550 lines, in two pull requests if it grows: 8.4 comes first. A person can let a chosen member or the household see or change a calendar.
 The screens follow in group 9.
 
 - [ ] 8.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `editor_cannot_share_or_rename`, `viewer_cannot_change_an_event`, `private_and_household_cannot_be_shared` and `share_moves_the_epoch`. Add the share roles, the resolver for `calendar/added`, `seen_by`, owner and people in the list, and 403 for a write to a "can see" calendar.
 - [ ] 8.2 Start with `ended_share_answers_like_an_unknown_calendar`, over REST, MCP and CalDAV in one test, and `ended_share_refuses_a_stored_answer`.
-- [ ] 8.3 Start with `calendar_share_parity`, `calendar_share_needs_calendar_write`, `share_question_names_the_person_or_household` and `files_sharing_tools_are_unchanged`. Let the four core tools accept an added calendar and the household. Amend the sharing spec of `authorization`.
+- [ ] 8.3 Start with `calendar_share_parity`, `calendar_share_needs_calendar_write`, `share_question_names_the_person_or_household`, which fails when the number of events, the events marked private or the people who join later are missing or stand after a name, `share_question_without_a_count_says_all_its_events`, `share_question_shows_an_instruction_as_a_name` and `files_share_question_is_unchanged`, byte for byte. Let the four core tools accept an added calendar and the household. Amend the sharing spec of `authorization`.
+- [ ] 8.4 Start with `guest_export_leaves_out_a_shared_calendar`: the owner becomes a guest, an editor adds an event, and the account export holds neither the events nor the name, also when it was asked for before. As a member again the owner gets it. Decide when the job reads.
 
 ## 9. Share a calendar on web and in Hub
 

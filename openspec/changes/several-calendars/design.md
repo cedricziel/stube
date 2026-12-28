@@ -179,9 +179,25 @@ the owner and `people` without a list, as in albums.
 The MCP tools `core_share`, `core_update_share`, `core_unshare` and `core_list_shares`
 accept `stube:calendar:added:…` and, for it, the household as subject. They need
 `calendar:write` or `calendar:read` in the current approval, as they need Files' today,
-and ask each time, also under a standing approval. Their question holds IDs and roles
-only. For any object it now also says the person's name, or "everyone in the household
-except guests". A name there is cut and cleaned as other names in questions are.
+and ask each time, also under a standing approval.
+
+For Files and every other object their question stays as it is, byte for byte: IDs and
+roles. For a calendar the server adds what the screen says, in this order:
+
+1. The consequences, as fixed text: how many events become visible or can be changed, and
+   that events marked private are among them. For the household also that people who join
+   later see them. When the number cannot be read, it says "all its events". A smaller
+   role or the end of a share needs none of this, and its question stays as for Files.
+2. Who gains it. For the household that is the fixed sentence "everyone in the household
+   except guests". For a person it is the ID, which the server has checked, then the name
+   that belongs to it, in quotes and with the words "a name that this person chose".
+
+Everything that a person wrote stands after the fixed text, so an app that cuts a question
+still shows the consequences. The name is cleaned and cut as other names in questions are.
+The title of the calendar is not in the question.
+
+A display name can read like an instruction. It is therefore shown as somebody's words and
+never as part of the question.
 
 Alternative: sharing routes and tools in Calendar. They would be a second way to change
 access, without the core's events, version check and panel.
@@ -223,7 +239,8 @@ A guest keeps Private, as today, and none of the added ones. The engine enforces
 for albums. The alternative, letting a guest keep what they own, would show a guest
 every event that the others add to it. Two owner relations could separate the cases, at
 the cost of a second rule beside the engine. A guest's account export still contains the
-added calendars that only they saw, so nothing of theirs is locked away.
+added calendars that nobody else can view, so nothing of theirs is locked away. One that
+others can view is left out as a whole, see decision 10.
 
 A calendar without an owner can be taken over: "Take over this calendar" makes the
 caller its owner. Anyone who can change it can do that. When nobody can change it,
@@ -313,8 +330,14 @@ Move. **Save as a file** stays: who can read can take a copy.
 | Export | Contains |
 | --- | --- |
 | One calendar, `GET /calendars/{id}/export` | Any calendar that the caller can see |
-| Account | Private, and the added calendars that the account owns and has not deleted, shared or not |
+| Account | Private, and the added calendars that the account owns and has not deleted. For a member they are in it shared or not. For a guest only those that nobody else can view |
 | Household | Household, and added calendars that the whole household can see |
+
+While an owner is a guest, others can go on adding events to a calendar that they share.
+Its archive would show the guest what the guest cannot read in Stube. So for a guest such a
+calendar is left out with its events and its `calendar.json`, and nothing names it. The job
+decides this from the role and the relations at the moment when it reads the calendar, not
+when the export was asked for. This rule is there before the first share is possible.
 
 Added ones are in `calendar/added/<uuid>/`, one file for each event as stored, and
 `calendar.json` with name and colour. The fixed note of the household export now says
