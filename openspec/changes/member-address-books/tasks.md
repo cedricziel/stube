@@ -19,8 +19,8 @@ Requires: member-calendars group 1 ("Accept ordinary events from a phone")
 
 About 380 lines. A person sees on web and in Hub everything a phone saved.
 
-- [ ] 2.1 Start with "shows every field of a contact", "finds a contact by email" and "clears details on denial", at 360 pixels and with an axe check. Add the contact page.
-- [ ] 2.2 Start with the Hub test "shows a whole contact inside Hub". Update `docs/household-contacts.md` and the `stube-ui` skill.
+- [x] 2.1 Start with "shows every field of a contact", "finds a contact by email" and "clears details on denial", at 360 pixels and with an axe check. Add the contact page.
+- [x] 2.2 Start with the Hub test "shows a whole contact inside Hub". Let a number and an address leave Hub for the app that calls or writes. Update `docs/household-contacts.md` and the `stube-ui` skill.
 
 ## 3. Show the photo
 
