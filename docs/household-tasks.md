@@ -17,7 +17,7 @@ Changes appear when you return to the window or select **Refresh**. If a reply i
 
 ## Correct or remove a task
 
-These steps are for the web. Stube Hub does not offer them yet.
+These steps are for the web. For Stube Hub, see [Use Tasks in Stube Hub](#use-tasks-in-stube-hub).
 
 - To fix a mistake, select the **…** button beside a task (**Edit** and the task’s name). Change the name and select **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
 - To remove a task, open it the same way and select **Delete**. **Undo delete** puts it back where it was.
@@ -43,9 +43,11 @@ On a server with named lists, choose a list at the top. Existing shopping items 
 - Tap **New list**, enter up to 80 characters and tap **Create**. Use **Rename** and **Save** to change the selected list’s name.
 - Enter a task and tap **Add**. Tap **Done** to move it to **Completed** below the open and weekly tasks. Tap **Undo** to return it to its original position.
 - For a weekly task, enter the task, select **Repeat weekly**, tap **Choose first due date**, pick a day and choose **Assigned to**. The date is shown in your device’s language. Tap **Add**. The next task starts without a repeat schedule. Tap **Complete** beside a weekly task to see its next date.
+- To fix a mistake, tap **…** beside a task, change it and tap **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
+- A server without corrections shows no **…** buttons.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
 - If Hub cannot refresh, for example without a connection, the last tasks stay on screen with **Could not refresh. These tasks may be out of date.** Tap **Retry** when you are back online. If your access ends, the tasks are removed.
 
 For a device check, use distinct members on two phones. Create a list called Home, add Milk, then select Home on the other phone and mark Milk done. Refresh the first and confirm **Undo**. Assign Bins to Sam for 2026-12-29 in Home. Rename Home to Household, refresh the second phone and complete Bins there. Check that both show Sam and 2027-01-05 after refresh. Remove the second account’s access and refresh there. Check that names and items disappear. Compare with the web list and authorized Tasks tools for the first member. Record the device versions and results separately.
 
-From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart` for the native Hub check. It uses the real module shell and a simulated server, including lost responses, a stale purchase and revoked access. The two-phone check above still needs physical devices.
+From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tasks_corrections_test.dart` for the native Hub checks. It uses the real module shell and a simulated server, including lost responses, a stale purchase and revoked access. The two-phone check above still needs physical devices.
