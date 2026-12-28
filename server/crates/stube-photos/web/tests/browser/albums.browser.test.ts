@@ -228,7 +228,6 @@ describe("Albums at desktop width", () => {
       expect(document.querySelector("dialog[open]")).not.toBeNull();
     });
     const active = timeline()?.getAttribute("aria-activedescendant");
-    const fetched = requests.length;
 
     ctx.navigate("/albums");
 
@@ -241,7 +240,11 @@ describe("Albums at desktop width", () => {
     await waitFor(() => {
       expect(region?.contains(document.activeElement)).toBe(true);
     });
+    // The closed viewer may have asked for its picture late; only the key's requests count.
+    await settled();
+    const fetched = requests.length;
     await userEvent.keyboard("{ArrowRight}");
+    await settled();
     expect(timeline()?.getAttribute("aria-activedescendant")).toBe(active);
     expect(requests.slice(fetched).filter((path) => path.includes("/assets/"))).toEqual([]);
     // Back from the page's first control is the sidebar.

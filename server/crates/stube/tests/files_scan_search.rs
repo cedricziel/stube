@@ -335,7 +335,8 @@ async fn an_index_backlog_does_not_keep_erased_words() {
                 'default', 'files.index', 'files', \
                 jsonb_build_object('id', 'stube:files:file:' || id, 'revision', version), \
                 'scheduled', 'node:' || id \
-         FROM m_files.nodes WHERE kind = 'file'",
+         FROM m_files.nodes WHERE kind = 'file' \
+         ON CONFLICT DO NOTHING",
     )
     .execute(&mut db)
     .await
