@@ -11,16 +11,20 @@ const ACCOUNTS = [
   ["carddav", "CardDAV"],
 ] as const;
 
+/** The kind of phone account behind `protocols`, if a phone can sync them. */
+export const phoneAccount = (
+  protocols: readonly string[],
+): PhoneApp["account"] | undefined =>
+  ACCOUNTS.find(([protocol]) => protocols.includes(protocol))?.[1];
+
 /** The app `id` as a phone sees it; null when the server offers no phone account for it. */
 export function phoneApp(
   discovery: Discovery,
   id: string | null,
 ): PhoneApp | null {
   const module = discovery.modules?.find((m) => m.id === id);
-  const found = ACCOUNTS.find(([protocol]) =>
-    module?.protocols.includes(protocol),
-  );
-  return module && found ? { id: module.id, account: found[1] } : null;
+  const account = phoneAccount(module?.protocols ?? []);
+  return module && account ? { id: module.id, account } : null;
 }
 
 /** Where a client of `app` signs in. The CalDAV and CardDAV routes end in a slash. */
@@ -32,14 +36,19 @@ export function serverUrl(discovery: Discovery, app: string): string {
 
 const LOOPBACK = /^(localhost|.+\.localhost|127\..+|\[::1\]|0\.0\.0\.0)$/;
 
-/** Whether, and from where, a phone can use the address `server`. */
-export function reach(server: string): string {
+/** Why a phone cannot use the address `server`, if so. */
+export function unusable(server: string): string | null {
   const { protocol, hostname } = new URL(server);
-  const reason = LOOPBACK.test(hostname)
+  return LOOPBACK.test(hostname)
     ? "it only works on the server itself"
     : protocol !== "https:"
       ? "it does not start with https"
       : null;
+}
+
+/** Whether, and from where, a phone can use the address `server`. */
+export function reach(server: string): string {
+  const reason = unusable(server);
   return reason === null
     ? "The phone must be able to reach this address, also away from home."
     : `A phone cannot use this address, because ${reason}. The person who runs this server can change it.`;
@@ -54,3 +63,14 @@ export function thisDevice(): Device {
   // An iPad calls itself a Mac, but only the iPad has a touch screen.
   return platform.startsWith("Mac") && maxTouchPoints < 2 ? "mac" : "iphone";
 }
+
+/** Whether this device can install the setup file. */
+export const isApple = (): boolean => /^(Mac|iP)/.test(navigator.platform);
+
+/** What to call this Apple device until its owner says otherwise. */
+export const deviceName = (): string =>
+  thisDevice() === "mac"
+    ? "Mac"
+    : navigator.platform.startsWith("iPhone")
+      ? "iPhone"
+      : "iPad";

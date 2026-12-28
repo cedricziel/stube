@@ -178,7 +178,7 @@ Each setup SHALL appear in the existing list under the name of its device, with 
 
 ### Requirement: Set up this device
 
-The connect page SHALL offer **Set up this device** first, on the web and in Hub, and keep the manual values below. It SHALL say what is added, that Photos and Files use their own apps, that the device will call the file unsigned and why, and how to remove the setup.
+The connect page SHALL offer **Set up this device** first, on the web and in Hub, and keep the manual values below. It SHALL say what is added and that Photos and Files use their own apps. The setup page SHALL say before the download that the device will call the file unsigned and why, and how to remove the setup.
 
 #### Scenario: On the web
 

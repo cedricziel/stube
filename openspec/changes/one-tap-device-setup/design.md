@@ -98,7 +98,7 @@ Requests with a dead link count per client address, 20 in 15 minutes, as for inv
 
 ### D10. The page in the web and in Hub
 
-One button **Set up this device** opens one short form: the device's name and the apps, all chosen at first. `GET /household/modules` already names the enabled apps with their protocols. Above the form: it adds Calendar and Contacts to the device's own apps, and Photos and Files use their own Stube apps.
+One button **Set up this device** opens one short form: the device's name and the apps, all chosen at first. `GET /household/modules` already names the enabled apps with their protocols. Above the form: it adds Calendar and Contacts to the device's own apps, and Photos and Files use their own Stube apps. The form itself says to use Safari and to remove accounts that were added by hand first, because the link is made only after that. It reads the list of passwords when it opens, and allows one link until the person comes back to the page.
 
 The page also says before the download that the device shows the file as "Unsigned" (a Mac may word it differently), because the home server has no certificate that Apple knows, and that the person should check that the server address is theirs.
 

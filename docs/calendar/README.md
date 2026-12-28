@@ -268,6 +268,44 @@ calendar:write for import and deletion. Every member can see the shared event.
 
 Your server needs HTTPS. Each person connects with their own account.
 
+### Set up an iPhone, iPad or Mac
+
+No one has tried this on a real device yet. The words on your device can differ. If a
+step fails, connect by hand as described below.
+
+If you added Calendar or Contacts of this household to the device by hand before, remove
+those accounts from the device first. Otherwise you see everything twice.
+
+1. On the device itself, open **Calendar** on the web in Safari, choose **Connect a phone**
+   and then **Set up this device**.
+2. Check the device name and the apps. Calendar and Contacts are both selected. The server may
+   ask for a new sign-in first. If the name is already connected, the setup replaces that
+   connection as soon as the device uses the new one. A connection that also opens an app
+   you did not choose stays. You can disconnect it in **Connected phones**.
+3. The next page names the server, the account and the device. Check that the account is
+   yours. With someone else's link, what you add to your calendar and contacts goes to
+   them. Choose **Download setup file**. The link works once and for 10 minutes. It also
+   ends when you sign out of Stube or change your password. If no file arrives, choose
+   **No file arrived** on the same page.
+4. Install the file:
+   - **iPhone or iPad:** open **Settings** and tap the downloaded profile, or look under
+     **General → VPN & Device Management**. Tap **Install** within 8 minutes, or the
+     device deletes the file.
+   - **Mac:** open the file, then **System Settings → General → Device Management**, and
+     install the profile. Then delete `stube.mobileconfig` from **Downloads**. It holds a
+     readable password for the apps you chose.
+
+The device calls the file unsigned, because a home server has no certificate that Apple
+knows. Check that the server address in it is yours. Photos and Files are not part of
+the setup: they have their own Stube apps.
+
+To remove the setup, remove the profile in the same place on the device. Its accounts and
+their data leave the device with it. To stop a device that you do not have, choose
+**Disconnect** in **Connected phones**. It then gets no new data, but what it already
+downloaded stays until the profile is removed.
+
+### Connect by hand
+
 1. Open **Calendar** on the web or in Hub and choose **Connect a phone**. The
    page shows the server address, which ends in `/dav/calendar/`, and the
    username.

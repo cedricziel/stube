@@ -215,6 +215,14 @@ curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login/federated/u
 curl -s -D "$work/h" -o /dev/null "http://127.0.0.1:$port/account/link/idp"
 grep -qi '^location: /login' "$work/h"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/identity-providers" | grep -q '^401$'
+# A device setup link needs an account; the page behind it is the same for everyone, and a
+# wrong token gets a page and no file.
+curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/api/v1/me/device-setups" | grep -q '^401$'
+curl -sf "http://127.0.0.1:$port/device-setup" | grep -q '/static/device-setup.js'
+curl -sf "http://127.0.0.1:$port/static/device-setup.js" | grep -q 'replaceState'
+curl -s -D "$work/device-setup-headers" -o /dev/null -X POST -H "Origin: http://127.0.0.1:$port" -d token=wrong "http://127.0.0.1:$port/device-setup"
+head -n1 "$work/device-setup-headers" | grep -q ' 404'
+grep -qi '^content-type: text/html' "$work/device-setup-headers"
 # Listing accounts, and making or revoking a recovery link, needs an instance administrator.
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/accounts" | grep -q '^401$'
 for method in POST DELETE; do
