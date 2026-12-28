@@ -114,6 +114,15 @@ The web shell, the share page and the mobile General app SHALL implement every `
 - **WHEN** a module opens the id of a file the member may not view
 - **THEN** no window opens and a toast says the item was not found
 
+### Requirement: A host may offer a playable address
+
+`ctx.api.streamUrl(path)` MAY be present from contract 1.5.0, for a host whose media elements cannot send the session's credential themselves. It SHALL answer a URL a media element can play that same-origin path from in ranges, or `undefined` where it has none. A host whose `mediaUrl` already authorizes SHALL leave it out, and a bundle SHALL keep working without it.
+
+#### Scenario: A host without the member
+
+- **WHEN** a bundle plays a file in a host without `ctx.api.streamUrl`
+- **THEN** it behaves as it did before 1.5.0
+
 ### Requirement: A host may offer to save an object's file
 
 `ctx.objects.save(idOrRef)` MAY be present from contract 1.2.0. A host with it SHALL take only the object's global id, read the bytes itself with the person's session, let the person choose where to save them, and resolve `{ saved: boolean }`, false on cancel. A host without a place to save SHALL leave it out. From 1.4.0 a host that can save folder ZIPs MAY set `ctx.objects.folderArchives` to true. A bundle SHALL pass a folder ID to save only when this flag is true.

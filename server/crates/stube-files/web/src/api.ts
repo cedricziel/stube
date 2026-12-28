@@ -493,14 +493,19 @@ export async function fileContent(
   });
 }
 
+/** The content route of a file, as `ctx.api` takes it. */
+export function fileContentPath(id: string, inline: boolean): string {
+  const query = inline ? "?disposition=inline" : "";
+  return `${BASE}/files/${pathId(id)}/content${query}`;
+}
+
 /** Same-origin URL for a native image, audio or video element. */
 export function fileContentUrl(
   api: ApiAccess,
   id: string,
   inline: boolean,
 ): string {
-  const query = inline ? "?disposition=inline" : "";
-  return api.mediaUrl(`${BASE}/files/${pathId(id)}/content${query}`);
+  return api.mediaUrl(fileContentPath(id, inline));
 }
 
 /** A module that opens files of `mime` at `route` (core `ClientSurface.open_with`). */

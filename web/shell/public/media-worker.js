@@ -1,7 +1,7 @@
 // The share page's media worker (design D27), served from `/s/media-worker.js`, so its scope is
 // `/s/`. A media element cannot send a link's token; this adds it to the element's own range
-// requests. It answers one address, to a media element only, holds nothing between requests and stores nothing: every
-// request asks the page that owns the address for the token.
+// requests. It answers one address, to a media element only, holds nothing between requests
+// and stores nothing: every request asks the page that owns the address for the token.
 
 // `media/<the page's nonce>/<file id>` under the scope.
 const ADDRESS =
@@ -13,6 +13,7 @@ const ANSWER_WITHIN = 10_000;
 /** @typedef {{ postMessage(message: unknown, transfer: Transferable[]): void }} Page */
 /** @typedef {{ request: Request, respondWith(response: Promise<Response>): void }} Fetch */
 /** @typedef {{ waitUntil(done: Promise<unknown>): void }} Activation */
+/** @typedef {Activation & { data: unknown }} Claim */
 /** @typedef {{ token: string, line: MessagePort }} Owner */
 const worker = /** @type {{
   location: { origin: string },
@@ -21,11 +22,17 @@ const worker = /** @type {{
   addEventListener(type: "install", listener: () => void): void,
   addEventListener(type: "activate", listener: (event: Activation) => void): void,
   addEventListener(type: "fetch", listener: (event: Fetch) => void): void,
+  addEventListener(type: "message", listener: (event: Claim) => void): void,
 }} */ (/** @type {unknown} */ (self));
 
 worker.addEventListener("install", () => void worker.skipWaiting());
 worker.addEventListener("activate", (event) => {
   event.waitUntil(worker.clients.claim());
+});
+
+// A page that opens while this worker already runs asks to be taken over.
+worker.addEventListener("message", (event) => {
+  if (event.data === "stube-claim") event.waitUntil(worker.clients.claim());
 });
 
 worker.addEventListener("fetch", (event) => {

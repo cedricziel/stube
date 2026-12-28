@@ -179,7 +179,7 @@ In browsers that support it, the share page SHALL play audio and video through a
 #### Scenario: Leaving
 
 - **WHEN** a visitor leaves the page, or the page opens and finds a worker registration of an earlier visit
-- **THEN** the page unregisters it
+- **THEN** the page unregisters it, and another tab that plays through its own link goes on playing and seeking
 
 #### Scenario: Watching with much seeking
 
