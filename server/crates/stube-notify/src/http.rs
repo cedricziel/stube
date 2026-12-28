@@ -14,6 +14,7 @@ use sqlx::FromRow;
 use stube_db::Db;
 use stube_db::households::member_names;
 use stube_mcp::catalog::satisfies;
+use stube_sdk::exports::Exporter;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::response::Response;
@@ -28,6 +29,9 @@ use stube_sdk::{
     TxScope,
 };
 use uuid::Uuid;
+
+use crate::Catalog;
+use crate::export::PreferencesExport;
 
 /// The list, under `/api/v1`.
 const PATH: &str = "/notifications";
@@ -59,6 +63,8 @@ pub(crate) struct Api {
     pub(crate) subjects: Arc<dyn Subjects>,
     /// For actor names: accounts are readable in instance scope only.
     pub(crate) db: Db,
+    /// For the categories a person can switch.
+    pub(crate) catalog: Catalog,
 }
 
 impl std::fmt::Debug for ApiHandle {
@@ -69,8 +75,12 @@ impl std::fmt::Debug for ApiHandle {
 
 impl ApiHandle {
     /// Fills the slot.
-    pub fn set(&self, subjects: Arc<dyn Subjects>, db: Db) {
-        let _ = self.0.set(Api { subjects, db });
+    pub fn set(&self, subjects: Arc<dyn Subjects>, db: Db, catalog: Catalog) {
+        let _ = self.0.set(Api {
+            subjects,
+            db,
+            catalog,
+        });
     }
 
     pub(crate) fn get(&self) -> Result<&Api, Problem> {
@@ -298,6 +308,43 @@ pub(crate) async fn walk<'f, R: Candidate + Send>(
     }
 }
 
+/// Who asks about their notifications, where, and which modules are on there.
+pub(crate) struct Caller {
+    pub(crate) household: HouseholdId,
+    pub(crate) account: AccountId,
+    pub(crate) modules: Vec<String>,
+}
+
+impl Caller {
+    /// # Errors
+    ///
+    /// `forbidden` for a share link or a caller without an account, `household-required`
+    /// for a token bound to no household, and `internal` when the database fails.
+    pub(crate) async fn of(ctx: &ModuleCtx, principal: &Principal) -> Result<Self, Problem> {
+        if principal.kind() == PrincipalKind::Link {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let household = principal
+            .household_id()
+            .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
+        let account = principal
+            .account_id()
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        let mut modules: Vec<String> = ctx
+            .household_modules()
+            .enabled_set(household)
+            .await?
+            .into_iter()
+            .collect();
+        modules.push(CORE_ID.to_owned());
+        Ok(Self {
+            household,
+            account,
+            modules,
+        })
+    }
+}
+
 /// The rows one inbox can have: the caller's, in one household, of the modules that are
 /// on and that the token may read, and not dismissed. `$1` to `$3`.
 const OWN: &str = "household_id = $1 AND account_id = $2 \
@@ -317,25 +364,13 @@ impl<'a> Inbox<'a> {
     ///
     /// # Errors
     ///
-    /// `forbidden` for a share link or a caller without an account, `household-required`
-    /// for a token bound to no household, and `internal` when the database fails.
+    /// As [`Caller::of`].
     pub(crate) async fn open(ctx: &'a ModuleCtx, principal: &Principal) -> Result<Self, Problem> {
-        if principal.kind() == PrincipalKind::Link {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
-        let household = principal
-            .household_id()
-            .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
-        let account = principal
-            .account_id()
-            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
-        let mut modules: Vec<String> = ctx
-            .household_modules()
-            .enabled_set(household)
-            .await?
-            .into_iter()
-            .collect();
-        modules.push(CORE_ID.to_owned());
+        let Caller {
+            household,
+            account,
+            mut modules,
+        } = Caller::of(ctx, principal).await?;
         modules.retain(|module| may_read(principal, module));
         Ok(Self {
             ctx,
@@ -612,8 +647,22 @@ pub fn contribute(
         for route in crate::write::routes(&handle) {
             contributions.add(route);
         }
+        for route in crate::preferences::routes(&handle) {
+            contributions.add(route);
+        }
+        contributions.add::<Box<dyn Exporter>>(Box::new(PreferencesExport));
         Ok(())
     }
+}
+
+/// A problem response (`application/problem+json`) for `description`.
+pub(crate) fn problem_response(description: &str) -> Response {
+    let mut response = Response::new(description);
+    response.content.insert(
+        "application/problem+json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name("Problem")))).into(),
+    );
+    response
 }
 
 #[cfg(test)]

@@ -4,8 +4,10 @@
 use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
+mod export;
 pub mod http;
 pub mod kinds;
+pub mod preferences;
 pub mod prefs;
 mod send;
 pub mod write;
