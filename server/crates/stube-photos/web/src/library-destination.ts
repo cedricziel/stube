@@ -18,6 +18,11 @@ export interface Folder {
 /** The place can be seen by someone else, so nothing goes there. */
 export class NotPrivate extends Error {}
 
+const CSRF = "urn:stube:problem:web:csrf-failed";
+/** The page's session is over; signing in elsewhere starts another one that this page cannot use. */
+export const isSignedOut = (error: unknown): boolean =>
+  error instanceof ProblemError && (error.status === 401 || error.type === CSRF);
+
 const uuid = (id: string): string => id.slice(id.lastIndexOf(":") + 1);
 
 /** Files compares names without case. */
@@ -89,7 +94,7 @@ export async function privateFolder(
       return { id, names: new Map() };
     } catch (error) {
       if (!(error instanceof ProblemError)) throw error;
-      if (error.status === 403) throw new NotPrivate();
+      if (error.status === 403 && !isSignedOut(error)) throw new NotPrivate();
       const existing = error.extensions["existing"];
       if (error.type !== NAME_CONFLICT || typeof existing !== "string") throw error;
       if (existing.startsWith("stube:files:folder:") && (await isPrivate(api, existing, signal)))
