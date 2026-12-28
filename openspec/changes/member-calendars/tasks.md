@@ -63,8 +63,8 @@ About 490 lines. Unblocks editing in group 9.
 
 About 480 lines. A person can add any appointment without a phone.
 
-- [ ] 8.1 Start with the shared component test "offers a time picker". Add `type="time"` to `TextField` in `@stube/ui` and both component lists.
-- [ ] 8.2 Start with "starts on the chosen day without a repeat", "all day hides the times", "saves every repeat the server offers" and "retries the same save". Build the form on group 6, naming the shared audience until group 13 adds the choice. Remove the old form.
+- [x] 8.1 Start with the shared component test "offers a time picker". Add `type="time"` to `TextField` in `@stube/ui` and both component lists.
+- [x] 8.2 Start with "starts on the chosen day without a repeat", "all day hides the times", "saves every repeat the server offers" and "retries the same save". Build the form on group 6, naming the shared audience until group 13 adds the choice. Remove the old form.
 
 ## 9. Change and delete from the form
 

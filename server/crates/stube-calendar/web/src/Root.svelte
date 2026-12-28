@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, IconButton, ProblemView, Spinner } from "@stube/ui";
   import {
@@ -13,6 +13,8 @@
   import Day from "./Day.svelte";
   import Delete from "./Delete.svelte";
   import Editor from "./Editor.svelte";
+  import EventForm from "./EventForm.svelte";
+  import type { Result } from "./form.ts";
   import Month from "./Month.svelte";
   import {
     addDays,
@@ -43,7 +45,10 @@
   let loaded = $state<string>();
   let incomplete = $state(false);
   let problem = $state.raw<ProblemError>();
-  let editing = $state.raw<true | Pickup>();
+  /** The form for a new event is open. */
+  let creating = $state(false);
+  let editing = $state.raw<Pickup>();
+  let root = $state<HTMLElement>();
   let saving = $state(false);
   let retry = $state.raw<Write>();
   let deleting = $state.raw<Target>();
@@ -56,6 +61,7 @@
     events = undefined;
     loaded = undefined;
     incomplete = false;
+    creating = false;
     editing = undefined;
     deleting = undefined;
     notice = undefined;
@@ -95,7 +101,8 @@
 
   /** Loads the month of the chosen day. What was loaded before stays until the answer. */
   async function refresh() {
-    if (saving || ctx.signal.aborted) return;
+    // What a person has typed is not thrown away by a refresh.
+    if (saving || creating || ctx.signal.aborted) return;
     const now = deviceZone();
     if (now !== zone) {
       zone = now;
@@ -180,6 +187,21 @@
     await refresh();
   }
 
+  async function created(result: Result, about?: string | ProblemError) {
+    creating = false;
+    if (about instanceof ProblemError) {
+      clear();
+      problem = about;
+      return;
+    }
+    if (about) selected = about;
+    const loading = refresh();
+    await tick();
+    root?.querySelector<HTMLElement>("[data-new] button")?.focus();
+    await loading;
+    if (result === "saved" && !problem) ctx.toast("Event saved");
+  }
+
   const path = (event: Occurrence) =>
     base + "/" + event.id.slice("stube:calendar:event:".length);
 
@@ -249,11 +271,18 @@
     if (!document.hidden) void refresh();
   }}
 />
-<section aria-label="Household calendar">
-  {#if editing}
-    <Editor
+<section bind:this={root} aria-label="Household calendar">
+  {#if creating}
+    <EventForm
+      {ctx}
       day={selected}
-      selected={editing === true ? undefined : editing}
+      {zone}
+      done={(result: Result, about?: string | ProblemError) =>
+        void created(result, about)}
+    />
+  {:else if editing}
+    <Editor
+      selected={editing}
       submit={(change: Write) => void save(change)}
       cancel={() => (editing = undefined)}
     />
@@ -302,13 +331,17 @@
       </div>
       <div class="actions">
         {#if !problem}
-          <Button variant="quiet" onclick={connectPhone}>Connect a phone</Button>
+          <Button variant="quiet" onclick={connectPhone}>
+            Connect a phone
+          </Button>
         {/if}
         <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
         {#if !problem}
-          <Button variant="primary" onclick={() => (editing = true)}>
-            New event
-          </Button>
+          <span data-new>
+            <Button variant="primary" onclick={() => (creating = true)}>
+              New event
+            </Button>
+          </span>
         {/if}
       </div>
     </header>
