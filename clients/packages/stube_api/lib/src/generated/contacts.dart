@@ -26,6 +26,10 @@ class ContactsApi {
         decode: (json) => ContactCard.fromJson(json as Map<String, dynamic>),
       );
 
+  /// getContactPhoto
+  Future<void> getContactPhoto({required String name}) =>
+      _client.get<void>('/api/contacts/v1/cards/${name}/photo');
+
   /// listSharedContacts
   Future<Object> listSharedContacts({String? cursor, int? limit, String? q}) =>
       _client.get<Object>(

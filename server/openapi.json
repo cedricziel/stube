@@ -7703,6 +7703,77 @@
         ]
       }
     },
+    "/api/contacts/v1/cards/{name}/photo": {
+      "get": {
+        "description": "The JPEG, PNG, GIF or WebP picture inside the contact. A picture that the contact names by its address is not fetched and answers 404.",
+        "operationId": "getContactPhoto",
+        "parameters": [
+          {
+            "description": "The contact's href from the list",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/gif": {},
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
+            },
+            "description": "The picture that the contact holds"
+          },
+          "304": {
+            "description": "The contact has not changed since `If-None-Match`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:read"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
     "/api/files/v1/files": {
       "post": {
         "description": "Set private_home_only to true to require a fresh file under the caller’s private Home with on_conflict fail.",

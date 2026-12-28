@@ -435,13 +435,15 @@ for call in 'DELETE shopping/0190aa00-0000-7000-8000-000000000001?revision=1' \
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
 # A whole contact needs a signed-in member.
-curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/contacts/v1/cards/nobody.vcf" | grep -q '^401$'
-grep -qi '^content-type: application/problem+json' "$work/h"
+for path in nobody.vcf nobody.vcf/photo; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/contacts/v1/cards/$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
 
-For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read` against the throwaway test database. This checks the shared directory alongside CardDAV, including guest denial through REST and MCP.
+For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo` against the throwaway test database. This checks the shared directory alongside CardDAV, including guest denial through REST and MCP.
 
 ## Verify Flutter iOS builds
 

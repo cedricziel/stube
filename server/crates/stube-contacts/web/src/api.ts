@@ -81,6 +81,15 @@ export async function request(
 export const read = async (ctx: ModuleContext, href: string) =>
   (await (await request(ctx, path(href))).json()) as Card;
 
+/** Where the picture is. The revision only makes the address change with it. */
+export const photoOf = (
+  ctx: ModuleContext,
+  { href, revision, has_photo }: Pick<Row, "href" | "revision" | "has_photo">,
+) =>
+  has_photo
+    ? ctx.api.mediaUrl(`${path(href)}/photo?revision=${revision}`)
+    : undefined;
+
 /** What to show for a failure, also when no answer came. */
 export const problemOf = (error: unknown, title: string) =>
   error instanceof ProblemError

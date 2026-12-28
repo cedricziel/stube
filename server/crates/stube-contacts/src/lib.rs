@@ -7,6 +7,7 @@ mod api;
 mod dav;
 mod details;
 mod export;
+mod photo;
 mod storage;
 mod summaries;
 pub use storage::Book;

@@ -1,6 +1,6 @@
 mod write;
 use crate::{
-    details,
+    details, photo,
     summaries::{self, Summary},
 };
 use axum::{
@@ -126,6 +126,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         .map_err(|e|ModuleError(e.to_string()))?;
     out.add(RouteSpec::new(1, Method::GET, PATH, get(list), op));
     out.add(details::route());
+    out.add(photo::route());
     out.add(details::tool().map_err(|e| ModuleError(e.to_string()))?);
     out.add(
         ToolSpec::builder(

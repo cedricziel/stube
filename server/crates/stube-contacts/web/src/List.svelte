@@ -9,6 +9,7 @@
     rows,
     selected,
     letters,
+    photo,
     open,
     more,
   }: {
@@ -16,6 +17,7 @@
     selected: string | undefined;
     /** Shows where each letter starts. */
     letters: boolean;
+    photo: (row: Row) => string | undefined;
     /** `moved` when an arrow key led there and the person may go on. */
     open: (href: string, moved: boolean) => void;
     /** The end of what is loaded comes into view. */
@@ -68,7 +70,7 @@
       {#if letters}
         <span class="letter" aria-hidden="true">{contact.letter}</span>
       {/if}
-      <Avatar name={contact.name} />
+      <Avatar name={contact.name} photo={photo(contact)} />
       <span class="text">
         <bdi class="name">{contact.name}</bdi>
         <bdi class="about">
