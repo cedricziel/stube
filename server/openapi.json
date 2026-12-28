@@ -2435,6 +2435,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "session": {
+            "type": "string"
           }
         },
         "required": [

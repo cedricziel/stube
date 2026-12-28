@@ -241,6 +241,43 @@ impl Home {
         tx.commit().await.unwrap();
     }
 
+    /// Another sign-in of `account` in an app.
+    async fn sign_in(&self, account: AccountId) -> uuid::Uuid {
+        let family = uuid::Uuid::now_v7();
+        let mut tx = self.fx.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.refresh_families (id, client_id, account_id, resource, scopes, \
+               auth_time, created_at, absolute_expires_at) \
+             VALUES ($1, 'stube-app', $2, 'https://home.example/api', '{openid}', $3, $3, \
+                     $3 + interval '90 days')",
+        )
+        .bind(family)
+        .bind(account)
+        .bind(self.fx.clock.now())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        family
+    }
+
+    /// Ends the sign-in `session` as a sign-out does.
+    async fn sign_out(&self, session: uuid::Uuid) {
+        let mut tx = self.fx.db().instance_tx().await.unwrap();
+        for sql in [
+            "UPDATE core.refresh_families SET revoked_at = now() WHERE id = $1",
+            "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
+             VALUES ($1, now(), now() + interval '1 day')",
+        ] {
+            sqlx::query(sql)
+                .bind(session)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
     async fn assert_dead(&self, token: &str, why: &str) {
         let before = self.listed().await;
         let redeemed = self.setups.redeem(token).await;
@@ -640,18 +677,34 @@ async fn a_narrower_setup_keeps_a_wider_one_that_waits() {
 async fn the_sign_out_of_its_session_kills_the_link() {
     let home = Home::new().await;
     let token = home.link("iPhone", None).await;
-    let mut tx = home.fx.db().instance_tx().await.unwrap();
-    sqlx::query(
-        "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
-         VALUES ($1, now(), now() + interval '1 day')",
-    )
-    .bind(home.session)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
+    home.sign_out(home.session.uuid()).await;
 
     home.assert_dead(&token, "signed out").await;
+}
+
+/// Hub ends its fresh sign-in right after the request, so it names the one that stays.
+#[tokio::test]
+async fn the_link_ends_with_the_sign_in_it_names() {
+    let home = Home::new().await;
+    let olga = home.fx.account("olivia").await;
+    let (stays, foreign) = (home.sign_in(home.alice).await, home.sign_in(olga).await);
+    let mut body = both();
+    for other in [foreign, uuid::Uuid::now_v7()] {
+        body["session"] = json!(other);
+        let refused = home.post(body.clone()).await;
+        assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    }
+    body["session"] = json!(stays);
+    let made = home.post(body.clone()).await;
+    let token = token(&made);
+
+    home.sign_out(home.session.uuid()).await;
+    assert!(home.setups.details(&token).await.is_ok());
+    home.sign_out(stays).await;
+
+    home.assert_dead(&token, "signed out").await;
+    let ended = home.post(body).await;
+    assert_eq!(ended.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

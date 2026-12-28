@@ -98,6 +98,59 @@ final class AppPasswordsClient {
     ];
   }
 
+  /// What this household's devices can sync, and which already do.
+  Future<DeviceSetup> readDeviceSetup() async {
+    final modules = _api.pages(
+      '/api/v1/household/modules',
+      item: (row) => switch (row) {
+        {
+          'id': final String id,
+          'enabled': true,
+          'protocols': final List<Object?> protocols,
+        }
+            when protocols.contains('caldav') ||
+                protocols.contains('carddav') =>
+          id,
+        _ => null,
+      },
+    );
+    final rows = _api.pages(
+      '/api/v1/me/app-passwords',
+      item: ConnectedPhone._parse,
+    );
+    return DeviceSetup(
+      [await for (final id in modules) ?id],
+      [
+        await for (final (phone, home, scopes) in rows)
+          if (home == household)
+            DeviceConnection(phone.id, phone.name, {
+              for (final scope in scopes) '$scope'.split(':').first,
+            }),
+      ],
+    );
+  }
+
+  /// Makes the link that sets up the device called [name] for [apps] and ends the app passwords
+  /// [replaces] once the device uses the new one. The link works once; never keep or log it.
+  ///
+  /// It ends with the sign-in of [session], because a [StepUp] ends its own at once. The server
+  /// asks for a recent sign-in as for [create].
+  Future<Uri> setUpDevice(
+    String name, {
+    required List<String> apps,
+    List<String> replaces = const [],
+  }) async {
+    final made = await CoreApi(_api).createDeviceSetup(
+      body: DeviceSetupRequest(
+        name: name,
+        apps: apps,
+        replaces: replaces,
+        session: session.record.sessionId,
+      ),
+    );
+    return Uri.parse(made.url);
+  }
+
   /// Creates a password for the phone called [name], with access to [app] only, and returns its
   /// value. Never log it.
   ///
@@ -141,6 +194,50 @@ final class AppPasswordsClient {
       ),
     },
   );
+}
+
+/// The apps that a device can sync by itself, and the household's connected devices.
+final class DeviceSetup {
+  /// Creates the setup.
+  const DeviceSetup(this.apps, this.connections);
+
+  /// The ids of the household's apps with CalDAV or CardDAV.
+  final List<String> apps;
+
+  /// The account's app passwords of this household.
+  final List<DeviceConnection> connections;
+
+  /// The connections of the device called [name] that a setup of [chosen] ends, and whether one
+  /// stays because it opens an app that is not chosen.
+  ({List<DeviceConnection> ends, bool stays}) connected(
+    String name,
+    Set<String> chosen,
+  ) {
+    final key = name.trim().toLowerCase();
+    final own = connections.where(
+      (one) => one.name.toLowerCase() == key && one.apps.any(apps.contains),
+    );
+    final ends = [
+      for (final one in own)
+        if (chosen.containsAll(one.apps)) one,
+    ];
+    return (ends: ends, stays: ends.length < own.length);
+  }
+}
+
+/// An app password as a device's connection.
+final class DeviceConnection {
+  /// Creates the connection.
+  const DeviceConnection(this.id, this.name, this.apps);
+
+  /// The app password's id.
+  final String id;
+
+  /// What its owner called the device.
+  final String name;
+
+  /// The ids of the modules it opens.
+  final Set<String> apps;
 }
 
 /// What a phone needs to sync one app.

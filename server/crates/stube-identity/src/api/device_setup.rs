@@ -11,11 +11,11 @@ use http::header::{CACHE_CONTROL, HeaderName};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use stube_sdk::problem::FieldError;
-use stube_sdk::{CoreProblem, ModuleCtx, Principal, Problem};
+use stube_sdk::{AccountId, CoreProblem, ModuleCtx, Principal, Problem, SessionId};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{ApiHandle, Route, authorize, internal, json};
+use super::{ApiHandle, ApiServices, Route, authorize, internal, json};
 use crate::device_setup::{DeviceSetupError, NewSetup};
 
 pub(super) fn routes() -> Vec<Route> {
@@ -34,6 +34,9 @@ struct Request {
     apps: Vec<String>,
     #[serde(default)]
     replaces: Vec<Uuid>,
+    /// The sign-in of the account that ends the link; the caller's own when absent. An app
+    /// whose fresh sign-in ends with this request names the one that stays.
+    session: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -53,10 +56,13 @@ async fn create(
     let account = services.stepped_up(&principal).await?;
     // What Calendar and Contacts ask of a member, so guests cannot.
     let household = authorize(&ctx, &principal, "edit").await?;
-    let session = principal
-        .session_id()
-        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
     let request: Request = json(&body)?;
+    let session = match request.session {
+        Some(session) => signed_in(services, account, session).await?,
+        None => principal
+            .session_id()
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?,
+    };
     let made = services
         .device_setups
         .create(
@@ -75,6 +81,29 @@ async fn create(
             expires_at: made.expires_at,
         }),
     ))
+}
+
+/// `session`, when it is a sign-in of `account` that has not ended.
+async fn signed_in(
+    services: &ApiServices,
+    account: AccountId,
+    session: Uuid,
+) -> Result<SessionId, Problem> {
+    let mut tx = services.db.instance_tx().await.map_err(internal)?;
+    let living: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.refresh_families \
+           WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL)",
+    )
+    .bind(session)
+    .bind(account)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    SessionId::from_uuid(session)
+        .ok()
+        .filter(|_| living)
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))
 }
 
 fn problem(error: DeviceSetupError) -> Problem {
