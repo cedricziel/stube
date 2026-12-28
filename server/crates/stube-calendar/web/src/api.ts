@@ -3,7 +3,7 @@ import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
 
 export const base = "/api/calendar/v1/events";
-/** The route while the form is open, so that Back has a step to close it. */
+/** The route while the form or an import is open, so that Back has a step to close it. */
 export const FORM = "/form";
 
 /** A calendar that this person can use. */
@@ -31,15 +31,17 @@ export async function request(
   ctx: ModuleContext,
   path: string,
   init?: RequestInit,
+  wait = 30_000,
 ) {
   // The page may be locked until the whole answer is there, so that wait has an end.
   const late = new AbortController();
   setTimeout(() => {
     late.abort();
-  }, 30_000);
+  }, wait);
+  const signals = [ctx.signal, late.signal, ...(init?.signal ? [init.signal] : [])];
   const response = await ctx.api.fetch(path, {
     ...init,
-    signal: AbortSignal.any([ctx.signal, late.signal]),
+    signal: AbortSignal.any(signals),
   });
   if (!response.ok)
     throw (

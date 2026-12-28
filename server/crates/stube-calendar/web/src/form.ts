@@ -2,7 +2,13 @@ import { addDays, dateFormat } from "./month.ts";
 
 /** How the form ends. */
 export type Result =
-  "saved" | "moved" | "deleted" | "closed" | "gone" | "denied";
+  | "saved"
+  | "moved"
+  | "deleted"
+  | "imported"
+  | "closed"
+  | "gone"
+  | "denied";
 
 /** An event as `POST` takes it and every answer shows it. */
 export interface Fields {

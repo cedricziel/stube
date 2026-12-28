@@ -253,6 +253,37 @@ void main() {
       }
     }
 
+    /// The same for a module that the server lists with its own page.
+    void bundled(
+      String id,
+      String name, {
+      required String icon,
+      required String route,
+    }) {
+      only(id, name);
+      server.extraManifestModules.add({
+        'id': id,
+        'version': '0.1.0',
+        'authorized': true,
+        'surface': {
+          'nav': {'name': name, 'icon': icon},
+          'routes': [route],
+          'open_with': <Object>[],
+          'share_targets': <Object>[],
+        },
+        'bundle': {
+          'entry': '/ui/modules/$id/index.js',
+          'css': <String>[],
+          'contract': '^1',
+          'runtime': 'shared',
+          'windows': {'multi': false},
+          'backgrounds': <Object>[],
+          'accepts': <String>[],
+        },
+        'content_reads': <String>[],
+      });
+    }
+
     setUp(() async {
       platform = AndroidHostPlatform();
       WebViewPlatform.instance = platform;
@@ -365,28 +396,7 @@ void main() {
     });
 
     testWidgets('contact_photo_picker_opens_for_one_picture', (tester) async {
-      only('contacts', 'Contacts');
-      server.extraManifestModules.add({
-        'id': 'contacts',
-        'version': '0.1.0',
-        'authorized': true,
-        'surface': {
-          'nav': {'name': 'Contacts', 'icon': 'user'},
-          'routes': ['/contacts/cards'],
-          'open_with': <Object>[],
-          'share_targets': <Object>[],
-        },
-        'bundle': {
-          'entry': '/ui/modules/contacts/index.js',
-          'css': <String>[],
-          'contract': '^1',
-          'runtime': 'shared',
-          'windows': {'multi': false},
-          'backgrounds': <Object>[],
-          'accepts': <String>[],
-        },
-        'content_reads': <String>[],
-      });
+      bundled('contacts', 'Contacts', icon: 'user', route: '/contacts/cards');
       await open(tester);
       await mount(tester, 'Contacts');
 
@@ -398,6 +408,25 @@ void main() {
       expect(picks.single.arguments, {
         'multiple': false,
         'mimeTypes': ['image/*'],
+      });
+    });
+
+    testWidgets('calendar_file_picker_opens_for_one_file_of_any_type', (
+      tester,
+    ) async {
+      bundled('calendar', 'Calendar', icon: 'calendar', route: '/calendar');
+      await open(tester);
+      await mount(tester, 'Calendar');
+
+      final chosen = await ask(
+        params(mode: FileSelectorMode.open, accept: ['.ics']),
+      );
+
+      expect(chosen, ['content://docs/1']);
+      // A phone does not know the type of every .ics file, and would refuse the others.
+      expect(picks.single.arguments, {
+        'multiple': false,
+        'mimeTypes': <String>[],
       });
     });
 
