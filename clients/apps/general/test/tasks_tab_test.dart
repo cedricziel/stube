@@ -334,8 +334,15 @@ void main() {
     server.status = 409;
     await tap(t, 'Save');
     expect(jsonDecode(server.writes.first.$2), {'name': 'Food', 'revision': 1});
-    expect(find.text('Pantry'), findsOneWidget);
+    expect(
+      find.text('Someone else changed this list. It is now “Pantry”.'),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(TextField, 'Food'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
+    server.status = 200;
+    await tap(t, 'Save');
+    expect(jsonDecode(server.writes.last.$2), {'name': 'Food', 'revision': 2});
   });
   testWidgets('denied list retry', (t) async {
     await open(t);
