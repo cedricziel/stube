@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, test } from "vitest";
 import { callOf, initials, mailOf } from "../src/words.ts";
-import { ada, Fake, person, shop, show, sound } from "./fake.ts";
+import { ada, Fake, own, person, route, shared, shop, show, sound } from "./fake.ts";
 
 afterEach(() => {
   cleanup();
@@ -49,7 +49,7 @@ test("shows every field of a contact", async () => {
 test("shows the list beside the contact in a wide window", async () => {
   const fake = new Fake(
     { "ada.vcf": ada, "shop.vcf": shop },
-    "/contact/ada.vcf",
+    route("ada.vcf"),
   );
   const { container, view, choose } = show(fake, 900);
   await view.findByText("Ski hut");
@@ -60,7 +60,7 @@ test("shows the list beside the contact in a wide window", async () => {
   await view.findByRole("link", { name: "+1 202 555 0110" });
   // Back leaves the app and does not go through every contact.
   expect(fake.ctx.calls.navigate).toEqual([
-    { path: "/contact/shop.vcf", replace: true },
+    { path: route("shop.vcf"), replace: true },
   ]);
   await sound(container);
 });
@@ -97,7 +97,7 @@ test("arrow keys only move in a narrow window", async () => {
   await fireEvent.keyDown(list, { key: "ArrowDown" });
   expect(fake.ctx.route.path).toBe("/");
   await fireEvent.keyDown(list, { key: "Enter" });
-  expect(fake.ctx.route.path).toBe("/contact/shop.vcf");
+  expect(fake.ctx.route.path).toBe(route("shop.vcf"));
 });
 
 test("shows a picture and the initials when it does not load", async () => {
@@ -105,7 +105,7 @@ test("shows a picture and the initials when it does not load", async () => {
   const { container, view, choose } = show(fake, 900);
   const option = await view.findByRole("option", { name: /Ada/ });
   expect(option.querySelector("img")?.src).toContain(
-    "/api/contacts/v1/cards/ada.vcf/photo?revision=r1",
+    `/api/contacts/v1/cards/ada.vcf/photo?book=${shared}&revision=r1`,
   );
   const other = view.getByRole("option", { name: /Corner/ });
   expect(other.querySelector("img")).toBeNull();
@@ -273,4 +273,45 @@ test("connect_a_phone_needs_access", async () => {
   await view.findByRole("alert");
   expect(view.queryByRole("button", { name: "More actions" })).toBeNull();
   expect(view.queryByText("Connect a phone")).toBeNull();
+});
+
+test("shows both books together or one", async () => {
+  const fake = new Fake({ "shop.vcf": shop });
+  fake.put("ada.vcf", ada, own);
+  const { container, view, choose } = show(fake);
+  const mine = await view.findByRole("option", { name: /Ada/ });
+  const ours = view.getByRole("option", { name: /Corner shop/ });
+  expect(mine.textContent).toContain("Private");
+  expect(ours.textContent).not.toContain("Private");
+  expect(view.getByText(/Only you see the contacts marked/)).toBeTruthy();
+  await sound(container);
+  const toggle = (name: string) =>
+    fireEvent.click(view.getByRole("checkbox", { name }));
+  await toggle("Private");
+  await waitFor(() => {
+    expect(view.queryByRole("option", { name: /Ada/ })).toBeNull();
+  });
+  await view.findByText(/^Everyone in your household except guests sees/);
+  await toggle("Private");
+  await toggle("Household");
+  await waitFor(() => {
+    expect(view.queryByRole("option", { name: /Corner/ })).toBeNull();
+  });
+  await view.findByText("Only you see these contacts in Stube.");
+  await toggle("Private");
+  await view.findByText("No address book is chosen");
+  await toggle("Private");
+  await choose(/Ada/);
+  expect(fake.ctx.route.path).toBe("/contact/1111/ada.vcf");
+  await view.findByText(/Only you see this contact in Stube/);
+});
+
+test("a link from before private books opens the shared contact", async () => {
+  const fake = new Fake({ "ada.vcf": ada }, "/contact/ada.vcf");
+  const { view } = show(fake, 900);
+  await view.findByText("Ski hut");
+  const option = await view.findByRole("option", { name: /Ada/ });
+  await waitFor(() => {
+    expect(option.getAttribute("aria-selected")).toBe("true");
+  });
 });

@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { ListView } from "@stube/ui";
-  import type { Row } from "./api.ts";
+  import { Icon, ListView } from "@stube/ui";
+  import type { Ref, Row } from "./api.ts";
   import Avatar from "./Avatar.svelte";
   import { letterOf } from "./words.ts";
 
   const ROW = 60;
   let {
     rows,
+    own,
     selected,
     letters,
     photo,
@@ -14,12 +15,14 @@
     more,
   }: {
     rows: Row[];
-    selected: string | undefined;
+    /** The person's private book, to mark what is in it. */
+    own: string | undefined;
+    selected: Ref | undefined;
     /** Shows where each letter starts. */
     letters: boolean;
     photo: (row: Row) => string | undefined;
     /** `moved` when an arrow key led there and the person may go on. */
-    open: (href: string, moved: boolean) => void;
+    open: (contact: Ref, moved: boolean) => void;
     /** The end of what is loaded comes into view. */
     more: () => void;
   } = $props();
@@ -39,6 +42,8 @@
       return { ...row, letter: letters && starts ? letter : "" };
     }),
   );
+  // Two books can hold the same name.
+  const key = ({ book, href }: Ref) => `${book ?? ""} ${href}`;
   $effect(() => {
     if (height && scrollTop + 3 * height > rows.length * ROW) more();
   });
@@ -56,14 +61,15 @@
     {items}
     rowHeight={ROW}
     bind:scrollTop
-    key={(row: Shown) => row.href}
+    {key}
     textOf={(row: Shown) => row.name}
-    selected={selected === undefined ? [] : [selected]}
-    onselectionchange={([href]: readonly string[]) => {
-      if (href !== undefined) open(href, keyed);
+    selected={selected === undefined ? [] : [key(selected)]}
+    onselectionchange={([chosen]: readonly string[]) => {
+      const row = rows.find((row) => key(row) === chosen);
+      if (row) open(row, keyed);
     }}
     onactivate={(row: Shown) => {
-      open(row.href, false);
+      open(row, false);
     }}
   >
     {#snippet row(contact: Shown)}
@@ -79,6 +85,9 @@
             : (contact.phone ?? contact.emails[0] ?? "")}
         </bdi>
       </span>
+      {#if contact.book === own}
+        <span class="own"><Icon name="lock" size="sm" /> Private</span>
+      {/if}
     {/snippet}
   </ListView>
 </div>
@@ -94,8 +103,18 @@
     color: var(--ink-muted);
     font: var(--type-label);
   }
+  .own {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    margin-inline-start: var(--space-2);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
   .text {
     display: grid;
+    flex: 1;
     min-inline-size: 0;
     margin-inline-start: var(--space-3);
   }

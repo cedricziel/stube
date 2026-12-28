@@ -1,13 +1,28 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
 
 export const base = "/api/contacts/v1/cards";
-export const path = (href: string) => base + "/" + encodeURIComponent(href);
+/** Which contact: its book and its name there. Without a book it is the shared one. */
+export interface Ref {
+  book?: string | undefined;
+  href: string;
+}
+/** Where a request about a contact goes, or about the part of it at `end`. */
+export const path = ({ book, href }: Ref, end = "") =>
+  `${base}/${encodeURIComponent(href)}${end}` + (book ? `?book=${book}` : "");
 
 /** An address book that this person can use. */
 export interface Book {
   id: string;
   kind: "shared" | "private";
 }
+export const names = { private: "Private", shared: "Household" };
+/** Who sees a contact there. */
+export const audience = {
+  private:
+    "Only you see this contact in Stube. Whoever runs the server can reach the stored data.",
+  shared:
+    "Everyone in your household except guests can see and change this contact.",
+};
 
 /** A contact in the list. */
 export interface Row {
@@ -87,23 +102,23 @@ export async function request(
   return response;
 }
 
-export const books = async (ctx: ModuleContext) =>
-  (
-    (await (await request(ctx, "/api/contacts/v1/books")).json()) as {
-      items: Book[];
-    }
-  ).items;
+/** Their own book comes first: a new contact starts there. */
+export async function books(ctx: ModuleContext) {
+  const answer = await request(ctx, "/api/contacts/v1/books");
+  const { items } = (await answer.json()) as { items: Book[] };
+  return items.sort((a, b) => a.kind.localeCompare(b.kind));
+}
 
-export const read = async (ctx: ModuleContext, href: string) =>
-  (await (await request(ctx, path(href))).json()) as Card;
+export const read = async (ctx: ModuleContext, contact: Ref) =>
+  (await (await request(ctx, path(contact))).json()) as Card;
 
 /** Where the picture is. The revision only makes the address change with it. */
 export const photoOf = (
   ctx: ModuleContext,
-  { href, revision, has_photo }: Pick<Row, "href" | "revision" | "has_photo">,
+  row: Pick<Row, "book" | "href" | "revision" | "has_photo">,
 ) =>
-  has_photo
-    ? ctx.api.mediaUrl(`${path(href)}/photo?revision=${revision}`)
+  row.has_photo
+    ? ctx.api.mediaUrl(`${path(row, "/photo")}&revision=${row.revision}`)
     : undefined;
 
 /** What to show for a failure, also when no answer came. */
@@ -123,3 +138,11 @@ export const denied = (error: unknown): error is ProblemError =>
 export const signedOut = (error: unknown) =>
   error instanceof ProblemError &&
   (error.status === 401 || error.type === "urn:stube:problem:web:csrf-failed");
+
+/** How a question before a move or a deletion ends. */
+export type Outcome =
+  | { result: "cancelled" }
+  | { result: "changed" }
+  | { result: "gone" }
+  | { result: "done"; answer: Response }
+  | { result: "denied"; problem: ProblemError };

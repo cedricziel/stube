@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, test } from "vitest";
-import { ada, Fake, problem, shop, show, sound } from "./fake.ts";
+import { ada, Fake, problem, route, shop, show, sound } from "./fake.ts";
 
 afterEach(() => {
   cleanup();
@@ -67,13 +67,13 @@ test("back does not hide a running deletion", async () => {
   await waitFor(() => {
     expect(view.queryByRole("dialog")).toBeNull();
   });
-  expect(ctx.route.path).toBe("/contact/ada.vcf");
+  expect(ctx.route.path).toBe(route("ada.vcf"));
   await press("Delete");
   let answer: (response: Response) => void = () => undefined;
   fake.next.push(() => new Promise((resolve) => (answer = resolve)));
   await press("Delete contact");
   ctx.navigate("/", { replace: true });
-  expect(ctx.route.path).toBe("/contact/ada.vcf");
+  expect(ctx.route.path).toBe(route("ada.vcf"));
   await fireEvent.keyDown(view.getByRole("dialog"), { key: "Escape" });
   expect(view.getByRole("dialog")).toBeTruthy();
   answer(problem(403, "Access revoked"));

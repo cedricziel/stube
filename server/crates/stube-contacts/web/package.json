@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The shared household address book.",
+  "description": "The shared and private address books of a household.",
   "scripts": {
     "build": "vite build"
   },

@@ -1,8 +1,18 @@
 <script lang="ts">
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { IconButton, ProblemView, Spinner } from "@stube/ui";
+  import { Button, IconButton, ProblemView, Spinner } from "@stube/ui";
   import { onMount, untrack, type Snippet } from "svelte";
-  import { denied, photoOf, problemOf, read, type Card } from "./api.ts";
+  import {
+    audience,
+    denied,
+    names,
+    photoOf,
+    problemOf,
+    read,
+    type Book,
+    type Card,
+    type Ref,
+  } from "./api.ts";
   import Avatar from "./Avatar.svelte";
   import {
     addressLines,
@@ -15,15 +25,19 @@
 
   let {
     ctx,
-    href,
+    shown,
+    places,
     version,
     returned,
     back,
     refused,
     actions,
+    move,
   }: {
     ctx: ModuleContext;
-    href: string;
+    shown: Ref;
+    /** The address books of this person. */
+    places: Book[];
     /** Changes when the contact has to be read again. */
     version: number;
     /** The person comes from its form, so it takes the focus. */
@@ -32,6 +46,8 @@
     /** The contact is gone, or the person may not see it. */
     refused: (problem: ProblemError) => void;
     actions?: Snippet<[Card]>;
+    /** The person wants the contact in this other book. */
+    move: (card: Card, to: Book) => void;
   } = $props();
   let card = $state.raw<Card>();
   let problem = $state.raw<ProblemError>();
@@ -44,6 +60,8 @@
     [contact?.job_title, contact?.company].filter(Boolean).join(" · "),
   );
 
+  const book = $derived(places.find(({ id }) => id === card?.book));
+  const other = $derived(places.find(({ id }) => id !== card?.book));
   const about = $derived(
     contact !== undefined &&
       [contact.birthday, contact.notes, contact.unreadable[0]].some(Boolean),
@@ -60,7 +78,7 @@
     const current = ++generation;
     problem = undefined;
     try {
-      const found = await read(ctx, href);
+      const found = await read(ctx, shown);
       if (current === generation) card = found;
     } catch (error) {
       if (current !== generation || ctx.signal.aborted) return;
@@ -103,6 +121,23 @@
     </h2>
     {#if work}<p class="work"><bdi>{work}</bdi></p>{/if}
   </header>
+  {#if card && book}
+    {@const seen = card}
+    <div class="seen">
+      <p><b>{names[book.kind]}.</b> {audience[book.kind]}</p>
+      {#if other}
+        {@const to = other}
+        <Button
+          size="sm"
+          onclick={() => {
+            move(seen, to);
+          }}
+        >
+          Move to {names[to.kind]}
+        </Button>
+      {/if}
+    </div>
+  {/if}
   {#if problem}
     <ProblemView {problem} onretry={() => void load()} />
   {:else if !contact}
@@ -256,6 +291,16 @@
   .work {
     color: var(--ink-muted);
     overflow-wrap: anywhere;
+  }
+  .seen {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2) var(--space-3);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    text-align: center;
   }
   .groups {
     display: grid;
