@@ -206,6 +206,16 @@ A track that came through an upload link SHALL join the album its tags name and 
 - **WHEN** a guest sent an album and the household then adds a track of it
 - **THEN** the album shows what the household's track says
 
+#### Scenario: Genre of a guest's track
+
+- **WHEN** a guest's `Pop` track is in a household album that shows `Rock`
+- **THEN** the genre list counts the track under `Pop` and the album only under `Rock`
+
+#### Scenario: Refresh without a change
+
+- **WHEN** a guest's track credits a household artist with a MusicBrainz artist id and the library is refreshed twice
+- **THEN** the second refresh changes no revision and publishes no event
+
 #### Scenario: Guest reads no album
 
 - **WHEN** a guest with an upload link requests the album that the track joined
@@ -289,12 +299,12 @@ A track with new content from the origin that wrote the old one SHALL keep its p
 #### Scenario: Household track gets new content
 
 - **WHEN** a household album also has a guest's track and cover, someone in the household replaces the household's track, and Music has not read it yet
-- **THEN** the album keeps its artwork and its number of tracks
+- **THEN** the album keeps its artwork, its details and its number of tracks
 
 #### Scenario: Household track comes back from the trash
 
 - **WHEN** the only household track of an album that also has a guest's track goes to the trash and is restored, alone or with its folder
-- **THEN** the album shows the household's artwork again
+- **THEN** the album shows the household's artwork and details again
 
 ### Requirement: Artwork storage and limits
 

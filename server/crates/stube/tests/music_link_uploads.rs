@@ -189,6 +189,15 @@ impl World {
         .unwrap()
     }
 
+    async fn album_id(&self, title: &str) -> Uuid {
+        let mut admin = self.settled().await;
+        sqlx::query_scalar("SELECT id FROM m_music.albums WHERE title = $1")
+            .bind(title)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap()
+    }
+
     /// The album `id` as the owner's app shows it, without its tracks: their number, and the rest.
     async fn album(&self, id: Uuid) -> (Value, Value) {
         self.settled().await;
@@ -335,10 +344,18 @@ async fn the_owners_song_comes_back_from_the_trash(w: &World) {
     w.dav("Back/folder.png", &cover(OURS));
     let inbox = w.folder("Sent back");
     let link = w.link(&inbox);
-    let theirs = song(&["ALBUM=BACK", "ALBUMARTIST=TRIO"]);
+    let theirs = song(&[
+        "ALBUM=BACK",
+        "ALBUMARTIST=TRIO",
+        "DATE=1950",
+        "COMPILATION=1",
+    ]);
     w.submit(&link, &inbox, "song.flac", &theirs);
     w.submit(&link, &inbox, "cover.png", &cover(THEIRS));
     assert_eq!(w.cover("Back").await, Some(OURS), "sent");
+    let id = w.album_id("Back").await;
+    let before = w.album(id).await;
+    assert_eq!(before.1["title"], "Back");
 
     // A folder goes to the trash with all its files, each in an event of its own.
     let ours = w.file(&folder, "song.flac");
@@ -346,9 +363,11 @@ async fn the_owners_song_comes_back_from_the_trash(w: &World) {
         let gone = w.f.rest(&w.owner, "DELETE", &node(trashed), None);
         assert_eq!(gone.status, 204, "{}", gone.text);
         assert_eq!(w.cover("Back").await, Some(THEIRS), "{trashed} trashed");
+        assert_eq!(w.album(id).await.1["title"], "BACK", "{trashed} trashed");
         let restore = format!("/api/files/v1/trash/{}/restore", local(trashed));
         w.call("POST", &restore, json!({}), 200);
         assert_eq!(w.cover("Back").await, Some(OURS), "{trashed} restored");
+        assert_eq!(w.album(id).await, before, "{trashed} restored");
     }
 }
 
@@ -369,11 +388,7 @@ async fn a_song_joins_an_album_and_changes_nothing_else(w: &World) {
     ]);
     w.folder("Songs");
     w.dav("Songs/two.flac", &ours);
-    let mut admin = w.settled().await;
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM m_music.albums WHERE title = 'Songs'")
-        .fetch_one(&mut admin)
-        .await
-        .unwrap();
+    let id = w.album_id("Songs").await;
     let (_, before) = w.album(id).await;
     assert_eq!(before["title"], "Songs");
 
