@@ -203,3 +203,15 @@ The upload page SHALL say what a guest can do, send several chosen files one aft
 
 - **WHEN** a submission is refused for space
 - **THEN** the page says there is no space left and to tell the person who sent the link
+
+#### Scenario: Busy link
+
+- **WHEN** a submission answers 429 or 409
+- **THEN** the page says it is continuing, waits as long as Retry-After says and carries on
+- **AND** after five waits for one file it asks the guest to press Send again
+
+#### Scenario: While sending
+
+- **WHEN** a file is on the way
+- **THEN** progress moves within the file, leaving the page asks first and focus is on the progress
+- **AND** focus moves to the thank-you or the failure that follows

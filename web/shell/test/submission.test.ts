@@ -4,7 +4,14 @@ import {
   ClosedRequest,
   FullRequest,
   redeemSubmission,
+  RejectedFile,
 } from "../src/submission.ts";
+
+const redeemed = {
+  access_token: "bearer",
+  submission_url:
+    "/api/files/v1/submissions/0190aa00-0000-7000-8000-000000000001",
+};
 
 it("guest form never fetches children and retries the same file safely", async () => {
   const url = "/api/files/v1/submissions/0190aa00-0000-7000-8000-000000000001";
@@ -98,4 +105,46 @@ it("tells a full request apart from one to try again", async () => {
   await expect(submit(new File(["two"], "b.pdf"))).rejects.toBeInstanceOf(
     BusyRequest,
   );
+});
+
+it("says how long a busy link wants, and waits for a running retry", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(redeemed))
+    .mockResolvedValueOnce(
+      new Response(null, { status: 429, headers: { "retry-after": "7" } }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(new Response(null, { status: 408 }));
+  const submit = await redeemSubmission("secret", send);
+  const file = new File(["one"], "a.pdf");
+  await expect(submit(file)).rejects.toMatchObject({ retryAfter: 7 });
+  await expect(submit(file)).rejects.toBeInstanceOf(BusyRequest);
+  const broken = await submit(file).catch((error: unknown) => error);
+  expect(broken).not.toBeInstanceOf(BusyRequest);
+  expect(broken).not.toBeInstanceOf(RejectedFile);
+});
+
+it("redeems again before a large upload would start with an old bearer", async () => {
+  vi.useFakeTimers();
+  try {
+    const send = vi
+      .fn<typeof fetch>()
+      .mockImplementation((path) =>
+        Promise.resolve(
+          (path as string).endsWith("/redeem")
+            ? Response.json(redeemed)
+            : new Response(null, { status: 204 }),
+        ),
+      );
+    const submit = await redeemSubmission("secret", send);
+    await submit(new File(["one"], "a.pdf"));
+    vi.advanceTimersByTime(9 * 60_000);
+    await submit(new File(["two"], "b.pdf"));
+    expect(
+      send.mock.calls.filter(([path]) => (path as string).endsWith("/redeem")),
+    ).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
