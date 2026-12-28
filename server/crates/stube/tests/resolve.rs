@@ -112,6 +112,27 @@ impl stube_sdk::jobs::Jobs for NoJobs {
     }
 }
 
+/// Nothing here sends a notice.
+struct NoNotify;
+
+impl stube_sdk::notify::Notify for NoNotify {
+    fn send<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::HouseholdTx,
+        _: stube_sdk::notify::NewNotification,
+    ) -> BoxFuture<'a, Result<stube_sdk::notify::SendOutcome, stube_sdk::notify::NotifyError>> {
+        Box::pin(async { Ok(stube_sdk::notify::SendOutcome::Suppressed) })
+    }
+
+    fn mark_subject_read<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::HouseholdTx,
+        _: stube_sdk::notify::SubjectRead,
+    ) -> BoxFuture<'a, Result<u64, stube_sdk::notify::NotifyError>> {
+        Box::pin(async { Ok(0) })
+    }
+}
+
 /// No test here reads a preview.
 struct NoThumbnails;
 
@@ -296,6 +317,7 @@ fn registry() -> Registry {
     registry.provide(Capability::Mcp);
     registry.provide(Capability::Scratch);
     registry.provide(Capability::Thumbnails);
+    registry.provide(Capability::Notify);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -454,6 +476,7 @@ fn register_contexts(
             Capability::Thumbnails,
             Arc::new(NoThumbnails),
         )
+        .notify(Arc::new(NoNotify))
         .service::<()>(Capability::Mcp, Arc::new(()))
         .service::<dyn stube_sdk::search::Search>(Capability::Search, Arc::new(NoSearch))
         .service::<dyn stube_sdk::scratch::Scratch>(

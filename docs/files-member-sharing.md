@@ -4,6 +4,8 @@
 
 On the web or in Stube Hub, select the file or folder and open **Details → Sharing**. On a phone, use the item’s actions to open **Details**. Under the person’s name, choose **Can view** or **Can edit**. The change saves immediately and keeps any expiry. Reopen **Details** to check it.
 
+When you share a folder, the people who could not see it before get a notification in the web desktop. Each of them can switch these off under **What to notify me about → Shared with you**. Sharing a single file sends no notification.
+
 You need permission to share the item. Only direct grants to listed household members with a current share version have a picker. If someone changed or removed the grant, check the refreshed list before deciding what to do. Changing a direct grant leaves access through parent folders, groups, household grants and links intact.
 
 ## Check grants with an agent

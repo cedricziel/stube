@@ -397,7 +397,7 @@ pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) ->
 }
 
 /// The capabilities the test server provides.
-const WORLD_CAPABILITIES: [Capability; 9] = [
+const WORLD_CAPABILITIES: [Capability; 10] = [
     Capability::Db,
     Capability::Blobs,
     Capability::Authz,
@@ -407,6 +407,7 @@ const WORLD_CAPABILITIES: [Capability; 9] = [
     Capability::Scratch,
     Capability::Search,
     Capability::Thumbnails,
+    Capability::Notify,
 ];
 
 fn world_validators() -> stube_sdk::contributions::Validators {
@@ -564,6 +565,27 @@ fn register_files_content(
     content.register(&ctx);
 }
 
+/// No music test sends a notice.
+struct NoNotify;
+
+impl stube_sdk::notify::Notify for NoNotify {
+    fn send<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::notify::NewNotification,
+    ) -> BoxFuture<'a, Result<stube_sdk::notify::SendOutcome, stube_sdk::notify::NotifyError>> {
+        Box::pin(async { Ok(stube_sdk::notify::SendOutcome::Suppressed) })
+    }
+
+    fn mark_subject_read<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::notify::SubjectRead,
+    ) -> BoxFuture<'a, Result<u64, stube_sdk::notify::NotifyError>> {
+        Box::pin(async { Ok(0) })
+    }
+}
+
 /// No music test reads a preview.
 struct NoThumbnails;
 
@@ -611,6 +633,7 @@ fn register_production_files_content(
         Capability::Thumbnails,
         Arc::new(NoThumbnails),
     )
+    .notify(Arc::new(NoNotify))
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn stube_sdk::search::Search>(
         Capability::Search,

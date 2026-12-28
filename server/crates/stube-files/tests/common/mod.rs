@@ -315,6 +315,7 @@ fn build_context(
     .service::<dyn Jobs>(Capability::Jobs, jobs)
     .service::<dyn Thumbnails>(Capability::Thumbnails, thumbnails)
     .content(Arc::new(NoContent))
+    .notify(Arc::new(NoNotify))
     .changes(Arc::new(PgChanges::new(
         sealer(),
         Arc::new(AuthzEpoch::new(authz)),
@@ -370,6 +371,7 @@ pub fn context_with_recorders(
     .service::<dyn Jobs>(Capability::Jobs, jobs_service)
     .service::<dyn Thumbnails>(Capability::Thumbnails, Arc::new(FakeThumbnails::default()))
     .content(Arc::new(NoContent))
+    .notify(Arc::new(NoNotify))
     .changes(Arc::new(PgChanges::new(
         sealer(),
         Arc::new(AuthzEpoch::new(authz)),
@@ -1066,6 +1068,27 @@ impl Sealer for PlainSealer {
     }
 }
 
+/// No test here reads a notice; `notices` has its own inbox.
+struct NoNotify;
+
+impl stube_sdk::notify::Notify for NoNotify {
+    fn send<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::notify::NewNotification,
+    ) -> BoxFuture<'a, Result<stube_sdk::notify::SendOutcome, stube_sdk::notify::NotifyError>> {
+        Box::pin(async { Ok(stube_sdk::notify::SendOutcome::Suppressed) })
+    }
+
+    fn mark_subject_read<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::notify::SubjectRead,
+    ) -> BoxFuture<'a, Result<u64, stube_sdk::notify::NotifyError>> {
+        Box::pin(async { Ok(0) })
+    }
+}
+
 /// Every module is on in every household.
 #[derive(Debug)]
 pub(super) struct AllModules;
@@ -1172,6 +1195,7 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Mcp);
     registry.provide(Capability::Scratch);
     registry.provide(Capability::Thumbnails);
+    registry.provide(Capability::Notify);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1274,6 +1298,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Mcp);
     registry.provide(Capability::Scratch);
     registry.provide(Capability::Thumbnails);
+    registry.provide(Capability::Notify);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
