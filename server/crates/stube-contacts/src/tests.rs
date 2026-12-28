@@ -1,4 +1,4 @@
-use super::{Books, Card, Contacts};
+use super::{Books, COLLECTIONS, Card, Contacts};
 use std::sync::Arc;
 use stube_db::{
     ModuleTxSource,
@@ -39,7 +39,7 @@ fn context(db: &TestDb) -> ModuleCtx {
         stube_authz::builtins::builtins()
             .iter()
             .map(|def| ("core", def))
-            .chain([("contacts", &crate::COLLECTIONS.authz_type())]),
+            .chain([("contacts", &COLLECTIONS.authz_type())]),
     )
     .unwrap();
     ModuleCtxBuilder::new(
@@ -51,6 +51,8 @@ fn context(db: &TestDb) -> ModuleCtx {
         ModuleTxSource::new(db.db().clone(), "contacts").unwrap(),
     ))
     .service::<()>(Capability::Mcp, Arc::new(()))
+    .service::<()>(Capability::Jobs, Arc::new(()))
+    .service::<()>(Capability::Events, Arc::new(()))
     .service::<dyn Authz>(
         Capability::Authz,
         Arc::new(stube_authz::ModuleAuthz::new(
@@ -717,6 +719,62 @@ async fn account_export_holds_only_my_private_book() {
     tx.commit().await.unwrap();
     let left = exported(&ctx, home, Account(anna.account_id().unwrap())).await;
     assert_eq!(left, []);
+}
+
+#[tokio::test]
+async fn private_book_is_deleted_after_30_days() {
+    let (db, ctx, home, [anna, _]) = exporting().await;
+    let account = anna.account_id().unwrap();
+    let scope = TxScope::for_job(home, "contacts.members");
+    let membership = async |statement: &'static str| {
+        let mut tx = db.db().instance_tx().await.unwrap();
+        let query = sqlx::query(statement).bind(home).bind(account);
+        query.execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let ago = async |days: i32| {
+        let mut tx = ctx.begin(&scope).await.unwrap();
+        let query =
+            "UPDATE books SET left_at=now()-make_interval(days=>$1) WHERE left_at IS NOT NULL";
+        let done = sqlx::query(query).bind(days).execute(tx.conn()).await;
+        tx.commit().await.unwrap();
+        done.unwrap().rows_affected()
+    };
+    let old = Books::open(&ctx, &anna, false)
+        .await
+        .unwrap()
+        .private
+        .unwrap();
+    membership("DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2").await;
+    // No event arrived: the job sees for itself who left, and the days begin then.
+    COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(ago(29).await, 1);
+    COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(ago(31).await, 1);
+    COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(ago(31).await, 0);
+
+    membership("INSERT INTO core.memberships (household_id,account_id,role,created_at) VALUES ($1,$2,'member',now())").await;
+    let mut books = Books::open(&ctx, &anna, false).await.unwrap();
+    let new = books.private.unwrap();
+    assert_ne!(new.id(), old.id());
+    assert!(books.get(new, "anna.vcf").await.unwrap().is_none());
+    let shared = books.shared().unwrap();
+    assert!(books.get(shared, "a.vcf").await.unwrap().is_some());
+    // Bert's private contact and the two shared ones.
+    let cards: i64 = sqlx::query_scalar("SELECT count(*) FROM cards")
+        .fetch_one(books.tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(cards, 3);
+    let grants: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.authz_tuples WHERE object_type='contacts/book' AND subject_id=$1",
+    )
+    .bind(account)
+    .fetch_one(books.tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(grants, 1);
 }
 
 async fn put(ctx: &ModuleCtx, h: HouseholdId, href: &str, source: &str) {

@@ -71,7 +71,7 @@ About 480 lines. A member can keep a contact that nobody else can find, over RES
 About 420 lines. A private contact made on the phone stays private. Ships in the same release as group 8.
 
 - [ ] 9.1 Start with `phone_finds_both_books`, `same_address_shows_each_member_their_own` and `household_book_keeps_its_address`. Add `/dav/contacts/private/` and refuse other versions with `supported-address-data`.
-- [ ] 9.2 Start with `removed_member_and_owner_get_nothing`, `returning_member_finds_their_contacts`, `private_book_is_deleted_after_30_days` and `guest_keeps_their_private_book_only`. Register the SDK's handler and daily job.
+- [x] 9.2 Start with `removed_member_and_owner_get_nothing`, `returning_member_finds_their_contacts`, `private_book_is_deleted_after_30_days` and `guest_keeps_their_private_book_only`. Register the SDK's handler and daily job.
 - [ ] 9.3 Update the setup steps, including the default account of a phone.
 
 ## 10. Choose and change the book of a contact

@@ -16,7 +16,7 @@ mod parity;
 use household::{BOOK, BOOKS, CARDS, PHONE_A, Phone, books, demote, enabled};
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
-use stube_sdk::{AccountId, db::sqlx};
+use stube_sdk::{AccountId, GlobalId, db::sqlx, events::NewEvent};
 use uuid::Uuid;
 
 const SECRET: &str = "Clinic Example";
@@ -446,5 +446,238 @@ async fn private_write_leaves_no_event_activity_or_search_document() {
     let gone = anna.rest(&f, "DELETE", &path, revision, &Value::Null);
     assert_eq!(gone.status, 204);
     assert_eq!(count(&f, TRACES).await, before);
+    f.stop().await;
+}
+
+const PRIVATE_BOOKS: &str = "SELECT count(*) FROM m_contacts.books WHERE account_id IS NOT NULL";
+const LEFT: &str = "SELECT count(*) FROM m_contacts.books WHERE left_at IS NOT NULL";
+
+async fn publish(f: &Fixture, type_: &str, account: AccountId) {
+    let subject = GlobalId::from_parts("core", "account", account.uuid()).unwrap();
+    let data = json!({"account": subject.to_string()}).to_string();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let event = NewEvent::new(format!("dev.stube.core.{type_}"), subject, data);
+    stube_jobs::events::publish_instance(&mut tx, f.home, event)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Waits until the query answers with the number.
+async fn reaches(f: &Fixture, query: &'static str, wanted: i64) {
+    for _ in 0..200 {
+        if count(f, query).await == wanted {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(count(f, query).await, wanted, "{query}");
+}
+
+async fn join(f: &Fixture, account: AccountId, role: &str) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id,account_id,role,created_at)
+         VALUES ($1,$2,$3,now())",
+    )
+    .bind(f.home)
+    .bind(account)
+    .bind(role)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    publish(f, "membership.created", account).await;
+}
+
+/// Anna's private and shared contact, after she left. With each its name and revision.
+struct Left {
+    anna: Person,
+    owner: Person,
+    shared: String,
+    private: String,
+    mine: (String, String),
+    ours: (String, String),
+}
+
+async fn left(f: &Fixture) -> Left {
+    let anna = Person::new(f, f.new_member().await).await;
+    let owner = Person::new(f, f.account).await;
+    role(f, f.account, "owner").await;
+    let [shared, private] = anna.books(f);
+    let mine = anna.create(f, &private, SECRET);
+    let ours = anna.create(f, &shared, "Plumber");
+    f.leave_home(anna.account).await;
+    publish(f, "membership.removed", anna.account).await;
+    reaches(f, LEFT, 1).await;
+    Left {
+        anna,
+        owner,
+        shared,
+        private,
+        mine,
+        ours,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removed_member_and_owner_get_nothing() {
+    let f = enabled().await;
+    let all = left(&f).await;
+    let (href, revision) = &all.mine;
+    for path in [BOOKS.to_owned(), at(href, &all.private)] {
+        let denied = all.anna.rest(&f, "GET", &path, "", &Value::Null);
+        assert!(matches!(denied.status, 401 | 403), "{}", denied.text);
+        assert!(!denied.text.contains(SECRET));
+    }
+    let tool = all.anna.tool(&f, "list_books", &json!({}));
+    assert!(!tool.text.contains(&all.private), "{}", tool.text);
+    let phone = all.anna.phone.send("PROPFIND", BOOK, &[], "");
+    assert!(matches!(phone.status, 401 | 403));
+    assert_same(&f, &all.owner, &all.private, href, revision);
+    assert!(!all.owner.books(&f).contains(&all.private));
+    let ours = all.owner.read(&f, &all.shared, &all.ours.0);
+    assert_eq!(ours.body["contact"]["first_name"], "Plumber");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn returning_member_finds_their_contacts() {
+    let f = enabled().await;
+    let all = left(&f).await;
+    let href = &all.mine.0;
+    // As a guest first: the private book is theirs in any role.
+    join(&f, all.anna.account, "guest").await;
+    reaches(&f, LEFT, 0).await;
+    let read = all.anna.read(&f, &all.private, href);
+    assert_eq!(read.body["contact"]["first_name"], SECRET, "{}", read.text);
+    set_role(&f, all.anna.account, "member").await;
+    publish(&f, "membership.updated", all.anna.account).await;
+    // A repeated and late event changes nothing.
+    publish(&f, "membership.removed", all.anna.account).await;
+    assert_eq!(all.anna.books(&f), [all.shared, all.private.clone()]);
+    assert_eq!(all.anna.read(&f, &all.private, href).status, 200);
+    assert_eq!(all.owner.read(&f, &all.private, href).status, 404);
+    assert_eq!(count(&f, PRIVATE_BOOKS).await, 2);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_account_leaves_no_private_contact() {
+    let f = enabled().await;
+    let all = left(&f).await;
+    assert_eq!(count(&f, ALL_CARDS).await, 2);
+    // Also while Contacts is off: this event comes once.
+    switch(&f, "contacts", false).await;
+    publish(&f, "account.deleted", all.anna.account).await;
+    reaches(&f, ALL_CARDS, 1).await;
+    assert_eq!(count(&f, PRIVATE_BOOKS).await, 1);
+    let held = "SELECT count(*) FROM core.authz_held_tuples";
+    assert_eq!(count(&f, held).await, 0);
+    let kept = "SELECT count(*) FROM m_contacts.cards WHERE book_id IS NULL";
+    assert_eq!(count(&f, kept).await, 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guest_keeps_their_private_book_only() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let [shared, private] = anna.books(&f);
+    let (mine, revision) = anna.create(&f, &private, SECRET);
+    let (ours, theirs) = anna.create(&f, &shared, "Plumber");
+    set_role(&f, anna.account, "guest").await;
+
+    let listed = anna.rest(&f, "GET", BOOKS, "", &Value::Null);
+    let only = json!({"items": [{"id": private, "kind": "private"}]});
+    assert_eq!(listed.body, only);
+    let tool = anna.tool(&f, "list_books", &json!({}));
+    assert_eq!(tool.structured(), &only);
+    let found = anna.list(&f, &private, "");
+    assert_eq!(found.body["items"].as_array().unwrap().len(), 1);
+    let change = json!({"notes": "Monday"});
+    let changed = anna.rest(&f, "PATCH", &at(&mine, &private), &revision, &change);
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    anna.create(&f, &private, "Another");
+
+    // Without a name it is the shared book, and that is not for guests.
+    let list = anna.rest(&f, "GET", CARDS, "", &Value::Null);
+    assert_eq!(list.problem(), "urn:stube:problem:forbidden");
+    let list = anna.tool(&f, "list_cards", &json!({}));
+    assert_eq!(list.tool_problem()["status"], 403, "{}", list.text);
+    let old = json!({"href": ours, "revision": theirs, "phone": "1"});
+    let old = anna.rest(&f, "PUT", &format!("{CARDS}/phone"), "", &old);
+    assert_eq!(old.status, 403, "{}", old.text);
+    let named = anna.read(&f, &shared, &ours);
+    assert_eq!(shape(&named, &shared), {
+        let nothing = nowhere();
+        shape(&anna.read(&f, &nothing, &ours), &nothing)
+    });
+    let made = anna.rest(&f, "POST", CARDS, "", &contact(&shared, "Baker"));
+    assert_eq!(made.status, 404);
+
+    set_role(&f, anna.account, "member").await;
+    publish(&f, "membership.updated", anna.account).await;
+    assert_eq!(anna.books(&f), [shared, private.clone()]);
+    assert_eq!(anna.read(&f, &private, &mine).status, 200);
+    f.stop().await;
+}
+
+async fn switch(f: &Fixture, module: &'static str, on: bool) {
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "INSERT INTO core.household_modules (household_id,module_id,enabled,updated_by)
+         VALUES ($1,$2,$3,$4)
+         ON CONFLICT (household_id,module_id) DO UPDATE SET enabled=$3",
+    )
+    .bind(f.home)
+    .bind(module)
+    .bind(on)
+    .bind(f.account)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
+/// Both modules handle the same membership events, each with its own data.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn calendar_and_contacts_work_without_each_other() {
+    const CALENDARS: &str = "/api/calendar/v1/calendars";
+    let f = Fixture::with_modules(vec![
+        Box::new(stube_contacts::Contacts::default()),
+        Box::new(stube_calendar::Calendar::default()),
+    ])
+    .await;
+    let account = f.new_member().await;
+    f.approve_account(account).await;
+    let scopes = "core:read contacts:read contacts:write calendar:read calendar:write";
+    let token = f.token_for(account, "user", scopes, "/api");
+    let own = |path: &str| {
+        let listed = f.rest(&token, "GET", path, None);
+        let items = listed.body["items"].as_array().cloned();
+        items.map(|items| items[1]["id"].as_str().unwrap().to_owned())
+    };
+    switch(&f, "calendar", true).await;
+    let (book, calendar) = (own(BOOKS), own(CALENDARS));
+    assert!(book.is_some() && calendar.is_some());
+    for (off, on, path, wanted) in [
+        ("calendar", "contacts", BOOKS, &book),
+        ("contacts", "calendar", CALENDARS, &calendar),
+    ] {
+        switch(&f, on, true).await;
+        switch(&f, off, false).await;
+        assert_eq!(&own(path), wanted, "{off} is off");
+        f.leave_home(account).await;
+        publish(&f, "membership.removed", account).await;
+        let gone = match on {
+            "contacts" => LEFT,
+            _ => "SELECT count(*) FROM m_calendar.calendars WHERE left_at IS NOT NULL",
+        };
+        reaches(&f, gone, 1).await;
+        join(&f, account, "member").await;
+        reaches(&f, gone, 0).await;
+        assert_eq!(&own(path), wanted, "{off} is off");
+    }
     f.stop().await;
 }
