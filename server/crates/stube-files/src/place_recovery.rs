@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::ErrorCode;
-use stube_sdk::{BoxFuture, Contributions, CoreProblem, HouseholdTx, ModuleCtx, Problem};
+use stube_sdk::{BoxFuture, Contributions, HouseholdTx, ModuleCtx, Problem};
 use uuid::Uuid;
 
 use crate::events::{self, FILE_MOVED, NodeData};
@@ -21,8 +21,9 @@ use crate::tree::{Chain, MAX_DEPTH};
 /// per transaction, and stores how far it came.
 pub const SUBSCRIBER: &str = "files.place-recovery.v1";
 
-/// How long a page waits for older transactions before it is repeated.
-const SETTLE: Duration = Duration::from_secs(10);
+/// How long a page waits for older transactions before the backfill reads it again. The page
+/// keeps Files from being turned off for as long.
+const SETTLE: Duration = Duration::from_secs(2);
 
 pub(crate) fn contribute(contributions: &mut Contributions, slot: &Slot) {
     contributions.add(
@@ -47,12 +48,7 @@ impl EventHandler for Places {
         Box::pin(async move {
             let ctx = self.0.get().ok_or_else(|| code("not-ready"))?;
             let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
-            announce(ctx, tx, event.subject.uuid())
-                .await
-                .map_err(|problem| {
-                    tracing::warn!(?problem, "a file's place could not be announced");
-                    code("files-place")
-                })
+            announce(ctx, tx, event.subject.uuid()).await
         })
     }
 }
@@ -61,28 +57,42 @@ fn code(code: &'static str) -> ErrorCode {
     ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the signature `map_err` calls"
+)]
+fn failed(problem: Problem) -> ErrorCode {
+    tracing::warn!(?problem, "a file's place could not be announced");
+    code("files-place")
+}
+
 /// Publishes where `file` is, if it is live and a folder above it changed.
 ///
 /// # Errors
 ///
-/// `precondition-failed` when older transactions do not end in time, `internal` when the
-/// database or the events service fails. The backfill repeats the page.
-pub async fn announce(ctx: &ModuleCtx, tx: &mut HouseholdTx, file: Uuid) -> Result<(), Problem> {
-    if !below_changed_folder(tx, file).await? {
+/// [`ErrorCode::NOT_SETTLED`] when older transactions do not end in time, so the backfill
+/// reads the page again; `files-place` when the database or the events service fails.
+pub async fn announce(ctx: &ModuleCtx, tx: &mut HouseholdTx, file: Uuid) -> Result<(), ErrorCode> {
+    if !below_changed_folder(tx, file).await.map_err(failed)? {
         return Ok(());
     }
-    settle(tx).await?;
+    if !settled(tx).await.map_err(failed)? {
+        return Err(ErrorCode::NOT_SETTLED);
+    }
     let is_live = Chain::load(tx, file)
-        .await?
+        .await
+        .map_err(failed)?
         .is_some_and(|chain| chain.is_live());
     if !is_live {
         return Ok(());
     }
-    let data = NodeData::load(tx, file).await?;
+    let data = NodeData::load(tx, file).await.map_err(failed)?;
     if !data.live {
         return Ok(());
     }
-    events::publish(ctx, tx, None, &data, FILE_MOVED, &[]).await
+    events::publish(ctx, tx, None, &data, FILE_MOVED, &[])
+        .await
+        .map_err(failed)
 }
 
 /// Whether a folder between `file` and its space root is no longer at its first version.
@@ -104,13 +114,14 @@ async fn below_changed_folder(tx: &mut HouseholdTx, file: Uuid) -> Result<bool, 
     .map_err(|error| Problem::internal(&error))
 }
 
-/// Waits until every transaction with a lower ID than this one has ended.
+/// Waits until every transaction with a lower ID than this one has ended; `false` when one
+/// is still open after [`SETTLE`].
 ///
 /// Events are delivered in the order of these IDs, not of commits or locks. After the wait,
 /// what is read here includes every change whose event comes before the one published here;
 /// the event of any other change comes after it and has the last word. So no row needs a lock,
 /// and the pass never holds up a writer or a mount scan.
-async fn settle(tx: &mut HouseholdTx) -> Result<(), Problem> {
+async fn settled(tx: &mut HouseholdTx) -> Result<bool, Problem> {
     let started = Instant::now();
     loop {
         let settled: bool = sqlx::query_scalar(
@@ -119,11 +130,8 @@ async fn settle(tx: &mut HouseholdTx) -> Result<(), Problem> {
         .fetch_one(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
-        if settled {
-            return Ok(());
-        }
-        if started.elapsed() > SETTLE {
-            return Err(Problem::core(CoreProblem::PreconditionFailed));
+        if settled || started.elapsed() > SETTLE {
+            return Ok(settled);
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

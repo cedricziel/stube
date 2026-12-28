@@ -23,6 +23,7 @@ use stube_files::place_recovery::announce;
 use stube_files::snapshot::FilesSnapshot;
 use stube_files::subtree::{self, SyncRequest};
 use stube_sdk::db::sqlx;
+use stube_sdk::jobs::ErrorCode;
 use stube_sdk::scope::TxScope;
 use stube_sdk::snapshot::SnapshotSource;
 use stube_sdk::{BlobHash, HouseholdId, ModuleCtx, Principal, SyncState};
@@ -36,6 +37,15 @@ const FILES: &str = "/api/files/v1/files";
 
 /// The path of the folder route.
 const FOLDERS: &str = "/api/files/v1/folders";
+
+/// [`announce`], asked again while other tests on the server hold older transactions open.
+async fn announce_settled(ctx: &ModuleCtx, tx: &mut stube_sdk::HouseholdTx, file: Uuid) {
+    let mut told = announce(ctx, tx, file).await;
+    while told == Err(ErrorCode::NOT_SETTLED) {
+        told = announce(ctx, tx, file).await;
+    }
+    told.unwrap();
+}
 
 /// A household with a space root `alice` owns, a recording event and job service, and the
 /// real blob store the upload route claims against.
@@ -260,9 +270,7 @@ impl World {
         let records = self.snapshot().await;
         let mut tx = begin(self.db.db(), self.household).await;
         for (subject, _) in records {
-            announce(&self.ctx, &mut tx, uuid_of(&subject))
-                .await
-                .unwrap();
+            announce_settled(&self.ctx, &mut tx, uuid_of(&subject)).await;
         }
         tx.commit().await.unwrap();
         self.events.published().split_off(before)
@@ -1107,7 +1115,7 @@ async fn place_recovery_waits_for_the_change_before_it() {
         let mut tx = begin(world.db.db(), world.household).await;
         let ctx = world.ctx.clone();
         let recovery = tokio::spawn(async move {
-            announce(&ctx, &mut tx, file).await.unwrap();
+            announce_settled(&ctx, &mut tx, file).await;
             tx.commit().await.unwrap();
         });
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -1147,7 +1155,7 @@ async fn place_recovery_waits_for_an_older_transaction_that_has_changed_nothing_
     let mut tx = begin(world.db.db(), world.household).await;
     let ctx = world.ctx.clone();
     let recovery = tokio::spawn(async move {
-        announce(&ctx, &mut tx, file).await.unwrap();
+        announce_settled(&ctx, &mut tx, file).await;
         tx.commit().await.unwrap();
     });
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -1163,6 +1171,31 @@ async fn place_recovery_waits_for_an_older_transaction_that_has_changed_nothing_
     let event = world.events.published().remove(before);
     let data: Value = serde_json::from_str(&event.data).unwrap();
     assert_eq!(data["path"], "Later/1.jpg");
+}
+
+/// An older transaction that stays open makes the backfill read the page again, which costs
+/// it no attempt.
+#[tokio::test]
+async fn place_recovery_asks_for_the_page_again_while_an_older_transaction_is_open() {
+    let world = World::new().await;
+    let trips = world.folder(world.root, "Trips").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let file = world.upload_with("1.jpg", &hash, trips).await;
+    world
+        .patch(trips, serde_json::json!({ "name": "Travel" }))
+        .await;
+    let before = world.events.published().len();
+    let mut older = begin(world.db.db(), world.household).await;
+    sqlx::query("SELECT pg_current_xact_id()")
+        .execute(older.conn())
+        .await
+        .unwrap();
+
+    let mut tx = begin(world.db.db(), world.household).await;
+    let refused = announce(&world.ctx, &mut tx, file).await;
+
+    assert_eq!(refused, Err(ErrorCode::NOT_SETTLED));
+    assert_eq!(world.events.published().len(), before);
 }
 
 /// A page takes its transaction's ID first, so a change during the page is delivered after it.
@@ -1182,8 +1215,8 @@ async fn place_recovery_blocks_no_later_change() {
         .await;
     let before = world.events.published().len();
     let mut tx = begin(world.db.db(), world.household).await;
-    announce(&world.ctx, &mut tx, file).await.unwrap();
-    announce(&world.ctx, &mut tx, external).await.unwrap();
+    announce_settled(&world.ctx, &mut tx, file).await;
+    announce_settled(&world.ctx, &mut tx, external).await;
     let id = "SELECT pg_current_xact_id()::text::bigint";
     let page: i64 = sqlx::query_scalar(id).fetch_one(tx.conn()).await.unwrap();
     assert_eq!(world.events.published().len(), before + 2);

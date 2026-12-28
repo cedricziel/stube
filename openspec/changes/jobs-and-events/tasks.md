@@ -272,4 +272,5 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
   - `concurrent_backfill_deduplicated`
   - `rename_during_backfill_delivered_after_snapshot`
   - `module_disabled_mid_backfill_stops_job`
+- [x] 21.3b Read a page again without using an attempt when a handler answers `not-settled` (D12). Prove with failing tests `a_page_that_waits_for_older_transactions_uses_no_attempt` and `a_waiting_page_lets_its_module_be_turned_off`.
 - [ ] 21.4 Fence restarted backfills with a generation so stale jobs cannot deliver a page, advance a cursor or complete a newer run. Prove with failing tests `restart_fences_an_older_backfill_page_before_delivery_or_progress`, `restart_fences_an_older_backfill_completion`, `restart_resets_adopted_backfill_job_retry_state` and `restart_rolls_back_when_no_queued_job_accepts_new_generation`.

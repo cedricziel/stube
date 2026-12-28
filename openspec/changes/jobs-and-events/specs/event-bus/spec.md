@@ -214,6 +214,10 @@ The system SHALL, for a subscriber declaring backfill, deliver snapshot records 
 - **WHEN** the process crashes after 2 of 3 snapshot pages were delivered
 - **THEN** the backfill resumes at page 3 and no second backfill runs in parallel
 
+#### Scenario: Backfill page waits for older transactions
+- **WHEN** a handler reports during a backfill page that older transactions are still open
+- **THEN** the page is rolled back and read again later without using an attempt of the job, and the module can be turned off in between
+
 #### Scenario: Restart fences an older backfill page
 - **WHEN** generation 1 pauses before its page transaction locks the lane, and a restart creates generation 2
 - **THEN** generation 1 exits without delivering snapshot records, advancing the cursor, or clearing generation 2's pending state
