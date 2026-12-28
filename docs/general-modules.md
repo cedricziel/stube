@@ -58,7 +58,7 @@ To give someone in your household access, open the folder with nothing selected 
 
 To collect files without sharing the folder, open **Upload → File requests** (**More → File requests** on a phone) in a private folder you can edit and share. Set an expiry and tap **Create upload link**. Copy it before closing. Guests can [send a file](file-requests.md) from signed-out Apple Hub or a browser. To stop submissions, return to **File requests** and tap **Revoke** beside the request. Files already received stay in the folder.
 
-On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera.
+On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera. **Choose photo** in Contacts works the same way, for one picture.
 
 Hub opens Files only for the account and household it is signed in to. If something is wrong, the tab says so and loads nothing:
 

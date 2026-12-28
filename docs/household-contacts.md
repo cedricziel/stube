@@ -40,6 +40,9 @@ disappear. Use a disposable household for this role change.
 Choose **New contact**, or open a contact and choose **Edit**. A contact needs at
 least a name, a company, a number or an email address. Everything else is optional.
 
+- **Photo:** **Choose photo** takes a picture from your device. It is saved at most 512
+  pixels wide and high, without the place and camera details of the file, and also
+  appears on the household's phones. **Remove photo** takes it away.
 - **Name:** choose **More name fields** for a title, a middle name, a suffix or
   another name to show in the list.
 - **Phone, Email and Address:** **Add number**, **Add email** and **Add address**
@@ -54,7 +57,7 @@ keep or remove, but not change here.
 | What you see | What to do |
 | --- | --- |
 | **Try again** | The answer got lost. Choose it to repeat the same save. It is made only once. |
-| Someone else changed this contact | You see the newer version and what you had entered. Enter it again where you still want it, then save. |
+| Someone else changed this contact | You see the newer version and what you had entered. Enter it again where you still want it, then save. A new photo stays chosen. |
 | You are signed out | Your text stays on the page. Copy what you need, reload the page and sign in again. |
 
 To remove a contact, open it and choose **Delete**, then **Delete contact**. It
