@@ -123,7 +123,8 @@ void main() {
         ('GET', '/api/v1/me') => _json({'username': 'ada'}),
         ('GET', '/api/v1/me/app-passwords') => _json({
           'items': [
-            _row('1', 'contacts', used: '2026-12-20T09:30:00Z'),
+            _row('1', 'contacts', used: '2026-12-20T09:30:00Z')
+              ..['scopes'] = ['contacts:read', 'music:read', 'music:write'],
             _row('2', 'music'),
             _row('3', 'contacts', household: _cabin),
           ],
@@ -149,6 +150,11 @@ void main() {
     expect(calendar.address, 'https://home.example/dav/calendar/');
     expect(calendar.phones, isEmpty);
     await expectLater(client('music').read(), throwsFormatException);
+  });
+
+  test('names the other apps a password opens', () async {
+    final phones = await client('contacts').list();
+    expect(phones.single.otherApps, ['music']);
   });
 
   test('creates for one app, with the key and token it is given', () async {

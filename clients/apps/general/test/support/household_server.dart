@@ -76,11 +76,14 @@ Map<String, Object?> appPassword(
   String app, {
   String household = homeId,
   String? used,
+  List<String> others = const [],
 }) => {
   'id': id,
   'name': name,
   'household_id': household,
-  'scopes': ['$app:read', '$app:write'],
+  'scopes': [
+    for (final id in [app, ...others]) ...['$id:read', '$id:write'],
+  ],
   'created_at': '2026-11-02T08:00:00Z',
   'last_used_at': used,
 };
@@ -171,8 +174,16 @@ class HouseholdServer {
   /// Optional refusal of a new app password or of a revocation.
   int? passwordStatus, revokePasswordStatus;
 
-  /// Number of app passwords created whose reply is lost.
+  /// Number of answered app password creations whose reply is lost.
   int lostPasswords = 0;
+
+  /// Answers the creation of an app password only once this completes.
+  Completer<void>? holdPassword;
+
+  final _passwordsByKey = <String?, Map<String, Object?>>{};
+
+  /// What discovery gives as the server's address.
+  String publicUrl = home;
 
   /// Answers a revocation only once this completes.
   Completer<void>? holdRevocation;
@@ -415,7 +426,7 @@ class HouseholdServer {
         return _json({
           'name': 'stube',
           'version': '1',
-          'public_url': home,
+          'public_url': publicUrl,
           'modules': [
             for (final (id, protocol) in [
               ('calendar', 'caldav'),
@@ -442,20 +453,27 @@ class HouseholdServer {
           body: body,
         ));
         if (passwordStatus case final status?) return _problem(status);
-        if (neverFresh || !(fresh || recentSignIn)) {
-          return _problem(401, type: 'step-up-required');
+        final key = request.headers['idempotency-key'];
+        // A repeated key gets its stored answer without another sign-in.
+        if (!_passwordsByKey.containsKey(key)) {
+          if (neverFresh || !(fresh || recentSignIn)) {
+            return _problem(401, type: 'step-up-required');
+          }
+          final made = appPassword(
+            'new-${_passwordsByKey.length}',
+            body['name']! as String,
+            'calendar',
+            household: household!,
+          );
+          _passwordsByKey[key] = made;
+          appPasswords.add(made);
         }
+        final row = _passwordsByKey[key]!;
+        await holdPassword?.future;
         if (lostPasswords > 0) {
           lostPasswords--;
           throw http.ClientException('Lost reply');
         }
-        final row = appPassword(
-          'new',
-          body['name']! as String,
-          'calendar',
-          household: household!,
-        );
-        appPasswords.add(row);
         return _json({...row, 'password': 'stube_app_SECRET'});
       case final path
           when request.method == 'DELETE' &&

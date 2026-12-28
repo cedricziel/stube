@@ -26,5 +26,5 @@ This unblocks the button of group 3 inside Hub.
 
 ## 5. Review findings in Hub
 
-- [ ] 5.1 `ConnectPhonePage` behaves as in 4.2. Prove with failing tests in `clients/apps/general/test/connect_phone_test.dart` and `clients/packages/stube_core/test/app_passwords_client_test.dart`.
-- [ ] 5.2 Hub answers `unavailable` when it opens nothing. Prove with the failing test `hub_reports_a_setup_it_did_not_open` in `connect_phone_test.dart`.
+- [x] 5.1 `ConnectPhonePage` behaves as in 4.2. Prove with failing tests in `clients/apps/general/test/connect_phone_test.dart` and `clients/packages/stube_core/test/app_passwords_client_test.dart`.
+- [x] 5.2 Hub answers `unavailable` when it opens nothing. Prove with the failing test `hub_reports_a_setup_it_did_not_open` in `connect_phone_test.dart`.

@@ -98,8 +98,8 @@ final class WebModuleMount extends ChangeNotifier {
   /// Where `ctx.objects.save` puts a file the person chose; null answers it `unavailable`.
   final SaveDialog? saveDialog;
 
-  /// Shows how to connect a phone to [moduleId]; null leaves `ctx.openModule` unavailable.
-  final void Function()? onConnectPhone;
+  /// Shows how to connect a phone to [moduleId] and answers whether it did; null leaves `ctx.openModule` unavailable.
+  final bool Function()? onConnectPhone;
 
   /// Whether the module is running a task that a new page would end, such as an upload it
   /// reports through `ctx.progress`; null means it never is.
@@ -412,8 +412,7 @@ final class WebModuleMount extends ChangeNotifier {
             path != '/app-passwords?connect=$moduleId') {
           return false;
         }
-        connect();
-        return true;
+        return connect();
       },
       resolveObjects: resolve,
       saveObject: saver?.save,
