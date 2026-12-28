@@ -112,6 +112,15 @@ void main() {
     expect(find.text(offer), findsNothing);
   });
 
+  testWidgets('the_invitation_offer_is_as_wide_as_connect', (tester) async {
+    await tester.pumpWidget(app());
+
+    expect(
+      tester.getSize(find.widgetWithText(OutlinedButton, offer)).width,
+      tester.getSize(button('Connect to your Stube')).width,
+    );
+  });
+
   testWidgets('a_pasted_link_opens_in_the_browser_and_leads_to_sign_in', (
     tester,
   ) async {

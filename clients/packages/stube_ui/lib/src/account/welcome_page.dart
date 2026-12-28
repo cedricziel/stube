@@ -63,6 +63,11 @@ class WelcomePage extends StatelessWidget {
         ),
         if (onInvitation case final invited?)
           OutlinedButton(
+            // The action page sizes only filled and text buttons.
+            style: OutlinedButton.styleFrom(
+              minimumSize: Size.fromHeight(tokens.controlLg),
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
             onPressed: invited,
             child: const Text('I have an invitation link'),
           ),
