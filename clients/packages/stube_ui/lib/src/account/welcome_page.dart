@@ -11,6 +11,7 @@ class WelcomePage extends StatelessWidget {
     required this.line,
     required this.headingFocus,
     required this.onConnect,
+    this.onInvitation,
     this.onGuestUpload,
     super.key,
   });
@@ -26,6 +27,9 @@ class WelcomePage extends StatelessWidget {
 
   /// Goes to the address form.
   final VoidCallback onConnect;
+
+  /// Goes to the invitation link; no such button when null.
+  final VoidCallback? onInvitation;
 
   /// Opens a guest request; no such button when null.
   final VoidCallback? onGuestUpload;
@@ -57,6 +61,16 @@ class WelcomePage extends StatelessWidget {
           onPressed: onConnect,
           child: const Text('Connect to your Stube'),
         ),
+        if (onInvitation case final invited?)
+          OutlinedButton(
+            // The action page sizes only filled and text buttons.
+            style: OutlinedButton.styleFrom(
+              minimumSize: Size.fromHeight(tokens.controlLg),
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
+            onPressed: invited,
+            child: const Text('I have an invitation link'),
+          ),
         if (onGuestUpload case final open?)
           TextButton(
             onPressed: open,

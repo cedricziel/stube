@@ -15,6 +15,8 @@ On first launch, choose **Connect to your Stube**.
 
 ![Welcome screen of Stube Photos](images/photos-getting-started/welcome.png)
 
+**Current main, unreleased:** if someone sent you an invitation link, choose **I have an invitation link**, paste the link and choose **Open invitation**. You join in your browser. Then return to Photos and choose **Sign in with browser**.
+
 On **Find your Stube**, type the address you use at home, then choose **Connect**. When the server shows as **Found**, choose **Sign in with browser**. It opens a browser window, where your passkeys and saved sign-ins work. Return to Photos after signing in.
 
 ![Find your Stube server address screen](images/photos-getting-started/find-your-stube.png)

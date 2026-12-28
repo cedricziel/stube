@@ -11,6 +11,7 @@ import '../layout/touch_target.dart';
 import '../states/stube_message_block.dart';
 import '../theme/tokens.dart';
 import 'found_server_scope.dart';
+import 'invitation_link.dart';
 import 'server_switch_dialog.dart';
 import 'welcome_page.dart';
 
@@ -28,6 +29,7 @@ class ServerConnectScreen extends StatefulWidget {
         'Type the address you use at home. Whoever set up Stube can tell you.',
     this.notice,
     this.welcome,
+    this.openLink,
     this.onAdded,
     this.onBack,
     this.onGuestUpload,
@@ -63,6 +65,11 @@ class ServerConnectScreen extends StatefulWidget {
   /// [onBack] is new.
   final ({String title, String line})? welcome;
 
+  /// Opens a pasted invitation in the person's browser; true when the browser took it. The
+  /// welcome offers the invitation link only with one. The link is a secret: it goes to this
+  /// and nowhere else.
+  final Future<bool> Function(Uri link)? openLink;
+
   /// Called with a server the registry saved, before the sign-in step shows. What it returns is
   /// said quietly on that step; null says nothing.
   final Future<String?> Function(Server server)? onAdded;
@@ -97,14 +104,18 @@ class ServerConnectScreen extends StatefulWidget {
   State<ServerConnectScreen> createState() => _ServerConnectScreenState();
 }
 
+/// Where somebody who is not yet at a server is.
+enum _Step { welcome, address, invitation }
+
 class _ServerConnectScreenState extends State<ServerConnectScreen> {
   late final _address = TextEditingController(text: widget.initialAddress);
   final _addressFocus = FocusNode();
+  final _invitation = TextEditingController();
   final _welcomeFocus = FocusNode();
   final _headingFocus = FocusNode();
 
-  /// Whether the person went on from the welcome.
-  bool _started = false;
+  /// The welcome is skipped when the app gives none.
+  _Step _step = _Step.welcome;
   bool _busy = false;
   String? _error;
   Server? _connected;
@@ -114,12 +125,17 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   void dispose() {
     _address.dispose();
     _addressFocus.dispose();
+    _invitation.dispose();
     _welcomeFocus.dispose();
     _headingFocus.dispose();
     super.dispose();
   }
 
-  bool get _canSubmit => !_busy && _address.text.trim().isNotEmpty;
+  bool get _inviting => _step == _Step.invitation;
+
+  TextEditingController get _entry => _inviting ? _invitation : _address;
+
+  bool get _canSubmit => !_busy && _entry.text.trim().isNotEmpty;
 
   /// One request at a time: a second tap, or the keyboard's action, while one runs does nothing.
   ///
@@ -129,6 +145,17 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     if (!_canSubmit) {
       return;
     }
+    Uri? link;
+    var address = _address.text.trim();
+    if (_inviting) {
+      link = invitationLink(_invitation.text, widget.registry.allowsOrigin);
+      if (link == null) {
+        _fail("That isn't an invitation link. Paste the whole link.");
+        return;
+      }
+      // Only the origin: the rest of the link is the secret.
+      address = link.origin;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -136,7 +163,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     try {
       final AddServerResult result;
       try {
-        result = await widget.registry.add(_address.text.trim());
+        result = await widget.registry.add(address);
       } on Object catch (error) {
         if (mounted) {
           _fail(_unexpectedMessage(error));
@@ -144,7 +171,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         return;
       }
       if (mounted) {
-        await _handle(result);
+        await _handle(result, link);
       }
     } finally {
       if (mounted && _busy) {
@@ -153,9 +180,17 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     }
   }
 
-  Future<void> _handle(AddServerResult result) async {
+  Future<void> _handle(AddServerResult result, Uri? link) async {
     switch (result) {
       case ServerAdded(:final server):
+        // Only at the server that was saved: a confirmed move leaves the pasted origin declined.
+        if (link != null &&
+            !await _open(server.origin.replace(path: link.path))) {
+          if (mounted) {
+            _fail("Couldn't open your browser. Try again.");
+          }
+          return;
+        }
         String? said;
         try {
           said = await widget.onAdded?.call(server);
@@ -166,9 +201,13 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         if (mounted) {
           widget.onAddressChanged?.call('');
           _address.clear();
+          _invitation.clear();
           setState(() {
             _connected = server;
-            _addedNotice = said;
+            _addedNotice = link == null
+                ? said
+                : "When you've joined, come back here and sign in.";
+            _step = _Step.address;
           });
         }
       case AddServerRejected(:final problem, :final origin):
@@ -193,11 +232,20 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
             return;
           }
           if (mounted) {
-            await _handle(switched);
+            await _handle(switched, link);
           }
         } else {
           _addressFocus.requestFocus();
         }
+    }
+  }
+
+  Future<bool> _open(Uri link) async {
+    try {
+      return await widget.openLink!(link);
+    } on Object {
+      // A platform error can quote the link, so none of it is shown or logged.
+      return false;
     }
   }
 
@@ -257,14 +305,17 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     widget.onAddressChanged?.call(address);
   }
 
-  void _go({required bool started}) {
+  void _go(_Step step) {
+    _invitation.clear();
     setState(() {
-      _started = started;
+      _step = step;
       _error = null;
     });
     // Once the page it belongs to is built.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) (started ? _headingFocus : _welcomeFocus).requestFocus();
+      if (mounted) {
+        (step == _Step.welcome ? _welcomeFocus : _headingFocus).requestFocus();
+      }
     });
   }
 
@@ -281,22 +332,28 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final connected = _connected;
     final welcome = widget.welcome;
-    if (welcome != null && !_started && connected == null) {
+    if (welcome != null && _step == _Step.welcome && connected == null) {
       return Scaffold(
         body: WelcomePage(
           title: welcome.title,
           line: welcome.line,
           headingFocus: _welcomeFocus,
-          onConnect: () => _go(started: true),
+          onConnect: () => _go(_Step.address),
+          onInvitation: widget.openLink == null
+              ? null
+              : () => _go(_Step.invitation),
           onGuestUpload: widget.holdBack ? null : widget.onGuestUpload,
         ),
       );
     }
-    final onBack =
-        widget.onBack ??
-        (welcome != null && connected == null && widget.registry.servers.isEmpty
-            ? () => _go(started: false)
-            : null);
+    final onBack = _inviting
+        ? () => _go(_Step.welcome)
+        : widget.onBack ??
+              (welcome != null &&
+                      connected == null &&
+                      widget.registry.servers.isEmpty
+                  ? () => _go(_Step.welcome)
+                  : null);
     return PopScope(
       canPop: onBack == null && !_busy && !widget.holdBack,
       onPopInvokedWithResult: (didPop, _) {
@@ -326,7 +383,9 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
               ),
             ),
       body: connected == null
-          ? _formPage(context, tokens)
+          ? _inviting
+                ? _invitationPage(context, tokens)
+                : _formPage(context, tokens)
           : FoundServerScope(
               child: widget.signIn(
                 connected,
@@ -358,19 +417,104 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     );
   }
 
+  /// The invitation link: pasted by the person, never filled in for them.
+  Widget _invitationPage(BuildContext context, StubeTokens tokens) {
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    return StubeActionPage(
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          _heading(tokens, text, 'Use your invitation'),
+          Text(
+            'Paste the link you were sent. You join in your browser.',
+            style: text.bodyLarge,
+          ),
+          SizedBox(height: tokens.space6),
+          _field(
+            context,
+            controller: _invitation,
+            label: 'Invitation link',
+            // The keyboard must not learn or suggest a secret.
+            secret: true,
+            onChanged: (_) {},
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        FilledButton(
+          onPressed: _canSubmit ? _connect : null,
+          child: Text(_busy ? 'Opening…' : 'Open invitation'),
+        ),
+      ],
+    );
+  }
+
+  Widget _heading(StubeTokens tokens, TextTheme text, String title) => Padding(
+    padding: EdgeInsets.only(bottom: tokens.space2),
+    child: Focus(
+      focusNode: _headingFocus,
+      child: Semantics(
+        header: true,
+        child: Text(title, style: text.titleLarge),
+      ),
+    ),
+  );
+
+  /// One line of typed input, with the error where a screen reader lands.
+  Widget _field(
+    BuildContext context, {
+    required TextEditingController controller,
+    required String label,
+    required ValueChanged<String> onChanged,
+    String? hint,
+    Widget? prefix,
+    bool secret = false,
+    Iterable<String>? autofillHints,
+  }) => Semantics(
+    hint: _error,
+    validationResult: _error == null
+        ? SemanticsValidationResult.none
+        : SemanticsValidationResult.invalid,
+    child: TextField(
+      // A field of its own, so the keyboard never carries one page's text to the other.
+      key: ValueKey(label),
+      controller: controller,
+      focusNode: _addressFocus,
+      readOnly: _busy,
+      keyboardType: TextInputType.url,
+      autofillHints: autofillHints,
+      autocorrect: false,
+      enableSuggestions: !secret,
+      enableIMEPersonalizedLearning: !secret,
+      textInputAction: TextInputAction.go,
+      onChanged: (value) {
+        onChanged(value);
+        setState(() => _error = null);
+      },
+      onSubmitted: (_) => _connect(),
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        prefix: prefix,
+        error: _error == null
+            ? null
+            // Visual only: the field itself carries the message as its hint and says it is
+            // invalid, so a screen reader reads it once, where focus lands.
+            : ExcludeSemantics(
+                child: StubeMessageBlock.error(message: _error!),
+              ),
+      ),
+    ),
+  );
+
   Widget _form(BuildContext context, StubeTokens tokens, TextTheme text) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Focus(
-          focusNode: _headingFocus,
-          child: Semantics(
-            header: true,
-            child: Text('Find your Stube', style: text.titleLarge),
-          ),
-        ),
-        SizedBox(height: tokens.space2),
+        _heading(tokens, text, 'Find your Stube'),
         Text(widget.intro, style: text.bodyLarge),
         if (widget.notice case final notice?) ...<Widget>[
           SizedBox(height: tokens.space4),
@@ -380,44 +524,21 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           ),
         ],
         SizedBox(height: tokens.space6),
-        Semantics(
-          hint: _error,
-          validationResult: _error == null
-              ? SemanticsValidationResult.none
-              : SemanticsValidationResult.invalid,
-          child: TextField(
-            controller: _address,
-            focusNode: _addressFocus,
-            readOnly: _busy,
-            keyboardType: TextInputType.url,
-            autofillHints: const [AutofillHints.url],
-            autocorrect: false,
-            textInputAction: TextInputAction.go,
-            onChanged: (value) {
-              widget.onAddressChanged?.call(value);
-              setState(() => _error = null);
-            },
-            onSubmitted: (_) => _connect(),
-            decoration: InputDecoration(
-              labelText: 'Server address',
-              hintText: 'home.example.org',
-              prefix: _address.text.contains('://')
-                  ? null
-                  : Text(
-                      'https://',
-                      style: text.bodyLarge?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-              error: _error == null
-                  ? null
-                  // Visual only: the field itself carries the message as its hint and says it is
-                  // invalid, so a screen reader reads it once, where focus lands.
-                  : ExcludeSemantics(
-                      child: StubeMessageBlock.error(message: _error!),
-                    ),
-            ),
-          ),
+        _field(
+          context,
+          controller: _address,
+          label: 'Server address',
+          hint: 'home.example.org',
+          autofillHints: const [AutofillHints.url],
+          prefix: _address.text.contains('://')
+              ? null
+              : Text(
+                  'https://',
+                  style: text.bodyLarge?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+          onChanged: (value) => widget.onAddressChanged?.call(value),
         ),
         if (widget.showSavedServers && widget.registry.servers.isNotEmpty)
           TextButton(

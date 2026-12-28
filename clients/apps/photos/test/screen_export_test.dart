@@ -34,6 +34,8 @@ final _screens = {
   'welcome',
   'find-your-stube',
   'found-server',
+  'invitation',
+  'invited-sign-in',
   'connected-sign-in',
   'albums',
   'album-contents',
@@ -344,6 +346,7 @@ void main() {
                   openStorage: phone.open,
                   secrets: phone.secrets,
                   browser: _NoBrowser(),
+                  openInBrowser: (_) async => true,
                   lockTimeout: const Duration(milliseconds: 200),
                 ),
               )
@@ -410,6 +413,23 @@ void main() {
       case 'find-your-stube':
         await passWelcome(tester);
         expect(find.text('Find your Stube'), findsOneWidget);
+        break;
+      case 'invitation':
+      case 'invited-sign-in':
+        await tester.tap(find.text('I have an invitation link'));
+        await tester.pumpAndSettle();
+        expect(find.text('Use your invitation'), findsOneWidget);
+        if (screen == 'invited-sign-in') {
+          await tester.enterText(find.byType(TextField), '$home/invite/sample');
+          await tester.pump();
+          await tester.tap(
+            find.widgetWithText(FilledButton, 'Open invitation'),
+          );
+          await settle(
+            tester,
+            done: () => find.text('Found').evaluate().isNotEmpty,
+          );
+        }
         break;
       case 'found-server':
         await passWelcome(tester);

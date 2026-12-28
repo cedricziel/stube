@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_storage.dart';
 import 'package:photos/main.dart';
@@ -31,10 +33,13 @@ void main() {
     Future<AppStorage> Function()? open,
     AccountSessions Function(Directory base)? createSessions,
     bool dark = false,
+    http.Client? client,
+    Future<bool> Function(Uri url)? openInBrowser,
   }) async {
     await tester.pumpWidget(
       StubeApp(
-        httpClient: silentNetwork(),
+        httpClient: client ?? silentNetwork(),
+        openInBrowser: openInBrowser,
         openStorage: open ?? phone.open,
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
@@ -65,6 +70,59 @@ void main() {
       );
       expect(button('Connect to your Stube'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
+    });
+
+    testWidgets('a_first_launch_joins_with_a_pasted_invitation', (
+      tester,
+    ) async {
+      final opened = <Uri>[];
+      http.Response json(Object body) => http.Response(
+        jsonEncode(body),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+      await pumpApp(
+        tester,
+        client: MockClient(
+          (request) async => switch (request.url.path) {
+            '/.well-known/stube' => json({
+              'name': 'stube',
+              'version': '0.1.0',
+              'modules': const <Object?>[],
+              'links': {
+                'openid-configuration':
+                    '$home/.well-known/openid-configuration',
+              },
+            }),
+            '/.well-known/openid-configuration' => json({
+              'issuer': home,
+              'authorization_endpoint': '$home/oauth/authorize',
+              'token_endpoint': '$home/oauth/token',
+              'jwks_uri': '$home/.well-known/jwks.json',
+            }),
+            _ => http.Response('', 404),
+          },
+        ),
+        openInBrowser: (url) async {
+          opened.add(url);
+          return true;
+        },
+      );
+
+      await tapAndSettle(tester, text('I have an invitation link'));
+      await tester.enterText(find.byType(TextField), '$home/invite/abc');
+      await tester.pump();
+      await tester.tap(button('Open invitation'));
+      await settle(
+        tester,
+        done: () => button('Sign in with browser').evaluate().isNotEmpty,
+      );
+
+      expect(opened, [Uri.parse('$home/invite/abc')]);
+      expect(
+        text("When you've joined, come back here and sign in."),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a_saved_session_opens_the_signed_in_screen', (tester) async {

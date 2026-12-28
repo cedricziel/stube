@@ -44,6 +44,20 @@ With no saved server or account and nothing pending, each app SHALL open on a we
 - **WHEN** an app starts with a signed-out account
 - **THEN** it does not show the welcome
 
+### Requirement: Joining from an invitation link
+
+The welcome SHALL offer "I have an invitation link". The app SHALL accept only a whole https invitation link, find the server by its origin alone, open the invitation in the system browser only at the origin it saved, and then show that server's sign-in, saying to come back after joining. The link is a secret: it SHALL NOT be stored, logged, shown in errors or sent to the registry, and the field SHALL be cleared once used and on leaving. The app SHALL NOT read the clipboard itself.
+
+#### Scenario: Pasted link
+
+- **WHEN** a person pastes `https://home.example.org/invite/<token>` and opens it
+- **THEN** the browser opens that link, the registry sees only `https://home.example.org`, and the app shows its sign-in
+
+#### Scenario: Browser does not open
+
+- **WHEN** the system browser cannot be opened
+- **THEN** the app says so and stays on the invitation page
+
 ### Requirement: A checked server is shown as found
 
 The connect screen of each app SHALL ask for the address the person uses at home. After a successful check it SHALL show the server's origin in one row marked "Found" with an icon, offer "Sign in with browser" as the main action, say that this opens a browser window where passkeys and saved sign-ins work, and move focus to the found row. It SHALL NOT show a household name that the server does not give to signed-out visitors.

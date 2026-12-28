@@ -10,6 +10,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/platform_save_dialog.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'account_labels.dart';
 import 'account_selection.dart';
@@ -293,6 +294,11 @@ Duration? bindingRetryDelay({
   }
 }
 
+/// Opens [url] in the platform browser, never a view inside the app; true when the platform
+/// took it.
+Future<bool> openInPlatformBrowser(Uri url) =>
+    launchUrl(url, mode: LaunchMode.externalApplication);
+
 /// The app's start: open the private folder, read the saved servers, restore the saved accounts
 /// and show the screen that fits (mobile-apps group 17).
 ///
@@ -320,6 +326,7 @@ class AppRoot extends StatefulWidget {
     required this.openStorage,
     required this.secrets,
     required this.browser,
+    this.openInBrowser = openInPlatformBrowser,
     this.lockTimeout,
     this.createSessions,
     this.createSessionsWithHooks,
@@ -377,6 +384,9 @@ class AppRoot extends StatefulWidget {
 
   /// Opens the server's sign-in page.
   final BrowserAuthenticator browser;
+
+  /// Opens a pasted invitation in the person's browser.
+  final Future<bool> Function(Uri url) openInBrowser;
 
   /// How long a start waits for another task's lock; the account defaults when null.
   final Duration? lockTimeout;
@@ -4328,6 +4338,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ServerConnectScreen(
           registry: services!.registry,
           welcome: page.firstLaunch ? photosWelcome : null,
+          openLink: widget.openInBrowser,
           signIn: (server, title, notice, useAnotherAddress) =>
               _panel(services, server, title, notice, useAnotherAddress),
           notice: notice,
