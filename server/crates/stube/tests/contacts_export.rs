@@ -13,7 +13,8 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use household::{BOOKS, PHONE_A, PHONE_B, Phone, books, callers, enabled, set_role};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use household::{BOOKS, CARDS, PHONE_A, PHONE_B, Phone, books, callers, enabled, set_role};
 use parity::{Fixture, Reply};
 use serde_json::json;
 use std::{io::Read as _, io::Write as _, net::TcpStream, time::Duration};
@@ -106,6 +107,38 @@ async fn one_file_round_trips_every_card() {
         again.headers
     );
     assert!(cards(&again.text) == cards(&file.text), "a card changed");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_largest_photo_comes_back() {
+    let f = enabled().await;
+    let who = callers(&f);
+    let [shared, private] = books(&f, &who);
+    let mut photo = b"\x89PNG\r\n\x1a\n".to_vec();
+    photo.resize(512 * 1024, 7);
+    let new = json!({"book": shared, "first_name": "Ada", "photo": STANDARD.encode(&photo)});
+    let key = [("Idempotency-Key", "\"largest\"".to_owned())];
+    let made = f.rest_with_headers(&who.0, "POST", CARDS, &key, Some(&new.to_string()));
+    assert_eq!(made.status, 201, "{}", made.text);
+
+    let file = export(&f, &who.0, &shared).text;
+    let headers = [("Content-Type", "text/vcard".to_owned())];
+    let into = path(&private, "import");
+    let report = f.rest_with_headers(&who.0, "POST", &into, &headers, Some(&file));
+    assert_eq!(report.body["counts"]["added"], 1, "{}", report.text);
+    assert!(
+        export(&f, &who.0, &private).text == file,
+        "the card changed"
+    );
+
+    let list = f.rest(&who.0, "GET", &format!("{CARDS}?book={private}"), None);
+    let href = list.body["items"][0]["href"].as_str().unwrap();
+    let shown = format!("{CARDS}/{href}/photo?book={private}");
+    assert!(
+        f.rest(&who.0, "GET", &shown, None).bytes == photo,
+        "the photo changed"
+    );
     f.stop().await;
 }
 
