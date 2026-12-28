@@ -32,6 +32,7 @@
   import Import from "./Import.svelte";
   import List from "./List.svelte";
   import Move from "./Move.svelte";
+  import { saveBook } from "./save.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
   const CONTACT = "/contact/";
@@ -441,6 +442,11 @@
                 disabled: !places,
                 onselect: () => void openForm(undefined, IMPORT),
               },
+              ...(places ?? []).map((place) => ({
+                id: "save-" + place.kind,
+                label: `Save ${names[place.kind]} as a file`,
+                onselect: () => void saveBook(ctx, place),
+              })),
               {
                 id: "refresh",
                 label: "Refresh",

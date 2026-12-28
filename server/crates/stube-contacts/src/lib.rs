@@ -10,6 +10,7 @@ mod details;
 mod export;
 mod import;
 mod photo;
+mod save;
 mod storage;
 mod summaries;
 use books::COLLECTIONS;
@@ -83,6 +84,7 @@ impl Module for Contacts {
         COLLECTIONS.contribute(contributions, self.0.clone());
         api::contribute(contributions)?;
         contributions.add::<Box<dyn stube_sdk::exports::Exporter>>(Box::new(Self::default()));
+        contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(save::BookResolver));
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(
             stube_sdk::surface::ClientSurface::new()

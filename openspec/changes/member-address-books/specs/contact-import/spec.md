@@ -119,6 +119,11 @@ a book that the caller can read, as stored.
 - **WHEN** a member saves the file on web or in Hub and imports it into an empty book
 - **THEN** every card, including group cards and unknown properties, has the same content lines
 
+#### Scenario: Large book, or access that ends
+
+- **WHEN** a member saves a book of several hundred MiB and loses access to it on the way
+- **THEN** the server holds about 8 MiB of it at a time, and the download breaks off instead of ending like a complete file
+
 #### Scenario: Someone else's book
 
 - **WHEN** a household owner asks for a member's private book, or a caller lacks `contacts:read`

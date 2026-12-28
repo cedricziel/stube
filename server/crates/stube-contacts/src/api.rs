@@ -2,7 +2,7 @@ mod contribute;
 mod transfer;
 mod write;
 use crate::{
-    Place, books, details, import, photo,
+    Place, books, details, import, photo, save,
     summaries::{self, Summary},
 };
 use axum::{
@@ -162,6 +162,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     out.add(books::tool().map_err(|e| ModuleError(e.to_string()))?);
     out.add(details::route());
     out.add(photo::route());
+    out.add(save::route()?);
     out.add(details::tool().map_err(|e| ModuleError(e.to_string()))?);
     out.add(
         ToolSpec::builder(

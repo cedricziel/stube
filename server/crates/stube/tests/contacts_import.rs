@@ -437,14 +437,15 @@ async fn standing_approval_cannot_import() {
     let required = "urn:stube:problem:mcp:confirmation-required";
     assert!(refused.text.contains(required), "{}", refused.text);
     let ask = |args: &Value| question(&asked(&f, &who.1, args)).to_owned();
-    let expected =
-        |own: &str, book: &str| format!("Import contacts: \"{own}\"\nAlso named: book {book}");
+    let expected = |own: &str, title: &str, book: &str| {
+        format!("Import contacts: \"{own}\"\nAlso named: book \"{title} contacts\" ({book})")
+    };
     let household = "Household, seen by all but guests: adds 4, leaves out 3";
-    assert_eq!(ask(&call), expected(household, &shared));
+    assert_eq!(ask(&call), expected(household, "Household", &shared));
     let mut replace = args(&private, &file, true);
     replace["replace"] = true.into();
     let own = "Private, seen only by you: preview, adds 4, replaces contacts that differ (0), leaves out 3";
-    assert_eq!(ask(&replace), expected(own, &private));
+    assert_eq!(ask(&replace), expected(own, "Private", &private));
 
     let no = answered(&f, &who.1, &call, &json!({"action": "decline"}));
     let declined = "urn:stube:problem:mcp:confirmation-declined";

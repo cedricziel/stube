@@ -98,6 +98,40 @@ void main() {
     expectNoScratchLeft();
   });
 
+  test('saves_an_address_book_file', () async {
+    const book = 'stube:contacts:book:$_uuid';
+    final asked = <String>[];
+    ObjectSaver books({bool supported = true}) => ObjectSaver(
+      resolve: (ids) async => [
+        const ObjectRef(
+          id: book,
+          type: 'contacts/book',
+          title: 'Private contacts',
+        ),
+      ],
+      openContent: (id) => fail('a contacts file is not a file of Files'),
+      openContacts: supported
+          ? (id) async {
+              asked.add(id);
+              return Stream.value(utf8.encode('BEGIN:VCARD'));
+            }
+          : null,
+      dialog: dialog,
+      isCurrent: () => current,
+    );
+
+    expect(await books().save(book), isTrue);
+
+    expect(asked, [_uuid]);
+    expect(dialog.saved.single.name, 'Private contacts.vcf');
+    expect(dialog.saved.single.body, 'BEGIN:VCARD');
+    expectNoScratchLeft();
+    await expectLater(
+      books(supported: false).save(book),
+      throwsA(isA<ObjectNotSavable>()),
+    );
+  });
+
   test('cancel_saves_nothing_and_cleans_up', () async {
     dialog.answer = false;
 

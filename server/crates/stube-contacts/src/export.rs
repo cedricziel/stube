@@ -13,6 +13,11 @@ const FORMATS: &[ExportFormat] = &[ExportFormat::new("vcard", "RFC 2426", "vcf")
 const NOTE: &str = "Private address books are not part of a household export. \
 Each member can export their own under their account.\n";
 
+/// What has to stand between this card and the next one in a file.
+pub(crate) fn gap(card: &str) -> &'static str {
+    if card.ends_with('\n') { "" } else { "\r\n" }
+}
+
 impl Exporter for Contacts {
     fn formats(&self) -> &'static [ExportFormat] {
         FORMATS
@@ -55,9 +60,7 @@ impl Exporter for Contacts {
                 .map_err(|_| Problem::core(CoreProblem::Internal))?
             {
                 file.write_all(card.as_bytes())?;
-                if !card.ends_with('\n') {
-                    file.write_all(b"\r\n")?;
-                }
+                file.write_all(gap(&card).as_bytes())?;
             }
             drop(cards);
             tx.commit().await
