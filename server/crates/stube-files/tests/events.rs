@@ -16,11 +16,14 @@ use http::{Method, StatusCode};
 use serde_json::Value;
 use stube_db::testing::TestDb;
 use stube_files::events::{
-    FILE_CREATED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FOLDER_CREATED, event_types,
+    FILE_CREATED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FOLDER_CREATED, FOLDER_MOVED,
+    FOLDER_UPDATED, event_types,
 };
+use stube_files::place_recovery::announce;
 use stube_files::snapshot::FilesSnapshot;
 use stube_files::subtree::{self, SyncRequest};
 use stube_sdk::db::sqlx;
+use stube_sdk::jobs::ErrorCode;
 use stube_sdk::scope::TxScope;
 use stube_sdk::snapshot::SnapshotSource;
 use stube_sdk::{BlobHash, HouseholdId, ModuleCtx, Principal, SyncState};
@@ -34,6 +37,15 @@ const FILES: &str = "/api/files/v1/files";
 
 /// The path of the folder route.
 const FOLDERS: &str = "/api/files/v1/folders";
+
+/// [`announce`], asked again while other tests on the server hold older transactions open.
+async fn announce_settled(ctx: &ModuleCtx, tx: &mut stube_sdk::HouseholdTx, file: Uuid) {
+    let mut told = announce(ctx, tx, file).await;
+    while told == Err(ErrorCode::NOT_SETTLED) {
+        told = announce(ctx, tx, file).await;
+    }
+    told.unwrap();
+}
 
 /// A household with a space root `alice` owns, a recording event and job service, and the
 /// real blob store the upload route claims against.
@@ -179,6 +191,21 @@ impl World {
         (space, root)
     }
 
+    /// Renames or moves `id`.
+    async fn patch(&self, id: Uuid, change: Value) {
+        let (status, _, response) = send(
+            self.app(&self.alice),
+            Method::PATCH,
+            &format!("/api/files/v1/nodes/{id}"),
+            TOKEN,
+            &[("content-type", "application/json")],
+            Some(change.to_string().as_bytes()),
+        )
+        .await;
+        let text = String::from_utf8_lossy(&response);
+        assert_eq!(status, StatusCode::OK, "{text}");
+    }
+
     async fn trash(&self, id: Uuid) {
         let (status, _, response) = send(
             self.app(&self.alice),
@@ -234,6 +261,28 @@ impl World {
             .iter()
             .map(|event| serde_json::from_str(&event.data).unwrap())
             .collect()
+    }
+
+    /// Runs the place recovery over every snapshot record, as the backfill does, and returns
+    /// what it published.
+    async fn recover_places(&self) -> Vec<stube_sdk::events::NewEvent> {
+        let before = self.events.published().len();
+        let records = self.snapshot().await;
+        let mut tx = begin(self.db.db(), self.household).await;
+        for (subject, _) in records {
+            announce_settled(&self.ctx, &mut tx, uuid_of(&subject)).await;
+        }
+        tx.commit().await.unwrap();
+        self.events.published().split_off(before)
+    }
+
+    /// Every node with all its columns.
+    async fn nodes(&self) -> Vec<Value> {
+        let mut tx = begin(self.db.db(), self.household).await;
+        sqlx::query_scalar("SELECT to_jsonb(n) FROM m_files.nodes n ORDER BY id")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap()
     }
 
     /// Every snapshot record, paged as the backfill job pages.
@@ -402,6 +451,72 @@ async fn rename_publishes_updated_with_name_change() {
     assert_eq!(updated[0]["name"], "new.txt");
     assert_eq!(updated[0]["path"], "new.txt");
     assert_eq!(updated[0]["changed"], serde_json::json!(["name"]));
+    assert_eq!(updated[0]["old_path"], "old.txt");
+}
+
+fn folder_id(id: Uuid) -> String {
+    format!("stube:files:folder:{id}")
+}
+
+#[tokio::test]
+async fn folder_move_event_carries_old_path_and_old_parent() {
+    let world = World::new().await;
+    let photos = world.folder(world.root, "Photos").await;
+    let trip = world.folder(photos, "2026").await;
+    let phone = world.folder(photos, "Pixel 9").await;
+
+    world
+        .patch(
+            trip,
+            serde_json::json!({ "parent": folder_id(phone), "name": "Trip" }),
+        )
+        .await;
+
+    let moved = world.data(FOLDER_MOVED);
+    assert_eq!(moved.len(), 1, "{:?}", world.events.published());
+    assert_eq!(moved[0]["path"], "Photos/Pixel 9/Trip");
+    assert_eq!(moved[0]["old_path"], "Photos/2026");
+    assert_eq!(moved[0]["old_parent"], folder_id(photos));
+}
+
+#[tokio::test]
+async fn folder_rename_event_carries_old_path() {
+    let world = World::new().await;
+    let photos = world.folder(world.root, "Photos").await;
+    let trips = world.folder(photos, "Trips").await;
+
+    world
+        .patch(trips, serde_json::json!({ "name": "Travel" }))
+        .await;
+
+    let updated = world.data(FOLDER_UPDATED);
+    assert_eq!(updated.len(), 1, "{:?}", world.events.published());
+    assert_eq!(updated[0]["path"], "Photos/Travel");
+    assert_eq!(updated[0]["old_path"], "Photos/Trips");
+    assert!(updated[0].get("old_parent").is_none());
+}
+
+#[tokio::test]
+async fn ancestor_move_publishes_no_file_events() {
+    let world = World::new().await;
+    let trips = world.folder(world.root, "Trips").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    world.upload_with("1.jpg", &hash, trips).await;
+    let kept = world.folder(world.root, "Kept").await;
+    let before = world.events.published().len();
+
+    world
+        .patch(trips, serde_json::json!({ "parent": folder_id(kept) }))
+        .await;
+
+    let types: Vec<String> = world
+        .events
+        .published()
+        .into_iter()
+        .skip(before)
+        .map(|event| event.type_)
+        .collect();
+    assert_eq!(types, [FOLDER_MOVED]);
 }
 
 #[tokio::test]
@@ -443,6 +558,11 @@ async fn cross_space_move_publishes_for_both_collections() {
     assert_eq!(
         world.data(FILE_MOVED)[0]["changed"],
         serde_json::json!(["parent"])
+    );
+    assert_eq!(world.data(FILE_MOVED)[0]["old_path"], "trip.txt");
+    assert_eq!(
+        world.data(FILE_MOVED)[0]["old_parent"],
+        folder_id(world.root)
     );
 }
 
@@ -519,6 +639,37 @@ async fn trashing_folder_emits_trashed_for_each_file() {
     }
 }
 
+/// Photos and Music delete by these events alone.
+#[tokio::test]
+async fn deleting_a_folder_for_good_names_every_file_before_it() {
+    let world = World::new().await;
+    let trips = world.folder(world.root, "Trips").await;
+    let year = world.folder(trips, "2026").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let files = [
+        world.upload_with("1.jpg", &hash, trips).await,
+        world.upload_with("2.jpg", &hash, year).await,
+    ];
+    world.trash(trips).await;
+
+    let path = format!("/api/files/v1/trash/{trips}");
+    let app = world.app(&world.alice);
+    let (status, _, _) = send(app, Method::DELETE, &path, TOKEN, &[], None).await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let deleted: Vec<Uuid> = world
+        .events
+        .published()
+        .iter()
+        .filter(|event| event.type_.ends_with(".deleted"))
+        .map(|event| event.subject.uuid())
+        .collect();
+    let at = |id: Uuid| deleted.iter().position(|deleted| *deleted == id).unwrap();
+    assert_eq!(deleted.len(), 4);
+    assert!(files.iter().all(|file| at(*file) < at(trips)));
+    assert!(at(files[1]) < at(year));
+}
+
 #[tokio::test]
 async fn trash_then_restore_converges_to_restored() {
     let world = World::new().await;
@@ -545,6 +696,34 @@ async fn trash_then_restore_converges_to_restored() {
     assert_eq!(restored[0]["live"], true);
     assert_eq!(restored[0]["id"], format!("stube:files:file:{file}"));
     // The job read the folder's current state, so nothing was left trashed.
+    assert_eq!(world.of_type(FILE_TRASHED).len(), 0);
+}
+
+/// A file that is deleted for good while the sync reads it gets no event after `deleted`.
+#[tokio::test(flavor = "multi_thread")]
+async fn subtree_sync_says_nothing_about_a_file_deleted_meanwhile() {
+    let world = World::new().await;
+    let photos = world.folder(world.root, "Photos").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let file = world.upload_with("one.jpg", &hash, photos).await;
+    world.trash(photos).await;
+    let mut deleting = begin(world.db.db(), world.household).await;
+    sqlx::query("DELETE FROM m_files.nodes WHERE id = $1")
+        .bind(file)
+        .execute(deleting.conn())
+        .await
+        .unwrap();
+    let request = SyncRequest {
+        folder: photos,
+        after: None,
+    };
+
+    let commit = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        deleting.commit().await.unwrap();
+    };
+    tokio::join!(world.sync_step(&request, 500), commit);
+
     assert_eq!(world.of_type(FILE_TRASHED).len(), 0);
 }
 
@@ -1005,4 +1184,188 @@ async fn file_data_says_who_wrote_the_content() {
     };
     world.sync_step(&request, 500).await;
     assert_eq!(said(world.data(FILE_RESTORED)), expected);
+}
+
+#[tokio::test]
+async fn place_recovery_names_the_path_of_live_files_below_changed_folders() {
+    let world = World::new().await;
+    let trips = world.folder(world.root, "Trips").await;
+    let year = world.folder(trips, "2026").await;
+    let same = world.folder(world.root, "Same").await;
+    let gone = world.folder(trips, "Gone").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let below = world.upload_with("1.jpg", &hash, year).await;
+    world.upload_with("2.jpg", &hash, same).await;
+    world.upload_with("3.jpg", &hash, gone).await;
+    let trashed = world.upload_with("4.jpg", &hash, trips).await;
+    world
+        .patch(trips, serde_json::json!({ "name": "Travel" }))
+        .await;
+    world.trash(trashed).await;
+    world.trash(gone).await;
+    let nodes = world.nodes().await;
+
+    let published = world.recover_places().await;
+
+    assert_eq!(published.len(), 1, "{published:?}");
+    let event = &published[0];
+    let data: Value = serde_json::from_str(&event.data).unwrap();
+    assert_eq!(event.type_, FILE_MOVED);
+    assert_eq!(event.subject.uuid(), below);
+    assert_eq!(data["path"], "Travel/2026/1.jpg");
+    assert_eq!(data["live"], true);
+    assert_eq!(data["changed"], serde_json::json!([]));
+    assert!(data.get("old_path").is_none());
+    // No stream wakes, and nothing about the file or its folders changes.
+    assert_eq!(event.collection, None);
+    assert_eq!(world.nodes().await, nodes);
+}
+
+/// A trash or move that is not committed yet decides what the recovery sees.
+#[tokio::test(flavor = "multi_thread")]
+async fn place_recovery_waits_for_the_change_before_it() {
+    for (change, expected) in [
+        (
+            "UPDATE m_files.nodes SET trashed_at = now() WHERE id = $1",
+            None,
+        ),
+        (
+            "UPDATE m_files.nodes SET name = 'Later' WHERE id = $1",
+            Some("Later/1.jpg"),
+        ),
+    ] {
+        let world = World::new().await;
+        let trips = world.folder(world.root, "Trips").await;
+        let hash = world.storage.upload(&world.alice, b"one", None).await;
+        let file = world.upload_with("1.jpg", &hash, trips).await;
+        world
+            .patch(trips, serde_json::json!({ "name": "Travel" }))
+            .await;
+        let before = world.events.published().len();
+        let mut changing = begin(world.db.db(), world.household).await;
+        sqlx::query(change)
+            .bind(trips)
+            .execute(changing.conn())
+            .await
+            .unwrap();
+
+        let mut tx = begin(world.db.db(), world.household).await;
+        let ctx = world.ctx.clone();
+        let recovery = tokio::spawn(async move {
+            announce_settled(&ctx, &mut tx, file).await;
+            tx.commit().await.unwrap();
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!recovery.is_finished(), "it waits");
+        changing.commit().await.unwrap();
+        recovery.await.unwrap();
+
+        let paths: Vec<Value> = world.events.published()[before..]
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(&event.data).unwrap()["path"].clone())
+            .collect();
+        assert_eq!(
+            paths,
+            expected.map(Value::from).into_iter().collect::<Vec<_>>()
+        );
+    }
+}
+
+/// Events are delivered in the order of their transactions' IDs, whoever commits last. A
+/// writer can have its ID before it reaches the row, so the recovery waits for all older ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn place_recovery_waits_for_an_older_transaction_that_has_changed_nothing_yet() {
+    let world = World::new().await;
+    let trips = world.folder(world.root, "Trips").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let file = world.upload_with("1.jpg", &hash, trips).await;
+    world
+        .patch(trips, serde_json::json!({ "name": "Travel" }))
+        .await;
+    let before = world.events.published().len();
+    let mut older = begin(world.db.db(), world.household).await;
+    sqlx::query("SELECT pg_current_xact_id()")
+        .execute(older.conn())
+        .await
+        .unwrap();
+
+    let mut tx = begin(world.db.db(), world.household).await;
+    let ctx = world.ctx.clone();
+    let recovery = tokio::spawn(async move {
+        announce_settled(&ctx, &mut tx, file).await;
+        tx.commit().await.unwrap();
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // It holds nothing meanwhile, so the older transaction goes on.
+    sqlx::query("UPDATE m_files.nodes SET name = 'Later' WHERE id = $1")
+        .bind(trips)
+        .execute(older.conn())
+        .await
+        .unwrap();
+    older.commit().await.unwrap();
+    recovery.await.unwrap();
+
+    let event = world.events.published().remove(before);
+    let data: Value = serde_json::from_str(&event.data).unwrap();
+    assert_eq!(data["path"], "Later/1.jpg");
+}
+
+/// An older transaction that stays open makes the backfill read the page again, which costs
+/// it no attempt.
+#[tokio::test]
+async fn place_recovery_asks_for_the_page_again_while_an_older_transaction_is_open() {
+    let world = World::new().await;
+    let trips = world.folder(world.root, "Trips").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let file = world.upload_with("1.jpg", &hash, trips).await;
+    world
+        .patch(trips, serde_json::json!({ "name": "Travel" }))
+        .await;
+    let before = world.events.published().len();
+    let mut older = begin(world.db.db(), world.household).await;
+    sqlx::query("SELECT pg_current_xact_id()")
+        .execute(older.conn())
+        .await
+        .unwrap();
+
+    let mut tx = begin(world.db.db(), world.household).await;
+    let refused = announce(&world.ctx, &mut tx, file).await;
+
+    assert_eq!(refused, Err(ErrorCode::NOT_SETTLED));
+    assert_eq!(world.events.published().len(), before);
+}
+
+/// A page takes its transaction's ID first, so a change during the page is delivered after it.
+/// The change does not have to wait for the page, nor does a mount scan.
+#[tokio::test(flavor = "multi_thread")]
+async fn place_recovery_blocks_no_later_change() {
+    let world = World::new().await;
+    let trips = world.folder(world.root, "Trips").await;
+    let mounted = world.folder(trips, "Mounted").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let file = world.upload_with("1.jpg", &hash, trips).await;
+    let mut tx = begin(world.db.db(), world.household).await;
+    let external = common::external_file(&mut tx, world.space, mounted, "2.jpg").await;
+    tx.commit().await.unwrap();
+    world
+        .patch(trips, serde_json::json!({ "name": "Travel" }))
+        .await;
+    let before = world.events.published().len();
+    let mut tx = begin(world.db.db(), world.household).await;
+    announce_settled(&world.ctx, &mut tx, file).await;
+    announce_settled(&world.ctx, &mut tx, external).await;
+    let id = "SELECT pg_current_xact_id()::text::bigint";
+    let page: i64 = sqlx::query_scalar(id).fetch_one(tx.conn()).await.unwrap();
+    assert_eq!(world.events.published().len(), before + 2);
+
+    let mut scan = begin(world.db.db(), world.household).await;
+    for lock in [
+        "SELECT id FROM m_files.mounts FOR UPDATE NOWAIT",
+        "SELECT id FROM m_files.nodes FOR UPDATE NOWAIT",
+    ] {
+        sqlx::query(lock).execute(scan.conn()).await.unwrap();
+    }
+    let later: i64 = sqlx::query_scalar(id).fetch_one(scan.conn()).await.unwrap();
+
+    assert!(page < later);
 }

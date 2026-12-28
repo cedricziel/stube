@@ -18,7 +18,7 @@ mod tests {
     use crate::http::tests::asset;
     use crate::ingest::tests::{EventRecorder, JobsRecorder, deliver, file_event, handler};
     use crate::test_support::{
-        NoContent, ReferenceSet, begin, engine, household, member, migrated, wait_for_lock_waiter,
+        NoContent, ReferenceSet, begin, engine, household, member, migrated,
     };
 
     const FILE_CREATED: &str = "dev.stube.files.file.created";
@@ -27,7 +27,6 @@ mod tests {
     const FILE_TRASHED: &str = "dev.stube.files.file.trashed";
     const FILE_RESTORED: &str = "dev.stube.files.file.restored";
     const FILE_DELETED: &str = "dev.stube.files.file.deleted";
-    const FOLDER_DELETED: &str = "dev.stube.files.folder.deleted";
     const FOLDER_TRASHED: &str = "dev.stube.files.folder.trashed";
     const FOLDER_RESTORED: &str = "dev.stube.files.folder.restored";
     const ASSET_DELETED: &str = "dev.stube.photos.asset.deleted";
@@ -351,6 +350,109 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
+    /// Files repeats where a file is after folder changes Photos could not follow.
+    #[tokio::test]
+    async fn a_repeated_place_changes_the_path_and_nothing_else() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (live, live_file) = b.copy(db, "Trips").await;
+        let (trashed, trashed_file) = b.copy(db, "Trips").await;
+        b.mark(db, live).await;
+        b.hide(db, live).await;
+        let states = b.states(db).await;
+        b.tree.file(db, &trashed_file, FILE_TRASHED).await;
+        let album = b.in_album(db).await;
+        let row = async |asset: Uuid| -> serde_json::Value {
+            let mut tx = begin(db, b.tree.home).await;
+            sqlx::query_scalar(
+                "SELECT to_jsonb(a) - 'folder_path' - 'revision' - 'updated_at' \
+                 FROM m_photos.assets a WHERE id = $1",
+            )
+            .bind(asset)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+        };
+        let before = (row(live).await, row(trashed).await);
+
+        for file in [&live_file, &trashed_file] {
+            let mut event = event_in_place(db, b.tree.home, file, FILE_MOVED).await;
+            let name = event.data["name"].as_str().unwrap().to_owned();
+            event.data["path"] = json!(format!("Travel/{name}"));
+            event.data["live"] = json!(true);
+            deliver(db, b.tree.handler.as_ref(), &event).await;
+            let revision = revision(db, b.tree.home, live).await;
+            deliver(db, b.tree.handler.as_ref(), &event).await;
+            assert_eq!(self::revision(db, b.tree.home, live).await, revision);
+        }
+
+        assert_eq!((row(live).await, row(trashed).await), before);
+        assert_eq!(b.states(db).await, states);
+        assert_eq!(b.in_album(db).await, album);
+        let mut tx = begin(db, b.tree.home).await;
+        let folders: Vec<String> =
+            sqlx::query_scalar("SELECT DISTINCT folder_path FROM m_photos.assets")
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(folders, ["Travel"]);
+    }
+
+    /// The trash of a folder hides what Photos knows below its path; a live file's own event
+    /// says when that was another folder's photo.
+    #[tokio::test]
+    async fn a_live_file_shows_a_photo_another_folder_hid() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let t = tree(db).await;
+        let (asset, file) = t.asset_at(db, "Trips").await;
+        t.folder(db, Uuid::now_v7(), "Trips", FOLDER_TRASHED).await;
+        assert!(!eligible(db, t.home, asset).await);
+
+        let mut event = event_in_place(db, t.home, &file, FILE_MOVED).await;
+        event.data["path"] = json!("Travel/beach.jpg");
+        event.data["live"] = json!(true);
+        deliver(db, t.handler.as_ref(), &event).await;
+
+        assert!(eligible(db, t.home, asset).await);
+    }
+
+    /// A file can leave the trash under another name, in another folder.
+    #[tokio::test]
+    async fn restore_elsewhere_updates_the_place_without_extract() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let file = seed_asset(db, home, handler.as_ref()).await;
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET state = 'ready', trashed_at = now()")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let mut event = file_event(home, &file, "image/jpeg", "managed", FILE_RESTORED);
+        event.data["name"] = json!("Beach (1).JPG");
+        event.data["path"] = json!("Kept/Beach (1).JPG");
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let place: (String, String, String, bool) = sqlx::query_as(
+            "SELECT folder_path, file_name, state, trashed_at IS NULL FROM m_photos.assets \
+             WHERE file_id = $1",
+        )
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(
+            place,
+            ("Kept".into(), "Beach (1).JPG".into(), "ready".into(), true)
+        );
+    }
+
     #[tokio::test]
     async fn folder_move_uses_old_path_and_path() {
         folder_path_event("dev.stube.files.folder.moved", &[]).await;
@@ -590,6 +692,31 @@ mod tests {
         )
     }
 
+    /// `kind` about `file`, which is where Photos knows it.
+    async fn event_in_place(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        file: &GlobalId,
+        kind: &str,
+    ) -> EventEnvelope {
+        let mut event = file_event(home, file, "image/jpeg", "managed", kind);
+        let mut tx = begin(db, home).await;
+        let place: Option<(String, String, Uuid)> = sqlx::query_as(
+            "SELECT file_name, folder_path || '/' || file_name, space_id FROM m_photos.assets \
+             WHERE file_id = $1",
+        )
+        .bind(file.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        if let Some((name, path, space)) = place {
+            event.data["name"] = json!(name);
+            event.data["path"] = json!(path);
+            event.data["space"] = json!(space);
+        }
+        event
+    }
+
     async fn eligible(db: &stube_db::Db, home: stube_sdk::HouseholdId, asset: Uuid) -> bool {
         let mut tx = begin(db, home).await;
         sqlx::query_scalar(
@@ -674,7 +801,7 @@ mod tests {
 
         deliver(db, handler.as_ref(), &folder_event(&f, FOLDER_RESTORED)).await;
         for (index, kind) in [(0, FILE_RESTORED), (2, FILE_RESTORED), (1, FILE_TRASHED)] {
-            let event = file_event(f.home, &f.files[index].1, "image/jpeg", "managed", kind);
+            let event = event_in_place(db, f.home, &f.files[index].1, kind).await;
             deliver(db, handler.as_ref(), &event).await;
         }
 
@@ -692,7 +819,7 @@ mod tests {
         let f = trashed_folder(db, handler.as_ref()).await;
 
         for (index, kind) in [(0, FILE_RESTORED), (2, FILE_RESTORED), (1, FILE_TRASHED)] {
-            let event = file_event(f.home, &f.files[index].1, "image/jpeg", "managed", kind);
+            let event = event_in_place(db, f.home, &f.files[index].1, kind).await;
             deliver(db, handler.as_ref(), &event).await;
         }
         deliver(db, handler.as_ref(), &folder_event(&f, FOLDER_RESTORED)).await;
@@ -765,7 +892,7 @@ mod tests {
         }
 
         async fn file(&self, db: &stube_db::Db, file: &GlobalId, kind: &str) {
-            let event = file_event(self.home, file, "image/jpeg", "managed", kind);
+            let event = event_in_place(db, self.home, file, kind).await;
             deliver(db, self.handler.as_ref(), &event).await;
         }
 
@@ -912,6 +1039,29 @@ mod tests {
             tx.commit().await.unwrap();
         }
 
+        async fn hide(&self, db: &stube_db::Db, asset: Uuid) {
+            let mut tx = begin(db, self.tree.home).await;
+            sqlx::query(
+                "UPDATE m_photos.asset_account_state SET hidden = true WHERE asset_id = $1",
+            )
+            .bind(asset)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// Everything the members set on photos.
+        async fn states(&self, db: &stube_db::Db) -> Vec<serde_json::Value> {
+            let mut tx = begin(db, self.tree.home).await;
+            sqlx::query_scalar(
+                "SELECT to_jsonb(s) FROM m_photos.asset_account_state s ORDER BY asset_id",
+            )
+            .fetch_all(tx.conn())
+            .await
+            .unwrap()
+        }
+
         /// `(favourite, archived)` of `asset` for Alice.
         async fn flags(&self, db: &stube_db::Db, asset: Uuid) -> Option<(bool, bool)> {
             let mut tx = begin(db, self.tree.home).await;
@@ -1016,53 +1166,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_folder_deleted_untrashed_hands_over_to_what_stays() {
+    async fn a_folder_removed_untrashed_hands_over_to_what_stays() {
         let test_db = migrated().await;
         let db = test_db.db();
         let b = Backups::new(db).await;
-        let (old, _) = b.copy(db, "Old").await;
-        let (below, _) = b.copy(db, "Old/Copies").await;
+        let (old, old_file) = b.copy(db, "Old").await;
+        let (below, below_file) = b.copy(db, "Old/Copies").await;
         let (new, _) = b.copy(db, "New").await;
         b.mark(db, old).await;
 
-        b.tree
-            .folder(db, Uuid::now_v7(), "Old", FOLDER_DELETED)
-            .await;
+        b.tree.file(db, &below_file, FILE_DELETED).await;
+        b.tree.file(db, &old_file, FILE_DELETED).await;
 
         assert_eq!(b.flags(db, new).await, Some((true, true)));
         assert_eq!(b.flags(db, below).await, None, "it left too");
         let (items, cover) = b.in_album(db).await;
         assert!(items.contains(&new), "{items:?}");
         assert_eq!(cover, Some(new));
-    }
-
-    /// A folder deletion locks the albums it hands places on and then each file's pairing
-    /// lock; a check holds the pairing lock and wants the same album. Both must finish.
-    #[tokio::test]
-    async fn a_folder_deleted_untrashed_does_not_deadlock_with_an_album_check() {
-        let test_db = migrated().await;
-        let db = test_db.db();
-        let b = Backups::new(db).await;
-        let (old, _) = b.copy(db, "Old").await;
-        let (new, _) = b.copy(db, "New").await;
-        b.mark(db, old).await;
-        let mut checking = begin(db, b.tree.home).await;
-        crate::sidecar::lock_pairing(&mut checking).await.unwrap();
-
-        let deleted = b.tree.folder(db, Uuid::now_v7(), "Old", FOLDER_DELETED);
-        let checked = async {
-            wait_for_lock_waiter(db, "pg_advisory_xact_lock").await;
-            sqlx::query("SELECT 1 FROM m_photos.albums WHERE id = $1 FOR UPDATE")
-                .bind(b.album)
-                .execute(checking.conn())
-                .await
-                .unwrap();
-            checking.commit().await.unwrap();
-        };
-        tokio::join!(deleted, checked);
-
-        let (items, _) = b.in_album(db).await;
-        assert!(items.contains(&new), "{items:?}");
     }
 
     #[tokio::test]
@@ -1366,6 +1486,77 @@ mod tests {
         t.file(db, &a_file, FILE_TRASHED).await;
         t.folder(db, folder, "Root/P", FOLDER_RESTORED).await;
         assert!(!eligible(db, t.home, a).await, "trashed on its own");
+    }
+
+    /// The trash of a folder with a photo's former path hides it although its file is live. If
+    /// that file then goes to the trash, the photo no longer depends on the folder.
+    #[tokio::test]
+    async fn a_folder_restore_shows_no_photo_whose_file_was_trashed_after_it() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let t = tree(db).await;
+        let folder = Uuid::now_v7();
+        let (photo, file) = t.asset_at(db, "Trips").await;
+        t.folder(db, folder, "Trips", FOLDER_TRASHED).await;
+        let mut event = event_in_place(db, t.home, &file, FILE_TRASHED).await;
+        event.data["path"] = json!("Travel/beach.jpg");
+        deliver(db, t.handler.as_ref(), &event).await;
+
+        t.folder(db, folder, "Trips", FOLDER_RESTORED).await;
+
+        assert!(!eligible(db, t.home, photo).await);
+        event.type_ = FILE_RESTORED.into();
+        deliver(db, t.handler.as_ref(), &event).await;
+        assert!(eligible(db, t.home, photo).await);
+    }
+
+    /// The photo returns with its own flags and album place; what a copy was given stays.
+    #[tokio::test]
+    async fn a_repeated_place_returns_a_hidden_photo_and_leaves_its_copy_as_it_is() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (photo, file) = b.copy(db, "Trips").await;
+        b.mark(db, photo).await;
+        let (copy, _) = b.copy(db, "New").await;
+        let folder = Uuid::now_v7();
+        b.tree.folder(db, folder, "Trips", FOLDER_TRASHED).await;
+        assert!(!eligible(db, b.tree.home, photo).await);
+
+        let mut event = event_in_place(db, b.tree.home, &file, FILE_MOVED).await;
+        event.data["path"] = json!("Travel/beach.jpg");
+        event.data["live"] = json!(true);
+        event.data["changed"] = json!([]);
+        deliver(db, b.tree.handler.as_ref(), &event).await;
+
+        assert!(eligible(db, b.tree.home, photo).await);
+        for asset in [photo, copy] {
+            assert_eq!(b.flags(db, asset).await, Some((true, true)));
+        }
+        let mut both = vec![photo, copy];
+        both.sort_unstable();
+        assert_eq!(b.in_album(db).await, (both, Some(copy)));
+    }
+
+    /// What a member set on a photo survives the trash and the return of its folder.
+    #[tokio::test]
+    async fn a_folder_restore_leaves_archived_and_hidden_photos_alone() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let folder = Uuid::now_v7();
+        let (photo, _) = b.copy(db, "Trips").await;
+        b.mark(db, photo).await;
+        b.hide(db, photo).await;
+        let before = b.states(db).await;
+
+        b.tree.folder(db, folder, "Trips", FOLDER_TRASHED).await;
+        b.tree.folder(db, folder, "Trips", FOLDER_RESTORED).await;
+
+        assert!(eligible(db, b.tree.home, photo).await);
+        assert_eq!(b.states(db).await, before);
+        assert_eq!(before[0]["archived"], true);
+        assert_eq!(before[0]["hidden"], true);
     }
 
     #[tokio::test]

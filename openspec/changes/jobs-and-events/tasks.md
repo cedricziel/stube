@@ -30,6 +30,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `enqueue_unknown_kind_fails`
   - `enqueue_for_disabled_module_fails_module_disabled`
 - [x] 3.2 Add dedup against `scheduled` and `pending` only. Prove with failing tests `duplicate_dedup_key_returns_existing_id_while_pending`, `running_job_does_not_block_reenqueue` and `dedup_key_reusable_after_success`.
+- [x] 3.2b Start a job that was asked for again only after that transaction ended (D3). Prove with failing tests `a_job_asked_for_again_starts_after_that_transaction_ends` and `a_job_that_waits_for_its_enqueuer_can_be_cancelled`; `a_request_behind_a_claimed_job_that_still_waits_adds_a_new_job` and `an_enqueue_that_waited_for_a_claim_a_cancel_or_a_finish_adds_a_new_job` guard the requests that come later.
 - [x] 3.3 Add fair `vstart` per bucket (D4), with no clock table. Prove with failing tests:
   - `idle_household_job_claimed_after_at_most_one_backlog_job`
   - `simultaneous_bursts_alternate_households`
@@ -272,4 +273,5 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
   - `concurrent_backfill_deduplicated`
   - `rename_during_backfill_delivered_after_snapshot`
   - `module_disabled_mid_backfill_stops_job`
+- [x] 21.3b Read a page again without using an attempt when a handler answers `not-settled` (D12). Prove with failing tests `a_page_that_waits_for_older_transactions_uses_no_attempt` and `a_waiting_page_lets_its_module_be_turned_off`.
 - [ ] 21.4 Fence restarted backfills with a generation so stale jobs cannot deliver a page, advance a cursor or complete a newer run. Prove with failing tests `restart_fences_an_older_backfill_page_before_delivery_or_progress`, `restart_fences_an_older_backfill_completion`, `restart_resets_adopted_backfill_job_retry_state` and `restart_rolls_back_when_no_queued_job_accepts_new_generation`.

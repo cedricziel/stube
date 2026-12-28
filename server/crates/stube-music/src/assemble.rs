@@ -17,7 +17,11 @@ pub const ALBUM_REFRESH_JOB: &str = "music.album-refresh";
 
 /// The payload for a household library refresh.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AlbumRefreshPayload {}
+pub struct AlbumRefreshPayload {
+    /// Only the folder paths changed, so no file is read again unless a cover is missing.
+    #[serde(default)]
+    pub places: bool,
+}
 
 impl JobPayload for AlbumRefreshPayload {
     const KIND: &'static str = ALBUM_REFRESH_JOB;
@@ -35,9 +39,22 @@ pub fn contribute(contributions: &mut Contributions) {
 
 /// Enqueues one coalesced household refresh in the caller's transaction.
 pub(crate) async fn enqueue(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), ErrorCode> {
-    let request = EnqueueRequest::typed::<AlbumRefreshPayload>(&AlbumRefreshPayload::default())
+    enqueue_refresh(ctx, tx, AlbumRefreshPayload::default()).await
+}
+
+/// Enqueues one coalesced refresh after a change of folder paths only.
+pub(crate) async fn enqueue_places(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), ErrorCode> {
+    enqueue_refresh(ctx, tx, AlbumRefreshPayload { places: true }).await
+}
+
+async fn enqueue_refresh(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    payload: AlbumRefreshPayload,
+) -> Result<(), ErrorCode> {
+    let request = EnqueueRequest::typed::<AlbumRefreshPayload>(&payload)
         .map_err(|_| error_code("payload-invalid"))?
-        .dedup_key("library");
+        .dedup_key(if payload.places { "places" } else { "library" });
     ctx.jobs()
         .map_err(|_| error_code("jobs-unavailable"))?
         .enqueue(tx, request)
@@ -100,7 +117,7 @@ pub(crate) async fn remove_track_relations(
     Ok(())
 }
 
-async fn album_refresh_job(job: JobCtx, _: AlbumRefreshPayload) -> JobOutcome {
+async fn album_refresh_job(job: JobCtx, payload: AlbumRefreshPayload) -> JobOutcome {
     let Some(ctx) = crate::index::module_context() else {
         return JobOutcome::Retry {
             after: Some(Duration::from_millis(500)),
@@ -112,21 +129,29 @@ async fn album_refresh_job(job: JobCtx, _: AlbumRefreshPayload) -> JobOutcome {
             code: ErrorCode::new("not-household").unwrap_or(ErrorCode::PANICKED),
         };
     };
-    run(ctx, &scope, AlbumRefreshPayload::default()).await
+    run(ctx, &scope, payload).await
 }
 
 /// Rebuilds albums, artists, track credits and their authorization tuples.
-pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _payload: AlbumRefreshPayload) -> JobOutcome {
+pub async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: AlbumRefreshPayload) -> JobOutcome {
     let Ok(config) = ctx.config::<crate::config::MusicConfig>() else {
         return permanent("invalid-config");
     };
     let Ok(mut tx) = ctx.begin(scope).await else {
         return retry("database-unavailable");
     };
-    if refresh(ctx, &mut tx, scope, &config).await.is_err() {
+    let Ok(regrouped) = refresh(ctx, &mut tx, scope, &config).await else {
         return retry("database-unavailable");
-    }
-    if crate::artwork::enqueue(ctx, &mut tx).await.is_err() {
+    };
+    let covers = if payload.places && !regrouped {
+        crate::artwork::missing(&mut tx).await
+    } else {
+        Ok(true)
+    };
+    let Ok(covers) = covers else {
+        return retry("database-unavailable");
+    };
+    if covers && crate::artwork::enqueue(ctx, &mut tx).await.is_err() {
         return retry("artwork-enqueue-failed");
     }
     match tx.commit().await {
@@ -241,12 +266,13 @@ impl Artists {
     }
 }
 
+/// Answers whether a track that is shown is in another album than before.
 async fn refresh(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     scope: &TxScope,
     config: &crate::config::MusicConfig,
-) -> Result<(), ()> {
+) -> Result<bool, ()> {
     let household = tx.household().uuid();
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(household.to_string())
@@ -257,10 +283,12 @@ async fn refresh(
     let tracks = load_tracks(tx, config).await?;
     let previous_tracks = reset_track_assignments(tx).await?;
     let plans = album_plans(tracks, config);
+    keep_moved_albums(tx, &plans, &previous_tracks).await?;
     let artists = ensure_artists(ctx, tx, &plans).await?;
     let mut new_relations = BTreeSet::new();
+    let mut regrouped = false;
     for plan in plans {
-        persist_album(
+        regrouped |= persist_album(
             ctx,
             tx,
             &plan,
@@ -336,7 +364,7 @@ async fn refresh(
             .await
             .map_err(|_| ())?;
     }
-    Ok(())
+    Ok(regrouped)
 }
 
 /// Every track that was read once. One with new content keeps its old tags, and with them its
@@ -750,6 +778,68 @@ async fn reset_track_assignments(tx: &mut HouseholdTx) -> Result<HashMap<Uuid, P
     Ok(previous)
 }
 
+/// Gives an album that is known by its folder the key of its new folder, so that it keeps its
+/// ID and its cover. An album with that key whose tracks are all in the trash gives way; the
+/// refresh removes it once its tracks are in this one.
+async fn keep_moved_albums(
+    tx: &mut HouseholdTx,
+    plans: &[AlbumPlan],
+    previous_tracks: &HashMap<Uuid, PreviousTrack>,
+) -> Result<(), ()> {
+    let keys: Vec<&str> = plans.iter().map(|plan| plan.key.as_str()).collect();
+    let previous = |plan: &AlbumPlan, live: bool| -> BTreeSet<Uuid> {
+        plan.tracks
+            .iter()
+            .filter(|track| track.live || !live)
+            .filter_map(|track| previous_tracks.get(&track.id)?.album_id)
+            .collect()
+    };
+    let shown: Vec<Uuid> = plans.iter().flat_map(|plan| previous(plan, true)).collect();
+    for plan in plans.iter().filter(|plan| plan.key.starts_with("dir:")) {
+        let mut albums = previous(plan, true);
+        if albums.is_empty() {
+            albums = previous(plan, false);
+        }
+        let (Some(album), 1) = (albums.first(), albums.len()) else {
+            continue;
+        };
+        let moved: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM m_music.albums \
+             WHERE household_id=core.current_household() AND id=$1 \
+               AND album_key LIKE 'dir:%' AND album_key <> ALL($2))",
+        )
+        .bind(album)
+        .bind(&keys)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|_| ())?;
+        if !moved {
+            continue;
+        }
+        sqlx::query(
+            "UPDATE m_music.albums SET album_key='replaced:' || id \
+             WHERE household_id=core.current_household() AND album_key=$1 AND id <> ALL($2)",
+        )
+        .bind(&plan.key)
+        .bind(&shown)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| ())?;
+        sqlx::query(
+            "UPDATE m_music.albums a SET album_key=$1 \
+             WHERE a.household_id=core.current_household() AND a.id=$2 \
+               AND NOT EXISTS (SELECT 1 FROM m_music.albums b \
+                 WHERE b.household_id=a.household_id AND b.album_key=$1)",
+        )
+        .bind(&plan.key)
+        .bind(album)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| ())?;
+    }
+    Ok(())
+}
+
 async fn persist_album(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -757,7 +847,7 @@ async fn persist_album(
     previous_tracks: &HashMap<Uuid, PreviousTrack>,
     artists: &Artists,
     relations: &mut BTreeSet<TupleKey>,
-) -> Result<(), ()> {
+) -> Result<bool, ()> {
     let old_album_id = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM m_music.albums WHERE household_id=core.current_household() AND album_key=$1",
     )
@@ -800,8 +890,9 @@ async fn persist_album(
             .await
             .map_err(|_| ())?;
     }
+    let mut regrouped = false;
     for track in &plan.tracks {
-        persist_plan_track(
+        regrouped |= persist_plan_track(
             ctx,
             tx,
             plan,
@@ -813,7 +904,7 @@ async fn persist_album(
         )
         .await?;
     }
-    Ok(())
+    Ok(regrouped)
 }
 
 async fn upsert_album(
@@ -882,7 +973,8 @@ async fn upsert_album(
     })
 }
 
-/// Assigns one plan track its album and credits, publishing only changed records.
+/// Assigns one plan track its album and credits, publishing only changed records, and answers
+/// whether a track that is shown is in another one.
 #[expect(clippy::too_many_arguments, reason = "the album plan context")]
 async fn persist_plan_track(
     ctx: &ModuleCtx,
@@ -893,7 +985,7 @@ async fn persist_plan_track(
     previous_tracks: &HashMap<Uuid, PreviousTrack>,
     artists: &Artists,
     relations: &mut BTreeSet<TupleKey>,
-) -> Result<(), ()> {
+) -> Result<bool, ()> {
     let previous = previous_tracks.get(&track.id);
     let album_changed = previous.is_none_or(|previous| previous.album_id != Some(album_id));
     let credits = track_credits(track, artists)?;
@@ -923,7 +1015,7 @@ async fn persist_plan_track(
             .await
             .map_err(|_| ())?;
     }
-    Ok(())
+    Ok(track.live && album_changed)
 }
 
 fn track_credits(track: &Track, artists: &Artists) -> Result<Vec<TrackCredit>, ()> {
@@ -1412,6 +1504,116 @@ mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         id
+    }
+
+    /// An album without an album artist is known by its folder.
+    #[tokio::test]
+    async fn an_album_known_by_its_folder_keeps_its_id_when_the_folder_moves() {
+        let fixture = fixture().await;
+        for title in ["One", "Two"] {
+            track(&fixture, TrackSeed::new("Trips", title, "Mix", &["Queen"])).await;
+        }
+        assert_eq!(refresh(&fixture).await, JobOutcome::Done);
+        let before = album_rows(&fixture).await;
+        let covers = || fixture.world.jobs.of_kind("music.artwork").len();
+        let asked = covers();
+        let places = async || {
+            let scope = TxScope::for_job(fixture.household, "music.album-refresh");
+            let payload = AlbumRefreshPayload { places: true };
+            run(&fixture.world.music, &scope, payload).await
+        };
+        let write = async |query: &'static str| {
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            sqlx::query(query).execute(tx.conn()).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+
+        write("UPDATE m_music.tracks SET folder_path='Travel'").await;
+        assert_eq!(places().await, JobOutcome::Done);
+        let after = album_rows(&fixture).await;
+        assert_eq!((after.len(), after[0].0), (1, before[0].0));
+        assert_eq!(after[0].1, "dir:Travel|mix");
+        assert_eq!(covers(), asked, "no file is read for a new path");
+
+        write(
+            "INSERT INTO m_music.folder_images \
+               (household_id,file_id,file_version,space_id,folder_id,folder_path,role,priority,size) \
+             SELECT household_id,gen_random_uuid(),1,space_id,folder_id,'Travel','album',0,1 \
+             FROM m_music.tracks LIMIT 1",
+        )
+        .await;
+        assert_eq!(places().await, JobOutcome::Done);
+        assert_eq!(
+            covers(),
+            asked + 1,
+            "the album has no cover, and one is there now"
+        );
+    }
+
+    /// A song trashed after its folder was renamed already has the new path, and so an album of its
+    /// own. The album that still shows a song is the one that stays.
+    #[tokio::test]
+    async fn an_album_with_a_live_track_outlasts_one_with_only_trashed_tracks() {
+        let fixture = fixture().await;
+        for title in ["One", "Two"] {
+            track(&fixture, TrackSeed::new("Trips", title, "Mix", &["Queen"])).await;
+        }
+        assert_eq!(refresh(&fixture).await, JobOutcome::Done);
+        let shown = album_rows(&fixture).await[0].0;
+        let write = async |query: &'static str| {
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            sqlx::query(query).execute(tx.conn()).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        write(
+            "UPDATE m_music.tracks SET folder_path='Travel', trashed_at=now() \
+             WHERE title='Two'",
+        )
+        .await;
+        assert_eq!(refresh(&fixture).await, JobOutcome::Done);
+        assert_eq!(album_rows(&fixture).await.len(), 2);
+        let covers = || fixture.world.jobs.of_kind("music.artwork").len();
+        let asked = covers();
+
+        write("UPDATE m_music.tracks SET folder_path='Travel'").await;
+        let scope = TxScope::for_job(fixture.household, "music.album-refresh");
+        let payload = AlbumRefreshPayload { places: true };
+        let outcome = run(&fixture.world.music, &scope, payload).await;
+
+        assert_eq!(outcome, JobOutcome::Done);
+        let albums = album_rows(&fixture).await;
+        assert_eq!((albums.len(), albums[0].0), (1, shown));
+        assert_eq!(albums[0].1, "dir:Travel|mix");
+        assert_eq!(covers(), asked);
+    }
+
+    /// Two folders swap their names: each album now has the other's tracks, so both covers are
+    /// looked for again.
+    #[tokio::test]
+    async fn albums_whose_folders_swap_names_get_their_covers_again() {
+        let fixture = fixture().await;
+        for folder in ["Left", "Right"] {
+            track(&fixture, TrackSeed::new(folder, folder, "Mix", &["Queen"])).await;
+        }
+        assert_eq!(refresh(&fixture).await, JobOutcome::Done);
+        let covers = || fixture.world.jobs.of_kind("music.artwork").len();
+        let asked = covers();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        for query in [
+            "UPDATE m_music.albums SET created_at=now()-interval '1 day'",
+            "UPDATE m_music.tracks SET folder_path=CASE folder_path WHEN 'Left' THEN 'Right' \
+               ELSE 'Left' END",
+        ] {
+            sqlx::query(query).execute(tx.conn()).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let scope = TxScope::for_job(fixture.household, "music.album-refresh");
+        let payload = AlbumRefreshPayload { places: true };
+        let outcome = run(&fixture.world.music, &scope, payload).await;
+
+        assert_eq!(outcome, JobOutcome::Done);
+        assert_eq!(covers(), asked + 1);
     }
 
     #[tokio::test]

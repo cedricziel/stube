@@ -95,6 +95,8 @@ pub struct Claimed {
     pub kind: String,
     /// The payload, as JSON.
     pub payload: String,
+    /// The deduplication key, if the job was enqueued with one.
+    pub dedup_key: Option<String>,
     /// This attempt's number, starting at 1.
     pub attempt: i32,
     /// The attempt limit.
@@ -110,6 +112,7 @@ type ClaimedRow = (
     Option<HouseholdId>,
     String,
     String,
+    Option<String>,
     i32,
     i32,
     Uuid,
@@ -158,7 +161,7 @@ pub async fn claim(
                   SELECT l.secs FROM unnest($2::text[], $3::float8[]) AS l(kind, secs) \
                   WHERE l.kind = j.kind)) \
          FROM c WHERE j.id = c.id \
-         RETURNING j.id, j.household_id, j.kind, j.payload::text, j.attempt, \
+         RETURNING j.id, j.household_id, j.kind, j.payload::text, j.dedup_key, j.attempt, \
                    j.max_attempts, j.claim_token, \
                    greatest(extract(epoch FROM now() - j.run_at), 0)::float8",
     )
@@ -172,11 +175,22 @@ pub async fn claim(
     Ok(rows
         .into_iter()
         .map(
-            |(id, household, kind, payload, attempt, max_attempts, claim_token, waited)| Claimed {
+            |(
                 id,
                 household,
                 kind,
                 payload,
+                dedup_key,
+                attempt,
+                max_attempts,
+                claim_token,
+                waited,
+            )| Claimed {
+                id,
+                household,
+                kind,
+                payload,
+                dedup_key,
                 attempt,
                 max_attempts,
                 claim_token,

@@ -70,6 +70,25 @@ pub(crate) async fn enqueue(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(),
     Ok(())
 }
 
+/// Whether a folder image now counts for an album or artist that has no picture.
+pub(crate) async fn missing(tx: &mut HouseholdTx) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_music.folder_images i JOIN m_music.tracks t \
+             ON t.household_id=i.household_id AND t.space_id=i.space_id AND t.trashed_at IS NULL \
+           WHERE i.household_id=core.current_household() AND i.trashed_at IS NULL \
+             AND ((i.role='album' AND t.folder_path=i.folder_path \
+                 AND EXISTS (SELECT 1 FROM m_music.albums a WHERE a.household_id=t.household_id \
+                   AND a.id=t.album_id AND a.artwork_id IS NULL)) \
+               OR (i.role='artist' AND regexp_replace(t.folder_path,'/?[^/]*$','')=i.folder_path \
+                 AND EXISTS (SELECT 1 FROM m_music.album_artists aa JOIN m_music.artists ar \
+                     ON ar.household_id=aa.household_id AND ar.id=aa.artist_id \
+                   WHERE aa.household_id=t.household_id AND aa.album_id=t.album_id \
+                     AND ar.artwork_id IS NULL))))",
+    )
+    .fetch_one(tx.conn())
+    .await
+}
+
 pub(crate) async fn lock_source_set(tx: &mut HouseholdTx) -> Result<(), ErrorCode> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(tx.household().uuid().to_string())

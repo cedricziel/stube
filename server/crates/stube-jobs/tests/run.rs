@@ -770,3 +770,140 @@ async fn claim_loop_ends_when_stop_sender_is_dropped() {
         .unwrap()
         .unwrap();
 }
+
+/// A kind whose handler notifies the returned receiver when it starts.
+fn announcing() -> (JobKind, tokio::sync::mpsc::UnboundedReceiver<JobId>) {
+    let (started, starts) = tokio::sync::mpsc::unbounded_channel();
+    let kind = JobKind::new(
+        "files.announce",
+        Arc::new(FnHandler(
+            move |ctx: stube_sdk::jobs::JobCtx, _payload: String| {
+                started.send(ctx.job_id()).unwrap();
+                let fut: stube_sdk::BoxFuture<'static, JobOutcome> =
+                    Box::pin(async { JobOutcome::Done });
+                fut
+            },
+        )),
+    );
+    (kind, starts)
+}
+
+async fn announce(fx: &Fixture, tx: &mut stube_sdk::scope::HouseholdTx) -> JobId {
+    fx.jobs("files")
+        .enqueue(
+            tx,
+            EnqueueRequest::new("files.announce", "{}").dedup_key("library"),
+        )
+        .await
+        .unwrap()
+}
+
+/// Claims the only pending job and runs it as a worker does, until it ended or waits for
+/// the transaction `holder`.
+async fn run_behind(
+    fx: &Fixture,
+    holder: &mut stube_sdk::scope::HouseholdTx,
+    running: &Arc<Running>,
+) -> (stube_jobs::queue::Claimed, tokio::task::JoinHandle<()>) {
+    fx.promote().await;
+    let job = fx.claim("default", 1).await.remove(0);
+    let worker = tokio::spawn(run_claimed(
+        fx.db().clone(),
+        Arc::clone(&fx.registry),
+        stube_jobs::metrics::JobMetrics::default(),
+        job.clone(),
+        running.begin(job.claim_token),
+        Arc::clone(running),
+    ));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks \
+                 WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(holder.conn())
+            .await
+            .unwrap();
+            if waiting || worker.is_finished() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    (job, worker)
+}
+
+#[tokio::test]
+async fn a_job_asked_for_again_starts_after_that_transaction_ends() {
+    let (kind, mut starts) = announcing();
+    let fx = Fixture::from_registry(8, registry(vec![kind])).await;
+    let household = fx.household("A").await;
+    let mut tx = fx.tx("files", household).await;
+    let first = announce(&fx, &mut tx).await;
+    tx.commit().await.unwrap();
+
+    let mut asking = fx.tx("files", household).await;
+    assert_eq!(announce(&fx, &mut asking).await, first);
+    let (_, worker) = run_behind(&fx, &mut asking, &Arc::default()).await;
+    assert!(starts.try_recv().is_err(), "the asking transaction is open");
+
+    asking.commit().await.unwrap();
+    assert_eq!(starts.recv().await, Some(first));
+    worker.await.unwrap();
+    assert_eq!(fx.job(first).await.0, "succeeded");
+}
+
+#[tokio::test]
+async fn a_request_behind_a_claimed_job_that_still_waits_adds_a_new_job() {
+    let (kind, mut starts) = announcing();
+    let fx = Fixture::from_registry(8, registry(vec![kind])).await;
+    let household = fx.household("A").await;
+    let mut tx = fx.tx("files", household).await;
+    let first = announce(&fx, &mut tx).await;
+    tx.commit().await.unwrap();
+    let mut asking = fx.tx("files", household).await;
+    announce(&fx, &mut asking).await;
+    let (_, worker) = run_behind(&fx, &mut asking, &Arc::default()).await;
+
+    let again = announce(&fx, &mut asking).await;
+    assert_ne!(again, first, "the claimed job may be past this change");
+    asking.commit().await.unwrap();
+
+    worker.await.unwrap();
+    assert_eq!(starts.recv().await, Some(first));
+    assert_eq!(fx.job(again).await.0, "scheduled");
+}
+
+#[tokio::test]
+async fn a_job_that_waits_for_its_enqueuer_can_be_cancelled() {
+    let (kind, mut starts) = announcing();
+    let fx = Fixture::from_registry(8, registry(vec![kind])).await;
+    let household = fx.household("A").await;
+    let mut tx = fx.tx("files", household).await;
+    let first = announce(&fx, &mut tx).await;
+    tx.commit().await.unwrap();
+    let mut asking = fx.tx("files", household).await;
+    announce(&fx, &mut asking).await;
+    let running = Arc::new(Running::default());
+    let (job, worker) = run_behind(&fx, &mut asking, &running).await;
+
+    // As a cancel request does: the row is not locked, and a heartbeat passes it on.
+    let mut cancel = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET cancel_requested = true WHERE id = $1")
+        .bind(first)
+        .execute(cancel.conn())
+        .await
+        .unwrap();
+    cancel.commit().await.unwrap();
+    running.cancel(job.claim_token);
+    tokio::time::timeout(Duration::from_secs(30), worker)
+        .await
+        .expect("ends while the asking transaction is open")
+        .unwrap();
+    asking.rollback().await.unwrap();
+
+    assert!(starts.try_recv().is_err(), "the handler never ran");
+    assert_eq!(fx.job(first).await.0, "cancelled");
+}

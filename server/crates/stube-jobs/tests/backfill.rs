@@ -21,7 +21,9 @@ use stube_jobs::subscriptions::{
 use stube_sdk::events::{
     DeliveryTx, EventEnvelope, EventHandler, EventId, EventSubscriber, EventType, Events, NewEvent,
 };
-use stube_sdk::jobs::{JobControl, JobCtx, JobError, JobHandler, JobId, JobKind, JobOutcome};
+use stube_sdk::jobs::{
+    ErrorCode, JobControl, JobCtx, JobError, JobHandler, JobId, JobKind, JobOutcome,
+};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{Actor, BoxFuture, CORE_ID, GlobalId, HouseholdId, SnapshotPage, SnapshotRecord};
 use time::OffsetDateTime;
@@ -37,7 +39,7 @@ impl EventHandler for Ignore {
         &'a self,
         _tx: &'a mut DeliveryTx,
         event: &'a EventEnvelope,
-    ) -> BoxFuture<'a, Result<(), stube_sdk::jobs::ErrorCode>> {
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
         Box::pin(async move {
             self.0.lock().unwrap().push(event.clone());
             Ok(())
@@ -86,7 +88,7 @@ impl EventHandler for ScopeRecorder {
         &'a self,
         tx: &'a mut DeliveryTx,
         event: &'a EventEnvelope,
-    ) -> BoxFuture<'a, Result<(), stube_sdk::jobs::ErrorCode>> {
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
         Box::pin(async move {
             let scope = tx.household_scope().map(|scope| {
                 let event = match scope.actor() {
@@ -1274,4 +1276,122 @@ async fn rename_during_backfill_delivered_after_snapshot() {
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(cursor, (0, 1, "none".to_owned()));
+}
+
+/// Asks for its page again `self.0` times before it takes a record.
+struct Unsettled(Mutex<u32>, Ignore);
+
+impl EventHandler for Unsettled {
+    fn handle<'a>(
+        &'a self,
+        tx: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        {
+            let mut left = self.0.lock().unwrap();
+            if *left > 0 {
+                *left -= 1;
+                return Box::pin(async { Err(ErrorCode::NOT_SETTLED) });
+            }
+        }
+        self.1.handle(tx, event)
+    }
+}
+
+/// Starts a backfill of one record whose job is on its last attempt, and claims it.
+async fn last_attempt(
+    fx: &Fixture,
+    household: HouseholdId,
+    handler: Arc<Unsettled>,
+) -> (BackfillWorker, stube_jobs::queue::Claimed) {
+    let mut subscriptions = Subscriptions::new();
+    subscriptions
+        .register(
+            "files",
+            EventSubscriber::new("files.indexer", ["dev.stube.files.file.**"], handler).backfill(),
+        )
+        .unwrap();
+    let subscriber = subscriptions.get("files.indexer").unwrap().clone();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut tx, &subscriptions)
+        .await
+        .unwrap();
+    start(&mut tx, &fx.registry, &subscriber, household, &[])
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET attempt = max_attempts - 1, state = 'pending' WHERE kind = $1",
+    )
+    .bind(KIND)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let queue = fx.registry.get(KIND).unwrap().kind.queue.clone();
+    let job = fx.claim(&queue, 1).await.remove(0);
+    assert_eq!(job.attempt, job.max_attempts);
+    let worker = BackfillWorker::new(
+        fx.db().clone(),
+        [subscriber],
+        [("files".to_owned(), "dev.stube.files.file".to_owned())],
+        [],
+        Arc::new(OnePage(vec![
+            format!("stube:files:file:{}", Uuid::now_v7())
+                .parse::<GlobalId>()
+                .unwrap(),
+        ])),
+    );
+    (worker, job)
+}
+
+async fn run_claimed(worker: &BackfillWorker, job: &stube_jobs::queue::Claimed) -> JobOutcome {
+    let ctx = JobCtx::new(job.id, KIND, None, 10, Arc::new(NeverCancelled));
+    JobHandler::run(worker, ctx, job.payload.clone()).await
+}
+
+#[tokio::test]
+async fn a_page_that_waits_for_older_transactions_uses_no_attempt() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let seen = Ignore::default();
+    let handler = Arc::new(Unsettled(Mutex::new(2), seen.clone()));
+    let (worker, job) = last_attempt(&fx, household, handler).await;
+
+    let outcome = run_claimed(&worker, &job).await;
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let state = stube_jobs::runner::finish_to(tx.conn(), &job, &outcome)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(state.as_deref(), Some("succeeded"));
+    assert_eq!(seen.0.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_waiting_page_lets_its_module_be_turned_off() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let seen = Ignore::default();
+    let handler = Arc::new(Unsettled(Mutex::new(u32::MAX), seen.clone()));
+    let (worker, job) = last_attempt(&fx, household, handler.clone()).await;
+    let running = tokio::spawn(async move { run_claimed(&worker, &job).await });
+
+    let off = async {
+        while *handler.0.lock().unwrap() == u32::MAX {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let tx = lock_module(&fx, household, "files").await;
+        turn_off_and_commit(tx, "files").await;
+        running.await.unwrap()
+    };
+    let outcome = tokio::time::timeout(Duration::from_secs(20), off)
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(outcome, JobOutcome::Retry { ref code, .. } if code.as_str() == "module-disabled"),
+        "{outcome:?}"
+    );
+    assert_eq!(seen.0.lock().unwrap().len(), 0);
 }

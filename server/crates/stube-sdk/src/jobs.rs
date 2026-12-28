@@ -50,6 +50,10 @@ impl ErrorCode {
     pub const LEASE_EXPIRED: Self = Self(Cow::Borrowed("lease-expired"));
     /// The job was cancelled.
     pub const CANCELLED: Self = Self(Cow::Borrowed("cancelled"));
+    /// An event handler cannot read a snapshot record yet, because transactions older than
+    /// its own are still open. A backfill then reads the page again in a new transaction,
+    /// which uses no attempt; any other delivery treats it as a failure like any other.
+    pub const NOT_SETTLED: Self = Self(Cow::Borrowed("not-settled"));
 
     /// Validates `code`.
     ///
@@ -201,7 +205,8 @@ impl EnqueueRequest {
         self
     }
 
-    /// Deduplicates against scheduled and pending jobs with the same kind and `key`.
+    /// Deduplicates against scheduled and pending jobs with the same kind and `key`. The job
+    /// that already waits starts only after the enqueuing transaction ended.
     #[must_use]
     pub fn dedup_key(mut self, key: impl Into<String>) -> Self {
         self.dedup_key = Some(key.into());

@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Value};
 use stube_sdk::db::sqlx;
-use stube_sdk::events::{EventType, NewEvent};
+use stube_sdk::events::{EventEnvelope, EventType, NewEvent};
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{ChangeKind, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal, Problem};
 use uuid::Uuid;
@@ -145,6 +145,17 @@ pub struct NodeData {
     /// Who wrote the content, as a global ID: an account or an upload link. `None` where
     /// that is unknown.
     pub written_by: Option<String>,
+    /// Where the node was before the rename or move the event is about.
+    pub old: Option<OldPlace>,
+}
+
+/// The place a renamed or moved node had before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OldPlace {
+    /// The path from the root of the space the node was in.
+    pub path: String,
+    /// The former parent folder, when it changed.
+    pub parent: Option<Uuid>,
 }
 
 impl NodeData {
@@ -224,6 +235,7 @@ impl NodeData {
             version,
             live,
             written_by,
+            old: None,
         })
     }
 
@@ -269,6 +281,15 @@ impl NodeData {
             }),
         );
         data.insert("live".to_owned(), Value::Bool(self.live));
+        if let Some(old) = &self.old {
+            data.insert("old_path".to_owned(), Value::String(old.path.clone()));
+            if let Some(parent) = old.parent {
+                data.insert(
+                    "old_parent".to_owned(),
+                    Value::String(crate::tree::global_id(Kind::Folder, parent)),
+                );
+            }
+        }
         if self.kind == Kind::File {
             data.insert(
                 "media_type".to_owned(),
@@ -347,6 +368,14 @@ pub(crate) async fn home_account(
     Ok(account.flatten())
 }
 
+/// Whether `event` only repeats where a file is, as [`crate::place_recovery`] publishes it. A
+/// move names what changed or where the file was.
+pub(crate) fn repeats_place(event: &EventEnvelope) -> bool {
+    event.type_ == FILE_MOVED
+        && event.data.get("old_path").is_none()
+        && event.data["changed"].as_array().is_some_and(Vec::is_empty)
+}
+
 /// A node whose chain has no root, which the schema forbids.
 #[derive(Debug, thiserror::Error)]
 #[error("a node's ancestor chain has no space root")]
@@ -354,7 +383,7 @@ struct NoRoot;
 
 /// The space-relative path of `chain`'s node: its ancestors below the space root, then its
 /// name (files design D10). The space root's own name is not part of it.
-fn path_of(chain: &Chain) -> String {
+pub(crate) fn path_of(chain: &Chain) -> String {
     let nodes = chain.nodes();
     // Node first, root last: neither the node nor the root belongs to its ancestors.
     let above = nodes

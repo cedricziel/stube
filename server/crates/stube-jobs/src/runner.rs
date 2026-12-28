@@ -492,9 +492,32 @@ impl JobControl for Control {
     }
 }
 
-/// Runs one claimed attempt to its end: calls the handler, heartbeats every
-/// `lease / 3`, and records the outcome fenced on the claim token. When a heartbeat
-/// finds the claim lost, `cancelled()` fires and the outcome is dropped.
+/// Waits until no transaction that was told this keyed job is still waiting is open, so
+/// the handler sees what that transaction changed. Such a transaction holds the key's
+/// lock until it ends; one that takes the lock later finds the job running and enqueues
+/// another. The lock is queued for in turn, so steady enqueues cannot keep the job back.
+async fn wait_for_enqueuers(db: &Db, job: &Claimed, dedup_key: &str) {
+    loop {
+        let wait = async {
+            let mut tx = db.instance_tx().await?;
+            lock_retry_dedup(tx.conn(), job.household, &job.kind, dedup_key).await?;
+            tx.commit().await
+        };
+        match wait.await {
+            Ok(()) => return,
+            // Usually the statement timeout, behind a long transaction.
+            Err(error) => {
+                tracing::debug!(job.id = %job.id, %error, "still waiting for the job's enqueuers");
+            }
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// Runs one claimed attempt to its end: waits for the transactions that asked for the job
+/// again, calls the handler, heartbeats every `lease / 3`, and records the outcome fenced
+/// on the claim token. When a heartbeat finds the claim lost, `cancelled()` fires and the
+/// outcome is dropped.
 pub async fn run_claimed(
     db: Db,
     registry: Arc<KindRegistry>,
@@ -514,12 +537,24 @@ pub async fn run_claimed(
     let control = Arc::new(Control {
         id: job.id,
         token: job.claim_token,
-        cancelled,
+        cancelled: cancelled.clone(),
         completed: Arc::clone(&completed),
     });
     let attempt = u32::try_from(job.attempt).unwrap_or(0);
     let ctx = JobCtx::new(job.id, &job.kind, job.household, attempt, control);
-    let mut handler = tokio::spawn(info.kind.handler.run(ctx, job.payload.clone()));
+    let run = info.kind.handler.clone();
+    let (waiting_db, waiting_job, mut stop) = (db.clone(), job.clone(), cancelled);
+    let mut handler = tokio::spawn(async move {
+        if let Some(key) = &waiting_job.dedup_key {
+            tokio::select! {
+                () = wait_for_enqueuers(&waiting_db, &waiting_job, key) => {}
+                _ = stop.wait_for(|stop| *stop) => {
+                    return JobOutcome::Retry { after: None, code: ErrorCode::CANCELLED };
+                }
+            }
+        }
+        run.run(ctx, waiting_job.payload).await
+    });
     let mut ticker = tokio::time::interval(lease / 3);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ticker.tick().await;

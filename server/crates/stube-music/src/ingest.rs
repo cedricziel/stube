@@ -24,7 +24,6 @@ const FILE_EVENT_TYPES: &[&str] = &[
 const FOLDER_EVENT_TYPES: &[&str] = &[
     "dev.stube.files.folder.moved",
     "dev.stube.files.folder.updated",
-    "dev.stube.files.folder.deleted",
 ];
 const FILES_MODULE_ID: &str = "files";
 
@@ -35,6 +34,20 @@ struct FileEvent<'a> {
     file_id: Uuid,
     folder_id: Uuid,
     version: i64,
+}
+
+impl FileEvent<'_> {
+    /// Files says again where a file is, after folder changes a subscriber could not follow.
+    /// Its version is the one it had.
+    fn repeats_place(&self) -> bool {
+        self.event.type_ == "dev.stube.files.file.moved"
+            && self.data.old_path.is_none()
+            && self.data.changed.is_empty()
+    }
+
+    fn folder_path(&self) -> &str {
+        (self.data.path.rsplit_once('/')).map_or("", |(folder, _)| folder)
+    }
 }
 
 /// Adds the household subscriber that seeds Music's derived file rows and index jobs.
@@ -48,14 +61,11 @@ pub fn contribute(contributions: &mut Contributions) {
         )
         .backfill(),
     );
+    // Files and folders share one lane, so a rename cannot overtake the upload before it.
+    // `folder.deleted` is left out: every file below a deleted folder has its own event.
     contributions.add(EventSubscriber::new(
         "music.files-live",
-        ["dev.stube.files.file.*"],
-        Arc::new(FilesHandler),
-    ));
-    contributions.add(EventSubscriber::new(
-        "music.folders",
-        FOLDER_EVENT_TYPES.iter().copied(),
+        std::iter::once("dev.stube.files.file.*").chain(FOLDER_EVENT_TYPES.iter().copied()),
         Arc::new(FilesHandler),
     ));
 }
@@ -134,6 +144,8 @@ struct FileData {
     blake3: Option<String>,
     #[serde(default)]
     changed: Vec<String>,
+    #[serde(default)]
+    old_path: Option<String>,
     /// Who wrote the content: an account or an upload link. Absent where Files does not know.
     #[serde(default)]
     written_by: Option<GlobalId>,
@@ -232,6 +244,12 @@ async fn handle_file_event(
     ) {
         return handle_file_visibility(ctx, tx, scope, file).await;
     }
+    if file.repeats_place() {
+        if place_is_new(tx, &file).await? {
+            follow_folder(ctx, tx, file).await?;
+        }
+        return Ok(());
+    }
     if is_audio(file.data.media_type.as_deref()) {
         retire_folder_image(ctx, tx, file.event, file.file_id, file.version).await?;
         return upsert_audio(ctx, tx, scope, file).await;
@@ -263,6 +281,62 @@ async fn handle_file_event(
         {
             record_folder_image_tombstone(tx, file).await?;
         }
+    }
+    Ok(())
+}
+
+/// Whether Music has `file` at this version, as a track or as a folder image, in another
+/// folder path. A version it does not have comes with its own event, which may bring content.
+async fn place_is_new(tx: &mut HouseholdTx, file: &FileEvent<'_>) -> Result<bool, ErrorCode> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_music.tracks \
+            WHERE household_id=core.current_household() AND file_id=$1 AND file_version=$2 \
+              AND folder_path<>$3) \
+         OR EXISTS (SELECT 1 FROM m_music.folder_images \
+            WHERE household_id=core.current_household() AND file_id=$1 AND file_version=$2 \
+              AND folder_path<>$3)",
+    )
+    .bind(file.file_id)
+    .bind(file.version)
+    .bind(file.folder_path())
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, event.id = %file.event.id, "Music file place read failed");
+        code("database-unavailable")
+    })
+}
+
+/// Takes the folder path of a repeated place for everything in that folder at once, so that an
+/// album stays whole and its cover stays with it. No file is read.
+async fn follow_folder(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    file: FileEvent<'_>,
+) -> Result<(), ErrorCode> {
+    let mut moved = 0;
+    for query in [
+        "UPDATE m_music.tracks SET folder_path=$3, revision=revision+1 \
+         WHERE household_id=core.current_household() AND space_id=$1 AND folder_id=$2 \
+           AND folder_path<>$3",
+        "UPDATE m_music.folder_images SET folder_path=$3 \
+         WHERE household_id=core.current_household() AND space_id=$1 AND folder_id=$2 \
+           AND folder_path<>$3",
+    ] {
+        moved += sqlx::query(query)
+            .bind(file.data.space)
+            .bind(file.folder_id)
+            .bind(file.folder_path())
+            .execute(tx.conn())
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, event.id = %file.event.id, "Music folder path update failed");
+                code("database-unavailable")
+            })?
+            .rows_affected();
+    }
+    if moved > 0 {
+        crate::assemble::enqueue_places(ctx, tx).await?;
     }
     Ok(())
 }
@@ -483,14 +557,15 @@ async fn delete_file(
     if let Some((track_id, stored_version, trashed, track_revision)) =
         track_state(tx, file_id).await?
     {
-        if version <= stored_version {
+        // Files deletes a trashed file at the version it was trashed with.
+        if version < stored_version {
             return Ok(());
         }
         remove_track(ctx, tx, scope, event, track_id, trashed, track_revision).await?;
     }
     let removed = sqlx::query(
         "DELETE FROM m_music.folder_images WHERE household_id=core.current_household() \
-         AND file_id=$1 AND file_version < $2",
+         AND file_id=$1 AND file_version <= $2",
     )
     .bind(file_id)
     .bind(version)
@@ -565,7 +640,9 @@ struct FolderData {
     id: String,
     space: Uuid,
     path: String,
-    old_path: String,
+    /// Missing in events from before Files sent it.
+    #[serde(default)]
+    old_path: Option<String>,
     changed: Vec<String>,
 }
 
@@ -594,9 +671,6 @@ async fn handle_folder(
     if folder != event.subject || folder.type_name() != "folder" || version < 1 {
         return Err(code("event-invalid"));
     }
-    if event.type_ == "dev.stube.files.folder.deleted" {
-        return delete_folder(ctx, tx, scope, event, &data).await;
-    }
     if event.type_ == "dev.stube.files.folder.updated"
         && !data
             .changed
@@ -605,7 +679,12 @@ async fn handle_folder(
     {
         return Ok(());
     }
-    rewrite_folder_prefix(ctx, tx, event, data.space, &data.old_path, &data.path).await
+    let Some(old_path) = &data.old_path else {
+        // Failing would hold up every later event.
+        tracing::warn!(event.id = %event.id, "a Files folder event names no old path");
+        return Ok(());
+    };
+    rewrite_folder_prefix(ctx, tx, event, data.space, old_path, &data.path).await
 }
 
 async fn rewrite_folder_prefix(
@@ -647,47 +726,6 @@ async fn rewrite_folder_prefix(
     }
     if tracks_changed {
         crate::assemble::enqueue(ctx, tx).await?;
-    }
-    Ok(())
-}
-
-async fn delete_folder(
-    ctx: &ModuleCtx,
-    tx: &mut HouseholdTx,
-    scope: &TxScope,
-    event: &EventEnvelope,
-    data: &FolderData,
-) -> Result<(), ErrorCode> {
-    let tracks = sqlx::query_as::<_, (Uuid, bool, i64)>(
-        "SELECT id, trashed_at IS NOT NULL, revision FROM m_music.tracks \
-         WHERE household_id=core.current_household() AND space_id=$1 \
-           AND (folder_path=$2 OR left(folder_path,length($2)+1)=$2 || '/') FOR UPDATE",
-    )
-    .bind(data.space)
-    .bind(&data.path)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|error| {
-        tracing::warn!(%error, event.id = %event.id, "Music folder subtree lookup failed");
-        code("database-unavailable")
-    })?;
-    for (track_id, trashed, track_revision) in tracks {
-        remove_track(ctx, tx, scope, event, track_id, trashed, track_revision).await?;
-    }
-    let removed_images = sqlx::query(
-        "DELETE FROM m_music.folder_images WHERE household_id=core.current_household() \
-         AND space_id=$1 AND (folder_path=$2 OR left(folder_path,length($2)+1)=$2 || '/')",
-    )
-    .bind(data.space)
-    .bind(&data.path)
-    .execute(tx.conn())
-    .await
-    .map_err(|error| {
-        tracing::warn!(%error, event.id = %event.id, "Music folder image subtree delete failed");
-        code("database-unavailable")
-    })?;
-    if removed_images.rows_affected() > 0 {
-        crate::artwork::enqueue(ctx, tx).await?;
     }
     Ok(())
 }
@@ -1743,7 +1781,7 @@ mod tests {
             &fixture,
             "dev.stube.files.file.moved",
             2,
-            serde_json::json!({"path":"Live/Rain.flac", "parent":fixture.event.data["parent"]}),
+            serde_json::json!({"path":"Live/Rain.flac", "parent":fixture.event.data["parent"], "changed":["parent"]}),
         );
         deliver(&fixture, &moved).await.unwrap();
         let scope = TxScope::for_job(fixture.household, "music.rescan");
@@ -1789,7 +1827,7 @@ mod tests {
             &fixture,
             "dev.stube.files.file.moved",
             2,
-            serde_json::json!({"space":new_space, "parent":format!("stube:files:folder:{new_parent}"), "path":"Albums/Rain.flac"}),
+            serde_json::json!({"space":new_space, "parent":format!("stube:files:folder:{new_parent}"), "path":"Albums/Rain.flac", "changed":["parent"]}),
         );
 
         deliver(&fixture, &moved).await.unwrap();
@@ -1812,6 +1850,114 @@ mod tests {
                 .unwrap()
                 .reparse
         );
+    }
+
+    /// Files repeats where a file is after folder changes Music could not follow. The rest of the
+    /// folder goes with it, and nothing is read again.
+    #[tokio::test]
+    async fn a_repeated_place_moves_its_folder_without_reading_a_file() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        let cover = Uuid::now_v7();
+        let mut image = fixture.event.clone();
+        image.id = EventId::new();
+        image.subject = GlobalId::from_parts("files", "file", cover).unwrap();
+        image.data["id"] = serde_json::json!(image.subject.to_string());
+        image.data["name"] = "cover.jpg".into();
+        image.data["media_type"] = "image/jpeg".into();
+        image.data["path"] = "Trips/cover.jpg".into();
+        deliver(&fixture, &image).await.unwrap();
+        let change = serde_json::json!({"path":"Travel/Rain.flac", "changed":[]});
+        let moved = file_event(&fixture, "dev.stube.files.file.moved", 1, change);
+        let rows = async || {
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            sqlx::query_as::<_, (Uuid, String, i64, i64, String)>(
+                "SELECT t.id, t.folder_path, t.file_version, t.revision, i.folder_path \
+                 FROM m_music.tracks t, m_music.folder_images i \
+                 WHERE t.household_id = core.current_household() AND t.file_id = $1 \
+                   AND i.household_id = t.household_id AND i.file_id = $2",
+            )
+            .bind(fixture.file_id)
+            .bind(cover)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+        };
+        let count = |kind| fixture.world.jobs.of_kind(kind).len();
+        let before = (count("music.index"), count("music.artwork"));
+
+        deliver(&fixture, &moved).await.unwrap();
+        let first = rows().await;
+        let refreshes = fixture.world.jobs.of_kind("music.album-refresh");
+        deliver(&fixture, &moved).await.unwrap();
+
+        assert_eq!((first.0, first.1.as_str(), first.2), (id, "Travel", 1));
+        assert_eq!(first.4, "Travel");
+        assert_eq!(rows().await, first, "the same place again changes nothing");
+        assert_eq!(count("music.album-refresh"), refreshes.len());
+        assert!(
+            refreshes
+                .last()
+                .unwrap()
+                .payload
+                .contains("\"places\":true")
+        );
+        assert_eq!((count("music.index"), count("music.artwork")), before);
+    }
+
+    /// A repeated place can carry the version of a change that is delivered after it.
+    #[tokio::test]
+    async fn a_repeated_place_takes_no_change_from_the_event_that_brings_it() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        seed_track(&fixture).await;
+        let change = serde_json::json!({"path":"Travel/Rain.flac", "changed":[]});
+        let moved = file_event(&fixture, "dev.stube.files.file.moved", 2, change);
+        let change = serde_json::json!({"path":"Travel/Rain.flac", "changed":["content"]});
+        let updated = file_event(&fixture, "dev.stube.files.file.updated", 2, change);
+        let read = || {
+            let jobs = fixture.world.jobs.of_kind("music.index");
+            let payload = |job: &stube_sdk::jobs::EnqueueRequest| {
+                serde_json::from_str::<IndexPayload>(&job.payload).unwrap()
+            };
+            jobs.iter().filter(|job| payload(job).reparse).count()
+        };
+        let before = read();
+
+        deliver(&fixture, &moved).await.unwrap();
+        assert_eq!(read(), before);
+        deliver(&fixture, &updated).await.unwrap();
+
+        assert_eq!(read(), before + 1, "the new content is read");
+    }
+
+    /// Most repeated events of a folder find their file already right and look no further.
+    #[tokio::test]
+    async fn a_repeated_place_that_is_known_leaves_the_rest_of_the_folder() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        seed_track(&fixture).await;
+        let known = fixture.event.data["path"].clone();
+        let mut other = fixture.event.clone();
+        other.id = EventId::new();
+        other.subject = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        other.data["id"] = serde_json::json!(other.subject.to_string());
+        other.data["path"] = "Stale/Snow.flac".into();
+        other.data["name"] = "Snow.flac".into();
+        deliver(&fixture, &other).await.unwrap();
+        let change = serde_json::json!({"path": known, "changed":[]});
+
+        let moved = file_event(&fixture, "dev.stube.files.file.moved", 1, change);
+        deliver(&fixture, &moved).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let path: String = sqlx::query_scalar(
+            "SELECT folder_path FROM m_music.tracks \
+             WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(other.subject.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(path, "Stale", "its own event corrects it");
     }
 
     #[tokio::test]
@@ -2117,33 +2263,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn folder_delete_removes_subtree_rows() {
+    async fn a_folder_rename_without_its_old_path_is_passed_over() {
         let fixture = fixture("Rain.flac", "audio/flac").await;
         let id = seed_track(&fixture).await;
         set_track_folder_path(&fixture, "Old/Child").await;
-        insert_track_markers(&fixture, id).await;
-        let image_id = Uuid::now_v7();
-        let space = Uuid::parse_str(fixture.event.data["space"].as_str().unwrap()).unwrap();
-        insert_folder_image(&fixture, image_id, space, "Old/Child").await;
-        let folder_id = Uuid::now_v7();
-        let deleted = folder_event(
-            &fixture,
-            "dev.stube.files.folder.deleted",
-            folder_id,
-            folder_data(&fixture, folder_id, "Old", "Old"),
-        );
 
-        deliver(&fixture, &deleted).await.unwrap();
+        for kind in ["updated", "moved"] {
+            let folder_id = Uuid::now_v7();
+            let mut data = folder_data(&fixture, folder_id, "New", "Old");
+            data.as_object_mut().unwrap().remove("old_path");
+            let kind = format!("dev.stube.files.folder.{kind}");
+            let event = folder_event(&fixture, &kind, folder_id, data);
+            deliver(&fixture, &event).await.unwrap();
+        }
 
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
-        let remaining = sqlx::query_as::<_, (bool, bool, bool, bool)>(
-            "SELECT EXISTS (SELECT 1 FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1), \
-             EXISTS (SELECT 1 FROM m_music.playlist_entries WHERE household_id=core.current_household() AND track_id=$1), \
-             EXISTS (SELECT 1 FROM core.authz_tuples WHERE household_id=core.current_household() AND object_type='music/track' AND object_id=$1), \
-             EXISTS (SELECT 1 FROM m_music.folder_images WHERE household_id=core.current_household() AND file_id=$2)",
-        ).bind(id).bind(image_id).fetch_one(tx.conn()).await.unwrap();
-        assert_eq!(remaining, (false, false, false, false));
-        tx.commit().await.unwrap();
+        let path = sqlx::query_scalar::<_, String>(
+            "SELECT folder_path FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(path, "Old/Child");
+    }
+
+    /// Files deletes a trashed file, or a mounted one, at the version it already announced.
+    #[tokio::test]
+    async fn delete_at_the_known_version_removes_the_track() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        let gone = serde_json::json!({"live":false});
+        for kind in ["trashed", "deleted"] {
+            let kind = format!("dev.stube.files.file.{kind}");
+            let event = file_event(&fixture, &kind, 2, gone.clone());
+            deliver(&fixture, &event).await.unwrap();
+        }
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let kept = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1)",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert!(!kept);
     }
 
     async fn stored_link(fixture: &Fixture, table: &str) -> Option<Uuid> {

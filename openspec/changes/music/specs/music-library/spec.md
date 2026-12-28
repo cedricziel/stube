@@ -116,6 +116,36 @@ On `dev.stube.files.folder.moved` and on `dev.stube.files.folder.updated` whose 
 - **WHEN** a member renames the folder `Music/Beatls` to `Music/Beatles`
 - **THEN** every track below it reports a folder path starting with `Music/Beatles` and keeps its id
 
+#### Scenario: Folder event without the old path
+
+- **WHEN** the event log holds a folder rename from before Files sent `old_path`, followed by the upload of an audio file and a rename that has it
+- **THEN** the audio file becomes a track and the second rename is applied
+
+#### Scenario: Repeated place of a file
+
+- **WHEN** a track has a former folder path and Files publishes `file.moved` with the current path, an empty `changed` and the version the track already has
+- **THEN** every track and folder image of that folder has the current path, no audio file or picture is read again, and a second event with the same path changes nothing
+
+#### Scenario: Repeated place ahead of a content change
+
+- **WHEN** `file.moved` with an empty `changed` carries a newer version than the track has, and `file.updated` with that version and `changed: ["content"]` follows
+- **THEN** the track's tags are read again
+
+#### Scenario: Folder names swapped
+
+- **WHEN** the folders of two albums that are grouped by folder swapped their names and Files repeats the places
+- **THEN** each album gets the cover of the tracks it now has
+
+#### Scenario: Folder of an album without an album artist renamed
+
+- **WHEN** the folder of an album that is grouped by folder gets another name
+- **THEN** the album keeps its id and its artwork, also when a track trashed after the rename had formed an album of its own
+
+#### Scenario: Trashed track deleted for good
+
+- **WHEN** a trashed audio file is deleted permanently and Files publishes `deleted` with the version it was trashed with
+- **THEN** the track, its playlist entries and its annotations are removed
+
 ### Requirement: Tags are read from the common formats
 
 The index job SHALL read ID3v2.3 and ID3v2.4 tags, Vorbis comments (FLAC, Ogg Vorbis, Opus), MP4 metadata atoms and FLAC metadata blocks, with APE and ID3v1 as fallbacks, and SHALL map them to the track fields of the design's field table, including MusicBrainz ids, multi-value artists, compilation flags, ReplayGain and embedded lyrics.

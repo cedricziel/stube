@@ -565,7 +565,7 @@ async fn write_restore(
 }
 
 /// Moves the node's `parent` tuple to `target` when it changed.
-async fn swap_parent(
+pub(crate) async fn swap_parent(
     authz: &dyn stube_sdk::Authz,
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,

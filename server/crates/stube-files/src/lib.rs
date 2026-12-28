@@ -22,6 +22,7 @@ mod notices;
 pub mod page_reader;
 mod path_ids;
 pub mod pdf_text;
+pub mod place_recovery;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
@@ -250,6 +251,7 @@ impl Module for Files {
         }
         search::contribute(contributions, &self.context);
         notices::contribute(contributions, &self.context);
+        place_recovery::contribute(contributions, &self.context);
         contributions.add(subtree::kind(&self.context));
         contributions.add(EventSubscriber::new(
             "files.watcher",
