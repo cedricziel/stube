@@ -124,7 +124,7 @@
   }
 </script>
 
-<section aria-labelledby="passkeys-heading">
+<section class="card" aria-labelledby="passkeys-heading">
   <h3 id="passkeys-heading" class="type-heading">Passkeys</h3>
   <Loaded {load}>
     {#if passkeys.length === 0}

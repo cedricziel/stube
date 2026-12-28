@@ -23,8 +23,9 @@
 </script>
 
 <h2 class="type-title">Appearance</h2>
+<p class="intro type-body">How Stube looks and moves on your desktop.</p>
 {#if access && current}
-  <div class="groups">
+  <div class="groups card">
     {#if !access.saved}
       <p class="note">
         Your desktop could not be loaded, so these choices last until you reload
@@ -87,7 +88,6 @@
   .groups {
     display: grid;
     gap: var(--space-5);
-    max-inline-size: 28rem;
   }
 
   .note {

@@ -35,7 +35,7 @@ const list = async () =>
 
 async function leave(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
-    (await list()).getByRole("button", { name: "Leave Lovelace" }),
+    await screen.findByRole("button", { name: "Leave Lovelace" }),
   );
   const dialog = within(screen.getByRole("dialog"));
   await user.click(dialog.getByRole("button", { name: "Leave household" }));

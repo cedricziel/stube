@@ -54,6 +54,20 @@ describe("Settings on a phone", () => {
     expect(ctx.calls.navigate.map((n) => n.path)).toEqual(["/storage", "/"]);
   });
 
+  it("the_arrow_sits_in_the_middle_of_its_row", async () => {
+    onPhone("/");
+    const row = await screen.findByRole("link", { name: "Storage" });
+    const middle = (e: Element) => {
+      const box = e.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    await waitFor(() => {
+      const arrow = row.querySelector(".onward svg");
+      if (!arrow) throw new Error("no arrow");
+      expect(Math.abs(middle(arrow) - middle(row))).toBeLessThanOrEqual(1);
+    });
+  });
+
   it("deep_link_on_a_phone_has_a_way_back", async () => {
     onPhone("/storage");
     expect(await screen.findByRole("link", { name: "Settings" })).toBeTruthy();

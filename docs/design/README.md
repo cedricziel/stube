@@ -118,6 +118,17 @@ The sign-in screen in Evening uses teal for the passkey action. Password and rec
 
 **Imagery.** People's own photos and album art are the imagery. There are no stock photos or illustrations. Empty states use one icon in a soft tile. The mockups use gradient stand-ins for photos.
 
+### Settings on the web
+
+No board exists for Settings, so the project decided its look. It uses the frame of the Photos and Files windows and only existing components and tokens.
+
+- A wide window lists the sections with icons under **You**, **This home** and **Stube**, beside the open section.
+- Below the compact breakpoint the list is its own page, and a section has a link back to it.
+- A section has one title and one sentence, then cards of rows.
+- Actions that sign out, leave or delete come last, in a card of their own.
+
+Admin keeps its earlier look until it has a board.
+
 ## Boards
 
 **Round 4 is Stube-Journey.html: an interactive journey plus 10 boards.** The boards are titled, with their sizes: "Photos album" (1440×900), "Files and search" (1280×800), "Library", "Backup", "Backup · interrupted", "Viewer · set cover" (each 390×844), "Album · compact" (320×640), "Albums · tablet" (834×1194), and "Home" and "Music playlist" (each 390×844). Boards are the reference for screens built after them. They do not say a screen exists.
@@ -160,7 +171,7 @@ The rules and the privacy invariants are in the [design-process spec](../../open
 | Shell: mini-player and background surfaces | Not built: client-architecture 25 (0 of 3), music 27 | "Photos album", "Files and search" show a mini-player | Reference: shell-background-activity (0 ticked) |
 | Shell: search palette and quick search | Not built: command-palette 4 (0 of 3), 5 (0 of 5), client-architecture 34 (0 of 2) | "Files and search" | |
 | Shell: status bar, notifications, quick settings, lock, window overview | Not built: desktop-shell groups 1 to 12, none ticked | None | |
-| Settings and Admin web | Partly built: `web/system/src/settings`, `admin`; client-architecture 42.3 ticked, 30 to 32 not | None; retrofit once a board exists | |
+| Settings and Admin web | Partly built: `web/system/src/settings`, `admin`; client-architecture 42.3 ticked, 30 to 32 not | None: Settings follows the decision under Settings on the web; Admin is retrofitted once a board exists | |
 | Web sign-in pages | Shipped: identity 6 (3 of 3), `server/crates/stube-identity/templates/login.html` | None | Retrofit once a board exists |
 | Public share page | Not built: client-architecture 38 (0 of 5) | None | Redemption is authorization 12 (3 of 3) |
 | Music web | Not built: music 26 (0 of 2), music 27 (0 of 2); no web source in `stube-music` | None | |

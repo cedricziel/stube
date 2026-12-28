@@ -91,14 +91,12 @@
 </script>
 
 <h2 class="type-title">Sessions and devices</h2>
+<p class="intro type-body">Where you are signed in right now.</p>
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
-  <p class="everywhere">
-    <Button onclick={ask}>Sign out everywhere</Button>
-  </p>
-  <ul class="list">
+  <ul class="list card">
     {#each sessions as session (session.id)}
       <li class="row">
         <div class="text">
@@ -124,6 +122,12 @@
       </li>
     {/each}
   </ul>
+  <div class="card">
+    <p class="type-body">End all your sign-ins at once.</p>
+    <div>
+      <Button onclick={ask}>Sign out everywhere</Button>
+    </div>
+  </div>
 </Loaded>
 
 {#if selected}
@@ -182,7 +186,7 @@
 </Dialog>
 
 <style>
-  .everywhere {
+  .card p {
     margin: 0;
   }
 
@@ -194,7 +198,7 @@
   .list {
     display: grid;
     margin: 0;
-    padding: 0;
+    padding-block: 0;
     list-style: none;
   }
 

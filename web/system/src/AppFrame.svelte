@@ -93,7 +93,7 @@
 </script>
 
 <div class="frame-container" bind:this={container}>
-  <div class="frame" class:compact={narrow && !drill} class:single>
+  <div class="frame" class:drill class:compact={narrow && !drill} class:single>
     {#if !sectionPage}
       <nav aria-label={label}>
         {#if listPage}
@@ -205,6 +205,64 @@
   a[aria-current="page"] {
     background: var(--accent-soft);
     color: var(--accent-ink);
+  }
+
+  /* The parts of a section, for the frames that open them one at a time. */
+  .drill .content > :global(*) {
+    max-inline-size: 44rem;
+  }
+
+  .drill .content > :global(h2) {
+    margin-block: 0 var(--space-1);
+    overflow-wrap: anywhere;
+  }
+
+  .drill .content :global(.intro) {
+    margin: 0 0 var(--space-4);
+    color: var(--ink-muted);
+  }
+
+  .drill .content :global(.card) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    align-content: start;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    padding: var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+  }
+
+  .drill .content :global(.card :is(h3, p)) {
+    margin: 0;
+  }
+
+  /* Long words and large text wrap inside a card instead of widening the page. */
+  .drill .content :global(.card fieldset) {
+    min-inline-size: 0;
+  }
+
+  .drill .content :global(.card li) {
+    flex-wrap: wrap;
+  }
+
+  /* A row's words move its button below them before they are squeezed letter by letter. */
+  .drill .content :global(.card li > :first-child) {
+    flex: 1 1 8rem;
+  }
+
+  .drill .content :global(.card ~ .card) {
+    margin-block-start: var(--space-4);
+  }
+
+  .drill .content :global(.card.danger) {
+    border-color: var(--danger);
+  }
+
+  .drill .content :global(.card li:last-child) {
+    border-block-end: 0;
   }
 
   a.with-icon {

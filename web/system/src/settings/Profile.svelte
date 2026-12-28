@@ -64,9 +64,10 @@
 </script>
 
 <h2 class="type-title">Profile</h2>
+<p class="intro type-body">How your household sees you.</p>
 <Loaded {load}>
   {#snippet children(me: Me)}
-    <form class="form" onsubmit={save}>
+    <form class="form card" onsubmit={save}>
       <TextField
         label="Display name"
         bind:value={displayName}
@@ -105,7 +106,6 @@
   .form {
     display: grid;
     gap: var(--space-4);
-    max-inline-size: 28rem;
   }
 
   .error {

@@ -8,6 +8,7 @@
 </script>
 
 <h2 class="type-title">Security</h2>
+<p class="intro type-body">What proves that it is you when you sign in.</p>
 <div class="sections">
   <Passkeys {ctx} />
   <Password {ctx} />
@@ -17,7 +18,5 @@
 <style>
   .sections {
     display: grid;
-    gap: var(--space-8);
-    max-inline-size: 36rem;
   }
 </style>
