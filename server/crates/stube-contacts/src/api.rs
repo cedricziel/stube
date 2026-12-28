@@ -48,7 +48,7 @@ fn item(place: Place, href: &str, revision: Uuid, summary: &Summary) -> Value {
 async fn directory(ctx: &ModuleCtx, p: &Principal, search: Search) -> Result<Page<Value>, Problem> {
     const OP: &str = "contacts_list_cards";
     // Access comes before a problem with the question.
-    let (place, mut rows) = summaries::find(ctx, p, search.book.as_deref(), &search.q).await?;
+    let mut rows = summaries::find(ctx, p, search.book.as_deref(), &search.q).await?;
     if search.q.chars().count() > LONGEST_SEARCH {
         return Err(Problem::validation([FieldError::new(
             "/q",
@@ -57,10 +57,10 @@ async fn directory(ctx: &ModuleCtx, p: &Principal, search: Search) -> Result<Pag
     }
     let fp = query_fingerprint(&search)?;
     if let Some(cursor) = &search.page.cursor {
-        let after: (String, String) =
+        let after: (String, String, Uuid) =
             serde_json::from_value(ctx.cursors().open(p, OP, fp, cursor)?)
-                .map_err(|e| Problem::internal(&e))?;
-        rows.retain(|row| (&row.order, &row.href) > (&after.0, &after.1));
+                .map_err(|e| invalid(&e))?;
+        rows.retain(|row| row.key() > (&after.0, &after.1, after.2));
     }
     let limit = search.page.limit() as usize;
     let more = rows.len() > limit;
@@ -68,14 +68,11 @@ async fn directory(ctx: &ModuleCtx, p: &Principal, search: Search) -> Result<Pag
     let next_cursor = rows
         .last()
         .filter(|_| more)
-        .map(|row| {
-            ctx.cursors()
-                .seal(p, OP, fp, &json!((&row.order, &row.href)))
-        })
+        .map(|row| ctx.cursors().seal(p, OP, fp, &json!(row.key())))
         .transpose()?;
     let items = rows
         .iter()
-        .map(|row| item(place, &row.href, row.revision, &row.summary))
+        .map(|row| item(row.place, &row.href, row.revision, &row.summary))
         .collect();
     Ok(Page { items, next_cursor })
 }
@@ -147,13 +144,13 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
     let query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"},
         "q":{"type":"string","maxLength":LONGEST_SEARCH,"description":"Finds this in names, numbers, emails and companies. A number is found however it is written"},
-        "book":{"type":"string","description":"The global ID of the address book, from contacts_list_books. Without it, the shared book"}}});
+        "book":{"type":"string","description":"The global ID of the address book, from contacts_list_books, or all for every book of the caller. Without it, the shared book"}}});
     let op=serde_json::from_value(json!({"operationId":"listSharedContacts","tags":["contacts"],"parameters":[
         {"in":"query","required":false,"name":"cursor","schema":query["properties"]["cursor"]},
         {"in":"query","required":false,"name":"limit","schema":query["properties"]["limit"]},
         {"in":"query","required":false,"name":"q","schema":query["properties"]["q"]},
         {"in":"query","required":false,"name":"book","schema":query["properties"]["book"]}],
-        "responses":{"200":{"description":"The contacts of one address book by name","content":{"application/json":{"schema":page}}}}}))
+        "responses":{"200":{"description":"The contacts by name, each with its address book","content":{"application/json":{"schema":page}}}}}))
         .map_err(|e|ModuleError(e.to_string()))?;
     out.add(RouteSpec::new(1, Method::GET, PATH, get(list), op));
     out.add(books::route());
@@ -165,7 +162,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         ToolSpec::builder(
             "list_cards",
             "Contacts",
-            "List the contacts of one address book by name, or find them with q by any name, number, email or company. Without book, it reads the household's shared one; contacts_list_books names the person's private one. Pass next_cursor as cursor to continue. contacts_get_card reads a whole contact.",
+            "List contacts by name, or find them with q by any name, number, email or company. With all as book, it reads every address book of the person; without book, only the household's shared one. Each contact names its book. Pass next_cursor as cursor to continue. contacts_get_card reads a whole contact.",
         )
         .input_schema(query)
         .output_schema(page)

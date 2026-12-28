@@ -1201,3 +1201,50 @@ async fn assistant_asks_before_every_move() {
     assert!(asked.text.contains(&start), "{}", asked.text);
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_list_holds_all_books_of_the_caller() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let owner = Person::new(&f, f.account).await;
+    role(&f, owner.account, "owner").await;
+    let [shared, private] = anna.books(&f);
+    // The same contact with the same name in both, as two phones would save it.
+    for path in [BOOK, PRIVATE] {
+        let path = format!("{path}ada.vcf");
+        assert_eq!(anna.phone.send("PUT", &path, &NEW, PHONE_A).status, 201);
+    }
+    anna.create(&f, &private, SECRET);
+    let books = |listed: &Reply| -> Vec<String> {
+        let items = listed.body["items"].as_array().unwrap();
+        let book = |item: &Value| item["book"].as_str().unwrap().to_owned();
+        items.iter().map(book).collect()
+    };
+    let mut both = books(&anna.list(&f, "all", "ada"));
+    both.sort();
+    let mut wanted = [shared.clone(), private.clone()];
+    wanted.sort();
+    assert_eq!(both, wanted);
+    let whole = anna.list(&f, "all", "").body["items"].clone();
+    assert_eq!(whole.as_array().unwrap().len(), 3);
+    // A page may end between the two.
+    let mut found = Vec::new();
+    let mut cursor = String::new();
+    loop {
+        let path = format!("{CARDS}?book=all&limit=1{cursor}");
+        let page = anna.rest(&f, "GET", &path, "", &Value::Null);
+        found.extend(page.body["items"].as_array().unwrap().clone());
+        let Some(next) = page.body["next_cursor"].as_str() else {
+            break;
+        };
+        cursor = format!("&cursor={next}");
+    }
+    assert_eq!(json!(found), whole);
+
+    assert_eq!(books(&owner.list(&f, "all", "")), [shared]);
+    assert_eq!(owner.list(&f, "all", "clinic").body["items"], json!([]));
+    set_role(&f, anna.account, "guest").await;
+    let own = vec![private.clone(); 2];
+    assert_eq!(books(&anna.list(&f, "all", "")), own);
+    f.stop().await;
+}

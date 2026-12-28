@@ -800,7 +800,7 @@ async fn sql(ctx: &ModuleCtx, h: HouseholdId, statement: &'static str) {
 
 async fn names(ctx: &ModuleCtx, h: HouseholdId, q: &str) -> Vec<String> {
     let found = super::summaries::find(ctx, &user(h, Role::Member), None, q).await;
-    let (_, found) = found.unwrap();
+    let found = found.unwrap();
     found.into_iter().map(|row| row.summary.name).collect()
 }
 
@@ -835,7 +835,7 @@ async fn a_slow_book_shows_what_is_read_so_far() {
     for shown in [15, 20] {
         let none = std::time::Duration::ZERO;
         let found = super::summaries::find_within(&ctx, &member, None, "", none).await;
-        assert_eq!(found.unwrap().1.len(), shown);
+        assert_eq!(found.unwrap().len(), shown);
     }
 }
 
