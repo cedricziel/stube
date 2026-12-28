@@ -313,3 +313,13 @@ The server-rendered pages SHALL show the Stube house mark over one card with one
 - **WHEN** a person opens `/login` where passkeys are available
 - **THEN** the passkey button is the only main button
 
+#### Scenario: The browser cannot use a passkey
+
+- **WHEN** scripts are off or the browser has no passkeys
+- **THEN** no sentence asks for a passkey and the password way has the main button
+
+#### Scenario: Invitation
+
+- **WHEN** a visitor opens a valid invitation
+- **THEN** the page names the household and role, and what happens next in at most three steps
+

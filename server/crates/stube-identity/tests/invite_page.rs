@@ -391,3 +391,30 @@ async fn guessing_links_by_post_is_rate_limited_too() {
     let (status, _, _) = send(&pages, post("/invite/nonsense", "username=eve", None)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[tokio::test]
+async fn an_invitation_says_what_happens_next() {
+    let f = Fixture::new().await;
+    let pages = f.pages();
+    let (_, path) = invitation(&f, Role::Member, 1).await;
+
+    let (_, _, html) = send(&pages, get(&path, None)).await;
+    assert!(
+        html.contains(r#"<p class="intro">You are invited to join Home as a member.</p>"#),
+        "{html}"
+    );
+    let steps = between(&html, r#"<ol class="steps">"#, '\u{0}')
+        .split("</ol>")
+        .next()
+        .unwrap();
+    assert!((1..=3).contains(&steps.matches("<li").count()), "{steps}");
+    // Without the passkey script only the password way is offered and named.
+    for expected in [
+        "Set a password with an authenticator app.</li>",
+        "<h3 data-passkey-only hidden>Or use a password</h3>",
+        r#"<button type="submit" class="primary" data-yields-to-passkey>"#,
+    ] {
+        assert!(html.contains(expected), "{expected}: {html}");
+    }
+    assert_eq!(html.matches(r#"class="primary""#).count(), 1, "{html}");
+}

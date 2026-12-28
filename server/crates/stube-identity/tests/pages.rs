@@ -941,6 +941,8 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     assert_eq!(offer.status(), StatusCode::OK);
     let offer = body(offer).await;
     assert!(offer.contains("Show recovery codes"), "{offer}");
+    assert!(offer.contains(r#"<p class="intro">"#), "{offer}");
+    assert!(offer.contains(r#"<p class="alternatives">"#), "{offer}");
     assert!(
         offer.contains(r#"href="/account/security">Later<"#),
         "{offer}"
@@ -969,6 +971,9 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     ] {
         assert!(shown.contains(expected), "{expected}: {shown}");
     }
+    assert!(shown.contains(r#"<p class="intro">"#), "{shown}");
+    // Buttons of the card itself, so they are as wide as the others.
+    assert!(!shown.contains(r#"<p><a class="button"#), "{shown}");
     // There were no codes before, so none stopped working.
     assert!(!shown.contains("old codes"), "{shown}");
 
@@ -1180,7 +1185,7 @@ async fn the_sign_in_pages_share_one_frame() {
             "{uri}"
         );
         assert_eq!(html.matches("<h1>").count(), 1, "{uri}");
-        assert_eq!(html.matches(r#"<p class="intro">"#).count(), 1, "{uri}");
+        assert_eq!(html.matches(r#"<p class="intro""#).count(), 1, "{uri}");
         assert_eq!(html.matches(r#"class="primary""#).count(), 1, "{uri}");
     }
 
@@ -1189,4 +1194,25 @@ async fn the_sign_in_pages_share_one_frame() {
     assert!(css.contains("url(data:image/svg+xml;base64,"));
     // A size in px would ignore the reader's text size.
     assert!(!css.contains("font-size: 16px"));
+}
+
+#[tokio::test]
+async fn a_browser_without_passkeys_is_not_told_to_use_one() {
+    let fx = Fixture::new().await;
+    let html = body(
+        fx.pages()
+            .oneshot(request(Method::GET, "/login").body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    // What shows before, and without, the passkey script.
+    for expected in [
+        r#"data-passkey-text="Use your passkey, or continue with your username.">Enter your username to continue.</p>"#,
+        r#"<button type="button" id="passkey-sign-in" hidden>"#,
+        r#"<button type="submit" class="primary" data-yields-to-passkey>Continue with password</button>"#,
+    ] {
+        assert!(html.contains(expected), "{expected}: {html}");
+    }
 }
