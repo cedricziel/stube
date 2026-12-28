@@ -21,7 +21,7 @@ Unblocks group 3. Reads only; nothing is sent.
 
 Unblocks groups 4 and 5. Asks what Stube has; stores nothing.
 
-- [ ] 3.1 Hash, look up and preview; prove with `library-import.test.ts` (`preview_counts_what_is_known`, `nothing_to_import_is_said`).
+- [x] 3.1 Hash, look up and preview; prove with `library-import.test.ts` (`preview_counts_what_is_known`, `nothing_to_import_is_said`).
 
 ## 4. Import (scope `photos`)
 
