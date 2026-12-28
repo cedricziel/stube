@@ -2,7 +2,7 @@
 use crate::{
     Place, Store,
     api::{components, inline, invalid, operation, parameter},
-    calendars::global,
+    calendars::CalendarKind,
     database_error, range,
 };
 use axum::{
@@ -254,7 +254,7 @@ async fn import(
     let (mut store, place) = open(ctx, principal, calendar).await?;
     let private = file.events().iter().filter(|event| event.is_private());
     let private = private.count();
-    let public_only = place.column().is_none() && !choices.include_private;
+    let public_only = place.kind() == CalendarKind::Shared && !choices.include_private;
     if !choices.dry_run {
         store.lock(place).await?;
     }
@@ -535,10 +535,11 @@ async fn receive(
     choices: Result<Query<Choices>, QueryRejection>,
     body: Body,
 ) -> Result<Json<CalendarImportReport>, Problem> {
-    let calendar = global(id);
     // Nothing of the file is read for someone who may not use the calendar, and no
     // connection to the database waits for it.
-    let (store, _) = open(&ctx, &p, &calendar).await?;
+    let store = Store::open(&ctx, &p, true).await?;
+    store.readable()?;
+    let calendar = store.numbered(id)?.global();
     store.commit().await?;
     let Query(choices) =
         choices.map_err(|error| Problem::validation([FieldError::new("", error.body_text())]))?;
@@ -619,7 +620,7 @@ pub(crate) async fn question(
 ) -> String {
     let choices = Choices::of(args);
     let place = target(ctx, principal, args).await;
-    let report = match place {
+    let report = match &place {
         Some(_) => preview(ctx, slots, principal, args).await.ok(),
         None => None,
     };
@@ -634,7 +635,11 @@ pub(crate) async fn question(
         said.push("only a preview".to_owned());
     }
     // Nobody else sees what is in their own calendar.
-    if choices.include_private && place.is_none_or(|place| place.column().is_none()) {
+    if choices.include_private
+        && place
+            .as_ref()
+            .is_none_or(|(kind, _)| *kind == CalendarKind::Shared)
+    {
         said.push(counted("shares private events", |report| report.private));
     }
     if choices.replace {
@@ -647,16 +652,22 @@ pub(crate) async fn question(
             format!("{} new, {left_out} left out", report.new)
         },
     ));
-    let words = place.map_or("Unknown calendar", Place::words);
+    let words = place.map_or_else(|| "Unknown calendar".to_owned(), |(_, words)| words);
     format!("{words}: {}", said.join(", "))
 }
 
-/// The calendar that the call names, when the caller may import into it.
-async fn target(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option<Place> {
+/// The calendar that the call names and how a question says it, when the caller may import
+/// into it.
+async fn target(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    args: &Value,
+) -> Option<(CalendarKind, String)> {
     let store = Store::open(ctx, principal, true).await.ok()?;
     let place = store.named(args["calendar"].as_str()?).ok()?;
+    let words = store.words(place);
     store.commit().await.ok()?;
-    Some(place)
+    Some((place.kind(), words))
 }
 
 async fn preview(

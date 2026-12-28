@@ -6,7 +6,7 @@
 use crate::{
     Store,
     api::{operation, parameter},
-    calendars::global,
+    calendars::{ADDED, CalendarKind, Place},
     database_error,
 };
 use axum::{
@@ -44,12 +44,39 @@ const PAGE_EVENTS: i64 = 500;
 const PAGE_BYTES: i64 = 8 << 20;
 
 /// What a calendar is called where it stands alone.
-const fn title(private: bool) -> &'static str {
-    if private {
-        "Private calendar"
-    } else {
-        "Household calendar"
+fn title(store: &Store, place: Place) -> String {
+    let name = store.name(place);
+    match place.kind() {
+        CalendarKind::Added => name.to_owned(),
+        _ => format!("{name} calendar"),
     }
+}
+
+/// The header that names a download (RFC 6266): plain letters, then the exact name.
+fn attachment(name: &str) -> Result<HeaderValue, Problem> {
+    let plain: String = name
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' | '/' => '_',
+            ' '..='~' => c,
+            _ => '_',
+        })
+        .collect();
+    if plain == name {
+        let value = format!("attachment; filename=\"{plain}.ics\"");
+        return HeaderValue::from_str(&value).map_err(|error| Problem::internal(&error));
+    }
+    let exact: String = name
+        .bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect();
+    let value = format!("attachment; filename=\"{plain}.ics\"; filename*=UTF-8''{exact}.ics");
+    HeaderValue::from_str(&value).map_err(|error| Problem::internal(&error))
 }
 
 /// A walk through every event of one calendar, in the order of their IDs.
@@ -167,9 +194,9 @@ async fn save(
     p: HouseholdPrincipal,
     Path(id): Path<Uuid>,
 ) -> Result<Response, Problem> {
-    let calendar = global(id);
     let store = Store::open(&ctx, &p, false).await?;
-    let private = store.named(&calendar)?.column().is_some();
+    let place = store.numbered(id)?;
+    let (calendar, name) = (place.global(), attachment(&title(&store, place))?);
     store.commit().await?;
     let walk = Walk {
         ctx,
@@ -183,8 +210,6 @@ async fn save(
         CONTENT_TYPE,
         HeaderValue::from_static("text/calendar; charset=utf-8"),
     );
-    let name = format!("attachment; filename=\"{}.ics\"", title(private));
-    let name = HeaderValue::from_str(&name).map_err(|e| Problem::internal(&e))?;
     headers.insert(CONTENT_DISPOSITION, name);
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
@@ -211,13 +236,18 @@ pub(crate) fn route() -> RouteSpec {
         .with_meta(RouteMeta::rest(&Method::GET).streaming())
 }
 
-/// Names a calendar for Hub, which then reads the file itself.
+/// Names calendars of one type for Hub, which then reads the file itself, and in questions.
+/// The core asks only about those that the caller can view.
 #[derive(Debug)]
-pub(crate) struct Resolver;
+pub(crate) struct Resolver(&'static str);
+
+impl Resolver {
+    pub(crate) const ALL: [Self; 2] = [Self("calendar/calendar"), Self("calendar/added")];
+}
 
 impl ObjectResolver for Resolver {
     fn object_type(&self) -> &'static str {
-        "calendar/calendar"
+        self.0
     }
 
     fn resolve<'a>(
@@ -227,29 +257,34 @@ impl ObjectResolver for Resolver {
         ids: &'a [GlobalId],
     ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
         Box::pin(async move {
+            let added = self.0 == "calendar/added";
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, bool, Option<Uuid>)> = sqlx::query_as(
-                "SELECT id,account_id IS NOT NULL,
+            let rows: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+                "SELECT id,coalesce(name,CASE WHEN account_id IS NULL
+                          THEN 'Household calendar' ELSE 'Private calendar' END),
                         (SELECT etag FROM events AS e
                          WHERE e.household_id=c.household_id AND e.calendar_id IS NOT DISTINCT FROM
-                               CASE WHEN c.account_id IS NOT NULL THEN c.id END
+                               CASE WHEN c.added OR c.account_id IS NOT NULL THEN c.id END
                          ORDER BY etag DESC LIMIT 1)
-                 FROM calendars AS c WHERE household_id=$1 AND id = ANY($2)",
+                 FROM calendars AS c
+                 WHERE household_id=$1 AND id = ANY($2) AND added=$3 AND deleted_at IS NULL",
             )
             .bind(tx.household().uuid())
             .bind(ids.iter().map(GlobalId::uuid).collect::<Vec<_>>())
+            .bind(added)
             .fetch_all(tx.conn())
             .await
             .map_err(database_error)?;
             tx.commit().await?;
+            let kind = if added { ADDED.name } else { "calendar" };
             rows.into_iter()
-                .map(|(id, private, newest)| {
-                    let id = GlobalId::from_parts("calendar", "calendar", id)
+                .map(|(id, title, newest)| {
+                    let id = GlobalId::from_parts("calendar", kind, id)
                         .map_err(|e| Problem::internal(&e))?;
                     Ok(ObjectSummary::new(
                         id,
-                        self.object_type(),
-                        title(private),
+                        self.0,
+                        title,
                         "calendar",
                         newest
                             .and_then(saved_at)

@@ -20,8 +20,8 @@ way in for an owner, an admin and a member take most of it. A person or an assis
 else finds.
 
 - [x] 1.1 Start with `default_calendars_ignore_added_ones` and `existing_events_keep_calendar_and_etag`. Add the migration, the view, and hand the view to `Collections`.
-- [ ] 1.2 Start with `owner_and_admin_find_no_added_calendar`, which tries every route, tool, CalDAV address, export and error text, and `query_without_the_calendar_shows_too_little`. Add the type `calendar/added` without share roles, `added.rs`, and take `Store` from two places to any number.
-- [ ] 1.3 Start with `create_calendar_parity`, `retried_creation_makes_one_calendar`, `guest_adds_no_calendar`, `twenty_first_calendar_is_refused` and `misleading_names_are_refused`. Add `POST` and `PATCH /calendars`, their tools, and name, colour and number of events in the list.
+- [x] 1.2 Start with `query_without_the_calendar_shows_too_little`. Add the type `calendar/added` without share roles, its resolver, `added.rs`, name, colour and number of events in the list, and take `Store` from two places to any number.
+- [ ] 1.3 Start with `create_calendar_parity`, `retried_creation_makes_one_calendar`, `guest_adds_no_calendar`, `twenty_first_calendar_is_refused` and `misleading_names_are_refused`. Add `POST` and `PATCH /calendars`, their tools.
 - [ ] 1.4 Start with `import_move_and_export_reach_an_added_calendar` and `added_calendar_leaves_no_name_in_audit_events_or_logs`.
 
 ## 2. See calendars by name and colour
@@ -81,7 +81,7 @@ About 490 lines. A person sees how full a day is.
 About 550 lines, in two pull requests if it grows: 8.4 comes first. A person can let a chosen member or the household see or change a calendar.
 The screens follow in group 9.
 
-- [ ] 8.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `editor_cannot_share_or_rename`, `viewer_cannot_change_an_event`, `private_and_household_cannot_be_shared` and `share_moves_the_epoch`. Add the share roles, the resolver for `calendar/added`, `seen_by`, owner and people in the list, and 403 for a write to a "can see" calendar.
+- [ ] 8.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `editor_cannot_share_or_rename`, `viewer_cannot_change_an_event`, `private_and_household_cannot_be_shared` and `share_moves_the_epoch`. Add the share roles, `seen_by`, owner and people in the list, and 403 for a write to a "can see" calendar.
 - [ ] 8.2 Start with `ended_share_answers_like_an_unknown_calendar`, over REST, MCP and CalDAV in one test, and `ended_share_refuses_a_stored_answer`.
 - [ ] 8.3 Start with `calendar_share_parity`, `calendar_share_needs_calendar_write`, `share_question_names_the_person_or_household`, which fails when the number of events, the events marked private or the people who join later are missing or stand after a name, `share_question_without_a_count_says_all_its_events`, `share_question_shows_an_instruction_as_a_name` and `files_share_question_is_unchanged`, byte for byte. Let the four core tools accept an added calendar and the household. Amend the sharing spec of `authorization`.
 - [ ] 8.4 Start with `guest_export_leaves_out_a_shared_calendar`: the owner becomes a guest, an editor adds an event, and the account export holds neither the events nor the name, also when it was asked for before. As a member again the owner gets it. Decide when the job reads.
