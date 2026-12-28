@@ -1,10 +1,15 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
+  import { isInstanceAdmin } from "./instance.ts";
   import JoinRules from "./JoinRules.svelte";
   import Providers from "./Providers.svelte";
   import Recoveries from "./Recoveries.svelte";
+  import RecoveryLinks from "./RecoveryLinks.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+
+  /** Links made here so far; the list below reads again after each. */
+  let made = $state(0);
 </script>
 
 <h2 class="type-title">Sign-in</h2>
@@ -12,8 +17,17 @@
 <section class="part">
   <JoinRules {ctx} />
 </section>
+{#await isInstanceAdmin(ctx) then admin}
+  {#if admin}
+    <section class="part">
+      <RecoveryLinks {ctx} onmade={() => (made += 1)} />
+    </section>
+  {/if}
+{/await}
 <section class="part">
-  <Recoveries {ctx} />
+  {#key made}
+    <Recoveries {ctx} />
+  {/key}
 </section>
 
 <style>

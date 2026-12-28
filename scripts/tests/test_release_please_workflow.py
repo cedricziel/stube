@@ -19,6 +19,17 @@ class ReleasePleaseWorkflowTest(unittest.TestCase):
             parsed, ["ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}"]
         )
 
+    def test_an_ordinary_merge_does_not_run_it(self):
+        text = WORKFLOW.read_text()
+
+        self.assertIn("  schedule:\n", text)
+        self.assertIn("  workflow_dispatch:\n", text)
+        self.assertIn(
+            "    if: github.event_name != 'push' || contains("
+            "github.event.head_commit.message, 'release-please--branches--main')\n",
+            text,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

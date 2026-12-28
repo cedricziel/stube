@@ -322,19 +322,18 @@ async fn send(
     burst: &Burst,
 ) -> Result<(), Problem> {
     let internal = |error: sqlx::Error| Problem::internal(&error);
-    // Only what the album still shows.
-    let shown: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT i.asset_id FROM m_photos.album_items i \
-         JOIN m_photos.album_grants g ON g.household_id = i.household_id \
-           AND g.album_id = i.album_id AND g.asset_id = i.asset_id \
-         WHERE i.album_id = $1 AND i.added_at >= $2 AND i.added_at <= $3",
+    let added: BTreeSet<Uuid> = sqlx::query_scalar(
+        "SELECT asset_id FROM m_photos.album_items \
+         WHERE album_id = $1 AND added_at >= $2 AND added_at <= $3",
     )
     .bind(album)
     .bind(burst.start)
     .bind(burst.last)
     .fetch_all(tx.conn())
     .await
-    .map_err(internal)?;
+    .map_err(internal)?
+    .into_iter()
+    .collect();
     let mut people = viewers(ctx, tx, album).await?;
     people.insert(owner);
     let subject = GlobalId::from_parts(crate::MODULE_ID, "album", album)
@@ -344,8 +343,12 @@ async fn send(
         let looked = crate::album_visits::visits(tx, account, &[album])
             .await?
             .remove(&album);
+        // What the album lists for them, as its count of new photos does: no copy of a
+        // photo they hid, and a Live Photo once.
+        let mut listed = crate::album_viewer::from_others(tx, album, account).await?;
+        listed.retain(|id| added.contains(id));
         let new =
-            crate::album_visits::new_among(tx, album, account, looked, &shown, i64::MAX).await?;
+            crate::album_visits::new_among(tx, album, account, looked, &listed, i64::MAX).await?;
         if new.is_empty() {
             continue;
         }
@@ -854,6 +857,97 @@ pub(crate) mod tests {
         world.run(ago(21)).await;
 
         assert_eq!(world.told(), []);
+    }
+
+    /// Gives each photo the same bytes.
+    async fn identical(world: &World, photos: &[Uuid]) {
+        for photo in photos {
+            world
+                .sql(
+                    "UPDATE m_photos.assets SET content_blake3 = sha256($2::uuid::text::bytea) \
+                     WHERE id = $1",
+                    *photo,
+                    world.album,
+                )
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn identical_copy_of_a_hidden_photo_is_not_counted() {
+        let world = World::new().await;
+        let hidden = world.add(&world.alice, ago(300)).await;
+        let copy = world.add(&world.alice, ago(20)).await;
+        identical(&world, &[hidden, copy]).await;
+        world
+            .sql(
+                "INSERT INTO m_photos.asset_account_state \
+                 (household_id, asset_id, account_id, hidden) \
+                 VALUES (core.current_household(), $1, $2, true)",
+                hidden,
+                id(&world.bob).uuid(),
+            )
+            .await;
+
+        world.run(ago(21)).await;
+
+        assert_eq!(
+            world.told(),
+            World::everyone(&[&world.carol], "1 new photo")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_live_photo_counts_once() {
+        let world = World::new().await;
+        let still = world.add(&world.alice, ago(20)).await;
+        let clip = world.add(&world.alice, ago(20)).await;
+        let space = Uuid::now_v7();
+        world
+            .sql(
+                "UPDATE m_photos.assets SET space_id = $2, file_etag = 'e' WHERE id = $1",
+                still,
+                space,
+            )
+            .await;
+        world
+            .sql(
+                "UPDATE m_photos.assets SET space_id = $2, file_etag = 'e', kind = 'video' \
+                 WHERE id = $1",
+                clip,
+                space,
+            )
+            .await;
+        world
+            .sql(
+                "UPDATE m_photos.assets SET motion_of = $2 WHERE id = $1",
+                clip,
+                still,
+            )
+            .await;
+
+        world.run(ago(21)).await;
+
+        assert_eq!(
+            world.told(),
+            World::everyone(&[&world.bob, &world.carol], "1 new photo")
+        );
+    }
+
+    /// The album lists two identical copies others added, so both count.
+    #[tokio::test]
+    async fn identical_copies_in_one_burst_count_as_the_album_lists_them() {
+        let world = World::new().await;
+        let one = world.add(&world.alice, ago(20)).await;
+        let two = world.add(&world.alice, ago(20)).await;
+        identical(&world, &[one, two]).await;
+
+        world.run(ago(21)).await;
+
+        assert_eq!(
+            world.told(),
+            World::everyone(&[&world.bob, &world.carol], "2 new photos")
+        );
     }
 
     #[tokio::test]

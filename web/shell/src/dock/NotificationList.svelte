@@ -12,6 +12,8 @@
     inbox,
     failed,
     refused,
+    stalled,
+    unopened,
     client,
     onopen,
     onread,
@@ -22,9 +24,11 @@
     inbox: Page | null;
     failed: boolean;
     refused: boolean;
+    stalled: boolean;
+    unopened: boolean;
     client: NotificationClient;
-    onopen: (notice: Notice) => Promise<void>;
-    onread: () => Promise<unknown>;
+    onopen: (notice: Notice) => Promise<boolean>;
+    onread: () => Promise<boolean>;
     ondismiss: (id: string) => Promise<boolean>;
     onmore: () => Promise<void>;
     onretry: () => Promise<void>;
@@ -33,6 +37,7 @@
   let list: HTMLElement | undefined = $state();
   let said = $state("");
   let categories: readonly Category[] = $state([]);
+  let unloaded = $state(false);
   /** The category whose last change was not saved. */
   let unsaved: string | null = $state(null);
 
@@ -42,7 +47,9 @@
         (found) => {
           categories = found;
         },
-        () => undefined,
+        () => {
+          unloaded = true;
+        },
       );
     });
   });
@@ -70,12 +77,33 @@
     (next ?? list)?.focus();
   }
 
-  async function open(event: MouseEvent, notice: Notice): Promise<void> {
+  /** Focuses the row at `index`, or the last one. */
+  function focusRow(index: number): void {
+    const rows = list?.querySelectorAll<HTMLButtonElement>(".open");
+    (rows?.[Math.min(index, rows.length - 1)] ?? list)?.focus();
+  }
+
+  async function open(
+    event: MouseEvent,
+    index: number,
+    notice: Notice,
+  ): Promise<void> {
     const popover = (event.currentTarget as Element).closest<HTMLElement>(
       "[popover]",
     );
+    const unread = !notice.read_at;
     if (notice.subject) popover?.hidePopover();
-    await onopen(notice);
+    if (!(await onopen(notice))) popover?.showPopover();
+    else if (unread && !notice.subject) {
+      await tick();
+      focusRow(index + 1);
+    }
+  }
+
+  async function readAll(): Promise<void> {
+    if (!(await onread())) return;
+    await tick();
+    focusRow(0);
   }
 
   const name = (notice: Notice): string =>
@@ -98,10 +126,13 @@
   {#if refused}
     <p class="problem" role="alert">That did not work. Try again.</p>
   {/if}
+  {#if unopened}
+    <p class="problem" role="alert">That could not be opened. Try again.</p>
+  {/if}
   {#if inbox}
     {#if inbox.unread_count}
       <div class="all">
-        <Button variant="quiet" onclick={() => void onread()}>
+        <Button variant="quiet" onclick={() => void readAll()}>
           Mark all read
         </Button>
       </div>
@@ -113,7 +144,7 @@
             <button
               type="button"
               class="open"
-              onclick={(event) => void open(event, notice)}
+              onclick={(event) => void open(event, index, notice)}
             >
               {#if !notice.read_at}<span class="hidden">Unread: </span>{/if}
               <span class="title">{notice.title}</span>
@@ -122,7 +153,7 @@
               {/if}
               {#if notice.body}<span class="body">{notice.body}</span>{/if}
               <span class="meta">
-                {#if notice.actor?.name}{`${notice.actor.name} · `}{/if}<time
+                {#if notice.actor}{`${notice.actor.name ?? "From someone who left"} · `}{/if}<time
                   datetime={notice.created_at}
                 >
                   {when.format(new Date(notice.created_at))}
@@ -140,8 +171,15 @@
           </li>
         {/each}
       </ul>
+      {#if stalled}
+        <p class="problem" role="alert">
+          Older notifications could not be loaded.
+        </p>
+      {/if}
       {#if inbox.next_cursor}
-        <Button variant="quiet" onclick={() => void onmore()}>Show more</Button>
+        <Button variant="quiet" onclick={() => void onmore()}>
+          {stalled ? "Try again" : "Show more"}
+        </Button>
       {/if}
     {:else}
       <p class="empty">Nothing new.</p>
@@ -166,6 +204,9 @@
         {/each}
       </div>
     </details>
+  {/if}
+  {#if unloaded}
+    <p class="empty">Notification settings could not be loaded.</p>
   {/if}
   <span class="hidden" role="status">{said}</span>
 </div>

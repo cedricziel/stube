@@ -101,7 +101,8 @@ pub enum LogFormat {
 #[serde(default)]
 #[non_exhaustive]
 pub struct ObservabilityConfig {
-    /// Log filter directives; `RUST_LOG` overrides them.
+    /// Log filter directives; `RUST_LOG` overrides them. `nom_exif` below `warn` is logged
+    /// only when a directive names it.
     pub log_filter: String,
     /// Log line format.
     pub log_format: LogFormat,

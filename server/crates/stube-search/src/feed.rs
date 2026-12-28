@@ -4,6 +4,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+use stube_db::Db;
+use stube_db::households::member_names;
 use stube_sdk::activity::{ActivityRecord, ActivityType, FeedPage, FeedQuery};
 use stube_sdk::authz::{MAX_BATCH, ObjectRef};
 use stube_sdk::page::{Cursors, query_fingerprint};
@@ -99,8 +101,8 @@ pub(crate) async fn feed(
         .min(usize::try_from(scan_limit).unwrap_or(usize::MAX))];
     candidates.extend_from_slice(scanned_rows);
     let visible = filter_visible(service, &mut tx, principal, &enabled, &candidates).await?;
-    let actor_names = account_names(&mut tx, household, &visible).await?;
     tx.commit().await?;
+    let actor_names = account_names(&service.db, household, &visible).await?;
 
     let mut activities = visible
         .iter()
@@ -455,8 +457,9 @@ fn id_kind(id: &GlobalId) -> String {
     format!("{}/{}", id.module(), id.type_name())
 }
 
+/// The names of those actors who are members of `household` now.
 async fn account_names(
-    tx: &mut stube_sdk::HouseholdTx,
+    db: &Db,
     household: stube_sdk::HouseholdId,
     rows: &[ActivityRow],
 ) -> Result<BTreeMap<Uuid, String>, Problem> {
@@ -467,20 +470,9 @@ async fn account_names(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    if account_ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let names = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT a.id, a.display_name FROM core.accounts a \
-         JOIN core.memberships m ON m.account_id = a.id \
-         WHERE m.household_id = $1 AND a.id = ANY($2)",
-    )
-    .bind(household)
-    .bind(account_ids)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    Ok(names.into_iter().collect())
+    member_names(db, household, &account_ids)
+        .await
+        .map_err(|error| Problem::internal(&error))
 }
 
 async fn enrich_summaries(

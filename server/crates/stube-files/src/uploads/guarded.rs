@@ -54,7 +54,12 @@ pub(super) async fn replace_route(
         if let Some(Extension(stored)) = replay {
             return crate::nodes::original(stored);
         }
-        return Ok(Json(replace(&ctx, &principal, id, request, &if_match).await?).into_response());
+        let (item, version) = replace(&ctx, &principal, id, request, &if_match).await?;
+        return Ok((
+            ETag::strong(version.try_into().unwrap_or_default()),
+            Json(item),
+        )
+            .into_response());
     }
     let guard: Guard = serde_json::from_slice(&body).map_err(|_| {
         Problem::validation([FieldError::new("", "Expected blob, check or guarded")])
@@ -184,7 +189,7 @@ pub(super) fn operation() -> Operation {
             }
         }}}},
         "responses":{
-            "200":{"description":"Replaced file","headers":{"ETag":{"description":"New content version on guarded replacement","schema":text}},
+            "200":{"description":"Replaced file","headers":{"ETag":{"description":"Content version this replacement left the file at","schema":text}},
                    "content":{"application/json":{"schema":{"$ref":"#/components/schemas/FilesNode"}}}},
             "204":{"description":"Destination checked without attachment"},
             "412":{"description":"Destination or content version changed"}

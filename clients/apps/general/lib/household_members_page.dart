@@ -13,6 +13,7 @@ class HouseholdMembersPage extends StatefulWidget {
     required this.household,
     required this.client,
     required this.onLeft,
+    this.stepUp,
     super.key,
   });
 
@@ -24,6 +25,9 @@ class HouseholdMembersPage extends StatefulWidget {
 
   /// Runs once the server confirms this account left; its sign-in here is over by then.
   final Future<void> Function() onLeft;
+
+  /// Asks for a fresh sign-in; signing a member out is not offered when null.
+  final StepUp? stepUp;
 
   @override
   State<HouseholdMembersPage> createState() => _HouseholdMembersPageState();
@@ -53,6 +57,14 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   String? _memberNotice;
   String? _removeFailure;
   bool _left = false;
+
+  // The chosen member's action is signing out, not removal.
+  bool _signOut = false;
+  bool _revokeApps = false;
+  bool _signingIn = false;
+
+  // Members whose sign-out was sent without a reply. Only a confirmed one settles it.
+  final _unconfirmed = <String>{};
 
   static const _denied = 'Access denied. Check your household role.';
 
@@ -106,12 +118,21 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       'You are the only owner of ${widget.household.name}, so you cannot leave '
       'it. To leave, first make someone else an owner in web Admin.';
 
-  void _selectMember(HouseholdMember? member) => setState(() {
-    _removing = member;
-    _revoking = null;
-    _memberNotice = null;
-    _removeFailure = null;
-  });
+  // A service account never signs in, so it could not come back.
+  bool _maySignOut(List<HouseholdMember> members, HouseholdMember target) =>
+      widget.stepUp != null &&
+      target.kind != 'service' &&
+      _mayRemove(members, target);
+
+  void _selectMember(HouseholdMember? member, {bool signOut = false}) =>
+      setState(() {
+        _removing = member;
+        _signOut = signOut;
+        _revokeApps = false;
+        _revoking = null;
+        _memberNotice = null;
+        _removeFailure = null;
+      });
 
   Future<void> _remove(HouseholdMember member) async {
     if (_removeBusy) return;
@@ -182,6 +203,122 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     await (left ? widget.onLeft() : _load());
   }
 
+  /// One try with [client]'s sign-in. The confirmation, and a sign-in after it, take time, so it
+  /// reads the list again first.
+  Future<String> _trySignOut(
+    HouseholdMembersClient client,
+    HouseholdMember member,
+  ) async {
+    final name = member.displayName;
+    final house = widget.household.name;
+    final members = await client.listMembers();
+    final current = members.where((m) => m.id == member.id).firstOrNull;
+    if (current == null) return '$name is no longer a member of $house.';
+    if (current.role != member.role) {
+      return "$name's role changed, so this request was not sent. Check it "
+          'and try again.';
+    }
+    if (!_maySignOut(members, current)) return _denied;
+    try {
+      await client.signOutMember(
+        member.id,
+        household: widget.household.id,
+        revokeAppCredentials: _revokeApps,
+      );
+    } on Object catch (error) {
+      // An unanswered request is sent twice, so a later failure can follow a success. Only these refusals prove that nothing happened.
+      if (error is! StubeProblem ||
+          !const {401, 403, 404}.contains(error.status)) {
+        _unconfirmed.add(member.id);
+      }
+      rethrow;
+    }
+    _unconfirmed.remove(member.id);
+    return '$name was signed out of $house on all devices.';
+  }
+
+  Future<String> _signOutWithFreshSignIn(HouseholdMember member) {
+    if (!mounted) throw const StepUpStopped(StepUpProblem.abandoned);
+    setState(() => _signingIn = true);
+    final client = widget.client;
+    final home = widget.household.id;
+    return widget.stepUp!.run(
+      household: home,
+      isCurrent: () =>
+          mounted &&
+          client.isCurrent() &&
+          client.session.tokens.household == home,
+      action: (token) {
+        setState(() => _signingIn = false);
+        return _trySignOut(client.steppedUp(token), member);
+      },
+    );
+  }
+
+  Future<void> _signOutMember(HouseholdMember member) async {
+    if (_removeBusy) return;
+    setState(() {
+      _removeBusy = true;
+      _removeFailure = null;
+    });
+    String? notice;
+    String? failure;
+    try {
+      try {
+        notice = await _trySignOut(widget.client, member);
+      } on StubeProblem catch (problem) {
+        if (problem.type != stepUpRequired) rethrow;
+        notice = await _signOutWithFreshSignIn(member);
+      }
+    } on StepUpStopped catch (stop) {
+      failure = switch (stop.problem) {
+        StepUpProblem.cancelled => 'You did not finish signing in.',
+        StepUpProblem.denied =>
+          'This sign-in was not approved. Use your own account for '
+              '${widget.household.name}.',
+        StepUpProblem.otherAccount =>
+          'Someone else signed in, so that sign-in was not used. You are '
+              'still signed in with your own account.',
+        StepUpProblem.otherHousehold =>
+          'That sign-in was for another household, so it was not used.',
+        StepUpProblem.abandoned => 'Your household or sign-in changed.',
+        StepUpProblem.failed =>
+          'Signing in again did not work. Check your connection and try again.',
+      };
+    } on StubeProblem catch (problem) {
+      switch (problem) {
+        case StubeProblem(status: 403):
+          notice = _denied;
+        case StubeProblem(status: 404):
+          failure = 'The server could not find this member.';
+        case StubeProblem(type: stepUpRequired):
+          failure = 'The server still asks for a newer sign-in.';
+        default:
+          failure = 'The server did not confirm this.';
+      }
+    } on Object {
+      failure = 'The server did not confirm this.';
+    }
+    if (!mounted) return;
+    final name = member.displayName;
+    final unconfirmed = _unconfirmed.contains(member.id);
+    setState(() {
+      _removeBusy = false;
+      _signingIn = false;
+      if (failure == null) {
+        _removing = null;
+        _memberNotice = unconfirmed
+            ? '$notice An earlier request may have signed $name out.'
+            : notice;
+      } else {
+        _removeFailure = unconfirmed
+            ? '$failure $name may still be signed in. Retry to make sure.'
+            : '$failure $name was not signed out.';
+      }
+    });
+    if (failure == null) await _load();
+  }
+
   /// The step between choosing a destructive action and doing it.
   List<Widget> _confirmation({
     required String question,
@@ -191,8 +328,10 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     required String action,
     required VoidCallback onCancel,
     required VoidCallback onConfirm,
+    Widget? choice,
   }) => [
     Text(question),
+    ?choice,
     if (failure != null) StubeMessageBlock.error(message: failure),
     if (busy)
       StubeLoading(label: busyLabel)
@@ -223,7 +362,34 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         title: name,
         value: '@${member.username} · ${_role(member)}$you',
       ),
-      if (_removing?.id == member.id) ...[
+      if (_removing?.id == member.id && _signOut) ...[
+        Semantics(header: true, child: Text('Sign $name out of all devices?')),
+        ..._confirmation(
+          question:
+              'Browsers, apps and connected devices such as phone backup lose '
+              'access to $house until $name signs in again. $name stays a '
+              'member and nothing is deleted. Other households are not '
+              'affected. You may have to sign in again yourself first.',
+          choice: CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text(
+              'Also revoke app passwords and access tokens for $house',
+            ),
+            subtitle: const Text('Otherwise they keep working.'),
+            value: _revokeApps,
+            onChanged: _removeBusy
+                ? null
+                : (value) => setState(() => _revokeApps = value ?? false),
+          ),
+          failure: _removeFailure,
+          busy: _removeBusy,
+          busyLabel: _signingIn ? 'Waiting for your sign-in' : 'Signing out',
+          action: _removeFailure == null ? 'Sign out' : 'Retry sign-out',
+          onCancel: () => _selectMember(null),
+          onConfirm: () => unawaited(_signOutMember(_removing!)),
+        ),
+      ] else if (_removing?.id == member.id) ...[
         Semantics(
           header: true,
           child: Text(self ? 'Leave $house?' : 'Remove $name from $house?'),
@@ -259,12 +425,24 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         )
       else if (self)
         Text(_onlyOwner)
-      else if (_mayRemove(members, member))
+      else if (_mayRemove(members, member)) ...[
+        if (_maySignOut(members, member))
+          TextButton(
+            onPressed: choose == null
+                ? null
+                : () => _selectMember(member, signOut: true),
+            style: touchTarget(),
+            child: Text(
+              'Sign out of all devices',
+              semanticsLabel: 'Sign $name out of all devices',
+            ),
+          ),
         TextButton(
           onPressed: choose,
           style: touchTarget(),
           child: Text('Remove', semanticsLabel: 'Remove $name'),
         ),
+      ],
     ];
   }
 

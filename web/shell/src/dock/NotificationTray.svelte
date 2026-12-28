@@ -25,17 +25,29 @@
   let failed = $state(false);
   /** The last change did not reach the server. */
   let refused = $state(false);
+  /** "Show more" did not get its page. */
+  let stalled = $state(false);
+  let unopened = $state(false);
   /** The list is loaded with the first look at it. */
   let looked = $state(false);
   let generation = 0;
+  /** How many pages the list shows. */
+  let pages = 1;
 
-  async function load(): Promise<void> {
+  async function load(depth = 1): Promise<void> {
     const current = ++generation;
     try {
-      const page = await client.list();
+      let page = await client.list();
+      let read = 1;
+      for (; read < depth && page.next_cursor; read++) {
+        const next = await client.list(page.next_cursor);
+        page = { ...next, items: [...page.items, ...next.items] };
+      }
       if (current !== generation) return;
       inbox = page;
+      pages = read;
       failed = false;
+      stalled = false;
     } catch {
       if (current === generation) failed = true;
     }
@@ -45,12 +57,14 @@
     const shown = inbox;
     if (!shown?.next_cursor) return;
     const current = ++generation;
+    stalled = false;
     try {
       const next = await client.list(shown.next_cursor);
-      if (current === generation)
-        inbox = { ...next, items: [...shown.items, ...next.items] };
+      if (current !== generation) return;
+      inbox = { ...next, items: [...shown.items, ...next.items] };
+      pages++;
     } catch {
-      if (current === generation) failed = true;
+      if (current === generation) stalled = true;
     }
   }
 
@@ -63,14 +77,21 @@
       refused = true;
       return false;
     }
-    await load();
+    await load(pages);
     return true;
   }
 
-  async function open(notice: Notice): Promise<void> {
+  /** Whether what the notice is about, if anything, was opened. */
+  async function open(notice: Notice): Promise<boolean> {
+    unopened = false;
     if (!notice.read_at)
       await change(() => client.markRead({ ids: [notice.id] }));
-    if (notice.subject) await objects.open(notice.subject.id);
+    try {
+      if (notice.subject) await objects.open(notice.subject.id);
+    } catch {
+      unopened = true;
+    }
+    return !unopened;
   }
 
   $effect(() => {
@@ -113,12 +134,14 @@
             {inbox}
             {failed}
             {refused}
+            {stalled}
+            {unopened}
             {client}
             onopen={open}
             onread={() => change(() => client.markRead({ all: true }))}
             ondismiss={(id: string) => change(() => client.dismiss(id))}
             onmore={more}
-            onretry={load}
+            onretry={() => load()}
           />
         {/await}
       {/if}
