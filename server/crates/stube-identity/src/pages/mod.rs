@@ -1737,7 +1737,7 @@ fn link_gone() -> Response {
     message(
         StatusCode::NOT_FOUND,
         "This link does not work",
-        "It was used already, is older than an hour or was replaced by a newer one.",
+        "It was used already, is older than an hour, was replaced by a newer one or was revoked.",
     )
 }
 

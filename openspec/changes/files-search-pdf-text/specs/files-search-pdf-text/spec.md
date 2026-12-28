@@ -8,7 +8,7 @@ A member finds a PDF by the words printed in it, and only the people who may ope
 
 ### Requirement: A PDF is found by the words in its text layer
 
-Files SHALL add the text layer of a managed PDF (1 byte to 100 MiB, up to 256 KiB of text) to its search document, so people who may view the file find it by those words and see the matching sentence only in a result the search core authorized for them in that request. A scan, a protected, a damaged or an over-limit PDF SHALL keep its name words only and SHALL NOT be retried.
+Files SHALL add the text layer of a managed PDF (1 byte to 100 MiB, up to 256 KiB of text) to its search document, so people who may view the file find it by those words and see the matching sentence only in a result the search core authorized for them in that request. A scan, a protected, a damaged or an over-limit PDF SHALL get no words from this step and SHALL NOT be retried by it; the change `files-search-scans` adds the words of a scan.
 
 #### Scenario: The owner and a sharee find it
 
@@ -23,7 +23,7 @@ Files SHALL add the text layer of a managed PDF (1 byte to 100 MiB, up to 256 Ki
 #### Scenario: Ein eingescanntes Dokument
 
 - **WHEN** ein PDF nur Bilder enthält oder ein Passwort verlangt
-- **THEN** wird es weiterhin über seinen Namen gefunden, die Suche liest nichts aus ihm, und es wird nicht erneut versucht
+- **THEN** wird es weiterhin über seinen Namen gefunden, die Textebene liefert keine Wörter, und dieser Schritt versucht es nicht erneut
 
 #### Scenario: Denied variant
 

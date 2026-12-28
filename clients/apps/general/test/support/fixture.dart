@@ -48,23 +48,25 @@ class FakeSecrets implements SecretStore {
 }
 
 /// A server with validated sign-in configuration, as the registry stores it.
-Server serverAt(String origin, {String name = 'Home'}) => Server(
-  origin: Uri.parse(origin),
-  info: ServerInfo(
-    name: name,
-    version: '0.1.0',
-    modules: {
-      for (final id in ['files', 'photos', 'music'])
-        id: ModuleInfo(id: id, version: '0.1.0', apiBase: '/api/$id/v1'),
-    },
-  ),
-  metadata: OpenIdMetadata(
-    issuer: Uri.parse(origin),
-    authorizationEndpoint: Uri.parse('$origin/oauth/authorize'),
-    tokenEndpoint: Uri.parse('$origin/oauth/token'),
-    jwksUri: Uri.parse('$origin/.well-known/jwks.json'),
-  ),
-);
+Server serverAt(String origin, {String name = 'Home', bool revokes = false}) =>
+    Server(
+      origin: Uri.parse(origin),
+      info: ServerInfo(
+        name: name,
+        version: '0.1.0',
+        modules: {
+          for (final id in ['files', 'photos', 'music'])
+            id: ModuleInfo(id: id, version: '0.1.0', apiBase: '/api/$id/v1'),
+        },
+      ),
+      metadata: OpenIdMetadata(
+        issuer: Uri.parse(origin),
+        authorizationEndpoint: Uri.parse('$origin/oauth/authorize'),
+        tokenEndpoint: Uri.parse('$origin/oauth/token'),
+        jwksUri: Uri.parse('$origin/.well-known/jwks.json'),
+        revocationEndpoint: revokes ? Uri.parse('$origin/oauth/revoke') : null,
+      ),
+    );
 
 SignInSucceeded signedIn({String name = 'Alex'}) => SignInSucceeded(
   tokens: TokenSet(
@@ -197,6 +199,20 @@ String _base64Url(List<int> bytes) =>
 String _segment(Map<String, Object?> json) =>
     _base64Url(utf8.encode(jsonEncode(json)));
 
+/// An ID token of [home] for [account], as the token endpoint signs it.
+String signedIdToken(
+  JsonWebKey key, {
+  required String? nonce,
+  String account = subject,
+}) {
+  final expiry = DateTime.now().add(const Duration(minutes: 10));
+  final input =
+      '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'
+      '${_segment({'iss': home, 'aud': appClientId, 'sub': account, 'sid': 'session-1', 'name': 'Alex', 'exp': expiry.millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
+  final signature = key.sign(utf8.encode(input), algorithm: 'RS256');
+  return '$input.${_base64Url(signature)}';
+}
+
 /// The browser: records the authorization request and answers with a callback.
 class FakeBrowser implements BrowserAuthenticator {
   /// Answers a callback built from the request, as the server's page would.
@@ -311,17 +327,12 @@ class FakeServer {
 
   Map<String, Object?> _tokens() {
     final nonce = browser.opened.last.queryParameters['nonce'];
-    final input =
-        '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'
-        '${_segment({'iss': home, 'aud': appClientId, 'sub': subject, 'sid': 'session-1', 'name': 'Alex', 'exp': DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
-    final signature = _base64Url(
-      key.sign(utf8.encode(input), algorithm: 'RS256'),
-    );
+    final idToken = signedIdToken(key, nonce: nonce);
     return {
       'access_token':
           'e30.${_segment({'sub': subject, 'sid': 'session-1', 'hh': 'stube:identity:household:h1'})}.sig',
       'refresh_token': refreshToken,
-      'id_token': '$input.$signature',
+      'id_token': idToken,
       'token_type': 'Bearer',
       'expires_in': 3600,
       'scope': 'openid profile offline_access core:read core:write',

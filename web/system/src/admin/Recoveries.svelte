@@ -31,9 +31,9 @@
     {#each entries as entry (entry.id)}
       <li class="row">
         <span class="type-body">
-          {nameOf(entry.issued_by)} issued a recovery link for {nameOf(
-            entry.account,
-          )}
+          {entry.issued_by
+            ? `${entry.issued_by.display_name} issued a recovery link`
+            : "A recovery link was made"} for {nameOf(entry.account)}
         </span>
         <span class="type-meta muted">
           {when(entry.issued_at)} · {entry.used_at

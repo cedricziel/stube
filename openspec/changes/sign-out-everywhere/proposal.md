@@ -20,7 +20,7 @@ This belongs in the core: sessions, grants and tokens are identity's, and every 
 - Ending sessions automatically when a provider is turned off or an identity is unlinked.
 - Signing out a whole household, or an instance administrator signing out any account. Neither is needed for a lost phone.
 - Erasing data already on a device. A phone keeps what it has downloaded.
-- A screen for signing out everywhere in the mobile apps. The web app covers the lost phone.
+- A screen for signing yourself out everywhere in the mobile apps. The web app covers the lost phone. Signing a member out in Hub is part of `hub-household-members`.
 - A notice to the person that an administrator signed them out.
 
 ## Capabilities

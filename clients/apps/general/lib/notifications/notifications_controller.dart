@@ -1,0 +1,114 @@
+import 'package:flutter/foundation.dart';
+import 'package:stube_core/stube_core.dart';
+
+import '../modules/read_count.dart';
+import 'notifications_source.dart';
+
+/// The notices of one account in one household, kept in memory only: they name albums and
+/// people.
+final class NotificationsController extends ChangeNotifier {
+  /// Reads through [source]; [now] is the clock of the count's minute.
+  NotificationsController(this.source, {DateTime Function() now = DateTime.now})
+    : unread = ReadCount(now: now);
+
+  /// The server's list.
+  final NotificationsSource source;
+
+  /// How many notices are unread.
+  final ReadCount unread;
+
+  /// The notices last read, or null before the first successful read.
+  List<Notice>? get items => _items;
+  List<Notice>? _items;
+
+  /// Where the next page starts, or null on the last one.
+  String? get nextCursor => _nextCursor;
+  String? _nextCursor;
+
+  /// Why the last read of a page failed, or null when it succeeded.
+  StubeProblem? get problem => _problem;
+  StubeProblem? _problem;
+
+  /// Whether a page is being read.
+  bool get loading => _loading;
+  bool _loading = false;
+
+  bool _disposed = false;
+
+  /// Reads how many are unread; with [throttled], at most once a minute.
+  Future<void> count({required bool throttled}) => unread.refresh(() async {
+    try {
+      return (await source.list(limit: 1)).unread;
+    } on Object {
+      return null;
+    }
+  }, throttled: throttled);
+
+  /// Reads the first page again. What was read before stays when this fails.
+  Future<void> load() => _read(null);
+
+  /// Reads the page after the last one.
+  Future<void> loadMore() => _read(_nextCursor);
+
+  Future<void> _read(String? cursor) async {
+    if (_loading || _disposed) return;
+    _loading = true;
+    _problem = null;
+    notifyListeners();
+    try {
+      final page = await source.list(cursor: cursor);
+      if (_disposed) return;
+      _items = [if (cursor != null) ...?_items, ...page.items];
+      _nextCursor = page.nextCursor;
+      unread.report(page.unread);
+    } on StubeProblem catch (problem) {
+      if (_disposed) return;
+      _problem = problem;
+    } on Object {
+      if (_disposed) return;
+      _problem = const StubeProblem(
+        type: 'urn:stube:problem:unavailable',
+        title: "Couldn't load notifications",
+        status: 503,
+      );
+    }
+    _loading = false;
+    notifyListeners();
+  }
+
+  /// Marks [notice] read. A failure leaves it unread: the next read says what holds.
+  Future<void> markRead(Notice notice) async {
+    if (notice.read || _disposed) return;
+    final int left;
+    try {
+      left = await source.markRead(notice.id);
+    } on Object {
+      return;
+    }
+    if (_disposed) return;
+    _items = [
+      for (final item in _items ?? const <Notice>[])
+        item.id == notice.id ? item.asRead() : item,
+    ];
+    unread.report(left);
+    notifyListeners();
+  }
+
+  /// Takes a notice about something that is gone off the list, and counts again.
+  Future<void> drop(Notice notice) async {
+    if (_disposed) return;
+    _items = [
+      for (final item in _items ?? const <Notice>[])
+        if (item.id != notice.id) item,
+    ];
+    notifyListeners();
+    await count(throttled: false);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unread.dispose();
+    super.dispose();
+  }
+}
