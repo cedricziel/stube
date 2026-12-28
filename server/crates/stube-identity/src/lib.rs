@@ -9,6 +9,7 @@ pub mod bootstrap;
 pub mod clock;
 pub mod config;
 pub mod crypto;
+pub mod device_setup;
 pub mod egress;
 pub mod events;
 pub mod federation;
@@ -28,7 +29,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 18] = [
+const MIGRATIONS: [Migration; 19] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -119,6 +120,11 @@ const MIGRATIONS: [Migration; 18] = [
         name: "refresh_retry",
         sql: include_str!("../migrations/0018_refresh_retry.sql"),
     },
+    Migration {
+        version: 19,
+        name: "device_setups",
+        sql: include_str!("../migrations/0019_device_setups.sql"),
+    },
 ];
 
 /// The identity tables' migrations, tracked as `core/identity` in schema
@@ -146,6 +152,8 @@ pub struct ServerSettings {
     /// `modules` as on.
     pub household_modules:
         Option<std::sync::Arc<dyn stube_sdk::household_modules::HouseholdModules>>,
+    /// The enabled modules that a device's own apps can use.
+    pub device_apps: Vec<device_setup::DeviceApp>,
 }
 
 impl std::fmt::Debug for ServerSettings {
@@ -170,6 +178,7 @@ impl ServerSettings {
             trusted_proxies: Vec::new(),
             modules: std::collections::BTreeSet::new(),
             household_modules: None,
+            device_apps: Vec::new(),
         }
     }
 }
@@ -253,13 +262,14 @@ struct Background(Vec<tokio::task::AbortHandle>);
 
 impl Background {
     /// Starts the hourly signing key rotation and the 15-minute sweep of
-    /// expired throttle counters, unused dynamic clients and token
-    /// revocations.
+    /// expired throttle counters, unused dynamic clients, token
+    /// revocations and device setup links.
     fn spawn(
         keys: tokens::keys::SigningKeys,
         throttle: authn::throttle::Throttle,
         clients: oauth::clients::Clients,
         verifiers: tokens::verify::TokenVerifiers,
+        device_setups: device_setup::DeviceSetups,
         clock: std::sync::Arc<dyn clock::Clock>,
     ) -> Self {
         let rotation = tokio::spawn(async move {
@@ -288,6 +298,10 @@ impl Background {
                     Ok(deleted) => tracing::debug!(deleted, "swept expired token revocations"),
                     Err(error) => tracing::warn!(%error, "could not sweep token revocations"),
                 }
+                match device_setups.sweep().await {
+                    Ok(deleted) => tracing::debug!(deleted, "swept expired device setup links"),
+                    Err(error) => tracing::warn!(%error, "could not sweep device setup links"),
+                }
             }
         });
         Self(vec![sweep.abort_handle(), rotation.abort_handle()])
@@ -300,6 +314,37 @@ impl Drop for Background {
             task.abort();
         }
     }
+}
+
+/// The device setup links of `server`.
+fn device_setups(
+    db: &stube_db::Db,
+    server: &ServerSettings,
+    clock: &std::sync::Arc<dyn clock::Clock>,
+) -> device_setup::DeviceSetups {
+    let setups =
+        device_setup::DeviceSetups::new(db.clone(), server.public_url.clone(), clock.clone())
+            .with_apps(server.device_apps.clone());
+    match &server.household_modules {
+        Some(modules) => setups.with_modules(modules.clone()),
+        None => setups,
+    }
+}
+
+/// The first-run setup, with its URL logged while nobody has an account.
+async fn first_run(
+    db: &stube_db::Db,
+    server: &ServerSettings,
+) -> Result<bootstrap::Bootstrap, StartError> {
+    let bootstrap = bootstrap::Bootstrap::new(
+        db.clone(),
+        server.data_dir.clone(),
+        server.public_url.clone(),
+    );
+    if let Some(url) = bootstrap.prepare().await? {
+        tracing::warn!(%url, "Stube is not set up yet; open this URL to create the first account");
+    }
+    Ok(bootstrap)
 }
 
 /// The authorization endpoint's services. Client metadata documents are
@@ -367,6 +412,7 @@ impl Identity {
             server.public_url.clone(),
             clock.clone(),
         );
+        let device_setups = device_setups(&db, &server, &clock);
         let api = api::ApiServices::with_passkeys(
             db.clone(),
             sealer.clone(),
@@ -375,16 +421,10 @@ impl Identity {
             clock.clone(),
         )
         .with_household_creation(config.household_creation)
+        .with_device_setups(device_setups.clone())
         .with_federation(federation.clone());
         let sessions = authn::session::Sessions::new(db.clone(), clock.clone());
-        let bootstrap = bootstrap::Bootstrap::new(
-            db.clone(),
-            server.data_dir.clone(),
-            server.public_url.clone(),
-        );
-        if let Some(url) = bootstrap.prepare().await? {
-            tracing::warn!(%url, "Stube is not set up yet; open this URL to create the first account");
-        }
+        let bootstrap = first_run(&db, &server).await?;
         let clients = oauth::clients::Clients::new(db.clone(), clock.clone());
         clients.seed_first_party(&server.public_url).await?;
         let client_ip =
@@ -441,6 +481,7 @@ impl Identity {
             authn::throttle::Throttle::new(db),
             clients,
             verifiers.clone(),
+            device_setups,
             clock,
         );
         Ok(Self {
