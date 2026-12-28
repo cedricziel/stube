@@ -13,10 +13,13 @@ leaves out is in group 8, the first that makes a share possible.
 
 ## 1. Add a calendar
 
-About 490 lines. A person or an assistant can add "Club" and put events in it that nobody
+Three pull requests, about 1,000 lines without tests and generated files, 2,300 with them:
+the table and the view (about 25, 220 with tests), reading any number of calendars (about
+430, 550 with tests) and adding one (about 480, 1,450 with tests). The tests that try every
+way in for an owner, an admin and a member take most of it. A person or an assistant can add "Club" and put events in it that nobody
 else finds.
 
-- [ ] 1.1 Start with `default_calendars_ignore_added_ones` and `existing_events_keep_calendar_and_etag`. Add the migration, the view, and hand the view to `Collections`.
+- [x] 1.1 Start with `default_calendars_ignore_added_ones` and `existing_events_keep_calendar_and_etag`. Add the migration, the view, and hand the view to `Collections`.
 - [ ] 1.2 Start with `owner_and_admin_find_no_added_calendar`, which tries every route, tool, CalDAV address, export and error text, and `query_without_the_calendar_shows_too_little`. Add the type `calendar/added` without share roles, `added.rs`, and take `Store` from two places to any number.
 - [ ] 1.3 Start with `create_calendar_parity`, `retried_creation_makes_one_calendar`, `guest_adds_no_calendar`, `twenty_first_calendar_is_refused` and `misleading_names_are_refused`. Add `POST` and `PATCH /calendars`, their tools, and name, colour and number of events in the list.
 - [ ] 1.4 Start with `import_move_and_export_reach_an_added_calendar` and `added_calendar_leaves_no_name_in_audit_events_or_logs`.

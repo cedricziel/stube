@@ -8,7 +8,7 @@ use stube_db::{
 };
 use stube_sdk::{
     AccountId, Capability, HouseholdId, Module, ModuleCtx, Principal, PrincipalKind, SharedMetrics,
-    authz::Authz,
+    authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite},
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     principal::{Jti, Role, Scopes},
 };
@@ -660,20 +660,21 @@ async fn account_export_holds_only_my_private_events() {
     assert_eq!(left, []);
 }
 
+/// Runs the first `steps` migrations of Calendar.
+async fn upgrade(db: &TestDb, steps: usize) {
+    let sources = [
+        stube_db::core_migrations(),
+        stube_identity::migrations(),
+        stube_authz::migrations(),
+        MigrationSource::module("calendar", &Calendar::default().migrations()[..steps]),
+    ];
+    migrate(db.db(), &sources).await.unwrap();
+}
+
 #[tokio::test]
 async fn existing_events_stay_shared_with_their_etags() {
     let db = TestDb::new().await.unwrap();
-    let calendar = Calendar::default();
-    let upgrade = async |steps: usize| {
-        let sources = [
-            stube_db::core_migrations(),
-            stube_identity::migrations(),
-            stube_authz::migrations(),
-            MigrationSource::module("calendar", &calendar.migrations()[..steps]),
-        ];
-        migrate(db.db(), &sources).await.unwrap();
-    };
-    upgrade(3).await;
+    upgrade(&db, 3).await;
     let home = Households::new(db.db().clone())
         .create("Home")
         .await
@@ -694,7 +695,8 @@ async fn existing_events_stay_shared_with_their_etags() {
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    upgrade(4).await;
+    let steps = Calendar::default().migrations().len();
+    upgrade(&db, steps).await;
     let ctx = context(&db);
     let member = joined(&db, home.id, Role::Member).await;
     let mut store = Store::open(&ctx, &member, false).await.unwrap();
@@ -851,4 +853,188 @@ async fn a_member_who_is_back_keeps_a_calendar_that_was_about_to_go() {
     crate::COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
     let mut store = Store::open(&ctx, &anna, false).await.unwrap();
     assert!(store.get(mine).await.unwrap().is_some());
+}
+
+/// Every row of a table that the job of a household can see, as text.
+async fn all(ctx: &ModuleCtx, home: HouseholdId, query: &'static str) -> Vec<String> {
+    let mut tx = ctx
+        .begin(&TxScope::for_job(home, "calendar.test"))
+        .await
+        .unwrap();
+    let rows = sqlx::query_scalar(query).fetch_all(tx.conn()).await;
+    rows.unwrap()
+}
+
+/// What the version before added calendars left: its tables, its access and an event in each
+/// of the two calendars.
+#[tokio::test]
+async fn existing_events_keep_calendar_and_etag() {
+    const EVENTS: &str = "SELECT events::text FROM events ORDER BY id";
+    const CALENDARS: &str =
+        "SELECT (household_id,id,account_id,left_at)::text FROM calendars ORDER BY id";
+    let db = TestDb::new().await.unwrap();
+    upgrade(&db, 5).await;
+    let ctx = context(&db);
+    let homes = Households::new(db.db().clone());
+    let home = homes.create("Home").await.unwrap().id;
+    let anna = joined(&db, home, Role::Member).await;
+    let (account, scope) = (
+        anna.account_id().unwrap(),
+        TxScope::for_job(home, "calendar.test"),
+    );
+    let (shared, private) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    sqlx::query("INSERT INTO calendars(household_id,id,account_id) VALUES ($1,$2,NULL),($1,$3,$4)")
+        .bind(home)
+        .bind(shared)
+        .bind(private)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    let object = |id| ObjectRef::new("calendar/calendar", id);
+    let person = SubjectRef::new("core/account", account.uuid());
+    let members = SubjectRef::new("core/household", home.uuid()).with_relation("edit");
+    let add =
+        [(shared, "member", members), (private, "owner", person)].map(|(id, relation, subject)| {
+            let key = TupleKey::new(object(id), relation, subject);
+            TupleWrite::permanent(key)
+        });
+    let authz = ctx.authz().unwrap();
+    authz
+        .write_scoped(&mut tx, &scope, &add, &[])
+        .await
+        .unwrap();
+    let mut events = Vec::new();
+    for (calendar, name) in [(None, "phone.ics"), (Some(private), "mine.ics")] {
+        let (id, tag) = (Uuid::now_v7(), Uuid::now_v7());
+        sqlx::query(
+            "INSERT INTO events(household_id,id,href,uid,etag,payload,calendar_id)
+             VALUES ($1,$2,$3,'pickup@example',$4,$5,$6)",
+        )
+        .bind(home)
+        .bind(id)
+        .bind(name)
+        .bind(tag)
+        .bind(PICKUP)
+        .bind(calendar)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        events.push((id, tag, calendar));
+    }
+    tx.commit().await.unwrap();
+    let before = (
+        all(&ctx, home, EVENTS).await,
+        all(&ctx, home, CALENDARS).await,
+    );
+
+    upgrade(&db, Calendar::default().migrations().len()).await;
+    let after = (
+        all(&ctx, home, EVENTS).await,
+        all(&ctx, home, CALENDARS).await,
+    );
+    assert_eq!(after, before);
+    let mut store = Store::open(&ctx, &anna, false).await.unwrap();
+    assert_eq!(store.shared.unwrap().id(), shared);
+    assert_eq!(store.private.unwrap().id(), private);
+    for (id, tag, calendar) in events {
+        let found = store.stored(id).await.unwrap().unwrap();
+        assert_eq!((found.etag, found.calendar_id), (tag, calendar));
+    }
+    store.commit().await.unwrap();
+    // Nothing is made twice, also by the daily job.
+    crate::COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(all(&ctx, home, CALENDARS).await, before.1);
+}
+
+/// An added calendar of this person, as a row alone.
+async fn club(ctx: &ModuleCtx, person: &Principal) -> Uuid {
+    let (home, id) = (person.household_id().unwrap(), Uuid::now_v7());
+    let scope = TxScope::for_job(home, "calendar.test");
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    sqlx::query(
+        "INSERT INTO calendars(household_id,id,account_id,added,name,colour)
+         VALUES ($1,$2,$3,true,'Club','red')",
+    )
+    .bind(home)
+    .bind(id)
+    .bind(person.account_id().unwrap())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+/// The SDK makes, finds, marks and deletes the default calendars through a view. It must do
+/// that with the rows of the default ones only.
+#[tokio::test]
+async fn default_calendars_ignore_added_ones() {
+    const MARKED: &str =
+        "SELECT added::text FROM calendars WHERE left_at IS NOT NULL AND account_id IS NOT NULL";
+    let (db, ctx, [anna, bert], _) = exporting().await;
+    let home = anna.household_id().unwrap();
+    let scope = TxScope::for_job(home, "calendar.members");
+    let mut added = Vec::new();
+    for person in [&anna, &bert, &anna] {
+        added.push(club(&ctx, person).await);
+    }
+    // One without an owner, which must not be taken for the shared one.
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    sqlx::query("UPDATE calendars SET account_id=NULL WHERE id=$1")
+        .bind(added[1])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    let security: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT current_user::text,rolsuper OR rolbypassrls FROM pg_roles
+         WHERE rolname=current_user",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    assert!(!security[0].1, "{security:?}");
+    tx.commit().await.unwrap();
+    for person in [&anna, &bert] {
+        let store = Store::open(&ctx, person, false).await.unwrap();
+        let own = [store.shared.unwrap().id(), store.private.unwrap().id()];
+        assert!(own.iter().all(|id| !added.contains(id)));
+    }
+    crate::COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    let all_rows = "SELECT id::text FROM calendars";
+    assert_eq!(all(&ctx, home, all_rows).await.len(), 6);
+
+    // Another household sees none of them through the view either.
+    let homes = Households::new(db.db().clone());
+    let other = homes.create("Other").await.unwrap().id;
+    let view = "SELECT id::text FROM default_calendars";
+    assert_eq!(all(&ctx, other, view).await, Vec::<String>::new());
+    assert_eq!(all(&ctx, home, view).await.len(), 3);
+
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE account_id=$1")
+        .bind(anna.account_id().unwrap())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    crate::COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(all(&ctx, home, MARKED).await, ["false"]);
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    sqlx::query(
+        "UPDATE default_calendars SET left_at=now()-interval '31 days' WHERE left_at IS NOT NULL",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    crate::COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(all(&ctx, home, all_rows).await.len(), 5);
+    assert_eq!(
+        all(&ctx, home, "SELECT id::text FROM calendars WHERE added")
+            .await
+            .len(),
+        3
+    );
 }

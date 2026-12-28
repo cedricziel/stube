@@ -417,6 +417,7 @@ ALTER TABLE calendars
     ADD COLUMN colour text,
     ADD COLUMN deleted_at timestamptz,
     ADD CHECK (added = (name IS NOT NULL) AND added = (colour IS NOT NULL)),
+    ADD CHECK (added OR deleted_at IS NULL),
     DROP CONSTRAINT calendars_household_id_account_id_key;
 CREATE UNIQUE INDEX calendars_default ON calendars (household_id, account_id)
     NULLS NOT DISTINCT WHERE NOT added;
@@ -478,6 +479,11 @@ and sharing. The core already refuses a share role that a type does not declare.
 - Spec `member-calendars`: the list, the phone's collections, the audit and the household
   export speak of the default calendars. The list may hold more.
 - Spec `calendar-agenda`: the month is one of the views.
+
+Found while building this change:
+
+- Data: only an added calendar can have `deleted_at`, and the table says so.
+- Calendar has no sync tokens. A phone compares ETags, and the upgrade keeps them.
 
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.
