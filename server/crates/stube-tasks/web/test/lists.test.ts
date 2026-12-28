@@ -94,7 +94,7 @@ test("named lists mix tasks and survive rename", async () => {
   await fireEvent.click(view.getByRole("option", { name: "Sam" }));
   await click("Add");
   await view.findByText("Weekly · Sam · 2026-12-29");
-  await click("Rename");
+  await click("Edit list");
   await fill("List name", "Summer");
   await click("Save");
   await view.findByRole("heading", { name: "Summer" });

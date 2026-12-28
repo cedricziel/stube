@@ -5,7 +5,7 @@ Open **Tasks** on the web. Everyone in the household except guests can read and 
 1. Choose **New list**, type a name such as **Summer trip** and select **Create**.
 2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
 3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**.
-4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Rename** to change the current list’s name.
+4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Edit list** to change the current list’s name.
 
 ## Finish a task
 
@@ -15,15 +15,20 @@ A weekly task stays on the list. Its due date advances one week from the display
 
 Changes appear when you return to the window or select **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed the task, check the refreshed list before acting again. If refresh fails, reconnect and select **Refresh** before relying on the list.
 
-## Correct a task
+## Correct or remove a task
 
 These steps are for the web. Stube Hub does not offer them yet.
 
 - To fix a mistake, select the **…** button beside a task (**Edit** and the task’s name). Change the name and select **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
+- To remove a task, open it the same way and select **Delete**. **Undo delete** puts it back where it was.
+- To remove every completed one-time task in a list, select **Clear completed**. **Undo clear** puts them back.
+- To remove a list, select **Edit list**, then **Delete list**. A list must hold no open or completed tasks first. Shopping and Chores, the original two, stay.
+
+Undo is offered until your next change. The server keeps deleted tasks for 30 days, and the Tasks API and MCP tools can restore them by their deletion ID. Undoing a task from a list you have since deleted brings the list back too.
 
 ## Browser checks
 
-Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, editing, and retrying after a lost reply.
+Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, editing, deleting and undoing, deleting a list, and retrying after a lost reply.
 
 The same Chromium command above exercises two simulated sessions. Alex assigned Bins to Sam for 2026-12-29. Sam completed it and both views showed Sam and 2027-01-05 after refresh. A separate denial test cleared the member picker. These are browser fixtures, with no physical device or deployment involved.
 
