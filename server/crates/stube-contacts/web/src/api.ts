@@ -3,8 +3,16 @@ import { ProblemError, type ModuleContext } from "@stube/sdk";
 export const base = "/api/contacts/v1/cards";
 export const path = (href: string) => base + "/" + encodeURIComponent(href);
 
+/** An address book that this person can use. */
+export interface Book {
+  id: string;
+  kind: "shared" | "private";
+}
+
 /** A contact in the list. */
 export interface Row {
+  /** The address book that it is in. */
+  book: string;
   href: string;
   revision: string;
   name: string;
@@ -55,6 +63,7 @@ export interface Fields {
 }
 /** A whole contact in one revision. */
 export interface Card {
+  book: string;
   href: string;
   revision: string;
   contact: Fields;
@@ -77,6 +86,13 @@ export async function request(
     );
   return response;
 }
+
+export const books = async (ctx: ModuleContext) =>
+  (
+    (await (await request(ctx, "/api/contacts/v1/books")).json()) as {
+      items: Book[];
+    }
+  ).items;
 
 export const read = async (ctx: ModuleContext, href: string) =>
   (await (await request(ctx, path(href))).json()) as Card;

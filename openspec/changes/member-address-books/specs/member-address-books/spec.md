@@ -26,8 +26,8 @@ same names and revisions.
 
 #### Scenario: Missing scope
 
-- **WHEN** a caller without `contacts:read` lists books on either surface
-- **THEN** the answer is 403 `urn:stube:problem:forbidden` with no book
+- **WHEN** a caller without `contacts:read` lists books over REST, or an assistant that may neither read nor change contacts asks for the tool
+- **THEN** the answer is 403 `urn:stube:problem:forbidden`, or the tool is unknown, with no book
 
 ### Requirement: Only the owner reads a private book
 

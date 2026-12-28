@@ -7,7 +7,12 @@
 //! MCP parity exemption: a picture for a screen says nothing to an agent, which reads
 //! `has_photo` with `contacts_get_card`. `ParityExemption` names a tool without a route, so
 //! it cannot record this.
-use crate::{Book, Card, api::missing, details};
+use crate::{
+    Books, Card,
+    api::missing,
+    books,
+    details::{self, In},
+};
 use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
@@ -63,11 +68,13 @@ async fn show(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
     Path(name): Path<String>,
+    In { book }: In,
     known: IfNoneMatch,
 ) -> Result<Response, Refused> {
-    let mut book = Book::open(&ctx, &p, false).await?;
-    let (revision, source) = book.get(&name).await?.ok_or_else(missing)?;
-    book.commit().await?;
+    let mut books = Books::open(&ctx, &p, false).await?;
+    let place = books.asked(book.as_deref())?;
+    let (revision, source) = books.get(place, &name).await?.ok_or_else(missing)?;
+    books.commit().await?;
     let etag =
         ETag::new(revision.to_string()).ok_or_else(|| Problem::core(CoreProblem::Internal))?;
     known.check(&etag).map_err(Refused::Unchanged)?;
@@ -96,6 +103,7 @@ pub(super) fn route() -> RouteSpec {
             "The JPEG, PNG, GIF or WebP picture inside the contact. A picture that the contact names by its address is not fetched and answers 404.",
         ))
         .parameter(details::name())
+        .parameter(books::parameter())
         .response("200", picture)
         .response(
             "304",

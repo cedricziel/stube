@@ -184,14 +184,7 @@ async fn shared_directory_parity() {
     let last = f.rest(&user, "GET", &next, None);
     assert_eq!(last.body["items"], page.body["items"]);
     assert!(last.body["next_cursor"].is_null());
-    let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
-        .bind(f.home)
-        .bind(f.account)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    household::demote(&f, f.account).await;
     let denied = f.rest(&user, "GET", &next, None);
     assert_eq!(denied.status, 403);
     assert_eq!(call().tool_problem()["type"], denied.problem());
@@ -206,12 +199,13 @@ async fn shared_number_parity() {
     let user = f.token("user", SCOPES, "/api", f.home);
     let agent = f.token("agent", SCOPES, "/mcp", f.home);
     let second = f.other_member_token(READ, "/api").await;
+    let [shared, _] = household::books(&f, &(user.clone(), agent.clone()));
     let create = || {
         f.rest_with_idempotency(
             &user,
             "POST",
             LIST,
-            Some(json!({"name":"Shop, West","phone":"+1 202 555 0100"})),
+            Some(json!({"book":shared,"name":"Shop, West","phone":"+1 202 555 0100"})),
             "shop",
         )
     };
@@ -248,21 +242,14 @@ async fn shared_number_parity() {
     let other = f.mcp_call(
         &agent,
         "contacts_create_card",
-        &json!({"name":"School","phone":"123"}),
+        &json!({"book":shared,"name":"School","phone":"123"}),
     );
     let change = json!({"href":other.structured()["href"],"revision":other.structured()["revision"],"phone":"456"});
     assert_eq!(
         f.rest(&user, "PUT", &path, Some(change)).body["phone"],
         "456"
     );
-    let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
-        .bind(f.home)
-        .bind(f.account)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    household::demote(&f, f.account).await;
     assert_eq!(create().status, 403);
     assert_eq!(correct().tool_problem()["status"], 403);
     assert_eq!(f.rest(&user, "PUT", &path, Some(edit)).status, 403);
@@ -270,7 +257,7 @@ async fn shared_number_parity() {
         f.mcp_call(
             &agent,
             "contacts_create_card",
-            &json!({"name":"Denied","phone":"123"})
+            &json!({"book":shared,"name":"Denied","phone":"123"})
         )
         .tool_problem()["status"],
         403

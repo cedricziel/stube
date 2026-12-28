@@ -14,11 +14,13 @@ mod net;
 mod parity;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use household::{BOOK, CARDS, PHONE_A, Phone, callers, demote, enabled};
+use household::{BOOK, CARDS, PHONE_A, Phone, books, callers, demote, enabled};
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
 use stube_sdk::db::sqlx;
 
+/// What a question says first about a contact in the shared book.
+const SEEN: &str = "Household, seen by all but guests";
 const WRITE_ONLY: &str = "core:read contacts:write";
 
 /// The card of `ada.vcf` with the time of `PHONE_A`, which every change moves on.
@@ -147,12 +149,14 @@ async fn update_card_parity() {
     );
     assert_eq!(f.rest(&who.0, "DELETE", &path, None).status, refused.status);
 
-    let full = json!({"first_name": "Cy", "last_name": "Test", "company": "Shop",
+    let [shared, _] = books(&f, &who);
+    let full = json!({"book": shared, "first_name": "Cy", "last_name": "Test", "company": "Shop",
         "emails": [{"value": "cy@example.test", "label": "work"}],
         "addresses": [{"city": "Springfield", "label": "home"}]});
     let made = f.rest(&who.0, "POST", CARDS, Some(full.clone()));
     assert_eq!(made.status, 201, "{}", made.text);
     let place = made.headers["location"].clone();
+    assert!(place.ends_with(&format!("?book={shared}")), "{place}");
     let read = f.rest(&who.0, "GET", &place, None);
     assert_eq!(read.headers["etag"], made.headers["etag"]);
     let tool = f.mcp_call(&who.1, "contacts_create_card", &full);
@@ -278,13 +282,14 @@ async fn a_full_book_says_nothing_about_its_contacts() {
     .execute(&admin)
     .await
     .unwrap();
+    let [shared, _] = books(&f, &callers(&f));
     let writer = f.token("user", WRITE_ONLY, "/api", f.home);
     let answers = ["Ada Example", "Nobody"].map(|name| {
         let made = f.rest(
             &writer,
             "POST",
             CARDS,
-            Some(json!({"name": name, "phone": "5"})),
+            Some(json!({"book": shared, "name": name, "phone": "5"})),
         );
         assert_eq!(
             made.problem(),
@@ -368,7 +373,7 @@ async fn approval_names_the_contact() {
         };
         assert_eq!(
             asked(&reader, tool, &named("ada.vcf")),
-            format!("{title}: \"Dr. Ada Mary Example Jr.\"")
+            format!("{title}: \"{SEEN}: Dr. Ada Mary Example Jr.\"")
         );
         // Who may not read learns nothing from the question.
         for (agent, name) in [
@@ -397,7 +402,7 @@ async fn approval_names_the_contact() {
         let question = asked(&reader, "contacts_update_card", &args);
         assert_eq!(
             question.lines().next(),
-            Some("Change a contact: \"Dr. Ada Mary Example Jr.\""),
+            Some(format!("Change a contact: \"{SEEN}: Dr. Ada Mary Example Jr.\"").as_str()),
             "{question}"
         );
     }
@@ -405,7 +410,9 @@ async fn approval_names_the_contact() {
     args["idempotency_key"] = json!("one");
     let question = asked(&reader, "contacts_update_phone", &args);
     assert!(
-        question.starts_with("Change first shared phone number: \"Dr. Ada"),
+        question.starts_with(&format!(
+            "Change first shared phone number: \"{SEEN}: Dr. Ada"
+        )),
         "{question}"
     );
     assert_eq!(phone.card("ada.vcf"), PHONE_A);
@@ -460,6 +467,7 @@ async fn large_photo_is_refused() {
 
     let mut new = small;
     new["first_name"] = json!("Cy");
+    new["book"] = json!(books(&f, &who)[0]);
     let made = f.rest(&who.0, "POST", CARDS, Some(new));
     assert_eq!(made.body["has_photo"], true, "{}", made.text);
     f.stop().await;

@@ -171,7 +171,8 @@ CREATE TABLE books (household_id uuid, id uuid, account_id uuid, left_at timesta
     PRIMARY KEY (household_id, id), UNIQUE NULLS NOT DISTINCT (household_id, account_id));
 ALTER TABLE cards ADD COLUMN summary jsonb, ADD COLUMN book_id uuid;  -- null: the shared book
 -- PRIMARY KEY (household_id, href) and UNIQUE (household_id, uid) become
--- UNIQUE NULLS NOT DISTINCT (household_id, book_id, href) and (…, uid)
+-- UNIQUE NULLS NOT DISTINCT (household_id, href, book_id) and (household_id, uid, book_id),
+-- so that a lookup by name or UID uses the index in either book
 ```
 
 Every table has forced row-level security.

@@ -1,30 +1,33 @@
-//! Household contacts shared through `CardDAV`.
+//! A shared address book in each household, and a private one for each member.
 
 #[cfg(test)]
 mod tests;
 
 mod api;
+mod books;
 mod dav;
 mod details;
 mod export;
 mod photo;
 mod storage;
 mod summaries;
-pub use storage::Book;
+use books::COLLECTIONS;
+pub use books::Place;
+pub use storage::Books;
 pub use stube_vcard::{Card, MAX_CARD_BYTES};
 
 use stube_sdk::{
     BoxFuture, Capability, Manifest, Migration, Module, ModuleCtx, ModuleError, Problem,
 };
 
-/// One shared address book in each enabled household.
+/// The household Contacts module.
 #[derive(Debug, Default)]
 pub struct Contacts(std::sync::OnceLock<ModuleCtx>);
 
 impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
-            .contract("^1.26")
+            .contract("^1.27")
             .protocols(&["carddav"])
             .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
     }
@@ -62,6 +65,7 @@ impl Module for Contacts {
     }
 
     fn contribute(&self, contributions: &mut stube_sdk::Contributions) -> Result<(), ModuleError> {
+        contributions.add(COLLECTIONS.authz_type());
         api::contribute(contributions)?;
         contributions.add::<Box<dyn stube_sdk::exports::Exporter>>(Box::new(Self::default()));
         contributions.add(stube_web_embed::bundle!("web/dist"));
@@ -93,6 +97,11 @@ impl Module for Contacts {
                 version: 3,
                 name: "summaries for lists and search",
                 sql: include_str!("../migrations/0003_summaries.sql"),
+            },
+            Migration {
+                version: 4,
+                name: "private books",
+                sql: include_str!("../migrations/0004_private_books.sql"),
             },
         ]
     }

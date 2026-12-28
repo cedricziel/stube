@@ -94,6 +94,8 @@ export const problem = (
     { status, headers: { "Content-Type": "application/problem+json" } },
   );
 
+export const shared = "stube:contacts:book:0000";
+
 /** One address book as the server keeps it. */
 export class Fake {
   readonly cards = new Map<string, Card>();
@@ -133,15 +135,16 @@ export class Fake {
 
   put(href: string, contact: Fields) {
     const revision = "r" + String(++this.revisions);
-    const card = { href, revision, contact };
+    const card = { book: shared, href, revision, contact };
     this.cards.set(href, card);
     return card;
   }
 
-  row({ href, revision, contact }: Card): Row {
+  row({ book, href, revision, contact }: Card): Row {
     const { name, phones, emails, company, has_photo } = contact;
     const numbers = phones.map((phone) => phone.value);
     return {
+      book,
       href,
       revision,
       name,
@@ -157,6 +160,8 @@ export class Fake {
   fetch = async (path: string, init: RequestInit = {}) => {
     const url = new URL(path, "http://stube.test");
     const method = init.method ?? "GET";
+    if (url.pathname.endsWith("/books") && !this.refuses)
+      return Response.json({ items: [{ id: shared, kind: "shared" }] });
     const body =
       typeof init.body === "string" ? (JSON.parse(init.body) as unknown) : null;
     const key = new Headers(init.headers).get("Idempotency-Key");

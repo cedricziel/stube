@@ -1883,9 +1883,53 @@
         },
         "type": "object"
       },
+      "ContactBook": {
+        "description": "An address book that the caller can read.",
+        "properties": {
+          "id": {
+            "description": "The book's global ID, to name it in other requests.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ContactBookKind"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ContactBookKind": {
+        "description": "Who an address book is for.",
+        "enum": [
+          "shared",
+          "private"
+        ],
+        "type": "string"
+      },
+      "ContactBooks": {
+        "description": "The address books that the caller can read.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContactBook"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ContactCard": {
         "description": "A whole contact in one revision.",
         "properties": {
+          "book": {
+            "description": "The global ID of the address book that it is in.",
+            "type": "string"
+          },
           "contact": {
             "$ref": "#/components/schemas/ContactFields"
           },
@@ -1901,6 +1945,7 @@
         },
         "required": [
           "href",
+          "book",
           "revision",
           "contact"
         ],
@@ -2029,6 +2074,10 @@
               "null"
             ]
           },
+          "book": {
+            "description": "The global ID of the address book, from contacts_list_books. It says who sees the contact",
+            "type": "string"
+          },
           "company": {
             "description": "The company or organization.",
             "type": [
@@ -2118,6 +2167,9 @@
             ]
           }
         },
+        "required": [
+          "book"
+        ],
         "type": "object"
       },
       "ContactEntry": {
@@ -7671,6 +7723,63 @@
         ]
       }
     },
+    "/api/contacts/v1/books": {
+      "get": {
+        "operationId": "listContactBooks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactBooks"
+                }
+              }
+            },
+            "description": "The address books that the caller can read"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:read"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
     "/api/contacts/v1/cards": {
       "get": {
         "operationId": "listSharedContacts",
@@ -7701,6 +7810,15 @@
               "maxLength": 200,
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "book",
+            "required": false,
+            "schema": {
+              "description": "The global ID of the address book, from contacts_list_books. Without it, the shared book",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7712,6 +7830,10 @@
                     "items": {
                       "items": {
                         "properties": {
+                          "book": {
+                            "description": "The global ID of the address book that the contact is in",
+                            "type": "string"
+                          },
                           "company": {
                             "type": [
                               "string",
@@ -7728,6 +7850,7 @@
                             "type": "boolean"
                           },
                           "href": {
+                            "description": "The contact's name in its book",
                             "type": "string"
                           },
                           "name": {
@@ -7757,6 +7880,7 @@
                         },
                         "required": [
                           "href",
+                          "book",
                           "revision",
                           "name",
                           "sort_name",
@@ -7785,7 +7909,7 @@
                 }
               }
             },
-            "description": "Shared contacts by name"
+            "description": "The contacts of one address book by name"
           },
           "401": {
             "content": {
@@ -7858,6 +7982,10 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "book": {
+                      "description": "The global ID of the address book that the contact is in",
+                      "type": "string"
+                    },
                     "company": {
                       "type": [
                         "string",
@@ -7874,6 +8002,7 @@
                       "type": "boolean"
                     },
                     "href": {
+                      "description": "The contact's name in its book",
                       "type": "string"
                     },
                     "name": {
@@ -7903,6 +8032,7 @@
                   },
                   "required": [
                     "href",
+                    "book",
                     "revision",
                     "name",
                     "sort_name",
@@ -7974,7 +8104,7 @@
     "/api/contacts/v1/cards/phone": {
       "put": {
         "deprecated": true,
-        "description": "Changes only the first number. Use updateContact, which changes any field.",
+        "description": "Changes only the first number, in the shared address book. Use updateContact, which changes any field.",
         "operationId": "updateSharedPhone",
         "parameters": [
           {
@@ -8022,6 +8152,10 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "book": {
+                      "description": "The global ID of the address book that the contact is in",
+                      "type": "string"
+                    },
                     "company": {
                       "type": [
                         "string",
@@ -8038,6 +8172,7 @@
                       "type": "boolean"
                     },
                     "href": {
+                      "description": "The contact's name in its book",
                       "type": "string"
                     },
                     "name": {
@@ -8067,6 +8202,7 @@
                   },
                   "required": [
                     "href",
+                    "book",
                     "revision",
                     "name",
                     "sort_name",
@@ -8144,6 +8280,15 @@
             "in": "path",
             "name": "name",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The global ID of the address book that the contact is in. Without it, the shared book",
+            "in": "query",
+            "name": "book",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8234,6 +8379,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The global ID of the address book that the contact is in. Without it, the shared book",
+            "in": "query",
+            "name": "book",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8297,6 +8451,15 @@
             "in": "path",
             "name": "name",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The global ID of the address book that the contact is in. Without it, the shared book",
+            "in": "query",
+            "name": "book",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8412,6 +8575,15 @@
             "in": "path",
             "name": "name",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The global ID of the address book that the contact is in. Without it, the shared book",
+            "in": "query",
+            "name": "book",
+            "required": false,
             "schema": {
               "type": "string"
             }

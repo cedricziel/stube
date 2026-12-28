@@ -1,9 +1,12 @@
-//! A book is always bound to one authorized request transaction.
+//! The books of a caller are always bound to one authorized request transaction.
 
-use crate::{Card, summaries};
+use crate::{
+    Card,
+    books::{COLLECTIONS, Place},
+    summaries,
+};
 use stube_sdk::{
     CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem,
-    authz::ObjectRef,
     db::sqlx,
     scope::{HouseholdTx, TxScope},
 };
@@ -12,10 +15,14 @@ use uuid::Uuid;
 /// How many contacts a book holds.
 pub(crate) const MOST_CARDS: i64 = 10_000;
 
-/// Access to the requesting member's household book.
+/// A request transaction with household membership and token scopes checked, and the address
+/// books that the caller may use. Every query names one of them.
 #[derive(Debug)]
-pub struct Book {
+pub struct Books {
     pub(crate) tx: HouseholdTx,
+    /// Missing for a guest.
+    pub(crate) shared: Option<Place>,
+    pub(crate) private: Option<Place>,
     read: bool,
 }
 
@@ -28,12 +35,12 @@ pub(crate) fn database_error(_: sqlx::Error) -> Problem {
     Problem::core(CoreProblem::Internal)
 }
 
-impl Book {
+impl Books {
     /// Authorize discovery, reads and writes with the same membership check.
     ///
     /// # Errors
-    /// Denies non-members and missing scopes, and propagates database or authorization
-    /// failures.
+    /// Denies guests without a private book, non-members and missing scopes, and propagates
+    /// database or authorization failures.
     pub async fn open(
         ctx: &ModuleCtx,
         principal: &Principal,
@@ -51,16 +58,19 @@ impl Book {
         }
         let scope = TxScope::from_principal(principal)?;
         let mut tx = ctx.begin(&scope).await?;
-        let home = ObjectRef::new("core/household", scope.household().uuid());
-        if !ctx
-            .authz()?
-            .check(&mut tx, principal, "edit", &home)
-            .await?
-        {
+        let permission = if write { "edit" } else { "view" };
+        let opened = COLLECTIONS
+            .open(ctx, &mut tx, principal, permission)
+            .await?;
+        if opened.shared.is_none() && opened.private.is_none() {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
-        let read = principal.scopes().has("contacts:read");
-        Ok(Self { tx, read })
+        Ok(Self {
+            tx,
+            shared: opened.shared.map(Place::shared),
+            private: opened.private.map(Place::private),
+            read: principal.scopes().has("contacts:read"),
+        })
     }
 
     /// Refuse a caller who may write but not read, before an answer tells what is saved.
@@ -78,43 +88,71 @@ impl Book {
     ///
     /// # Errors
     /// Returns an internal problem on database failure.
-    pub async fn get(&mut self, href: &str) -> Result<Option<(Uuid, String)>, Problem> {
-        sqlx::query_as("SELECT etag, payload FROM cards WHERE household_id=$1 AND href=$2")
-            .bind(self.tx.household().uuid())
-            .bind(href)
-            .fetch_optional(self.tx.conn())
-            .await
-            .map_err(database_error)
+    pub async fn get(
+        &mut self,
+        place: Place,
+        href: &str,
+    ) -> Result<Option<(Uuid, String)>, Problem> {
+        sqlx::query_as(
+            "SELECT etag, payload FROM cards
+             WHERE household_id=$1 AND href=$2 AND book_id IS NOT DISTINCT FROM $3",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(href)
+        .bind(place.column())
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)
     }
 
     /// Insert a new resource without overwriting an existing card.
     ///
     /// # Errors
     /// Fails the create condition for an occupied path, or conflicts on a duplicate UID.
-    pub async fn create(&mut self, href: &str, card: &Card<'_>) -> Result<Uuid, Problem> {
+    pub async fn create(
+        &mut self,
+        place: Place,
+        href: &str,
+        card: &Card<'_>,
+    ) -> Result<Uuid, Problem> {
         // A new phone must always be able to enumerate the entire book.
-        // Serialize only creates in this household across the count and insert.
+        // Serialize only creates in this book across the count and insert.
         let household = self.tx.household().uuid();
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("contacts:book:{household}"))
+            .bind(format!("contacts:book:{}", place.id()))
             .execute(self.tx.conn())
             .await
             .map_err(database_error)?;
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM cards WHERE household_id=$1")
-            .bind(household)
-            .fetch_one(self.tx.conn())
-            .await
-            .map_err(database_error)?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM cards
+             WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2",
+        )
+        .bind(household)
+        .bind(place.column())
+        .fetch_one(self.tx.conn())
+        .await
+        .map_err(database_error)?;
         if count >= MOST_CARDS {
             return Err(Problem::core(CoreProblem::InsufficientStorage));
         }
         let etag = Uuid::now_v7();
-        let result=sqlx::query("INSERT INTO cards (household_id,href,uid,etag,payload,summary) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING")
-            .bind(self.tx.household().uuid()).bind(href).bind(card.uid()).bind(etag).bind(card.source()).bind(summaries::of(card))
-            .execute(self.tx.conn()).await.map_err(database_error)?;
+        let result = sqlx::query(
+            "INSERT INTO cards (household_id,href,uid,etag,payload,summary,book_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
+        )
+        .bind(household)
+        .bind(href)
+        .bind(card.uid())
+        .bind(etag)
+        .bind(card.source())
+        .bind(summaries::of(card))
+        .bind(place.column())
+        .execute(self.tx.conn())
+        .await
+        .map_err(database_error)?;
         if result.rows_affected() == 1 {
             Ok(etag)
-        } else if self.get(href).await?.is_some() {
+        } else if self.get(place, href).await?.is_some() {
             Err(failed())
         } else {
             Err(Problem::core(CoreProblem::Conflict))
@@ -127,18 +165,32 @@ impl Book {
     /// Fails on a stale validator, changed UID or database error.
     pub async fn replace(
         &mut self,
+        place: Place,
         href: &str,
         expected: Uuid,
         card: &Card<'_>,
     ) -> Result<Uuid, Problem> {
         let etag = Uuid::now_v7();
-        let result=sqlx::query("UPDATE cards SET etag=$1,payload=$2,summary=$7 WHERE household_id=$3 AND href=$4 AND etag=$5 AND uid=$6")
-            .bind(etag).bind(card.source()).bind(self.tx.household().uuid()).bind(href).bind(expected).bind(card.uid()).bind(summaries::of(card))
-            .execute(self.tx.conn()).await.map_err(database_error)?;
+        let result = sqlx::query(
+            "UPDATE cards SET etag=$1,payload=$2,summary=$7
+             WHERE household_id=$3 AND href=$4 AND etag=$5 AND uid=$6
+               AND book_id IS NOT DISTINCT FROM $8",
+        )
+        .bind(etag)
+        .bind(card.source())
+        .bind(self.tx.household().uuid())
+        .bind(href)
+        .bind(expected)
+        .bind(card.uid())
+        .bind(summaries::of(card))
+        .bind(place.column())
+        .execute(self.tx.conn())
+        .await
+        .map_err(database_error)?;
         if result.rows_affected() == 1 {
             Ok(etag)
         } else if self
-            .get(href)
+            .get(place, href)
             .await?
             .is_some_and(|(tag, _)| tag == expected)
         {
@@ -152,14 +204,23 @@ impl Book {
     ///
     /// # Errors
     /// Fails on an absent or stale card or database error.
-    pub async fn delete(&mut self, href: &str, expected: Uuid) -> Result<(), Problem> {
-        let result = sqlx::query("DELETE FROM cards WHERE household_id=$1 AND href=$2 AND etag=$3")
-            .bind(self.tx.household().uuid())
-            .bind(href)
-            .bind(expected)
-            .execute(self.tx.conn())
-            .await
-            .map_err(database_error)?;
+    pub async fn delete(
+        &mut self,
+        place: Place,
+        href: &str,
+        expected: Uuid,
+    ) -> Result<(), Problem> {
+        let result = sqlx::query(
+            "DELETE FROM cards WHERE household_id=$1 AND href=$2 AND etag=$3
+               AND book_id IS NOT DISTINCT FROM $4",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(href)
+        .bind(expected)
+        .bind(place.column())
+        .execute(self.tx.conn())
+        .await
+        .map_err(database_error)?;
         if result.rows_affected() == 0 {
             return Err(failed());
         }
@@ -175,22 +236,35 @@ impl Book {
     }
 }
 
-impl Book {
-    pub(crate) async fn href_for_uid(&mut self, uid: &str) -> Result<Option<String>, Problem> {
-        sqlx::query_scalar("SELECT href FROM cards WHERE household_id=$1 AND uid=$2")
-            .bind(self.tx.household().uuid())
-            .bind(uid)
-            .fetch_optional(self.tx.conn())
-            .await
-            .map_err(database_error)
+impl Books {
+    pub(crate) async fn href_for_uid(
+        &mut self,
+        place: Place,
+        uid: &str,
+    ) -> Result<Option<String>, Problem> {
+        sqlx::query_scalar(
+            "SELECT href FROM cards
+             WHERE household_id=$1 AND uid=$2 AND book_id IS NOT DISTINCT FROM $3",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(uid)
+        .bind(place.column())
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)
     }
 
-    pub(crate) async fn listing(&mut self) -> Result<Vec<(String, Uuid)>, Problem> {
-        sqlx::query_as("SELECT href,etag FROM cards WHERE household_id=$1 ORDER BY href LIMIT $2")
-            .bind(self.tx.household().uuid())
-            .bind(MOST_CARDS + 1)
-            .fetch_all(self.tx.conn())
-            .await
-            .map_err(database_error)
+    pub(crate) async fn listing(&mut self, place: Place) -> Result<Vec<(String, Uuid)>, Problem> {
+        sqlx::query_as(
+            "SELECT href,etag FROM cards
+             WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2
+             ORDER BY href LIMIT $3",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(place.column())
+        .bind(MOST_CARDS + 1)
+        .fetch_all(self.tx.conn())
+        .await
+        .map_err(database_error)
     }
 }

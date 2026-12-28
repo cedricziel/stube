@@ -1,7 +1,7 @@
 mod contribute;
 mod write;
 use crate::{
-    details, photo,
+    Place, books, details, photo,
     summaries::{self, Summary},
 };
 use axum::{
@@ -32,21 +32,22 @@ struct Search {
     page: PageRequest,
     #[serde(default)]
     q: String,
+    book: Option<String>,
 }
 
 pub(crate) fn missing() -> Problem {
     Problem::core(CoreProblem::NotFound)
 }
 
-fn item(href: &str, revision: Uuid, summary: &Summary) -> Value {
-    json!({"href":href,"revision":revision,"name":summary.name,"sort_name":summary.sort_name,"phone":summary.phones.first(),
+fn item(place: Place, href: &str, revision: Uuid, summary: &Summary) -> Value {
+    json!({"href":href,"book":place.global(),"revision":revision,"name":summary.name,"sort_name":summary.sort_name,"phone":summary.phones.first(),
         "phones":summary.phones,"emails":summary.emails,"company":summary.company,"has_photo":summary.has_photo})
 }
 
 async fn directory(ctx: &ModuleCtx, p: &Principal, search: Search) -> Result<Page<Value>, Problem> {
     const OP: &str = "contacts_list_cards";
     // Access comes before a problem with the question.
-    let mut rows = summaries::find(ctx, p, &search.q).await?;
+    let (place, mut rows) = summaries::find(ctx, p, search.book.as_deref(), &search.q).await?;
     if search.q.chars().count() > LONGEST_SEARCH {
         return Err(Problem::validation([FieldError::new(
             "/q",
@@ -73,7 +74,7 @@ async fn directory(ctx: &ModuleCtx, p: &Principal, search: Search) -> Result<Pag
         .transpose()?;
     let items = rows
         .iter()
-        .map(|row| item(&row.href, row.revision, &row.summary))
+        .map(|row| item(place, &row.href, row.revision, &row.summary))
         .collect();
     Ok(Page { items, next_cursor })
 }
@@ -92,12 +93,16 @@ async fn list(
         .map(Json)
 }
 
-/// The name of the contact that a tool changes. Who may not read it, and who names none,
-/// gets back the place that they sent.
+/// The book of the contact that a tool changes and who sees it, then its name. The name comes
+/// last, so that it cannot stand in for the rest. Who may not read it, and who names none, gets
+/// back only the name that they sent.
 pub(super) async fn target(ctx: &ModuleCtx, p: &Principal, args: &Value) -> Option<String> {
     let href = args["card"].as_str().or_else(|| args["href"].as_str())?;
-    let name = details::name_of(ctx, p, href).await;
-    Some(name.unwrap_or_else(|| href.to_owned()))
+    let found = details::name_of(ctx, p, args["book"].as_str(), href).await;
+    Some(found.map_or_else(
+        || href.to_owned(),
+        |(place, name)| format!("{}: {name}", place.words()),
+    ))
 }
 
 pub(super) async fn call(
@@ -111,14 +116,16 @@ pub(super) async fn call(
             let search = serde_json::from_value(args).map_err(|e| invalid(&e))?;
             Ok(json!(directory(ctx, call.principal(), search).await?))
         }
+        "list_books" => books::call(ctx, call.principal()).await,
         "get_card" => details::call(ctx, call.principal(), &args).await,
         _ => write::tool(ctx, call, action, args).await,
     }
 }
 
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
-    let item = json!({"type":"object","required":["href","revision","name","sort_name","phone","phones","emails","company","has_photo"],"properties":{
-        "href":{"type":"string"},"revision":{"type":"string","format":"uuid"},"name":{"type":"string"},
+    let item = json!({"type":"object","required":["href","book","revision","name","sort_name","phone","phones","emails","company","has_photo"],"properties":{
+        "href":{"type":"string","description":"The contact's name in its book"},
+        "book":{"type":"string","description":"The global ID of the address book that the contact is in"},"revision":{"type":"string","format":"uuid"},"name":{"type":"string"},
         "sort_name":{"type":"string","description":"The name without its title. The list is in this order"},
         "phone":{"type":["string","null"],"description":"The first of phones"},
         "phones":{"type":"array","items":{"type":"string"}},"emails":{"type":"array","items":{"type":"string"}},
@@ -126,22 +133,26 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     contribute::contribute(out, &item)?;
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
     let query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"},
-        "q":{"type":"string","maxLength":LONGEST_SEARCH,"description":"Finds this in names, numbers, emails and companies. A number is found however it is written"}}});
+        "q":{"type":"string","maxLength":LONGEST_SEARCH,"description":"Finds this in names, numbers, emails and companies. A number is found however it is written"},
+        "book":{"type":"string","description":"The global ID of the address book, from contacts_list_books. Without it, the shared book"}}});
     let op=serde_json::from_value(json!({"operationId":"listSharedContacts","tags":["contacts"],"parameters":[
         {"in":"query","required":false,"name":"cursor","schema":query["properties"]["cursor"]},
         {"in":"query","required":false,"name":"limit","schema":query["properties"]["limit"]},
-        {"in":"query","required":false,"name":"q","schema":query["properties"]["q"]}],
-        "responses":{"200":{"description":"Shared contacts by name","content":{"application/json":{"schema":page}}}}}))
+        {"in":"query","required":false,"name":"q","schema":query["properties"]["q"]},
+        {"in":"query","required":false,"name":"book","schema":query["properties"]["book"]}],
+        "responses":{"200":{"description":"The contacts of one address book by name","content":{"application/json":{"schema":page}}}}}))
         .map_err(|e|ModuleError(e.to_string()))?;
     out.add(RouteSpec::new(1, Method::GET, PATH, get(list), op));
+    out.add(books::route());
+    out.add(books::tool().map_err(|e| ModuleError(e.to_string()))?);
     out.add(details::route());
     out.add(photo::route());
     out.add(details::tool().map_err(|e| ModuleError(e.to_string()))?);
     out.add(
         ToolSpec::builder(
             "list_cards",
-            "Shared contacts",
-            "List household contacts by name, or find them with q by any name, number, email or company. Pass next_cursor as cursor to continue. contacts_get_card reads a whole contact.",
+            "Contacts",
+            "List the contacts of one address book by name, or find them with q by any name, number, email or company. Without book, it reads the household's shared one; contacts_list_books names the person's private one. Pass next_cursor as cursor to continue. contacts_get_card reads a whole contact.",
         )
         .input_schema(query)
         .output_schema(page)

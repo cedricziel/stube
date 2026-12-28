@@ -1815,9 +1815,60 @@ class ContactAddressChange {
   };
 }
 
+/// An address book that the caller can read.
+class ContactBook {
+  const ContactBook({required this.id, required this.kind});
+
+  factory ContactBook.fromJson(Map<String, dynamic> json) => ContactBook(
+    id: json['id'] as String,
+    kind: ContactBookKind.fromJson(json['kind'] as String),
+  );
+
+  final String id;
+  final ContactBookKind kind;
+  Map<String, dynamic> toJson() => {'id': id, 'kind': kind.toJson()};
+}
+
+/// Who an address book is for.
+enum ContactBookKind {
+  shared('shared'),
+  private('private');
+
+  const ContactBookKind(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static ContactBookKind fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown ContactBookKind: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// The address books that the caller can read.
+class ContactBooks {
+  const ContactBooks({required this.items});
+
+  factory ContactBooks.fromJson(Map<String, dynamic> json) => ContactBooks(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => ContactBook.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<ContactBook> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// A whole contact in one revision.
 class ContactCard {
   const ContactCard({
+    required this.book,
     required this.contact,
     required this.href,
     required this.revision,
@@ -1825,17 +1876,20 @@ class ContactCard {
   });
 
   factory ContactCard.fromJson(Map<String, dynamic> json) => ContactCard(
+    book: json['book'] as String,
     contact: ContactFields.fromJson(json['contact'] as Map<String, dynamic>),
     href: json['href'] as String,
     revision: json['revision'] as String,
     etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
+  final String book;
   final ContactFields contact;
   final String href;
   final String revision;
   final String? etag;
   Map<String, dynamic> toJson() => {
+    'book': book,
     'contact': contact.toJson(),
     'href': href,
     'revision': revision,
@@ -2027,6 +2081,7 @@ class ContactCreate {
   const ContactCreate({
     this.addresses,
     this.birthday,
+    required this.book,
     this.company,
     this.emails,
     this.firstName,
@@ -2052,6 +2107,7 @@ class ContactCreate {
               )
               .toList(),
     birthday: json['birthday'] == null ? null : json['birthday'] as String,
+    book: json['book'] as String,
     company: json['company'] == null ? null : json['company'] as String,
     emails: json['emails'] == null
         ? null
@@ -2085,6 +2141,7 @@ class ContactCreate {
 
   final List<ContactAddressChange>? addresses;
   final String? birthday;
+  final String book;
   final String? company;
   final List<ContactEntryChange>? emails;
   final String? firstName;
@@ -2102,6 +2159,7 @@ class ContactCreate {
     if (addresses != null)
       'addresses': addresses!.map((item) => item.toJson()).toList(),
     if (birthday != null) 'birthday': birthday!,
+    'book': book,
     if (company != null) 'company': company!,
     if (emails != null) 'emails': emails!.map((item) => item.toJson()).toList(),
     if (firstName != null) 'first_name': firstName!,

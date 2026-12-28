@@ -11,11 +11,13 @@
   } from "@stube/ui";
   import {
     base,
+    books,
     denied,
     photoOf,
     problemOf,
     request,
     signedOut,
+    type Book,
     type Card,
     type Row,
   } from "./api.ts";
@@ -33,6 +35,8 @@
 
   let rows = $state.raw<Row[]>();
   let cursor = $state.raw<string | null>(null);
+  /** The address books that this person can use. */
+  let places = $state.raw<Book[]>();
   let query = $state("");
   /** The search that `rows` answers. */
   let shown = $state("");
@@ -68,6 +72,7 @@
     generation++;
     clearTimeout(timer);
     rows = undefined;
+    places = undefined;
     cursor = null;
     query = "";
     shown = "";
@@ -101,6 +106,9 @@
     loading = true;
     version++;
     try {
+      const mine = books(ctx);
+      // The list may fail first. Then nobody waits for this one.
+      mine.catch(() => undefined);
       const found: Row[] = [];
       let after: string | null = null;
       do {
@@ -109,6 +117,9 @@
         found.push(...next.items);
         after = next.next_cursor;
       } while (after && found.length < wanted);
+      const all = await mine;
+      if (current !== generation) return;
+      places = all;
       rows = found;
       cursor = after;
       shown = q;
@@ -339,7 +350,11 @@
         <header>
           <h2>Contacts</h2>
           <span data-new>
-            <Button variant="primary" onclick={() => void openForm()}>
+            <Button
+              variant="primary"
+              disabled={!places}
+              onclick={() => void openForm()}
+            >
               New contact
             </Button>
           </span>
@@ -412,6 +427,7 @@
               bind:this={view}
               {ctx}
               card={form.card}
+              places={places ?? []}
               route={form.route}
               lost={out}
               done={(result: Result, about?: string | ProblemError) =>
