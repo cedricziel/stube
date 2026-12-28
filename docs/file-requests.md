@@ -56,6 +56,10 @@ they should not change each other's details either.
 
 ## Music from guests
 
+A song from a guest joins the album that its tags name, also when your own songs of that
+album are in another folder. It adds itself to the list and changes nothing else about your
+album or its artist.
+
 A cover or an artist picture from a guest counts only for music sent through the same link.
 Your own albums and artists keep their pictures. To use a cover that a guest sent, upload it
 yourself in its place.

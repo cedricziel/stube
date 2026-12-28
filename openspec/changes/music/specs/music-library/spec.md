@@ -182,6 +182,35 @@ Tracks SHALL be grouped into albums by MusicBrainz release id when present, else
 - **WHEN** `CD1/` and `CD2/` hold tracks with the same album title and album artist
 - **THEN** the library lists one album with two discs
 
+### Requirement: Tracks from an upload link join an album
+
+A track that came through an upload link SHALL join the album its tags name and count in its number of tracks and duration. While the album has a live track through no link, it SHALL change nothing else the album or its artists show, such as titles, dates, genres, artists and disc names. An album with tracks from several links only SHALL show what the tracks of the oldest link say. A track with an unknown writer SHALL count as one through no link.
+
+#### Scenario: Guest's track with the tags of a household album
+
+- **WHEN** a guest who may only upload sends a track to another folder whose tags name an album of the household, with another spelling, year, genre and disc name
+- **THEN** the album lists one track more, and its title, year, artists and disc names stay as they were
+
+#### Scenario: Guest's track with the album's release id
+
+- **WHEN** a guest's track carries the MusicBrainz release id of a household album, another title and a compilation flag
+- **THEN** the album keeps its title and album artist and is no compilation
+
+#### Scenario: Guest credits a household artist
+
+- **WHEN** a guest sends another album whose album artist is an artist of the household in other capitals and with a MusicBrainz artist id
+- **THEN** the album appears under that artist, and the artist keeps its name and has no identifier
+
+#### Scenario: Guest had the album first
+
+- **WHEN** a guest sent an album and the household then adds a track of it
+- **THEN** the album shows what the household's track says
+
+#### Scenario: Guest reads no album
+
+- **WHEN** a guest with an upload link requests the album that the track joined
+- **THEN** the request is refused
+
 ### Requirement: Compilations
 
 An album SHALL be a compilation when a track carries a compilation flag, its MusicBrainz release type contains `compilation`, its album artist is in `various_artists_names`, or it is grouped by folder and its tracks have different artists and no album artist. Compilations SHALL have the synthetic artist `Various Artists` as album artist and SHALL appear under each track artist.

@@ -188,6 +188,20 @@ impl World {
         .await
         .unwrap()
     }
+
+    /// The album `id` as the owner's app shows it, without its tracks: their number, and the rest.
+    async fn album(&self, id: Uuid) -> (Value, Value) {
+        self.settled().await;
+        let path = format!("/api/music/v1/albums/stube:music:album:{id}");
+        let read = self.f.rest(&self.owner, "GET", &path, None);
+        assert_eq!(read.status, 200, "{}", read.text);
+        let mut album = read.body;
+        album["duration_ms"].take();
+        for disc in album["discs"].as_array_mut().unwrap() {
+            disc["tracks"].take();
+        }
+        (album["track_count"].take(), album)
+    }
 }
 
 fn local(id: &str) -> &str {
@@ -237,6 +251,7 @@ async fn files_from_an_upload_link_change_only_the_albums_they_came_with() {
     a_cover_changes_no_album_it_did_not_come_with(&w).await;
     songs_and_a_cover_through_one_link_make_an_album(&w).await;
     the_owners_song_comes_back_from_the_trash(&w).await;
+    a_song_joins_an_album_and_changes_nothing_else(&w).await;
     w.f.stop().await;
 }
 
@@ -335,4 +350,56 @@ async fn the_owners_song_comes_back_from_the_trash(w: &World) {
         w.call("POST", &restore, json!({}), 200);
         assert_eq!(w.cover("Back").await, Some(OURS), "{trashed} restored");
     }
+}
+
+async fn a_song_joins_an_album_and_changes_nothing_else(w: &World) {
+    let ours = song(&[
+        "ALBUM=Songs",
+        "ALBUMARTIST=Duo",
+        "DATE=2001",
+        "TRACKNUMBER=2",
+    ]);
+    let theirs = song(&[
+        "ALBUM=SONGS",
+        "ALBUMARTIST=DUO",
+        "DATE=1950",
+        "TRACKNUMBER=1",
+        "DISCSUBTITLE=Theirs",
+        "COMPILATION=1",
+    ]);
+    w.folder("Songs");
+    w.dav("Songs/two.flac", &ours);
+    let mut admin = w.settled().await;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM m_music.albums WHERE title = 'Songs'")
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    let (_, before) = w.album(id).await;
+    assert_eq!(before["title"], "Songs");
+
+    // Another folder is enough: the tags name the album.
+    let inbox = w.folder("Inbox");
+    let link = w.link(&inbox);
+    w.submit(&link, &inbox, "one.flac", &theirs);
+    assert_eq!(w.album(id).await, (json!(2), before.clone()), "sent");
+    let path = format!("/api/music/v1/albums/stube:music:album:{id}");
+    let refused = w.f.rest(&link, "GET", &path, None);
+    assert!(
+        matches!(refused.status, 401 | 403 | 404),
+        "a guest reads no album: {}",
+        refused.text
+    );
+
+    let sent = w.file(&inbox, "one.flac");
+    w.call("PATCH", &node(&sent), json!({"name": "0.flac"}), 200);
+    assert_eq!(w.album(id).await, (json!(2), before.clone()), "renamed");
+    let copy = json!({"parent": w.home, "name": "Copy"});
+    w.call("POST", &format!("{}/copy", node(&inbox)), copy, 201);
+    assert_eq!(w.album(id).await, (json!(3), before.clone()), "copied");
+    let trashed = w.f.rest(&w.owner, "DELETE", &node(&sent), None);
+    assert_eq!(trashed.status, 204, "{}", trashed.text);
+    assert_eq!(w.album(id).await, (json!(2), before.clone()), "trashed");
+    let restore = format!("/api/files/v1/trash/{}/restore", local(&sent));
+    w.call("POST", &restore, json!({}), 200);
+    assert_eq!(w.album(id).await, (json!(3), before), "restored");
 }

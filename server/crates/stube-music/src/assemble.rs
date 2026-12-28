@@ -1,5 +1,6 @@
 //! Album and artist identity assembled from indexed track metadata.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
@@ -170,6 +171,7 @@ struct ArtistCredit {
 struct Track {
     id: Uuid,
     live: bool,
+    link: Option<Uuid>,
     folder_path: String,
     album: String,
     album_sort: String,
@@ -208,6 +210,8 @@ struct AlbumPlan {
     track_count: i32,
     tracks: Vec<Track>,
     album_artists: Vec<ArtistCredit>,
+    /// The origin whose tracks gave everything above but the counts.
+    leading: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,16 +243,15 @@ async fn refresh(
     let tracks = load_tracks(tx, config).await?;
     let previous_tracks = reset_track_assignments(tx).await?;
     let plans = album_plans(tracks, config);
-    let mut artist_cache = HashMap::new();
+    let artists = ensure_artists(ctx, tx, &plans).await?;
     let mut new_relations = BTreeSet::new();
     for plan in plans {
         persist_album(
             ctx,
             tx,
             &plan,
-            config,
             &previous_tracks,
-            &mut artist_cache,
+            &artists,
             &mut new_relations,
         )
         .await?;
@@ -328,8 +331,8 @@ async fn load_tracks(
     tx: &mut HouseholdTx,
     config: &crate::config::MusicConfig,
 ) -> Result<Vec<Track>, ()> {
-    let rows = sqlx::query_as::<_, (Uuid, bool, String, Option<i32>, Vec<String>, String)>(
-        "SELECT id, trashed_at IS NULL, folder_path, duration_ms, genres, tag_metadata::text \
+    let rows = sqlx::query_as::<_, (Uuid, bool, Option<Uuid>, String, Option<i32>, Vec<String>, String)>(
+        "SELECT id, trashed_at IS NULL, link_id, folder_path, duration_ms, genres, tag_metadata::text \
          FROM m_music.tracks WHERE household_id=core.current_household() \
            AND (state <> 'pending' OR tag_metadata <> '{}'::jsonb) ORDER BY id",
     )
@@ -338,17 +341,20 @@ async fn load_tracks(
     .map_err(|_| ())?;
     Ok(rows
         .into_iter()
-        .map(|(id, live, folder, duration, genres, metadata)| {
+        .map(|(id, live, link, folder, duration, genres, metadata)| {
             let metadata = serde_json::from_str::<TagMetadata>(&metadata).unwrap_or_default();
-            track_from_metadata(
-                id,
-                live,
-                folder,
-                duration.unwrap_or_default(),
-                genres,
-                metadata,
-                config,
-            )
+            Track {
+                link,
+                ..track_from_metadata(
+                    id,
+                    live,
+                    folder,
+                    duration.unwrap_or_default(),
+                    genres,
+                    metadata,
+                    config,
+                )
+            }
         })
         .collect())
 }
@@ -420,23 +426,13 @@ fn track_from_metadata(
     } else {
         album_artists
     };
-    let album_key = if let Some(mbid) = release_mbid {
-        format!("mb:{mbid}")
-    } else if !album_artists.is_empty() {
-        format!(
-            "tag:{}|{}",
-            album_artists
-                .iter()
-                .map(artist_identity)
-                .collect::<Vec<_>>()
-                .join("|"),
-            crate::normalise::key(&album)
-        )
-    } else if compilation {
-        format!("tag:various artists|{}", crate::normalise::key(&album))
-    } else {
-        format!("dir:{folder_path}|{}", crate::normalise::key(&album))
-    };
+    let album_key = album_key(
+        release_mbid,
+        &album_artists,
+        compilation,
+        &folder_path,
+        &album,
+    );
     let album_sort = metadata
         .album_sort
         .filter(|value| !value.trim().is_empty())
@@ -444,6 +440,7 @@ fn track_from_metadata(
     Track {
         id,
         live,
+        link: None,
         folder_path,
         album,
         album_sort,
@@ -461,6 +458,32 @@ fn track_from_metadata(
         album_artists,
         composers,
         compilation,
+    }
+}
+
+fn album_key(
+    release_mbid: Option<Uuid>,
+    album_artists: &[ArtistCredit],
+    compilation: bool,
+    folder_path: &str,
+    album: &str,
+) -> String {
+    if let Some(mbid) = release_mbid {
+        format!("mb:{mbid}")
+    } else if !album_artists.is_empty() {
+        format!(
+            "tag:{}|{}",
+            album_artists
+                .iter()
+                .map(artist_identity)
+                .collect::<Vec<_>>()
+                .join("|"),
+            crate::normalise::key(album)
+        )
+    } else if compilation {
+        format!("tag:various artists|{}", crate::normalise::key(album))
+    } else {
+        format!("dir:{folder_path}|{}", crate::normalise::key(album))
     }
 }
 
@@ -577,15 +600,25 @@ fn album_plans(tracks: Vec<Track>, config: &crate::config::MusicConfig) -> Vec<A
 }
 
 fn album_plan(key: String, tracks: Vec<Track>, config: &crate::config::MusicConfig) -> AlbumPlan {
+    // Trashed tracks decide only an album that has no live one.
+    let some_live = tracks.iter().any(|track| track.live);
+    let leading = crate::origin::leading(
+        tracks
+            .iter()
+            .filter(|track| track.live || !some_live)
+            .map(|track| track.link),
+    );
+    let deciding: Vec<_> = tracks
+        .iter()
+        .filter(|track| track.link == leading)
+        .collect();
     let mut unique_artists = BTreeMap::<String, ArtistCredit>::new();
     let mut explicit_album_artists = BTreeMap::<String, ArtistCredit>::new();
     let mut genres = BTreeSet::new();
     let mut release_types = BTreeSet::new();
     let mut labels = BTreeSet::new();
     let mut compilation = false;
-    let mut duration_ms = 0_i64;
-    let mut track_count = 0_i32;
-    for track in &tracks {
+    for track in &deciding {
         for artist in &track.artists {
             unique_artists.insert(artist_identity(artist), artist.clone());
         }
@@ -596,10 +629,14 @@ fn album_plan(key: String, tracks: Vec<Track>, config: &crate::config::MusicConf
         labels.extend(track.labels.iter().cloned());
         compilation |= track.compilation;
         if track.live {
-            track_count = track_count.saturating_add(1);
             genres.extend(track.genres.iter().cloned());
-            duration_ms += i64::from(track.duration_ms);
         }
+    }
+    let mut duration_ms = 0_i64;
+    let mut track_count = 0_i32;
+    for track in tracks.iter().filter(|track| track.live) {
+        track_count = track_count.saturating_add(1);
+        duration_ms += i64::from(track.duration_ms);
     }
     compilation |= explicit_album_artists
         .values()
@@ -619,13 +656,13 @@ fn album_plan(key: String, tracks: Vec<Track>, config: &crate::config::MusicConf
     } else {
         unique_artists.into_values().collect()
     };
-    let first = &tracks[0];
+    let first = deciding[0];
     AlbumPlan {
         key,
         title: first.album.clone(),
         sort_title: first.album_sort.clone(),
         title_key: crate::normalise::key(&first.album),
-        folder_path: tracks
+        folder_path: deciding
             .iter()
             .map(|track| track.folder_path.as_str())
             .min()
@@ -633,15 +670,18 @@ fn album_plan(key: String, tracks: Vec<Track>, config: &crate::config::MusicConf
             .to_owned(),
         release_mbid: first.release_mbid,
         release_group_mbid: first.release_group_mbid,
-        year: tracks.iter().find_map(|track| track.year),
-        release_date: tracks.iter().find_map(|track| track.release_date.clone()),
-        original_date: tracks.iter().find_map(|track| track.original_date.clone()),
+        year: deciding.iter().find_map(|track| track.year),
+        release_date: deciding.iter().find_map(|track| track.release_date.clone()),
+        original_date: deciding
+            .iter()
+            .find_map(|track| track.original_date.clone()),
         compilation,
         release_types: release_types.into_iter().collect(),
         labels: labels.into_iter().collect(),
         genres: genres.into_iter().collect(),
         duration_ms,
         track_count,
+        leading,
         tracks,
         album_artists,
     }
@@ -704,9 +744,8 @@ async fn persist_album(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     plan: &AlbumPlan,
-    config: &crate::config::MusicConfig,
     previous_tracks: &HashMap<Uuid, PreviousTrack>,
-    artist_cache: &mut HashMap<String, Uuid>,
+    artists: &HashMap<String, Uuid>,
     relations: &mut BTreeSet<TupleKey>,
 ) -> Result<(), ()> {
     let old_album_id = sqlx::query_scalar::<_, Uuid>(
@@ -731,7 +770,7 @@ async fn persist_album(
     };
     let mut album_artist_ids = Vec::with_capacity(plan.album_artists.len());
     for artist in &plan.album_artists {
-        album_artist_ids.push(ensure_artist(ctx, tx, artist_cache, artist).await?);
+        album_artist_ids.push(ensured(artists, artist)?);
     }
     let new_album_artists: Vec<_> = album_artist_ids
         .iter()
@@ -772,8 +811,7 @@ async fn persist_album(
             track,
             album_id,
             previous_tracks,
-            config,
-            artist_cache,
+            artists,
             relations,
         )
         .await?;
@@ -856,8 +894,7 @@ async fn persist_plan_track(
     track: &Track,
     album_id: Uuid,
     previous_tracks: &HashMap<Uuid, PreviousTrack>,
-    config: &crate::config::MusicConfig,
-    artist_cache: &mut HashMap<String, Uuid>,
+    artists: &HashMap<String, Uuid>,
     relations: &mut BTreeSet<TupleKey>,
 ) -> Result<(), ()> {
     let previous = previous_tracks.get(&track.id);
@@ -878,11 +915,11 @@ async fn persist_plan_track(
     if track.live {
         relations.insert(relation("music/album", album_id, track.id));
         for artist in &plan.album_artists {
-            let artist_id = ensure_artist(ctx, tx, artist_cache, artist).await?;
+            let artist_id = ensured(artists, artist)?;
             relations.insert(relation("music/artist", artist_id, track.id));
         }
     }
-    persist_track_credits(ctx, tx, track, album_id, config, artist_cache, relations).await?;
+    persist_track_credits(tx, track, artists, relations).await?;
     if track.live && changed {
         crate::events::publish_track(ctx, tx, crate::events::TRACK_UPDATED, track.id, revision)
             .await
@@ -909,17 +946,14 @@ fn track_credits(track: &Track) -> Vec<TrackCredit> {
 }
 
 async fn persist_track_credits(
-    ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     track: &Track,
-    _album_id: Uuid,
-    _config: &crate::config::MusicConfig,
-    artist_cache: &mut HashMap<String, Uuid>,
+    artists: &HashMap<String, Uuid>,
     relations: &mut BTreeSet<TupleKey>,
 ) -> Result<(), ()> {
-    for (role, artists) in [("artist", &track.artists), ("composer", &track.composers)] {
-        for (position, artist) in artists.iter().enumerate() {
-            let artist_id = ensure_artist(ctx, tx, artist_cache, artist).await?;
+    for (role, credits) in [("artist", &track.artists), ("composer", &track.composers)] {
+        for (position, artist) in credits.iter().enumerate() {
+            let artist_id = ensured(artists, artist)?;
             sqlx::query(
                 "INSERT INTO m_music.track_artists (household_id,track_id,role,position,artist_id,credited_name) \
                  VALUES (core.current_household(),$1,$2,$3,$4,$5)",
@@ -940,19 +974,50 @@ async fn persist_track_credits(
     Ok(())
 }
 
+/// Creates or updates the artist of every credit and returns their IDs by identity.
+///
+/// The first credit of an artist names it. Those of the household come first, then those of
+/// each link from the oldest, so that no guest renames an artist the household has.
+async fn ensure_artists(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    plans: &[AlbumPlan],
+) -> Result<HashMap<String, Uuid>, ()> {
+    let mut credits = Vec::new();
+    for plan in plans {
+        credits.extend(
+            plan.album_artists
+                .iter()
+                .map(|artist| (plan.leading, artist)),
+        );
+        for track in &plan.tracks {
+            let artists = track.artists.iter().chain(&track.composers);
+            credits.extend(artists.map(|artist| (track.link, artist)));
+        }
+    }
+    credits.sort_by_key(|(link, _)| *link);
+    let mut ids = HashMap::new();
+    let mut named_by = HashMap::new();
+    for (link, artist) in credits {
+        let identity = artist_identity(artist);
+        if let Entry::Vacant(entry) = ids.entry(identity) {
+            entry.insert(ensure_artist(ctx, tx, &mut named_by, link, artist).await?);
+        }
+    }
+    Ok(ids)
+}
+
+fn ensured(artists: &HashMap<String, Uuid>, artist: &ArtistCredit) -> Result<Uuid, ()> {
+    artists.get(&artist_identity(artist)).copied().ok_or(())
+}
+
 async fn ensure_artist(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    cache: &mut HashMap<String, Uuid>,
+    named_by: &mut HashMap<Uuid, Option<Uuid>>,
+    link: Option<Uuid>,
     artist: &ArtistCredit,
 ) -> Result<Uuid, ()> {
-    let identity = artist.mbid.map_or_else(
-        || format!("name:{}", artist.name_key),
-        |id| format!("mbid:{id}"),
-    );
-    if let Some(id) = cache.get(&identity) {
-        return Ok(*id);
-    }
     let existing = if let Some(mbid) = artist.mbid {
         sqlx::query_scalar::<_, Uuid>(
             "SELECT id FROM m_music.artists WHERE household_id=core.current_household() AND mbid=$1",
@@ -982,6 +1047,10 @@ async fn ensure_artist(
         .map_err(|_| ())?
     };
     let id = existing.unwrap_or_else(Uuid::now_v7);
+    // The same name with a MusicBrainz ID from another origin is this artist, as it stands.
+    if *named_by.entry(id).or_insert(link) != link {
+        return Ok(id);
+    }
     let changed = sqlx::query_as::<_, (i64, bool)>(
         "INSERT INTO m_music.artists (household_id,id,name,sort_name,name_key,mbid,kind) \
          VALUES (core.current_household(),$1,$2,$3,$4,$5,$6) \
@@ -1012,7 +1081,6 @@ async fn ensure_artist(
             .await
             .map_err(|_| ())?;
     }
-    cache.insert(identity, id);
     Ok(id)
 }
 
@@ -1080,7 +1148,7 @@ fn error_code(slug: &'static str) -> ErrorCode {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
     use stube_db::testing::TestDb;
     use stube_sdk::db::sqlx;
     use stube_sdk::jobs::JobOutcome;
@@ -1575,5 +1643,227 @@ mod tests {
         let albums = album_rows(&fixture).await;
         assert_eq!(albums.len(), 20);
         assert_eq!(albums.iter().map(|album| album.4).sum::<i64>(), 500);
+    }
+
+    /// Global IDs take a version 7 UUID only.
+    const FIRST_ID: u128 = 0x0190_0000_0000_7000_8000_0000_0000_0000;
+    const GUEST: Option<Uuid> = Some(Uuid::from_u128(1));
+    const OTHER_GUEST: Option<Uuid> = Some(Uuid::from_u128(2));
+    const RELEASE: &str = "33333333-3333-4333-8333-333333333333";
+
+    /// A live track with these tags. A lower `id` comes first wherever the order decides.
+    async fn sent(fixture: &Fixture, id: u128, folder: &str, link: Option<Uuid>, tags: Value) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.tracks \
+             (household_id,id,file_id,file_version,space_id,folder_id,size,mime,folder_path, \
+              file_name,state,title,sort_title,title_key,duration_ms,genres,tag_metadata,link_id) \
+             SELECT core.current_household(),$1,$1,1,$1,$1,48,'audio/flac',$2,'song.flac', \
+                    'indexed','Song','Song','song',1000, \
+                    ARRAY(SELECT jsonb_array_elements_text($3::jsonb->'genres')),$3,$4",
+        )
+        .bind(Uuid::from_u128(FIRST_ID + id))
+        .bind(folder)
+        .bind(tags)
+        .bind(link)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Every album as clients show it, without what a further track adds: count and duration.
+    async fn shown(fixture: &Fixture) -> Vec<Value> {
+        assert!(matches!(refresh(fixture).await, JobOutcome::Done));
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let albums = sqlx::query_scalar(
+            "SELECT to_jsonb(a) - ARRAY['household_id','revision','created_at','updated_at', \
+                                        'track_count','duration_ms','artwork_id'] \
+                    || jsonb_build_object('artists', (SELECT jsonb_agg( \
+                         jsonb_build_array(ar.id, ar.name, ar.sort_name, ar.mbid, ar.kind) \
+                         ORDER BY aa.position) \
+                       FROM m_music.album_artists aa JOIN m_music.artists ar \
+                         ON ar.household_id=aa.household_id AND ar.id=aa.artist_id \
+                       WHERE aa.household_id=a.household_id AND aa.album_id=a.id)) \
+             FROM m_music.albums a WHERE a.household_id=core.current_household() ORDER BY album_key",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        albums
+    }
+
+    async fn counts(fixture: &Fixture) -> Vec<(i32, i64)> {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let counts = sqlx::query_as(
+            "SELECT track_count, duration_ms FROM m_music.albums \
+             WHERE household_id=core.current_household() ORDER BY album_key",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        counts
+    }
+
+    /// The household's tags and a guest's that lead to the same album, by each kind of key.
+    fn same_album() -> [(&'static str, Value, Value); 3] {
+        [
+            (
+                "release id",
+                json!({"mbid_release": RELEASE, "album": "Songs", "album_artists": ["Band"],
+                       "artists": ["Band"], "genres": ["Rock"]}),
+                json!({"mbid_release": RELEASE, "album": "Noise", "album_artists": ["Other"],
+                       "artists": ["Other"], "genres": ["Pop"], "compilation": true,
+                       "mbid_release_group": OTHER_ID, "year": "1950", "release_date": "1950",
+                       "original_date": "1949", "release_types": ["live"], "labels": ["Fake"]}),
+            ),
+            (
+                "album artist",
+                json!({"album": "Songs", "album_artists": ["Band"], "artists": ["Band"],
+                       "year": "2001", "genres": ["Rock"], "labels": ["Real"]}),
+                json!({"album": "SONGS", "album_sort": "Aaa", "album_artists": ["BAND"],
+                       "album_artist_sorts": ["Aaa"], "artists": ["BAND"], "year": "1950",
+                       "original_date": "1949", "release_types": ["live"], "labels": ["Fake"],
+                       "genres": ["Pop"]}),
+            ),
+            (
+                "folder",
+                json!({"album": "Songs", "artists": ["Band"], "genres": []}),
+                json!({"album": "songs", "artists": ["Other"], "genres": ["Pop"], "year": "1950"}),
+            ),
+        ]
+    }
+
+    const OTHER_ID: &str = "44444444-4444-4444-8444-444444444444";
+
+    #[tokio::test]
+    async fn a_track_from_a_link_joins_the_households_album_and_changes_nothing_else() {
+        for (key, ours, theirs) in same_album() {
+            let fixture = fixture().await;
+            sent(&fixture, 20, "Songs", None, ours).await;
+            let before = shown(&fixture).await;
+            assert_eq!(before.len(), 1, "{key}");
+
+            let folder = if key == "folder" { "Songs" } else { "A" };
+            sent(&fixture, 10, folder, GUEST, theirs.clone()).await;
+
+            assert_eq!(shown(&fixture).await, before, "{key}");
+            assert_eq!(
+                counts(&fixture).await,
+                [(2, 2000)],
+                "{key}: the track is there"
+            );
+            assert_eq!(shown(&fixture).await, before, "{key}: again");
+        }
+    }
+
+    /// Also a rule about who came first: the guest's album becomes the household's.
+    #[tokio::test]
+    async fn the_household_decides_an_album_a_guest_had_first() {
+        for (key, ours, theirs) in same_album() {
+            let alone = fixture().await;
+            sent(&alone, 20, "Songs", None, ours.clone()).await;
+            let mut expected = shown(&alone).await;
+
+            let fixture = fixture().await;
+            sent(&fixture, 10, "Songs", GUEST, theirs).await;
+            shown(&fixture).await;
+            sent(&fixture, 20, "Songs", None, ours).await;
+            let mut both = shown(&fixture).await;
+            for album in expected.iter_mut().chain(&mut both) {
+                album["id"].take();
+                for artist in album["artists"].as_array_mut().unwrap() {
+                    artist[0].take();
+                }
+            }
+            assert_eq!(both, expected, "{key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn tracks_through_one_link_decide_their_own_album() {
+        let tags = |artist: &str, year: Option<&str>| json!({"album": "Party", "artists": [artist], "year": year, "genres": [artist]});
+        let fixture = fixture().await;
+        sent(&fixture, 10, "Party", GUEST, tags("One", None)).await;
+        sent(&fixture, 11, "Party", GUEST, tags("Two", Some("2020"))).await;
+        let before = shown(&fixture).await;
+        assert_eq!(before[0]["compilation"], true);
+        assert_eq!(before[0]["year"], 2020);
+        assert_eq!(before[0]["genres"], json!(["One", "Two"]));
+
+        // The older link decides, whichever track has the lower id.
+        sent(
+            &fixture,
+            5,
+            "Party",
+            OTHER_GUEST,
+            tags("Three", Some("1950")),
+        )
+        .await;
+        assert_eq!(shown(&fixture).await, before);
+    }
+
+    /// As before the update, where nobody knows who wrote a file.
+    #[tokio::test]
+    async fn tracks_with_an_unknown_writer_all_decide() {
+        let (_, ours, theirs) = same_album().into_iter().next().unwrap();
+        let fixture = fixture().await;
+        sent(&fixture, 20, "Songs", None, ours).await;
+        sent(&fixture, 10, "Songs", None, theirs).await;
+        let album = &shown(&fixture).await[0];
+        assert_eq!(album["title"], "Noise");
+        assert_eq!(album["compilation"], true);
+        assert_eq!(album["genres"], json!(["Pop", "Rock"]));
+    }
+
+    #[tokio::test]
+    async fn a_trashed_track_leaves_the_album_to_the_live_ones() {
+        let (_, ours, theirs) = same_album().into_iter().next().unwrap();
+        let fixture = fixture().await;
+        sent(&fixture, 20, "Songs", None, ours).await;
+        sent(&fixture, 10, "Songs", GUEST, theirs).await;
+        for (trash, title) in [(true, "Noise"), (false, "Songs")] {
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            sqlx::query(
+                "UPDATE m_music.tracks SET trashed_at=CASE WHEN $1 THEN now() END \
+                 WHERE household_id=core.current_household() AND link_id IS NULL",
+            )
+            .bind(trash)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(shown(&fixture).await[0]["title"], title);
+        }
+    }
+
+    /// Another album by the household's artist, in another spelling and with an id.
+    #[tokio::test]
+    async fn an_album_from_a_link_does_not_rename_the_households_artist() {
+        let theirs = json!({"album": "New", "album_artists": ["BAND"], "artists": ["BAND"],
+            "artist_sorts": ["Aaa"], "album_artist_sorts": ["Aaa"], "genres": [],
+            "mbid_artists": [OTHER_ID], "mbid_album_artists": [OTHER_ID]});
+        for own_id in [None, Some(RELEASE), Some(OTHER_ID)] {
+            let mut ours = json!({"album": "Songs", "album_artists": ["Band"], "artists": ["Band"],
+                "genres": []});
+            if let Some(id) = own_id {
+                ours["mbid_artists"] = json!([id]);
+                ours["mbid_album_artists"] = json!([id]);
+            }
+            let fixture = fixture().await;
+            sent(&fixture, 20, "Songs", None, ours).await;
+            let before = shown(&fixture).await[0].clone();
+            sent(&fixture, 10, "Sent", GUEST, theirs.clone()).await;
+            for _ in 0..2 {
+                let albums = shown(&fixture).await;
+                assert_eq!(albums.len(), 2, "{own_id:?}");
+                assert!(
+                    albums.contains(&before),
+                    "{own_id:?}: {albums:#?} without {before:#?}"
+                );
+            }
+        }
     }
 }
