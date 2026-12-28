@@ -54,7 +54,8 @@ original lists. No row is rewritten and no existing event changes its audience.
 When someone joins, and when anyone opens Calendar while a calendar is missing, one
 transaction creates the shared calendar and a private one for **every** current member
 except guests, with their tuples. `ON CONFLICT DO NOTHING` on the unique keys makes
-two first requests safe. Creating only the caller's would tell owners and admins, who
+two first requests safe. A guest who becomes a member gets one then, from
+`membership.updated`. Creating only the caller's would tell owners and admins, who
 can read the authorization audit, when each person first used Calendar.
 
 Connected phones keep `/dav/calendar/household/` with the same names and ETags. The
@@ -267,7 +268,7 @@ answer names the field that is wrong. `POST` refuses a repeat of `custom` and a 
 without a zone: neither says what the server should write. From group 10 on, `PUT /events/{id}` and
 `calendar_put_event` need it too when they create. This breaks older callers with a
 400 on purpose: the alternative is that they publish. Replacing an event does not
-need it.
+need it, and refuses another calendar than the one the event is in with 400.
 
 `PATCH` and `DELETE` need `If-Match`. CalDAV `DELETE` without one answers 428, as
 `PUT` does, and 404 for an event that is already gone, so that a phone which lost the
@@ -320,9 +321,10 @@ it answers `413` and names the web.
   definitions under one name that is not an IANA name are kept apart by renaming the
   second.
 - The account export contains the caller's private calendar as stored, one file for
-  each event under `calendar/private/`.
+  each event under `calendar/private/`. Someone who left since they asked gets nothing.
 - The household export contains only the shared calendar, as today, and a fixed note
-  that private calendars are left out and each member exports their own. The note
+  in `calendar/private.txt` that private calendars are left out and each member exports
+  their own. The note
   does not say whether any exist.
 
 In Hub the file is saved with the system dialog. The page passes the calendar's
@@ -381,7 +383,7 @@ It refuses to start on a migration it does not know, which prevents this. Export
 what was added since the backup first.
 
 **Events.** Emits none. Consumes `dev.stube.core.membership.removed`,
-`dev.stube.core.membership.created` and `dev.stube.core.account.deleted`.
+`dev.stube.core.membership.created`, `dev.stube.core.membership.updated` and `dev.stube.core.account.deleted`.
 
 **On disk.** Exports hold RFC 5545 files. Nothing else is written.
 

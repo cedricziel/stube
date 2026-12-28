@@ -36,6 +36,7 @@ impl Module for Calendar {
                 Capability::Authz,
                 Capability::Mcp,
                 Capability::Jobs,
+                Capability::Events,
             ])
     }
     fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
@@ -54,6 +55,7 @@ impl Module for Calendar {
             c.add(r);
         }
         c.add(COLLECTIONS.authz_type());
+        collections::contribute(c, &COLLECTIONS, self.0.clone());
         index::contribute(c, self.0.clone());
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
             c.add(tool);

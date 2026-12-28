@@ -39,6 +39,15 @@ pub(crate) fn callers(f: &Fixture) -> (String, String) {
     )
 }
 
+/// The household's shared calendar, as its member sees it.
+pub(crate) fn shared_id(f: &Fixture) -> String {
+    let token = f.token("user", "calendar:read", "/api", f.home);
+    let listed = f.rest(&token, "GET", "/api/calendar/v1/calendars", None);
+    let items = listed.body["items"].as_array().unwrap();
+    let shared = items.iter().find(|item| item["kind"] == "shared").unwrap();
+    shared["id"].as_str().unwrap().to_owned()
+}
+
 pub(crate) const MARCH: [(&str, &str); 3] = [
     ("from", "2027-03-01"),
     ("to", "2027-04-01"),

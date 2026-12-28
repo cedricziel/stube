@@ -27,6 +27,11 @@ async fn setup() -> (TestDb, ModuleCtx) {
     )
     .await
     .unwrap();
+    let ctx = context(&db);
+    (db, ctx)
+}
+
+fn context(db: &TestDb) -> ModuleCtx {
     let schema = stube_authz::schema::compile(
         stube_authz::builtins::builtins()
             .iter()
@@ -34,7 +39,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
             .chain([("calendar", &crate::COLLECTIONS.authz_type())]),
     )
     .unwrap();
-    let ctx = ModuleCtxBuilder::new(
+    ModuleCtxBuilder::new(
         &Calendar::default().manifest(),
         ().into(),
         ModuleMetrics::new("calendar", Arc::new(SharedMetrics::default())),
@@ -53,8 +58,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(NoCursors))
     .build()
-    .unwrap();
-    (db, ctx)
+    .unwrap()
 }
 
 fn user(household: HouseholdId, role: Role) -> Principal {
@@ -301,6 +305,12 @@ async fn request(ctx: &ModuleCtx, p: Principal, path: &str, input: Option<Value>
         .await
         .unwrap()
 }
+async fn shared(ctx: &ModuleCtx, p: &Principal) -> String {
+    let store = Store::open(ctx, p, false).await.unwrap();
+    let id = store.shared.global();
+    store.commit().await.unwrap();
+    id
+}
 async fn json_body(r: Response) -> Value {
     assert_eq!(r.status(), 200);
     serde_json::from_slice(&to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap()
@@ -318,7 +328,16 @@ async fn calendar_import_export_parity() {
     let args = json!({"id":format!("stube:calendar:event:{id}")});
     let module = Calendar::default();
     module.start(ctx.clone()).await.unwrap();
-    let saved = json_body(rest(&ctx, p.clone(), id, Some(json!({"ical":PICKUP}))).await).await;
+    let saved = json_body(
+        rest(
+            &ctx,
+            p.clone(),
+            id,
+            Some(json!({"calendar":shared(&ctx,&p).await,"ical":PICKUP})),
+        )
+        .await,
+    )
+    .await;
     let mut edit = args.clone();
     edit["ical"] = json!(MOVED);
     edit["if_match"] = saved["etag"].clone();
@@ -356,9 +375,11 @@ async fn calendar_retry_after_revocation() {
         .unwrap()
         .id;
     let module = Calendar::default();
+    let p = user(h, Role::Member);
+    let calendar = shared(&ctx, &p).await;
     module.start(ctx).await.unwrap();
-    let mut caller = call(user(h, Role::Member));
-    let args = json!({"id":format!("stube:calendar:event:{}",Uuid::now_v7()),"ical":PICKUP});
+    let mut caller = call(p);
+    let args = json!({"calendar":calendar,"id":format!("stube:calendar:event:{}",Uuid::now_v7()),"ical":PICKUP});
     let saved = module
         .call_tool(&caller, "put_event", args.clone())
         .await
@@ -445,12 +466,14 @@ async fn calendar_list_parity() {
         (h, ids[1], PICKUP.replace("pickup@example", "other@example")),
         (h, ids[0], PICKUP.to_owned()),
     ] {
+        let who = user(household, Role::Member);
+        let calendar = shared(&ctx, &who).await;
         json_body(
             rest(
                 &ctx,
-                user(household, Role::Member),
+                who,
                 id,
-                Some(json!({"ical":source})),
+                Some(json!({"calendar":calendar,"ical":source})),
             )
             .await,
         )
@@ -497,38 +520,166 @@ impl stube_sdk::exports::ExportSink for Archive {
     }
 }
 
-#[tokio::test]
-async fn household_export_keeps_its_own_series_and_an_account_export_none() {
-    use stube_sdk::exports::{ExportTarget, Exporter as _};
-    let (db, ctx) = setup().await;
-    let homes = Households::new(db.db().clone());
-    let mut members = Vec::new();
-    for name in ["A", "B"] {
-        let member = user(homes.create(name).await.unwrap().id, Role::Member);
-        let id = Uuid::now_v7();
-        let mut store = Store::open(&ctx, &member, true).await.unwrap();
-        store.put(store.shared, id, None, PICKUP).await.unwrap();
-        store.commit().await.unwrap();
-        members.push((member, id));
-    }
-    let (member, id) = &members[0];
-    let scope = TxScope::from_principal(member).unwrap();
+/// An account that belongs to the household in the database, which exports look up.
+async fn joined(db: &TestDb, home: HouseholdId, role: Role) -> Principal {
+    let person = user(home, role);
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.accounts (id,kind,username,display_name,created_at)
+         VALUES ($1,'person',$2,'Person',now())",
+    )
+    .bind(person.account_id().unwrap())
+    .bind(format!("person-{}", Uuid::now_v7()))
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id,account_id,role,created_at)
+         VALUES ($1,$2,$3,now())",
+    )
+    .bind(home)
+    .bind(person.account_id().unwrap())
+    .bind(if role == Role::Owner {
+        "owner"
+    } else {
+        "member"
+    })
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    person
+}
+
+async fn exported(
+    ctx: &ModuleCtx,
+    person: &Principal,
+    target: stube_sdk::exports::ExportTarget,
+) -> Vec<(String, String)> {
+    use stube_sdk::exports::Exporter as _;
+    let scope = TxScope::for_job(person.household_id().unwrap(), "core.export");
     let mut archive = Archive::default();
     Calendar::default()
-        .export(&ctx, &scope, ExportTarget::Household, &mut archive)
+        .export(ctx, &scope, target, &mut archive)
         .await
         .unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    archive.0.into_iter().map(|(k, v)| (k, text(v))).collect()
+}
+
+/// A household where Anna has a private and a shared event, and Bert a private one.
+async fn exporting() -> (TestDb, ModuleCtx, [Principal; 2], [Uuid; 3]) {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let home = homes.create("Home").await.unwrap().id;
+    let away = homes.create("Away").await.unwrap().id;
+    let people = [
+        joined(&db, home, Role::Member).await,
+        joined(&db, home, Role::Owner).await,
+        joined(&db, away, Role::Member).await,
+    ];
+    let mut ids = Vec::new();
+    for (person, private) in [(0, true), (0, false), (1, true), (2, true), (2, false)] {
+        let mut store = Store::open(&ctx, &people[person], true).await.unwrap();
+        let place = store.private.filter(|_| private).unwrap_or(store.shared);
+        let id = Uuid::now_v7();
+        store.put(place, id, None, PICKUP).await.unwrap();
+        store.commit().await.unwrap();
+        ids.push(id);
+    }
+    let [anna, bert, _] = people;
+    (db, ctx, [anna, bert], [ids[0], ids[1], ids[2]])
+}
+
+#[tokio::test]
+async fn household_export_leaves_private_out_with_a_fixed_note() {
+    use stube_sdk::exports::ExportTarget::Household;
+    let (db, ctx, [_, bert], [_, shared, _]) = exporting().await;
+    let files = exported(&ctx, &bert, Household).await;
+    let names: Vec<_> = files.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(
-        archive.0.into_iter().collect::<Vec<_>>(),
-        [(format!("calendar/{id}.ics"), PICKUP.as_bytes().to_vec())]
+        names,
+        [&format!("calendar/{shared}.ics"), "calendar/private.txt"]
     );
-    let mut own = Archive::default();
-    let account = ExportTarget::Account(member.account_id().unwrap());
-    Calendar::default()
-        .export(&ctx, &scope, account, &mut own)
+    assert_eq!(files[0].1, PICKUP);
+    // The same words where nobody has a private event.
+    let empty = Households::new(db.db().clone())
+        .create("Empty")
         .await
         .unwrap();
-    assert!(own.0.is_empty());
+    let nobody = user(empty.id, Role::Owner);
+    let note = exported(&ctx, &nobody, Household).await;
+    assert_eq!(note, files[1..]);
+}
+
+#[tokio::test]
+async fn account_export_holds_only_my_private_events() {
+    use stube_sdk::exports::ExportTarget::Account;
+    let (db, ctx, [anna, bert], [mine, _, theirs]) = exporting().await;
+    for (person, id) in [(&anna, mine), (&bert, theirs)] {
+        let files = exported(&ctx, person, Account(person.account_id().unwrap())).await;
+        let name = format!("calendar/private/{id}.ics");
+        assert_eq!(files, [(name, PICKUP.to_owned())]);
+    }
+    // An export that was asked for before its owner left.
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE account_id=$1")
+        .bind(anna.account_id().unwrap())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let left = exported(&ctx, &anna, Account(anna.account_id().unwrap())).await;
+    assert_eq!(left, []);
+}
+
+#[tokio::test]
+async fn existing_events_stay_shared_with_their_etags() {
+    let db = TestDb::new().await.unwrap();
+    let calendar = Calendar::default();
+    let upgrade = async |steps: usize| {
+        let sources = [
+            stube_db::core_migrations(),
+            stube_identity::migrations(),
+            stube_authz::migrations(),
+            MigrationSource::module("calendar", &calendar.migrations()[..steps]),
+        ];
+        migrate(db.db(), &sources).await.unwrap();
+    };
+    upgrade(3).await;
+    let home = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap();
+    let (id, tag) = (Uuid::now_v7(), Uuid::now_v7());
+    let source = ModuleTxSource::new(db.db().clone(), "calendar").unwrap();
+    let scope = TxScope::for_job(home.id, "calendar.test");
+    let mut tx = stube_sdk::TxSource::begin(&source, &scope).await.unwrap();
+    sqlx::query(
+        "INSERT INTO events(household_id,id,href,uid,etag,payload)
+         VALUES ($1,$2,'phone.ics','pickup@example',$3,$4)",
+    )
+    .bind(home.id)
+    .bind(id)
+    .bind(tag)
+    .bind(PICKUP)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    upgrade(4).await;
+    let ctx = context(&db);
+    let member = joined(&db, home.id, Role::Member).await;
+    let mut store = Store::open(&ctx, &member, false).await.unwrap();
+    assert_eq!(
+        store.get(id).await.unwrap().unwrap(),
+        (tag, PICKUP.to_owned())
+    );
+    let row: (String, Option<Uuid>) = sqlx::query_as("SELECT href,calendar_id FROM events")
+        .fetch_one(store.tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(row, ("phone.ics".to_owned(), None));
 }
 
 #[tokio::test]

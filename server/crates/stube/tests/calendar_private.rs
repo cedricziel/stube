@@ -15,11 +15,11 @@ mod parity;
 #[path = "common/phone.rs"]
 mod phone;
 
-use household::{MARCH, callers, demote, enable, enabled, occurrences};
+use household::{MARCH, callers, demote, enable, enabled, occurrences, shared_id};
 use parity::{Fixture, Reply};
 use phone::Phone;
 use serde_json::{Value, json};
-use stube_sdk::{AccountId, db::sqlx};
+use stube_sdk::{AccountId, GlobalId, db::sqlx, events::NewEvent};
 use uuid::Uuid;
 
 const API: &str = "/api/calendar/v1";
@@ -249,7 +249,7 @@ async fn a_taken_id_is_not_found_and_nothing_is_replaced() {
     let bert = Person::new(&f, f.account).await;
     let [_, private] = anna.calendars(&f);
     let (id, tag) = anna.create(&f, &private, SECRET);
-    let input = json!({"ical": PICKUP});
+    let input = json!({"ical": PICKUP, "calendar": bert.calendars(&f)[0]});
     let refused = bert.rest(&f, "PUT", &format!("/events/{id}"), "", &input);
     assert_eq!(refused.status, 404, "{}", refused.text);
     let absent = bert.text(&f, &Uuid::now_v7().to_string());
@@ -315,6 +315,190 @@ async fn a_household_and_a_guest_reach_no_private_event() {
         let denied = guest.rest(&f, method, &path, &tag, &Value::Null);
         assert_eq!(denied.status, 403, "{}", denied.text);
         assert!(!denied.text.contains(&id));
+    }
+    f.stop().await;
+}
+
+/// One number from the whole database.
+async fn count(f: &Fixture, query: &'static str) -> i64 {
+    let pool = f.admin_pool().await;
+    let found = sqlx::query_scalar(query).fetch_one(&pool).await.unwrap();
+    pool.close().await;
+    found
+}
+
+const CALENDARS: &str = "SELECT count(*) FROM m_calendar.calendars";
+
+fn audit(f: &Fixture, owner: AccountId) -> Vec<Value> {
+    let token = f.token_for(owner, "user", "core:read core:admin", "/api");
+    let page = f.rest(&token, "GET", "/api/v1/authz/audit?limit=200", None);
+    assert_eq!(page.status, 200, "{}", page.text);
+    page.body["items"].as_array().unwrap().clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_first_requests_make_one_calendar() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let bert = Person::new(&f, f.account).await;
+    let seen: Vec<_> = std::thread::scope(|threads| {
+        let ask = [&anna, &bert, &anna, &bert].map(|who| threads.spawn(|| who.calendars(&f)));
+        ask.map(|one| one.join().unwrap()).into()
+    });
+    assert_eq!(seen[0], seen[2]);
+    assert_eq!(seen[1], seen[3]);
+    assert_eq!(seen[0][0], seen[1][0]);
+    assert_ne!(seen[0][1], seen[1][1]);
+    assert_eq!(count(&f, CALENDARS).await, 3);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_open_makes_calendars_for_every_member_at_once() {
+    let f = enabled().await;
+    let (anna, guest) = (f.new_member().await, f.new_member().await);
+    demote(&f, guest).await;
+    role(&f, f.account, "owner").await;
+    Person::new(&f, f.account).await.calendars(&f);
+    let made: Vec<_> = audit(&f, f.account)
+        .into_iter()
+        .filter(|entry| entry["object"].as_str().unwrap().contains(":calendar:"))
+        .collect();
+    assert_eq!(made.len(), 3, "{made:?}");
+    assert!(
+        made.iter()
+            .all(|e| e["occurred_at"] == made[0]["occurred_at"])
+    );
+    let text = json!(made).to_string();
+    assert!(text.contains(&anna.to_string()));
+    assert!(!text.contains(&guest.to_string()));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn audit_is_unchanged_when_a_member_starts_using_calendar() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    role(&f, f.account, "owner").await;
+    Person::new(&f, f.account).await.calendars(&f);
+    let before = audit(&f, f.account);
+    let [_, private] = anna.calendars(&f);
+    let (id, _) = anna.create(&f, &private, SECRET);
+    assert_eq!(anna.text(&f, &id).status, 200);
+    assert_eq!(audit(&f, f.account), before);
+    f.stop().await;
+}
+
+async fn publish(f: &Fixture, type_: &str, account: AccountId) {
+    let subject = GlobalId::from_parts("core", "account", account.uuid()).unwrap();
+    let data = json!({"account": subject.to_string()}).to_string();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let event = NewEvent::new(format!("dev.stube.core.{type_}"), subject, data);
+    stube_jobs::events::publish_instance(&mut tx, f.home, event)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Waits until the query answers with the number.
+async fn reaches(f: &Fixture, query: &'static str, wanted: i64) {
+    for _ in 0..200 {
+        if count(f, query).await == wanted {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(count(f, query).await, wanted, "{query}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn someone_who_joins_later_gets_a_calendar_before_they_open_it() {
+    let f = enabled().await;
+    Person::new(&f, f.account).await.calendars(&f);
+    let joined = f.new_member().await;
+    publish(&f, "membership.created", joined).await;
+    reaches(&f, CALENDARS, 3).await;
+    let guest = f.new_member().await;
+    demote(&f, guest).await;
+    publish(&f, "membership.created", guest).await;
+    promote(&f, guest).await;
+    publish(&f, "membership.updated", guest).await;
+    reaches(&f, CALENDARS, 4).await;
+    f.stop().await;
+}
+
+async fn promote(f: &Fixture, account: AccountId) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='member' WHERE account_id=$1")
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_write_leaves_no_event_activity_or_search_document() {
+    const TRACES: &str = "SELECT (SELECT count(*) FROM core.events)
+        + (SELECT count(*) FROM core.activities) + (SELECT count(*) FROM core.notifications)
+        + (SELECT count(*) FROM core.search_documents) + (SELECT count(*) FROM core.change_log)";
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let [_, private] = anna.calendars(&f);
+    let before = count(&f, TRACES).await;
+    let (id, tag) = anna.create(&f, &private, SECRET);
+    let path = format!("/events/{id}");
+    let changed = anna.rest(&f, "PATCH", &path, &tag, &json!({"title": "Clinic, moved"}));
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    let gone = anna.rest(&f, "DELETE", &path, &changed.headers["etag"], &Value::Null);
+    assert_eq!(gone.status, 204);
+    assert_eq!(count(&f, TRACES).await, before);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn put_creates_only_in_a_named_calendar() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let bert = Person::new(&f, f.account).await;
+    let [shared, private] = anna.calendars(&f);
+    assert_eq!(shared, shared_id(&f));
+    for through_tool in [false, true] {
+        let id = Uuid::now_v7().to_string();
+        let put = |who: &Person, tag: &str, calendar: Option<&str>| {
+            let mut input = json!({"ical": PICKUP.replace("pickup@", &id)});
+            if let Some(calendar) = calendar {
+                input["calendar"] = calendar.into();
+            }
+            if !through_tool {
+                let saved = who.rest(&f, "PUT", &format!("/events/{id}"), tag, &input);
+                return (saved.status, saved.body["etag"].clone(), saved.text);
+            }
+            input["id"] = format!("stube:calendar:event:{id}").into();
+            if !tag.is_empty() {
+                input["if_match"] = tag.into();
+            }
+            let saved = who.tool(&f, "put_event", &input);
+            let etag = saved.structured()["etag"].clone();
+            let status = [400, 404]
+                .into_iter()
+                .find(|status| saved.text.contains(&format!("\"status\":{status}")));
+            (status.unwrap_or(200), etag, saved.text)
+        };
+        let unnamed = put(&anna, "", None);
+        assert_eq!(unnamed.0, 400, "{}", unnamed.2);
+        assert!(unnamed.2.contains("/calendar"), "{}", unnamed.2);
+        assert_eq!(put(&bert, "", Some(&private)).0, 404);
+        assert_eq!(anna.text(&f, &id).status, 404);
+        let made = put(&anna, "", Some(&private));
+        assert_eq!(made.0, 200, "{}", made.2);
+        assert_eq!(anna.text(&f, &id).body["event"]["calendar"], private);
+        assert_eq!(bert.text(&f, &id).status, 404);
+        // A replacement needs no name, and does not move the event.
+        let tag = made.1.as_str().unwrap();
+        assert_eq!(put(&anna, tag, Some(&shared)).0, 400);
+        assert_eq!(put(&anna, tag, None).0, 200);
+        assert_eq!(anna.text(&f, &id).body["event"]["calendar"], private);
     }
     f.stop().await;
 }

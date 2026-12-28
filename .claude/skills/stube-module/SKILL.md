@@ -88,7 +88,7 @@ Declare corrections once in `stube-tasks/src/corrections.rs`, which pairs each R
 Mark or correct purchases with PUT `/api/tasks/v1/shopping/{id}/checked` or `tasks_set_checked`. Send the revision from the current list and refresh on conflict. Reuse the same idempotency key for an interrupted request.
 
 Tasks uses the SDK default purge for its household tables. Export names and legacy keys in `tasks/lists.json`. A null list_id in a task file denotes that file’s original default. Shared shopping data goes only in owner-authorized household exports under `tasks/shopping.json`. Account exports must omit it, including for members who can edit the list. The host checks `view` before object resolution and the module queries only the supplied IDs under forced RLS.
-Calendar exports each series as stored in `calendar/<id>.ics`, and Contacts exports the shared book as `contacts/household.vcf`. Both write nothing for an account export.
+Calendar exports each shared event as stored in `calendar/<id>.ics`, with a fixed note that private calendars are left out, and an account's private ones in `calendar/private/<id>.ics`. Contacts exports the shared book as `contacts/household.vcf` and writes nothing for an account export.
 Weekly chores use the same edit check. Resolve `tasks/chore` only after host authorization. List eligible accounts through household edit, hide former assignees and export `tasks/chores.json` only for the household.
 Pair GET and POST `/api/tasks/v1/chores` with `tasks_list_chores` and `tasks_add_chore`. Supply the global account ID from the household member list and a YYYY-MM-DD date. Both writes use authorized transactional replay.
 Use POST `/api/tasks/v1/chores/{id}/complete` or `tasks_complete_chore` with the displayed due date and explicit `take_over` flag. Refresh on conflict.
@@ -164,18 +164,24 @@ transaction creating the node. When file settlement needs a committed blob
 reference, save the exact node and content version first. Recheck privacy
 on the locked path before publishing metadata, including on retries.
 
-For a single member-only collection, Calendar's `Store::open` checks
-`core/household#edit` even on reads. The household view audience includes
-guests. Keep the token scope check separate and reauthorize before replay.
-Calendar discovery uses the same member check for GET /events and
-`calendar_list_events`. Return global IDs only. Use the UUID segment for
+For one shared collection and a private one for each member, use the pattern of
+`stube-calendar/src/collections.rs`. A collection decides who reads its items, and items get
+no tuples. `Collections::open` returns the ones the caller may use, and makes what is missing
+for every member at once: one for the caller alone would tell the readers of the audit who
+uses the module. Every query then names one of those collections. An unknown collection or
+item and somebody else's get the same 404. Keep names and limits for each collection, not
+for the household. A new item needs the collection from the caller, without a default.
+Keep the token scope check separate and reauthorize before replay.
+Test with an owner, an admin, a guest, a former member and another household, as in
+`stube/tests/calendar_private.rs`.
+GET /events and `calendar_list_events` list the shared calendar. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP. `Store::delete` serves
 REST, `calendar_delete_event` and CalDAV `DELETE`, always with the current revision. `Store::scan` serves
 `GET /occurrences`, `calendar_list_occurrences` and the CalDAV `time-range`, and works
 off the request threads within one budget of time and bytes. Do the same for any other
 answer that has to read untrusted files. `POST /events` and `calendar_create_event` write
 a file from fields with `stube_ical::create`, which also writes the time zone. Take a
-calendar from the caller through `Store::calendar`, which answers 404 for one that they
+calendar from the caller through `Store::named`, which answers 404 for one that they
 cannot use, also before a stored answer is replayed. `PATCH` and `calendar_update_event`
 edit the stored text with `stube_ical::change`, line by line: never write an event again
 from parsed values, or a phone loses what we do not know. `recurrence_id` names one day.
