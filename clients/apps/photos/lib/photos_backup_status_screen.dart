@@ -1,4 +1,4 @@
-import 'dart:math' show max, min;
+import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart'
     show ValueListenable, defaultTargetPlatform;
@@ -92,7 +92,12 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Backup'), actions: actions),
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+    appBar: AppBar(
+      title: const Text('Backup'),
+      actions: actions,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+    ),
     bottomNavigationBar: bottom,
     body: SafeArea(
       child: ValueListenableBuilder<PhotosBackupStatus?>(
@@ -424,6 +429,12 @@ class _Headline extends StatelessWidget {
         status.phase == PhotosBackupPhase.idle &&
         status.isAllConfirmed &&
         (notRecorded ?? 0) == 0;
+    final progress = status.progress;
+    final held =
+        status.phase == PhotosBackupPhase.waiting ||
+        status.phase == PhotosBackupPhase.paused;
+    final running = status.phase == PhotosBackupPhase.backingUp;
+    final muted = style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant);
     final Widget lead = switch (status.phase) {
       PhotosBackupPhase.unknown => Text(
         "Backup has not finished looking at this phone's photos yet",
@@ -437,197 +448,235 @@ class _Headline extends StatelessWidget {
         style: style.titleMedium,
       ),
       PhotosBackupPhase.backingUp => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Center(
-            child: Semantics(
-              container: true,
-              child: _Ring(progress: status.progress!),
-            ),
-          ),
-          SizedBox(height: tokens.space3),
-          Text(_backingUp(status.progress!), style: style.titleMedium),
-          if (destination case final destination?) ...<Widget>[
-            SizedBox(height: tokens.space1),
-            Text(
-              destination,
-              style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ],
-          if (_bytes(status.progress!) case final bytes?) ...<Widget>[
-            SizedBox(height: tokens.space1),
-            Text(
-              bytes,
-              style: style.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ],
+          Text(_backingUp(progress!), style: style.titleMedium),
+          if (destination case final destination?)
+            Text(destination, style: muted),
         ],
       ),
-      PhotosBackupPhase.waiting || PhotosBackupPhase.paused =>
-        hold!.needsPerson
-            ? StubeMessageBlock.error(
-                message: hold.messageOn(
-                  defaultTargetPlatform,
-                  automatic: automatic,
-                ),
-              )
-            : Text(
-                status.holdEnded
-                    ? '${hold.messageOn(defaultTargetPlatform)}. '
-                          '${automatic ? _carriesOn : 'Press “Back up now” to carry on.'}'
-                    : hold.messageOn(defaultTargetPlatform),
-                style: style.titleMedium,
-              ),
+      PhotosBackupPhase.waiting || PhotosBackupPhase.paused => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            hold!.needsPerson ? 'Backup paused' : 'Backup is waiting',
+            style: style.titleMedium,
+          ),
+          Text(_reason(hold), style: hold.needsPerson ? null : muted),
+        ],
+      ),
     };
     final failed = status.lastRunError;
-    final held =
-        status.phase == PhotosBackupPhase.waiting ||
-        status.phase == PhotosBackupPhase.paused;
     return Semantics(
       container: true,
       liveRegion: status.phase != PhotosBackupPhase.backingUp,
-      // A running backup is centred under its ring.
-      child: DefaultTextStyle.merge(
-        textAlign: status.phase == PhotosBackupPhase.backingUp
-            ? TextAlign.center
-            : TextAlign.start,
-        child: Column(
-          crossAxisAlignment: status.phase == PhotosBackupPhase.backingUp
-              ? CrossAxisAlignment.stretch
-              : CrossAxisAlignment.start,
-          children: <Widget>[
-            if (!claimsNothing && allBackedUp)
-              Row(
-                children: <Widget>[
-                  ExcludeSemantics(
-                    child: Icon(
-                      Icons.check_circle_outline,
-                      color: scheme.primary,
-                      size: tokens.space8,
-                    ),
-                  ),
-                  SizedBox(width: tokens.space3),
-                  Expanded(child: lead),
-                ],
-              )
-            else if (!claimsNothing)
-              lead,
-            if (automatic &&
-                status.phase == PhotosBackupPhase.idle &&
-                (notRecorded ?? 0) == 0 &&
-                status.waiting.any(
-                  (item) => item.hold.endsByItself,
-                )) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text(_carriesOn, style: style.bodyMedium),
-            ],
-            // Below a headline about something else, else it is the headline above.
-            if ((notRecorded ?? 0) > 0 &&
-                status.phase != PhotosBackupPhase.backingUp &&
-                !(status.phase == PhotosBackupPhase.idle &&
-                    status.isClean &&
-                    (selection?.known ?? true))) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text(
-                _notRecorded(notRecorded!, automatic: automatic),
-                style: style.bodyMedium,
-              ),
-            ],
-            if (status.unreadSharedCount > 0 &&
-                status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text(
-                '${_items(status.unreadSharedCount)} couldn’t be read from '
-                'iCloud. Stube tries again later.',
-                style: style.bodyMedium,
-              ),
-            ],
-            // Below a headline about something else, else it is the headline above.
-            if (counting &&
-                status.phase == PhotosBackupPhase.idle &&
-                !status.isAllConfirmed) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text(_checking, style: style.bodyMedium),
-            ],
-            if (selection?.known ?? false) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text(
-                'Your other photos are not backed up.',
-                style: style.bodyMedium,
-              ),
-            ],
-            if (status.phase == PhotosBackupPhase.idle &&
-                status.isAllConfirmed) ...<Widget>[
-              if (range?.selectedAlbums ?? false) ...<Widget>[
-                SizedBox(height: tokens.space1),
-                Text('Other photos aren’t included.', style: style.bodyMedium),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (!claimsNothing) ...<Widget>[
+            Row(
+              children: <Widget>[
+                _Mark(phase: status.phase, done: allBackedUp),
+                SizedBox(width: tokens.space3),
+                Expanded(child: lead),
               ],
-              if (range?.videosLeftOut ?? false) ...<Widget>[
-                SizedBox(height: tokens.space1),
-                Text('Videos are not backed up.', style: style.bodyMedium),
-              ],
-            ],
-            if (start is BackupStartsOn &&
-                status.phase == PhotosBackupPhase.idle &&
-                status.isClean) ...<Widget>[
+            ),
+            SizedBox(height: tokens.space2),
+          ],
+          if (automatic &&
+              status.phase == PhotosBackupPhase.idle &&
+              (notRecorded ?? 0) == 0 &&
+              status.waiting.any((item) => item.hold.endsByItself)) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(_carriesOn, style: style.bodyMedium),
+          ],
+          // Below a headline about something else, else it is the headline above.
+          if ((notRecorded ?? 0) > 0 &&
+              status.phase != PhotosBackupPhase.backingUp &&
+              !(status.phase == PhotosBackupPhase.idle &&
+                  status.isClean &&
+                  (selection?.known ?? true))) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              _notRecorded(notRecorded!, automatic: automatic),
+              style: style.bodyMedium,
+            ),
+          ],
+          if (status.unreadSharedCount > 0 &&
+              status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              '${_items(status.unreadSharedCount)} couldn’t be read from '
+              'iCloud. Stube tries again later.',
+              style: style.bodyMedium,
+            ),
+          ],
+          // Below a headline about something else, else it is the headline above.
+          if (counting &&
+              status.phase == PhotosBackupPhase.idle &&
+              !status.isAllConfirmed) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(_checking, style: style.bodyMedium),
+          ],
+          if (selection?.known ?? false) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              'Your other photos are not backed up.',
+              style: style.bodyMedium,
+            ),
+          ],
+          if (status.phase == PhotosBackupPhase.idle &&
+              status.isAllConfirmed) ...<Widget>[
+            if (range?.selectedAlbums ?? false) ...<Widget>[
               SizedBox(height: tokens.space1),
-              Text(
-                'Older photos and videos on this phone are not backed up.',
-                style: style.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
+              Text('Other photos aren’t included.', style: style.bodyMedium),
             ],
-            if (failed) ...<Widget>[
+            if (range?.videosLeftOut ?? false) ...<Widget>[
               SizedBox(height: tokens.space1),
-              const StubeMessageBlock.error(
-                message: 'The last backup stopped because of a problem.',
-              ),
-            ],
-            if (held &&
-                hold != null &&
-                hold.hasNextTry &&
-                retryNotBefore != null) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text(
-                'Next try: ${_at(context, retryNotBefore, now())}',
-                style: style.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-            if (status.sentCount > 0 &&
-                status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text(
-                'Sent, confirming: ${_items(status.sentCount)}',
-                key: const ValueKey('photos-backup-sent-confirming'),
-                style: style.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-            if (held && status.waitingCount > 0) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text(
-                '${_items(status.waitingCount)} waiting',
-                style: style.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-            if (lastRun != null &&
-                hold != PhotosBackupHold.systemFull) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text(
-                'Last backup: ${whenWords(context, lastRun, now())}',
-                style: style.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
+              Text('Videos are not backed up.', style: style.bodyMedium),
             ],
           ],
+          if (start is BackupStartsOn &&
+              status.phase == PhotosBackupPhase.idle &&
+              status.isClean) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              'Older photos and videos on this phone are not backed up.',
+              style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+          if (failed) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            const StubeMessageBlock.error(
+              message: 'The last backup stopped because of a problem.',
+            ),
+          ],
+          if (held &&
+              hold != null &&
+              hold.hasNextTry &&
+              retryNotBefore != null) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              'Next try: ${_at(context, retryNotBefore, now())}',
+              style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+          if (status.sentCount > 0 &&
+              status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              'Sent, confirming: ${_items(status.sentCount)}',
+              key: const ValueKey('photos-backup-sent-confirming'),
+              style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+          if (held && status.waitingCount > 0) ...<Widget>[
+            SizedBox(height: tokens.space2),
+            Text(_keepThem(status.waitingCount), style: style.bodyMedium),
+            if (progress?.totalItems case final total?) ...<Widget>[
+              SizedBox(height: tokens.space3),
+              ExcludeSemantics(
+                child: LinearProgressIndicator(
+                  value: progress!.doneItems / total,
+                  // The default track is the glow's soft tint, which reads as a second part.
+                  backgroundColor: scheme.outlineVariant,
+                ),
+              ),
+              SizedBox(height: tokens.space1),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      '${progress.doneItems} sent',
+                      style: style.bodySmall,
+                    ),
+                  ),
+                  Flexible(
+                    child: Text(
+                      '${status.waitingCount} waiting',
+                      style: style.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            SizedBox(height: tokens.space3),
+            const StubeMessageBlock.info(
+              message:
+                  'Photos already on Stube are skipped when backup '
+                  'continues.',
+            ),
+          ],
+          if (lastRun != null &&
+              hold != PhotosBackupHold.systemFull) ...<Widget>[
+            SizedBox(height: hold == null ? tokens.space1 : tokens.space3),
+            Text(
+              'Last backup: ${whenWords(context, lastRun, now())}',
+              style: running ? style.bodyMedium : muted,
+            ),
+          ],
+          if (running) _Sending(progress: progress!),
+        ],
+      ),
+    );
+  }
+
+  /// Why the backup is held, and whether anything carries on by itself.
+  String _reason(PhotosBackupHold hold) {
+    if (hold.needsPerson) {
+      return hold.reasonOn(defaultTargetPlatform, automatic: automatic);
+    }
+    final reason = hold.reasonOn(defaultTargetPlatform);
+    if (!status.holdEnded) return reason;
+    return '$reason. '
+        '${automatic ? _carriesOn : 'Press “Back up now” to carry on.'}';
+  }
+}
+
+/// The state as a picture. The words beside it say the same.
+class _Mark extends StatelessWidget {
+  const _Mark({required this.phase, required this.done});
+
+  final PhotosBackupPhase phase;
+
+  /// Whether everything on the phone is backed up.
+  final bool done;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final scheme = Theme.of(context).colorScheme;
+    final (icon, fill, ink) = switch (phase) {
+      PhotosBackupPhase.waiting || PhotosBackupPhase.paused => (
+        Icons.pause_circle_outline,
+        Color(tokens.colors.warningSoft),
+        Color(tokens.colors.warning),
+      ),
+      PhotosBackupPhase.unreadable => (
+        Icons.error_outline,
+        scheme.errorContainer,
+        scheme.onErrorContainer,
+      ),
+      _ => (
+        done
+            ? Icons.check_circle_outline
+            : phase == PhotosBackupPhase.backingUp
+            ? Icons.cloud_upload_outlined
+            : Icons.cloud_queue,
+        scheme.primaryContainer,
+        scheme.onPrimaryContainer,
+      ),
+    };
+    return ExcludeSemantics(
+      child: Container(
+        width: tokens.space12,
+        height: tokens.space12,
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(tokens.radiusMd),
         ),
+        child: Icon(icon, color: ink),
       ),
     );
   }
@@ -760,15 +809,17 @@ class _StatusCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return Card.filled(
+      color: Theme.of(context).colorScheme.surfaceContainerLowest,
       margin: EdgeInsets.zero,
       child: Padding(padding: EdgeInsets.all(tokens.space4), child: child),
     );
   }
 }
 
-/// How far a run is; it turns without figures while the total is not known.
-class _Ring extends StatelessWidget {
-  const _Ring({required this.progress});
+/// The item under way and how far the run is, below a hairline; the bar turns without figures
+/// while the total is not known.
+class _Sending extends StatelessWidget {
+  const _Sending({required this.progress});
 
   final PhotosBackupProgress progress;
 
@@ -778,7 +829,7 @@ class _Ring extends StatelessWidget {
     final style = Theme.of(context).textTheme;
     final total = progress.totalItems;
     final left = progress.leftItems;
-    // Nothing left and the ring short of full: say where the rest went.
+    // Nothing left and the bar short of full: say where the rest went.
     final rest = left == 0 && progress.failedItems > 0
         ? '${progress.failedItems} failed'
         : '$left left';
@@ -787,49 +838,44 @@ class _Ring extends StatelessWidget {
         : progress.doneItems / total;
     // Rounded down: never 100% while something is left.
     final percent = done == null ? null : '${(done * 100).floor()}%';
-    return SizedBox.square(
-      // Grows with the text, but leaves room for the words below on a small phone.
-      dimension: min(
-        MediaQuery.textScalerOf(context).scale(tokens.space8 * 4),
-        tokens.space8 * 6,
-      ),
-      child: AspectRatio(
-        aspectRatio: 1,
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            CircularProgressIndicator(
-              value: done,
-              strokeWidth: tokens.space2,
-              // The value must read as a number; what is left goes with the name.
-              semanticsLabel: left == null
-                  ? 'Backup progress'
-                  : 'Backup progress, $rest',
-              semanticsValue: percent,
-            ),
-            if (percent != null)
-              ExcludeSemantics(
-                child: Padding(
-                  padding: EdgeInsets.all(tokens.space4),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Column(
-                      children: <Widget>[
-                        Text(percent, style: style.headlineSmall),
-                        Text(rest, style: style.bodyMedium),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-          ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        const Divider(),
+        if (_bytes(progress) case final detail?) ...<Widget>[
+          Text(detail, style: style.bodySmall),
+          SizedBox(height: tokens.space2),
+        ],
+        Semantics(
+          container: true,
+          child: LinearProgressIndicator(
+            value: done,
+            backgroundColor: Theme.of(context).colorScheme.outlineVariant,
+            // The value must read as a number; what is left goes with the name.
+            semanticsLabel: left == null
+                ? 'Backup progress'
+                : 'Backup progress, $rest',
+            semanticsValue: percent,
+          ),
         ),
-      ),
+        if (percent != null) ...<Widget>[
+          SizedBox(height: tokens.space1),
+          ExcludeSemantics(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                Flexible(child: Text(percent, style: style.bodySmall)),
+                Flexible(child: Text(rest, style: style.bodySmall)),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
 
-/// The bytes of a run, as far as they are known.
+/// The item under way and the run's bytes, as far as they are known.
 String? _bytes(PhotosBackupProgress progress) {
   final sent = progress.currentBytesSent;
   final total = progress.currentBytesTotal;
@@ -926,6 +972,10 @@ String _notRecorded(int n, {required bool automatic}) =>
     '${automatic ? _carriesOn : 'Press “Back up now”.'}';
 
 String _items(int n) => n == 1 ? '1 item' : '$n items';
+
+String _keepThem(int n) => n == 1
+    ? '1 item isn’t backed up yet, so keep it on this phone until it is.'
+    : '$n items aren’t backed up yet, so keep them on this phone until they are.';
 
 /// A time in the future ("today at 14:05", "tomorrow at …" falls back to the date).
 String _at(BuildContext context, DateTime at, DateTime now) {

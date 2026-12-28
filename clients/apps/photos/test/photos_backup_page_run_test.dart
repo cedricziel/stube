@@ -1422,10 +1422,16 @@ void main() {
       expect(find.textContaining('read your photos'), findsOneWidget);
       expect(w.source.opened, isEmpty);
       expect(w.requester.requests, 0, reason: 'no prompt without a request');
+      expect(
+        tester.widget(_openSettings),
+        isA<FilledButton>(),
+        reason: 'the one main action',
+      );
+      expect(tester.widget(_backUpNow), isA<TextButton>());
       await tester.tap(_openSettings);
       await tester.pump();
       expect(w.settings.opened, 1);
-      expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
+      expect(tester.widget<TextButton>(_backUpNow).onPressed, isNotNull);
     });
 
     pageTest('a pause while failed items are put back starts no run, and '

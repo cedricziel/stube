@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+    show TargetPlatform, defaultTargetPlatform, ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart' show PhotosPhoneBackup;
 import 'package:stube_ui/stube_ui.dart';
@@ -750,6 +750,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         bottom: backup == null
             ? null
             : _BackupBar(
+                status: controller.status,
                 // Enrolled and confirmed, a saved Continue needs only a run.
                 pending: _pending != null && !_pending!.isConfirmed,
                 busy: backup.busy || _starting,
@@ -1001,6 +1002,7 @@ _Notice _launchNotice(Object error) => switch (error) {
 /// press said, and "Back up now" (or "Finish setup" while a saved setup waits).
 class _BackupBar extends StatelessWidget {
   const _BackupBar({
+    required this.status,
     required this.pending,
     required this.busy,
     required this.off,
@@ -1015,6 +1017,9 @@ class _BackupBar extends StatelessWidget {
     required this.automaticOn,
     this.automatic,
   });
+
+  /// What says which button comes first.
+  final ValueListenable<PhotosBackupStatus?> status;
 
   /// The switch for automatic backup, when it is offered.
   final Widget? automatic;
@@ -1031,6 +1036,31 @@ class _BackupBar extends StatelessWidget {
   final bool endsWhenLeft;
   final Widget? overdueNotice;
   final bool automaticOn;
+
+  Widget _backUp(BuildContext context, PhotosBackupMainAction main) {
+    const key = ValueKey('photos-backup-back-up-now');
+    final onPressed = busy ? null : onBackUpNow;
+    final label = Text(busy ? 'Backing up…' : 'Back up now');
+    // A run that is going keeps its disabled button.
+    if (busy || main == PhotosBackupMainAction.backUp) {
+      return FilledButton(key: key, onPressed: onPressed, child: label);
+    }
+    final quiet = TextButton(key: key, onPressed: onPressed, child: label);
+    if (main == PhotosBackupMainAction.none) {
+      return quiet;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        FilledButton(
+          key: const ValueKey('photos-backup-allow'),
+          onPressed: onOpenSettings,
+          child: const Text('Open Settings'),
+        ),
+        quiet,
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1081,13 +1111,10 @@ class _BackupBar extends StatelessWidget {
                     SizedBox(height: tokens.space3),
                     StubeMessageBlock.error(message: note.message),
                     if (note.settings)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton(
-                          key: const ValueKey('photos-backup-open-settings'),
-                          onPressed: onOpenSettings,
-                          child: const Text('Open Settings'),
-                        ),
+                      FilledButton(
+                        key: const ValueKey('photos-backup-open-settings'),
+                        onPressed: onOpenSettings,
+                        child: const Text('Open Settings'),
                       ),
                   ],
                   SizedBox(height: tokens.space3),
@@ -1104,10 +1131,16 @@ class _BackupBar extends StatelessWidget {
                       child: const Text('Finish setup'),
                     )
                   else
-                    FilledButton(
-                      key: const ValueKey('photos-backup-back-up-now'),
-                      onPressed: busy ? null : onBackUpNow,
-                      child: Text(busy ? 'Backing up…' : 'Back up now'),
+                    ValueListenableBuilder<PhotosBackupStatus?>(
+                      valueListenable: status,
+                      builder: (context, value, _) => _backUp(
+                        context,
+                        // Settings already offered above comes first.
+                        note?.settings ?? false
+                            ? PhotosBackupMainAction.none
+                            : value?.mainAction(automatic: automaticOn) ??
+                                  PhotosBackupMainAction.backUp,
+                      ),
                     ),
                   if (onSettings case final open?)
                     TextButton(

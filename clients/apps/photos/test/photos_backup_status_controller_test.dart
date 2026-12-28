@@ -1071,12 +1071,10 @@ void main() {
       );
       await show(tester);
 
-      expect(
-        find.text('Paused: your storage on the server is full'),
-        findsOneWidget,
-      );
+      expect(find.text('Backup paused'), findsOneWidget);
+      expect(find.text('Your storage on the server is full'), findsOneWidget);
       expect(find.text('Next try: today at 8:30 PM'), findsOneWidget);
-      expect(find.text('1 item waiting'), findsOneWidget);
+      expect(find.textContaining('1 item isn’t backed up'), findsOneWidget);
       expect(find.textContaining('up to date'), findsNothing);
     });
 
