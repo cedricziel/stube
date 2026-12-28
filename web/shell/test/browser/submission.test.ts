@@ -57,14 +57,12 @@ it("switching requests discards the previous file and credential", async () => {
     await vi.waitFor(() => {
       expect(target.querySelector("input[type=file]")).toBeTruthy();
     });
-    expect(target.querySelector("button")?.disabled).toBe(true);
+    // Nothing chosen for the first request is offered to the second.
+    expect(target.textContent).not.toContain("a.pdf");
     choose();
+    await press(target, "Send 1 file");
     await vi.waitFor(() => {
-      expect(target.querySelector("button")?.disabled).toBe(false);
-    });
-    target.querySelector("button")?.click();
-    await vi.waitFor(() => {
-      expect(target.textContent).toContain("File received.");
+      expect(target.textContent).toContain("Done, thank you");
     });
     expect(calls).toEqual([
       ...Array<string>(3).fill("/api/v1/share-links/redeem"),
@@ -75,4 +73,110 @@ it("switching requests discards the previous file and credential", async () => {
     await unmount(view);
     target.remove();
   }
+});
+
+const redeemed = {
+  access_token: "bearer",
+  submission_url:
+    "/api/files/v1/submissions/0190aa00-0000-7000-8000-000000000001",
+};
+
+/** The page over `send`, taken down after `check`. */
+async function withPage(
+  send: (path: string) => Response,
+  check: (target: HTMLElement) => Promise<void>,
+) {
+  vi.stubGlobal("fetch", (path: string) => Promise.resolve(send(path)));
+  const target = document.createElement("div");
+  document.body.append(target);
+  const view = mount(GuestPage, { target, props: { initial: "secret" } });
+  try {
+    await check(target);
+  } finally {
+    vi.unstubAllGlobals();
+    await unmount(view);
+    target.remove();
+  }
+}
+
+async function press(target: HTMLElement, name: string) {
+  await vi.waitFor(() => {
+    const button = [...target.querySelectorAll("button")].find(
+      (found) => found.textContent.trim() === name,
+    );
+    if (!button) throw new Error(`No button ${name}`);
+    button.click();
+  });
+}
+
+async function pick(target: HTMLElement, ...files: File[]) {
+  const input = await vi.waitFor(() => {
+    const found = target.querySelector<HTMLInputElement>("input[type=file]");
+    if (!found) throw new Error("Missing file input");
+    return found;
+  });
+  const data = new DataTransfer();
+  for (const file of files) data.items.add(file);
+  input.files = data.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+const says = (target: HTMLElement, words: string) =>
+  vi.waitFor(() => {
+    expect(target.textContent.replace(/\s+/g, " ")).toContain(words);
+  });
+
+it("a guest sends several files and can add more", async () => {
+  const uploads: string[] = [];
+  await withPage(
+    (path) => {
+      if (path.endsWith("/redeem")) return Response.json(redeemed);
+      uploads.push(path.slice(path.indexOf("?")));
+      return new Response(null, { status: 204 });
+    },
+    async (target) => {
+      await says(target, "You can add photos and files here.");
+      await pick(
+        target,
+        new File(["a"], "cake.jpg"),
+        new File([new Uint8Array(1048577)], "film.mp4"),
+        new File(["b"], "hats.jpg"),
+      );
+      await says(target, "film.mp4 is larger than 1 MB");
+      await press(target, "Send 2 files");
+      await says(target, "Done, thank you. 2 files arrived.");
+      expect(uploads).toEqual(["?name=cake.jpg", "?name=hats.jpg"]);
+      await press(target, "Add more");
+      await says(target, "Choose photos or files");
+    },
+  );
+});
+
+it("says there is no space without saying whose or how much", async () => {
+  await withPage(
+    (path) =>
+      path.endsWith("/redeem")
+        ? Response.json(redeemed)
+        : new Response(null, { status: 507 }),
+    async (target) => {
+      await pick(target, new File(["a"], "cake.jpg"));
+      await press(target, "Send 1 file");
+      await says(
+        target,
+        "There is no space left for this upload. Tell the person who sent you the link.",
+      );
+    },
+  );
+});
+
+it.each([
+  [404, "ask the person who sent it for a new one."],
+  [429, "Too many tries. Wait a few minutes, then try again."],
+])("says what to do when opening answers %i", async (status, words) => {
+  await withPage(
+    () => new Response(null, { status }),
+    async (target) => {
+      await says(target, words);
+    },
+  );
 });

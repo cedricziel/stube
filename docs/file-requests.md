@@ -24,15 +24,20 @@ Hub accepts requests without a password. Clear the private link from your clipbo
 
 ### In a browser
 
-Open the link in a browser. Choose one file up to 1 MiB and select **Send file**.
-Wait for **File received**. To send another, choose **Send another file**.
+Open the link in a browser. Select **Choose photos or files**, pick one or several of up to
+1 MiB each, then select **Send**. Wait for **Done, thank you**. To send more, choose **Add more**.
 The link does not let you browse the folder or download a submission.
+
+![The upload page on a phone](guest-pages/upload-phone.png)
+
+The picture shows a throwaway server with made-up data. To take it again, run the server as
+the `verify` skill does, create an upload link and capture it in a headless browser at 390 × 844.
 
 Each link takes up to 500 files and 500 MiB in total, at up to 60 files a minute.
 When a link is full, create a new one.
 
-If the connection drops, retry in the same page with the same file selected.
-If the request is unavailable, reopen the original link or ask the sender for a new one.
+If the connection drops, select **Send** again in the same page.
+If the link does not work, open it again from the message or ask the sender for a new one.
 
 ## Stop accepting files
 

@@ -173,6 +173,11 @@ assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId
 assert doc["paths"]["/api/v1/search/reindex"]["post"]["operationId"] == "startSearchReindex", doc
 assert doc["paths"]["/api/v1/search/reindex/{id}"]["get"]["operationId"] == "getSearchReindex", doc
 PY
+# The page behind shared links: kept out of search engines, the link never sent on.
+curl -sf -D "$work/share-headers" -o /dev/null "http://127.0.0.1:$port/s/"
+grep -qi '^x-robots-tag: noindex' "$work/share-headers"
+grep -qi '^referrer-policy: no-referrer' "$work/share-headers"
+if grep -qi '^set-cookie:' "$work/share-headers"; then echo "cookie set by the share page"; exit 1; fi
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/does-not-exist" | grep -q '^404$'
 grep -qi '^content-type: application/problem+json' "$work/h"
 # Metrics only on the admin listener, labelled by route template, never by raw path.

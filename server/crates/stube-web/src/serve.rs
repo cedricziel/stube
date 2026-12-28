@@ -78,6 +78,10 @@ async fn share(state: State<Arc<ShellState>>) -> Response {
     response
         .headers_mut()
         .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    // A shared link is for the people it was sent to, not for search engines.
+    response
+        .headers_mut()
+        .insert("x-robots-tag", HeaderValue::from_static("noindex"));
     response
 }
 
@@ -258,6 +262,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, FILES[0].1);
         assert_eq!(header(&headers, "referrer-policy"), "no-referrer");
+        assert_eq!(header(&headers, "x-robots-tag"), "noindex");
         assert!(header(&headers, "content-security-policy").contains("frame-ancestors 'none'"));
     }
 
