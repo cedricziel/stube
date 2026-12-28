@@ -16,6 +16,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 export async function buildSharePage(
   map: ImportMap,
+  runtimeStyles: readonly string[],
   outDir: string,
   budget = SHARE_BUDGET,
 ): Promise<void> {
@@ -23,19 +24,26 @@ export async function buildSharePage(
   const env = process.env["NODE_ENV"];
   process.env["NODE_ENV"] = "production";
   try {
-    await build(config(map, outDir, budget));
+    await build(config(map, runtimeStyles, outDir, budget));
   } finally {
     process.env["NODE_ENV"] = env;
   }
 }
 
-function config(map: ImportMap, outDir: string, budget: number): InlineConfig {
+function config(
+  map: ImportMap,
+  runtimeStyles: readonly string[],
+  outDir: string,
+  budget: number,
+): InlineConfig {
   return {
     root: ROOT,
     configFile: false,
     logLevel: "warn",
     // The shell's build copied them already.
     publicDir: false,
+    // A module renders into a shadow root, which needs these beside its own.
+    define: { STUBE_RUNTIME_STYLES: JSON.stringify(runtimeStyles) },
     plugins: [
       svelte({ configFile: false }),
       {
