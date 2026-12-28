@@ -3,16 +3,18 @@
 {% block content %}
 {% if first_party %}
 <h1>Continue as {{ display_name }}</h1>
-<p>{{ client_name }} signs in as <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} in <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} in the household you choose below{% endif %}.</p>
+<p class="intro">{{ client_name }} signs in as <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} in <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} in the household you choose below{% endif %}.</p>
 {% else %}
 <h1>Allow {{ client_name }}?</h1>
-<p><strong>{{ client_name }}</strong>{% if unverified %} (unverified){% endif %} wants access as <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} in <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} in the household you choose below{% endif %} and returns you to <strong>{{ redirect_host }}</strong>.</p>
+<p class="intro"><strong>{{ client_name }}</strong>{% if unverified %} (unverified){% endif %} wants access as <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} in <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} in the household you choose below{% endif %} and returns you to <strong>{{ redirect_host }}</strong>.</p>
 {% if unverified %}<p class="warning">Stube cannot verify who runs this application. Continue only if you trust it.</p>{% endif %}
 {% if !scopes.is_empty() %}
 <p>It will be able to:</p>
+{% for group in scopes %}<h2>{{ group.title }}</h2>
 <ul class="scopes">
-{% for scope in scopes %}<li>{{ scope }}</li>
+{% for line in group.lines %}<li>{{ line }}</li>
 {% endfor %}</ul>
+{% endfor %}
 {% endif %}
 {% endif %}
 {% for block in consent %}<section class="consent">

@@ -137,6 +137,7 @@ No board exists for the pages the server renders, so the project decided their l
 - A page has at most one main button. Other ways to sign in are quieter, below it.
 - Only the existing tokens and typeface, light and dark, with text sized in rem.
 - No inline script or style and nothing from another origin.
+- App approval groups what an app may do by how far it reaches. Refusing sits next to allowing, and no permission, address or warning is shortened.
 
 ## Boards
 

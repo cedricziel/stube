@@ -12,4 +12,10 @@ A person who opens an invitation sees the household, their role and what happens
 
 ![An invitation on a phone](invite-phone.png)
 
-The pictures show a throwaway server with made-up data. To take them again, run the server as the `verify` skill does and capture `/login`, `/login/password`, `/login/recovery` and an invitation link in a headless browser at 390 × 844.
+## Approving an app
+
+The page says which app asks, who it acts for and what it may do. **Allow** and **Deny** are next to each other.
+
+![Approving an app on a phone](approve-phone.png)
+
+The pictures show a throwaway server with made-up data. To take them again, run the server as the `verify` skill does and capture `/login`, `/login/password`, `/login/recovery` an invitation link and an app's approval in a headless browser at 390 × 844.
