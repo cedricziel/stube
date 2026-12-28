@@ -165,7 +165,10 @@ the module's REST event path and the complete ID for MCP. `Store::delete` serves
 REST, `calendar_delete_event` and CalDAV `DELETE`, always with the current revision. `Store::scan` serves
 `GET /occurrences`, `calendar_list_occurrences` and the CalDAV `time-range`, and works
 off the request threads within one budget of time and bytes. Do the same for any other
-answer that has to read untrusted files.
+answer that has to read untrusted files. `POST /events` and `calendar_create_event` write
+a file from fields with `stube_ical::create`, which also writes the time zone. Take a
+calendar from the caller through `Store::calendar`, which answers 404 for one that they
+cannot use, also before a stored answer is replayed.
 
 ### Connecting a phone
 

@@ -11,6 +11,17 @@ class CalendarApi {
 
   final StubeClient _client;
 
+  /// createCalendarEvent
+  Future<CalendarSavedEvent> createCalendarEvent({
+    String? ifMatch,
+    required CalendarEventFields body,
+  }) => _client.post<CalendarSavedEvent>(
+    '/api/calendar/v1/events',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => CalendarSavedEvent.fromJson(json as Map<String, dynamic>),
+  );
+
   /// getCalendarEvent
   Future<CalendarEvent> getCalendarEvent({required String id}) =>
       _client.get<CalendarEvent>(
@@ -29,6 +40,7 @@ class CalendarApi {
     required String from,
     required String to,
     required String timeZone,
+    String? calendar,
     String? cursor,
     int? limit,
   }) => _client.get<CalendarOccurrences>(
@@ -37,6 +49,7 @@ class CalendarApi {
       'from': from.toString(),
       'to': to.toString(),
       'time_zone': timeZone.toString(),
+      'calendar': calendar?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
     },
@@ -49,6 +62,7 @@ class CalendarApi {
     required String from,
     required String to,
     required String timeZone,
+    String? calendar,
     String? cursor,
     int? limit,
   }) => _client.pages(
@@ -57,11 +71,20 @@ class CalendarApi {
       'from': from.toString(),
       'to': to.toString(),
       'time_zone': timeZone.toString(),
+      'calendar': calendar?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
     },
     item: (json) => CalendarOccurrence.fromJson(json as Map<String, dynamic>),
   );
+
+  /// listCalendars
+  Future<CalendarCollections> listCalendars() =>
+      _client.get<CalendarCollections>(
+        '/api/calendar/v1/calendars',
+        decode: (json) =>
+            CalendarCollections.fromJson(json as Map<String, dynamic>),
+      );
 
   /// putCalendarEvent
   Future<CalendarRevision> putCalendarEvent({

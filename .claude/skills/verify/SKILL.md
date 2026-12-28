@@ -283,7 +283,13 @@ for path in tracks tracks/0190aa00-0000-7000-8000-000000000001 \
     "http://127.0.0.1:$port/api/music/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
-# Reading the days of a calendar and deleting an event need a signed-in member.
+# Listing calendars, reading days and adding, changing or deleting an event need a signed-in member.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/calendar/v1/calendars" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' \
+  "http://127.0.0.1:$port/api/calendar/v1/events" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/calendar/v1/occurrences?from=2027-03-01&to=2027-04-01&time_zone=UTC" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"

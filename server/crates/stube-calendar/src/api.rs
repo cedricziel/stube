@@ -20,7 +20,7 @@ use stube_sdk::{
     openapi::{
         PartialSchema as _,
         openapi::{
-            Components, Content, Ref, Required, Response as ApiResponse,
+            Components, Content, Ref, RefOr, Required, Response as ApiResponse,
             header::Header,
             path::{OperationBuilder, Parameter, ParameterIn},
             request_body::RequestBody,
@@ -156,16 +156,7 @@ async fn import(
         let expected = if_match(&headers)?;
         let input: CalendarImport = serde_json::from_slice(&body).map_err(|_| invalid())?;
         let revision = save(&mut store, id, expected, &input.ical).await?;
-        let response = StoredResponse {
-            status: 200,
-            headers: vec![
-                ("content-type".into(), "application/json".into()),
-                ("etag".into(), revision.etag.clone()),
-            ],
-            body: serde_json::to_vec(&revision)
-                .map_err(|e| Problem::internal(&e))?
-                .into(),
-        };
+        let response = revision_answer(200, &revision.etag, &revision)?;
         if let Some(Extension(ticket)) = completion {
             ticket.complete(store.tx.conn(), &response).await?;
         }
@@ -203,8 +194,26 @@ async fn remove(
     respond(stored)
 }
 
+/// A JSON answer that names the new revision, to store for a repeated request.
+pub(crate) fn revision_answer(
+    status: u16,
+    etag: &str,
+    body: &impl Serialize,
+) -> Result<StoredResponse, Problem> {
+    Ok(StoredResponse {
+        status,
+        headers: vec![
+            ("content-type".into(), "application/json".into()),
+            ("etag".into(), etag.to_owned()),
+        ],
+        body: serde_json::to_vec(body)
+            .map_err(|e| Problem::internal(&e))?
+            .into(),
+    })
+}
+
 /// The answer to a change, marked so that the gateway can replay it.
-fn respond(stored: StoredResponse) -> Result<Response, Problem> {
+pub(crate) fn respond(stored: StoredResponse) -> Result<Response, Problem> {
     let mut builder = Response::builder().status(stored.status);
     for (key, value) in &stored.headers {
         builder = builder.header(key, value);
@@ -227,6 +236,71 @@ pub(crate) fn parameter(name: &str, location: ParameterIn, required: Required) -
         .build()
 }
 
+/// An operation of this module with a JSON answer.
+pub(crate) fn operation(
+    name: &str,
+    schema: &str,
+    description: &str,
+    etag_header: bool,
+) -> OperationBuilder {
+    let mut response = ApiResponse::new(description);
+    response.content.insert(
+        "application/json".into(),
+        Content::new(Some(Ref::from_schema_name(schema))).into(),
+    );
+    if etag_header {
+        response.headers.insert(
+            "ETag".into(),
+            Header::new(ObjectBuilder::new().schema_type(Type::String)).into(),
+        );
+    }
+    OperationBuilder::new()
+        .operation_id(Some(name))
+        .tag("calendar")
+        .response("200", response)
+}
+
+pub(crate) fn json_body(schema: &str) -> RequestBody {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.content.insert(
+        "application/json".into(),
+        Content::new(Some(Ref::from_schema_name(schema))).into(),
+    );
+    body
+}
+
+pub(crate) fn components(
+    schemas: impl IntoIterator<Item = (&'static str, RefOr<Schema>)>,
+) -> Components {
+    let mut components = Components::new();
+    for (name, schema) in schemas {
+        components.schemas.insert(name.into(), schema);
+    }
+    components
+}
+
+/// One of these schemas with the others in place, because a tool has no shared schemas.
+pub(crate) fn inline(name: &str, schemas: &[(&'static str, RefOr<Schema>)]) -> Value {
+    fn resolve(value: &mut Value, schemas: &[(&'static str, RefOr<Schema>)]) {
+        let named = value["$ref"]
+            .as_str()
+            .and_then(|path| path.rsplit('/').next())
+            .and_then(|name| schemas.iter().find(|(known, _)| *known == name));
+        if let Some((_, schema)) = named {
+            *value = json!(schema);
+        }
+        match value {
+            Value::Object(members) => members.values_mut().for_each(|v| resolve(v, schemas)),
+            Value::Array(items) => items.iter_mut().for_each(|v| resolve(v, schemas)),
+            _ => {}
+        }
+    }
+    let mut schema = json!({"$ref": name});
+    resolve(&mut schema, schemas);
+    schema
+}
+
 fn delete_route(id: Parameter) -> RouteSpec {
     RouteSpec::new(
         1,
@@ -245,50 +319,20 @@ fn delete_route(id: Parameter) -> RouteSpec {
     .with_meta(RouteMeta::rest(&Method::DELETE).with_idempotency(IdempotencyMode::ReplayAuthorized))
 }
 
-pub(super) fn routes() -> [RouteSpec; 5] {
-    let mut schemas = Components::new();
-    schemas
-        .schemas
-        .insert("CalendarEvent".into(), CalendarEvent::schema());
-    schemas
-        .schemas
-        .insert("CalendarRevision".into(), CalendarRevision::schema());
-    schemas
-        .schemas
-        .insert("CalendarImport".into(), CalendarImport::schema());
-    schemas
-        .schemas
-        .insert("CalendarListing".into(), CalendarListing::schema());
-    let operation = |name, schema, description, etag_header: bool| {
-        let mut response = ApiResponse::new(description);
-        response.content.insert(
-            "application/json".into(),
-            Content::new(Some(Ref::from_schema_name(schema))).into(),
-        );
-        if etag_header {
-            response.headers.insert(
-                "ETag".into(),
-                Header::new(ObjectBuilder::new().schema_type(Type::String)).into(),
-            );
-        }
-        OperationBuilder::new()
-            .operation_id(Some(name))
-            .tag("calendar")
-            .response("200", response)
-    };
+pub(super) fn routes() -> Vec<RouteSpec> {
+    let schemas = components([
+        ("CalendarEvent", CalendarEvent::schema()),
+        ("CalendarRevision", CalendarRevision::schema()),
+        ("CalendarImport", CalendarImport::schema()),
+        ("CalendarListing", CalendarListing::schema()),
+    ]);
     let mut id = parameter("id", ParameterIn::Path, Required::True);
     id.description = Some("The event's UUIDv7, the last part of its global ID".into());
     let op = |name, schema, etag_header| {
         let description = "The quoted ETag identifies this revision";
         operation(name, schema, description, etag_header).parameter(id.clone())
     };
-    let mut body = RequestBody::new();
-    body.required = Some(Required::True);
-    body.content.insert(
-        "application/json".into(),
-        Content::new(Some(Ref::from_schema_name("CalendarImport"))).into(),
-    );
-    [
+    let mut routes = vec![
         RouteSpec::new(
             1,
             Method::GET,
@@ -318,7 +362,7 @@ pub(super) fn routes() -> [RouteSpec; 5] {
             put(import),
             op("putCalendarEvent", "CalendarRevision", true)
                 .parameter(parameter("If-Match", ParameterIn::Header, Required::False))
-                .request_body(Some(body))
+                .request_body(Some(json_body("CalendarImport")))
                 .build(),
         )
         .with_components(schemas)
@@ -329,10 +373,13 @@ pub(super) fn routes() -> [RouteSpec; 5] {
         ),
         delete_route(id),
         crate::occurrences::route(),
-    ]
+        crate::calendars::route(),
+    ];
+    routes.extend(crate::edit::routes());
+    routes
 }
 
-pub(super) fn tools() -> Result<[ToolSpec; 5], stube_sdk::mcp::IncompleteTool> {
+pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
     let id = json!({"type":"string","description":"Global stube:calendar:event UUIDv7 identifier"});
     let read = ToolSpec::builder(
         "get_event",
@@ -378,7 +425,16 @@ pub(super) fn tools() -> Result<[ToolSpec; 5], stube_sdk::mcp::IncompleteTool> {
     .annotations(ToolAnnotations::new(true, false, true, false))
     .rest_counterpart("GET", COLLECTION)
     .build()?;
-    Ok([read, write, delete, list, crate::occurrences::tool()?])
+    let mut tools = vec![
+        read,
+        write,
+        delete,
+        list,
+        crate::occurrences::tool()?,
+        crate::calendars::tool()?,
+    ];
+    tools.extend(crate::edit::tools()?);
+    Ok(tools)
 }
 
 impl Calendar {
@@ -398,6 +454,12 @@ impl Calendar {
             }
             if action == "list_occurrences" {
                 return crate::occurrences::call(ctx, call.principal(), args).await;
+            }
+            if action == "list_calendars" {
+                return crate::calendars::call(ctx, call.principal()).await;
+            }
+            if action == "create_event" {
+                return crate::edit::call_create(ctx, call, args).await;
             }
             let write = matches!(action, "put_event" | "delete_event");
             let mut store = Store::open(ctx, call.principal(), write).await?;
