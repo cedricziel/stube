@@ -7,6 +7,7 @@ mod export;
 mod fields;
 mod index;
 mod occurrences;
+mod target;
 use std::sync::{Arc, OnceLock};
 use stube_ical::{Resource, Span};
 use stube_sdk::{
@@ -25,7 +26,7 @@ pub struct Calendar(Arc<OnceLock<ModuleCtx>>);
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
-            .contract("^1.14")
+            .contract("^1.26")
             .default_enabled(false)
             .protocols(&["caldav"])
             .capabilities(&[
@@ -79,6 +80,14 @@ impl Module for Calendar {
         args: serde_json::Value,
     ) -> stube_sdk::BoxFuture<'a, Result<serde_json::Value, Problem>> {
         self.dispatch(call, action, args)
+    }
+    fn call_target<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> stube_sdk::BoxFuture<'a, Option<String>> {
+        Box::pin(async move { target::target(self.0.get()?, call.principal(), action, args).await })
     }
     fn migrations(&self) -> &'static [Migration] {
         &[

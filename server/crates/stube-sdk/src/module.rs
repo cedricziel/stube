@@ -289,7 +289,9 @@ pub trait Module: Send + Sync {
     ///
     /// Read it as the caller and change nothing. A caller who may not read the object gets
     /// the same answer whether it exists or not, such as the place that they named. The host
-    /// shows the text first, in quotes, on one line and shortened. Global IDs elsewhere in
+    /// shows the text first, in quotes, on one line and shortened, so start with what the
+    /// person must not miss, such as which part changes. A global ID in the argument `id`
+    /// is taken for the same object and stands beside the text. Global IDs elsewhere in
     /// `args` never replace it.
     fn call_target<'a>(
         &'a self,

@@ -133,7 +133,9 @@ The approval question names objects by their global IDs. When the arguments of a
 name an object only by a module-local ID or a protocol name, implement
 `Module::call_target` (contract 1.26): return its name, read with the caller's own
 authorization, or the reference in the arguments when they may not read it. The question
-shows it first, whatever IDs the other arguments hold.
+shows it first, whatever IDs the other arguments hold. Use it too when the call changes
+only a part of the object: say the part first and the name last, as Calendar does with
+"Only 9 March 2027: Choir". The host shows the ID in the argument `id` beside the text.
 
 Use `ToolSpecBuilder::always_confirm()` (module contract 1.22) when a person
 must approve the exact arguments even after allowing unattended writes.

@@ -161,8 +161,27 @@ fn budget() -> Budget {
     Budget::new(TIME, 0)
 }
 
+/// The title and start of the first day of an event, also when [`details`] cannot read its
+/// fields. `None` when that cannot be worked out, or when the event goes on for ever.
+#[must_use]
+pub fn first_day(source: &str) -> Option<(String, Point)> {
+    let day = guarded(|| Ok(all_days(source))).ok()??.into_iter().next()?;
+    let start = match day.start {
+        Moment::Day(date) => Point::Day(date),
+        Moment::Time(at) => {
+            let clock = at.to_zoned_datetime(jiff::tz::TimeZone::UTC).datetime();
+            Point::Time(clock, Some("UTC".to_owned()))
+        }
+    };
+    Some((day.title, start))
+}
+
 /// Whether an event still happens. One that cannot be worked out is kept.
 fn has_days(source: &str) -> bool {
+    all_days(source).is_none_or(|days| !days.is_empty())
+}
+
+fn all_days(source: &str) -> Option<Vec<Occurrence>> {
     let window = || {
         let span = crate::span::followed(&crate::read(source)?)?;
         Window::around(
@@ -170,9 +189,7 @@ fn has_days(source: &str) -> bool {
             Timestamp::from_second(span.last?).ok()?,
         )
     };
-    window()
-        .and_then(|window| occurrences(source, &window, &budget()))
-        .is_none_or(|days| !days.is_empty())
+    occurrences(source, &window()?, &budget())
 }
 
 /// The lines of one `VEVENT`.

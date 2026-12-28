@@ -524,3 +524,31 @@ fn a_large_or_damaged_event_costs_little() {
         }
     }
 }
+
+#[test]
+fn first_day_names_what_the_fields_cannot() {
+    // A phone keeps an invitation to one day of somebody's series without the series.
+    let source = event("RECURRENCE-ID:20270312T200000Z\nDTSTART:20270313T200000Z");
+    assert_eq!(details(&source, None), Err(Refusal::Unreadable));
+    let (title, start) = first_day(&source).unwrap();
+    assert_eq!(title, "One");
+    assert_eq!(start.words(), "13 March 2027, 20:00 (UTC)");
+    assert_eq!(first_day("nothing"), None);
+}
+
+#[test]
+fn a_point_in_words_names_only_real_zones() {
+    let clock = "2027-03-02T09:05:00";
+    for (point, words) in [
+        (Point::day("2027-03-02"), "2 March 2027"),
+        (berlin(clock), "2 March 2027, 09:05 (Europe/Berlin)"),
+        (Point::time(clock, None), "2 March 2027, 09:05"),
+        // The text of a zone comes from whoever wrote the event.
+        (
+            Point::time(clock, Some("only today")),
+            "2 March 2027, 09:05",
+        ),
+    ] {
+        assert_eq!(point.unwrap().words(), words);
+    }
+}

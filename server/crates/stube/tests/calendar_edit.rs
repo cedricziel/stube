@@ -608,3 +608,108 @@ async fn writer_cannot_tell_a_missing_event_from_a_stale_revision() {
     assert_eq!(ids(&f, &who.0), 0);
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approval_names_the_event_and_its_days() {
+    let f = enabled().await;
+    let who = callers(&f);
+    let [(id, tag), _] = twice(&f, &who.0);
+    let calendar = shared(&f, &who);
+    let mut trip = choir(&calendar);
+    trip["title"] = "Trip".into();
+    trip["repeat"] = Value::Null;
+    trip["start"] = json!({"date": "2027-03-23"});
+    trip["end"] = json!({"date": "2027-03-25"});
+    let once = create(&f, &who.0, "trip", &trip).body["id"].clone();
+    let db = stube_sdk::db::sqlx::PgPool::connect(f.admin_url())
+        .await
+        .unwrap();
+    stube_sdk::db::sqlx::query("UPDATE core.mcp_approvals SET unattended_writes = false")
+        .execute(&db)
+        .await
+        .unwrap();
+    let writer = f.token("agent", "core:read calendar:write", "/mcp", f.home);
+    let ask = json!({"elicitation": {}});
+    let asked = |token: &str, name: &str, id: &str, more: Value| {
+        let mut args = more;
+        args["id"] = format!("stube:calendar:event:{id}").into();
+        args["if_match"] = tag.as_str().into();
+        args["idempotency_key"] = "one".into();
+        let asked = f.mcp_call_as(token, name, &args, &ask);
+        let question = &asked.body["result"]["inputRequests"]["confirm"]["params"];
+        question["message"]
+            .as_str()
+            .unwrap_or(&asked.text)
+            .to_owned()
+    };
+    let day = json!({"recurrence_id": DAY});
+    let moved = json!({"recurrence_id": MOVED_DAY});
+    let first = "2 March 2027, 17:00 (Europe/Berlin)";
+    let names = [
+        (
+            &id[..],
+            json!({}),
+            format!("The whole series, first on {first}: Swimming"),
+        ),
+        (
+            &id,
+            day.clone(),
+            "Only 4 March 2027, 17:00 (Europe/Berlin): Swimming".into(),
+        ),
+        (
+            &id,
+            moved,
+            "Only 17 March 2027, 17:30 (Europe/Berlin): Swimming (other pool)".into(),
+        ),
+        // No such day. The call fails, and until then nothing says that it has a date.
+        (
+            &id,
+            json!({"recurrence_id": "2027-03-05T16:00:00Z"}),
+            "Only one day: Swimming".into(),
+        ),
+        (uuid(&once), json!({}), "23 March 2027: Trip".into()),
+    ];
+    let nobody = uuid::Uuid::now_v7().to_string();
+    for (tool, title) in [
+        ("calendar_delete_event", "Delete a calendar event"),
+        ("calendar_update_event", "Change a calendar event"),
+    ] {
+        for (id, args, name) in &names {
+            assert_eq!(
+                asked(&who.1, tool, id, args.clone()),
+                format!("{title}: \"{name}\" (stube:calendar:event:{id})")
+            );
+        }
+        // Who may not read learns only what they sent, and so does who names no event.
+        for (token, id) in [(&writer, &id), (&writer, &nobody), (&who.1, &nobody)] {
+            for (args, name) in [
+                (json!({}), "The whole event"),
+                (day.clone(), "Only one day"),
+            ] {
+                assert_eq!(
+                    asked(token, tool, id, args),
+                    format!("{title}: \"{name}\" (stube:calendar:event:{id})")
+                );
+            }
+        }
+    }
+    let replaced = asked(&who.1, "calendar_put_event", &id, json!({"ical": SWIMMING}));
+    let whole = format!("Share household event: \"The whole series, first on {first}: Swimming\"");
+    assert!(replaced.starts_with(&whole), "{replaced}");
+
+    // Neither a title nor an ID in a text stands in for the event.
+    let other = "stube:photos:album:0190aa00-0000-7000-8000-000000000003";
+    let texts = json!({"title": other, "notes": other, "location": other});
+    let question = asked(&who.1, "calendar_update_event", &id, texts);
+    let (first, others) = question.split_once('\n').unwrap();
+    assert!(first.ends_with(&format!(": Swimming\" (stube:calendar:event:{id})")));
+    assert_eq!(others, format!("Also named: album {other}"));
+    assert_eq!(ids(&f, &who.0), 3);
+    demote(&f, f.account).await;
+    for id in [&id, &nobody] {
+        let question = asked(&who.1, "calendar_delete_event", id, json!({}));
+        assert!(!question.contains("Swimming"), "{question}");
+        assert!(!question.contains("2027"), "{question}");
+    }
+    f.stop().await;
+}
