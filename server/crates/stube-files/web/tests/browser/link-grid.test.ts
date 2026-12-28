@@ -1,0 +1,65 @@
+import { waitFor } from "@testing-library/dom";
+import { afterEach, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import "../../../../../../web/packages/tokens/dist/tokens.css";
+import "../../../../../../web/packages/tokens/dist/typography.css";
+import { mount } from "../../src/index.ts";
+import {
+  fileId,
+  filesContext,
+  folder,
+  folderId,
+  node,
+} from "../../test/fixtures.ts";
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const off of cleanup.splice(0)) await off();
+  document.body.replaceChildren();
+});
+
+it("keeps the note on a connected-drive file inside its grid row", async () => {
+  await page.viewport(320, 640);
+  const trip = node(folderId(20), "Trip");
+  const scans = [30, 31, 32, 33].map((n) =>
+    node(fileId(n), `scanned invitation from the summer party ${String(n)}.pdf`, {
+      media_type: "application/pdf",
+      origin: "external",
+    }),
+  );
+  const el = document.createElement("div");
+  el.style.height = "600px";
+  document.body.style.margin = "0";
+  document.body.append(el);
+  const ctx = filesContext({
+    session: { kind: "link" },
+    intent: { kind: "open", objects: [{ id: trip.id, type: "files/folder" }] },
+    api: folder(trip, scans),
+  });
+  const handle = mount(el, ctx);
+  cleanup.push(() => handle.unmount());
+  await waitFor(() => {
+    expect(el.querySelectorAll("[data-node]")).toHaveLength(4);
+  });
+  el.querySelector<HTMLButtonElement>('button[aria-label="Show as grid"]')?.click();
+  await waitFor(() => {
+    expect(el.querySelector(".tile")).not.toBeNull();
+  });
+
+  for (const tile of el.querySelectorAll(".tile")) {
+    const row = tile.closest("[role=option]")?.getBoundingClientRect();
+    if (!row) throw new Error("tile outside a row");
+    // Both lines of the name still show: a row too short squeezes it away first.
+    const name = tile.querySelector(".name");
+    if (!name) throw new Error("tile without a name");
+    const line = parseFloat(getComputedStyle(name).lineHeight);
+    expect(name.getBoundingClientRect().height).toBeGreaterThanOrEqual(
+      2 * line - 1,
+    );
+    for (const part of tile.children) {
+      const box = part.getBoundingClientRect();
+      expect(box.top).toBeGreaterThanOrEqual(row.top);
+      expect(box.bottom).toBeLessThanOrEqual(row.bottom);
+    }
+  }
+});

@@ -12,6 +12,14 @@ const active = (): string | null | undefined => {
 };
 
 describe("ListView", () => {
+  it("starts keyboard focus on the item its owner names, and moves on from it", async () => {
+    render(ListHarness, { initialActiveKey: "File 40" });
+    await userEvent.keyboard("{Tab}");
+    expect(active()).toBe("File 40");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(active()).toBe("File 41");
+  });
+
   it("shift_arrow_extends_selection_and_announces", async () => {
     render(ListHarness);
     const list = screen.getByRole("listbox", { name: "Files" });

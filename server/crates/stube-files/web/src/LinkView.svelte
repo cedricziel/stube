@@ -36,12 +36,15 @@
     ctx,
     root,
     id,
+    came,
   }: {
     ctx: ModuleContext;
     /** The linked folder; the trail never goes above it. */
     root: string;
     /** The folder shown. */
     id: string;
+    /** What the window showed before. */
+    came?: string | undefined;
   } = $props();
 
   const FOLDER = "/folder/{id}";
@@ -123,16 +126,12 @@
     ),
   );
 
-  /** Files on a mounted folder stay out of reach of a link, and out of its ZIP. */
-  const zipGap = $derived.by(() => {
-    if (shown.kind !== "folder") return undefined;
-    if (mounted(shown.self)) return "all";
-    return deeper || shown.items.some(mounted) ? "some" : undefined;
-  });
-
   /** A mounted folder may sit at any depth, and the ZIP reaches all of them. */
   const LOOK = 50;
-  let deeper = $state(false);
+  /** What looking below the shown folder found: nothing yet, a mounted entry, or too little. */
+  let below = $state<"looking" | "clear" | "mounted" | "unsure">("looking");
+  /** A download was started from the shown folder. */
+  let started = $state(false);
 
   $effect(() => {
     if (shown.kind !== "folder" || shown.items.some(mounted)) return;
@@ -142,22 +141,37 @@
     void (async () => {
       for (let looked = 0; looked < LOOK; looked += 1) {
         const next = waiting.shift();
-        if (!next) return;
+        if (!next) break;
         const { items } = await listChildren(ctx.api, next.id, signal);
         if (items.some(mounted)) {
-          deeper = true;
+          below = "mounted";
           return;
         }
         waiting.push(...items.filter(holding));
       }
+      below = waiting.length > 0 ? "unsure" : "clear";
     })().catch((error: unknown) => {
-      // The notice is a courtesy: the folder shows without it.
-      if (!signal.aborted) console.error(error);
+      if (signal.aborted) return;
+      console.error(error);
+      below = "unsure";
     });
     return () => {
       leave.abort();
-      deeper = false;
+      below = "looking";
+      started = false;
     };
+  });
+
+  /** Files on a mounted folder stay out of reach of a link, and out of its ZIP. */
+  const zipNotice = $derived.by(() => {
+    if (shown.kind !== "folder") return undefined;
+    if (mounted(shown.self))
+      return "These files can't be downloaded from this link.";
+    if (below === "mounted" || shown.items.some(mounted))
+      return "Some files can't be downloaded from this link and are not in the ZIP.";
+    return below === "unsure" || (below === "looking" && started)
+      ? "Some files may not be in the ZIP. The ZIP lists what was left out."
+      : undefined;
   });
 
   /** A folder that may have something in it. */
@@ -193,9 +207,16 @@
         />
       {/if}
     </div>
-    {#if shown.kind === "folder" && zipGap !== "all"}
+    {#if shown.kind === "folder" && !mounted(shown.self)}
       {#key shown.self.id}
-        <FolderDownload {ctx} folder={shown.self} label={shown.self.name} />
+        <FolderDownload
+          {ctx}
+          folder={shown.self}
+          label={shown.self.name}
+          onpress={() => {
+            started = true;
+          }}
+        />
       {/key}
     {/if}
     <Toolbar label="View">
@@ -208,13 +229,9 @@
       />
     </Toolbar>
   </header>
-  {#if zipGap}
-    <p class="withheld">
-      {zipGap === "all"
-        ? "These files can't be downloaded from this link."
-        : "Some files can't be downloaded from this link and are not in the ZIP."}
-    </p>
-  {/if}
+  <div role="status">
+    {#if zipNotice}<p class="withheld">{zipNotice}</p>{/if}
+  </div>
   <div class="content">
     {#if shown.kind === "loading"}
       <div class="center"><Spinner label="Loading" /></div>
@@ -241,6 +258,7 @@
           item.kind === "file" && mounted(item) ? NOT_FROM_LINK
             : undefined}
         {formats}
+        {came}
       />
     {/if}
   </div>
