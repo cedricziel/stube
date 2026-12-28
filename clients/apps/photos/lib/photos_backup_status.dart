@@ -228,6 +228,15 @@ enum PhotosBackupHold {
   /// A short form of [message], or null when [message] is short enough already.
   final String? shortMessage;
 
+  /// [messageOn] without its "Paused:" or "Waiting:", for under a headline that says so.
+  String reasonOn(TargetPlatform platform, {bool automatic = false}) {
+    final words = messageOn(
+      platform,
+      automatic: automatic,
+    ).replaceFirst(RegExp(r'^(Paused|Waiting): '), '');
+    return '${words[0].toUpperCase()}${words.substring(1)}';
+  }
+
   /// The short form for a row in the "Not backed up" list, where a long [message] repeated
   /// per item would bury the list. Most holds are short enough to be their own label.
   String get itemLabel => shortMessage ?? message;
@@ -296,6 +305,18 @@ final class PhotosBackupStartWait {
 
   /// Whether the press is over, so that nothing starts by itself.
   final bool ended;
+}
+
+/// The one button the Backup screen puts first, if any.
+enum PhotosBackupMainAction {
+  /// "Back up now".
+  backUp,
+
+  /// The phone's settings, where the person allows what the backup waits for.
+  allowInSettings,
+
+  /// Nothing: the app carries on by itself, or a press could not end the hold.
+  none,
 }
 
 /// What the backup is doing.
@@ -564,6 +585,25 @@ final class PhotosBackupStatus {
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
   );
+
+  /// The button to put first, with [automatic] backup on or off.
+  PhotosBackupMainAction mainAction({required bool automatic}) =>
+      switch (hold) {
+        PhotosBackupHold.accessRequired ||
+        PhotosBackupHold.waitingForLocation =>
+          PhotosBackupMainAction.allowInSettings,
+        PhotosBackupHold.signInRequired ||
+        PhotosBackupHold.storageFull ||
+        PhotosBackupHold.storageFullAccount ||
+        PhotosBackupHold.storageFullHousehold ||
+        PhotosBackupHold.storageFullInstance ||
+        PhotosBackupHold.folderMissing ||
+        PhotosBackupHold.folderShared ||
+        PhotosBackupHold.folderNameTaken => PhotosBackupMainAction.none,
+        final hold? when automatic && hold.endsByItself =>
+          PhotosBackupMainAction.none,
+        _ => PhotosBackupMainAction.backUp,
+      };
 
   /// Whether the last run ended with an error of its own (not a hold the screen has words for).
   /// The ledger does not say so: it only knows the run did not finish.

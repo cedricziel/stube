@@ -57,6 +57,8 @@ final _screens = {
   'albums-tab-left-behind-page',
   'albums-tab-left-behind-delete',
   'backup-restored',
+  'backup-running',
+  'backup-paused',
   for (final capture in LibraryCapture.values) capture.screen,
   for (final capture in SearchCapture.all) capture.screen,
 };
@@ -123,6 +125,22 @@ void main() {
         ),
       );
       await tester.pump();
+      await _export(tester, screen, _size, output!);
+      return;
+    }
+    if (screen == 'backup-running' || screen == 'backup-paused') {
+      tester.view.physicalSize = _size * _pixelRatio;
+      tester.view.devicePixelRatio = _pixelRatio;
+      tester.platformDispatcher.textScaleFactorTestValue = _textScale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: const ValueKey('photos-screen-capture'),
+          child: _backup(paused: screen == 'backup-paused'),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
       await _export(tester, screen, _size, output!);
       return;
     }
@@ -700,6 +718,39 @@ Widget _restoredBackup() => MaterialApp(
       ),
       onDismiss: () {},
     ),
+  ),
+);
+
+/// The Backup screen while a run goes, or held part-way through one.
+Widget _backup({required bool paused}) => MaterialApp(
+  debugShowCheckedModeBanner: false,
+  theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
+  home: PhotosBackupStatusScreen(
+    status: ValueNotifier(
+      PhotosBackupStatus(
+        phase: paused ? PhotosBackupPhase.waiting : PhotosBackupPhase.backingUp,
+        hold: paused ? PhotosBackupHold.waitingForWifi : null,
+        progress: const PhotosBackupProgress(
+          doneItems: 23,
+          totalItems: 41,
+          currentName: 'IMG_2041.HEIC',
+        ),
+        waitingCount: paused ? 18 : 0,
+        waiting: [
+          if (paused)
+            for (final name in ['IMG_2041.HEIC', 'IMG_2042.HEIC'])
+              PhotosBackupWaitingItem(
+                id: name,
+                name: name,
+                hold: PhotosBackupHold.waitingForWifi,
+              ),
+        ],
+        lastRun: DateTime(2026, 6, 12, 8, 56),
+      ),
+    ),
+    onRetryFailed: () {},
+    now: () => DateTime(2026, 6, 12, 9),
+    destination: paused ? null : 'to home.example.org · on Wi-Fi, charging',
   ),
 );
 

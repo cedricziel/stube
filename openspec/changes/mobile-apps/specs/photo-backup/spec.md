@@ -317,9 +317,22 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 #### Scenario: Status while uploading
 
 - **WHEN** a run is uploading the 12th of 40 items
-- **THEN** a card at the top of the backup screen shows a ring with 30% and "28 left", "Backing up 40 items", where it sends ("to" the server's name) and over what (Wi-Fi or mobile data, and whether the phone charges), the bytes so far, and the last run's time
-- **AND** items that failed or that the server never takes are not counted as left, the ring never shows 100% while items are left, and when none is left but some failed it says how many failed
-- **AND** the total is known as soon as the library was listed, before the photos are read; until then, and when there is nothing to do, the ring turns without figures
+- **THEN** a card at the top of the backup screen shows "Backing up 40 items", where it sends ("to" the server's name) and over what (Wi-Fi or mobile data, and whether the phone charges), the last run's time, and below a line the item under way with the bytes so far and one bar with 30% and "28 left"
+- **AND** items that failed or that the server never takes are not counted as left, the bar never shows 100% while items are left, and when none is left but some failed it says how many failed
+- **AND** the total is known as soon as the library was listed, before the photos are read; until then, and when there is nothing to do, the bar moves without figures
+
+#### Scenario: Interrupted
+
+- **WHEN** backup waits or is paused with items waiting or failed
+- **THEN** the card says why, and that the waiting and failed items are not backed up yet and should stay on the phone
+- **AND** where the reason says what is waited for, it is the headline, followed by "Goes on by itself" or how to carry on, and the rows below don't repeat it; otherwise the headline is "Backup is waiting" or "Backup paused" above the reason
+- **AND** it shows how many are sent and how many are still to go only while the run knows its total, both counted from that run
+
+#### Scenario: One main action
+
+- **WHEN** the app carries on by itself, or pressing "Back up now" cannot end the pause (sign-in required, server storage full, or the backup folder deleted, shared or its name taken)
+- **THEN** no button is the main one
+- **AND** where only the phone's settings can end the pause, "Open Settings" is the main button
 
 #### Scenario: Everything is backed up
 

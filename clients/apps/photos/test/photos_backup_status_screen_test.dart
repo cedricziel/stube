@@ -34,10 +34,8 @@ void main() {
     );
   }
 
-  CircularProgressIndicator ring(WidgetTester tester) =>
-      tester.widget<CircularProgressIndicator>(
-        find.byType(CircularProgressIndicator),
-      );
+  LinearProgressIndicator ring(WidgetTester tester) => tester
+      .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
 
   final retry = find.byKey(const ValueKey('photos-backup-retry-failed'));
 
@@ -395,10 +393,8 @@ void main() {
           ended: true,
         ),
       );
-      expect(
-        find.text('Waiting for Wi-Fi. The next automatic backup carries on.'),
-        findsOneWidget,
-      );
+      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      expect(find.text('Goes on by itself'), findsOneWidget);
       expect(press, findsNothing);
     });
 
@@ -991,7 +987,7 @@ void main() {
       expect(find.text('Last backup: 5 min ago'), findsOneWidget);
       expect(retry, findsNothing);
       expect(find.byType(StubeMessageBlock), findsNothing);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(find.textContaining('Failed'), findsNothing);
       expect(find.textContaining('Not backed up'), findsNothing);
       expect(find.textContaining('server'), findsNothing);
@@ -1237,15 +1233,15 @@ void main() {
         await showHold(tester, hold);
 
         expect(hold.needsPerson, isTrue);
-        expect(find.byType(StubeMessageBlock), findsOneWidget);
-        expect(find.text(hold.message), findsOneWidget);
+        expect(find.text('Backup paused'), findsOneWidget);
+        expect(find.text(hold.reasonOn(defaultTargetPlatform)), findsOneWidget);
         expect(find.text(hold.itemLabel), findsNWidgets(2));
         expect(hold.itemLabel.length, lessThan(hold.message.length));
         final words = hold.message.toLowerCase();
         for (final claim in ['private', 'safe', 'secure', 'protected']) {
           expect(words, isNot(contains(claim)));
         }
-        expect(find.text('2 items waiting'), findsOneWidget);
+        expect(find.textContaining('2 items aren’t backed up'), findsOneWidget);
       });
     }
 
@@ -1322,8 +1318,11 @@ void main() {
       );
 
       expect(PhotosBackupHold.serverBusy.needsPerson, isFalse);
-      expect(find.byType(StubeMessageBlock), findsNothing);
-      expect(find.text(PhotosBackupHold.serverBusy.message), findsOneWidget);
+      expect(find.text('Backup is waiting'), findsOneWidget);
+      expect(
+        find.text(PhotosBackupHold.serverBusy.reasonOn(defaultTargetPlatform)),
+        findsOneWidget,
+      );
       expect(
         find.text(PhotosBackupHold.serverBusy.itemLabel),
         findsNWidgets(2),
@@ -1473,7 +1472,149 @@ void main() {
     });
   });
 
+  group('the one main action', () {
+    PhotosBackupMainAction action(
+      PhotosBackupHold? hold, {
+      bool automatic = false,
+    }) => PhotosBackupStatus(
+      phase: hold == null
+          ? PhotosBackupPhase.idle
+          : hold.needsPerson
+          ? PhotosBackupPhase.paused
+          : PhotosBackupPhase.waiting,
+      hold: hold,
+    ).mainAction(automatic: automatic);
+
+    test('is Back up now unless something else fits', () {
+      expect(action(null), PhotosBackupMainAction.backUp);
+      expect(
+        action(PhotosBackupHold.waitingForWifi),
+        PhotosBackupMainAction.backUp,
+        reason: 'nothing goes on by itself without automatic backup',
+      );
+    });
+
+    test('is none while the app carries on by itself', () {
+      expect(
+        action(PhotosBackupHold.waitingForWifi, automatic: true),
+        PhotosBackupMainAction.none,
+      );
+    });
+
+    test('is none for a pause a press cannot end', () {
+      for (final hold in [
+        PhotosBackupHold.signInRequired,
+        PhotosBackupHold.storageFull,
+        PhotosBackupHold.storageFullAccount,
+        PhotosBackupHold.storageFullHousehold,
+        PhotosBackupHold.storageFullInstance,
+        PhotosBackupHold.folderMissing,
+        PhotosBackupHold.folderShared,
+        PhotosBackupHold.folderNameTaken,
+      ]) {
+        for (final automatic in [false, true]) {
+          expect(
+            action(hold, automatic: automatic),
+            PhotosBackupMainAction.none,
+            reason: '$hold, automatic $automatic',
+          );
+        }
+      }
+      for (final hold in [
+        PhotosBackupHold.waitingForSpace,
+        PhotosBackupHold.waitingForOriginal,
+        PhotosBackupHold.serverStillBusy,
+        PhotosBackupHold.stillWaiting,
+      ]) {
+        expect(action(hold), PhotosBackupMainAction.backUp, reason: '$hold');
+      }
+    });
+
+    test('is Settings for what only Settings can allow', () {
+      for (final hold in [
+        PhotosBackupHold.accessRequired,
+        PhotosBackupHold.waitingForLocation,
+      ]) {
+        expect(
+          action(hold, automatic: true),
+          PhotosBackupMainAction.allowInSettings,
+          reason: '$hold',
+        );
+      }
+    });
+  });
+
   group('waiting and paused', () {
+    testWidgets('failed items are among those to keep on the phone', (
+      tester,
+    ) async {
+      for (final (waitingCount, failedCount, total) in [
+        (18, 3, 21),
+        (0, 3, 3),
+      ]) {
+        await show(
+          tester,
+          PhotosBackupStatus(
+            phase: PhotosBackupPhase.paused,
+            hold: PhotosBackupHold.signInRequired,
+            waitingCount: waitingCount,
+            failedCount: failedCount,
+          ),
+        );
+
+        expect(
+          find.text(
+            '$total items aren’t backed up yet, so keep them on this phone '
+            'until they are.',
+          ),
+          findsOneWidget,
+        );
+      }
+    });
+
+    testWidgets('the two numbers under the bar share one total', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.batterySaver,
+          progress: const PhotosBackupProgress(doneItems: 23, totalItems: 41),
+          sentCount: 23,
+          waitingCount: 41,
+        ),
+      );
+
+      expect(find.text('23 sent'), findsOneWidget);
+      expect(find.text('18 waiting'), findsOneWidget);
+    });
+
+    testWidgets('a waiting reason is the headline and is said once', (
+      tester,
+    ) async {
+      for (final (ended, next) in [
+        (false, 'Goes on by itself'),
+        (true, 'Press “Back up now” to carry on'),
+      ]) {
+        await show(
+          tester,
+          PhotosBackupStatus(
+            phase: PhotosBackupPhase.waiting,
+            hold: PhotosBackupHold.waitingForWifi,
+            holdEnded: ended,
+            waitingCount: 2,
+            waiting: waiting(2, PhotosBackupHold.waitingForWifi),
+          ),
+        );
+
+        expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+        expect(find.text('Backup is waiting'), findsNothing);
+        expect(find.text(next), findsOneWidget);
+        expect(find.text('IMG_1000.HEIC'), findsOneWidget);
+      }
+    });
+
     testWidgets('waiting_for_wifi_shows_reason', (tester) async {
       await show(
         tester,
@@ -1485,14 +1626,50 @@ void main() {
         ),
       );
 
-      expect(find.text('Waiting for Wi-Fi'), findsWidgets);
-      expect(find.text('5 items waiting'), findsOneWidget);
+      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
       expect(
-        find.byType(StubeMessageBlock),
+        find.text(
+          '5 items aren’t backed up yet, so keep them on this phone until '
+          'they are.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Photos already on Stube are skipped when backup continues.'),
+        findsOneWidget,
+      );
+      expect(
+        find.byType(LinearProgressIndicator),
         findsNothing,
-        reason: 'a wait that passes by itself is not an alarm',
+        reason: 'without a total nothing says how far it got',
       );
       expect(retry, findsNothing);
+    });
+
+    testWidgets('a_hold_in_a_run_says_how_many_are_saved_and_waiting', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.batterySaver,
+          progress: const PhotosBackupProgress(doneItems: 23, totalItems: 41),
+          waitingCount: 18,
+        ),
+      );
+
+      expect(find.text('Battery saver'), findsOneWidget);
+      expect(find.text('23 sent'), findsOneWidget);
+      expect(find.text('18 waiting'), findsOneWidget);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        closeTo(23 / 41, 0.001),
+      );
     });
 
     testWidgets('a pause only the person can end is an error with its words', (
@@ -1503,11 +1680,12 @@ void main() {
           tester,
           PhotosBackupStatus(phase: PhotosBackupPhase.paused, hold: hold),
         );
-        final block = tester.widget<StubeMessageBlock>(
-          find.byType(StubeMessageBlock),
+        expect(find.text('Backup paused'), findsOneWidget, reason: '$hold');
+        expect(
+          find.text(hold.reasonOn(defaultTargetPlatform)),
+          findsOneWidget,
+          reason: '$hold',
         );
-        expect(block.isError, isTrue, reason: '$hold');
-        expect(block.message, hold.messageOn(defaultTargetPlatform));
       }
       expect(
         PhotosBackupHold.signInRequired.message,
@@ -1523,12 +1701,25 @@ void main() {
           tester,
           PhotosBackupStatus(phase: PhotosBackupPhase.waiting, hold: hold),
         );
-        expect(find.text(hold.message), findsOneWidget, reason: '$hold');
+        final reason = hold.reasonOn(defaultTargetPlatform);
+        expect(
+          find.text('Backup is waiting'),
+          reason.startsWith('Waiting for') ? findsNothing : findsOneWidget,
+          reason: '$hold',
+        );
+        expect(
+          find.text(hold.reasonOn(defaultTargetPlatform)),
+          findsOneWidget,
+          reason: '$hold',
+        );
         expect(find.byType(StubeMessageBlock), findsNothing, reason: '$hold');
       }
     });
 
     testWidgets('not_backed_up_lists_waiting_items', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await show(
         tester,
         PhotosBackupStatus(
@@ -1545,7 +1736,8 @@ void main() {
             of: find.byKey(ValueKey('photos-backup-waiting-w$i')),
             matching: find.text('Waiting for Wi-Fi'),
           ),
-          findsOneWidget,
+          findsNothing,
+          reason: 'the headline says it for all of them',
         );
         expect(find.text('IMG_${1000 + i}.HEIC'), findsOneWidget);
       }
@@ -1748,7 +1940,7 @@ void main() {
       );
 
       expect(
-        tester.getSemantics(find.byType(CircularProgressIndicator)),
+        tester.getSemantics(find.byType(LinearProgressIndicator)),
         isSemantics(label: 'Backup progress, 28 left', value: '30%'),
       );
       handle.dispose();

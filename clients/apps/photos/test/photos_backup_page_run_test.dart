@@ -155,9 +155,8 @@ void main() {
 
   group('while the home server cannot be reached', () {
     final waiting = find.text('Waiting for your home server');
-    final gaveUp = find.text(
-      'Waiting for your home server. Press “Back up now” to carry on.',
-    );
+    // The second line under the headline, once nothing goes on by itself.
+    final gaveUp = find.text('Press “Back up now” to carry on');
     Future<String?> away() =>
         Future.error(http.ClientException('no route to the server'));
 
@@ -1422,10 +1421,16 @@ void main() {
       expect(find.textContaining('read your photos'), findsOneWidget);
       expect(w.source.opened, isEmpty);
       expect(w.requester.requests, 0, reason: 'no prompt without a request');
+      expect(
+        tester.widget(_openSettings),
+        isA<FilledButton>(),
+        reason: 'the one main action',
+      );
+      expect(tester.widget(_backUpNow), isA<TextButton>());
       await tester.tap(_openSettings);
       await tester.pump();
       expect(w.settings.opened, 1);
-      expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
+      expect(tester.widget<TextButton>(_backUpNow).onPressed, isNotNull);
     });
 
     pageTest('a pause while failed items are put back starts no run, and '
