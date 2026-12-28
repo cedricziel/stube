@@ -27,10 +27,10 @@ use stube_vcard::{ContactChange, ContactEntryChange, Refused, create};
 use uuid::Uuid;
 
 /// One revision of one contact.
-struct Target {
-    place: Place,
-    href: String,
-    revision: Uuid,
+pub(super) struct Target {
+    pub(super) place: Place,
+    pub(super) href: String,
+    pub(super) revision: Uuid,
 }
 
 /// What a caller asks for.
@@ -43,7 +43,7 @@ pub(super) enum Action {
     Phone,
 }
 
-fn field(pointer: &str, detail: impl Into<String>) -> Problem {
+pub(super) fn field(pointer: &str, detail: impl Into<String>) -> Problem {
     Problem::validation([FieldError::new(pointer, detail)])
 }
 
@@ -51,7 +51,7 @@ fn stale() -> Problem {
     Problem::core(CoreProblem::PreconditionFailed)
 }
 
-fn input<T: DeserializeOwned>(value: Value) -> Result<T, Problem> {
+pub(super) fn input<T: DeserializeOwned>(value: Value) -> Result<T, Problem> {
     serde_json::from_value(value).map_err(|e| field("", e.to_string()))
 }
 
@@ -75,7 +75,7 @@ fn revision(text: &str) -> Result<Uuid, Problem> {
 }
 
 /// The revision in `If-Match`. A change without one could undo someone else's.
-fn if_match(headers: &HeaderMap) -> Result<Uuid, Problem> {
+pub(super) fn if_match(headers: &HeaderMap) -> Result<Uuid, Problem> {
     let needed = || field("", "Send the contact's revision in one If-Match header.");
     let mut all = headers.get_all(IF_MATCH).iter();
     let (Some(tag), None, false) = (all.next(), all.next(), headers.contains_key(IF_NONE_MATCH))
@@ -88,7 +88,7 @@ fn if_match(headers: &HeaderMap) -> Result<Uuid, Problem> {
 }
 
 /// Takes a text out of a body or a tool's arguments.
-fn take(args: &mut Value, key: &str) -> Option<String> {
+pub(super) fn take(args: &mut Value, key: &str) -> Option<String> {
     let value = args.as_object_mut()?.remove(key)?;
     value.as_str().map(str::to_owned)
 }
@@ -105,7 +105,7 @@ fn chosen(books: &Books, args: &mut Value) -> Result<Place, Problem> {
 }
 
 /// Takes the contact and its revision out of a tool's arguments.
-fn target(place: Place, args: &mut Value, name: &str) -> Result<Target, Problem> {
+pub(super) fn target(place: Place, args: &mut Value, name: &str) -> Result<Target, Problem> {
     let mut text = |key: &str| {
         take(args, key)
             .ok_or_else(|| field(&format!("/{key}"), "Name the contact and its revision."))
@@ -119,7 +119,7 @@ fn target(place: Place, args: &mut Value, name: &str) -> Result<Target, Problem>
 
 /// The stored text of the revision that the caller has seen. The statement that changes it
 /// compares the revision again.
-async fn seen(books: &mut Books, target: &Target) -> Result<String, Problem> {
+pub(super) async fn seen(books: &mut Books, target: &Target) -> Result<String, Problem> {
     let found = books.get(target.place, &target.href).await?;
     let (revision, source) = found.ok_or_else(missing)?;
     if revision != target.revision {
@@ -272,13 +272,13 @@ async fn correct_phone(books: &mut Books, place: Place, mut args: Value) -> Resu
 }
 
 /// What the gateway passes along so that a repeated request gets the first answer.
-type Repeat = (
+pub(super) type Repeat = (
     Option<Extension<IdempotencyCompletion>>,
     Option<Extension<StoredResponse>>,
 );
 
 /// Keeps the answer for a repeated request and ends the transaction.
-async fn answer(
+pub(super) async fn answer(
     mut books: Books,
     completion: Option<Extension<IdempotencyCompletion>>,
     status: u16,
@@ -311,7 +311,7 @@ async fn answer(
     respond(books, stored).await
 }
 
-async fn respond(books: Books, stored: StoredResponse) -> Result<Response, Problem> {
+pub(super) async fn respond(books: Books, stored: StoredResponse) -> Result<Response, Problem> {
     books.commit().await?;
     let mut response = Response::builder().status(stored.status);
     for (key, value) in &stored.headers {
@@ -324,7 +324,7 @@ async fn respond(books: Books, stored: StoredResponse) -> Result<Response, Probl
     Ok(response)
 }
 
-fn body(bytes: &[u8]) -> Result<Value, Problem> {
+pub(super) fn body(bytes: &[u8]) -> Result<Value, Problem> {
     serde_json::from_slice(bytes).map_err(|e| field("", e.to_string()))
 }
 

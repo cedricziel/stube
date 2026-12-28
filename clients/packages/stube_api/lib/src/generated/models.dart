@@ -2331,6 +2331,44 @@ class ContactFields {
   };
 }
 
+/// Where a contact goes.
+class ContactMove {
+  const ContactMove({required this.to});
+
+  factory ContactMove.fromJson(Map<String, dynamic> json) =>
+      ContactMove(to: json['to'] as String);
+
+  final String to;
+  Map<String, dynamic> toJson() => {'to': to};
+}
+
+/// A contact in its new address book. Its old name names nothing any more.
+class ContactMoved {
+  const ContactMoved({
+    required this.book,
+    required this.href,
+    required this.revision,
+    this.etag,
+  });
+
+  factory ContactMoved.fromJson(Map<String, dynamic> json) => ContactMoved(
+    book: json['book'] as String,
+    href: json['href'] as String,
+    revision: json['revision'] as String,
+    etag: json['etag'] == null ? null : json['etag'] as String,
+  );
+
+  final String book;
+  final String href;
+  final String revision;
+  final String? etag;
+  Map<String, dynamic> toJson() => {
+    'book': book,
+    'href': href,
+    'revision': revision,
+  };
+}
+
 /// The body of `POST /exports`.
 class CreateExport {
   const CreateExport({required this.scope});

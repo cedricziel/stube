@@ -2368,6 +2368,44 @@
         ],
         "type": "object"
       },
+      "ContactMove": {
+        "additionalProperties": false,
+        "description": "Where a contact goes.",
+        "properties": {
+          "to": {
+            "description": "The global ID of the address book.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
+      "ContactMoved": {
+        "description": "A contact in its new address book. Its old name names nothing any more.",
+        "properties": {
+          "book": {
+            "description": "The global ID of the address book that it is in now.",
+            "type": "string"
+          },
+          "href": {
+            "description": "The contact's name in that book.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The revision to send in `If-Match`.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "href",
+          "revision",
+          "book"
+        ],
+        "type": "object"
+      },
       "CreateExport": {
         "additionalProperties": false,
         "description": "The body of `POST /exports`.",
@@ -8503,6 +8541,130 @@
               }
             },
             "description": "The whole contact after the change",
+            "headers": {
+              "ETag": {
+                "description": "The new revision",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:write"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
+    "/api/contacts/v1/cards/{name}/move": {
+      "post": {
+        "description": "Moves a contact to another address book of the caller. It gets a new name, and the old one answers 404 for everyone. In the shared book every member of the household except guests sees it. In the private book only the caller does",
+        "operationId": "moveContact",
+        "parameters": [
+          {
+            "description": "The contact's href from the list",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The global ID of the address book that the contact is in. Without it, the shared book",
+            "in": "query",
+            "name": "book",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The quoted revision that the caller has seen",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactMove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactMoved"
+                }
+              }
+            },
+            "description": "Where the contact is now",
             "headers": {
               "ETag": {
                 "description": "The new revision",
