@@ -311,7 +311,7 @@ void main() {
         tester,
         PhotosBackupStatus(
           phase: PhotosBackupPhase.idle,
-          waitingCount: 1,
+          waitingCount: 2,
           sentCount: 1,
         ),
       );
@@ -1000,26 +1000,218 @@ void main() {
 
       expect(find.textContaining('Last backup'), findsNothing);
     });
+  });
 
-    testWidgets('processing on the server shows only when something is', (
-      tester,
-    ) async {
+  group('what was left behind, by what helps', () {
+    List<PhotosBackupFailedItem> failed(int n) => [
+      for (var i = 0; i < n; i++)
+        PhotosBackupFailedItem(
+          id: 'f$i',
+          name: 'IMG_$i.HEIC',
+          reason: 'This phone could not read the photo',
+        ),
+    ];
+
+    PhotosBackupStatus left({
+      int failedCount = 0,
+      int waitingCount = 0,
+      int tooLargeCount = 0,
+      int sentCount = 0,
+      PhotosBackupPhase phase = PhotosBackupPhase.idle,
+      PhotosBackupHold? hold,
+    }) => PhotosBackupStatus(
+      phase: phase,
+      hold: hold,
+      failedCount: failedCount,
+      failed: failed(failedCount),
+      waitingCount: waitingCount,
+      tooLargeCount: tooLargeCount,
+      sentCount: sentCount,
+      waiting: [
+        ...waiting(tooLargeCount, PhotosBackupHold.tooLarge),
+        for (var i = tooLargeCount; i < waitingCount; i++)
+          PhotosBackupWaitingItem(
+            id: 'q$i',
+            name: 'IMG_${2000 + i}.HEIC',
+            hold: PhotosBackupHold.queued,
+          ),
+      ],
+    );
+
+    testWidgets('retry counts only what a retry can fix', (tester) async {
       await show(
         tester,
-        PhotosBackupStatus(phase: PhotosBackupPhase.idle, serverProcessing: 7),
+        left(failedCount: 2, waitingCount: 1, tooLargeCount: 1),
       );
-      expect(find.text('Processing on the server: 7 items'), findsOneWidget);
 
-      status.value = PhotosBackupStatus(
-        phase: PhotosBackupPhase.idle,
-        serverProcessing: 1,
+      expect(find.text('2 items couldn’t be backed up'), findsOneWidget);
+      expect(find.text('Couldn’t back up · 2'), findsOneWidget);
+      expect(
+        find.widgetWithText(FilledButton, 'Retry 2 items'),
+        findsOneWidget,
       );
-      await tester.pump();
-      expect(find.text('Processing on the server: 1 item'), findsOneWidget);
+      expect(find.text('Too large for Stube · 1'), findsOneWidget);
+      expect(find.text('It stays on this phone only.'), findsOneWidget);
+      // Listed once, under what is true of it.
+      expect(find.textContaining('Waiting ·'), findsNothing);
+      await tester.tap(retry);
+      expect(retries, 1);
+    });
 
-      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+    testWidgets('one failed item is retried as one item', (tester) async {
+      await show(tester, left(failedCount: 1));
+
+      expect(find.text('1 item couldn’t be backed up'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Retry 1 item'), findsOneWidget);
+    });
+
+    testWidgets('too large offers nothing to press', (tester) async {
+      await show(tester, left(waitingCount: 2, tooLargeCount: 2));
+
+      expect(find.text('Too large for Stube · 2'), findsOneWidget);
+      expect(find.text('They stay on this phone only.'), findsOneWidget);
+      expect(find.byType(FilledButton), findsNothing);
+      expect(retry, findsNothing);
+    });
+
+    testWidgets('what waits for another reason is counted apart', (
+      tester,
+    ) async {
+      await show(tester, left(waitingCount: 3, tooLargeCount: 1));
+
+      expect(find.text('Too large for Stube · 1'), findsOneWidget);
+      expect(find.text('Waiting · 2'), findsOneWidget);
+    });
+
+    testWidgets('failed, waiting and too large are all to be kept', (
+      tester,
+    ) async {
+      await show(tester, left(failedCount: 2, waitingCount: 1));
+
+      expect(
+        find.text(
+          '3 items aren’t backed up yet, so keep them on this phone until they are.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('nothing left says none of it', (tester) async {
+      await show(tester, left());
+
+      expect(find.textContaining('Couldn’t back up'), findsNothing);
+      expect(find.textContaining('Too large'), findsNothing);
+      expect(find.textContaining('keep'), findsNothing);
+      expect(retry, findsNothing);
+    });
+
+    testWidgets('only unconfirmed items left are numbered, once', (
+      tester,
+    ) async {
+      await show(tester, left(waitingCount: 12, sentCount: 12));
+
+      expect(find.text('Sent, waiting for confirmation'), findsOneWidget);
+      expect(
+        find.text(
+          'Keep these 12 items on this phone until Stube has confirmed them.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Sent, confirming'), findsNothing);
+      // Every listed one is sent: no row asks for it to be sent.
+      expect(find.text('Not confirmed yet · 12'), findsOneWidget);
+      expect(find.textContaining('Waiting ·'), findsNothing);
+      expect(
+        find.text(
+          PhotosBackupHold.queued.itemLabelOn(
+            defaultTargetPlatform,
+            automatic: false,
+          ),
+        ),
+        findsNothing,
+      );
+
+      status.value = left(waitingCount: 1, sentCount: 1);
       await tester.pump();
-      expect(find.textContaining('Processing'), findsNothing);
+      expect(
+        find.text('Keep this item on this phone until Stube has confirmed it.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('while items wait, unconfirmed ones are only the side line', (
+      tester,
+    ) async {
+      await show(tester, left(waitingCount: 5, sentCount: 2));
+
+      expect(find.text('Sent, waiting for confirmation'), findsNothing);
+      expect(find.text('5 items not backed up'), findsOneWidget);
+      expect(find.text('Sent, confirming: 2 items'), findsOneWidget);
+      expect(find.textContaining('Keep these'), findsNothing);
+    });
+
+    testWidgets('failed wins over unconfirmed, and both are to be kept', (
+      tester,
+    ) async {
+      await show(tester, left(failedCount: 2, waitingCount: 3, sentCount: 3));
+
+      expect(find.text('2 items couldn’t be backed up'), findsOneWidget);
+      expect(find.text('Sent, confirming: 3 items'), findsOneWidget);
+      expect(find.textContaining('5 items aren’t backed up'), findsOneWidget);
+    });
+
+    testWidgets('beside a pause, retry is the quiet button', (tester) async {
+      await show(
+        tester,
+        left(
+          failedCount: 2,
+          phase: PhotosBackupPhase.paused,
+          hold: PhotosBackupHold.storageFullAccount,
+        ),
+      );
+
+      expect(find.widgetWithText(TextButton, 'Retry 2 items'), findsOneWidget);
+      expect(find.byType(FilledButton), findsNothing);
+    });
+
+    for (final (hold, headline) in [
+      (PhotosBackupHold.storageFullAccount, 'Your Stube storage is full'),
+      (
+        PhotosBackupHold.storageFullHousehold,
+        'Your household’s Stube storage is full',
+      ),
+      (PhotosBackupHold.storageFullInstance, 'The Stube server is full'),
+      (PhotosBackupHold.storageFull, 'Stube’s storage is full'),
+    ]) {
+      testWidgets('a full storage says whose: ${hold.name}', (tester) async {
+        await show(
+          tester,
+          left(waitingCount: 1, phase: PhotosBackupPhase.paused, hold: hold),
+        );
+
+        expect(find.text(headline), findsOneWidget);
+        expect(find.text('Free up space, then try again.'), findsOneWidget);
+        expect(find.textContaining('quota'), findsNothing);
+      });
+    }
+
+    test('the bar has no main button beside retry or what no press ends', () {
+      PhotosBackupMainAction action(PhotosBackupStatus s) =>
+          s.mainAction(automatic: false);
+
+      expect(
+        action(left(failedCount: 1, waitingCount: 3)),
+        PhotosBackupMainAction.none,
+      );
+      expect(
+        action(left(waitingCount: 2, tooLargeCount: 2)),
+        PhotosBackupMainAction.none,
+      );
+      expect(
+        action(left(waitingCount: 3, tooLargeCount: 2)),
+        PhotosBackupMainAction.backUp,
+      );
+      expect(action(left()), PhotosBackupMainAction.backUp);
     });
   });
 
@@ -1043,13 +1235,19 @@ void main() {
         PhotosBackupStatus(phase: PhotosBackupPhase.idle, failed: failed1),
       );
 
-      expect(find.text('1 item failed to back up'), findsOneWidget);
+      expect(find.text('1 item couldn’t be backed up'), findsOneWidget);
       expect(success(), findsNothing);
       expect(retry, findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('up to date')), findsNothing);
       expect(
-        tester.getSemantics(find.text('1 item failed to back up')),
-        matchesSemantics(label: '1 item failed to back up', isLiveRegion: true),
+        tester.getSemantics(find.text('1 item couldn’t be backed up')),
+        matchesSemantics(
+          label:
+              '1 item couldn’t be backed up\n'
+              '1 item isn’t backed up yet, so keep it on this phone until it '
+              'is.',
+          isLiveRegion: true,
+        ),
       );
       handle.dispose();
     });
@@ -1070,7 +1268,7 @@ void main() {
       expect(find.text('4 items not backed up'), findsOneWidget);
       expect(success(), findsNothing);
       expect(retry, findsNothing);
-      expect(find.text('Not backed up (4)'), findsOneWidget);
+      expect(find.text('Waiting · 4'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('up to date')), findsNothing);
       expect(
         tester.getSemantics(find.text('4 items not backed up')),
@@ -1105,7 +1303,7 @@ void main() {
         ),
       );
 
-      expect(find.text('1 item failed, 3 items not backed up'), findsOneWidget);
+      expect(find.text('1 item couldn’t be backed up'), findsOneWidget);
       expect(success(), findsNothing);
       expect(retry, findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('up to date')), findsNothing);
@@ -1413,8 +1611,8 @@ void main() {
         ),
       );
 
-      expect(find.text('120 items failed to back up'), findsOneWidget);
-      expect(find.text('Failed (120)'), findsOneWidget);
+      expect(find.text('120 items couldn’t be backed up'), findsOneWidget);
+      expect(find.text('Couldn’t back up · 120'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('photos-backup-failed-more')),
         400,
@@ -1675,7 +1873,10 @@ void main() {
     testWidgets('a pause only the person can end is an error with its words', (
       tester,
     ) async {
-      for (final hold in PhotosBackupHold.values.where((h) => h.needsPerson)) {
+      // A full storage has words of its own, tested by whose it is.
+      for (final hold in PhotosBackupHold.values.where(
+        (h) => h.needsPerson && !h.name.startsWith('storageFull'),
+      )) {
         await show(
           tester,
           PhotosBackupStatus(phase: PhotosBackupPhase.paused, hold: hold),
@@ -1729,7 +1930,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Not backed up (5)'), findsOneWidget);
+      expect(find.text('Waiting · 5'), findsOneWidget);
       for (var i = 0; i < 5; i++) {
         expect(
           find.descendant(
@@ -1763,7 +1964,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Not backed up (4000)'), findsOneWidget);
+      expect(find.text('Waiting · 4000'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('photos-backup-waiting-more')),
         500,
@@ -1830,7 +2031,7 @@ void main() {
         PhotosBackupStatus(phase: PhotosBackupPhase.idle, failed: failed),
       );
 
-      expect(find.text('Failed (3)'), findsOneWidget);
+      expect(find.text('Couldn’t back up · 3'), findsOneWidget);
       for (final item in failed) {
         final row = find.byKey(ValueKey('photos-backup-failed-${item.id}'));
         expect(
@@ -1900,7 +2101,6 @@ void main() {
             phase: PhotosBackupPhase.paused,
             hold: PhotosBackupHold.accessRequired,
             lastRun: _now.subtract(const Duration(days: 9)),
-            serverProcessing: 3,
             waiting: waiting(4, PhotosBackupHold.accessRequired),
             failed: const [
               PhotosBackupFailedItem(
@@ -1915,7 +2115,7 @@ void main() {
         // Everything on the page is reachable, in order: the retry button, then the list.
         for (final target in [
           find.byKey(const ValueKey('photos-backup-retry-failed')),
-          find.text('Not backed up (4)'),
+          find.text('Waiting · 4'),
         ]) {
           await tester.scrollUntilVisible(
             target,

@@ -23,6 +23,7 @@ final class LedgerStatusSnapshot {
     required this.lastRunCompleted,
     required this.storagePause,
     this.unreadShared = 0,
+    this.tooLarge = 0,
   });
 
   /// Items of shared albums that wait because they could not be read.
@@ -62,6 +63,9 @@ final class LedgerStatusSnapshot {
   /// The pause for a full store that the device row holds (schema 2), whether or not its time has
   /// passed; the caller decides with its clock. Null when there is none.
   final StoragePause? storagePause;
+
+  /// The part of [leftOut] the server refused as too large.
+  final int tooLarge;
 
   /// Resources that are not backed up.
   int get notBackedUp => queued + leftOut;
@@ -142,6 +146,14 @@ extension BackupLedgerStatus on BackupLedger {
             latest.stopReason == null,
         storagePause: await storagePause(deviceId),
         unreadShared: (await unreadSharedIds(deviceId)).length,
+        tooLarge: await db.assets
+            .count(
+              where: (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.equals('skipped') &
+                  a.lastProblem.equals('payload-too-large'),
+            )
+            .getSingle(),
       );
     }),
   );

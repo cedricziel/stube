@@ -145,8 +145,8 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Failed (2)'), findsOneWidget);
-      expect(find.text('2 items failed to back up'), findsOneWidget);
+      expect(find.text('Couldn’t back up · 2'), findsOneWidget);
+      expect(find.text('2 items couldn’t be backed up'), findsOneWidget);
 
       await tester.tap(
         find.byKey(const ValueKey('photos-backup-retry-failed')),
@@ -156,7 +156,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.textContaining('Failed ('), findsNothing);
+      expect(find.textContaining('Couldn’t back up'), findsNothing);
       expect(find.text('2 items not backed up'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(ledger.close);
@@ -245,8 +245,8 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Failed (1)'), findsOneWidget);
-      expect(find.text('Failed (3)'), findsNothing);
+      expect(find.text('Couldn’t back up · 1'), findsOneWidget);
+      expect(find.text('Couldn’t back up · 3'), findsNothing);
       expect(await tester.runAsync(() => closed(ada)), isTrue);
       expect(await tester.runAsync(() => closed(bo)), isFalse);
       await tester.pumpWidget(const SizedBox());

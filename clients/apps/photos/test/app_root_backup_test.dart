@@ -571,7 +571,7 @@ void main() {
       await real_(tester, const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
-      expect(find.text('Failed (2)'), findsOneWidget);
+      expect(find.text('2 items couldn’t be backed up'), findsOneWidget);
       expect(opens.files, [ledgerOf(alex).path]);
       expect(
         opens.scopes.single,
@@ -636,7 +636,7 @@ void main() {
     await openBackup(tester);
 
     expect(find.text('Backup is not set up on this phone'), findsOneWidget);
-    expect(find.textContaining('Failed ('), findsNothing);
+    expect(find.textContaining('couldn’t be backed up'), findsNothing);
     expect(opens.files, isEmpty);
   });
 
@@ -708,7 +708,7 @@ void main() {
     await tester.pumpAndSettle();
     await openBackup(tester);
     await real_(tester, const Duration(milliseconds: 100));
-    expect(find.text('Failed (1)'), findsOneWidget);
+    expect(find.text('1 item couldn’t be backed up'), findsOneWidget);
 
     albums.complete(
       http.Response(
@@ -726,7 +726,7 @@ void main() {
       done: () => find.textContaining('Signed out').evaluate().isNotEmpty,
     );
     expect(find.byType(PhotosBackupPage), findsNothing);
-    expect(find.textContaining('Failed ('), findsNothing);
+    expect(find.textContaining('couldn’t be backed up'), findsNothing);
     expect(
       await tester.runAsync(() => opens.closed(opens.ledgers.single)),
       isTrue,
@@ -1015,16 +1015,18 @@ void main() {
       await real_(tester, const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
-      expect(find.text('Failed (2)'), findsOneWidget);
+      expect(find.text('2 items couldn’t be backed up'), findsOneWidget);
       expect(statuses(file), {'failed': 2});
       expect(opens.files, isEmpty, reason: 'the injected opener is not used');
 
-      await tester.tap(find.text('Retry failed'));
+      await tester.tap(
+        find.byKey(const ValueKey('photos-backup-retry-failed')),
+      );
       await real_(tester, const Duration(milliseconds: 150));
       await tester.pumpAndSettle();
 
       expect(statuses(file), {'pending': 2});
-      expect(find.textContaining('Failed ('), findsNothing);
+      expect(find.textContaining('couldn’t be backed up'), findsNothing);
     });
 
     testWidgets('no ledger file is not set up and creates nothing', (
@@ -1083,7 +1085,7 @@ void main() {
         find.text('The backup record on this phone could not be read.'),
         findsOneWidget,
       );
-      expect(find.textContaining('Failed ('), findsNothing);
+      expect(find.textContaining('couldn’t be backed up'), findsNothing);
       expect(find.text('Backup is not set up on this phone'), findsNothing);
       expect(moved.readAsBytesSync(), before);
     });
@@ -1122,7 +1124,7 @@ void main() {
         await real_(tester, const Duration(milliseconds: 100));
         await tester.pumpAndSettle();
         final during = await tester.runAsync(() => held(file));
-        expect(find.text('Failed (1)'), findsOneWidget);
+        expect(find.text('1 item couldn’t be backed up'), findsOneWidget);
 
         await tester.pageBack();
         await tester.pumpAndSettle();
@@ -1252,7 +1254,7 @@ void main() {
         await tester.pumpAndSettle();
         await openBackup(tester);
         await real_(tester, const Duration(milliseconds: 100));
-        expect(find.text('Failed (1)'), findsOneWidget);
+        expect(find.text('1 item couldn’t be backed up'), findsOneWidget);
         final during = await tester.runAsync(() => held(file));
 
         albums.complete(
@@ -1327,7 +1329,7 @@ void main() {
         await openBackup(tester);
         await real_(tester, const Duration(milliseconds: 100));
         await tester.pumpAndSettle();
-        expect(find.text('Failed (2)'), findsOneWidget);
+        expect(find.text('2 items couldn’t be backed up'), findsOneWidget);
         final before = tester
             .widget<SignedInScreen>(
               find.byType(SignedInScreen, skipOffstage: false),
@@ -1357,8 +1359,10 @@ void main() {
         expect(identical(after, before), isFalse, reason: 'a new session');
         expect(after.record.accountKey, before.record.accountKey);
         expect(find.byType(PhotosBackupPage), findsOneWidget);
-        expect(find.text('Failed (2)'), findsOneWidget);
-        await tester.tap(find.text('Retry failed'));
+        expect(find.text('2 items couldn’t be backed up'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey('photos-backup-retry-failed')),
+        );
         await real_(tester, const Duration(milliseconds: 150));
         await tester.pumpAndSettle();
         expect(statuses(file), {'pending': 2});

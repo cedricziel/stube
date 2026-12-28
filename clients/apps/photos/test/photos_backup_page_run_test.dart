@@ -658,7 +658,7 @@ void main() {
       // This server does not file a photo it was not given at the start, so it fails.
       await untilShown(
         tester,
-        find.text('1 item failed to back up'),
+        find.text('1 item couldn’t be backed up'),
         'the run that took the new photo',
       );
       await until(tester, () => !backup.busy, 'the run to end');

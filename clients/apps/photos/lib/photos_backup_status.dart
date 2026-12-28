@@ -459,7 +459,7 @@ final class PhotosBackupStatus {
     int? failedCount,
     this.waiting = const [],
     this.failed = const [],
-    this.serverProcessing = 0,
+    this.tooLargeCount = 0,
     this.retryingFailed = false,
     this.retryError = false,
     this.lastRunError = false,
@@ -517,8 +517,9 @@ final class PhotosBackupStatus {
   /// The failed items the caller lists.
   final List<PhotosBackupFailedItem> failed;
 
-  /// Items the server has and is still processing (`GET /api/photos/v1/status`).
-  final int serverProcessing;
+  /// Items the server refused as too large. No retry sends them; they are among
+  /// [waitingCount].
+  final int tooLargeCount;
 
   /// Items whose bytes the system delivered and the app has not confirmed yet ("Sent,
   /// confirming"). They are not backed up: they stay in [waitingCount] until the offset and the
@@ -548,7 +549,7 @@ final class PhotosBackupStatus {
     failedCount: failedCount,
     waiting: waiting,
     failed: failed,
-    serverProcessing: serverProcessing,
+    tooLargeCount: tooLargeCount,
     retryingFailed: retrying,
     retryError: error,
     lastRunError: lastRunError,
@@ -578,7 +579,7 @@ final class PhotosBackupStatus {
     failedCount: failedCount,
     waiting: waiting ?? this.waiting,
     failed: failed,
-    serverProcessing: serverProcessing,
+    tooLargeCount: tooLargeCount,
     retryingFailed: retryingFailed,
     retryError: retryError,
     lastRunError: lastRunError,
@@ -601,6 +602,12 @@ final class PhotosBackupStatus {
         PhotosBackupHold.folderShared ||
         PhotosBackupHold.folderNameTaken => PhotosBackupMainAction.none,
         final hold? when automatic && hold.endsByItself =>
+          PhotosBackupMainAction.none,
+        // Retry is the main button then, and no press sends what is too large.
+        null
+            when phase == PhotosBackupPhase.idle &&
+                (failedCount > 0 ||
+                    tooLargeCount > 0 && waitingCount == tooLargeCount) =>
           PhotosBackupMainAction.none,
         _ => PhotosBackupMainAction.backUp,
       };

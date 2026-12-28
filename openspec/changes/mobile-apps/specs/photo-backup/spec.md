@@ -148,7 +148,7 @@ A 507 `urn:stube:problem:insufficient-storage` SHALL pause backup and name the e
 #### Scenario: Account quota full
 
 - **WHEN** an upload creation answers 507 `urn:stube:problem:insufficient-storage` with `scope: "account"`
-- **THEN** backup pauses with "Your storage is full", lists the number of items waiting, and retries after 6 hours or on "Retry"
+- **THEN** backup pauses with "Your Stube storage is full" and "Free up space, then try again", lists the number of items waiting, and retries after 6 hours or on "Back up now", which is not the main button
 
 #### Scenario: A wait the server asked for outlasts a restart
 
@@ -163,7 +163,7 @@ A 507 `urn:stube:problem:insufficient-storage` SHALL pause backup and name the e
 #### Scenario: File above the server limit
 
 - **WHEN** creating an upload for a 70 GiB video answers 413 `urn:stube:problem:payload-too-large`
-- **THEN** that item is skipped with "Too large for this server" and the run continues
+- **THEN** that item is skipped, listed under "Too large for Stube" as staying on this phone only, with no retry, and the run continues
 
 ### Requirement: Battery and network policies
 
@@ -312,7 +312,7 @@ With automatic backup on, the app on an iPhone SHALL start the run an automatic 
 
 ### Requirement: Progress and errors are visible
 
-The Photos app SHALL show the backup state (up to date, backing up with item and byte progress, waiting with the reason, paused with the reason, or failed items), the time of the last completed run, the number of items waiting, and a list of failed items with their problem titles and a "Retry failed" action. When backup has been paused for `auth`, `access`, quota or a deleted folder for 24 hours, the app SHALL post one local notification.
+The Photos app SHALL show the backup state (up to date, backing up with item and byte progress, waiting with the reason, paused with the reason, or failed items), the time of the last completed run, the number of items waiting, and a list of failed items with their problem titles and a retry action that names how many it retries. When backup has been paused for `auth`, `access`, quota or a deleted folder for 24 hours, the app SHALL post one local notification.
 
 #### Scenario: Status while uploading
 
@@ -378,7 +378,21 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 #### Scenario: Failed items
 
 - **WHEN** three items failed because the platform could not read them
-- **THEN** the backup screen lists them with their names and the reason, and "Retry failed" requeues them
+- **THEN** the backup screen lists them with their names and the reason, and "Retry 3 items" requeues them
+
+#### Scenario: What was left behind, by what helps
+
+- **WHEN** items failed, were refused as too large, or wait
+- **THEN** each group has its own list and count, and an item is in one of them
+- **AND** only failed items are offered a retry; it is the main button when no run or pause is shown, and a quiet one beside them
+- **AND** when everything left is too large, no button is the main one
+- **AND** with failed items and no run or pause, the headline says how many couldn't be backed up, and the items to keep on the phone include the waiting and unconfirmed ones
+
+#### Scenario: Only confirmation is missing
+
+- **WHEN** nothing failed and everything left is sent and not confirmed
+- **THEN** the card says "Sent, waiting for confirmation" and to keep that many items on this phone until Stube has confirmed them
+- **AND** while other items still wait, the confirmation count is only a line below the headline
 
 #### Scenario: Automatic backup has not finished for a day
 
