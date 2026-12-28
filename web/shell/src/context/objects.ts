@@ -130,7 +130,11 @@ export function createObjects(
           route: path === undefined ? undefined : qualify(moduleId, path),
           newWindow: opts.newWindow,
         });
-        if (opened === null) throw new Error("the window limit is reached");
+        if (opened === null)
+          throw new DOMException(
+            "the window limit is reached",
+            "QuotaExceededError",
+          );
         resolve();
       }),
   };

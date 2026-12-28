@@ -49,16 +49,20 @@ Use one fresh idempotency key per change and keep it for retries.
    Contacts only and is shown once. The server may ask for a new sign-in first.
    Create one password for each phone.
 4. Add the account on the phone.
-   - **iPhone:** open **Settings → Apps → Contacts → Contacts Accounts → Add
-     Account → Add Other Account → Add CardDAV Account**. Before iOS 18,
-     start at **Settings → Contacts → Accounts**.
+   - **iPhone:** open **Settings → Apps → Contacts → Contact Accounts → Add
+     Account → Other → Add CardDAV Account**. Before iOS 18, start at
+     **Settings → Contacts → Accounts**.
+   - **Mac:** open **System Settings → Internet Accounts → Add Account → Add
+     Other Account → CardDAV account**. If the Mac asks for an account type,
+     choose **Manual**.
    - **Android:** Android has no CardDAV account of its own. Install an app
      that syncs CardDAV and add the account there.
 5. Enter the server address, username and app password. Select **Household**.
    Stop if the client asks to merge or upload all local contacts.
 
 **Connected phones** on the same page lists each password with its last use.
-**Disconnect** revokes one, for example after a lost phone. If an older Hub
+**Disconnect** asks first and then revokes one, for example after a lost phone.
+It names any other app that the password also opens. If an older Hub
 cannot open the page, use **Settings → App passwords and tokens** on the web.
 
 ## Check the result

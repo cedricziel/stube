@@ -40,6 +40,17 @@ describe("Dialog", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("locked_stays_open_on_escape", async () => {
+    const { rerender } = render(DialogHarness, { locked: true });
+    await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+    // Chromium lets a second Escape through a `cancel` handler alone.
+    await userEvent.keyboard("{Escape}{Escape}{Escape}");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    await rerender({ locked: false });
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("unmounting_open_dialog_restores_focus", async () => {
     render(DialogHarness, { removable: true });
     const opener = screen.getByRole("button", { name: "Rename" });

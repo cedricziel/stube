@@ -163,6 +163,13 @@ test("connect_a_phone_opens_settings", async () => {
   await vi.waitFor(() => {
     expect(ctx.calls.toast[0]?.message).toContain("Settings on the web");
   });
+  // At the window limit the desktop already said why.
+  ctx.calls.toast.length = 0;
+  ctx.openModule = () =>
+    Promise.reject(new DOMException("limit", "QuotaExceededError"));
+  await fireEvent.click(view.getByText("Connect a phone"));
+  await Promise.resolve();
+  expect(ctx.calls.toast).toEqual([]);
 });
 
 test("connect_a_phone_needs_access", async () => {

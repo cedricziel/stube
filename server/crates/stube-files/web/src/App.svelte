@@ -606,6 +606,8 @@
     ctx
       .openModule(opener.module, toModulePath(opener.module, route) ?? undefined)
       .catch((error: unknown) => {
+        // The host already told the person about its window limit.
+        if ((error as Error).name === "QuotaExceededError") return;
         console.error(error);
         ctx.toast(`${file.name} could not be opened.`, { kind: "error" });
       });
