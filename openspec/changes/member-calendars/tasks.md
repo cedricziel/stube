@@ -26,8 +26,8 @@ About 380 lines. People can remove what they no longer need, on the phone too.
 
 About 420 lines. Unblocks the month view of group 5.
 
-- [ ] 3.1 Start with `days_match_the_independent_reader` over the samples of group 1, with their expected days written by a script beside `docs/calendar/test_pickup.py`. Expand a range in `stube-ical`.
-- [ ] 3.2 Start with `refuses_to_expand_a_rule_with_too_many_steps` and `stops_after_the_time_or_byte_budget`. Add the guard of design decision 8.
+- [x] 3.1 Start with `days_match_the_independent_reader` over the samples of group 1, with their expected days written by a script beside `docs/calendar/test_pickup.py`. Expand a range in `stube-ical`.
+- [x] 3.2 Start with `refuses_to_expand_a_rule_with_too_many_steps` and `stops_after_the_time_or_byte_budget`. Add the guard of design decision 8.
 
 ## 4. Ask for a time range
 

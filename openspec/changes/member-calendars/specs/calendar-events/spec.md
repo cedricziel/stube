@@ -42,7 +42,12 @@ expanding it, and SHALL say when a result is not complete.
 #### Scenario: Event that repeats every second
 
 - **WHEN** a member stores an event that repeats every second since 1970 and another member opens the month
-- **THEN** the month answers within 3 seconds with all other events, and that event appears on its first day with a note that it repeats too often to show
+- **THEN** the month answers within 3 seconds with all other events, and that event appears once, on its first day in view, with a note that it repeats too often to show
+
+#### Scenario: Many small costs in one event
+
+- **WHEN** one event carries thousands of repeat rules, or a time zone with thousands of parts, that each stay below the limit
+- **THEN** their work counts together, the event appears once with a note that it repeats too often to show, and all other events are complete
 
 #### Scenario: Too much for one answer
 
@@ -67,6 +72,16 @@ zone SHALL use the `time_zone` of the request.
 
 - **WHEN** a weekly 09:00 Berlin event crosses March 28, 2027 and is asked for with `time_zone` `America/New_York`
 - **THEN** both surfaces return the same instants, 09:00 in Berlin on each day
+
+#### Scenario: A changed day with its own repeat rule
+
+- **WHEN** a daily event with six days has a changed day that carries a repeat rule of its own
+- **THEN** the range shows six days, and the stored bytes keep that rule
+
+#### Scenario: A day named by its date alone
+
+- **WHEN** a timed series names a left-out or changed day by a date without a time
+- **THEN** the day on that date by the clocks of the series is left out or changed
 
 #### Scenario: Moved into and out of the range
 
