@@ -27,6 +27,34 @@ class HomeTile {
   final VoidCallback onTap;
 }
 
+/// The card of one album's news.
+@immutable
+class HomePhotos {
+  /// Creates the card's content.
+  const HomePhotos({
+    required this.albumId,
+    required this.title,
+    required this.count,
+    required this.changedAt,
+    required this.news,
+  });
+
+  /// The album's global id.
+  final String albumId;
+
+  /// Its title.
+  final String title;
+
+  /// How many of its pictures are new.
+  final int count;
+
+  /// When it last changed.
+  final DateTime changedAt;
+
+  /// The pictures and who added them.
+  final NewPhotos news;
+}
+
 /// Hub's first tab: the household on top, a greeting with the date, and the apps.
 class HomePage extends StatelessWidget {
   /// Creates the page; [now] is read on each build, so the greeting follows the clock.
@@ -36,6 +64,8 @@ class HomePage extends StatelessWidget {
     required this.household,
     required this.actions,
     required this.tiles,
+    required this.photos,
+    required this.openAlbum,
     required this.recent,
     required this.openFile,
     this.empty,
@@ -56,6 +86,12 @@ class HomePage extends StatelessWidget {
 
   /// The apps of the household and Search.
   final List<HomeTile> tiles;
+
+  /// The newest photos the person has not seen; null hides the card.
+  final ValueListenable<HomePhotos?> photos;
+
+  /// Opens their album.
+  final ValueChanged<HomePhotos> openAlbum;
 
   /// The files changed last; empty hides that part.
   final ValueListenable<List<RecentFile>> recent;
@@ -139,6 +175,12 @@ class HomePage extends StatelessWidget {
                         ],
                         _Tiles(tiles),
                         ValueListenableBuilder(
+                          valueListenable: photos,
+                          builder: (context, news, _) => news == null
+                              ? const SizedBox.shrink()
+                              : _NewPhotosCard(news, now: at, open: openAlbum),
+                        ),
+                        ValueListenableBuilder(
                           valueListenable: recent,
                           builder: (context, files, _) => files.isEmpty
                               ? const SizedBox.shrink()
@@ -157,18 +199,18 @@ class HomePage extends StatelessWidget {
   }
 }
 
-/// "Changed", and how long ago; the date for one a week old or, by a wrong clock, still to come.
-String _changed(BuildContext context, DateTime at, DateTime now) {
+/// How long ago; the date for one a week old or, by a wrong clock, still to come.
+String _age(BuildContext context, DateTime at, DateTime now) {
   final gap = now.difference(at);
   if (!gap.isNegative && gap < const Duration(days: 7)) {
-    if (gap.inMinutes < 1) return 'Changed \u00b7 just now';
-    if (gap.inHours < 1) return 'Changed \u00b7 ${gap.inMinutes} min ago';
-    if (gap.inDays < 1) return 'Changed \u00b7 ${gap.inHours} h ago';
+    if (gap.inMinutes < 1) return 'just now';
+    if (gap.inHours < 1) return '${gap.inMinutes} min ago';
+    if (gap.inDays < 1) return '${gap.inHours} h ago';
     final days = gap.inDays;
-    return 'Changed \u00b7 $days ${days == 1 ? 'day' : 'days'} ago';
+    return '$days ${days == 1 ? 'day' : 'days'} ago';
   }
   final date = MaterialLocalizations.of(context).formatMediumDate(at);
-  return 'Changed \u00b7 $date${at.year == now.year ? '' : ', ${at.year}'}';
+  return '$date${at.year == now.year ? '' : ', ${at.year}'}';
 }
 
 class _PickUp extends StatelessWidget {
@@ -204,13 +246,143 @@ class _PickUp extends StatelessWidget {
             ),
             subtitle: Text(
               [
-                _changed(context, file.changedAt, now),
+                'Changed',
+                _age(context, file.changedAt, now),
                 ?file.folder,
               ].join(' \u00b7 '),
             ),
             onTap: () => open(file),
           ),
       ],
+    );
+  }
+}
+
+/// Up to five pictures, the first one large, what they are, and the way to the album.
+class _NewPhotosCard extends StatelessWidget {
+  const _NewPhotosCard(this.photos, {required this.now, required this.open});
+
+  final HomePhotos photos;
+  final DateTime now;
+  final ValueChanged<HomePhotos> open;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    final pictures = photos.news.pictures;
+    final more = photos.count - pictures.length;
+    final from = photos.news.from;
+    Widget cell(int index) => Expanded(
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Image.memory(
+            pictures[index],
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            excludeFromSemantics: true,
+            errorBuilder: (_, _, _) =>
+                ColoredBox(color: theme.colorScheme.surfaceContainerHighest),
+          ),
+          if (index == pictures.length - 1 && more > 0)
+            ColoredBox(
+              color: theme.colorScheme.scrim,
+              child: Center(
+                child: Text(
+                  '+$more',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: Color(tokens.colors.onMedia),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    Widget line(Axis axis, List<Widget> parts) => Flex(
+      direction: axis,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (final (i, part) in parts.indexed) ...<Widget>[
+          if (i > 0) SizedBox.square(dimension: tokens.space1),
+          part,
+        ],
+      ],
+    );
+    // The rows beside the large picture, chosen so that no place stays empty.
+    final beside = switch (pictures.length) {
+      1 => const <List<int>>[],
+      2 => const <List<int>>[
+        [1],
+      ],
+      3 => const <List<int>>[
+        [1],
+        [2],
+      ],
+      4 => const <List<int>>[
+        [1],
+        [2, 3],
+      ],
+      _ => const <List<int>>[
+        [1, 2],
+        [3, 4],
+      ],
+    };
+    return Padding(
+      key: const ValueKey('home-new-photos'),
+      padding: EdgeInsets.only(top: tokens.space6),
+      child: Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: EdgeInsets.all(tokens.space3),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Semantics(
+                header: true,
+                child: Text(
+                  from == null ? 'New photos' : 'New photos from $from',
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              SizedBox(height: tokens.space2),
+              AspectRatio(
+                aspectRatio: 2,
+                child: line(Axis.horizontal, <Widget>[
+                  cell(0),
+                  if (beside.isNotEmpty)
+                    Expanded(
+                      child: line(Axis.vertical, <Widget>[
+                        for (final row in beside)
+                          Expanded(
+                            child: line(Axis.horizontal, <Widget>[
+                              for (final index in row) cell(index),
+                            ]),
+                          ),
+                      ]),
+                    ),
+                ]),
+              ),
+              SizedBox(height: tokens.space2),
+              Text(
+                '${photos.count} new in ${photos.title} \u00b7 '
+                '${_age(context, photos.changedAt, now)}',
+              ),
+              SizedBox(height: tokens.space2),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FilledButton.tonal(
+                  onPressed: () => open(photos),
+                  style: touchTarget(),
+                  child: const Text('Open album'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
