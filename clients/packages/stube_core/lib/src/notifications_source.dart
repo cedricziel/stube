@@ -1,4 +1,6 @@
-import 'package:stube_core/stube_core.dart';
+import 'package:stube_api/stube_api.dart';
+
+import 'account_sessions.dart';
 
 /// One notice, as `GET /api/v1/notifications` lists it.
 final class Notice {

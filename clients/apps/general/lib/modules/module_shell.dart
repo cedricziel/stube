@@ -17,7 +17,12 @@ import 'package:stube_module/module_web_view.dart'
         ToastKind,
         UiManifestClient;
 import 'package:stube_module/stube_module.dart'
-    show ModuleHostRegistry, SaveDialog, UploadsHandoff;
+    show
+        ModuleHostRegistry,
+        ObjectRef,
+        SaveDialog,
+        UploadsHandoff,
+        sessionObjectResolver;
 import 'package:stube_photos/stube_photos.dart' show PhotosNewAlbums;
 import 'package:stube_ui/stube_ui.dart';
 
@@ -32,6 +37,8 @@ import '../household_switcher.dart';
 import '../incoming_links.dart';
 import '../mac_folder.dart';
 import '../modules_index.dart';
+import '../notifications/notifications_controller.dart';
+import '../notifications/notifications_page.dart';
 import '../open_link_page.dart';
 import '../private_link.dart';
 import '../sessions_page.dart';
@@ -81,6 +88,9 @@ class ModuleShell extends StatefulWidget {
     this.saveDialog,
     this.nativeModules = hubNativeModules,
     this.stepUp,
+    this.discovery,
+    this.notifications,
+    this.now = DateTime.now,
     super.key,
   });
 
@@ -143,6 +153,16 @@ class ModuleShell extends StatefulWidget {
   /// null.
   final StepUp? stepUp;
 
+  /// Makes the reader of what this server offers, read at start and on each return.
+  final DiscoveryAvailability Function()? discovery;
+
+  /// Makes the account's notification list. Without it, or without [discovery], or on a server
+  /// whose discovery names no list, there is no bell and nothing is asked.
+  final NotificationsSourceFactory? notifications;
+
+  /// The clock the once-a-minute reads are measured on.
+  final DateTime Function() now;
+
   @override
   State<ModuleShell> createState() => _ModuleShellState();
 }
@@ -189,6 +209,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// The native mount of each compiled-in module for this account and household.
   final _nativeMounts = <String, NativeModuleMount>{};
+
+  DiscoveryAvailability? _discovery;
+  StreamSubscription<DiscoverySnapshot>? _discovered;
+
+  /// The notices of this household, while the server offers a list.
+  NotificationsController? _notices;
+  Route<void>? _noticesRoute;
 
   /// What the Photos tab counts as new, of this household.
   final _photosCount = ReadCount();
@@ -311,7 +338,161 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _takeShared();
     widget.sharedFiles?.addListener(_takeSharedFiles);
     _takeSharedFiles();
+    _watchDiscovery();
   }
+
+  DiscoveryIdentity get _identity => DiscoveryIdentity(
+    origin: widget.session.server.origin,
+    accountKey: widget.session.record.accountKey,
+  );
+
+  void _watchDiscovery() {
+    final discovery = _discovery = widget.discovery?.call();
+    if (discovery == null) return;
+    _discovered = discovery.snapshots.listen((_) => _discoveryChanged());
+    unawaited(discovery.bind(_identity, trigger: DiscoveryTrigger.launch));
+  }
+
+  /// Follows what the server offers: each round that answers reads the count again.
+  void _discoveryChanged() {
+    if (!mounted) return;
+    final capability = _discovery!.snapshot.capability('notifications');
+    if (!capability.offered) {
+      if (_notices != null) setState(_dropNotices);
+      return;
+    }
+    if (!capability.confirmed) return;
+    if (_notices case final notices?) {
+      unawaited(notices.count(throttled: false));
+    } else {
+      _startNotices();
+    }
+  }
+
+  void _startNotices() {
+    final make = widget.notifications;
+    if (make == null || !mounted || _notices != null) return;
+    if (_signingOut || _switching != null) return;
+    final capability = _discovery?.snapshot.capability('notifications');
+    if (capability == null || !capability.confirmed) return;
+    final session = widget.session;
+    final household = session.tokens.household;
+    NotificationsController? made;
+    bool current() =>
+        mounted &&
+        identical(_notices, made) &&
+        identical(session, widget.session) &&
+        (household == null || session.tokens.household == household);
+    final notices = made = NotificationsController(
+      make(session, isCurrent: current, onAuthenticationFailure: _endSession),
+      now: widget.now,
+    );
+    setState(() => _notices = notices);
+    unawaited(notices.count(throttled: false));
+  }
+
+  void _dropNotices() {
+    final notices = _notices;
+    final route = _noticesRoute;
+    _notices = null;
+    _noticesRoute = null;
+    if (notices == null) return;
+    // The list's page still listens until it has left the tree.
+    WidgetsBinding.instance.addPostFrameCallback((_) => notices.dispose());
+    if (route != null && route.isActive) _navigator?.removeRoute(route);
+  }
+
+  void _openNotices() {
+    final notices = _notices;
+    if (notices == null || _noticesRoute != null) return;
+    final navigator = _navigator = Navigator.of(context);
+    final route = MaterialPageRoute<void>(
+      builder: (_) => NotificationsPage(
+        controller: notices,
+        onOpen: (notice) => _openNotice(notices, notice),
+      ),
+    );
+    _noticesRoute = route;
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        if (_noticesRoute == route) _noticesRoute = null;
+      }),
+    );
+  }
+
+  /// Shows what [notice] is about and marks it read. One about something the account can no
+  /// longer see leaves the list.
+  Future<void> _openNotice(
+    NotificationsController notices,
+    Notice notice,
+  ) async {
+    bool current() => mounted && identical(_notices, notices);
+    void say(String message) {
+      if (!current()) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (messenger != null && messenger.mounted) {
+        showStubeToast(messenger, message, kind: StubeToastKind.error);
+      }
+    }
+
+    final subject = notice.subject;
+    if (subject == null) return notices.markRead(notice);
+    final List<ObjectRef> found;
+    try {
+      found = await sessionObjectResolver(
+        widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: _endSession,
+      )([subject.id]);
+    } on StubeProblem catch (problem) {
+      if (problem.status != 404) return say(_notOpened);
+      say(_gone);
+      return notices.drop(notice);
+    } on Object {
+      return say(_notOpened);
+    }
+    if (!current()) return;
+    final path = found
+        .where((ref) => ref.id == subject.id)
+        .firstOrNull
+        ?.deepLink;
+    if (path == null) {
+      say(_gone);
+      return notices.drop(notice);
+    }
+    unawaited(notices.markRead(notice));
+    void close() {
+      final route = _noticesRoute;
+      if (route != null && route.isActive) _navigator?.removeRoute(route);
+    }
+
+    const photos = '/$_photosId/';
+    if (path.startsWith(photos) && _hostsPhotos) {
+      close();
+      _showPhotos(path.substring(photos.length - 1));
+      return;
+    }
+    final origin = widget.session.server.origin;
+    // The whole link, with any query or fragment a module puts in it.
+    final url = origin.resolve('/app$path');
+    if (path.startsWith('/$_filesId/') && widget.loadHostPage != null) {
+      final error = await _filesLinkOpener(
+        isCurrent: current,
+        showRoute: (route) async {
+          if (!current()) return false;
+          close();
+          return _showFilesRoute(route);
+        },
+      ).open(url.toString(), pasted: false);
+      if (error != null) say(error);
+      return;
+    }
+    if (!await _openModuleInBrowser(url)) say(_notOpened);
+  }
+
+  static const _gone = 'This is no longer available';
+  static const _notOpened = "Couldn't open that. Try again.";
 
   @override
   void dispose() {
@@ -333,6 +514,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _accountRoute,
       _linkRoute,
       _shareRoute,
+      _noticesRoute,
     ]) {
       if (route == null || navigator == null) continue;
       // The tree is locked while this runs; take the screen off right after.
@@ -341,6 +523,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       });
     }
     _retireMounts(notify: false, disposing: true);
+    unawaited(_discovered?.cancel());
+    _discovery?.unbind(reason: DiscoveryUnbind.signOut);
+    _notices?.dispose();
     _photosCount.dispose();
     _mountChanges.dispose();
     _refreshPending.dispose();
@@ -1094,6 +1279,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// Stop work tied to the departing household or account.
   void _dropAccountWork() {
+    _dropNotices();
     _copyLifetime?.stop();
     _searchQuery = '';
     _intakeRun++;
@@ -1373,6 +1559,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       unawaited(widget.webSession.settle());
       unawaited(_refresh());
       _countPhotos();
+      unawaited(_discovery?.refresh(DiscoveryTrigger.foreground));
     } else {
       _stopChecks();
     }
@@ -1507,6 +1694,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           return outcome;
         }
     }
+    // A switch that did not happen leaves this household, and no load follows to bring its
+    // notices back.
+    if (outcome != HouseholdSwitch.switched) _startNotices();
     _resumePendingCheck();
     // Resume any missed foreground refresh against the household that is active now.
     if (outcome == HouseholdSwitch.switched || _refreshPending.value) {
@@ -1598,6 +1788,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _deliverShared();
     _deliverSharedFiles();
     _countPhotos();
+    _startNotices();
   }
 
   @override
@@ -1809,6 +2000,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final current = ids.indexOf(_open).clamp(0, ids.length - 1);
     return _coverDuringAccountChange(
       StubeScaffold(
+        actions: [
+          if (_notices case final notices?)
+            NotificationsBell(
+              unread: notices.unread,
+              onPressed: _openNotices,
+              onShownAgain: () => unawaited(notices.count(throttled: true)),
+            ),
+        ],
         destinations: destinations,
         current: current,
         onSelected: (index) => _selectDestination(ids[index]),

@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:stube_core/stube_core.dart';
 
 import '../modules/read_count.dart';
-import 'notifications_source.dart';
 
 /// The notices of one account in one household, kept in memory only: they name albums and
 /// people.
@@ -29,6 +28,12 @@ final class NotificationsController extends ChangeNotifier {
   StubeProblem? get problem => _problem;
   StubeProblem? _problem;
 
+  /// Whether the page that could not be read is one after the first.
+  bool get failedOnMore => _problem != null && _asked != null;
+
+  /// The cursor of the page last asked for.
+  String? _asked;
+
   /// Whether a page is being read.
   bool get loading => _loading;
   bool _loading = false;
@@ -50,9 +55,13 @@ final class NotificationsController extends ChangeNotifier {
   /// Reads the page after the last one.
   Future<void> loadMore() => _read(_nextCursor);
 
+  /// Reads the page that failed again.
+  Future<void> retry() => _read(_asked);
+
   Future<void> _read(String? cursor) async {
     if (_loading || _disposed) return;
     _loading = true;
+    _asked = cursor;
     _problem = null;
     notifyListeners();
     try {

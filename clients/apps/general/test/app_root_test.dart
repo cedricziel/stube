@@ -27,11 +27,15 @@ void main() {
     required Finder waitFor,
     required String what,
     Future<AppStorage> Function()? openStorage,
+    List<Map<String, Object?>>? notifications,
   }) async {
+    final server = FakeServer(JsonWebKey.generate('RS256', keyBitLength: 2048))
+      ..notifications = notifications;
+    // A household with a module has the tabs and their top bar.
+    if (notifications != null) server.modules = [module('files')];
     await tester.pumpWidget(
       StubeApp(
-        httpClient: FakeServer(JsonWebKey.generate('RS256', keyBitLength: 2048))
-            .client,
+        httpClient: server.client,
         openStorage: openStorage ?? phone.open,
         secrets: phone.secrets,
         browser: browser,
@@ -146,6 +150,29 @@ void main() {
     expect(find.text('Home'), findsOneWidget);
     expect(find.text('https://home.example.org'), findsOneWidget);
     expect(find.text('Sign in'), findsNothing, reason: 'no sign-in is asked');
+  });
+
+  testWidgets('a_server_with_the_list_gets_a_bell_with_its_count', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    await real(tester, phone.seed);
+
+    await launch(
+      tester,
+      notifications: [
+        {
+          'id': 'stube:core:notification:1',
+          'kind': 'photos.album-added',
+          'category': 'photos-albums',
+          'title': 'New photos',
+          'body': '',
+          'created_at': '2026-03-02T10:00:00Z',
+        },
+      ],
+      waitFor: find.byTooltip('Notifications, 1 unread'),
+      what: 'the bell with its count',
+    );
   });
 
   testWidgets('a_refused_folder_creates_no_account_and_offers_retry', (

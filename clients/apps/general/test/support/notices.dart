@@ -1,4 +1,3 @@
-import 'package:general/notifications/notifications_source.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'native_server.dart';
@@ -22,6 +21,9 @@ class FakeNotices implements NotificationsSource {
   List<Notice> next = [];
   int unread = 0;
   StubeProblem? failure;
+
+  /// Why a page after the first cannot be read.
+  StubeProblem? nextFailure;
   final lists = <({String? cursor, int? limit})>[];
   final read = <String>[];
 
@@ -29,6 +31,9 @@ class FakeNotices implements NotificationsSource {
   Future<NoticePage> list({String? cursor, int? limit}) async {
     lists.add((cursor: cursor, limit: limit));
     if (failure case final problem?) throw problem;
+    if (cursor != null) {
+      if (nextFailure case final problem?) throw problem;
+    }
     if (cursor != null) return (items: next, nextCursor: null, unread: unread);
     return (
       items: limit == 1 ? items.take(1).toList() : items,

@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/notifications/notifications_controller.dart';
 import 'package:general/notifications/notifications_page.dart';
-import 'package:general/notifications/notifications_source.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -89,7 +88,34 @@ void main() {
     notices.failure = _down;
     await open(tester);
     expect(find.text('1 new photos'), findsOneWidget);
-    expect(find.byType(StubeOfflineBanner), findsOneWidget);
+    // The server refused: nothing here may say the phone is offline.
+    expect(
+      find.text("Couldn't refresh. This list may be out of date."),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Offline'), findsNothing);
+    notices.failure = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Retry'), findsNothing);
+  });
+
+  testWidgets('a_failed_next_page_is_the_one_retried', (tester) async {
+    notices
+      ..items = [notice(2)]
+      ..next = [notice(1)]
+      ..nextFailure = _down;
+    await open(tester);
+    await tester.tap(find.text('Show more'));
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't load more notifications."), findsOneWidget);
+    notices.nextFailure = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(notices.lists.last.cursor, 'more');
+    expect(find.text('2 new photos'), findsOneWidget);
+    expect(find.text('1 new photos'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
   });
 
   testWidgets('a_first_load_that_fails_offers_a_retry', (tester) async {
