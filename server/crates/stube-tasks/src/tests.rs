@@ -116,6 +116,7 @@ fn context(db: &TestDb) -> ModuleCtx {
     ))
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<()>(Capability::Jobs, Arc::new(()))
+    .service::<()>(Capability::Search, Arc::new(()))
     .service::<dyn Authz>(
         Capability::Authz,
         Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),

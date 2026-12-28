@@ -21,6 +21,7 @@ pub mod chores;
 mod corrections;
 mod deletions;
 mod lists;
+mod search;
 pub mod shopping;
 
 #[cfg(test)]
@@ -46,6 +47,7 @@ impl Module for Tasks {
                 Capability::Authz,
                 Capability::Jobs,
                 Capability::Mcp,
+                Capability::Search,
             ])
     }
 
@@ -115,7 +117,10 @@ impl Module for Tasks {
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         api::contribute(contributions)?;
         deletions::contribute(contributions, self.0.clone());
+        search::contribute(contributions, &self.0);
         contributions.add(item_type());
+        contributions.add(lists::list_type());
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(lists::Resolver));
         contributions.add(chores::chore_type());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(chores::Resolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(Self::default()));

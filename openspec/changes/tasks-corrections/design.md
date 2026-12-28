@@ -40,7 +40,7 @@ Chore `revision` and list `deletable` are optional in the response schemas. Hub 
 
 ### Search
 
-Tasks contributes search sources for `tasks/list`, `tasks/item` and `tasks/chore` with permission `view`, which only members who can edit the household hold. A document is the list name, item label or chore title and nothing else. Every write indexes or removes its document in the same transaction. The core rebuilds a type that a household has rows of and no documents for, so existing tasks appear without an edit. Hits resolve to the list that holds them.
+Tasks contributes search sources for `tasks/list`, `tasks/item` and `tasks/chore` with permission `view`, which only members who can edit the household hold. A document is the list name, item label or chore title and nothing else. Each write that changes a name, or deletes or restores a row, indexes or removes its document in the same transaction. The core rebuilds a type that a household has rows of and no documents for, so existing tasks appear without an edit. Hits resolve to the list that holds them.
 
 ### Portability, events and contracts
 

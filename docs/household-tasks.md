@@ -26,6 +26,10 @@ These steps are for the web. For Stube Hub, see [Use Tasks in Stube Hub](#use-ta
 
 Undo is offered until your next change. The server keeps deleted tasks for 30 days, and the Tasks API and MCP tools can restore them by their deletion ID. Undoing a task from a list you have since deleted brings the list back too.
 
+## Find a task
+
+Household search finds list names, item names and chore names. On the web, select a result to open its list. Only members who can use Tasks get results, and deleted tasks do not appear.
+
 ## Browser checks
 
 Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, editing, deleting and undoing, deleting a list, and retrying after a lost reply.
