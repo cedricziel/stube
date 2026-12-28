@@ -145,6 +145,28 @@ fn rule(value: &str, start: &Point, local: &dyn Fn(Timestamp) -> Option<DateTime
         .then_some(rule)
 }
 
+/// The value of a rule that a form cannot show, for a new time on the same date. Its last
+/// day stays the same. `None` when the rule itself names times of the day.
+pub(crate) fn at_another_time(
+    value: &str,
+    start: &Point,
+    local: &dyn Fn(Timestamp) -> Option<DateTime>,
+    until: &dyn Fn(Date) -> String,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in value.trim().split(';') {
+        let (name, value) = part.split_once('=').unwrap_or((part, ""));
+        let value = value.trim().to_ascii_uppercase();
+        parts.push(match name.trim().to_ascii_uppercase().as_str() {
+            "BYHOUR" | "BYMINUTE" | "BYSECOND" => return None,
+            "FREQ" if matches!(value.as_str(), "HOURLY" | "MINUTELY" | "SECONDLY") => return None,
+            "UNTIL" => format!("{name}={}", until(last(&value, start, local)?)),
+            _ => part.to_owned(),
+        });
+    }
+    Some(parts.join(";"))
+}
+
 impl Rule {
     /// With the weekdays that it stands for, in order.
     pub(crate) fn in_full(mut self, start: Date) -> Self {

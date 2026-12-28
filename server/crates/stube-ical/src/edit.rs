@@ -4,7 +4,7 @@ use crate::{
     Budget, MAX_BYTES, Moment, Occurrence, Window,
     fields::{
         Fault, Fields, Point, Repeat, UNKNOWN_ZONE, check_repeat, check_texts, check_times, fault,
-        is_utc, known_zone, rule_line, text_line, time_line, time_lines,
+        is_utc, known_zone, rule_line, text_line, time_line, time_lines, until,
     },
     occurrences,
     values::{self, at, point},
@@ -86,7 +86,7 @@ const ONE_DAY_REPEAT: Fault = fault(
 );
 const NEW_REPEAT: Fault = fault(
     "repeat",
-    "This event repeats by a rule that belongs to its present date. Choose a new repeat with the new date.",
+    "This event repeats by a rule that belongs to its present start. Choose a new repeat with the new start.",
 );
 
 /// An event for a form.
@@ -564,6 +564,7 @@ impl<'a> File<'a> {
         let moved = new.start != old.start;
         let repeats_anew = new.repeat != old.repeat;
         let has_rule = RULES.iter().any(|name| part.first(name).is_some());
+        let mut rules = Vec::new();
         let another_date = std::mem::discriminant(&new.start) != std::mem::discriminant(&old.start)
             || new.start.date() != old.start.date();
         if !repeats_anew && moved {
@@ -573,6 +574,11 @@ impl<'a> File<'a> {
                     rule.weekdays = vec![new.start.date().weekday()];
                 }
                 Repeat::Custom if another_date && has_rule => return Err(NEW_REPEAT.into()),
+                Repeat::Custom => {
+                    rules = self
+                        .rules_at(part, &old.start, &new.start)
+                        .ok_or(NEW_REPEAT)?;
+                }
                 _ => {}
             }
         }
@@ -616,6 +622,9 @@ impl<'a> File<'a> {
                     _ => Vec::new(),
                 };
                 edits.write(part, &RULES, &line);
+            }
+            for (range, line) in rules {
+                edits.replace(range, line);
             }
         }
         if edits.is_empty() {
@@ -733,6 +742,30 @@ impl<'a> File<'a> {
             edits.write(part, &[name], &line);
         }
         faults
+    }
+
+    /// The rules that a form cannot show, for another time on the same date.
+    fn rules_at(
+        &self,
+        part: &Part<'_>,
+        old: &Point,
+        new: &Point,
+    ) -> Option<Vec<(Range<usize>, String)>> {
+        let local = |at| match old {
+            Point::Time(_, Some(name)) => Some(self.clock(name)?.local(at)),
+            _ => None,
+        };
+        let last = |day| until(day, new, &|name| self.clock(name));
+        let mut lines = Vec::new();
+        for line in RULES.iter().flat_map(|name| part.named(name)) {
+            let value = line.value()?;
+            let rule = values::at_another_time(value, old, &local, &last)?;
+            if rule != value {
+                let name = &line.text[..line.text.len() - value.len()];
+                lines.push((line.range.clone(), fold(&format!("{name}{rule}"))));
+            }
+        }
+        Some(lines)
     }
 
     /// Writes start and end, and for a new changed day which one it is.

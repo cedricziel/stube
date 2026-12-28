@@ -332,14 +332,26 @@ fn a_repeat_that_the_fields_cannot_say_is_kept() {
             Repeat::Custom,
             "{rule}"
         );
-        // Later on the same day keeps the rule, and another day needs a new one.
+        // Later on the same day keeps the days, unless the rule itself names times.
+        // Another day needs a new rule.
         let to = |clock| Change {
             start: Point::time(clock, Some("UTC")),
             end: Point::time(clock, Some("UTC")),
             ..Change::default()
         };
-        let changed = change(&source, None, now(), &to("2027-03-05T21:00:00")).unwrap();
-        assert!(changed.contains(&format!("RRULE:{rule}\r\n")));
+        let later = change(&source, None, now(), &to("2027-03-05T21:00:00"));
+        if rule.contains("HOUR") {
+            assert_eq!(fields(&later.unwrap_err()), ["repeat"], "{rule}");
+        } else if rule.contains("COUNT") {
+            // Too many days to list, so only the rule can be compared.
+            assert!(later.unwrap().contains(&format!("RRULE:{rule}\r\n")));
+        } else {
+            let dates = |source: &str| -> Vec<_> {
+                let days = days(source).into_iter();
+                days.map(|day| day.1[..10].to_owned()).collect()
+            };
+            assert_eq!(dates(&later.unwrap()), dates(&source), "{rule}");
+        }
         let refused = change(&source, None, now(), &to("2027-03-06T20:00:00")).unwrap_err();
         assert_eq!(fields(&refused), ["repeat"]);
     }
