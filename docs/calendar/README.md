@@ -295,7 +295,9 @@ long as `Retry-After` says. Importing needs calendar:read and calendar:write.
 
 An assistant uses `calendar_import_events` for a file of at most 1 MiB. It asks you before
 every import, also when you allowed it to change things unattended. The question names the
-calendar, who sees it and the numbers, and shows no text from the file.
+calendar and who sees it, says when private events are shared or different ones replaced, and
+gives the numbers. It shows no text from the file. If Stube could not check the file first,
+the question says so.
 
 To ask what happens in a time range, send GET to `/api/calendar/v1/occurrences` or call
 `calendar_list_occurrences`. Both need calendar:read. `from` and `to` are dates at most

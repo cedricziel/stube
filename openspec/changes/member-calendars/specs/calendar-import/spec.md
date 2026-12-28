@@ -84,6 +84,11 @@ they are unless the person chooses to replace them.
 - **THEN** the call waits for the person's confirmation, which names the target calendar and says whether private events are included
 - **AND** without that confirmation nothing is stored
 
+#### Scenario: Question without a preview
+
+- **WHEN** an assistant asks to import and the file cannot be checked first, for example because two other files are being read
+- **THEN** the question says so, and still says whether private events are shared, different events are replaced, or it is only a preview
+
 ### Requirement: Take a calendar out
 
 `GET /api/calendar/v1/calendars/{id}/export` SHALL return one `.ics` file with every

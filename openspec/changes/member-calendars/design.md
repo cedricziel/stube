@@ -116,8 +116,10 @@ others will no longer see it. Copies on their phones go away at the next refresh
 The MCP tool uses `always_confirm`, since an assistant must not publish a private
 event on a standing approval. `calendar_import_events` uses it too, on every call: the
 host does not inspect arguments, and an import into the shared calendar can include
-events marked private. The prompt shows the target calendar and whether private
-events are included. A UID that the target already holds is a `409`.
+events marked private. The prompt shows the target calendar, whether private
+events are included and whether different ones are replaced. It takes these from the
+arguments, so they are there when the preview for the numbers fails, and before the numbers,
+because the host cuts a long text. A UID that the target already holds is a `409`.
 
 A move needs `calendar:read` too, because a `409` says what the other calendar holds. The
 answer names the new ID, the new ETag and the calendar, and no content. A repeated request

@@ -407,7 +407,7 @@ async fn foreign_calendar_is_refused_before_reading() {
         let input = args(calendar, &mixed(), &json!({}));
         let asked = who.question(&f, &input);
         assert!(
-            asked.contains("Unknown calendar: a calendar file"),
+            asked.contains("\"Unknown calendar: could not be checked\""),
             "{asked}"
         );
         assert!(!asked.contains("new"), "{asked}");
@@ -506,35 +506,26 @@ async fn standing_approval_cannot_import() {
         (
             &anna.shared,
             json!({}),
-            format!("{SHARED}: 1 new, 0 replaced, 0 marked private, 2 left out"),
+            format!("{SHARED}: 1 new, 2 left out"),
         ),
         (
             &anna.shared,
             json!({"include_private": true}),
-            format!("{SHARED}: 2 new, 0 replaced, 1 marked private, 1 left out"),
+            format!("{SHARED}: shares private events (1), 2 new, 1 left out"),
         ),
         (
             &anna.private,
             json!({"replace": true}),
-            format!("{OWN}: 2 new, 0 replaced, 1 left out"),
+            format!("{OWN}: replaces different ones (0), 2 new, 1 left out"),
         ),
         (
             &anna.private,
-            json!({"dry_run": true}),
-            format!("{OWN}: only a preview, 2 new, 0 replaced, 1 left out"),
+            json!({"dry_run": true, "include_private": true}),
+            format!("{OWN}: only a preview, 2 new, 1 left out"),
         ),
     ] {
         assert_eq!(ask(calendar, &more), format!("{title}\"{expected}\""));
     }
-    let unreadable = anna.question(
-        &f,
-        &args(&anna.shared, "Private, seen only by you", &json!({})),
-    );
-    assert!(
-        unreadable.starts_with(&format!("{title}\"{SHARED}: a calendar file\"")),
-        "{unreadable}"
-    );
-
     let input = args(&anna.shared, &source, &json!({"include_private": true}));
     let unattended = f.mcp_call(&anna.agent, TOOL, &input);
     let required = "urn:stube:problem:mcp:confirmation-required";
@@ -547,6 +538,50 @@ async fn standing_approval_cannot_import() {
     let yes = json!({"action": "accept", "content": {"confirm": true}});
     let other = anna.answer(&f, &input, &asked, &yes);
     assert!(other.structured().is_null(), "{}", other.text);
+    assert_eq!(stored(&f).await, []);
+    f.stop().await;
+}
+
+/// A yes to a question without numbers is still a yes to these choices.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_question_names_the_choices_without_a_preview() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account, callers(&f));
+    let nowhere = format!("stube:calendar:calendar:{}", Uuid::now_v7());
+    let ask = |file: &str| {
+        for (more, choices) in [
+            (json!({}), ""),
+            (json!({"replace": true}), "replaces different ones, "),
+            (json!({"include_private": true}), "shares private events, "),
+            (
+                json!({"replace": true, "include_private": true}),
+                "shares private events, replaces different ones, ",
+            ),
+            (
+                json!({"dry_run": true, "replace": true, "include_private": true}),
+                "only a preview, shares private events, replaces different ones, ",
+            ),
+        ] {
+            // Nothing is shared in their own calendar.
+            let own = choices.replace("shares private events, ", "");
+            for (calendar, words, choices) in [
+                (&anna.shared, SHARED, choices),
+                (&anna.private, OWN, own.as_str()),
+                (&nowhere, "Unknown calendar", choices),
+            ] {
+                let message = anna.question(&f, &args(calendar, file, &more));
+                assert_eq!(
+                    message.lines().next().unwrap(),
+                    format!("Import a calendar file: \"{words}: {choices}could not be checked\"")
+                );
+                assert!(!message.contains("Clinic"), "{message}");
+            }
+        }
+    };
+    ask(&secret());
+
+    let _held = busy(&f, &anna);
+    ask(&file(&[secret()]));
     assert_eq!(stored(&f).await, []);
     f.stop().await;
 }
@@ -607,22 +642,25 @@ async fn two_imports_at_once_store_each_event_once() {
     f.stop().await;
 }
 
+/// Two files that never end, until no other one is read.
+fn busy(f: &Fixture, who: &Person) -> [TcpStream; 2] {
+    // The import that asks can come before the two and take the place of one.
+    (0..50)
+        .find_map(|_| {
+            let held = [false, true].map(|key| endless(f, &who.rest, &who.private, PLAIN, key));
+            std::thread::sleep(Duration::from_millis(100));
+            let asked = who.import(f, &who.private, PREVIEW, &mixed());
+            (asked.status == 429).then_some(held)
+        })
+        .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_busy_server_says_when_to_try_again() {
     let f = enabled().await;
     let anna = Person::new(&f, f.account, callers(&f));
-    let wait = || [false, true].map(|key| endless(&f, &anna.rest, &anna.private, PLAIN, key));
-    let mut held = wait();
-    let mut busy = anna.import(&f, &anna.private, PLAIN, &mixed());
-    // This import can come before the other two and take the place of one.
-    for _ in 0..50 {
-        if busy.status == 429 {
-            break;
-        }
-        held = wait();
-        std::thread::sleep(Duration::from_millis(100));
-        busy = anna.import(&f, &anna.private, PLAIN, &mixed());
-    }
+    let held = busy(&f, &anna);
+    let busy = anna.import(&f, &anna.private, PLAIN, &mixed());
     assert_eq!(
         busy.problem(),
         "urn:stube:problem:rate-limited",

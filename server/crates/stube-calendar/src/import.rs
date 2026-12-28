@@ -549,17 +549,23 @@ async fn receive(
     Ok(Json(report))
 }
 
-/// The calendar, the text and the choices of a tool call.
-fn arguments(args: &Value) -> Result<(&str, &str, Choices), Problem> {
+impl Choices {
+    /// Those of a tool call.
+    fn of(args: &Value) -> Self {
+        let choice = |name: &str| args[name].as_bool().unwrap_or(false);
+        Self {
+            // Whoever leaves it out has not decided to store anything.
+            dry_run: args["dry_run"].as_bool().unwrap_or(true),
+            replace: choice("replace"),
+            include_private: choice("include_private"),
+        }
+    }
+}
+
+/// The calendar and the text of a tool call.
+fn arguments(args: &Value) -> Result<(&str, &str), Problem> {
     let text = |name: &str| args[name].as_str().ok_or_else(invalid);
-    let choice = |name: &str| args[name].as_bool().unwrap_or(false);
-    let choices = Choices {
-        // Whoever leaves it out has not decided to store anything.
-        dry_run: args["dry_run"].as_bool().unwrap_or(true),
-        replace: choice("replace"),
-        include_private: choice("include_private"),
-    };
-    Ok((text("calendar")?, text("ical")?, choices))
+    Ok((text("calendar")?, text("ical")?))
 }
 
 fn small(text: &str) -> Result<Vec<u8>, Problem> {
@@ -577,7 +583,8 @@ pub(crate) async fn call(
     call: &dyn ToolCallCtx,
     args: &Value,
 ) -> Result<Value, Problem> {
-    let (calendar, text, choices) = arguments(args)?;
+    let (calendar, text) = arguments(args)?;
+    let choices = Choices::of(args);
     let (store, _) = open(ctx, call.principal(), calendar).await?;
     store.commit().await?;
     match call.replay() {
@@ -601,60 +608,73 @@ pub(crate) async fn call(
     Ok(value)
 }
 
-/// What the person is asked: the calendar and who sees it, then only numbers. No word of
-/// the file is in it.
+/// What the person is asked: the calendar and who sees it, what the assistant chose, then
+/// the numbers. No word of the file is in it. A yes is one to the choices, so they are there
+/// without the numbers too, and first: the host cuts what is above 120 characters.
 pub(crate) async fn question(
     ctx: &ModuleCtx,
     slots: &Slots,
     principal: &Principal,
     args: &Value,
 ) -> String {
-    let Some((place, counts)) = numbers(ctx, slots, principal, args).await else {
-        return "Unknown calendar: a calendar file".to_owned();
+    let choices = Choices::of(args);
+    let place = target(ctx, principal, args).await;
+    let report = match place {
+        Some(_) => preview(ctx, slots, principal, args).await.ok(),
+        None => None,
     };
-    format!("{}: {counts}", place.words())
+    let counted = |words: &str, count: fn(&CalendarImportReport) -> usize| {
+        report.as_ref().map_or_else(
+            || words.to_owned(),
+            |report| format!("{words} ({})", count(report)),
+        )
+    };
+    let mut said = Vec::new();
+    if choices.dry_run {
+        said.push("only a preview".to_owned());
+    }
+    // Nobody else sees what is in their own calendar.
+    if choices.include_private && place.is_none_or(|place| place.column().is_none()) {
+        said.push(counted("shares private events", |report| report.private));
+    }
+    if choices.replace {
+        said.push(counted("replaces different ones", |report| report.replaced));
+    }
+    said.push(report.as_ref().map_or_else(
+        || "could not be checked".to_owned(),
+        |report| {
+            let left_out: usize = report.left_out.iter().map(|group| group.count).sum();
+            format!("{} new, {left_out} left out", report.new)
+        },
+    ));
+    let words = place.map_or("Unknown calendar", Place::words);
+    format!("{words}: {}", said.join(", "))
 }
 
-async fn numbers(
+/// The calendar that the call names, when the caller may import into it.
+async fn target(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option<Place> {
+    let store = Store::open(ctx, principal, true).await.ok()?;
+    let place = store.named(args["calendar"].as_str()?).ok()?;
+    store.commit().await.ok()?;
+    Some(place)
+}
+
+async fn preview(
     ctx: &ModuleCtx,
     slots: &Slots,
     principal: &Principal,
     args: &Value,
-) -> Option<(Place, String)> {
-    let (calendar, text, choices) = arguments(args).ok()?;
-    let store = Store::open(ctx, principal, true).await.ok()?;
-    let place = store.named(calendar).ok()?;
-    store.commit().await.ok()?;
-    let preview = Choices {
+) -> Result<CalendarImportReport, Problem> {
+    let (calendar, text) = arguments(args)?;
+    let choices = Choices {
         dry_run: true,
-        ..choices
+        ..Choices::of(args)
     };
-    let found = async {
-        let file = small(text)?;
-        let slot = slots.take()?;
-        let (store, report) = import(ctx, principal, calendar, file, preview, &slot).await?;
-        store.commit().await?;
-        Ok::<_, Problem>(report)
-    };
-    let Ok(report) = found.await else {
-        return Some((place, "a calendar file".to_owned()));
-    };
-    let preview = if choices.dry_run {
-        "only a preview, "
-    } else {
-        ""
-    };
-    let private = match (place.column(), choices.include_private) {
-        (Some(_), _) => String::new(),
-        (None, true) => format!(", {} marked private", report.private),
-        (None, false) => ", 0 marked private".to_owned(),
-    };
-    let left_out: usize = report.left_out.iter().map(|group| group.count).sum();
-    let counts = format!(
-        "{preview}{} new, {} replaced{private}, {left_out} left out",
-        report.new, report.replaced
-    );
-    Some((place, counts))
+    let file = small(text)?;
+    let slot = slots.take()?;
+    let (store, report) = import(ctx, principal, calendar, file, choices, &slot).await?;
+    store.commit().await?;
+    Ok(report)
 }
 
 fn schemas() -> Vec<(&'static str, RefOr<Schema>)> {
