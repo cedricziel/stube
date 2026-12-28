@@ -127,13 +127,21 @@ events are included. A UID that the target already holds is a `409`.
 | After 30 days, or the account is deleted | Deleted | Stays |
 | Household is deleted, or the module's data purged | Deleted | Deleted |
 
-A guest keeps their private data, as they keep a Files Home. The core removes a
-former member's tuples in the transaction that ends the membership, so access ends
-at once and does not depend on this module. A subscriber on
-`dev.stube.core.membership.removed` sets `left_at`. `membership.created` clears it and
-writes the `owner` tuple again. `dev.stube.core.account.deleted` deletes the
-collection. A daily job deletes collections whose `left_at` is older than 30 days.
-Handlers are repeatable and act on current state, so a late event is harmless.
+A guest keeps their private data, as they keep a Files Home. For them the shared calendar
+answers like an unknown one when a request names it, and CalDAV answers 403 for everything
+under its address. The core takes away a former member's access in the transaction that
+ends the membership, so access ends at once and does not depend on this module. It keeps
+the `owner` tuple aside and restores it in the transaction that lets the same account in
+again, in any role. App passwords and tokens from before do not work again.
+
+A subscriber on `dev.stube.core.membership.removed` sets `left_at`, and
+`membership.created` clears it. `dev.stube.core.account.deleted` deletes the collection, also
+while Calendar is off. A daily job deletes collections whose `left_at` is older than 30 days,
+and with them the tuple that the core kept: who joins again after that gets a new, empty
+calendar with another ID. The job also makes calendars that are missing and corrects
+`left_at` when an event never came. It does not run while Calendar is off, so a calendar can
+then stay longer than 30 days, still readable by nobody. Handlers and job look at who
+belongs to the household now, so a late or repeated event is harmless.
 
 Household owners do not receive the collection. This differs from Files, where the
 Home goes to the owners, and is deliberate: here the promise is that only the owner

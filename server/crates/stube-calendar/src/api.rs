@@ -76,7 +76,7 @@ async fn save(
     let place = if previous.is_some() {
         let event = store.stored(id).await?;
         let event = event.ok_or_else(|| Problem::core(CoreProblem::PreconditionFailed))?;
-        let place = store.place(event.calendar_id);
+        let place = store.place(event.calendar_id)?;
         if named.is_some_and(|named| named.id() != place.id()) {
             return Err(wrong("a replaced event stays in its calendar"));
         }
@@ -100,6 +100,7 @@ async fn listing(
     principal: &stube_sdk::Principal,
 ) -> Result<CalendarListing, Problem> {
     let mut store = Store::open(ctx, principal, false).await?;
+    store.shared()?;
     let ids = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM events WHERE household_id=$1 AND calendar_id IS NULL ORDER BY id",
     )

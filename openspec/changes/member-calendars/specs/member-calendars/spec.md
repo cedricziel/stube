@@ -129,11 +129,13 @@ account's private calendar SHALL be deleted when the account is.
 
 - **WHEN** A joins again within 30 days
 - **THEN** A sees the same private events, and nobody else does
+- **AND** this is so when A returns as a guest, and A has one private calendar
 
 #### Scenario: Time is up
 
 - **WHEN** 30 days have passed, or the account is deleted
 - **THEN** the calendar and its events are gone, and the shared events that A had added stay
+- **AND** when A joins again after that, A gets a new, empty private calendar with another ID
 
 #### Scenario: Member becomes a guest
 

@@ -104,14 +104,10 @@ fn event(calendar: &str, title: &str) -> Value {
            "repeat": null, "location": null, "notes": null})
 }
 
+/// An owner or admin of the household who also runs the server.
 async fn role(f: &Fixture, account: AccountId, role: &str) {
+    set_role(f, account, role).await;
     let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.memberships SET role=$1 WHERE account_id=$2")
-        .bind(role)
-        .bind(account)
-        .execute(tx.conn())
-        .await
-        .unwrap();
     sqlx::query("UPDATE core.accounts SET instance_admin=true WHERE id=$1")
         .bind(account)
         .execute(tx.conn())
@@ -421,15 +417,16 @@ async fn someone_who_joins_later_gets_a_calendar_before_they_open_it() {
     let guest = f.new_member().await;
     demote(&f, guest).await;
     publish(&f, "membership.created", guest).await;
-    promote(&f, guest).await;
+    set_role(&f, guest, "member").await;
     publish(&f, "membership.updated", guest).await;
     reaches(&f, CALENDARS, 4).await;
     f.stop().await;
 }
 
-async fn promote(f: &Fixture, account: AccountId) {
+async fn set_role(f: &Fixture, account: AccountId, role: &str) {
     let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.memberships SET role='member' WHERE account_id=$1")
+    sqlx::query("UPDATE core.memberships SET role=$1 WHERE account_id=$2")
+        .bind(role)
         .bind(account)
         .execute(tx.conn())
         .await
@@ -500,5 +497,175 @@ async fn put_creates_only_in_a_named_calendar() {
         assert_eq!(put(&anna, tag, None).0, 200);
         assert_eq!(anna.text(&f, &id).body["event"]["calendar"], private);
     }
+    f.stop().await;
+}
+
+async fn join(f: &Fixture, account: AccountId, role: &str) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id,account_id,role,created_at)
+         VALUES ($1,$2,$3,now())",
+    )
+    .bind(f.home)
+    .bind(account)
+    .bind(role)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    publish(f, "membership.created", account).await;
+}
+
+const LEFT: &str = "SELECT count(*) FROM m_calendar.calendars WHERE left_at IS NOT NULL";
+const EVENTS: &str = "SELECT count(*) FROM m_calendar.events";
+
+/// Anna's private and shared event, after she left.
+async fn left(f: &Fixture) -> (Person, Person, [String; 2], String, String) {
+    let anna = Person::new(f, f.new_member().await).await;
+    let owner = Person::new(f, f.account).await;
+    role(f, f.account, "owner").await;
+    let calendars = anna.calendars(f);
+    let (mine, _) = anna.create(f, &calendars[1], SECRET);
+    let (ours, _) = anna.create(f, &calendars[0], "Bring cake");
+    f.leave_home(anna.account).await;
+    publish(f, "membership.removed", anna.account).await;
+    reaches(f, LEFT, 1).await;
+    (anna, owner, calendars, mine, ours)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removed_member_and_owner_get_nothing() {
+    let f = enabled().await;
+    let (anna, owner, [_, private], mine, ours) = left(&f).await;
+    for path in ["/calendars".into(), format!("/events/{mine}")] {
+        let denied = anna.rest(&f, "GET", &path, "", &Value::Null);
+        assert!(matches!(denied.status, 401 | 403), "{}", denied.text);
+        assert!(!denied.text.contains(SECRET));
+    }
+    let tool = anna.tool(&f, "list_calendars", &json!({}));
+    assert!(!tool.text.contains(&private), "{}", tool.text);
+    let phone = anna.phone.send("PROPFIND", COLLECTION, &[], "");
+    assert!(matches!(phone.status, 401 | 403));
+    let tag = format!("\"{}\"", Uuid::now_v7());
+    assert_same(&f, &owner, &mine, &tag, &private);
+    assert!(!json!(owner.calendars(&f)).to_string().contains(&private));
+    assert_eq!(owner.text(&f, &ours).body["event"]["title"], "Bring cake");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn returning_member_finds_their_events() {
+    let f = enabled().await;
+    let (anna, owner, [_, private], mine, _) = left(&f).await;
+    // As a guest first: the private calendar is theirs in any role.
+    join(&f, anna.account, "guest").await;
+    reaches(&f, LEFT, 0).await;
+    let read = anna.text(&f, &mine);
+    assert_eq!(read.body["event"]["title"], SECRET, "{}", read.text);
+    set_role(&f, anna.account, "member").await;
+    publish(&f, "membership.updated", anna.account).await;
+    // A repeated and late event changes nothing.
+    publish(&f, "membership.removed", anna.account).await;
+    assert_eq!(anna.calendars(&f)[1], private);
+    assert_eq!(anna.text(&f, &mine).body["event"]["calendar"], private);
+    assert_eq!(owner.text(&f, &mine).status, 404);
+    assert_eq!(count(&f, CALENDARS).await, 3);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_account_leaves_no_private_event() {
+    let f = enabled().await;
+    let (anna, owner, _, _, ours) = left(&f).await;
+    assert_eq!(count(&f, EVENTS).await, 2);
+    // Also while Calendar is off: this event comes once.
+    f.admin_sql(&["UPDATE core.household_modules SET enabled=false"])
+        .await;
+    publish(&f, "account.deleted", anna.account).await;
+    reaches(&f, EVENTS, 1).await;
+    assert_eq!(count(&f, CALENDARS).await, 2);
+    let held = "SELECT count(*) FROM core.authz_held_tuples";
+    assert_eq!(count(&f, held).await, 0);
+    let kept = "SELECT count(*) FROM m_calendar.events WHERE calendar_id IS NULL";
+    assert_eq!(count(&f, kept).await, 1, "{ours}");
+    drop(owner);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guest_keeps_their_private_calendar_only() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let [shared, private] = anna.calendars(&f);
+    let (mine, tag) = anna.create(&f, &private, SECRET);
+    let (ours, theirs) = anna.create(&f, &shared, "Bring cake");
+    let changed = json!({"title": "Bring two cakes"});
+    let key = [
+        ("If-Match", theirs.clone()),
+        ("Content-Type", "application/json".to_owned()),
+        ("Idempotency-Key", "\"cakes\"".to_owned()),
+    ];
+    let path = format!("{API}/events/{ours}");
+    let body = changed.to_string();
+    let rename = || f.rest_with_headers(&anna.callers.0, "PATCH", &path, &key, Some(&body));
+    assert_eq!(rename().status, 200);
+    set_role(&f, anna.account, "guest").await;
+
+    let listed = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
+    let only = json!({"items": [{"id": private, "kind": "private"}]});
+    assert_eq!(listed.body, only);
+    assert_eq!(
+        anna.tool(&f, "list_calendars", &json!({})).structured(),
+        &only
+    );
+    let days = occurrences(&f, &anna.callers, &MARCH);
+    assert_eq!(days.body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(days.body["items"][0]["title"], SECRET);
+    let renamed = anna.rest(&f, "PATCH", &format!("/events/{mine}"), &tag, &changed);
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    anna.create(&f, &private, "Another");
+
+    let list = anna.rest(&f, "GET", "/events", "", &Value::Null);
+    assert_eq!(list.problem(), "urn:stube:problem:forbidden");
+    let list = anna.tool(&f, "list_events", &json!({}));
+    assert!(list.text.contains("\"status\":403"), "{}", list.text);
+    assert_same(&f, &anna, &ours, &theirs, &shared);
+    // Also for the answer to a request from before.
+    let again = rename();
+    assert_eq!(again.status, 404, "{}", again.text);
+    assert!(!again.text.contains("cakes"));
+    let input = json!({"ical": PICKUP, "calendar": shared});
+    let saved = anna.rest(
+        &f,
+        "PUT",
+        &format!("/events/{}", Uuid::now_v7()),
+        "",
+        &input,
+    );
+    assert_eq!(saved.status, 404);
+
+    let home = anna
+        .phone
+        .send("PROPFIND", "/dav/calendar/", &[("Depth", "1")], "");
+    assert_eq!(home.status, 207, "{}", home.text);
+    assert!(!home.text.contains(COLLECTION));
+    let name = format!("{COLLECTION}{ours}.ics");
+    let headers = [("Content-Type", "text/calendar"), ("If-None-Match", "*")];
+    for (method, path) in [
+        ("PROPFIND", COLLECTION),
+        ("REPORT", COLLECTION),
+        ("GET", &name),
+        ("PUT", &name),
+        ("DELETE", &name),
+    ] {
+        let denied = anna.phone.send(method, path, &headers, PICKUP);
+        assert_eq!(denied.status, 403, "{method} {}", denied.text);
+        assert!(!denied.text.contains("cake"));
+        assert!(!denied.headers.contains_key("etag"));
+    }
+    set_role(&f, anna.account, "member").await;
+    publish(&f, "membership.updated", anna.account).await;
+    assert_eq!(anna.calendars(&f), [shared, private]);
+    assert_eq!(anna.text(&f, &mine).status, 200);
     f.stop().await;
 }

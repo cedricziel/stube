@@ -87,8 +87,8 @@ About 500 lines. A member can keep an event that nobody else can find, over REST
 
 About 380 lines. Ships in the same release as group 10.
 
-- [ ] 11.1 Start with `removed_member_and_owner_get_nothing`, `returning_member_finds_their_events`, `private_calendar_is_deleted_after_30_days` and `deleted_account_leaves_no_private_event`. Add the subscriber and the daily job.
-- [ ] 11.2 Start with `guest_keeps_their_private_calendar_only` over REST, MCP and CalDAV.
+- [x] 11.1 Start with `removed_member_and_owner_get_nothing`, `returning_member_finds_their_events`, `private_calendar_is_deleted_after_30_days` and `deleted_account_leaves_no_private_event`. Add the subscriber and the daily job.
+- [x] 11.2 Start with `guest_keeps_their_private_calendar_only` over REST, MCP and CalDAV.
 
 ## 12. Both calendars on the phone
 
