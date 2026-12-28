@@ -55,8 +55,8 @@ About 330 lines. Unblocks the private address book of group 8. The people who us
 
 Requires: member-calendars group 10 ("A private calendar for each member"); member-calendars group 11 ("Keep the private calendar safe when someone leaves")
 
-- [ ] 7.1 Start with `a_role_never_opens_a_private_collection` and `two_first_requests_make_one_collection` in the SDK's tests with a fake module. Move Calendar's `collections.rs` to `stube_sdk::collections`, raise the minor contract version and switch Calendar to it. Calendar's tests pass unchanged. Run `make semver`.
-- [ ] 7.2 Update the `stube-module` and `stube-core-extension` skills.
+- [x] 7.1 Start with `a_role_never_opens_a_private_collection` and `two_first_requests_make_one_collection` in the SDK's tests with a fake module. Move Calendar's `collections.rs` to `stube_sdk::collections`, raise the minor contract version and switch Calendar to it. Calendar's tests pass unchanged. Run `make semver`.
+- [x] 7.2 Update the `stube-module` and `stube-core-extension` skills.
 
 ## 8. A private book for each member
 

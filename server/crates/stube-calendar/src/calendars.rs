@@ -1,11 +1,12 @@
 //! The calendars that a person can read.
-use crate::{Store, collections::Collections};
+use crate::Store;
 use axum::{Json, extract::State, routing::get};
 use http::Method;
 use serde::Serialize;
 use serde_json::{Value, json};
 use stube_sdk::{
     CoreProblem, ModuleCtx, Principal, Problem, RouteSpec,
+    collections::Collections,
     http::HouseholdPrincipal,
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec},
     openapi::PartialSchema as _,
@@ -15,11 +16,7 @@ use uuid::Uuid;
 
 const PATH: &str = "/calendars";
 
-pub(crate) const COLLECTIONS: Collections = Collections {
-    module: "calendar",
-    name: "calendar",
-    table: "calendars",
-};
+pub(crate) const COLLECTIONS: Collections = Collections::new("calendar", "calendar", "calendars");
 
 /// A calendar that the caller may use. [`Store::open`] checked it.
 #[derive(Debug, Clone, Copy)]

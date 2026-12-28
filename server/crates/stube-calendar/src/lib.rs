@@ -1,7 +1,6 @@
 //! A shared calendar in each participating household, and a private one for each member.
 mod api;
 mod calendars;
-mod collections;
 mod dav;
 mod edit;
 mod export;
@@ -29,7 +28,7 @@ pub struct Calendar(Arc<OnceLock<ModuleCtx>>);
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
-            .contract("^1.26")
+            .contract("^1.27")
             .default_enabled(false)
             .protocols(&["caldav"])
             .capabilities(&[
@@ -56,7 +55,7 @@ impl Module for Calendar {
             c.add(r);
         }
         c.add(COLLECTIONS.authz_type());
-        collections::contribute(c, &COLLECTIONS, self.0.clone());
+        COLLECTIONS.contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
             c.add(tool);

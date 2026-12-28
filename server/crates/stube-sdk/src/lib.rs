@@ -9,6 +9,7 @@ pub mod authz;
 pub mod background_activity;
 pub mod blobs;
 pub mod changes;
+pub mod collections;
 pub mod conditional;
 pub mod content;
 pub mod contributions;
