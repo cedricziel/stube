@@ -9,7 +9,7 @@
     toProblem,
   } from "./api.ts";
   import { Formats, iconOf } from "./format.ts";
-  import { type Preview, previewOf } from "./open.ts";
+  import { NOT_FROM_LINK, type Preview, previewOf } from "./open.ts";
   import { saveBlob, saveUrl } from "./save.ts";
 
   let {
@@ -50,6 +50,11 @@
    * lets the browser request only the ranges needed for playback and seeking.
    */
   const LIMIT = { text: 1024 * 1024, buffered: 64 * 1024 * 1024 };
+  /** A link's requests are signed in the page, which a media element's own are not. */
+  const signed = $derived(ctx.session.kind === "link");
+  /** A link cannot read a file on a mounted folder. */
+  const withheld = (node: FileNode): boolean =>
+    signed && node.origin === "external";
   let shown = $state.raw<Shown>({ kind: "loading" });
   let downloading = $state(false);
   let mediaFailed = $state(false);
@@ -70,14 +75,17 @@
         return null;
       }
       ctx.window.setTitle(node.name);
-      let preview = node.available ? previewOf(node.media_type) : null;
-      const buffered = preview !== "audio" && preview !== "video";
+      let preview =
+        node.available && !withheld(node) ? previewOf(node.media_type) : null;
+      // The share page allows no frames.
+      if (signed && preview === "pdf") preview = null;
+      const streamed = !signed && (preview === "audio" || preview === "video");
       const limit = preview === "text" ? LIMIT.text : LIMIT.buffered;
-      if (buffered && (node.size ?? 0) > limit) preview = null;
+      if (!streamed && (node.size ?? 0) > limit) preview = null;
       // An unknown type is never read, so nothing of it reaches the page.
       if (preview === null)
         return { kind: "file", node, preview, body: null } as const;
-      if (preview === "audio" || preview === "video")
+      if (streamed)
         return {
           kind: "file",
           node,
@@ -172,14 +180,16 @@
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
       <span class="size">{formats.size(node.size)}</span>
-      <Button
-        class="download"
-        loading={downloading}
-        disabled={!node.available}
-        onclick={() => void download(node, preview, url)}
-      >
-        Download
-      </Button>
+      {#if !withheld(node)}
+        <Button
+          class="download"
+          loading={downloading}
+          disabled={!node.available}
+          onclick={() => void download(node, preview, url)}
+        >
+          Download
+        </Button>
+      {/if}
     </header>
     <div class="body">
       {#if mediaFailed && (preview === "audio" || preview === "video")}
@@ -227,9 +237,13 @@
       {:else}
         <div class="center">
           <p>
-            {node.available
-              ? "This file can't be shown here. Download it to open it."
-              : "This file is on a disk that is not available right now."}
+            {#if withheld(node)}
+              {NOT_FROM_LINK}.
+            {:else}
+              {node.available
+                ? "This file can't be shown here. Download it to open it."
+                : "This file is on a disk that is not available right now."}
+            {/if}
           </p>
         </div>
       {/if}

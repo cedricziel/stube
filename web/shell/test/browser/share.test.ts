@@ -1,5 +1,6 @@
 import { mount, unmount } from "svelte";
 import { expect, it, vi } from "vitest";
+import { axeViolations } from "../../../packages/ui/test/axe.ts";
 import GuestPage from "../../src/GuestPage.svelte";
 
 const FOLDER = "stube:fixture:folder:0190aa00-0000-7000-8000-000000000001";
@@ -128,6 +129,8 @@ it("password_link_mounts_fixture_module_in_link_mode", async () => {
       password.dispatchEvent(new Event("input", { bubbles: true }));
       target.querySelector("form")?.requestSubmit();
       await says(target, `link viewer ${FOLDER} /`);
+      // share_page_has_no_violations
+      expect(await axeViolations(target)).toEqual([]);
       (await button(target, "Open inside")).click();
       await says(target, "opened");
       expect(target.querySelector("h1")?.textContent).toBe("Summer party");

@@ -56,3 +56,6 @@ export function previewOf(type: string | null): Preview | null {
   if (TEXTS.includes(mime)) return "text";
   return null;
 }
+
+/** What a shared link says of a file on a mounted folder, whose content it cannot read. */
+export const NOT_FROM_LINK = "Can't be downloaded from this link";

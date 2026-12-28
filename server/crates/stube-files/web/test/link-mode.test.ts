@@ -144,4 +144,106 @@ describe("Link mode", () => {
     // Nothing above the root offers a way up.
     expect(el.querySelectorAll("nav[aria-label=Breadcrumb] a")).toHaveLength(0);
   });
+
+  const NAS = node(fileId(23), "scan.pdf", {
+    media_type: "application/pdf",
+    origin: "external",
+  });
+
+  function open(
+    root: ReturnType<typeof node>,
+    api: Record<string, unknown>,
+  ) {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      session: { kind: "link" },
+      intent: {
+        kind: "open",
+        objects: [
+          { id: root.id, type: `files/${root.kind}` },
+        ],
+      },
+      api,
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+    return { el, ctx };
+  }
+
+  const button = (el: HTMLElement, name: string) =>
+    [...el.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === name,
+    );
+
+  it("names a mounted file and says the ZIP leaves it out", async () => {
+    const { el } = open(TRIP, folder(TRIP, [BEACH, NAS]));
+    await waitFor(() => {
+      expect(rows(el)).toEqual([BEACH.id, NAS.id]);
+    });
+    const row = (id: string) =>
+      el.querySelector(`[data-node="${id}"]`)?.textContent;
+    expect(row(NAS.id)).toContain("Can't be downloaded from this link");
+    expect(row(BEACH.id)).not.toContain("Can't be downloaded");
+    expect(el.textContent).toContain(
+      "Some files can't be downloaded from this link and are not in the ZIP.",
+    );
+    expect(button(el, "Download folder")).toBeDefined();
+  });
+
+  it("offers no ZIP of a mounted folder", async () => {
+    const mounted = { ...TRIP, origin: "external" as const };
+    const { el } = open(mounted, folder(mounted, [NAS]));
+    await waitFor(() => {
+      expect(rows(el)).toEqual([NAS.id]);
+    });
+    expect(button(el, "Download folder")).toBeUndefined();
+    expect(el.textContent).toContain(
+      "These files can't be downloaded from this link.",
+    );
+  });
+
+  it("offers no download and reads nothing of a mounted file", async () => {
+    const { el, ctx } = open(NAS, folder(NAS, []));
+    await waitFor(() => {
+      expect(el.textContent).toContain("Can't be downloaded from this link");
+    });
+    expect(button(el, "Download")).toBeUndefined();
+    expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
+      [],
+    );
+  });
+
+  /** A media element sends no bearer token, so a link reads the bytes itself. */
+  it("plays audio from bytes the page read with the link's token", async () => {
+    const song = node(fileId(24), "toast.mp3", { media_type: "audio/mpeg" });
+    const content = `GET /api/files/v1/files/${pathId(song.id)}/content?disposition=inline`;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:toast");
+    vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+    const { el, ctx } = open(song, {
+      ...folder(song, []),
+      [content]: () =>
+        new Response("ID3", { headers: { "content-type": "audio/mpeg" } }),
+    });
+    await waitFor(() => {
+      expect(el.querySelector("audio")?.getAttribute("src")).toBe("blob:toast");
+    });
+    expect(ctx.calls.api).toContain(content);
+  });
+
+  /** The share page allows no frames, so a framed preview would stay blank. */
+  it("offers a PDF as a download only", async () => {
+    const paper = node(fileId(25), "invitation.pdf", {
+      media_type: "application/pdf",
+    });
+    const { el, ctx } = open(paper, folder(paper, []));
+    await waitFor(() => {
+      expect(button(el, "Download")).toBeDefined();
+    });
+    expect(el.textContent).toContain("Download it to open it.");
+    expect(el.querySelector("iframe")).toBeNull();
+    expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
+      [],
+    );
+  });
 });

@@ -24,6 +24,7 @@
     sortNodes,
   } from "./format.ts";
   import FolderDownload from "./FolderDownload.svelte";
+  import { NOT_FROM_LINK } from "./open.ts";
   import { MediaQuery } from "svelte/reactivity";
 
   /**
@@ -122,6 +123,15 @@
     ),
   );
 
+  /** Files on a mounted folder stay out of reach of a link, and out of its ZIP. */
+  const withheld = $derived.by(() => {
+    if (shown.kind !== "folder") return undefined;
+    if (shown.self.origin === "external") return "all";
+    return shown.items.some((item) => item.origin === "external")
+      ? "some"
+      : undefined;
+  });
+
   function open(item: FileNode): void {
     ctx.navigate(
       item.kind === "folder"
@@ -149,7 +159,7 @@
         />
       {/if}
     </div>
-    {#if shown.kind === "folder"}
+    {#if shown.kind === "folder" && withheld !== "all"}
       {#key shown.self.id}
         <FolderDownload {ctx} folder={shown.self} label={shown.self.name} />
       {/key}
@@ -164,6 +174,13 @@
       />
     </Toolbar>
   </header>
+  {#if withheld}
+    <p class="withheld">
+      {withheld === "all"
+        ? "These files can't be downloaded from this link."
+        : "Some files can't be downloaded from this link and are not in the ZIP."}
+    </p>
+  {/if}
   <div class="content">
     {#if shown.kind === "loading"}
       <div class="center"><Spinner label="Loading" /></div>
@@ -186,6 +203,10 @@
         onopen={open}
         tapToOpen={touch.current}
         emptyHint="Nothing has been shared in this folder."
+        note={(item: FileNode) =>
+          item.kind === "file" && item.origin === "external"
+            ? NOT_FROM_LINK
+            : undefined}
         {formats}
       />
     {/if}
@@ -210,6 +231,12 @@
   .trail {
     flex: 1;
     min-inline-size: 0;
+  }
+  .withheld {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-block-end: 1px solid var(--line);
+    color: var(--ink-muted);
   }
   .content {
     flex: 1;
