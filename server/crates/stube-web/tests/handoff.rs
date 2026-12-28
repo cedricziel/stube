@@ -933,8 +933,9 @@ async fn a_code_made_while_the_retry_waits_is_refused() {
         .unwrap();
     let (_, code) = tokio::join!(refreshed(&h, &token), async {
         while !sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
-             WHERE datname = current_database() AND wait_event_type = 'Lock')",
+            // Not `pg_stat_activity`: a transaction keeps seeing its first answer from there.
+            "SELECT EXISTS (SELECT 1 FROM pg_locks \
+             WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
         )
         .fetch_one(held.conn())
         .await
