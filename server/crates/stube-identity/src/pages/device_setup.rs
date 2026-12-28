@@ -183,13 +183,14 @@ pub(super) async fn redeem(State(pages): State<Pages>, request: Request) -> Resp
     }
 }
 
-/// The link that opens `DAVx5` with `setup` filled in. That app reads `davx5` as `https` and
-/// splits the user information at each colon. Neither value can hold a character that a URL
-/// escapes.
+/// The link that opens `DAVx5`, and no other app, with `setup` filled in. Android turns it
+/// into `davx5://…` for the named package. That app reads `davx5` as `https` and splits the
+/// user information at each colon. Neither value can hold a character that a URL escapes.
+/// It has no `browser_fallback_url`, so a browser without the app gets no address to load.
 fn davx5(public_url: &Url, setup: &Redeemed) -> Zeroizing<String> {
     let host = &public_url[Position::BeforeHost..Position::AfterPort];
     Zeroizing::new(format!(
-        "davx5://{}:{}@{host}/",
+        "intent://{}:{}@{host}/#Intent;scheme=davx5;package=at.bitfire.davdroid;end",
         setup.account.username, *setup.password.value
     ))
 }

@@ -216,12 +216,17 @@ The web SHALL show the link as a QR code for another device, with the time until
 
 ### Requirement: Set up Android
 
-For Android the answer SHALL be a page with one link that hands address, username and password to DAVx5, and `Cache-Control: no-store`. The page SHALL say that this app is needed first.
+For Android the answer SHALL be a page with one link that hands address, username and password to DAVx5, and `Cache-Control: no-store`. The link SHALL name the app's package, so that no other app can take the password, and SHALL hold no fallback address. The page SHALL say that this app is needed first, and SHALL point to connecting by hand when nothing opens.
 
 #### Scenario: One link for both apps
 
 - **WHEN** a test takes the link apart as DAVx5 does and follows `/.well-known/caldav` and `/.well-known/carddav` from its address
 - **THEN** both end at the household's collections with the values from the link
+
+#### Scenario: No other app gets the password
+
+- **WHEN** the Android page is answered
+- **THEN** its link is an `intent:` link with the package `at.bitfire.davdroid`, and the page holds no `davx5://` link
 
 #### Scenario: Only Calendar chosen
 

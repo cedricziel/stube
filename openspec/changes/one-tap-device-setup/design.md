@@ -110,16 +110,24 @@ The web shows the link as a QR code after the same form, for **another phone or 
 
 ### D12. Android
 
-The page's second button sends `to=davx5` with the token. The answer is a page that holds one link: `davx5://<username>:<password>@<host>[:port]/`. On Android the web and Hub offer **Set up this device** too, and the setup page shows only the Android steps. DAVx5's source maps `davx5` to `https`, splits the user information at each colon and removes it from the address.
+The page's second button sends `to=davx5` with the token. The answer is a page that holds one link:
+
+`intent://<username>:<password>@<host>[:port]/#Intent;scheme=davx5;package=at.bitfire.davdroid;end`
+
+On Android the web and Hub offer **Set up this device** too, and the setup page shows only the Android steps.
 
 One link finds both apps. For each of CalDAV and CardDAV, DAVx5 asks the base address and then `/.well-known/caldav` or `/.well-known/carddav`, and Stube redirects both. When only one app was chosen, the other one answers 403 and is left out. A test follows this path with real requests. It does not run DAVx5.
 
-Android gives such a link to any app that registered `davx5`. DAVx5's manual advises against putting the password into a link from a program and offers two other ways:
+The link names the app's package, so no other app can take the password. A plain `davx5://` link would go to any app that registered the scheme, so the page never holds one. Read in the sources on 2026-12-28, not tried on a phone:
 
-- `davx5://setup?config=<url>` holds an address that DAVx5 fetches. It needs version 4.5.22 and puts our token into a request line, and so into access logs.
-- An `intent:` link names the app and passes the values as extras. No other app can take it. Whether each Android browser passes the extras on is not known.
+- **Android:** `Intent.parseUri` puts `scheme` in front of the unchanged data and sets the package. The result is `davx5://<username>:<password>@<host>/`. The values are the intent's data and not extras.
+- **DAVx5:** `LoginActivity` of `at.bitfire.davdroid` is exported and takes `VIEW` with `BROWSABLE`, `DEFAULT` and `davx5`. It maps `davx5` to `https`, splits the user information at each colon and removes it from the address.
+- **Chrome:** it parses the link with `Intent.parseUri` and keeps data and package. Without the app it opens `market://details` with the package name. Without a store it starts no app.
+- **Firefox:** it does the same, and its store link holds only the package name too. Without a store it tries to load the link itself, which it cannot, and sends nothing.
 
-The page says to install DAVx5 first, because a link without an app does nothing.
+The link sets no `browser_fallback_url`. Other browsers were not checked. A page cannot tell whether an app opened, so it always says what to do when nothing opens: connect by hand. DAVx5's manual advises programs to pass the password as an extra. For links on web pages it describes the user information, which its login code reads.
+
+`davx5://setup?config=<url>` holds an address that DAVx5 fetches. It needs version 4.5.22 and puts our token into a request line, and so into access logs.
 
 ## Data
 
@@ -142,6 +150,6 @@ Only a real device can prove:
 3. A second install replaces the first and takes the new password (D5).
 4. Two households of one account on one device, which share the host and username, both stay.
 5. The exact words that iOS and macOS show for an unsigned file.
-6. DAVx5 finds both apps from one link.
+6. Chrome and Firefox on Android open DAVx5 from the link, and DAVx5 finds both apps.
 
 Someone who sees the link or QR code within 10 minutes can use it first. The person then finds it used, and the list shows a password that they can disconnect.

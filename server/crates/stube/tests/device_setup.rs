@@ -174,10 +174,15 @@ impl Android {
         let answer = submit(f, &format!("token={}&to=davx5", link(f, apps)));
         assert_eq!(answer.status, 200, "{}", answer.text);
         assert_eq!(answer.headers["cache-control"], "no-store");
-        let (_, after) = answer.text.split_once("href=\"davx5://").unwrap();
-        let (login, host) = after.split_once('"').unwrap().0.split_once('@').unwrap();
-        assert_eq!(host, "home.example/");
+        assert!(!answer.text.contains("davx5://"), "any app may claim it");
+        let (_, after) = answer.text.split_once("href=\"intent://").unwrap();
+        let (login, rest) = after.split_once('"').unwrap().0.split_once('@').unwrap();
+        assert_eq!(
+            rest,
+            "home.example/#Intent;scheme=davx5;package=at.bitfire.davdroid;end"
+        );
         assert_eq!(login.split(':').count(), 2);
+        assert_eq!(answer.text.matches(login).count(), 1);
         let login = login.to_owned();
         Self {
             page: answer.text,

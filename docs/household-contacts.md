@@ -157,6 +157,11 @@ first.
    the account there, then select **Household** under CalDAV and CardDAV.
 4. Close the page. Its button holds a password for the apps you chose.
 
+The button opens only DAVx5, so no other app gets the password. If DAVx5 is not installed,
+the browser may show it in the app store: install it, go back to the page and choose the
+button again. If DAVx5 is installed and nothing opens, your browser cannot open apps this
+way. Disconnect the device under **Connect a phone** and connect by hand as described below.
+
 To remove the setup, remove the account in DAVx5.
 
 ### Remove an Apple setup or stop a device
