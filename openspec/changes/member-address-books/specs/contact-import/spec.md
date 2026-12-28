@@ -32,7 +32,7 @@ out, each with its line, name and reason.
 
 #### Scenario: Hostile file
 
-- **WHEN** a file has a card above 1 MiB, more than 5,000 lines in one card, or millions of tiny cards
+- **WHEN** a file has a card above 1 MiB, more than 5,000 content lines in one card as it would be stored, or millions of tiny cards
 - **THEN** the card is left out or the file refused, within the time limit of the request
 
 ### Requirement: Import all or nothing

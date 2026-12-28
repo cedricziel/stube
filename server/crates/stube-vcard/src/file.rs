@@ -9,7 +9,8 @@ use sha2::{Digest as _, Sha256};
 use std::{borrow::Cow, fmt::Write as _, iter::Peekable};
 use stube_content_lines::{Line, escape, fold, lines, unescape};
 
-/// The most lines of one card, as the file has them.
+/// The most content lines of one card, as vCard 3.0 with everything that was added. A folded
+/// line, such as a photo, is one.
 pub const MAX_CARD_LINES: usize = 5_000;
 const LONGEST_NAME: usize = 100;
 /// How much of a line is read for its name or version, in bytes.
@@ -85,11 +86,8 @@ impl Found<'_> {
     pub fn name(&self) -> Option<String> {
         let mut parts = None;
         // A card that is left out can be as large as the file.
-        let mut rest = self
-            .raw
-            .split(|b| *b == b'\n')
-            .take(MAX_CARD_LINES)
-            .peekable();
+        let raw = self.raw.get(..MAX_CARD_BYTES).unwrap_or(self.raw);
+        let mut rest = raw.split(|b| *b == b'\n').peekable();
         while let Some(line) = unfolded(&mut rest, self.spaced) {
             let text = match std::str::from_utf8(&line) {
                 Ok(text) => text,
@@ -210,14 +208,13 @@ impl<'a> Iterator for Cards<'a> {
         while !is(self.next_line()?, "BEGIN:VCARD") {}
         let line = self.line;
         let start = self.at - self.length_of_last();
-        let (mut version, mut count, mut inner, mut nested) = (None, 1, 0, false);
+        let (mut version, mut count, mut inner, mut nested) = (None, 0, 0, false);
         let (mut agent, mut open) = (false, false);
         let finished = loop {
             let (at, lines) = (self.at, self.line);
             let Some(text) = self.next_line() else {
                 break false;
             };
-            count += 1;
             let continues = open || text.starts_with(b" ") || text.starts_with(b"\t");
             // Only 2.1 goes on behind an equals sign.
             let encoded = open || !continues && convert::is_encoded(text);
@@ -227,6 +224,8 @@ impl<'a> Iterator for Cards<'a> {
             if continues || text.trim_ascii().is_empty() {
                 continue;
             }
+            // Base64 of 2.1 goes on without a mark, and has no colon.
+            count += usize::from(text.contains(&b':'));
             if is(text, "END:VCARD") {
                 if inner == 0 {
                     break true;
@@ -236,7 +235,6 @@ impl<'a> Iterator for Cards<'a> {
                 if !agent {
                     // The next card begins although this one has no end.
                     (self.at, self.line) = (at, lines);
-                    count -= 1;
                     break false;
                 }
                 inner += 1;
@@ -250,12 +248,13 @@ impl<'a> Iterator for Cards<'a> {
         let raw = &self.file[start..self.at];
         let card = if raw.len() > MAX_CARD_BYTES {
             Err(LeftOut::TooLarge)
-        } else if count > MAX_CARD_LINES {
-            Err(LeftOut::TooManyLines)
         } else if !finished {
             Err(LeftOut::Unfinished)
         } else if nested {
             Err(LeftOut::Nested)
+        } else if count > 2 * MAX_CARD_LINES {
+            // Far above the limit, so it is not worth preparing.
+            Err(LeftOut::TooManyLines)
         } else {
             ready(raw, version)
         };
@@ -290,6 +289,9 @@ fn ready<'a>(raw: &'a [u8], version: Option<&str>) -> Result<Ready<'a>, LeftOut>
     let (source, filled) = complete(source, raw)?;
     if source.len() > MAX_CARD_BYTES {
         return Err(LeftOut::TooLarge);
+    }
+    if lines(&source).nth(MAX_CARD_LINES).is_some() {
+        return Err(LeftOut::TooManyLines);
     }
     Card::parse(&source).ok_or(LeftOut::Unreadable)?;
     Ok(Ready {

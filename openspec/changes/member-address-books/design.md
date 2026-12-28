@@ -166,7 +166,7 @@ same request again, one transaction, a report with line, name and reason, and ex
 contacts kept unless the person chooses to replace them. A contact without a UID gets
 one derived from its bytes. A missing `FN` or `N` is filled from the other, the
 company or the email address, and reported. A file has at most 64 MiB, 10,000 cards,
-1 MiB for each card and 5,000 lines in a card. MCP takes up to 1 MiB.
+1 MiB for each card and 5,000 content lines in a card, where a folded line such as a photo is one. MCP takes up to 1 MiB.
 
 `GET /books/{id}/export` returns the stored cards in one `.vcf`. The account export
 holds the private book as `contacts/private.vcf`. The household export holds the

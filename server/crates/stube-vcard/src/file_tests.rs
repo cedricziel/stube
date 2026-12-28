@@ -1,7 +1,9 @@
 use crate::{
-    Card, Filled, LeftOut, MAX_CARD_BYTES, MAX_CARD_LINES, Ready, cards, same_lines,
+    Card, Filled, LeftOut, MAX_CARD_BYTES, MAX_CARD_LINES, MAX_PHOTO_BYTES, Ready, cards,
+    same_lines,
     tests::{OLD_APP, PHONE_A, PHONE_B, fields},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::time::{Duration, Instant};
 
 const JPEG: &str = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBD";
@@ -321,18 +323,72 @@ fn a_report_has_the_whole_name_up_to_its_limit() {
     assert_eq!(cards(&broken).next().unwrap().name(), None);
 }
 
-#[test]
-fn the_next_card_is_not_a_line_of_an_unfinished_one() {
-    let open = |lines: usize| format!("BEGIN:VCARD\r\n{}", "X:1\r\n".repeat(lines - 1));
-    for (lines, why) in [
-        (MAX_CARD_LINES, LeftOut::Unfinished),
-        (MAX_CARD_LINES + 1, LeftOut::TooManyLines),
-    ] {
-        let file = open(lines) + &card("3.0", "FN:Ada\r\n");
-        let found: Vec<_> = cards(file.as_bytes()).collect();
-        assert_eq!(found[0].card, Err(why));
-        assert_eq!((found[1].line, found[1].card.is_ok()), (lines + 1, true));
+/// The largest photo that Stube accepts, as base64 in lines of 75 characters.
+fn largest_photo(fold: &str) -> (String, String) {
+    let mut bytes = b"\xff\xd8\xff\xe0".to_vec();
+    bytes.resize(MAX_PHOTO_BYTES, 0x5a);
+    let data = STANDARD.encode(bytes);
+    let mut folded = String::new();
+    for at in (0..data.len()).step_by(75) {
+        folded.push_str(fold);
+        folded.push_str(&data[at..data.len().min(at + 75)]);
     }
+    (data, folded)
+}
+
+#[test]
+fn the_folds_of_a_photo_are_not_lines() {
+    for (version, property, fold) in [
+        ("3.0", "PHOTO;ENCODING=b;TYPE=JPEG:", "\r\n "),
+        ("4.0", "PHOTO:data:image/jpeg;base64,", "\r\n "),
+        ("2.1", "PHOTO;JPEG;ENCODING=BASE64:", "\r\n "),
+        ("2.1", "PHOTO;JPEG;ENCODING=BASE64:", "\r\n"),
+    ] {
+        let (data, folded) = largest_photo(fold);
+        let file = card(version, &format!("{property}{folded}\r\n\r\nFN:Ada\r\n"));
+        assert!(file.lines().count() > MAX_CARD_LINES);
+        let found = cards(file.as_bytes()).next().unwrap();
+        assert_eq!(found.name().as_deref(), Some("Ada"));
+        let source = found.card.unwrap().source;
+        assert!(fields(&source).has_photo, "{version}");
+        assert!(
+            source
+                .replace("\r\n ", "")
+                .contains(&format!(":{data}\r\n"))
+        );
+        assert_eq!(only(source.as_bytes()).unwrap().source, source);
+    }
+}
+
+#[test]
+fn a_prepared_card_can_be_read_again() {
+    for version in ["2.1", "3.0", "4.0"] {
+        // What is there besides: the ends, the version, the name, an identifier and N.
+        for (more, fits) in [(MAX_CARD_LINES - 6, true), (MAX_CARD_LINES - 5, false)] {
+            let file = card(version, &format!("FN:Ada\r\n{}", "X:1\r\n".repeat(more)));
+            assert!(file.lines().count() <= MAX_CARD_LINES);
+            let ready = only(file.as_bytes());
+            assert_eq!(
+                ready.as_ref().err(),
+                (!fits).then_some(&LeftOut::TooManyLines)
+            );
+            if let Ok(ready) = ready {
+                assert_eq!(only(ready.source.as_bytes()).unwrap().source, ready.source);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_next_card_is_not_part_of_an_unfinished_one() {
+    let open = format!("BEGIN:VCARD\r\n{}", "X:1\r\n".repeat(MAX_CARD_LINES - 1));
+    let file = open + &card("3.0", "FN:Ada\r\n");
+    let found: Vec<_> = cards(file.as_bytes()).collect();
+    assert_eq!(found[0].card, Err(LeftOut::Unfinished));
+    assert_eq!(
+        (found[1].line, found[1].card.is_ok()),
+        (MAX_CARD_LINES + 1, true)
+    );
 }
 
 #[test]
@@ -399,7 +455,12 @@ fn large() -> String {
 #[test]
 fn bounds_cards_lines_and_time() {
     let mib = 1024 * 1024;
-    let hostile: [String; 8] = [
+    let short = |version, lines: &str| card(version, &lines.repeat(mib / lines.len() - 20));
+    let hostile: [String; 12] = [
+        short("2.1", "X:\n").repeat(8),
+        short("3.0", "FN:\n").repeat(8),
+        short("4.0", "TEL:1\n").repeat(8),
+        short("2.1", "PHOTO;BASE64:\n\n").repeat(8),
         "BEGIN:VCARD\n".repeat(8 * mib / 12),
         card("3.0", "").repeat(4 * mib / 40),
         card("4.0", &format!("FN:{}", "\r\n ".repeat(4 * mib / 3))),
