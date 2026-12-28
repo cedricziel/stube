@@ -233,13 +233,20 @@ then this from the repository root, and copy `month-wide-light.png` to
 CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-month.test.ts
 ```
 
-### Share a weekly event
+### Add an event
 
-Choose a day and then **New event**. Enter a title, check the date, and enter start and
-end times in 24-hour format. Check the time zone before saving. Choose Berlin, New York or UTC
-and enter 2 to 52 weekly occurrences. **Share with household** makes the
-series visible and editable by household members except guests. If the
-connection drops, **Retry save** sends the same request again.
+Choose a day and then **New event**. Enter a title and when it starts and ends. Moving
+the start keeps the length. For whole days, select **All day** and choose the first and
+the last day. Times are in the time zone of your device: **Change time zone** picks
+another one, for example for a flight.
+
+**Repeats** offers every day, week, month and year, or every few of them. A weekly event
+can have several days. It goes on forever unless **Stops** names a date or a number of
+times. **Place** and **Notes** are optional.
+
+Everyone in the household except guests can see and change the event. **Save** adds it
+and shows its day. If the connection drops, **Try again** sends the same event, so it is
+added only once.
 
 ### Change a pickup
 

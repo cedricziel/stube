@@ -86,7 +86,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `Switch`      | An on/off setting that applies at once.                                                                            |
 | `Checkbox`    | A choice that is submitted later; supports the indeterminate state.                                                |
 | `RadioGroup`  | One choice among a few visible options; arrow keys move and select.                                                |
-| `TextField`   | Text input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it. |
+| `TextField`   | Text, date or time input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it; `rows` takes several lines. |
 | `Select`      | One choice among many, as a listbox popup.                                                                         |
 | `SharePanel`  | Who has access to an object, shared with household members or by view link; takes the window's `ctx`. Files uses `changeRoles="members"` for versioned direct grants.              |
 | `Table`       | Tabular data with sorting, debounced filters, selection, summary, export, cursor paging, rich cells and row actions. |
@@ -220,7 +220,9 @@ use the host session, and clear the month on denial, failed refresh or session e
 The server works out the days: ask `GET /occurrences` for the weeks in view and never
 expand a rule in the browser to show it. `Month.svelte` is a grid with one tab stop whose
 button names say the full date, today and the number of events. It stays local until a
-second screen needs a month. Take week start and names from the session's locale. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
+second screen needs a month. Take week start and names from the session's locale.
+`EventForm.svelte` sends fields to the server and never writes iCalendar text; `form.ts` holds its rules without a page. An all-day end
+is the last day in the form and the day after it for the server. While a save is unconfirmed the form is locked and sends the same request again. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
 
 ## Household shopping
 

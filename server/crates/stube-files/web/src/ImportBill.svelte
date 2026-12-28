@@ -115,19 +115,18 @@ Use a JPEG or PNG up to 20 MiB. Read English text locally or enter it below.
     Recognize on this device
   </Button>
 {/if}
-<label>
-  Recognized text
-  <textarea
-    rows="5"
-    autocomplete="off"
-    spellcheck={false}
-    bind:value={text}
-    disabled={busy || reading}
-    oninput={() => {
-      reviewing = false;
-      error = "";
-    }}></textarea>
-</label>
+<TextField
+  label="Recognized text"
+  rows={5}
+  autocomplete="off"
+  spellcheck={false}
+  bind:value={text}
+  disabled={busy || reading}
+  oninput={() => {
+    reviewing = false;
+    error = "";
+  }}
+/>
 {#if reviewing}
   <TextField
     label="Supplier"
@@ -172,18 +171,9 @@ Use a JPEG or PNG up to 20 MiB. Read English text locally or enter it below.
     display: grid;
     gap: var(--space-2);
   }
-  input,
-  textarea {
+  input {
     max-inline-size: 100%;
     min-inline-size: 0;
     color: var(--ink);
-  }
-  textarea {
-    background: var(--surface-sunken);
-    font: inherit;
-    padding: var(--space-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    resize: vertical;
   }
 </style>

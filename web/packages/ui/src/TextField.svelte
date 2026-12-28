@@ -1,13 +1,26 @@
 <script lang="ts">
   import type { ProblemError } from "@stube/sdk";
-  import type { HTMLInputAttributes } from "svelte/elements";
+  import type {
+    HTMLInputAttributes,
+    HTMLTextareaAttributes,
+  } from "svelte/elements";
   import Icon from "./Icon.svelte";
 
   interface Props extends Omit<HTMLInputAttributes, "value" | "id" | "type"> {
     label: string;
     value?: string;
     /** Text-like types only: `bind:value` stays a string. */
-    type?: "text" | "email" | "url" | "search" | "tel" | "password" | "date";
+    type?:
+      | "text"
+      | "email"
+      | "url"
+      | "search"
+      | "tel"
+      | "password"
+      | "date"
+      | "time";
+    /** Takes text of several lines, this many of them in view. Not with a `type`. */
+    rows?: number;
     /** Help text tied to the input by `aria-describedby`. */
     description?: string | undefined;
     /** An error to show; wins over one taken from `problem`. */
@@ -22,6 +35,7 @@
     label,
     value = $bindable(""),
     type = "text",
+    rows,
     description,
     error,
     pointer,
@@ -51,15 +65,26 @@
 
 <div class="field">
   <label for={id}>{label}</label>
-  <input
-    {...rest}
-    {id}
-    {type}
-    class={["input", className]}
-    bind:value
-    aria-invalid={message === undefined ? undefined : true}
-    aria-describedby={describedBy}
-  />
+  {#if rows === undefined}
+    <input
+      {...rest}
+      {id}
+      {type}
+      class={["input", className]}
+      bind:value
+      aria-invalid={message === undefined ? undefined : true}
+      aria-describedby={describedBy}
+    />
+  {:else}
+    <textarea
+      {...rest as HTMLTextareaAttributes}
+      {id}
+      {rows}
+      class={["input", "lines", className]}
+      bind:value
+      aria-invalid={message === undefined ? undefined : true}
+      aria-describedby={describedBy}></textarea>
+  {/if}
   {#if description !== undefined}
     <span id="{id}-description" class="description">{description}</span>
   {/if}
@@ -83,6 +108,9 @@
     letter-spacing: var(--type-label-tracking);
   }
   .input {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
     height: var(--control-md);
     padding: 0 var(--space-3);
     border: 1px solid var(--line-strong);
@@ -91,6 +119,11 @@
     color: var(--ink);
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
+  }
+  .lines {
+    height: auto;
+    padding-block: var(--space-2);
+    resize: vertical;
   }
   .input::placeholder {
     color: var(--ink-muted);

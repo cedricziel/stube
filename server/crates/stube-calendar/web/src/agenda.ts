@@ -99,7 +99,9 @@ export function expand(series: Series, path: string) {
     const start = startDate.toString(),
       end = endDate.toString();
     // ical.js reads a zone that the file does not define as "floating".
-    const zone = item.component.getFirstProperty("dtstart")?.getParameter("tzid");
+    const zone = item.component
+      .getFirstProperty("dtstart")
+      ?.getParameter("tzid");
     const editable =
       startDate.zone.tzid === zone &&
       item.endDate.zone.tzid === zone &&
