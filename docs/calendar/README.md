@@ -127,6 +127,11 @@ CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/c
 
 <!-- /contributors -->
 
+### Bring in another calendar
+
+Choose **Import** to add all events of another calendar from one file.
+[Move a calendar in](../calendar-import.md) shows how.
+
 ### Add an event
 
 Choose a day and then **New event**. Enter a title and when it starts and ends. Moving
