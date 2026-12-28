@@ -18,12 +18,16 @@
   if (!token) return show("missing");
 
   // An iPad calls itself a Mac, but only the iPad has a touch screen. Anything else
-  // sees the steps for both.
-  if (/^(Mac|iP)/.test(navigator.platform)) {
-    const here = navigator.maxTouchPoints > 1 ? "phone" : "mac";
-    for (const steps of document.querySelectorAll("[data-on]")) {
-      steps.hidden = steps.dataset.on !== here;
-    }
+  // sees the steps for all.
+  const here = navigator.userAgent.includes("Android")
+    ? "android"
+    : /^(Mac|iP)/.test(navigator.platform)
+      ? navigator.maxTouchPoints > 1
+        ? "phone"
+        : "mac"
+      : null;
+  for (const step of here ? document.querySelectorAll("[data-on]") : []) {
+    step.hidden = !step.dataset.on.split(" ").includes(here);
   }
 
   const check = async () => {
@@ -56,7 +60,10 @@
   part("ready").querySelector("form").addEventListener("submit", (event) => {
     // The link works once: a second tap would replace this page with an error.
     if (sent.textContent) return event.preventDefault();
-    sent.textContent = "The file is on its way. Now follow the next step above.";
+    sent.textContent = event.submitter?.value
+      ? "The next page opens DAVx5."
+      : "The file is on its way. Now follow the next step above.";
+    again.textContent = event.submitter?.value ? "No page opened" : "No file arrived";
     again.hidden = false;
   });
   again.addEventListener("click", check);

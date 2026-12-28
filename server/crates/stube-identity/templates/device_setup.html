@@ -17,8 +17,8 @@
 <p>This link does not work. A link works once and for 10 minutes. Open Stube and choose <b>Set up this device</b> to make a new one.</p>
 </div>
 <div id="setup-used" role="alert" hidden>
-<p>This link is used up, so Stube has sent the file. Look for it in Settings or in Downloads.</p>
-<p>If it is not there, open Stube and choose <b>Set up this device</b> again with the same device name.</p>
+<p>This link is used up, so Stube has answered it. On an iPhone, iPad or Mac, look for the file in Settings or in Downloads.</p>
+<p>If nothing is there, open Stube and choose <b>Set up this device</b> again with the same device name.</p>
 </div>
 <div id="setup-ready" hidden>
 <p class="intro">Adds <span data-of="apps"></span> of <b data-of="household"></b> to the device’s own apps.</p>
@@ -45,16 +45,24 @@
 <li>Delete <code>stube.mobileconfig</code> from Downloads. It holds a password that opens <span data-of="apps"></span>.</li>
 </ol>
 </div>
-<p>The device calls the file unsigned, because a home server has no certificate that Apple knows. That is expected.</p>
+<div data-on="android">
+<h2>On Android</h2>
+<ol class="steps">
+<li>Android needs an extra app for this. Install <b>DAVx5</b> first.</li>
+<li>Tap <b>Continue with DAVx5</b>. The next page opens it with everything filled in.</li>
+</ol>
+</div>
+<p data-on="phone mac">The device calls the file unsigned, because a home server has no certificate that Apple knows. That is expected.</p>
 <form method="post" action="/device-setup">
 <input type="hidden" name="token">
-<button type="submit" class="primary">Download setup file</button>
+<button type="submit" class="primary" data-on="phone mac">Download setup file</button>
+<button type="submit" class="primary" name="to" value="davx5" data-on="android">Continue with DAVx5</button>
 </form>
 <div id="setup-sent">
 <p role="status"></p>
 <button type="button" hidden>No file arrived</button>
 </div>
 <h2>To remove it later</h2>
-<p>Remove the profile in the same place. The accounts and their data then leave the device. To stop the device from syncing, disconnect it in Stube.</p>
+<p><span data-on="phone mac">Remove the profile in the same place.</span> <span data-on="android">Remove the account in DAVx5.</span> The accounts and their data then leave the device. To stop the device from syncing, disconnect it in Stube.</p>
 </div>
 {% endblock %}

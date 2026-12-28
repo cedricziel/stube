@@ -119,7 +119,6 @@ pub(crate) fn profile(public_url: &Url, setup: &Redeemed) -> Zeroizing<String> {
             dict
         })
         .collect();
-    let apps: Vec<&str> = account.apps.iter().map(|app| app.name.as_str()).collect();
     let dict = Dict::default()
         .payload(
             "Configuration",
@@ -130,7 +129,7 @@ pub(crate) fn profile(public_url: &Url, setup: &Redeemed) -> Zeroizing<String> {
             "PayloadDescription",
             &format!(
                 "Adds {} of {} from {host}. Remove this profile to remove them again.",
-                apps.join(" and "),
+                account.app_names(),
                 account.household_name,
             ),
         )

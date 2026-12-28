@@ -80,14 +80,18 @@ fn link(f: &Fixture, apps: &[&str]) -> String {
 }
 
 fn redeem(f: &Fixture, token: &str) -> Reply {
-    let body = format!("token={token}");
+    submit(f, &format!("token={token}"))
+}
+
+/// Sends the setup page's form.
+fn submit(f: &Fixture, body: &str) -> Reply {
     let headers = [
         ("Origin", HOME.to_owned()),
         ("Content-Type", "application/x-www-form-urlencoded".into()),
         ("Content-Length", body.len().to_string()),
     ]
     .map(|(name, value)| (name.to_owned(), value));
-    parity::request(&f.addr, "POST", "/device-setup", &headers, Some(&body))
+    parity::request(&f.addr, "POST", "/device-setup", &headers, Some(body))
 }
 
 /// The setup file, read as the device reads it.
@@ -156,6 +160,78 @@ async fn contacts_alone_opens_no_calendar() {
     assert_eq!(file.ask(&f, "CardDAV", None).status, 207);
     let refused = file.ask(&f, "CardDAV", Some("/dav/calendar/household/"));
     assert_eq!(refused.status, 403);
+    f.stop().await;
+}
+
+/// The link for `DAVx5`, taken apart as that app does.
+struct Android {
+    page: String,
+    login: String,
+}
+
+impl Android {
+    fn new(f: &Fixture, apps: &[&str]) -> Self {
+        let answer = submit(f, &format!("token={}&to=davx5", link(f, apps)));
+        assert_eq!(answer.status, 200, "{}", answer.text);
+        assert_eq!(answer.headers["cache-control"], "no-store");
+        let (_, after) = answer.text.split_once("href=\"davx5://").unwrap();
+        let (login, host) = after.split_once('"').unwrap().0.split_once('@').unwrap();
+        assert_eq!(host, "home.example/");
+        assert_eq!(login.split(':').count(), 2);
+        let login = login.to_owned();
+        Self {
+            page: answer.text,
+            login,
+        }
+    }
+
+    fn ask(&self, f: &Fixture, path: &str) -> Reply {
+        let login = base64::engine::general_purpose::STANDARD.encode(&self.login);
+        let headers = [
+            ("Authorization".to_owned(), format!("Basic {login}")),
+            ("Depth".to_owned(), "1".to_owned()),
+        ];
+        parity::request(&f.addr, "PROPFIND", path, &headers, None)
+    }
+
+    /// Follows `/.well-known/<service>` to the app's address and asks there.
+    fn discover(&self, f: &Fixture, service: &str) -> Reply {
+        assert_ne!(self.ask(f, "/").status, 207);
+        let moved = self.ask(f, &format!("/.well-known/{service}"));
+        assert_eq!(moved.status, 301);
+        let to = moved.headers["location"].as_str();
+        self.ask(f, to.strip_prefix(HOME).unwrap_or(to))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_link_finds_both_apps() {
+    let f = home().await;
+    let android = Android::new(&f, &["calendar", "contacts"]);
+
+    assert!(android.page.contains("DAVx5"));
+    for (service, principal, collection) in [
+        ("caldav", "/dav/calendar/me/", "/dav/calendar/household/"),
+        ("carddav", "/dav/contacts/me/", "/dav/contacts/household/"),
+    ] {
+        let root = android.discover(&f, service);
+        assert_eq!(root.status, 207, "{}", root.text);
+        assert!(root.text.contains(principal), "{}", root.text);
+        let own = android.ask(&f, principal);
+        assert!(own.text.contains("home-set"), "{}", own.text);
+        let found = android.ask(&f, collection);
+        assert_eq!(found.status, 207, "{}", found.text);
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn calendar_alone_finds_no_contacts() {
+    let f = home().await;
+    let android = Android::new(&f, &["calendar"]);
+
+    assert_eq!(android.discover(&f, "caldav").status, 207);
+    assert_eq!(android.discover(&f, "carddav").status, 403);
     f.stop().await;
 }
 

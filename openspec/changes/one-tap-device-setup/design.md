@@ -110,7 +110,7 @@ The web shows the link as a QR code after the same form, for **another phone or 
 
 ### D12. Android
 
-The page's second button answers with a page that holds one link: `davx5://<username>:<password>@<host>[:port]/`. DAVx5's source maps `davx5` to `https`, splits the user information at each colon and removes it from the address.
+The page's second button sends `to=davx5` with the token. The answer is a page that holds one link: `davx5://<username>:<password>@<host>[:port]/`. On Android the web and Hub offer **Set up this device** too, and the setup page shows only the Android steps. DAVx5's source maps `davx5` to `https`, splits the user information at each colon and removes it from the address.
 
 One link finds both apps. For each of CalDAV and CardDAV, DAVx5 asks the base address and then `/.well-known/caldav` or `/.well-known/carddav`, and Stube redirects both. When only one app was chosen, the other one answers 403 and is left out. A test follows this path with real requests. It does not run DAVx5.
 

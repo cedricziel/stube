@@ -139,6 +139,14 @@ pub struct Account {
     pub apps: Vec<DeviceApp>,
 }
 
+impl Account {
+    /// The apps' names in a sentence.
+    pub(crate) fn app_names(&self) -> String {
+        let names: Vec<&str> = self.apps.iter().map(|app| app.name.as_str()).collect();
+        names.join(" and ")
+    }
+}
+
 /// A redeemed link.
 #[derive(Debug)]
 #[non_exhaustive]

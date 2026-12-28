@@ -8,7 +8,7 @@
   import AppChoices from "./AppChoices.svelte";
   import type { AppPassword } from "./api.ts";
   import { leaveFor } from "./leave.ts";
-  import { deviceName, isApple, phoneAccount } from "./phone.ts";
+  import { canSetUp, deviceName, phoneAccount, thisDevice } from "./phone.ts";
 
   let {
     ctx,
@@ -19,7 +19,8 @@
     passwords: AppPassword[];
   } = $props();
 
-  const apple = isApple();
+  const here = canSetUp();
+  const android = thisDevice() === "android";
   let open = $state(false);
   let name = $state("");
   /** The household's apps that a device can sync. */
@@ -163,14 +164,14 @@
   device. You type no address and no password. Photos and Files have their own
   Stube apps.
 </p>
-{#if !apple}
+{#if !here}
   <p>
-    Set up an iPhone or iPad from here with a code. On a Mac, open this page
+    Set up a phone or tablet from here with a code. On a Mac, open this page
     there and choose <b>Set up this device</b>.
   </p>
 {/if}
 <div class="starts">
-  {#if apple}
+  {#if here}
     <Button
       variant="primary"
       loading={busy && !open && !other}
@@ -181,7 +182,7 @@
     </Button>
   {/if}
   <Button
-    variant={apple ? "secondary" : "primary"}
+    variant={here ? "secondary" : "primary"}
     loading={busy && !open && other}
     disabled={busy}
     onclick={() => start(true)}
@@ -195,8 +196,10 @@
   bind:open
   title={other ? "Set up another device" : "Set up this device"}
   description={other
-    ? "The other device scans a code and shows how to install its setup file."
-    : "The next page gives you a file for this device and shows how to install it."}
+    ? "The other device scans a code and shows the next steps."
+    : android
+      ? "The next page opens the app DAVx5 with everything filled in."
+      : "The next page gives you a file for this device and shows how to install it."}
   locked={busy}
   onclose={closed}
 >
@@ -218,7 +221,10 @@
     {:else}
       <p>
         {#if other}
-          The other device must open the code in Safari.
+          An iPhone or iPad must open the code in Safari. An Android phone needs
+          the app DAVx5, so install that first.
+        {:else if android}
+          Android needs an extra app for this. Install the app DAVx5 first.
         {:else}
           Use Safari. Other browsers may not offer to install the file.
         {/if}

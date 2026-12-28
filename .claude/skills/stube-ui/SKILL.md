@@ -247,7 +247,7 @@ Hub mounts Tasks through `hubNativeModules` and the household client in `NativeM
 
 Web Settings → App passwords and tokens is one view with a variant: `AppPasswords.svelte` with `phone` set shows one app only. Hub's `ConnectPhonePage` says the same words, so change the steps in both. Both keep the page open while a password is created, for 30 seconds at most, and reload the list after a creation the server did not confirm. Name the other apps a password opens before disconnecting it. Copy a value that is not an address with `CopyAddressButton.value`; its widget key never holds the value. Name why a fresh sign-in did not count with `stepUpMessage`.
 
-**Set up this device** comes first on that page (`DeviceSetup.svelte`, and `DeviceSetupPage` in Hub, which say the same words), for every app with a phone account at once. It leaves for identity's `/device-setup`, which says what the link is for, how to install the file and how to remove it. Keep those words there, not in the clients, and never keep or show the link's address: its fragment is a secret that works once. **Set up another device** shows the same link only as a QR code, drawn by the server.
+**Set up this device** comes first on that page (`DeviceSetup.svelte`, and `DeviceSetupPage` in Hub, which say the same words), for every app with a phone account at once. It leaves for identity's `/device-setup`, which says what the link is for, how to install the file or open DAVx5 on Android, and how to remove it. Keep those words there, not in the clients, and never keep or show the link's address: its fragment is a secret that works once. **Set up another device** shows the same link only as a QR code, drawn by the server.
 
 ## Hub account sessions
 

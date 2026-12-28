@@ -154,18 +154,55 @@ describe("Device setup page", () => {
   });
 
   it.each([
-    ["iPhone", 5, "On an iPhone or iPad", "On a Mac"],
-    ["MacIntel", 5, "On an iPhone or iPad", "On a Mac"],
-    ["MacIntel", 0, "On a Mac", "On an iPhone or iPad"],
-  ])("shows the steps of a %s with %i touches", async (...device) => {
-    const [platform, touches, own, other] = device;
+    ["iPhone", "", 5, "On an iPhone or iPad", "Download setup file"],
+    ["MacIntel", "", 5, "On an iPhone or iPad", "Download setup file"],
+    ["MacIntel", "", 0, "On a Mac", "Download setup file"],
+    ["Linux armv8l", "Android 16", 5, "On Android", "Continue with DAVx5"],
+  ])("shows the steps of a %s %s with %i touches", async (...device) => {
+    const [platform, agent, touches, own, action] = device;
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
     vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
     vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(touches);
     open(`#${TOKEN}`, () => Response.json(details));
 
-    expect(await screen.findByRole("heading", { name: own })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: other })).toBeNull();
+    await screen.findByText("Example family");
+    expect(
+      screen
+        .getAllByRole("heading", { name: /^On / })
+        .map((h) => h.textContent),
+    ).toEqual([own]);
+    expect(
+      Array.from(
+        document.querySelectorAll<HTMLElement>("form button"),
+        (b) => !b.hidden && b.textContent,
+      ).filter(Boolean),
+    ).toEqual([action]);
     vi.restoreAllMocks();
+  });
+
+  it("asks for the Android link with its own button", async () => {
+    open(`#${TOKEN}`, () => Response.json(details));
+    await screen.findByText("Example family");
+    const button = screen.getByRole("button", { name: "Continue with DAVx5" });
+    const sent = new Promise<FormData>((resolve) => {
+      addEventListener(
+        "submit",
+        (event) => {
+          event.preventDefault();
+          resolve(
+            new FormData(event.target as HTMLFormElement, event.submitter),
+          );
+        },
+        { once: true },
+      );
+    });
+
+    await userEvent.click(button);
+
+    expect([...(await sent)]).toEqual([
+      ["token", TOKEN],
+      ["to", "davx5"],
+    ]);
   });
 
   it.each(["light", "dark"])("is readable on a phone in %s", async (theme) => {

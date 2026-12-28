@@ -66,8 +66,8 @@ const start = async (user: ReturnType<typeof userEvent.setup>) => {
   return within(await screen.findByRole("dialog"));
 };
 
-const on = (platform: string, maxTouchPoints: number) => {
-  vi.stubGlobal("navigator", { platform, maxTouchPoints, userAgent: "" });
+const on = (platform: string, maxTouchPoints: number, userAgent = "") => {
+  vi.stubGlobal("navigator", { platform, maxTouchPoints, userAgent });
 };
 
 beforeEach(() => {
@@ -179,6 +179,24 @@ describe("Settings: set up this device", () => {
 
     expect(dialog.getByText(/Use Safari/)).toBeTruthy();
     expect(dialog.getByText(/remove those accounts/)).toBeTruthy();
+  });
+
+  it("sets_up_an_android_phone", async () => {
+    on("Linux armv8l", 5, "Mozilla/5.0 (Linux; Android 16)");
+    const user = userEvent.setup();
+    const { bodies } = connect();
+
+    const dialog = await start(user);
+
+    expect(dialog.getByText(/Install the app DAVx5/)).toBeTruthy();
+    expect(dialog.queryByText(/Safari/)).toBeNull();
+    await user.click(dialog.getByRole("button", { name: "Continue" }));
+    await vi.waitFor(() => {
+      expect(leaveFor).toHaveBeenCalledExactlyOnceWith(LINK);
+    });
+    expect(bodies).toEqual([
+      { name: "Android", apps: ["calendar", "contacts"] },
+    ]);
   });
 
   it("makes_one_link_until_the_person_comes_back", async () => {

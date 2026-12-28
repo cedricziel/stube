@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Continue in DAVx5{% endblock %}
+{% block content %}
+<h1>Continue in DAVx5</h1>
+<p class="intro">The button opens DAVx5 with the server, your username and a password filled in.</p>
+<p><a class="button primary" href="{{ link.as_str() }}">Open DAVx5</a></p>
+<ol class="steps">
+<li>In DAVx5, tap Login and finish adding the account.</li>
+<li>Under CalDAV and CardDAV, select <b>Household</b> and let the app sync.</li>
+<li>Close this page. Its button holds a password that opens {{ apps }}.</li>
+</ol>
+<p>If nothing opens, install DAVx5 and tap the button again. Do not reload this page: the link that made it is used up.</p>
+{% endblock %}
