@@ -90,9 +90,17 @@ In an authorized integration, request `on_conflict: "rename"` on
 `POST /api/files/v1/files` or `files_write`. Use the original folder’s global
 ID and note name. Check the returned `name` for the copy to open in Files.
 Retry the same request with the same REST `Idempotency-Key` or MCP
-`idempotency_key`. A new key can create another copy. The MCP tool refuses
-collisions by default, rejects replacement and requires the default policy
-for private Home imports.
+`idempotency_key`. A new key can create another copy. `files_write` refuses
+collisions by default, never replaces and requires the default policy for
+private Home imports.
+
+## Replace a note through the API or MCP
+
+Read the note with `files_read`, then call `files_replace` with its ID, the
+new text, the returned `content_etag` as `if_match` and a new
+`idempotency_key`. Over REST, send `PUT /api/files/v1/files/{id}/content`
+with `If-Match`. A note that changed meanwhile answers
+`precondition-failed` and keeps its text: read it again and merge.
 
 ## Take a ZIP for use with another editor
 

@@ -280,7 +280,7 @@ impl Module for Files {
                 .context
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
-            let (mime, bytes) =
+            let (mime, bytes, _) =
                 download::bounded_content(module, ctx.principal(), &id, 4 * 1024 * 1024).await?;
             let uri = id.to_string();
             Ok(match String::from_utf8(bytes) {

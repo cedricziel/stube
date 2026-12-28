@@ -626,6 +626,62 @@ async fn replace_reports_its_version() {
     Arc::into_inner(f).unwrap().stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn replace_rest_mcp_parity() {
+    let (f, user, agent, root) = setup().await;
+    let file = stored_file(&f, &agent, &root, "Trip.md", b"one");
+    let id = &file["id"];
+    let path = download_path(id);
+    let get = || f.rest(&user, "GET", &path, None);
+    let tag = || {
+        f.mcp_call(&agent, "files_read", &json!({"id":id}))
+            .structured()["content_etag"]
+            .clone()
+    };
+    let first = tag();
+    assert_eq!(first, get().headers["etag"].as_str());
+    let replace = |token: &str, args: &Value| f.mcp_call(token, "files_replace", args);
+    let args = json!({"id":id,"content":"two","if_match":first,"idempotency_key":"replace"});
+    let done = replace(&agent, &args);
+    assert_eq!(done.structured()["content_etag"], tag(), "{}", done.text);
+    assert_eq!(done.structured()["media_type"], "text/markdown");
+    assert_eq!(replace(&agent, &args).structured(), done.structured());
+    assert_eq!(get().text, "two");
+    let second = tag();
+    assert_ne!(second, first);
+
+    let call = |content: &str, if_match: &Value, key: &str| json!({"id":id,"content":content,"if_match":if_match,"idempotency_key":key});
+    let same = replace(&agent, &call("two", &second, "same"));
+    assert_eq!(same.structured()["content_etag"], second, "{}", same.text);
+    for (key, stale) in [("stale", &first), ("any", &json!("*"))] {
+        let refused = replace(&agent, &call("lost", stale, key));
+        assert_eq!(refused.tool_problem()["status"], 412, "{}", refused.text);
+    }
+    let unversioned = json!({"id":id,"content":"lost","idempotency_key":"unversioned"});
+    let refused = replace(&agent, &unversioned);
+    assert!(refused.structured().is_null(), "{}", refused.text);
+    assert_eq!(get().text, "two");
+
+    let reader = viewer_of(&f, id.as_str().unwrap()).await;
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    for (account, status) in [(reader, 403), (other, 404)] {
+        let agent = f.token_for(account, "agent", SCOPES, "/mcp");
+        let mcp = replace(&agent, &call("mine", &second, "denied"));
+        assert_eq!(mcp.tool_problem()["status"], status, "{}", mcp.text);
+        let user = f.token_for(account, "user", SCOPES, "/api");
+        let body = json!({"blob":uploaded(&f, &user, "mine")}).to_string();
+        let headers = [
+            ("Content-Type", "application/json".to_owned()),
+            ("If-Match", second.as_str().unwrap().to_owned()),
+        ];
+        let rest = f.rest_with_headers(&user, "PUT", &path, &headers, Some(&body));
+        assert_eq!(rest.status, status, "{}", rest.text);
+    }
+    assert_eq!(get().text, "two");
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
 fn stored_file(f: &Fixture, agent: &str, parent: &str, name: &str, bytes: &[u8]) -> Value {
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);

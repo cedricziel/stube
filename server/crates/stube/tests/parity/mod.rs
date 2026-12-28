@@ -745,6 +745,7 @@ impl Fixture {
                     "tasks_delete_list".to_owned(),
                     "files_create_folder".to_owned(),
                     "files_write".to_owned(),
+                    "files_replace".to_owned(),
                     "files_versions".to_owned(),
                     "files_sync_report".to_owned(),
                     "files_sync_pairings".to_owned(),

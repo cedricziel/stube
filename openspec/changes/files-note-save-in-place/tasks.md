@@ -4,7 +4,7 @@
 
 ## 2. Replace through MCP
 
-- [ ] 2.1 Fail `replace_rest_mcp_parity`. Add `content_etag` to `files_read`, add `files_replace`, and cover replay, stale, missing version, viewer and outsider. Regenerate with `make api-client` if it changes.
+- [x] 2.1 Fail `replace_rest_mcp_parity`. Add `content_etag` to `files_read`, add `files_replace`, and cover replay, stale, missing version, viewer and outsider. Regenerate with `make api-client` if it changes.
 
 ## 3. Save in place in Files
 

@@ -23,7 +23,7 @@ pub(crate) fn contribute(
     Ok(())
 }
 
-fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
+fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
     let node = json!({"type":"object","required":["id","kind","name","size","blake3"],
         "properties":{"id":{"type":"string"},"kind":{"enum":["folder","file"]},
         "name":{"type":"string"},"size":{"type":["integer","null"]},"blake3":{"type":["string","null"]}}});
@@ -53,22 +53,69 @@ fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
           "media_type":string,"private_home_only":guard,
           "on_conflict":{"type":"string","enum":["fail","rename"],"default":"fail",
             "description":"Private Home imports require fail. Rename returns the assigned sibling name."}}}))
-        .output_schema(node)
+        .output_schema(node.clone())
         .transactional_replay()
         .annotations(ToolAnnotations::new(false,false,false,false))
         .extra_scopes(["core:write"])
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST","/files").build()?;
-    let read = ToolSpec::builder("read","Read file","Read stored bytes by global file ID. Returns UTF-8 content or content_base64 up to 1 MiB. Encrypted originals stay encrypted.")
+    let read = ToolSpec::builder("read","Read file","Read stored bytes by global file ID. Returns UTF-8 content or content_base64 up to 1 MiB, with the content_etag of those bytes. Encrypted originals stay encrypted.")
         .input_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
           "properties":{"id":string}}))
-        .output_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
+        .output_schema(json!({"type":"object","required":["id","content_etag"],"additionalProperties":false,
           "oneOf":[{"required":["content"]},{"required":["content_base64"]}],
-          "properties":{"id":string,"content":string,"content_base64":string}}))
+          "properties":{"id":string,"content":string,"content_base64":string,"content_etag":string}}))
         .annotations(ToolAnnotations::new(true,false,true,false))
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("GET","/files/{id}/content").build()?;
-    Ok([list, folder, write, read])
+    let mut replaced = node;
+    replaced["properties"]["content_etag"] = string.clone();
+    let replace = ToolSpec::builder("replace","Replace file content","Replaces a file's content from text or base64 up to 3 MiB, only while it is still at if_match, the content_etag from files_read. After precondition-failed, read the file again and merge; never drop the other change.")
+        .input_schema(json!({"type":"object","required":["id","if_match"],"additionalProperties":false,
+          "properties":{"id":string,"if_match":{"type":"string","description":"The quoted content_etag from files_read"},
+          "content":string,"content_base64":string,"media_type":string}}))
+        .output_schema(replaced)
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false,true,true,false))
+        .extra_scopes(["core:write"])
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("PUT","/files/{id}/content").build()?;
+    Ok([list, folder, write, read, replace])
+}
+
+/// The bytes of exactly one of `content` and `content_base64`, up to the inline limit.
+fn inline(text: Option<String>, encoded: Option<String>) -> Result<bytes::Bytes, Problem> {
+    let invalid = || {
+        Problem::validation([FieldError::new(
+            "/content",
+            "supply either text or valid base64",
+        )])
+    };
+    let bytes = match (text, encoded) {
+        (Some(text), None) => text.into_bytes(),
+        (None, Some(encoded)) => base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| invalid())?,
+        _ => return Err(invalid()),
+    };
+    if bytes.len() > 3 * 1024 * 1024 {
+        return Err(Problem::core(CoreProblem::PayloadTooLarge)
+            .with_detail("Use /api/v1/uploads for files above 3 MiB."));
+    }
+    Ok(bytes.into())
+}
+
+/// A global file ID argument.
+fn file_id(args: &Value) -> Result<stube_sdk::GlobalId, Problem> {
+    args["id"]
+        .as_str()
+        .unwrap_or_default()
+        .parse()
+        .ok()
+        .filter(|id: &stube_sdk::GlobalId| {
+            id.module() == crate::MODULE_ID && id.type_name() == "file"
+        })
+        .ok_or_else(|| Problem::validation([FieldError::new("/id", "expected a global file ID")]))
 }
 
 fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
@@ -82,6 +129,14 @@ enum CreateConflict {
     #[default]
     Fail,
     Rename,
+}
+
+#[derive(serde::Deserialize)]
+struct Replace {
+    if_match: String,
+    media_type: Option<String>,
+    content: Option<String>,
+    content_base64: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -104,6 +159,21 @@ pub(crate) async fn call(
     mut args: Value,
 ) -> Result<Value, Problem> {
     let principal = call.principal();
+    if action == "replace" {
+        let id = file_id(&args)?.uuid();
+        let request: Replace = parse(args)?;
+        let bytes = inline(request.content, request.content_base64)?;
+        return uploads::replace_inline(
+            ctx,
+            principal,
+            id,
+            &request.if_match,
+            bytes,
+            request.media_type.as_deref(),
+            call.replay(),
+        )
+        .await;
+    }
     if let Some(ToolReplay::Stored(value)) = call.replay() {
         let id = nodes::node_id(value["id"].as_str().unwrap_or_default())?;
         let mut tx = ctx.begin(call.scope()).await?;
@@ -128,12 +198,13 @@ pub(crate) async fn call(
                     .map_err(|_| {
                         Problem::validation([FieldError::new("/id", "expected a global file ID")])
                     })?;
-            let (_, bytes) =
+            let (_, bytes, version) =
                 crate::download::bounded_content(ctx, principal, &id, 1024 * 1024).await?;
+            let tag = format!("\"{version}\"");
             return Ok(match String::from_utf8(bytes) {
-                Ok(content) => json!({"id":id,"content":content}),
+                Ok(content) => json!({"id":id,"content":content,"content_etag":tag}),
                 Err(binary) => {
-                    json!({"id":id,"content_base64":base64::engine::general_purpose::STANDARD.encode(binary.as_bytes())})
+                    json!({"id":id,"content_etag":tag,"content_base64":base64::engine::general_purpose::STANDARD.encode(binary.as_bytes())})
                 }
             });
         }
@@ -158,23 +229,7 @@ pub(crate) async fn call(
         }
         "write" => {
             let request: Write = parse(args)?;
-            let invalid = || {
-                Problem::validation([FieldError::new(
-                    "/content",
-                    "supply either text or valid base64",
-                )])
-            };
-            let bytes = match (request.content, request.content_base64) {
-                (Some(text), None) => text.into_bytes(),
-                (None, Some(encoded)) => base64::engine::general_purpose::STANDARD
-                    .decode(encoded)
-                    .map_err(|_| invalid())?,
-                _ => return Err(invalid()),
-            };
-            if bytes.len() > 3 * 1024 * 1024 {
-                return Err(Problem::core(CoreProblem::PayloadTooLarge)
-                    .with_detail("Use /api/v1/uploads for files above 3 MiB."));
-            }
+            let bytes = inline(request.content, request.content_base64)?;
             let options = uploads::WriteOptions {
                 name: &request.name,
                 parent: nodes::creation_parent(&request.parent, request.private_home_only)?,
@@ -187,7 +242,7 @@ pub(crate) async fn call(
                 if_none_match: None,
                 private_home_only: request.private_home_only,
             };
-            let stream = Box::pin(futures_util::stream::iter([Ok(bytes::Bytes::from(bytes))]));
+            let stream = Box::pin(futures_util::stream::iter([Ok(bytes)]));
             serde_json::to_value(
                 uploads::write_mcp(ctx, principal, options, stream, call.replay())
                     .await?
