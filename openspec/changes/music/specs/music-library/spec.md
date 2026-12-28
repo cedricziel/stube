@@ -116,6 +116,16 @@ On `dev.stube.files.folder.moved` and on `dev.stube.files.folder.updated` whose 
 - **WHEN** a member renames the folder `Music/Beatls` to `Music/Beatles`
 - **THEN** every track below it reports a folder path starting with `Music/Beatles` and keeps its id
 
+#### Scenario: Folder event without the old path
+
+- **WHEN** the event log holds a folder rename from before Files sent `old_path`, followed by the upload of an audio file and a rename that has it
+- **THEN** the audio file becomes a track and the second rename is applied
+
+#### Scenario: Trashed track deleted for good
+
+- **WHEN** a trashed audio file is deleted permanently and Files publishes `deleted` with the version it was trashed with
+- **THEN** the track, its playlist entries and its annotations are removed
+
 ### Requirement: Tags are read from the common formats
 
 The index job SHALL read ID3v2.3 and ID3v2.4 tags, Vorbis comments (FLAC, Ogg Vorbis, Opus), MP4 metadata atoms and FLAC metadata blocks, with APE and ID3v1 as fallbacks, and SHALL map them to the track fields of the design's field table, including MusicBrainz ids, multi-value artists, compilation flags, ReplayGain and embedded lyrics.
