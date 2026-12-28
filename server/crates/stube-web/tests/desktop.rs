@@ -28,10 +28,9 @@ use stube_web::Shell;
 use stube_web::manifest::{Features, ManifestBuild, ManifestHandle, ManifestModule};
 use tower::ServiceExt as _;
 
-static SHELL_FILES: [(&str, &[u8]); 1] = [(
-    "index.html",
-    b"<!doctype html><html><head><script type=\"importmap\">{\"imports\":{}}</script></head></html>",
-)];
+const INDEX: &[u8] =
+    b"<!doctype html><html><head><script type=\"importmap\">{\"imports\":{}}</script></head></html>";
+static SHELL_FILES: [(&str, &[u8]); 2] = [("index.html", INDEX), ("share.html", INDEX)];
 
 /// Files and Music (with nav entries) and Sync (without) are on; Photos is
 /// off.

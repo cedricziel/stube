@@ -273,6 +273,10 @@ for file in assetlinks.json apple-app-site-association; do
 done
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/.well-known/assetlinks.json" | grep -q '^405$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# The share page answers without sign-in, sends no referrer and stays out of search engines.
+curl -sf -D "$work/h" -o /dev/null "http://127.0.0.1:$port/s/"
+grep -qi '^referrer-policy: no-referrer' "$work/h"
+grep -qi '^x-robots-tag: noindex' "$work/h"
 # The share page's module lookup needs no sign-in and knows only modules with a built bundle.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/ui/link-entry/nothing" | grep -q '^404$'
 grep -qi '^x-content-type-options: nosniff' "$work/h"

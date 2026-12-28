@@ -9,7 +9,9 @@ import {
   type SharedSpecifiers,
   writeSharedSpecifiers,
 } from "@stube/vite-plugin";
+import { resolve } from "node:path";
 import type { Plugin, Rolldown } from "vite";
+import { buildSharePage } from "./share.ts";
 
 /** The shell's initial-load budget in gzip bytes (design D18). */
 export const SHELL_BUDGET = 80_000;
@@ -19,6 +21,8 @@ export interface RuntimeOptions {
   readonly specifiersFile?: string | undefined;
   /** Gzip budget of the initial load in bytes; default 80 KB. */
   readonly budget?: number | undefined;
+  /** Gzip budget of the share page's initial load in bytes; default 40 KB. */
+  readonly shareBudget?: number | undefined;
 }
 
 export interface ImportMap {
@@ -75,11 +79,18 @@ export function shellRuntime(
   options: RuntimeOptions = {},
 ): Plugin {
   let map: ImportMap | undefined;
+  let outDir = "";
   const mapFor = (bundle: Rolldown.OutputBundle): ImportMap =>
     (map ??= importMapFrom(list.specifiers, bundle));
   return {
     name: "stube:shell-runtime",
     apply: "build",
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    async writeBundle() {
+      if (map) await buildSharePage(map, outDir, options.shareBudget);
+    },
     buildStart() {
       map = undefined;
       writeSharedSpecifiers(list, options.specifiersFile);

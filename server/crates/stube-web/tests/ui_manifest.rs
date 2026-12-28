@@ -42,7 +42,10 @@ const INDEX: &str = concat!(
     r#"{"imports":{"svelte":"/assets/rt/svelte-9c1d.js","@stube/sdk":"/assets/rt/sdk-41aa.js"}}"#,
     "</script></head><body></body></html>"
 );
-static SHELL_FILES: [(&str, &[u8]); 1] = [("index.html", INDEX.as_bytes())];
+static SHELL_FILES: [(&str, &[u8]); 2] = [
+    ("index.html", INDEX.as_bytes()),
+    ("share.html", INDEX.as_bytes()),
+];
 
 static FILES_ENTRY: [WebFile; 1] = [WebFile::new("index-3f9a.js", b"export {}")];
 

@@ -1,4 +1,5 @@
-//! The shell build: `index.html` with its import map, and the files under `assets/`.
+//! The shell build: `index.html` and the share page's `share.html`, with their one import
+//! map, and the files under `assets/`.
 
 use std::collections::BTreeMap;
 
@@ -18,6 +19,7 @@ const IMPORT_MAP_OPEN: &str = r#"<script type="importmap">"#;
 #[derive(Debug)]
 pub struct Shell {
     index: &'static [u8],
+    share: &'static [u8],
     import_map: Option<&'static str>,
     files: BTreeMap<&'static str, &'static [u8]>,
 }
@@ -28,12 +30,14 @@ impl Shell {
     ///
     /// # Errors
     ///
-    /// A build without `index.html` or with other than exactly one import map.
+    /// A build without `index.html` or with other than exactly one import map, or without
+    /// a `share.html` carrying the same one.
     pub fn embedded() -> Result<Self, ShellError> {
         match embedded::FILES {
             Some(files) => Self::from_files(files),
             None => Ok(Self {
                 index: UNBUILT.as_bytes(),
+                share: UNBUILT.as_bytes(),
                 import_map: None,
                 files: BTreeMap::new(),
             }),
@@ -50,8 +54,16 @@ impl Shell {
         let index = *files.get("index.html").ok_or(ShellError::NoIndex)?;
         let document = std::str::from_utf8(index).map_err(|_| ShellError::NotUtf8)?;
         let import_map = import_map(document)?;
+        let share = files
+            .get("share.html")
+            .copied()
+            .filter(|page| {
+                std::str::from_utf8(page).is_ok_and(|page| self::import_map(page) == Ok(import_map))
+            })
+            .ok_or(ShellError::SharePage)?;
         Ok(Self {
             index,
+            share,
             import_map: Some(import_map),
             files,
         })
@@ -82,6 +94,10 @@ impl Shell {
 
     pub(crate) fn index(&self) -> &'static [u8] {
         self.index
+    }
+
+    pub(crate) fn share(&self) -> &'static [u8] {
+        self.share
     }
 
     /// A file of the build by its path, such as `assets/index-3f9a2b1c.js`.
@@ -133,6 +149,9 @@ pub enum ShellError {
     /// The import map is not a JSON value.
     #[error("the shell's import map is not JSON")]
     ImportMapNotJson,
+    /// The share page is missing, or the one CSP hash would not cover its import map.
+    #[error("the shell build needs a share.html with the same import map as index.html")]
+    SharePage,
 }
 
 #[cfg(test)]
@@ -170,8 +189,10 @@ mod tests {
 
     #[test]
     fn import_map_source_is_sha256_of_its_text() {
-        static FILES: &[(&str, &[u8])] =
-            &[("index.html", b"<script type=\"importmap\">{}</script>")];
+        static FILES: &[(&str, &[u8])] = &[
+            ("index.html", b"<script type=\"importmap\">{}</script>"),
+            ("share.html", b"<script type=\"importmap\">{}</script>"),
+        ];
         let shell = Shell::from_files(FILES).unwrap();
         // printf '{}' | openssl dgst -sha256 -binary | base64
         assert_eq!(
