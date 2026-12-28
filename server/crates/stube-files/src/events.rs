@@ -142,6 +142,9 @@ pub struct NodeData {
     pub version: i64,
     /// Whether the node and every ancestor are outside the trash.
     pub live: bool,
+    /// Whether a signed-in account is known to have written the content, which takes `edit`.
+    /// An upload link, a mount and a copy that names nobody are not.
+    pub by_account: bool,
 }
 
 impl NodeData {
@@ -165,7 +168,8 @@ impl NodeData {
                     blob_hash, mount_id, content_version, version, \
                     (SELECT s.account_id FROM m_files.spaces s \
                       WHERE s.household_id = n.household_id AND s.id = n.space_id \
-                        AND s.kind = 'home') \
+                        AND s.kind = 'home'), \
+                    origin = 'managed' AND (created_by IS NOT NULL OR content_version > 1) \
                FROM m_files.nodes n \
               WHERE household_id = core.current_household() AND id = $1",
         )
@@ -199,6 +203,7 @@ impl NodeData {
             content_version,
             version,
             account,
+            by_account,
         ) = row;
         Ok(Self {
             id,
@@ -218,6 +223,7 @@ impl NodeData {
             content_version,
             version,
             live,
+            by_account,
         })
     }
 
@@ -285,6 +291,7 @@ impl NodeData {
                 "content_version".to_owned(),
                 Value::from(self.content_version),
             );
+            data.insert("by_account".to_owned(), Value::Bool(self.by_account));
         }
         data.insert(
             "changed".to_owned(),
@@ -314,6 +321,7 @@ type Row = (
     i64,
     i64,
     Option<Uuid>,
+    bool,
 );
 
 /// The account whose home `space` is, if it is one.

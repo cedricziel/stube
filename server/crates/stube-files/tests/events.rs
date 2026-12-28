@@ -800,3 +800,61 @@ async fn home_file_event_names_its_account() {
         ]
     );
 }
+
+/// A creator or replaced content proves that an account wrote it; an upload link leaves
+/// neither. The snapshot and the events of a restored folder say the same.
+#[tokio::test]
+async fn file_data_says_whether_an_account_wrote_the_content() {
+    let world = World::new().await;
+    let folder = world.folder(world.root, "Photos").await;
+    let mut expected = std::collections::BTreeMap::new();
+    for (name, creator, content_version, by_account) in [
+        ("account.xmp", true, 1_i64, true),
+        ("link.xmp", false, 1, false),
+        ("rewritten.xmp", false, 2, true),
+    ] {
+        let hash = world
+            .storage
+            .upload(&world.alice, name.as_bytes(), None)
+            .await;
+        let id = world.upload_with(name, &hash, folder).await;
+        let mut tx = begin(world.db.db(), world.household).await;
+        sqlx::query(
+            "UPDATE m_files.nodes SET content_version = $2, \
+                    created_by = CASE WHEN $3 THEN created_by END WHERE id = $1",
+        )
+        .bind(id)
+        .bind(content_version)
+        .bind(creator)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        expected.insert(name.to_owned(), by_account);
+    }
+    let said = |data: Vec<Value>| {
+        data.iter()
+            .map(|data| {
+                (
+                    data["name"].as_str().unwrap().to_owned(),
+                    data["by_account"].as_bool().unwrap(),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+
+    let snapshot = world.snapshot().await;
+    assert_eq!(
+        said(snapshot.into_iter().map(|(_, data)| data).collect()),
+        expected
+    );
+
+    world.trash(folder).await;
+    world.restore(folder).await;
+    let request = SyncRequest {
+        folder,
+        after: None,
+    };
+    world.sync_step(&request, 500).await;
+    assert_eq!(said(world.data(FILE_RESTORED)), expected);
+}

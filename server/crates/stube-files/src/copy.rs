@@ -447,6 +447,8 @@ async fn copy_rows(
         .ok_or_else(|| Problem::internal(&MissingCopiedRoot))
 }
 
+/// A copy names its maker as the creator only when an account wrote the content: copying
+/// what came through an upload link does not make it the maker's own.
 async fn copy_node(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -471,7 +473,9 @@ async fn copy_node(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
          name_key, origin, blob_hash, media_type, size, created_by, modified_by) \
          VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, 'managed', $7, $8, \
-         $9, $10, $10)",
+         $9, (SELECT $10::uuid FROM m_files.nodes \
+               WHERE household_id = core.current_household() AND id = $11 \
+                 AND (kind = 'folder' OR created_by IS NOT NULL OR content_version > 1)), $10::uuid)",
     )
     .bind(id)
     .bind(kind.segment())
@@ -483,6 +487,7 @@ async fn copy_node(
     .bind(&source.media_type)
     .bind(source.size)
     .bind(principal.account_id().map(|account| account.uuid()))
+    .bind(source.id)
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;

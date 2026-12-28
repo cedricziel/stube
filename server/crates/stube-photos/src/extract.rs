@@ -18,10 +18,11 @@ const EXTRACT_KIND: &str = "photos.extract";
 pub(crate) const HEADER_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
 
-/// The sidecar an asset imports, as `(file_id, content_version)`: one that is not known to
-/// only fill gaps first, then the one named `<file name>.xmp`, then the lowest file id. `$1`
-/// is the household and `$2` the asset. A macro so the read and the write guards, also those
-/// of the derive job, splice in the same text.
+/// The sidecar an asset imports, as `(file_id, content_version)`: the one named
+/// `<file name>.xmp` first, then the lowest file id. Beside one that only fills gaps, those
+/// without that mark that an account wrote come before all others; what came through an
+/// upload link never gets ahead that way. `$1` is the household and `$2` the asset. A macro
+/// so the read and the write guards, also those of the derive job, splice in the same text.
 macro_rules! effective_sidecar {
     () => {
         "SELECT sidecar.file_id, sidecar.content_version \
@@ -31,7 +32,10 @@ macro_rules! effective_sidecar {
          WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
            AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
            AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
-         ORDER BY (sidecar.supplement_version IS NOT DISTINCT FROM sidecar.content_version), \
+         ORDER BY (sidecar.by_account \
+                   AND sidecar.supplement_version IS DISTINCT FROM sidecar.content_version \
+                   AND bool_or(sidecar.supplement_version = sidecar.content_version) OVER ()) \
+                  IS TRUE DESC, \
                   (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
                   sidecar.file_id \
          LIMIT 1"
@@ -1944,8 +1948,8 @@ pub(crate) mod tests {
         sqlx::query(
             "INSERT INTO m_photos.sidecar_files \
              (household_id, file_id, content_version, folder_path, stem, full_name, \
-              asset_id, space_id, pairing_revision) \
-             VALUES ($1, $2, $3, 'Camera', $4, $5, $6, $7, 1)",
+              asset_id, space_id, pairing_revision, by_account) \
+             VALUES ($1, $2, $3, 'Camera', $4, $5, $6, $7, 1, true)",
         )
         .bind(home)
         .bind(file)
@@ -2427,6 +2431,41 @@ pub(crate) mod tests {
                     "{index}: after {name}"
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_writer_keeps_the_order_by_name() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        for (index, (ours, theirs, expected)) in [
+            ("IMG_1.JPG.xmp", "IMG_1.xmp", "Export"),
+            ("IMG_1.xmp", "IMG_1.JPG.xmp", "Unknown"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let home = household(db, "Photos").await;
+            let (asset, _) =
+                insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+            let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
+            pair_sidecar(db, home, asset, first, (ours, 1)).await;
+            pair_sidecar(db, home, asset, second, (theirs, 1)).await;
+            let mut tx = crate::test_support::begin(db, home).await;
+            sqlx::query("UPDATE m_photos.sidecar_files SET by_account = false WHERE file_id = $1")
+                .bind(second)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            let unknown = stube_xmp::render(&caption("Unknown")).into_bytes();
+            let served = vec![(first, supplement("Export")), (second, unknown)];
+            run_extract(db, home, asset, served, None).await;
+            assert_eq!(
+                revision_and_description(db, home, asset).await.1.as_deref(),
+                Some(expected),
+                "{index}"
+            );
         }
     }
 

@@ -70,6 +70,8 @@ Found in a third review. Unblocks 4g: details could reach people who see a pictu
 
 - [x] 4f.1 Tell the owner whether anyone else sees a picture; prove with `assets::tests::seen_by_others_tells_the_owner_of_every_kind_of_share`, `seen_by_others_is_only_told_of_what_stube_stores_at_home` and `photos_parity::photos_get_asset_matches_rest`.
 - [x] 4f.2 Let an XMP file without the mark win under either name; prove with `extract::tests::an_editors_sidecar_wins_over_a_supplement_in_either_order` and `a_supplement_that_an_editor_rewrote_counts_as_the_editors`.
+- [x] 4f.3 Keep a file from an upload link behind the imported details; prove with `photos_sidecar_writers::an_upload_link_never_gets_ahead_of_the_owners_details`, `whoever_may_edit_the_folder_gets_ahead_and_a_viewer_does_not`, `extract::tests::an_unknown_writer_keeps_the_order_by_name` and `stube-files` `events::file_data_says_whether_an_account_wrote_the_content`.
+- [x] 4f.4 Count no link that opens nothing (scope `core`); prove with `stube-authz` `list::tests::a_link_that_opens_nothing_is_not_listed`.
 
 ## 5. Import an exported library on the web (scope `photos`)
 

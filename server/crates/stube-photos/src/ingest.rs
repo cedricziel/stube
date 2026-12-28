@@ -936,7 +936,8 @@ async fn update_file(
          full_name = CASE WHEN $5 THEN $6 ELSE full_name END, \
          folder_path = CASE WHEN $5 THEN $7 ELSE folder_path END, \
          stem = CASE WHEN $5 THEN $8 ELSE stem END, \
-         space_id = CASE WHEN $5 THEN $9::uuid ELSE space_id END \
+         space_id = CASE WHEN $5 THEN $9::uuid ELSE space_id END, \
+         by_account = CASE WHEN $3 THEN $10 ELSE by_account END \
          WHERE household_id = $1 AND file_id = $2",
     )
     .bind(tx.household())
@@ -948,6 +949,7 @@ async fn update_file(
     .bind(folder)
     .bind(split_stem(&data.path).1)
     .bind(data.space)
+    .bind(data.by_account)
     .execute(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
@@ -1271,6 +1273,9 @@ struct FileData {
     content_version: i64,
     modified_at: String,
     space: Uuid,
+    /// Absent from events published before Files said it.
+    #[serde(default)]
+    by_account: bool,
 }
 
 /// What one Files event changed.
@@ -1438,12 +1443,12 @@ async fn insert_sidecar(
     sqlx::query(
         "INSERT INTO m_photos.sidecar_files \
          (household_id, file_id, content_version, folder_path, stem, full_name, \
-          pairing_revision, space_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, 1, $7) \
+          pairing_revision, space_id, by_account) \
+         VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8) \
          ON CONFLICT (household_id, file_id) DO UPDATE SET \
            content_version = EXCLUDED.content_version, folder_path = EXCLUDED.folder_path, \
            stem = EXCLUDED.stem, full_name = EXCLUDED.full_name, \
-           space_id = EXCLUDED.space_id",
+           space_id = EXCLUDED.space_id, by_account = EXCLUDED.by_account",
     )
     .bind(tx.household())
     .bind(file.uuid())
@@ -1452,6 +1457,7 @@ async fn insert_sidecar(
     .bind(stem)
     .bind(&data.name)
     .bind(data.space)
+    .bind(data.by_account)
     .execute(tx.conn())
     .await?;
     let moves = sidecar::assign_owners(tx, sidecar::Scope::Sidecar(file.uuid())).await?;

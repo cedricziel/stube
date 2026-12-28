@@ -1,0 +1,369 @@
+//! Whose XMP file counts beside the one an import wrote. Real: the uploads over `WebDAV`,
+//! REST and an upload link, their events, and the ingest and extract jobs. The media tools
+//! are inert stubs, so no asset becomes `ready`; the captions come from extraction alone.
+#![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
+
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+#[path = "common/photos_tools.rs"]
+mod photos_tools;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use parity::{Fixture, Reply, request_bytes};
+use serde_json::{Value, json};
+use stube_identity::clock::SystemClock;
+use stube_identity::tokens::app_passwords::{AppPasswords, NewAppPassword};
+use stube_sdk::AccountId;
+use stube_sdk::db::sqlx::{self, Connection as _};
+use stube_testkit::media::{TiffValue, heic_with_exif, tag, tiff};
+use uuid::Uuid;
+
+const SCOPES: &str = "core:read core:write files:read files:write photos:read";
+const DEADLINE: Duration = Duration::from_secs(60);
+const OURS: &str = "From the export";
+const THEIRS: &str = "From somebody else";
+
+fn xmp(text: &str, supplement: bool) -> String {
+    let mark = if supplement {
+        "<stube:supplement>True</stube:supplement>"
+    } else {
+        ""
+    };
+    format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" \
+         xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:stube=\"https://stube.dev/ns/1.0/\">{mark}\
+         <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{text}</rdf:li></rdf:Alt>\
+         </dc:description></rdf:Description></rdf:RDF></x:xmpmeta>"
+    )
+}
+
+struct World {
+    f: Fixture,
+    owner: String,
+    basic: String,
+    home: String,
+}
+
+/// A folder with `IMG_1.HEIC`, its asset, and a link that may only upload there.
+struct Album {
+    id: String,
+    name: String,
+    asset: Uuid,
+    link: String,
+}
+
+impl World {
+    async fn new() -> Self {
+        let mut env: Vec<(String, String)> = vec![
+            ("STUBE_MODULES__FILES__ENABLED".into(), "true".into()),
+            ("STUBE_MODULES__PHOTOS__ENABLED".into(), "true".into()),
+        ];
+        env.extend(photos_tools::startup_env());
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let f = Fixture::with_modules_and_env(
+            vec![
+                Box::new(stube_files::Files::default()),
+                Box::new(stube_photos::Photos::default()),
+            ],
+            &env,
+        )
+        .await;
+        let password = AppPasswords::new(f.db().clone(), Arc::new(SystemClock))
+            .create(
+                f.account,
+                f.home,
+                &NewAppPassword {
+                    name: "editor",
+                    scopes: &["files:read", "files:write"],
+                },
+            )
+            .await
+            .unwrap();
+        let basic = base64::engine::general_purpose::STANDARD
+            .encode(format!("parity:{}", password.value.as_str()));
+        let owner = f.token_for(f.account, "user", SCOPES, "/api");
+        let spaces = f.rest(&owner, "GET", "/api/files/v1/spaces", None);
+        let home = spaces.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|space| space["kind"] == "home")
+            .unwrap()["root"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        Self {
+            f,
+            owner,
+            basic,
+            home,
+        }
+    }
+
+    fn call(&self, token: &str, method: &str, path: &str, body: Value) -> Reply {
+        let key = Uuid::now_v7().to_string();
+        self.f
+            .rest_with_idempotency(token, method, path, Some(body), &key)
+    }
+
+    fn bytes(
+        &self,
+        auth: &str,
+        method: &str,
+        path: &str,
+        extra: &[(&str, &str)],
+        body: &[u8],
+    ) -> Reply {
+        let mut headers = vec![
+            ("Authorization".to_owned(), auth.to_owned()),
+            ("Content-Length".to_owned(), body.len().to_string()),
+        ];
+        headers.extend(
+            extra
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+        );
+        request_bytes(&self.f.addr, method, path, &headers, body)
+    }
+
+    /// `name` in `album` from the owner's computer, new or in place of the old content.
+    fn dav(&self, album: &Album, name: &str, body: &[u8]) {
+        let path = format!("/dav/files/home/{}/{name}", album.name);
+        let basic = format!("Basic {}", self.basic);
+        let put = self.bytes(&basic, "PUT", &path, &[], body);
+        assert!(matches!(put.status, 201 | 204), "{name}: {}", put.text);
+    }
+
+    /// `name` in `album` through its upload link.
+    fn submit(&self, album: &Album, name: &str, body: &str) {
+        let path = format!("/api/files/v1/submissions/{}?name={name}", local(&album.id));
+        let auth = format!("Bearer {}", album.link);
+        let sent = self.bytes(&auth, "POST", &path, &[], body.as_bytes());
+        assert_eq!(sent.status, 204, "{}", sent.text);
+    }
+
+    fn blob(&self, token: &str, body: &str) -> Value {
+        let length = body.len().to_string();
+        let extra = [
+            ("Upload-Complete", "?1"),
+            ("Upload-Length", length.as_str()),
+        ];
+        let auth = format!("Bearer {token}");
+        let sent = self.bytes(&auth, "POST", "/api/v1/uploads", &extra, body.as_bytes());
+        assert_eq!(sent.status, 201, "{}", sent.text);
+        sent.body["blake3"].clone()
+    }
+
+    fn create(&self, token: &str, album: &Album, name: &str, body: &str) -> Reply {
+        let blob = self.blob(token, body);
+        let file = json!({"parent": album.id, "name": name, "blob": blob});
+        self.call(token, "POST", "/api/files/v1/files", file)
+    }
+
+    async fn sharee(&self, album: &Album, role: &str) -> String {
+        let account: AccountId = self.f.new_member().await;
+        let subject = format!("stube:core:account:{}", account.uuid());
+        let share = json!({"object": album.id, "subject": subject, "role": role});
+        let shared = self.call(&self.owner, "POST", "/api/v1/shares", share);
+        assert_eq!(shared.status, 201, "{}", shared.text);
+        self.f.token_for(account, "user", SCOPES, "/api")
+    }
+
+    async fn album(&self) -> Album {
+        let name = format!("Album-{}", Uuid::now_v7());
+        let folder = json!({"parent": self.home, "name": name});
+        let folder = self.call(&self.owner, "POST", "/api/files/v1/folders", folder);
+        assert_eq!(folder.status, 201, "{}", folder.text);
+        let id = folder.body["id"].as_str().unwrap().to_owned();
+        let link = json!({"object": id, "role": "uploader"});
+        let link = self.call(&self.owner, "POST", "/api/v1/share-links", link);
+        assert_eq!(link.status, 201, "{}", link.text);
+        let token = json!({"token": link.body["token"]});
+        let redeemed = self
+            .f
+            .rest_anonymous("POST", "/api/v1/share-links/redeem", Some(token));
+        assert_eq!(redeemed.status, 200, "{}", redeemed.text);
+        let mut album = Album {
+            id,
+            name,
+            asset: Uuid::nil(),
+            link: redeemed.body["access_token"].as_str().unwrap().to_owned(),
+        };
+        // Its own words keep each picture apart from the others.
+        let photo = heic_with_exif(&tiff(
+            vec![(tag::MODEL, TiffValue::Ascii(album.name.clone()))],
+            vec![(
+                tag::DATE_TIME_ORIGINAL,
+                TiffValue::Ascii("2024:07:15 12:00:00".into()),
+            )],
+            vec![],
+        ));
+        self.dav(&album, "IMG_1.HEIC", &photo);
+        album.asset = self.asset_in(&album.name).await;
+        album
+    }
+
+    async fn asset_in(&self, folder: &str) -> Uuid {
+        let started = Instant::now();
+        loop {
+            let mut admin = sqlx::PgConnection::connect(self.f.admin_url())
+                .await
+                .unwrap();
+            let found: Option<Uuid> =
+                sqlx::query_scalar("SELECT id FROM m_photos.assets WHERE folder_path = $1")
+                    .bind(folder)
+                    .fetch_optional(&mut admin)
+                    .await
+                    .unwrap();
+            if let Some(id) = found {
+                return id;
+            }
+            assert!(started.elapsed() < DEADLINE, "no asset in {folder}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// The caption once Photos knows every XMP file as Files has it and has read them.
+    async fn caption(&self, asset: Uuid) -> Option<String> {
+        let started = Instant::now();
+        let mut admin = sqlx::PgConnection::connect(self.f.admin_url())
+            .await
+            .unwrap();
+        loop {
+            let settled: bool = sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT 1 FROM m_files.nodes n \
+                   LEFT JOIN m_photos.sidecar_files s ON s.file_id = n.id \
+                    AND s.content_version = n.content_version AND s.full_name = n.name \
+                   WHERE n.name LIKE '%.xmp' AND s.file_id IS NULL) \
+                 AND NOT EXISTS (SELECT 1 FROM core.jobs WHERE kind = 'photos.extract' \
+                   AND state::text IN ('scheduled', 'pending', 'running'))",
+            )
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+            if settled {
+                break;
+            }
+            assert!(started.elapsed() < DEADLINE, "Photos did not settle");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let path = format!("/api/photos/v1/assets/{asset}");
+        let read = self.f.rest(&self.owner, "GET", &path, None);
+        assert_eq!(read.status, 200, "{}", read.text);
+        read.body["description"].as_str().map(str::to_owned)
+    }
+}
+
+fn local(id: &str) -> &str {
+    id.rsplit(':').next().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_link_never_gets_ahead_of_the_owners_details() {
+    let w = World::new().await;
+    let (ours, theirs) = (xmp(OURS, true), xmp(THEIRS, false));
+
+    let after = w.album().await;
+    w.dav(&after, "IMG_1.HEIC.xmp", ours.as_bytes());
+    assert_eq!(w.caption(after.asset).await.as_deref(), Some(OURS));
+    w.submit(&after, "IMG_1.xmp", &theirs);
+    assert_eq!(
+        w.caption(after.asset).await.as_deref(),
+        Some(OURS),
+        "link last"
+    );
+
+    let before = w.album().await;
+    w.submit(&before, "IMG_1.xmp", &theirs);
+    w.caption(before.asset).await;
+    w.dav(&before, "IMG_1.HEIC.xmp", ours.as_bytes());
+    assert_eq!(
+        w.caption(before.asset).await.as_deref(),
+        Some(OURS),
+        "link first"
+    );
+
+    // A new name or a copy does not make the owner its writer.
+    let nodes = w.f.rest(
+        &w.owner,
+        "GET",
+        &format!("/api/files/v1/folders/{}/children", local(&after.id)),
+        None,
+    );
+    let item = |name: &str| {
+        let items = nodes.body["items"].as_array().unwrap();
+        items.iter().find(|item| item["name"] == name).unwrap()["id"].clone()
+    };
+    let sent = item("IMG_1.xmp");
+    let path = format!("/api/files/v1/nodes/{}", local(sent.as_str().unwrap()));
+    for name in ["other.xmp", "IMG_1.xmp"] {
+        let renamed = w.call(&w.owner, "PATCH", &path, json!({ "name": name }));
+        assert_eq!(renamed.status, 200, "{}", renamed.text);
+        assert_eq!(
+            w.caption(after.asset).await.as_deref(),
+            Some(OURS),
+            "{name}"
+        );
+    }
+    let elsewhere = w.album().await;
+    let moved = w.call(&w.owner, "PATCH", &path, json!({ "parent": elsewhere.id }));
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    let back = w.call(&w.owner, "PATCH", &path, json!({ "parent": after.id }));
+    assert_eq!(back.status, 200, "{}", back.text);
+    assert_eq!(w.caption(after.asset).await.as_deref(), Some(OURS), "moved");
+    let copy = w.call(
+        &w.owner,
+        "POST",
+        &format!("/api/files/v1/nodes/{}/copy", local(&after.id)),
+        json!({"parent": w.home, "name": "Copied"}),
+    );
+    assert_eq!(copy.status, 201, "{}", copy.text);
+    let copied = w.asset_in("Copied").await;
+    assert_eq!(w.caption(copied).await.as_deref(), Some(OURS), "copied");
+
+    // Only new content from someone who may edit does.
+    let editor = w.sharee(&after, "editor").await;
+    let blob = w.blob(&editor, &xmp("Rewritten", false));
+    let path = format!(
+        "/api/files/v1/files/{}/content",
+        local(sent.as_str().unwrap())
+    );
+    let rewritten = w.call(&editor, "PUT", &path, json!({ "blob": blob }));
+    assert_eq!(rewritten.status, 200, "{}", rewritten.text);
+    assert_eq!(w.caption(after.asset).await.as_deref(), Some("Rewritten"));
+    w.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_may_edit_the_folder_gets_ahead_and_a_viewer_does_not() {
+    let w = World::new().await;
+    let ours = xmp(OURS, true);
+
+    let own = w.album().await;
+    w.dav(&own, "IMG_1.HEIC.xmp", ours.as_bytes());
+    w.dav(&own, "IMG_1.xmp", xmp("On my computer", false).as_bytes());
+    assert_eq!(
+        w.caption(own.asset).await.as_deref(),
+        Some("On my computer")
+    );
+
+    let shared = w.album().await;
+    w.dav(&shared, "IMG_1.HEIC.xmp", ours.as_bytes());
+    let viewer = w.sharee(&shared, "viewer").await;
+    let refused = w.create(&viewer, &shared, "IMG_1.xmp", &xmp(THEIRS, false));
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert_eq!(w.caption(shared.asset).await.as_deref(), Some(OURS));
+    let editor = w.sharee(&shared, "editor").await;
+    let made = w.create(&editor, &shared, "IMG_1.xmp", &xmp("An editor", false));
+    assert_eq!(made.status, 201, "{}", made.text);
+    assert_eq!(w.caption(shared.asset).await.as_deref(), Some("An editor"));
+    w.f.stop().await;
+}
