@@ -521,3 +521,236 @@ fn many_zones_cost_as_little_as_one() {
         started.elapsed()
     );
 }
+
+/// A zone that only the file knows, with the clocks of Berlin.
+fn own_zone(source: &str) -> String {
+    let zone = "BEGIN:VTIMEZONE\nTZID:Mein Berlin\nBEGIN:STANDARD\nDTSTART:19701025T030000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\nEND:STANDARD\nBEGIN:DAYLIGHT\nDTSTART:19700329T020000\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0200\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3\nEND:DAYLIGHT\nEND:VTIMEZONE\n";
+    let begin = "VERSION:2.0\r\n";
+    source.replacen(begin, &format!("{begin}{}", zone.replace('\n', "\r\n")), 1)
+}
+
+#[test]
+fn a_day_in_the_spring_gap_of_an_own_zone_can_be_changed() {
+    let source = own_zone(&event(
+        "DTSTART;TZID=Mein Berlin:20270321T023000\nRRULE:FREQ=WEEKLY;COUNT=3",
+        &[],
+    ));
+    let id = "2027-03-28T01:30:00Z";
+    let others = ["2027-03-21T01:30:00+00:00", "2027-04-04T00:30:00+00:00"];
+    let left = delete_day(&source, id, now()).unwrap().unwrap();
+    assert_eq!(starts(&left, "UTC"), others);
+    let edit = times("2027-03-28T12:00:00", "2027-03-28T13:00:00", "Mein Berlin");
+    let moved = change(&source, Some(id), now(), &edit).unwrap();
+    let expected = [others[0], "2027-03-28T10:00:00+00:00", others[1]];
+    assert_eq!(starts(&moved, "UTC"), expected);
+    // Another program names that day in UTC.
+    let named = source.replace("COUNT=3\r\n", "COUNT=3\r\nEXDATE:20270328T013000Z\r\n");
+    assert_eq!(starts(&named, "UTC"), others);
+}
+
+#[test]
+fn a_changed_day_in_an_own_zone_ends_by_its_clocks() {
+    let source = own_zone(&event(
+        "DTSTART;TZID=Mein Berlin:20270320T200000\nDTEND;TZID=Mein Berlin:20270320T210000\nRRULE:FREQ=WEEKLY;COUNT=3",
+        &[
+            "RECURRENCE-ID;TZID=Mein Berlin:20270327T200000\nDTSTART;TZID=Mein Berlin:20270327T220000\nDTEND;TZID=Mein Berlin:20270328T060000",
+        ],
+    ));
+    let day = &days_in(&source, "Europe/Berlin")[1];
+    assert_eq!(day.2, "2027-03-28T06:00:00+02:00");
+}
+
+/// The list takes a last date without a time as midnight, so an edit does the same.
+#[test]
+fn a_last_date_without_a_time_is_read_as_the_list_reads_it() {
+    for (start, zone) in [
+        (
+            "DTSTART;TZID=Europe/Berlin:20270326T",
+            Some("Europe/Berlin"),
+        ),
+        (
+            "DTSTART;TZID=America/New_York:20270326T",
+            Some("America/New_York"),
+        ),
+        ("DTSTART:20270326T", None),
+    ] {
+        for (time, count) in [("180000", 3), ("000000", 4)] {
+            let source = event(
+                &format!("{start}{time}\nRRULE:FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20270625"),
+                &[],
+            );
+            let ask = zone.unwrap_or("Europe/Berlin");
+            assert_eq!(starts(&source, ask).len(), count, "{start}{time}");
+            let edit = Change {
+                start: Point::time("2027-03-26T19:00:00", zone),
+                end: Point::time("2027-03-26T19:00:00", zone),
+                ..Change::default()
+            };
+            let changed = change(&source, None, now(), &edit).unwrap();
+            assert_eq!(starts(&changed, ask).len(), count, "{changed}");
+        }
+    }
+    let weekly = event(
+        "DTSTART;TZID=Europe/Berlin:20270305T180000\nRRULE:FREQ=WEEKLY;UNTIL=20270319",
+        &[],
+    );
+    let Repeat::By(rule) = details(&weekly, None).unwrap().fields.repeat else {
+        panic!()
+    };
+    assert_eq!(rule.end, End::On(day("2027-03-18").unwrap()));
+}
+
+#[test]
+fn a_day_without_a_zone_keeps_its_name_in_the_spring_gap() {
+    let source = event(
+        "DTSTART:20270327T023000\nDURATION:PT26H\nRRULE:FREQ=DAILY;COUNT=3",
+        &[],
+    );
+    let id = "2027-03-28T02:30:00";
+    for zone in ["Europe/Berlin", "UTC"] {
+        assert_eq!(days_in(&source, zone)[1].0.as_deref(), Some(id), "{zone}");
+    }
+    let left = delete_day(&source, id, now()).unwrap().unwrap();
+    assert_eq!(days_in(&left, "Europe/Berlin").len(), 2);
+    let changed = change(&source, Some(id), now(), &title()).unwrap();
+    assert_eq!(
+        when(&changed, "Europe/Berlin"),
+        when(&source, "Europe/Berlin")
+    );
+    assert_eq!(changed.matches("DURATION:PT26H").count(), 2);
+}
+
+/// Numbers that look random and are the same in every run (xorshift).
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % sides
+    }
+
+    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+        let at = usize::try_from(self.roll(from.len() as u64)).unwrap();
+        from[at]
+    }
+}
+
+/// An event around a clock change, as some program could have written it.
+fn thrown(dice: &mut Dice) -> String {
+    let zone = dice.pick(&[
+        ";TZID=Europe/Berlin",
+        ";TZID=Mein Berlin",
+        ";TZID=America/New_York",
+        "Z",
+        "",
+        ";VALUE=DATE",
+    ]);
+    let (param, utc) = if zone == "Z" { ("", "Z") } else { (zone, "") };
+    let date = dice.pick(&[
+        "20270326", "20270327", "20270312", "20271029", "20271030", "20271105",
+    ]);
+    let time = if zone == ";VALUE=DATE" {
+        String::new()
+    } else {
+        format!("T{:02}{}00", dice.roll(24), dice.pick(&["00", "30"]))
+    };
+    let length = if time.is_empty() {
+        dice.pick(&["", "DURATION:P2D\n"])
+    } else {
+        dice.pick(&[
+            "",
+            "DURATION:PT30M\n",
+            "DURATION:PT5H\n",
+            "DURATION:PT26H\n",
+            "DURATION:P1D\n",
+            "DURATION:P1DT2H\n",
+        ])
+    };
+    let rule = dice.pick(&[
+        "FREQ=DAILY;COUNT=5",
+        "FREQ=DAILY;INTERVAL=2;COUNT=4",
+        "FREQ=WEEKLY;COUNT=3",
+        "FREQ=DAILY;BYDAY=SA,SU,MO;COUNT=4",
+        "FREQ=WEEKLY;UNTIL=20271107",
+    ]);
+    let lines = format!("DTSTART{param}:{date}{time}{utc}\n{length}RRULE:{rule}");
+    // Sometimes the first day has moved, and says which one it is in one of several ways.
+    let name = match dice.roll(6) {
+        0 if zone != "Z" => format!("RECURRENCE-ID{param}:{date}{time}{utc}"),
+        1 => format!("RECURRENCE-ID;VALUE=DATE:{date}"),
+        2 if !time.is_empty() && zone != "Z" => format!("RECURRENCE-ID:{date}{time}"),
+        _ => String::new(),
+    };
+    let moved = dice.pick(&[
+        "DTSTART:20270327T220000Z\nDURATION:PT8H",
+        "DTSTART;TZID=America/New_York:20271030T220000\nDTEND;TZID=America/New_York:20271031T060000",
+    ]);
+    let moved = format!("{name}\n{moved}");
+    let changed = [moved.as_str()];
+    let source = event(&lines, if name.is_empty() { &[] } else { &changed });
+    if zone == ";TZID=Mein Berlin" {
+        own_zone(&source)
+    } else {
+        source
+    }
+}
+
+/// Whatever is thrown, only the named day changes.
+#[test]
+fn edits_of_random_events_keep_the_other_days() {
+    const ZONES: [&str; 2] = ["Europe/Berlin", "America/New_York"];
+    let mut dice = Dice(0x5EED_2027);
+    for _ in 0..250 {
+        let source = thrown(&mut dice);
+        let before = ZONES.map(|zone| when(&source, zone));
+        let ids: Vec<_> = days_in(&source, "UTC")
+            .into_iter()
+            .map(|day| day.0)
+            .collect();
+        assert!(!ids.is_empty(), "{source}");
+        let id = ids[usize::try_from(dice.roll(ids.len() as u64)).unwrap()].clone();
+        for day in [None, id.as_deref()] {
+            let changed = change(&source, day, now(), &title())
+                .unwrap_or_else(|refusal| panic!("{day:?} {refusal:?} {source}"));
+            assert_eq!(
+                ZONES.map(|zone| when(&changed, zone)),
+                before,
+                "{day:?} {changed}"
+            );
+        }
+        // Later on the same date, no day comes or goes.
+        let fields = details(&source, None).unwrap().fields;
+        let later = |point: &Point| match point {
+            Point::Time(clock, zone) => Some(Point::Time(
+                clock.checked_add(jiff::Span::new().minutes(20)).ok()?,
+                zone.clone(),
+            )),
+            Point::Day(_) => None,
+        };
+        let edit = Change {
+            start: later(&fields.start),
+            end: later(&fields.end),
+            ..Change::default()
+        };
+        match change(&source, None, now(), &edit) {
+            Ok(moved) => {
+                let count = |source: &str| days_in(source, "UTC").len();
+                assert_eq!(count(&moved), before[0].len(), "{moved}");
+            }
+            Err(Refusal::ChangedDays(1)) => {}
+            // A short event can end in the hour that a clock skips.
+            Err(refusal) => assert_eq!(faults(&refusal), ["end"], "{source}"),
+        }
+        let left = delete_day(&source, id.as_deref().unwrap(), now()).unwrap();
+        for (zone, mut expected) in ZONES.into_iter().zip(before) {
+            expected.retain(|day| day.0 != id);
+            let left = left
+                .as_deref()
+                .map(|left| when(left, zone))
+                .unwrap_or_default();
+            assert_eq!(left, expected, "{id:?} {source}");
+        }
+    }
+}

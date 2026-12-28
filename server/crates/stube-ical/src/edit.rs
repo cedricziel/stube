@@ -224,8 +224,8 @@ struct Day {
     /// When it happens.
     start: Point,
     end: Point,
-    /// How long it lasts, when its end is a time that the clock shows twice.
-    length: Option<SignedDuration>,
+    /// The line that says how long it lasts, when its end does not say it for every clock.
+    length: Option<String>,
 }
 
 struct File<'a> {
@@ -561,13 +561,20 @@ impl<'a> File<'a> {
         };
         let end = self.moment(found.end, &end).ok_or(Refusal::Unreadable)?;
         let length = match (found.start, found.end, &end) {
-            (Moment::Time(from), Moment::Time(to), Point::Time(clock, Some(_)))
-                if self.instant(&end, clock.time()) != Some(to) =>
+            (Moment::Time(from), Moment::Time(to), Point::Time(clock, zone))
+                if from < to
+                    && (zone.is_none() || self.instant(&end, clock.time()) != Some(to)) =>
             {
-                Some(from.duration_until(to))
+                Some(length_line(from.duration_until(to)))
             }
             _ => None,
         };
+        // As written, a length is also right for a day that has other clocks.
+        let written = self.parts[part]
+            .first("DURATION")
+            .filter(|_| part == main)
+            .map(|line| line.text.to_string());
+        let length = written.or(length);
         Ok(Day {
             part,
             hidden: Vec::new(),
@@ -714,7 +721,8 @@ impl<'a> File<'a> {
         }
         // The lines of the series are about its first day.
         if (moved || !day.own) && faults.is_empty() {
-            let copied = (!day.own).then_some((&day.original, day.length.filter(|_| !moved)));
+            let length = day.length.as_deref().filter(|_| !moved);
+            let copied = (!day.own).then_some((&day.original, length));
             faults.extend(self.edit_times(&mut edits, part, &new, copied).err());
         }
         if !faults.is_empty() {
@@ -837,14 +845,14 @@ impl<'a> File<'a> {
         Some(lines)
     }
 
-    /// Writes start and end. For a new changed day, also which one it is and its length
-    /// when no clock can tell its end.
+    /// Writes start and end. For a new changed day, also which one it is, and its
+    /// length instead of an end that clocks can read in two ways.
     fn edit_times(
         &self,
         edits: &mut Edits,
         part: &Part<'_>,
         new: &Fields,
-        copied: Option<(&Point, Option<SignedDuration>)>,
+        copied: Option<(&Point, Option<&str>)>,
     ) -> Result<(), Fault> {
         let mut lines = Vec::new();
         let original = copied.map(|(original, _)| original);
@@ -854,7 +862,7 @@ impl<'a> File<'a> {
         lines.extend(original.map(|day| time_line("RECURRENCE-ID", day)));
         match copied.and_then(|(_, length)| length) {
             Some(length) => {
-                lines.extend([time_line("DTSTART", &new.start), length_line(length)]);
+                lines.extend([time_line("DTSTART", &new.start), length.to_owned()]);
             }
             None => lines.extend(time_lines(&new.start, &new.end)),
         }

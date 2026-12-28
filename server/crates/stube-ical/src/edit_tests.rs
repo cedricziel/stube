@@ -204,7 +204,7 @@ fn moves_one_day_with_its_alarm() {
     let changed = change(&source, Some(day), now(), &edit).unwrap();
     let (gone, new) = differences(&source, &changed);
     assert_eq!(gone, [""; 0]);
-    let expected = "BEGIN:VEVENT|UID:one|SUMMARY:One|RECURRENCE-ID:20270312T200000Z|DTSTART:20270312T200000Z|DTEND:20270312T220000Z|LOCATION:|X-PHONE;X-A=\"b;c\":kept\\,as it is|BEGIN:VALARM|ACTION:DISPLAY|TRIGGER:-PT15M|DESCRIPTION:One|END:VALARM|END:VEVENT";
+    let expected = "BEGIN:VEVENT|UID:one|SUMMARY:One|RECURRENCE-ID:20270312T200000Z|DTSTART:20270312T200000Z|DURATION:PT2H|LOCATION:|X-PHONE;X-A=\"b;c\":kept\\,as it is|BEGIN:VALARM|ACTION:DISPLAY|TRIGGER:-PT15M|DESCRIPTION:One|END:VALARM|END:VEVENT";
     assert_eq!(new.join("|"), expected);
     // The day has no place now, and the other one has.
     let places: Vec<_> = days(&changed).into_iter().map(|day| day.1).collect();

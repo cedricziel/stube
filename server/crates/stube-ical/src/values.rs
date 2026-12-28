@@ -187,7 +187,8 @@ fn last(value: &str, start: &Point, local: &dyn Fn(Timestamp) -> Option<DateTime
         return value.get(..8)?.parse().ok();
     };
     let clock: DateTime = match (value.len(), value.strip_suffix('Z')) {
-        (8, None) => value.parse::<Date>().ok()?.at(23, 59, 59, 0),
+        // RFC 5545 wants a time here. Without one it is midnight, as the list of days reads it.
+        (8, None) => value.parse::<Date>().ok()?.at(0, 0, 0, 0),
         (15, None) => value.parse().ok()?,
         (16, Some(clock)) => local(
             jiff::tz::Offset::UTC

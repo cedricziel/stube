@@ -189,6 +189,7 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 - **WHEN** a member moves an event with a `custom` repeat to another date without choosing a new repeat
 - **THEN** the answer is 400 `urn:stube:problem:validation` at `/repeat`, and the event stays
 - **AND** a new time or time zone on the same date keeps every date of the event, the last one included
+- **AND** an `UNTIL` that is a date beside a start with a time counts as midnight of that date, in the list of days and in an edit
 - **AND** when the rule itself names times of the day, or repeats more often than daily, a new time gets the same 400
 
 #### Scenario: A last date after the weekday moved
@@ -205,6 +206,7 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 
 - **WHEN** a stored event names a changed day by its date alone, without a time zone, or twice
 - **THEN** the day is listed once, in every time zone, and a change or deletion reaches the day that is listed
+- **AND** the same holds for a day whose time a clock skips in spring, also when only the event defines its time zone or it has none
 
 #### Scenario: One day that stands for all later ones
 
