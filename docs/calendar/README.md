@@ -342,8 +342,9 @@ What you add to the household's calendar stays when you leave. Nobody can read y
 calendar then, not even the owner of the household or you. It is kept for 30 days: if you
 join the same household again in that time, it is yours as before. Connect your phone again,
 because old app passwords do not work any more. After 30 days it is deleted. To take your
-events with you, open **Settings → My data** on the web before you leave and choose
-**Export my data**.
+events with you, [save the calendar as a file](../calendar-import.md#save-a-calendar-from-stube)
+before you leave. To take everything that is yours, open **Settings → My data** on the web and
+choose **Export my data**.
 
 A guest keeps the private calendar that they had as a member, and does not see the
 household's calendar.
@@ -361,7 +362,7 @@ If you added Calendar or Contacts of this household to the device by hand before
 those accounts from the device first. Otherwise you see everything twice.
 
 1. On the device itself, open **Calendar** in Hub or on the web in Safari. Choose
-   **Connect a phone** and then **Set up this device**. Hub continues in your default
+   **More actions**, then **Connect a phone** and **Set up this device**. Hub continues in your default
    browser, which must be Safari.
 2. Check the device name and the apps. Calendar and Contacts are both selected. The server may
    ask for a new sign-in first. If the name is already connected, the setup replaces that
@@ -385,7 +386,7 @@ knows. Check that the server address in it is yours. Photos and Files are not pa
 the setup: they have their own Stube apps.
 
 To set up a phone or tablet from a computer, open **Calendar** on the web there, choose
-**Connect a phone** and then **Set up another device**. Name the device and choose
+**More actions**, then **Connect a phone** and **Set up another device**. Name the device and choose
 **Show code**. Scan the code with the device's camera, open it in Safari and go on with
 step 3. The code works once and for 10 minutes. Do not show it to anyone else, because it
 connects a device to your account.
@@ -395,8 +396,8 @@ connects a device to your account.
 No one has tried this on a real device yet. Android needs an extra app: install **DAVx5**
 first.
 
-1. On the phone, open **Calendar** in Hub or on the web. Choose **Connect a phone** and then
-   **Set up this device**, or scan the code from **Set up another device**.
+1. On the phone, open **Calendar** in Hub or on the web. Choose **More actions**, then
+   **Connect a phone** and **Set up this device**, or scan the code from **Set up another device**.
 2. Check that the account on the next page is yours, and choose **Continue with DAVx5**.
 3. Choose **Open DAVx5**. The server, username and password are filled in. Finish adding
    the account there. Then select **Private** and **Household** under CalDAV and under
@@ -419,8 +420,8 @@ downloaded stays until the profile is removed.
 
 ### Connect by hand
 
-1. Open **Calendar** on the web or in Hub and choose **Connect a phone**. The
-   page shows the server address, which ends in `/dav/calendar/`, and the
+1. Open **Calendar** on the web or in Hub. Choose **More actions**, then
+   **Connect a phone**. The page shows the server address, which ends in `/dav/calendar/`, and the
    username.
 2. Choose **Create app password** and name the phone. The password opens
    Calendar only and is shown once. The server may ask for a new sign-in first.

@@ -131,6 +131,10 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
           animations: "disabled",
         });
       await shoot("month");
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Save Household as a file" }).waitFor();
+      await shoot("actions");
+      await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Football practice" }).click();
       await page.getByRole("dialog").waitFor();
       await shoot("which");

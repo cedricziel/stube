@@ -1,6 +1,6 @@
 ---
 title: Move a calendar in
-description: Bring all events of another calendar into Stube with one file.
+description: Bring all events of another calendar into Stube with one file, or save yours as one.
 slug: calendar-import
 ---
 
@@ -60,6 +60,25 @@ and does not open any address in the file.
   years.
 - **This is not a calendar file:** check that the file ends in .ics and that it is not a .zip.
 - **Stube is reading other calendar files:** wait a moment and choose **Try again**.
+
+## Save a calendar from Stube
+
+You can take your events out in the same way, to keep a copy or to move to another
+calendar.
+
+1. Open **Calendar** on the web or in Hub.
+2. Choose **More actions** (the button with three dots), then **Save Private as a file** or
+   **Save Household as a file**.
+3. In Hub, choose where the file goes. On the web, your browser downloads it.
+
+The file ends in .ics and holds every event of that calendar with its days, changes, reminders
+and time zones. Other calendars can import it, and so can Stube. Anyone who has the file can
+read it, also the events of your private calendar.
+
+If a program says that the end of the file is missing, the download was cut off. Save the
+calendar again.
+
+## See the events on your phone
 
 To see the events on your phone, [connect it to Stube](calendar/README.md#connect-a-phone).
 Remove the old calendar from the phone afterwards, or you see every event twice.

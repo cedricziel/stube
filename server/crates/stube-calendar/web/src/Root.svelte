@@ -6,6 +6,7 @@
     Checkbox,
     Dialog,
     IconButton,
+    MenuButton,
     ProblemView,
     Spinner,
   } from "@stube/ui";
@@ -35,6 +36,8 @@
     weekStart,
     type Occurrence,
   } from "./month.ts";
+  import { save } from "./save.ts";
+
   let { ctx }: { ctx: ModuleContext } = $props();
 
   const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -185,6 +188,13 @@
           { kind: "error" },
         );
       });
+  }
+
+  let saving = $state(false);
+  async function saveFile(place: Calendar) {
+    saving = true;
+    await save(ctx, place);
+    saving = false;
   }
 
   function choose(day: string) {
@@ -368,9 +378,6 @@
       </div>
       <div class="actions">
         {#if !problem}
-          <Button variant="quiet" onclick={connectPhone}>
-            Connect a phone
-          </Button>
           <span data-import>
             <Button
               variant="quiet"
@@ -385,6 +392,23 @@
         {/if}
         <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
         {#if !problem}
+          <MenuButton
+            label="More actions"
+            icon="more"
+            items={[
+              {
+                id: "connect",
+                label: "Connect a phone",
+                onselect: connectPhone,
+              },
+              ...(places ?? []).map((place) => ({
+                id: place.kind,
+                label: `Save ${names[place.kind]} as a file`,
+                disabled: saving,
+                onselect: () => void saveFile(place),
+              })),
+            ]}
+          />
           <span data-new>
             <Button
               variant="primary"

@@ -358,15 +358,13 @@ final class WebModuleMount extends ChangeNotifier {
       isCurrent: () => _live(run),
       onAuthenticationFailure: endAccount,
     );
-    Future<Stream<List<int>>> Function(String) opener({
-      bool archive = false,
-      String Function(String id)? path,
-    }) => sessionContentOpener(
+    Future<Stream<List<int>>> Function(String) opener(
+      String Function(String id) path,
+    ) => sessionContentOpener(
       session,
       httpClient: httpClient,
       isCurrent: current,
       onAuthenticationFailure: endAccount,
-      archive: archive,
       path: path,
     );
     final dialog = saveDialog;
@@ -374,10 +372,11 @@ final class WebModuleMount extends ChangeNotifier {
         ? null
         : ObjectSaver(
             resolve: resolve,
-            openContent: opener(),
-            openArchive: opener(archive: true),
-            openContacts: opener(
-              path: (id) => '/api/contacts/v1/books/$id/export',
+            openContent: opener((id) => '/api/files/v1/files/$id/content'),
+            openArchive: opener((id) => '/api/files/v1/folders/$id/archive'),
+            openContacts: opener((id) => '/api/contacts/v1/books/$id/export'),
+            openCalendar: opener(
+              (id) => '/api/calendar/v1/calendars/$id/export',
             ),
             dialog: dialog,
             isCurrent: current,

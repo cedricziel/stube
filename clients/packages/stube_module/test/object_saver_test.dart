@@ -132,6 +132,35 @@ void main() {
     );
   });
 
+  test('saves_a_calendar_file', () async {
+    const id = 'stube:calendar:calendar:$_uuid';
+    found = [
+      const ObjectRef(
+        id: id,
+        type: 'calendar/calendar',
+        title: 'Private calendar',
+      ),
+    ];
+    await expectLater(saver().save(id), throwsA(isA<ObjectNotSavable>()));
+
+    final saved = await ObjectSaver(
+      resolve: (ids) async => found,
+      openContent: (id) async => throw StateError('not a Files object'),
+      openCalendar: (id) async {
+        contentAsked.add(id);
+        return Stream.value(utf8.encode('BEGIN:VCALENDAR'));
+      },
+      dialog: dialog,
+      isCurrent: () => current,
+    ).save(id);
+
+    expect(saved, isTrue);
+    expect(contentAsked, [_uuid]);
+    expect(dialog.saved.single.name, 'Private calendar.ics');
+    expect(dialog.saved.single.body, 'BEGIN:VCALENDAR');
+    expectNoScratchLeft();
+  });
+
   test('cancel_saves_nothing_and_cleans_up', () async {
     dialog.answer = false;
 
