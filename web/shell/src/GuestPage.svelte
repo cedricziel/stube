@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Grant } from "./share/redeem.ts";
+  // Part of the page: a part fetched later can fail on a weak signal for good.
+  import View from "./share/View.svelte";
   import Submission from "./Submission.svelte";
 
   let { initial }: { initial: string } = $props();
@@ -22,9 +24,7 @@
 {#if secret !== undefined}
   {#key secret}
     {#if view}
-      {#await import("./share/View.svelte") then { default: View }}
-        <View {secret} {...view} />
-      {/await}
+      <View {secret} {...view} />
     {:else}
       <Submission
         {secret}

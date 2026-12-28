@@ -23,12 +23,22 @@ Lets a person without an account open a share link: a chrome-less page at `/s/` 
 #### Scenario: Too many attempts
 
 - **WHEN** the redeem answers 429 with problem type `urn:stube:problem:rate-limited` and `Retry-After: 600`
-- **THEN** the form is disabled and the page says to try again in 10 minutes
+- **THEN** the form is disabled and the page says to try again in 10 minutes, counting down as they pass
 
 #### Scenario: Revoked link
 
 - **WHEN** the redeem answers 404 with problem type `urn:stube:problem:not-found`
 - **THEN** the page says the link does not work and to ask the sender for a new one, and mounts nothing
+
+#### Scenario: Weak signal
+
+- **WHEN** the module's bundle does not load
+- **THEN** the page says to check the connection, and "Try again" loads it anew
+
+#### Scenario: Closed
+
+- **WHEN** the module closes its window
+- **THEN** the page says the tab can be closed and redeems no more
 
 #### Scenario: Reload
 
