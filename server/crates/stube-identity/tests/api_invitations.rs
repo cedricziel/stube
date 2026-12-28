@@ -8,8 +8,10 @@ pub mod common;
 
 use common::Fixture;
 use common::api::{Api, Response};
-use http::{Method, StatusCode};
+use http::{Method, StatusCode, header};
 use serde_json::{Value, json};
+use stube_identity::api::STEP_UP_MAX_AGE;
+use stube_sdk::principal::ClientId;
 use stube_sdk::{AccountId, HouseholdId, Principal, Role};
 
 const SCOPES: [&str; 3] = ["openid", "core:read", "core:write"];
@@ -175,6 +177,44 @@ async fn only_owners_invite_admins_and_members_cannot_invite() {
         let pointer = refused.body["errors"][0]["pointer"].as_str().unwrap();
         assert!(body.get(&pointer[1..]).is_some(), "{body}: {pointer}");
     }
+}
+
+/// An owner or admin link outlives the sign-in that made it, so a stolen access
+/// token must not be enough to make one.
+#[tokio::test]
+async fn owner_and_admin_invitations_need_a_recent_sign_in() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    let late = STEP_UP_MAX_AGE + time::Duration::seconds(1);
+    let stale = f.signed_in_ago(owner.clone(), late);
+    for role in ["owner", "admin"] {
+        let refused = invite(&api, &stale, json!({ "role": role })).await;
+        assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{role}");
+        assert_eq!(refused.problem(), "urn:stube:problem:step-up-required");
+        let challenge = refused.headers[header::WWW_AUTHENTICATE].to_str().unwrap();
+        assert!(challenge.contains("max_age=600"), "{challenge}");
+        // Another app's token is refused however recent its sign-in is.
+        let other = owner.clone().with_client_id(ClientId::new("cl_other"));
+        let refused = invite(&api, &other, json!({ "role": role })).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{role}");
+    }
+    let listed = api.get(&owner, "/household/invitations").await;
+    assert_eq!(listed.body["items"], json!([]));
+
+    // Those who may not grant the role are not asked to sign in for it.
+    let admin = f.signed_in_ago(home.as_(&f, home.admin, Role::Admin), late);
+    let refused = invite(&api, &admin, json!({"role": "owner"})).await;
+    assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+
+    for role in ["member", "guest"] {
+        let created = invite(&api, &stale, json!({ "role": role })).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.text);
+    }
+    let recent = f.signed_in_ago(owner, STEP_UP_MAX_AGE);
+    let created = invite(&api, &recent, json!({"role": "owner"})).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text);
 }
 
 #[tokio::test]

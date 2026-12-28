@@ -248,6 +248,12 @@ impl Fixture {
         principal
     }
 
+    /// `principal` as it stands `age` after its sign-in.
+    #[must_use]
+    pub fn signed_in_ago(&self, principal: Principal, age: time::Duration) -> Principal {
+        principal.with_auth_time(self.now() - age)
+    }
+
     /// The fixture clock's time.
     #[must_use]
     pub fn now(&self) -> OffsetDateTime {

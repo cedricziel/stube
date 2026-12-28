@@ -233,6 +233,13 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 - [x] 37.1 An account, its membership, the use of the invitation and a first password or passkey are saved in one transaction, or none; prove with `tests/invite_join.rs`.
 - [x] 37.2 The invite page takes the first passkey, or password and code, before the account exists, and counts guesses sent by POST against the address; prove with `tests/invite_page.rs` (`visitor_adds_a_password_and_joins_at_once`, `visitor_adds_a_passkey_and_joins_at_once`, `leaving_the_page_or_a_wrong_code_keeps_the_invitation_and_the_name`, `taken_username_is_409_and_creates_nothing`, `guessing_links_by_post_is_rate_limited_too`) and `tests/invite_join.rs` (a link that dies during set-up, one new-member event, a sign-up ceremony that works once, expires and adds nothing to an account).
 
+## 40. Lasting access needs a recent sign-in
+
+A stolen access token must not be enough to make an owner or admin invitation, or a service account secret, that outlives the sign-in.
+
+- [x] 40.1 Creating an owner or admin invitation, creating a service account and rotating its secret need step-up; prove with `tests/api_invitations.rs::owner_and_admin_invitations_need_a_recent_sign_in` and `tests/api_service_accounts.rs::secrets_need_a_recent_sign_in`
+- [x] 40.2 Web Admin asks for the sign-in in its own dialog and then shows the link, or keeps the form when the person cancels; prove with `web/shell/test/browser/invitation-step-up.test.ts`
+
 ## 38. Recovery link from web Admin
 
 An administrator can let a locked-out person back in without a terminal on the server.

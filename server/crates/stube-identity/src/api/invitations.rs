@@ -1,6 +1,7 @@
 //! `/household/invitations` and `/invitations/accept` (the `accounts` spec,
 //! "Invitations"). Owners and admins hold `manage_members`; inviting an
-//! owner or admin also needs `manage_owners` (design.md §11).
+//! owner or admin also needs `manage_owners` (design.md §11) and step-up: such
+//! a link outlives the sign-in that made it.
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -98,6 +99,7 @@ async fn create(
     let new: NewInvitation = json(&body)?;
     if matches!(new.role, Role::Owner | Role::Admin) {
         authorize(&ctx, &principal, "manage_owners").await?;
+        handle.get()?.stepped_up(&principal).await?;
     }
     let days = new.expires_in_days.unwrap_or(DEFAULT_VALIDITY_DAYS);
     let max_uses = new.max_uses.unwrap_or(1);
