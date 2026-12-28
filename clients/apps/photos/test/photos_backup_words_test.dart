@@ -23,6 +23,24 @@ void main() {
     expect(deviceWord(TargetPlatform.android), 'tablet');
   });
 
+  test('an_android_phone_is_not_sent_to_apples_photos_app', () {
+    expect(
+      photosBackupFailureReason(
+        'read-failed',
+        resource: 'video',
+        platform: TargetPlatform.android,
+      ),
+      'Your phone couldn’t read this video. Check that it opens on your phone, '
+      'then retry.',
+    );
+  });
+
+  test('a_row_left_for_the_next_run_speaks_of_itself_alone', () {
+    const hold = PhotosBackupHold.systemFull;
+    expect(hold.itemLabel, 'Goes with the next backup');
+    expect(hold.message, 'More items go with the next backup');
+  });
+
   test('a_failed_item_says_what_happened_to_its_kind', () {
     String reason(String? code, String resource) => photosBackupFailureReason(
       code,

@@ -1019,7 +1019,7 @@ void main() {
       expect(find.text('Couldn’t back up · 2'), findsOneWidget);
       expect(
         find.text(
-          'Your phone couldn’t read this photo. Open it once in Photos, then retry.',
+          'Your phone couldn’t read this photo. Check that it opens on your phone, then retry.',
         ),
         findsOneWidget,
       );

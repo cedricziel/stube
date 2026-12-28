@@ -530,9 +530,13 @@ String photosBackupFailureReason(
     _ => 'photo',
   };
   return switch (code) {
+    // "Photos" is Apple's app: on Android it could be read as ours.
     'read-failed' =>
-      'Your ${deviceWord(platform)} couldn’t read this $kind. '
-          'Open it once in Photos, then retry.',
+      (platform ?? defaultTargetPlatform) == TargetPlatform.android
+          ? 'Your ${deviceWord(platform)} couldn’t read this $kind. Check that '
+                'it opens on your ${deviceWord(platform)}, then retry.'
+          : 'Your ${deviceWord(platform)} couldn’t read this $kind. '
+                'Open it once in Photos, then retry.',
     'source-changed' => 'This $kind changed while it was being sent.',
     'digest-mismatch' =>
       'This $kind arrived damaged, so Stube did not keep it.',

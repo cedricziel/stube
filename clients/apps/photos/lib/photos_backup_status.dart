@@ -87,6 +87,7 @@ enum PhotosBackupHold {
     'system-full',
     'More items go with the next backup',
     needsPerson: false,
+    shortMessage: 'Goes with the next backup',
   ),
 
   /// The item had a problem and is tried again by itself.
@@ -151,8 +152,9 @@ enum PhotosBackupHold {
   /// Images are not read, because Android would hand them out without their location.
   waitingForLocation(
     'waiting-for-location',
-    'Your photos wait until you allow access to their location: allow '
-        '“Photos and videos” in Settings. Then press “Back up now”.',
+    'Your photos wait until you allow access to their location: open '
+        'Settings and allow Stube Photos to use your photos and their '
+        'location. Then press “Back up now”.',
     needsPerson: true,
     shortMessage: 'Waits until you allow access to its location',
   ),

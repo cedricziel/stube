@@ -198,8 +198,7 @@ void main() {
       expect(find.text('Stube was restored.'), findsOneWidget);
       expect(
         find.text(
-          '3 items are gone from Stube and Stube can’t find them on this '
-          'phone.',
+          '3 items are gone from Stube and couldn’t be found on this phone.',
         ),
         findsOneWidget,
       );
@@ -229,7 +228,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.textContaining('can’t find'), findsNothing);
+      expect(find.textContaining('couldn’t be found'), findsNothing);
     });
 
     testWidgets('a_dismissed_check_says_nothing', (tester) async {
@@ -708,8 +707,9 @@ void main() {
 
       expect(
         find.text(
-          'Your photos wait until you allow access to their location: allow '
-          '“Photos and videos” in Settings. Then press “Back up now”.',
+          'Your photos wait until you allow access to their location: open '
+          'Settings and allow Stube Photos to use your photos and their '
+          'location. Then press “Back up now”.',
         ),
         findsOneWidget,
       );
@@ -1014,7 +1014,7 @@ void main() {
         PhotosBackupFailedItem(
           id: 'f$i',
           name: 'IMG_$i.HEIC',
-          reason: 'Your phone couldn’t read this photo. Open it once in Photos, then retry.',
+          reason: 'Your phone couldn’t read this photo. Check that it opens on your phone, then retry.',
         ),
     ];
 
@@ -1692,7 +1692,7 @@ void main() {
               PhotosBackupFailedItem(
                 id: 'f$i',
                 name: 'Photo $i',
-                reason: 'Your phone couldn’t read this photo. Open it once in Photos, then retry.',
+                reason: 'Your phone couldn’t read this photo. Check that it opens on your phone, then retry.',
               ),
           ],
         ),

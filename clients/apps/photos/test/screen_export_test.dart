@@ -783,7 +783,7 @@ Widget _backupLeft(String screen) => MaterialApp(
           PhotosBackupFailedItem(
             id: 'a',
             name: 'Video, 8 Jun 2026',
-            reason: 'Your phone couldn’t read this video. Open it once in Photos, then retry.',
+            reason: 'Your phone couldn’t read this video. Check that it opens on your phone, then retry.',
           ),
           PhotosBackupFailedItem(
             id: 'b',

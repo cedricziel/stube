@@ -919,8 +919,7 @@ class _Restored extends StatelessWidget {
         limited
             ? '${gone(lost)}. Stube can’t see all your photos, so it can’t send '
                   '${lost == 1 ? 'it' : 'them'} again.'
-            : '${gone(lost)} and Stube can’t find '
-                  '${lost == 1 ? 'it' : 'them'} on this ${deviceWord()}.',
+            : '${gone(lost)} and couldn’t be found on this ${deviceWord()}.',
       if (left > 0)
         '${gone(left)} and ${left == 1 ? 'is' : 'are'} not part of what is '
             'backed up now.',
