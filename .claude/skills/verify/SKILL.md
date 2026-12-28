@@ -417,6 +417,8 @@ for action in retry cancel; do
     "http://127.0.0.1:$port/api/v1/jobs/$job_id/$action" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# An address may make 60 requests without a sign-in in 12 seconds. Start a new budget.
+sleep 12
 # Correcting a task needs a signed-in member.
 for path in shopping chores; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT -H 'content-type: application/json' -d '{}' \
@@ -432,11 +434,14 @@ for call in 'DELETE shopping/0190aa00-0000-7000-8000-000000000001?revision=1' \
     "http://127.0.0.1:$port/api/tasks/v1/${call#* }" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# A whole contact needs a signed-in member.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/contacts/v1/cards/nobody.vcf" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
 
-For Contacts changes, run `cargo test -p stube --test contacts` against the throwaway test database. This checks the shared directory alongside CardDAV, including guest denial through REST and MCP.
+For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read` against the throwaway test database. This checks the shared directory alongside CardDAV, including guest denial through REST and MCP.
 
 ## Verify Flutter iOS builds
 

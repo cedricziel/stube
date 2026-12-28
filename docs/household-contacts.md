@@ -87,12 +87,12 @@ No device combination has been verified yet.
 
 This experimental profile uses vCard 3.0 with UID, FN and N. Each resource
 holds one card up to 1 MiB, including an embedded photo. A book holds up to
-2,000 cards. Clients must use conditional writes, simple resource names and
+10,000 cards. Clients must use conditional writes, simple resource names and
 full ETag listings. Addressbook-multiget accepts up to 100 absolute paths and
 returns up to 16 MiB of whole cards per request, answering 507 for each card
 beyond that so it can be asked for again. Clients requiring addressbook-query, incremental sync or vCard 4.0
 may fail. Keep the source contacts until you have checked the export.
 
 The synthetic gateway test runs with
-`cargo test -p stube --test contacts`. It exercises two
+`cargo test -p stube --test contacts --test contacts_read`. It exercises two
 accounts and membership removal. The phone steps above remain a separate check.

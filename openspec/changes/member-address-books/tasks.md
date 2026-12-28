@@ -11,9 +11,9 @@ About 480 lines. An assistant can answer "what is her address?". Unblocks group 
 
 Requires: member-calendars group 1 ("Accept ordinary events from a phone")
 
-- [ ] 1.1 Start with `reads_every_field_of_phone_cards`, over synthetic samples in the shape of common phones, and `keeps_group_cards_out_of_the_list`. Add the helper crate `stube-vcard` on `calcard-next` and `stube-content-lines`, and move the parser there.
-- [ ] 1.2 Start with `card_details_parity`, `guest_gets_no_details` and `foreign_household_card_is_not_found`. Add `GET /cards/{name}` and `contacts_get_card`.
-- [ ] 1.3 Start with `lists_older_cards_before_they_have_a_summary`, `finds_a_second_number_and_an_email` and `list_does_not_read_photos`. Add the `summary` column, its daily job, `q` and larger pages.
+- [x] 1.1 Start with `reads_every_field_of_phone_cards`, over synthetic samples in the shape of common phones, and `keeps_group_cards_out_of_the_list`. Add the helper crate `stube-vcard` on `stube-content-lines`, and move the parser there.
+- [x] 1.2 Start with `card_details_parity`, `guest_gets_no_details` and `foreign_household_card_is_not_found`. Add `GET /cards/{name}` and `contacts_get_card`.
+- [x] 1.3 Start with `lists_older_cards_before_they_have_a_summary`, `finds_a_second_number_and_an_email` and `list_does_not_read_photos`. Add the `summary` column, which the first list fills for older cards, `q`, larger pages and room for 10,000 contacts.
 
 ## 2. See the whole contact
 
@@ -85,7 +85,7 @@ About 480 lines. A person decides who sees a contact, and can change their mind.
 
 About 490 lines. Unblocks the import screen; an assistant can already import small files.
 
-- [ ] 11.1 Start with `converts_other_versions_and_keeps_every_property`, `fills_a_missing_name_and_says_so`, `card_without_uid_is_imported_once` and `bounds_cards_lines_and_time`.
+- [ ] 11.1 Start with `converts_other_versions_and_keeps_every_property` with `calcard-next`, `fills_a_missing_name_and_says_so`, `card_without_uid_is_imported_once` and `bounds_cards_lines_and_time`.
 - [ ] 11.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_book_is_refused_before_reading` and `standing_approval_cannot_import`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
 
 ## 12. Move an address book in and out

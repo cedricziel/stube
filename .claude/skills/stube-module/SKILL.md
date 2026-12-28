@@ -74,7 +74,7 @@ To tell a person something, declare `notify` (contract 1.24), contribute a `Noti
 12. **Errors** are `Problem`s: core slugs, or `Problem::module("<module>", "<slug>", status, title)`, which renders as `urn:stube:problem:<module>:<slug>`.
 
 The default server build registers CardDAV at `/dav/contacts/`. The public well-known redirect gives only that location. Require household edit access even for discovery under the mount. Contacts accepts one explicitly selected vCard per resource. Keep the original bytes for export and validate the envelope before writing. Never enumerate a phone’s other accounts or log card contents.
-Use GET /api/contacts/v1/cards and contacts_list_cards to read formatted names and first numbers. Both use Book::open and sealed cursors. Keep vCard extensions and photos out of this projection.
+Use GET /api/contacts/v1/cards and contacts_list_cards to list and search contacts from the `summary` column, without reading cards or photos. Write it with every card. GET /cards/{name} and contacts_get_card return one whole contact through `stube-vcard`, which reads fields from the stored lines. All use Book::open.
 Expose /contacts/cards through ClientSurface and the same embedded module on web and in Hub. Clear names, numbers and search input when access ends.
 Create via POST /cards or contacts_create_card. PUT /cards/phone and contacts_update_phone require the current revision. Preserve other vCard fields and require approval for overwrites. Recheck access on replay.
 
