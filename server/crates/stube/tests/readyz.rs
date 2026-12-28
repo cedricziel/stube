@@ -60,6 +60,53 @@ async fn not_ready_while_migrating() {
     });
 }
 
+/// A new subscriber starts at the newest event. A server that is ready before its
+/// subscribers are registered would never deliver what a person did in between.
+#[tokio::test(flavor = "multi_thread")]
+async fn not_ready_before_event_subscribers_are_registered() {
+    let db = TestDb::new().await.unwrap();
+    let migrations = [stube_db::core_migrations(), stube_jobs::migrations()];
+    stube_db::migrate::migrate(db.db(), &migrations)
+        .await
+        .unwrap();
+    // Registration waits for this lock; nothing before it in the startup does.
+    let mut lock = db.db().pool().begin().await.unwrap();
+    sqlx::query("LOCK TABLE core.event_subscriptions IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let _server = spawn(&addr, Some(db.url()), "30s");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted \
+             AND relation = 'core.event_subscriptions'::regclass)",
+        )
+        .fetch_one(db.db().pool())
+        .await
+        .unwrap();
+        if waiting {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the server never registered its subscribers"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    // Long enough for a server that does not wait for the registration to become ready.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let pending = get(&addr, "/readyz").unwrap();
+    assert_eq!(status(&pending), "503", "{pending}");
+    lock.rollback().await.unwrap();
+    wait_for(&addr, "/readyz", Duration::from_secs(60), |r| {
+        status(r) == "200"
+    });
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn not_ready_when_database_stops() {
     let db = TestDb::new().await.unwrap();
