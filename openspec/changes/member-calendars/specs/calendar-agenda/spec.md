@@ -53,4 +53,14 @@ local time. They SHALL name who can see an event before it is saved.
 
 - **WHEN** access is denied during refresh or save with 403 urn:stube:problem:forbidden
 - **THEN** the client clears all events and shows the problem
-- **AND** a stale write with 412 urn:stube:problem:precondition-failed requires refresh before replacing the newer revision
+- **AND** after a stale write with 412 urn:stube:problem:precondition-failed the form shows the newer event and lists what the member had entered, and nothing is saved until they save again
+
+#### Scenario: Open a repeating event
+
+- **WHEN** a member chooses a day of a repeating event on web or in Hub
+- **THEN** they choose between that day and all days before the form opens, and changing or deleting acts on that choice only
+
+#### Scenario: An event the form cannot say in full
+
+- **WHEN** a member opens an event with a rule that the form cannot show, a reminder, or fields that cannot be read
+- **THEN** the form names the rule and the reminder as kept, sends only what the member changed, and offers only deletion when the fields cannot be read

@@ -165,7 +165,7 @@ test("retries the same save", async () => {
     expect(view.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
   await again();
-  await view.findByText("Choir", { selector: "strong" });
+  await view.findByText("Choir", { selector: "button" });
   expect(fake.sent).toHaveLength(3);
   expect(fake.sent[1]).toEqual(fake.sent[0]);
   expect(fake.sent[2]).toEqual(fake.sent[0]);

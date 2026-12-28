@@ -30,7 +30,7 @@ function household() {
 
 test("marks today and lists its events", async () => {
   const view = household().open();
-  await view.findByText("Zahnärztin", { selector: "strong" });
+  await view.findByText("Zahnärztin", { selector: "button" });
   expect(view.getByRole("heading", { level: 2 }).textContent).toBe(
     "March 2027",
   );
@@ -56,7 +56,7 @@ test("marks today and lists its events", async () => {
 test("moves by month and back to Today", async () => {
   const fake = household();
   const view = fake.open();
-  await view.findByText("Zahnärztin", { selector: "strong" });
+  await view.findByText("Zahnärztin", { selector: "button" });
   expect(fake.asked[0]?.get("from")).toBe("2027-03-01");
   expect(fake.asked[0]?.get("to")).toBe("2027-04-05");
   await fireEvent.click(view.getByRole("button", { name: "Next month" }));
@@ -69,7 +69,7 @@ test("moves by month and back to Today", async () => {
   await fireEvent.click(view.getByRole("button", { name: "Previous month" }));
   await view.findByRole("button", { name: /17 February 2027, no events/ });
   await fireEvent.click(view.getByRole("button", { name: "Today" }));
-  await view.findByText("Zahnärztin", { selector: "strong" });
+  await view.findByText("Zahnärztin", { selector: "button" });
 });
 
 test("reads every page of a busy month", async () => {
@@ -79,7 +79,7 @@ test("reads every page of a busy month", async () => {
     occurrence(`Lesson ${String(n)}`, "2027-03-17", "2027-03-18"),
   );
   const view = fake.open();
-  await view.findByText("Lesson 4", { selector: "strong" });
+  await view.findByText("Lesson 4", { selector: "button" });
   expect(fake.asked).toHaveLength(3);
   expect(
     view.getByRole("button", { name: /17 March.*today, 5 events/ }),
@@ -89,7 +89,7 @@ test("reads every page of a busy month", async () => {
 test("clears the month on denial", async () => {
   const fake = household();
   const view = fake.open();
-  await view.findByText("Zahnärztin", { selector: "strong" });
+  await view.findByText("Zahnärztin", { selector: "button" });
   fake.denied = 403;
   await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
   await view.findByText("Access revoked");
@@ -98,7 +98,7 @@ test("clears the month on denial", async () => {
   expect(view.queryByRole("button", { name: "New event" })).toBeNull();
   fake.denied = 0;
   await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
-  await view.findByText("Zahnärztin", { selector: "strong" });
+  await view.findByText("Zahnärztin", { selector: "button" });
 });
 
 test("says when events are missing or repeat too often", async () => {
@@ -123,7 +123,7 @@ test("says when events are missing or repeat too often", async () => {
 test("arrow keys move between days", async () => {
   const fake = household();
   const view = fake.open();
-  await view.findByText("Zahnärztin", { selector: "strong" });
+  await view.findByText("Zahnärztin", { selector: "button" });
   const focused = () => document.activeElement?.getAttribute("aria-label");
   view.getByRole("button", { current: "date" }).focus();
   for (const [key, day] of [
@@ -159,7 +159,7 @@ test.each([360, 1100])("fits %s pixels", async (width) => {
     ),
   );
   const view = fake.open();
-  await view.findByText("Zahnärztin", { selector: "strong" });
+  await view.findByText("Zahnärztin", { selector: "button" });
   await fireEvent.click(view.getByRole("button", { name: /18 March.*4 ev/ }));
   const section = view.container.querySelector("section");
   expect(section?.scrollWidth).toBe(section?.clientWidth);

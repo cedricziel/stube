@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button } from "@stube/ui";
+  import { Icon } from "@stube/ui";
   import { dateFormat, lastDay, type Occurrence } from "./month.ts";
 
   let {
@@ -7,15 +7,14 @@
     events,
     locale,
     zone,
-    move,
-    remove,
+    open,
   }: {
     day: string;
     events: Occurrence[];
     locale: string;
     zone: string;
-    move: (event: Occurrence) => void;
-    remove: (event: Occurrence) => void;
+    /** Opens an event to read, change or delete it. */
+    open: (event: Occurrence) => void;
   } = $props();
 
   const clock = $derived(
@@ -48,37 +47,22 @@
     {#each events as event, index (index)}
       {@const title = event.title || "Untitled"}
       <li>
-        <strong>{title}</strong>
+        <button
+          type="button"
+          data-event={`${event.id} ${event.recurrence_id ?? ""}`}
+          onclick={() => {
+            open(event);
+          }}
+        >
+          {title}
+        </button>
         <time datetime={event.start}>{when(event)}</time>
         {#if event.place}<span class="place">{event.place}</span>{/if}
         {#if event.changed}<span class="mark">Changed</span>
         {:else if event.repeats && !event.too_often}
           <span class="mark">Repeats</span>
         {/if}
-        <span class="actions">
-          {#if event.repeats && !event.all_day && !event.too_often}
-            <Button
-              variant="quiet"
-              size="sm"
-              aria-label={`Move ${title}, ${when(event)}`}
-              onclick={() => {
-                move(event);
-              }}
-            >
-              Move
-            </Button>
-          {/if}
-          <Button
-            variant="quiet"
-            size="sm"
-            aria-label={`Delete ${title}, ${when(event)}`}
-            onclick={() => {
-              remove(event);
-            }}
-          >
-            Delete
-          </Button>
-        </span>
+        <span class="opens"><Icon name="chevron-right" size="sm" /></span>
       </li>
     {/each}
   </ol>
@@ -97,6 +81,7 @@
     justify-items: start;
     gap: var(--space-1);
     padding-block: var(--space-3);
+    padding-inline-end: var(--space-6);
     border-top: 1px solid var(--line);
     overflow-wrap: anywhere;
   }
@@ -112,9 +97,40 @@
     color: var(--accent-ink);
     font: var(--type-label);
   }
-  .actions {
-    display: flex;
-    gap: var(--space-1);
-    margin-inline-start: calc(-1 * var(--space-3));
+  /* The whole row opens the event, and the title names it. */
+  li {
+    position: relative;
+  }
+  .opens {
+    position: absolute;
+    inset-block-start: var(--space-3);
+    inset-inline-end: 0;
+    color: var(--ink-muted);
+  }
+  li:hover {
+    background: var(--surface-hover);
+  }
+  button {
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: none;
+    color: var(--ink);
+    font: var(--type-label);
+    text-align: start;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  button::after {
+    position: absolute;
+    inset: 0;
+    content: "";
+  }
+  button:focus-visible {
+    outline: none;
+  }
+  button:focus-visible::after {
+    border-radius: var(--radius-xs);
+    box-shadow: var(--focus-ring);
   }
 </style>

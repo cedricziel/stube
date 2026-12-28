@@ -70,8 +70,8 @@ About 480 lines. A person can add any appointment without a phone.
 
 About 420 lines. A person can correct any event on web and in Hub.
 
-- [ ] 9.1 Start with "asks for this day or the whole series", "keeps a repeat it cannot show", "says how many changed days would be lost" and "shows the newer version after a conflict".
-- [ ] 9.2 Start with the Hub test "changes one day inside Hub". Remove `ical.js` and update the guide.
+- [x] 9.1 Start with "asks for this day or the whole series", "keeps a repeat it cannot show", "says how many changed days would be lost" and "shows the newer version after a conflict".
+- [x] 9.2 Start with the Hub test "changes one day inside Hub". Remove `ical.js` and update the guide.
 
 ## 10. A private calendar for each member
 

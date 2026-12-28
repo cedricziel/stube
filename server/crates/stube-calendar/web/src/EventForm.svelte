@@ -1,27 +1,29 @@
 <script lang="ts">
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, Checkbox, Select, TextField } from "@stube/ui";
+  import { Button, Checkbox, Dialog, Select, TextField } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
-  import { base, request } from "./agenda.ts";
+  import { base, path, read, request, type Opened } from "./api.ts";
+  import Delete from "./Delete.svelte";
   import {
+    changesOf,
     check,
-    chosenDays,
+    draftOf,
     emptyDraft,
     fieldsOf,
-    missingDates,
+    inWords,
     movedTo,
-    weekday,
-    weekdays,
+    type Draft,
     type Problems,
     type Result,
-    type Weekday,
   } from "./form.ts";
-  import { dateFormat, weekStart } from "./month.ts";
+  import { dateFormat } from "./month.ts";
+  import RepeatFields from "./RepeatFields.svelte";
 
   let {
     ctx,
     day,
     zone,
+    opened: first,
     done,
   }: {
     ctx: ModuleContext;
@@ -29,11 +31,18 @@
     day: string;
     /** The time zone of this device. */
     zone: string;
+    /** The event to change. Without it the form makes a new one. */
+    opened?: Opened | undefined;
     /** `saved` names the day to show, `denied` the problem that ended the access. */
     done: (result: Result, about?: string | ProblemError) => void;
   } = $props();
 
-  let draft = $state(untrack(() => emptyDraft(day, zone)));
+  let opened = $state.raw(untrack(() => first));
+  const draftNow = (): Draft =>
+    opened?.event ? draftOf(opened.event, zone) : emptyDraft(day, zone);
+  /** What the form showed first. Only what differs from it is sent. */
+  let before = $state.raw(untrack(draftNow));
+  let draft = $state(untrack(draftNow));
   let problems = $state.raw<Problems>({});
   /** The server's answer to a save that it refused. */
   let refused = $state.raw<ProblemError>();
@@ -41,26 +50,20 @@
   let sending = $state(false);
   let failed = $state(false);
   /** A request that may have arrived. It is only sent again as it was. */
-  let unconfirmed = $state.raw<RequestInit>();
+  let unconfirmed = $state.raw<{ path: string; init: RequestInit }>();
+  /** So many days that were changed one by one would be lost. */
+  let losing = $state(0);
+  let deleting = $state(false);
+  /** Someone else was faster. What this person had typed, in words. */
+  let newer = $state.raw<{ typed: [string, string][]; asked: string }>();
   let form = $state<HTMLFormElement>();
+  let heading = $state<HTMLElement>();
 
   const locale = $derived(ctx.session.locale);
   const locked = $derived(sending || unconfirmed !== undefined);
-  const repeats = $derived(
-    draft.repeat !== "never" && draft.repeat !== "custom",
-  );
-  const named = $derived(dateFormat(locale, { weekday: "long" }));
-  /** The days of the week, first the one that weeks start with here. */
-  const week = $derived.by(() => {
-    const first = (weekStart(locale) + 6) % 7;
-    return [...weekdays.slice(first), ...weekdays.slice(0, first)].map(
-      (value) => ({
-        value,
-        // 2027-03-01 is a Monday.
-        label: named(`2027-03-0${String(weekdays.indexOf(value) + 1)}`),
-      }),
-    );
-  });
+  /** One day of a repeating event is open. */
+  const one = $derived(opened?.repeats === true && opened.recurrence !== null);
+  const inFull = $derived(dateFormat(locale, { dateStyle: "full" }));
   const zones = $derived(
     [
       ...new Set([
@@ -73,27 +76,21 @@
       .sort()
       .map((value) => ({ value, label: value.replaceAll("_", " ") })),
   );
-  const units = {
-    daily: "days",
-    weekly: "weeks",
-    monthly: "months",
-    yearly: "years",
-  };
+  const zoneName = (zone: string | undefined) =>
+    zone ? `${zone.replaceAll("_", " ")} time` : "Local time everywhere";
 
   onMount(() => {
-    form?.querySelector("input")?.focus();
+    // An event is read first. The keyboard of a phone would cover it.
+    if (opened) heading?.focus();
+    else form?.querySelector("input")?.focus();
   });
-
-  function toggle(day: Weekday, chosen: boolean) {
-    const others = chosenDays(draft).filter((other) => other !== day);
-    draft.weekdays = chosen ? [...others, day] : others;
-  }
 
   /** Where the server says that something is wrong, by the field that shows it. */
   const pointers: Record<keyof Problems, string> = {
     title: "/title",
     start: "/start",
     end: "/end",
+    repeat: "/repeat",
     interval: "/repeat/interval",
     until: "/repeat/until",
     count: "/repeat/count",
@@ -126,52 +123,132 @@
     return items.find(({ kind }) => kind === "shared")?.id;
   }
 
-  async function save() {
+  const send = (path: string, method: string, body: object, etag?: string) => ({
+    path,
+    init: {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
+        ...(etag ? { "If-Match": etag } : {}),
+      },
+      body: JSON.stringify(body),
+    },
+  });
+
+  async function prepare(discard: boolean) {
+    if (!opened)
+      return send(base, "POST", {
+        calendar: await calendar(),
+        ...fieldsOf(draft),
+      });
+    return send(
+      path(opened),
+      "PATCH",
+      {
+        ...changesOf(before, draft),
+        ...(opened.recurrence === null
+          ? {}
+          : { recurrence_id: opened.recurrence }),
+        ...(discard ? { discard_changed_days: true } : {}),
+      },
+      opened.etag,
+    );
+  }
+
+  /** Shows the event as it is now, and what the person has to enter again. */
+  async function reload(asked: "saved" | "deleted") {
+    if (!opened) return;
+    const typed = inWords(changesOf(before, draft), locale);
+    opened = await read(ctx, opened);
+    before = draftNow();
+    draft = draftNow();
+    problems = {};
+    newer = { typed, asked };
+    await tick();
+    form?.querySelector<HTMLElement>('[role="alert"]')?.focus();
+  }
+
+  async function save(discard = false) {
     if (sending) return;
     failed = false;
     refused = undefined;
     if (!unconfirmed) {
-      problems = check(draft);
+      problems = check(draft, opened?.event ?? undefined);
       if (Object.keys(problems).length) return void showProblem();
-    }
-    sending = true;
-    let sent = unconfirmed;
-    try {
-      sent ??= {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
-        },
-        body: JSON.stringify({
-          calendar: await calendar(),
-          ...fieldsOf(draft),
-        }),
-      };
-      const init = sent;
-      unconfirmed = init;
-      await request(ctx, base, init);
-      done("saved", draft.startDay);
-    } catch (error) {
-      if (ctx.signal.aborted) return;
-      const status = error instanceof ProblemError ? error.status : 0;
-      if (error instanceof ProblemError && [401, 403, 404].includes(status))
-        done("denied", error);
-      else if (
-        error instanceof ProblemError &&
-        // A full calendar is an answer too. 409: the first request still runs.
-        ((status < 500 && status !== 409) || status === 507)
-      ) {
-        unconfirmed = undefined;
-        refusal(error);
-        void showProblem();
-      } else {
-        failed = true;
-        void showProblem();
+      if (opened && !Object.keys(changesOf(before, draft)).length) {
+        done("closed");
+        return;
       }
-    } finally {
-      sending = false;
     }
+    newer = undefined;
+    sending = true;
+    try {
+      const sent = unconfirmed ?? (await prepare(discard));
+      unconfirmed = sent;
+      await request(ctx, sent.path, sent.init);
+      // A series is shown where the person was. Its first day may be long ago.
+      done("saved", opened?.repeats && !one ? undefined : draft.startDay);
+    } catch (error) {
+      sending = false;
+      if (!ctx.signal.aborted) await answer(error);
+    }
+  }
+
+  async function answer(error: unknown) {
+    const problem = error instanceof ProblemError ? error : undefined;
+    const status = problem?.status ?? 0;
+    const lost = Number(problem?.extensions["changed_days"] ?? 0);
+    if (status === 404 && opened) done("gone");
+    else if (problem && [401, 403, 404].includes(status))
+      done("denied", problem);
+    else if (status === 409 && lost > 0) {
+      unconfirmed = undefined;
+      losing = lost;
+    } else if (status === 412) {
+      unconfirmed = undefined;
+      sending = true;
+      try {
+        await reload("saved");
+      } catch (error) {
+        // The draft stays, and the next save asks again.
+        const status = error instanceof ProblemError ? error.status : 0;
+        if ([401, 403, 404].includes(status)) await answer(error);
+        else {
+          failed = true;
+          void showProblem();
+        }
+      } finally {
+        sending = false;
+      }
+    } else if (
+      problem &&
+      // A full calendar is an answer too. 409: the first request still runs.
+      ((status < 500 && status !== 409) || status === 507)
+    ) {
+      unconfirmed = undefined;
+      refusal(problem);
+      void showProblem();
+    } else {
+      failed = true;
+      void showProblem();
+    }
+  }
+
+  async function deleted(
+    result: "cancelled" | "deleted" | "changed" | "denied",
+    denied?: ProblemError,
+  ) {
+    deleting = false;
+    if (ctx.signal.aborted || result === "cancelled") return;
+    if (denied) done("denied", denied);
+    else if (result === "deleted") done("deleted");
+    else
+      try {
+        await reload("deleted");
+      } catch (error) {
+        await answer(error);
+      }
   }
 </script>
 
@@ -184,200 +261,236 @@
     void save();
   }}
 >
-  <h2 id="event-form-title">New event</h2>
-  <fieldset disabled={locked}>
-    <TextField
-      label="Title"
-      bind:value={draft.title}
-      required
-      maxlength={255}
-      autocomplete="off"
-      error={problems.title}
-    />
-    <Checkbox label="All day" bind:checked={draft.allDay} disabled={locked} />
-    <div class="moment">
-      <TextField
-        label={draft.allDay ? "First day" : "Starts on"}
-        type="date"
-        min="1800-01-01"
-        max="2200-12-31"
-        required
-        bind:value={
-          () => draft.startDay,
-          (day) => (draft = movedTo(draft, day, draft.startTime))
-        }
-        error={problems.start}
-      />
-      {#if !draft.allDay}
-        <TextField
-          label="Starts at"
-          type="time"
-          required
-          bind:value={
-            () => draft.startTime,
-            (time) => (draft = movedTo(draft, draft.startDay, time))
-          }
-        />
-      {/if}
-    </div>
-    <div class="moment">
-      <TextField
-        label={draft.allDay ? "Last day" : "Ends on"}
-        type="date"
-        min="1800-01-01"
-        max="2200-12-31"
-        required
-        bind:value={draft.endDay}
-        error={problems.end}
-      />
-      {#if !draft.allDay}
-        <TextField
-          label="Ends at"
-          type="time"
-          required
-          bind:value={draft.endTime}
-        />
-      {/if}
-    </div>
-    {#if !draft.allDay}
-      {#if choosingZone}
-        <Select
-          label="Time zone"
-          options={zones}
-          disabled={locked}
-          bind:value={
-            () => draft.zone,
-            (zone) => {
-              draft.zone = zone;
-              draft.endZone = zone;
-            }
-          }
-        />
-      {:else}
-        <p class="zone">
-          <span>{(draft.zone ?? "Local time").replaceAll("_", " ")} time</span>
-          <Button
-            variant="quiet"
-            size="sm"
-            onclick={() => (choosingZone = true)}
-          >
-            Change time zone
-          </Button>
-        </p>
-      {/if}
+  <div class="about">
+    <h2 id="event-form-title" bind:this={heading} tabindex="-1">
+      {opened ? opened.title : "New event"}
+    </h2>
+    {#if opened && one}
+      <p class="scope">Only {inFull(opened.day)}</p>
+    {:else if opened?.repeats}
+      <p class="scope">
+        All days of this event. The dates are of the first one.
+      </p>
     {/if}
-    <Select
-      label="Repeats"
-      disabled={locked}
-      options={[
-        { value: "never", label: "Does not repeat" },
-        { value: "daily", label: "Every day" },
-        { value: "weekly", label: "Every week" },
-        { value: "monthly", label: "Every month" },
-        { value: "yearly", label: "Every year" },
-      ]}
-      bind:value={draft.repeat}
-    />
-    {#if repeats}
-      <div class="repeat">
+  </div>
+  {#if newer}
+    <div role="alert" class="newer" tabindex="-1">
+      <p>
+        Someone else changed this event in the meantime, so nothing was
+        {newer.asked}. This is the newer version.
+      </p>
+      {#if newer.typed.length}
+        <p>You had entered:</p>
+        <dl>
+          {#each newer.typed as [name, text] (name)}
+            <dt>{name}</dt>
+            <dd>{text}</dd>
+          {/each}
+        </dl>
+      {/if}
+    </div>
+  {/if}
+  {#if opened && !opened.event}
+    <p>
+      Stube cannot show the details of this event. Change it in the app that
+      made it. You can delete it here.
+    </p>
+  {:else}
+    <fieldset disabled={locked}>
+      <TextField
+        label="Title"
+        bind:value={draft.title}
+        required
+        maxlength={255}
+        autocomplete="off"
+        error={problems.title}
+      />
+      <Checkbox label="All day" bind:checked={draft.allDay} disabled={locked} />
+      <div class="moment">
         <TextField
-          label={`Every how many ${units[draft.repeat as keyof typeof units]}`}
-          inputmode="numeric"
-          bind:value={draft.interval}
-          error={problems.interval}
-          description={missingDates(draft)}
+          label={draft.allDay ? "First day" : "Starts on"}
+          type="date"
+          min="1800-01-01"
+          max="2200-12-31"
+          required
+          bind:value={
+            () => draft.startDay,
+            (day) => (draft = movedTo(draft, day, draft.startTime))
+          }
+          error={problems.start}
         />
-        {#if draft.repeat === "weekly"}
-          <fieldset class="week">
-            <legend>On these days</legend>
-            {#each week as { value, label } (value)}
-              {@const starts = value === weekday(draft.startDay)}
-              <Checkbox
-                {label}
-                checked={chosenDays(draft).includes(value)}
-                disabled={locked || starts}
-                onchange={(chosen: boolean) => {
-                  toggle(value, chosen);
-                }}
-              />
-            {/each}
-          </fieldset>
-        {/if}
-        <Select
-          label="Stops"
-          disabled={locked}
-          options={[
-            { value: "never", label: "Never" },
-            { value: "until", label: "After a date" },
-            { value: "count", label: "After a number of times" },
-          ]}
-          bind:value={draft.ends}
-        />
-        {#if draft.ends === "until"}
+        {#if !draft.allDay}
           <TextField
-            label="Last possible day"
-            type="date"
-            min={draft.startDay}
-            max="2200-12-31"
+            label="Starts at"
+            type="time"
             required
-            bind:value={draft.until}
-            error={problems.until}
-          />
-        {:else if draft.ends === "count"}
-          <TextField
-            label="How many times"
-            inputmode="numeric"
-            required
-            bind:value={draft.count}
-            error={problems.count}
+            bind:value={
+              () => draft.startTime,
+              (time) => (draft = movedTo(draft, draft.startDay, time))
+            }
           />
         {/if}
       </div>
-    {/if}
-    <TextField
-      label="Place"
-      bind:value={draft.location}
-      maxlength={1000}
-      autocomplete="off"
-    />
-    <TextField
-      label="Notes"
-      rows={4}
-      bind:value={draft.notes}
-      maxlength={20000}
-    />
-  </fieldset>
+      <div class="moment">
+        <TextField
+          label={draft.allDay ? "Last day" : "Ends on"}
+          type="date"
+          min="1800-01-01"
+          max="2200-12-31"
+          required
+          bind:value={draft.endDay}
+          error={problems.end}
+        />
+        {#if !draft.allDay}
+          <TextField
+            label="Ends at"
+            type="time"
+            required
+            bind:value={draft.endTime}
+          />
+        {/if}
+      </div>
+      {#if !draft.allDay}
+        {#if choosingZone}
+          <Select
+            label="Time zone"
+            options={zones}
+            disabled={locked}
+            bind:value={
+              () => draft.zone,
+              (zone) => {
+                draft.zone = zone;
+                draft.endZone = zone;
+              }
+            }
+          />
+        {:else}
+          <p class="zone">
+            <span>
+              {#if draft.zone === draft.endZone}
+                {zoneName(draft.zone)}
+              {:else}
+                Starts in {zoneName(draft.zone)}, ends in {zoneName(
+                  draft.endZone,
+                )}
+              {/if}
+            </span>
+            <Button
+              variant="quiet"
+              size="sm"
+              onclick={() => (choosingZone = true)}
+            >
+              Change time zone
+            </Button>
+          </p>
+        {/if}
+      {/if}
+      {#if !one && !opened?.recurrence}
+        <RepeatFields
+          bind:draft
+          {problems}
+          {locked}
+          {locale}
+          custom={before.repeat === "custom"}
+        />
+      {/if}
+      <TextField
+        label="Place"
+        bind:value={draft.location}
+        maxlength={1000}
+        autocomplete="off"
+      />
+      <TextField
+        label="Notes"
+        rows={4}
+        bind:value={draft.notes}
+        maxlength={20000}
+      />
+    </fieldset>
+  {/if}
   <div class="end">
     {#if refused !== undefined || failed}
       <p role="alert" class="failed" tabindex="-1">
         {#if refused}
           {refused.message}. {refused.detail ?? "Nothing was saved."}
         {:else if unconfirmed}
-          Could not confirm the save. The event may already be in the calendar.
-          Try again: it is added only once.
+          Could not confirm the save. {opened
+            ? "The change may already be in the calendar. Try again: it is made only once."
+            : "The event may already be in the calendar. Try again: it is added only once."}
         {:else}
           Could not save. Check your connection and try again.
         {/if}
+      </p>
+    {/if}
+    {#if opened?.has_reminder}
+      <p class="audience">
+        A phone or another app added a reminder. It stays as it is.
       </p>
     {/if}
     <p class="audience">
       Everyone in your household except guests can see and change this event.
     </p>
     <div class="actions">
-      <Button type="submit" variant="primary" loading={sending}>
-        {unconfirmed && !sending ? "Try again" : "Save"}
-      </Button>
+      {#if !opened || opened.event}
+        <Button type="submit" variant="primary" loading={sending}>
+          {unconfirmed && !sending ? "Try again" : "Save"}
+        </Button>
+      {/if}
       <Button
         disabled={sending}
         onclick={() => {
           done("closed");
         }}
       >
-        {unconfirmed && !sending ? "Close" : "Cancel"}
+        {(unconfirmed && !sending) || (opened && !opened.event)
+          ? "Close"
+          : "Cancel"}
       </Button>
+      {#if opened}
+        <span class="delete">
+          <Button
+            variant="quiet"
+            disabled={locked}
+            onclick={() => (deleting = true)}
+          >
+            {one ? "Delete this day" : "Delete event"}
+          </Button>
+        </span>
+      {/if}
     </div>
   </div>
 </form>
+{#if losing}
+  <Dialog
+    bind:open={
+      () => true,
+      (open) => {
+        if (!open) losing = 0;
+      }
+    }
+    title={losing === 1
+      ? "Lose 1 changed day?"
+      : `Lose ${String(losing)} changed days?`}
+    description={(losing === 1 ? "This day was" : "These days were") +
+      " changed, added or deleted one by one. The new start or repeat replaces that, for everyone in the household."}
+  >
+    {#snippet actions()}
+      <Button onclick={() => (losing = 0)}>Keep editing</Button>
+      <Button
+        variant="danger"
+        onclick={() => {
+          losing = 0;
+          void save(true);
+        }}
+      >
+        Save anyway
+      </Button>
+    {/snippet}
+  </Dialog>
+{/if}
+{#if deleting && opened}
+  <Delete {ctx} {opened} day={inFull(opened.day)} done={deleted} />
+{/if}
 
 <style>
   form {
@@ -392,6 +505,38 @@
   }
   h2 {
     font: var(--type-title);
+    overflow-wrap: anywhere;
+  }
+  h2:focus {
+    outline: none;
+  }
+  .about {
+    display: grid;
+    gap: var(--space-1);
+  }
+  .newer {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--warning-soft);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+  }
+  dt {
+    font: var(--type-label);
+  }
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+  .delete {
+    margin-inline-start: auto;
   }
   fieldset {
     display: grid;
@@ -415,24 +560,10 @@
     gap: var(--space-2);
   }
   .zone,
+  .scope,
   .audience {
     color: var(--ink-muted);
     font: var(--type-meta);
-  }
-  .repeat {
-    display: grid;
-    gap: var(--space-4);
-    padding-inline-start: var(--space-4);
-    border-inline-start: 2px solid var(--line);
-  }
-  .week {
-    grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
-    gap: var(--space-2);
-  }
-  legend {
-    margin-bottom: var(--space-1);
-    padding: 0;
-    font: var(--type-label);
   }
   .end {
     display: grid;
