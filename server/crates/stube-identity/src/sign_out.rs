@@ -108,25 +108,6 @@ pub(crate) async fn end_device_setups(
     Ok(())
 }
 
-/// Deletes `account`'s app passwords, of `household` only when given, and the
-/// device setup links that could still make one.
-pub(crate) async fn delete_app_passwords(
-    tx: &mut InstanceTx,
-    account: AccountId,
-    household: Option<HouseholdId>,
-) -> Result<(), sqlx::Error> {
-    end_device_setups(tx, account, household).await?;
-    sqlx::query(
-        "DELETE FROM core.app_passwords \
-         WHERE account_id = $1 AND ($2::uuid IS NULL OR household_id = $2)",
-    )
-    .bind(account)
-    .bind(household)
-    .execute(tx.conn())
-    .await?;
-    Ok(())
-}
-
 /// Deletes `account`'s app passwords and personal access tokens, of
 /// `household` only when given.
 pub(crate) async fn revoke_app_credentials(
@@ -134,14 +115,18 @@ pub(crate) async fn revoke_app_credentials(
     account: AccountId,
     household: Option<HouseholdId>,
 ) -> Result<(), sqlx::Error> {
-    delete_app_passwords(tx, account, household).await?;
-    sqlx::query(
+    end_device_setups(tx, account, household).await?;
+    for sql in [
+        "DELETE FROM core.app_passwords \
+         WHERE account_id = $1 AND ($2::uuid IS NULL OR household_id = $2)",
         "DELETE FROM core.personal_access_tokens \
          WHERE account_id = $1 AND ($2::uuid IS NULL OR household_id = $2)",
-    )
-    .bind(account)
-    .bind(household)
-    .execute(tx.conn())
-    .await?;
+    ] {
+        sqlx::query(sql)
+            .bind(account)
+            .bind(household)
+            .execute(tx.conn())
+            .await?;
+    }
     Ok(())
 }

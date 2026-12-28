@@ -81,7 +81,7 @@ void main() {
     await tap(tester, remove('Sam Reed'));
     expect(find.text('Remove Sam Reed from Flat?'), findsOneWidget);
     expect(
-      find.textContaining('app passwords for it are deleted'),
+      find.textContaining('app passwords and access tokens for it are deleted'),
       findsOneWidget,
     );
     await tap(tester, find.text('Cancel'));
