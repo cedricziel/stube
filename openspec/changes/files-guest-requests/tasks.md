@@ -47,4 +47,5 @@
 
 - [x] 8.1 Add m_files.link_uploads. Start with `permanent_delete_revokes_share_links` (now also forgetting what the link delivered) and the module purge.
 - [x] 8.2 Start with the tests in `tests/sharing/streamed.rs` and `a_slow_body_goes_on_and_a_stalled_or_endless_one_ends`. Stream submissions up to 100 MiB, hold bytes on the way and recognise retries.
-- [ ] 8.3 Start with the page and Hub tests. Let the guest page and Hub send up to 100 MB, show progress within a file, wait out a busy link and keep focus.
+- [x] 8.3 Start with `waits out a busy link and carries on by itself` and `moves progress within a file, guards leaving and keeps focus`. Let the guest page send up to 100 MB.
+- [ ] 8.4 Start with the Hub tests. Let Hub send up to 100 MiB without holding extra copies or cutting off a slow upload, and update the guide.
