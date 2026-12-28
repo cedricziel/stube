@@ -118,6 +118,16 @@ class TasksApi {
         item: (json) => TaskList.fromJson(json as Map<String, dynamic>),
       );
 
+  /// renameShoppingItem
+  Future<ShoppingItem> renameShoppingItem({
+    required String id,
+    required RenameShoppingItem body,
+  }) => _client.put<ShoppingItem>(
+    '/api/tasks/v1/shopping/${id}',
+    body: body.toJson(),
+    decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// renameTaskList
   Future<TaskList> renameTaskList({
     required String id,

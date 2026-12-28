@@ -1,0 +1,42 @@
+# Tasks
+
+Requires: tasks-shopping group 3 ("Expose groceries over REST and MCP").
+
+Start each task with the named failing test. Land groups in order, one PR each. Server tests are in `server/crates/stube/tests/task_corrections.rs`.
+
+## 1. Rename an item over REST and MCP
+
+- [x] 1.1 `edit_item_parity` covers the new name, invalid input, stale revisions and missing IDs. Regenerate clients with make api-client.
+- [x] 1.2 `edit_denied_and_retried` covers guests, another household and replays with the same key.
+
+## 2. Edit a chore over REST and MCP
+
+- [ ] 2.1 `edit_chore_parity` covers the new values, invalid input, stale revisions and missing IDs, and proves completion moves the chore revision. Extend `edit_denied_and_retried`. Regenerate clients.
+
+## 3. Delete, undo and clear over REST and MCP
+
+- [ ] 3.1 `delete_and_undo_parity` and `clear_completed_and_undo` cover items, chores, position, stale revisions and repeated undo.
+- [ ] 3.2 `deletion_denied_and_retried` covers revoked access, another household and replays.
+- [ ] 3.3 `purge_removes_expired_deletions` covers the daily job and the 30-day limit on undo. Regenerate clients.
+
+## 4. Delete an empty list
+
+- [ ] 4.1 `delete_empty_list_parity`, `delete_list_refusals` and `undo_revives_list` cover every refusal, denial, retry and the revived list. Regenerate clients. Update the stube-module skill.
+
+## 5. Web
+
+- [ ] 5.1 `correct a task`, `delete and undo`, `clear completed` and `delete a list` in `web/test/corrections.test.ts` cover lost replies, conflicts, denial and axe. Update `docs/household-tasks.md`.
+
+## 6. Stube Hub
+
+- [ ] 6.1 `correct an item and a chore` and `delete, undo and clear` in `test/tasks_corrections_test.dart` cover lost replies, conflicts and denial.
+- [ ] 6.2 `delete a list` and `older server hides corrections` cover the refusal text and the hidden actions. Update `docs/household-tasks.md`.
+
+## 7. Search
+
+- [ ] 7.1 `tasks_are_searchable`, `search_follows_delete_and_undo`, `search_hides_tasks_from_guests` and `existing_tasks_are_indexed` in `server/crates/stube/tests/task_search.rs`.
+
+## 8. Search results in Hub
+
+- [ ] 8.1 `a task result opens its list` and `a shown list is replaced by the searched one` cover Hub search routing and revoked access.
+- [ ] 8.2 Run the focused checks, the verify skill and every applicable required CI check.

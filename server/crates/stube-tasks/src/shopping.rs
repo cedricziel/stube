@@ -59,13 +59,7 @@ impl Shopping {
         label: &str,
         list_id: Option<Uuid>,
     ) -> Result<Item, Problem> {
-        let label = label.trim();
-        if label.is_empty() || label.contains('\0') || label.chars().count() > 200 {
-            return Err(Problem::validation([FieldError::new(
-                "/label",
-                "Enter 1 to 200 characters without NUL.",
-            )]));
-        }
+        let label = valid_label(label)?;
         let list_id = crate::lists::membership(&mut self.0, list_id, "shopping").await?;
         let id = Uuid::now_v7();
         sqlx::query(
@@ -128,11 +122,60 @@ impl Shopping {
         })
     }
 
+    /// Renames the item for the revision the member saw.
+    ///
+    /// # Errors
+    /// Invalid labels fail validation. A newer revision conflicts.
+    pub(super) async fn rename(
+        &mut self,
+        id: Uuid,
+        label: &str,
+        revision: i64,
+    ) -> Result<Item, Problem> {
+        let label = valid_label(label)?;
+        let (checked, version): (bool, i64) =
+            sqlx::query_as("SELECT checked, revision FROM shopping_items WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(self.0.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?
+                .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        if version != revision {
+            return Err(Problem::core(CoreProblem::Conflict));
+        }
+        let revision = sqlx::query_scalar(
+            "UPDATE shopping_items SET label = $2, revision = core.next_version(revision),
+            updated_at = now() WHERE id = $1 RETURNING revision",
+        )
+        .bind(id)
+        .bind(label)
+        .fetch_one(self.0.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        Ok(Item {
+            id,
+            label: label.to_owned(),
+            checked,
+            revision,
+        })
+    }
+
     /// Returns the transaction for atomic reply storage and commit.
     #[must_use]
     pub fn into_transaction(self) -> HouseholdTx {
         self.0
     }
+}
+
+fn valid_label(label: &str) -> Result<&str, Problem> {
+    let label = label.trim();
+    if label.is_empty() || label.contains('\0') || label.chars().count() > 200 {
+        return Err(Problem::validation([FieldError::new(
+            "/label",
+            "Enter 1 to 200 characters without NUL.",
+        )]));
+    }
+    Ok(label)
 }
 
 /// Returns shopping entries in UUID order.
