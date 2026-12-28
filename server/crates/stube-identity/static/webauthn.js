@@ -1,6 +1,7 @@
 // Passkey sign-in for /login (button) and /login/password (autofill, where
 // the browser supports conditional mediation). Everything else on the
-// sign-in pages works without JavaScript.
+// sign-in pages works without JavaScript, so the pages are written for that and
+// this script rewords them where a passkey can be used.
 "use strict";
 
 (() => {
@@ -180,6 +181,21 @@
     }
   };
 
+  // Shows a passkey button as the page's main way, in words that name it.
+  const offerPasskey = (button) => {
+    button.hidden = false;
+    button.classList.add("primary");
+    for (const other of document.querySelectorAll("[data-yields-to-passkey]")) {
+      other.classList.remove("primary");
+    }
+    for (const element of document.querySelectorAll("[data-passkey-only]")) {
+      element.hidden = false;
+    }
+    for (const element of document.querySelectorAll("[data-passkey-text]")) {
+      element.textContent = element.dataset.passkeyText;
+    }
+  };
+
   document.addEventListener("DOMContentLoaded", async () => {
     if (!window.PublicKeyCredential) return;
     const registerButton = document.getElementById("passkey-register");
@@ -189,12 +205,12 @@
     }
     const signUpButton = document.getElementById("invite-passkey");
     if (signUpButton) {
-      signUpButton.hidden = false;
+      offerPasskey(signUpButton);
       signUpButton.addEventListener("click", () => signUp(signUpButton.dataset.action));
     }
     const button = document.getElementById("passkey-sign-in");
     if (button) {
-      button.hidden = false;
+      offerPasskey(button);
       button.addEventListener("click", () => signIn("optional"));
     }
     const autofill = document.querySelector('input[autocomplete~="webauthn"]');

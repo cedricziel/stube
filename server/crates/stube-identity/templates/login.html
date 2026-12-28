@@ -3,16 +3,16 @@
 {% block head %}{% if passkeys %}<script src="/static/webauthn.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <h1>Sign in</h1>
-<p class="intro">{% if passkeys %}Use your passkey, or continue with your username.{% else %}Enter your username to continue.{% endif %}</p>
+<p class="intro"{% if passkeys %} data-passkey-text="Use your passkey, or continue with your username."{% endif %}>Enter your username to continue.</p>
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
 <p id="passkey-error" class="error" role="alert" hidden></p>
-{% if passkeys %}<button type="button" id="passkey-sign-in" class="primary" hidden>Sign in with a passkey</button>{% endif %}
+{% if passkeys %}<button type="button" id="passkey-sign-in" hidden>Sign in with a passkey</button>{% endif %}
 {% for provider in providers %}<a class="button" href="{{ provider.href }}">Sign in with {{ provider.display_name }}</a>
 {% endfor %}<form method="get" action="/login/password">
 {% if !next.is_empty() %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
 <label for="username">Username</label>
 <input id="username" name="username" autocomplete="{% if passkeys %}username webauthn{% else %}username{% endif %}" autocapitalize="none" spellcheck="false" required>
-<button type="submit"{% if !passkeys %} class="primary"{% endif %}>Continue with password</button>
+<button type="submit" class="primary" data-yields-to-passkey>Continue with password</button>
 </form>
 <ul class="alternatives">
 <li><a href="{{ recovery_link }}">Use a recovery code</a></li>

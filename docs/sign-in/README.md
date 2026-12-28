@@ -6,4 +6,10 @@ The pages the server renders share one frame. The decision is in the [design reg
 | --- | --- | --- |
 | ![The sign-in page on a phone](login-phone.png) | ![The password page on a phone in the dark theme](password-phone-dark.png) | ![The recovery code page on a phone](recovery-phone.png) |
 
-The pictures show a throwaway server with made-up data. To take them again, run the server as the `verify` skill does and capture `/login`, `/login/password` and `/login/recovery` in a headless browser at 390 × 844.
+## Invitations
+
+A person who opens an invitation sees the household, their role and what happens next.
+
+![An invitation on a phone](invite-phone.png)
+
+The pictures show a throwaway server with made-up data. To take them again, run the server as the `verify` skill does and capture `/login`, `/login/password`, `/login/recovery` and an invitation link in a headless browser at 390 × 844.

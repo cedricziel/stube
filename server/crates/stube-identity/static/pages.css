@@ -87,6 +87,10 @@ section + section { border-top: 1px solid var(--line); }
 .notice { padding: var(--space-3); border-radius: var(--radius-sm); background: var(--accent-soft); }
 code { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .codes { font-size: 1.125rem; }
+.have-account { margin: calc(-1 * var(--space-4)) 0 0; text-align: center; color: var(--ink-muted); }
+.have-account a { display: inline-block; padding: var(--space-2); }
+.steps { margin: 0; padding-left: var(--space-6); }
+.steps li { margin-bottom: var(--space-2); }
 #copy-codes { width: 100%; }
 button:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 .warning {
