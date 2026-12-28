@@ -55,6 +55,8 @@ export interface LibraryExport {
 const MAX_JSON = 1024 * 1024;
 /** Exports cut names at 46 characters or a little more. */
 const CUT = 40;
+/** A picture's name shorter than this, with its extension, was not cut. */
+const PICTURE_CUT = 46;
 const SUPPLEMENT = "supplemental-metadata";
 const EDITED =
   "edited bearbeitet modifié modifiée editado editada modificato modificata bewerkt edytowane redigerad redigeret redigert muokattu upraveno 編集済み 已修改 수정됨".split(
@@ -64,6 +66,8 @@ const VIDEO = /\.(?:mp4|mov|mkv|webm|3gp|avi|m4v|mp|mpg|mpeg|wmv|mts|m2ts|flv|vo
 const OTHER_PHOTO = /\.(?:bmp|jp2|jxl|psd|svg|ico|srw|pef|x3f|nrw|raw|jfif|jpe)$/i;
 /** MP4 under another name. */
 const MP4 = /\.(?:m4v|mp)$/i;
+/** What a Mac adds to a ZIP for its own use: these look like pictures and details, but are neither. */
+const MAC = /(?:^|\/)(?:__MACOSX\/|\._[^/]*$)/;
 const NO_DETAILS = "No details found in the export";
 const BROKEN = "Its details could not be read";
 const NO_PICTURE = "No picture for these details. A part of the export may be missing.";
@@ -126,7 +130,8 @@ function time(value: unknown): number | null {
 }
 
 interface Json {
-  readonly source: Source;
+  /** Several when more than one part holds this path. */
+  readonly sources: readonly Source[];
   readonly folder: string;
   readonly name: string;
   readonly kind: "picture" | "folder" | "broken" | "none";
@@ -139,7 +144,7 @@ interface Json {
 async function readJson(source: Source, signal: AbortSignal): Promise<Json> {
   const [folder, name] = split(source.path);
   const base = {
-    source,
+    sources: [source],
     folder,
     name,
     title: "",
@@ -203,7 +208,8 @@ function jsonName(name: string): {
 }
 
 interface Media {
-  readonly source: Source;
+  /** Several when more than one part holds this path: one picture, told once. */
+  readonly sources: Source[];
   readonly name: string;
   readonly folder: string;
   readonly kind: ExportItem["kind"];
@@ -213,6 +219,59 @@ interface Media {
 }
 
 const key = (name: string, counter: string): string => `${counter}/${name}`;
+
+const ending = (name: string): string => {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot).toLowerCase().replace(".jpeg", ".jpg") : "";
+};
+const isMedia = (name: string): boolean =>
+  accepted({ name, type: "" }) || MP4.test(name) || VIDEO.test(name) || OTHER_PHOTO.test(name);
+
+/**
+ * Whether `title`, the full name of the picture before the export, can be `m`: the same name, or
+ * one that the export cut. It writes `_` for characters a file name may not have.
+ */
+function agrees(title: string, m: Media): "same" | "cut" | null {
+  const typed = isMedia(title);
+  if (typed && ending(title) !== ending(m.name)) return null;
+  const whole = Array.from(typed ? title.slice(0, title.lastIndexOf(".")) : title);
+  for (const stem of [m.parts.stem, m.name.slice(0, m.name.lastIndexOf("."))]) {
+    const held = Array.from(stem);
+    if (held.length > whole.length) continue;
+    if (!held.every((c, at) => c === whole[at] || (c === "_" && !/[A-Za-z0-9]/.test(whole[at] ?? "")))) continue;
+    if (held.length === whole.length) return "same";
+    if (m.name.length >= PICTURE_CUT) return "cut";
+  }
+  return null;
+}
+
+/** The details all of `others` share; null when they differ or one has none, so nothing is certain. */
+function shared(others: readonly Media[]): Json | null {
+  const [first, ...rest] = others.map((o) => o.json);
+  const told = (json: Json | null | undefined): string =>
+    JSON.stringify(json && [json.kind, json.details, json.trashed, json.archived]);
+  return first && rest.every((json) => json === first || told(json) === told(first)) ? first : null;
+}
+
+/** The same JSON file from several parts as one. The trash mark of any counts. */
+function merged(jsons: readonly Json[]): Json[] {
+  const byName = new Map<string, Json>();
+  for (const json of jsons) {
+    const held = byName.get(json.name);
+    if (!held) {
+      byName.set(json.name, json);
+      continue;
+    }
+    const base = held.kind === "broken" ? json : held;
+    byName.set(json.name, {
+      ...base,
+      sources: [...held.sources, ...json.sources],
+      trashed: held.trashed || json.trashed,
+      archived: held.archived || json.archived,
+    });
+  }
+  return [...byName.values()];
+}
 
 /** Gives every picture of one folder its JSON file, where that is certain. */
 function match(media: readonly Media[], jsons: readonly Json[]): void {
@@ -239,17 +298,23 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
     if (!hit) later.push(json);
     else hit.json ??= json;
   }
-  for (const json of later) {
-    const named = jsonName(json.name);
-    if (named.plain.length < CUT) continue;
-    let fits = (cut.get(key(named.plain.slice(0, CUT), named.counter)) ?? []).filter(
-      (m) => !m.json && (m.parts.plain.startsWith(named.plain) || named.plain.startsWith(m.parts.stem)),
-    );
-    if (fits.length > 1)
-      fits = fits.filter((m) => json.title === m.parts.plain || nameOf(json.title).stem === m.parts.stem);
-    const [only] = fits;
-    if (only && fits.length === 1) only.json = json;
-  }
+  // The names only say that they may belong together. The title inside decides, whole ones first.
+  const taken = new Set<Json>();
+  for (const how of ["same", "cut"] as const)
+    for (const json of later) {
+      const named = jsonName(json.name);
+      if (named.plain.length < CUT || taken.has(json)) continue;
+      const fits = (cut.get(key(named.plain.slice(0, CUT), named.counter)) ?? []).filter(
+        (m) =>
+          !m.json &&
+          (m.parts.plain.startsWith(named.plain) || named.plain.startsWith(m.parts.stem)) &&
+          (json.title === "" ? how === "cut" : agrees(json.title, m) === how),
+      );
+      const [only] = fits;
+      if (!only || fits.length > 1) continue;
+      only.json = json;
+      taken.add(json);
+    }
   for (const m of media) {
     if (m.json) continue;
     const { stem, counter } = m.parts;
@@ -257,14 +322,14 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
     const tail = stem.slice(dash + 1);
     const edited =
       dash > 0 && EDITED.some((word) => word === tail || (stem.length > CUT && tail !== "" && word.startsWith(tail)));
-    const original = edited ? stems.get(key(stem.slice(0, dash), counter))?.find((o) => o.json) : undefined;
+    let originals = edited ? (stems.get(key(stem.slice(0, dash), counter)) ?? []) : [];
+    for (const like of [(o: Media) => o.video === m.video, (o: Media) => ending(o.name) === ending(m.name)])
+      if (originals.some(like)) originals = originals.filter(like);
     // The video of a Live Photo: `IMG_1.MP4` with `IMG_1.HEIC`, `X.MP` with `X.MP.jpg`.
-    const still = m.video
-      ? [...(stems.get(key(stem, counter)) ?? []), ...(stems.get(key(m.name, "")) ?? [])].find(
-          (o) => !o.video && o.json,
-        )
-      : undefined;
-    m.json = original?.json ?? still?.json ?? null;
+    const stills = m.video
+      ? [...(stems.get(key(stem, counter)) ?? []), ...(stems.get(key(m.name, "")) ?? [])].filter((o) => !o.video)
+      : [];
+    m.json = shared(originals) ?? shared(stills);
   }
 }
 
@@ -281,22 +346,36 @@ export async function readExport(
   }));
   const media: Media[] = [];
   const details: Source[] = [];
+  const known = new Map<string, Media>();
   for (const source of selection.sources) {
     const [folder, name] = split(source.path);
-    const known = accepted({ name, type: "" }) || MP4.test(name);
+    if (MAC.test(source.path)) {
+      lines.push({ path: source.path, outcome: "other", note: null });
+      continue;
+    }
+    const shows = accepted({ name, type: "" }) || MP4.test(name);
     const video = VIDEO.test(name);
     if (/\.json$/i.test(name)) details.push(source);
-    else if (known || video || OTHER_PHOTO.test(name))
-      media.push({
-        source,
+    else if (isMedia(name)) {
+      // One path of one size is one picture, whichever parts hold it.
+      const at = `${String(source.size)}/${source.path}`;
+      const held = known.get(at);
+      if (held) {
+        held.sources.push(source);
+        continue;
+      }
+      const m: Media = {
+        sources: [source],
         name,
         folder,
-        kind: !known ? "other" : video ? "video" : "photo",
+        kind: !shows ? "other" : video ? "video" : "photo",
         video,
         parts: nameOf(name),
         json: null,
-      });
-    else lines.push({ path: source.path, outcome: "other", note: null });
+      };
+      known.set(at, m);
+      media.push(m);
+    } else lines.push({ path: source.path, outcome: "other", note: null });
   }
 
   const jsons: Json[] = [];
@@ -310,16 +389,28 @@ export async function readExport(
   };
   await Promise.all(Array.from({ length: 8 }, work));
   signal.throwIfAborted();
-  jsons.sort((a, b) => byPath(a.source.path, b.source.path));
-  media.sort((a, b) => byPath(a.source.path, b.source.path));
+  const pathOf = (one: Json | Media): string => one.sources[0]?.path ?? "";
+  const partOf = (json: Json): number => json.sources[0]?.part ?? 0;
+  jsons.sort((a, b) => byPath(pathOf(a), pathOf(b)) || partOf(a) - partOf(b));
+  media.sort((a, b) => byPath(pathOf(a), pathOf(b)));
 
   const mediaIn = byFolder(media);
   const jsonsIn = byFolder(jsons);
-  for (const [folder, held] of mediaIn)
+  for (const [folder, held] of mediaIn) {
+    const all = (jsonsIn.get(folder) ?? []).filter((json) => json.kind === "picture" || json.kind === "broken");
+    const times = new Map<string, number>();
+    for (const m of held) times.set(m.name, (times.get(m.name) ?? 0) + 1);
     match(
-      held,
-      (jsonsIn.get(folder) ?? []).filter((json) => json.kind === "picture" || json.kind === "broken"),
+      held.filter((m) => times.get(m.name) === 1),
+      merged(all),
     );
+    // Different pictures at one path: only the details in the same part are certainly theirs.
+    for (const m of held)
+      if (times.get(m.name) !== 1) {
+        const parts = new Set(m.sources.map((source) => source.part));
+        match([m], merged(all.filter((json) => parts.has(partOf(json)))));
+      }
+  }
 
   const inTrash = (folder: string): boolean => {
     const named = jsonsIn.get(folder)?.some((json) => json.kind === "folder") ?? false;
@@ -328,11 +419,7 @@ export async function readExport(
   const items: ExportItem[] = [];
   for (const m of media) {
     if (m.json?.trashed || inTrash(m.folder)) {
-      lines.push({
-        path: m.source.path,
-        outcome: "trash",
-        note: "In the trash",
-      });
+      for (const { path } of m.sources) lines.push({ path, outcome: "trash", note: "In the trash" });
       continue;
     }
     const note =
@@ -347,25 +434,26 @@ export async function readExport(
               : m.video && (m.json.details?.caption || m.json.details?.place)
                 ? "Photos does not show a video’s place or caption from the export yet. They are kept beside it."
                 : null;
-    items.push({
-      source: m.source,
-      name: m.name,
-      folder: m.folder,
-      kind: m.kind,
-      mediaType: MP4.test(m.name) ? "video/mp4" : null,
-      details: m.json?.details ?? null,
-      archived: m.json?.archived ?? false,
-      note,
-    });
+    for (const source of m.sources)
+      items.push({
+        source,
+        name: m.name,
+        folder: m.folder,
+        kind: m.kind,
+        mediaType: MP4.test(m.name) ? "video/mp4" : null,
+        details: m.json?.details ?? null,
+        archived: m.json?.archived ?? false,
+        note,
+      });
   }
 
-  const used = new Set(media.map((m) => m.json));
+  const used = new Set(media.flatMap((m) => m.json?.sources ?? []));
   for (const json of jsons)
     lines.push({
-      path: json.source.path,
+      path: pathOf(json),
       outcome: json.kind === "none" ? "other" : "details",
       note:
-        used.has(json) || json.kind === "folder" || json.kind === "none"
+        json.sources.some((source) => used.has(source)) || json.kind === "folder" || json.kind === "none"
           ? null
           : json.kind === "broken"
             ? "This file could not be read"
@@ -373,17 +461,29 @@ export async function readExport(
     });
 
   const titles = new Set<string>();
-  const albums: ExportAlbum[] = [];
   const folders = [...new Set(items.map((item) => item.folder))].sort(byPath);
-  for (const folder of folders) {
+  const albums = folders.flatMap((folder) => {
     const title = albumTitle(folder, jsonsIn.get(folder) ?? [], folders);
-    if (title === null) continue;
-    let unique = title;
-    for (let n = 2; titles.has(unique); n += 1) unique = `${title} (${String(n)})`;
-    titles.add(unique);
-    albums.push({ folder, title: unique });
-  }
-  return { items, albums, lines };
+    return title === null ? [] : [{ folder, title }];
+  });
+  // Titles that say which folder they are come first; only a second one of those is numbered here.
+  const first = new Set<ExportAlbum>();
+  for (const album of albums)
+    if (!titles.has(album.title)) {
+      titles.add(album.title);
+      first.add(album);
+    }
+  return {
+    items,
+    albums: albums.map((album) => {
+      if (first.has(album)) return album;
+      let title = album.title;
+      for (let n = 2; titles.has(title); n += 1) title = `${album.title} (${String(n)})`;
+      titles.add(title);
+      return { ...album, title };
+    }),
+    lines,
+  };
 }
 
 /** The title of the album `folder` stands for; null when it is none. */
@@ -398,7 +498,12 @@ function albumTitle(folder: string, jsons: readonly Json[], folders: readonly st
     .slice(0, MAX_TITLE - 10)
     .trim();
   if (title === "" || YEAR_ALBUM.test(title)) return null;
-  if (own) return title;
+  if (own) {
+    // Exports number the folders of albums with one title. The number does not depend on which parts
+    // were chosen, so an album keeps its title when they are imported one at a time.
+    const number = /\((\d+)\)$/.exec(name);
+    return number && !title.endsWith(number[0]) ? `${title} (${String(Number(number[1]) + 1)})` : title;
+  }
   const lower = name.toLowerCase();
   const container = folders.some((other) => other.startsWith(`${folder}/`));
   return container || YEAR.test(name) || ARCHIVE.has(lower) || TRASH.has(lower) ? null : title;

@@ -24,6 +24,7 @@ it("merges_parts", async () => {
   );
   expect(refused).toEqual([]);
   expect(sources.map((s) => s.path)).toEqual(["Export/Holiday/a.jpg", "Export/Holiday/a.jpg.json"]);
+  expect(sources.map((s) => s.part)).toEqual([1, 2]);
   expect(await (await sources[0]?.open(signal))?.text()).toBe("picture");
 });
 

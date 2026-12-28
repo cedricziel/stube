@@ -14,8 +14,9 @@ export const json = (title: string, more: object = {}): string =>
     ...more,
   });
 
-const source = (path: string, text = path): Source => ({
+const source = (path: string, text = path, part = 0): Source => ({
   path: path.normalize(),
+  part,
   size: text.length,
   modified: 0,
   open: () => Promise.resolve(new Blob([text])),
@@ -25,6 +26,16 @@ const read = (files: Readonly<Record<string, string | null>>): Promise<LibraryEx
   readExport(
     {
       sources: Object.entries(files).map(([path, text]) => source(path, text ?? path)),
+      refused: [],
+    },
+    signal,
+  );
+
+/** The same for ZIP parts, whose paths may repeat. */
+const readParts = (...parts: readonly Readonly<Record<string, string>>[]): Promise<LibraryExport> =>
+  readExport(
+    {
+      sources: parts.flatMap((files, part) => Object.entries(files).map(([path, text]) => source(path, text, part))),
       refused: [],
     },
     signal,
@@ -67,13 +78,44 @@ describe("details", () => {
     const long = "a_very_long_camera_name_that_goes_on_2019_0701";
     const found = await read({
       [`A/${long}x.jpg`]: null,
-      [`A/${long}.json`]: json("long"),
+      [`A/${long}.json`]: json(`${long}x.jpg`),
       "A/20190701_101010_HDR_PORTRAIT.jpg": null,
       "A/20190701_101010_HDR_PORTRAIT.jpg.supplemen.json": json("cut"),
       "A/dot.jpg": null,
       "A/dot.jpg..json": json("dot"),
     });
-    expect(Object.values(captions(found))).toEqual(["About cut", "About long", "About dot"]);
+    expect(Object.values(captions(found))).toEqual(["About cut", `About ${long}x.jpg`, "About dot"]);
+  });
+
+  it("a_cut_name_needs_the_title_to_agree", async () => {
+    const long = "a_very_long_camera_name_that_goes_on_2019_0701";
+    // The picture of these details is in a part that is missing.
+    const other = await read({
+      [`A/${long}x.jpg`]: null,
+      [`A/${long}.json`]: json(`${long}y.jpg`, { trashed: true }),
+    });
+    expect(other.items.map((i) => [i.name, i.note])).toEqual([[`${long}x.jpg`, "No details found in the export"]]);
+    expect(other.lines[0]?.note).toContain("No picture for these details");
+    const type = await read({
+      [`A/${long}x.png`]: null,
+      [`A/${long}.json`]: json(`${long}x.jpg`),
+    });
+    expect(type.items[0]?.details).toBeNull();
+    // Not cut: a short name with a longer title is another picture.
+    const short = await read({
+      "A/a_name_of_just_about_forty_characters_xyz.jpg": null,
+      "A/a_name_of_just_about_forty_characters_xy.json": json("a_name_of_just_about_forty_characters_xyzz.jpg"),
+    });
+    expect(short.items[0]?.details).toBeNull();
+  });
+
+  it("a_title_may_be_cut_and_have_characters_replaced", async () => {
+    const title = "Tom & Ann's “long” holiday: the first day at the lake.jpg";
+    const name = "Tom _ Ann_s _long_ holiday_ the first day at th.jpg";
+    const found = await read({ [`A/${name}`]: null, [`A/${name.slice(0, 46)}.json`]: json(title) });
+    expect(found.items[0]?.details?.caption).toBe(`About ${title}`);
+    const untitled = await read({ [`A/${name}`]: null, [`A/${name.slice(0, 46)}.json`]: json("") });
+    expect(untitled.items[0]?.details).not.toBeNull();
   });
 
   it("an_ambiguous_name_matches_nothing", async () => {
@@ -121,6 +163,22 @@ describe("details", () => {
       kind: "video",
       mediaType: "video/mp4",
     });
+  });
+
+  it("an_edited_copy_takes_the_details_of_its_own_original", async () => {
+    const both = {
+      "A/IMG_1.HEIC": null,
+      "A/IMG_1.HEIC.json": json("IMG_1.HEIC"),
+      "A/IMG_1.JPG": null,
+      "A/IMG_1.JPG.json": json("IMG_1.JPG"),
+    };
+    expect(captions(await read({ ...both, "A/IMG_1-edited.JPG": null }))["IMG_1-edited.JPG"]).toBe("About IMG_1.JPG");
+    expect(captions(await read({ ...both, "A/IMG_1-edited.png": null }))["IMG_1-edited.png"]).toBeUndefined();
+    // A Live Photo's video cannot tell either.
+    expect(captions(await read({ ...both, "A/IMG_1.MP4": null }))["IMG_1.MP4"]).toBeUndefined();
+    // Its own original has no details; the other one's are not its own.
+    const { "A/IMG_1.JPG.json": _, ...less } = both;
+    expect(captions(await read({ ...less, "A/IMG_1-edited.JPG": null }))["IMG_1-edited.JPG"]).toBeUndefined();
   });
 
   it("names_match_across_unicode_forms", async () => {
@@ -177,7 +235,67 @@ describe("albums", () => {
   });
 });
 
+describe("parts", () => {
+  it("one_path_in_two_parts_is_one_picture", async () => {
+    const found = await readParts(
+      { "A/a.jpg": "same", "A/a.jpg.json": json("a", { trashed: true }), "A/b.jpg": "b" },
+      { "A/a.jpg": "same", "A/b.jpg": "b", "A/b.jpg.json": json("b") },
+    );
+    expect(found.items.map((i) => [i.name, i.details?.caption])).toEqual([
+      ["b.jpg", "About b"],
+      ["b.jpg", "About b"],
+    ]);
+    expect(found.lines.filter((l) => l.outcome === "trash")).toHaveLength(2);
+    expect(found.items.length + found.lines.length).toBe(6);
+  });
+
+  it("details_repeated_in_two_parts_keep_the_trash_mark", async () => {
+    const found = await readParts(
+      { "A/a.jpg": "same", "A/a.jpg.json": json("a") },
+      { "A/a.jpg.json": json("a", { trashed: true }) },
+    );
+    expect(found.items).toEqual([]);
+    expect(found.lines.map((l) => [l.outcome, l.note])).toEqual([
+      ["trash", "In the trash"],
+      ["details", null],
+      ["details", null],
+    ]);
+  });
+
+  it("different_pictures_at_one_path_keep_their_own_details", async () => {
+    const found = await readParts(
+      { "A/a.jpg": "one", "A/a.jpg.json": json("first", { trashed: true }) },
+      { "A/a.jpg": "another", "A/a.jpg.json": json("second") },
+    );
+    expect(found.items.map((i) => [i.source.part, i.details?.caption])).toEqual([[1, "About second"]]);
+    expect(found.lines.map((l) => l.outcome).sort()).toEqual(["details", "details", "trash"]);
+  });
+
+  it("an_album_keeps_its_title_without_the_other_part", async () => {
+    const album = { "T/Holiday/a.jpg": "a", "T/Holiday/metadata.json": JSON.stringify({ title: "Holiday" }) };
+    const twin = { "T/Holiday(1)/b.jpg": "b", "T/Holiday(1)/metadata.json": JSON.stringify({ title: "Holiday" }) };
+    const titles = async (...parts: Record<string, string>[]): Promise<Record<string, string>> =>
+      Object.fromEntries((await readParts(...parts)).albums.map((a) => [a.folder, a.title]));
+    expect(await titles(album, twin)).toEqual({ "T/Holiday": "Holiday", "T/Holiday(1)": "Holiday (2)" });
+    expect(await titles(twin)).toEqual({ "T/Holiday(1)": "Holiday (2)" });
+    expect(await titles(album)).toEqual({ "T/Holiday": "Holiday" });
+  });
+});
+
 describe("everything else", () => {
+  it("what_a_mac_adds_is_left_out", async () => {
+    const found = await read({
+      "A/a.jpg": null,
+      "A/._a.jpg": null,
+      "__MACOSX/A/._a.jpg": null,
+      "__MACOSX/A/b.jpg": null,
+      "__MACOSX/A/a.jpg.json": json("a"),
+    });
+    expect(found.items.map((i) => i.source.path)).toEqual(["A/a.jpg"]);
+    expect(found.lines.map((l) => [l.outcome, l.note])).toEqual(Array(4).fill(["other", null]));
+    expect(found.albums.map((a) => a.folder)).toEqual(["A"]);
+  });
+
   it("trash_is_left_out_and_the_archive_is_not", async () => {
     const found = await read({
       "A/a.jpg": null,

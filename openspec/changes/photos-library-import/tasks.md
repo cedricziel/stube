@@ -40,6 +40,11 @@ Unblocks 4b. Found in review: a Live Photo's video never counted as imported, an
 - [x] 4b.1 Count Live Photo videos and own copies; prove with `library-import.test.ts` (`both_halves_count_as_imported_at_once`, `a_second_import_sends_neither_half`, `a_pair_from_a_phone_backup_is_known`, `a_pair_made_after_the_lookup_still_joins`, `get_an_own_copy`).
 - [x] 4b.2 Stop when the session ends, and call nothing done that Photos does not show; prove with `an_ended_session_stops_and_continue_goes_on`, `late_photos_without_an_album_are_not_done`.
 
+## 4c. Match details and albums with more care (scope `photos`)
+
+- [x] 4c.1 Take only details that are certainly the picture's; prove with `library-export.test.ts` (`a_cut_name_needs_the_title_to_agree`, `a_title_may_be_cut_and_have_characters_replaced`, `an_edited_copy_takes_the_details_of_its_own_original`).
+- [x] 4c.2 Merge parts by path, leave out a Mac's own files and keep album titles steady; prove with `one_path_in_two_parts_is_one_picture`, `details_repeated_in_two_parts_keep_the_trash_mark`, `different_pictures_at_one_path_keep_their_own_details`, `what_a_mac_adds_is_left_out`, `an_album_keeps_its_title_without_the_other_part`.
+
 ## 5. Import an exported library on the web (scope `photos`)
 
 A person can import their library.
