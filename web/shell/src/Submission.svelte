@@ -100,8 +100,7 @@
         phase = "password";
       } else if (error instanceof ViewLink && onview)
         onview(error.grant, password || undefined);
-      else if (error instanceof ClosedRequest)
-        phase = "closed";
+      else if (error instanceof ClosedRequest) phase = "closed";
       else if (error instanceof BusyRequest) {
         const seconds = error.retryAfter;
         wait = seconds && Math.ceil(seconds / 60);
