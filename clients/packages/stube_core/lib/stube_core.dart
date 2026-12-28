@@ -63,6 +63,7 @@ export 'src/photos_bucket_etag.dart';
 export 'src/photos_library_client.dart';
 export 'src/photos_lookup_client.dart';
 export 'src/photos_search_client.dart';
+export 'src/recent_files.dart';
 export 'src/secret_store.dart';
 export 'src/server.dart';
 export 'src/server_info.dart';

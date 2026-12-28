@@ -188,6 +188,16 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   NavigatorState? _navigator;
   StubeProblem? _problem;
   String _open = _homeId;
+
+  /// The files Home lists; [_recentRun] drops the answer of an earlier read.
+  final _recent = ValueNotifier<List<RecentFile>>(const []);
+  int _recentRun = 0;
+
+  /// Moves on with each switch or sign-out, begun or finished, so work started before it stops.
+  int _accountWork = 0;
+
+  /// Moves on when another tab is chosen. A module's route that shows itself does not count.
+  int _tabChoices = 0;
   int _generation = 0;
   int _linkRun = 0;
   int _intakeRun = 0;
@@ -534,6 +544,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _mountChanges.dispose();
     _refreshPending.dispose();
     _modules.dispose();
+    _recentRun++;
+    _recent.dispose();
     super.dispose();
   }
 
@@ -761,7 +773,63 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   void _selectDestination(String next) {
     _refreshOnEntry(next);
+    if (next != _open) _tabChoices++;
     setState(() => _open = next);
+    if (next == _homeId) unawaited(_loadRecent());
+  }
+
+  void _dropRecent() {
+    _recentRun++;
+    _recent.value = const [];
+  }
+
+  /// Reads the files Home lists. A read that fails lists none.
+  Future<void> _loadRecent() async {
+    final run = ++_recentRun;
+    final household = widget.session.tokens.household;
+    if (!_hostsFiles || household == null) {
+      _recent.value = const [];
+      return;
+    }
+    bool current() =>
+        mounted &&
+        run == _recentRun &&
+        widget.session.tokens.household == household;
+    var found = const <RecentFile>[];
+    try {
+      found = await recentFiles(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: _endSession,
+      );
+    } on Object {
+      // The part stays away; the greeting and the apps do not depend on it.
+    }
+    if (current()) _recent.value = found;
+  }
+
+  Future<void> _openRecent(RecentFile file) async {
+    final household = widget.session.tokens.household;
+    final work = _accountWork;
+    final choices = _tabChoices;
+    // Another tab, or a switch even if it fails: the person has moved on from this file.
+    bool current() =>
+        mounted &&
+        work == _accountWork &&
+        choices == _tabChoices &&
+        widget.session.tokens.household == household;
+    final origin = widget.session.server.origin;
+    final error =
+        await _filesLinkOpener(
+          isCurrent: current,
+          showRoute: _showFilesRoute,
+        ).open(
+          '$origin/app/files/file/${Uri.encodeComponent(file.id)}',
+          pasted: false,
+        );
+    if (error == null || !current()) return;
+    _toast(error, ToastKind.error);
   }
 
   bool _selectTab(ModuleItem module) {
@@ -1290,6 +1358,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// Stop work tied to the departing household or account.
   void _dropAccountWork() {
+    _accountWork++;
+    _dropRecent();
     _dropNotices();
     _copyLifetime?.stop();
     _searchQuery = '';
@@ -1589,11 +1659,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // The greeting and the ages on Home follow the clock, whatever the reads below say.
+      setState(() {});
       _checkFolder();
       if (_open == 'music') unawaited(_mounts[_open]?.refreshRoute());
       unawaited(widget.webSession.settle());
       unawaited(_refresh());
       _countPhotos();
+      // Read apart from the app list: a file no longer shared must leave even if that fails.
+      if (_open == _homeId && _switching == null && !_signingOut) {
+        unawaited(_loadRecent());
+      }
       unawaited(_discovery?.refresh(DiscoveryTrigger.foreground));
     } else {
       _stopChecks();
@@ -1730,8 +1806,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         }
     }
     // A switch that did not happen leaves this household, and no load follows to bring its
-    // notices back.
-    if (outcome != HouseholdSwitch.switched) _startNotices();
+    // notices and files back.
+    if (outcome != HouseholdSwitch.switched) {
+      _startNotices();
+      if (_open == _homeId) unawaited(_loadRecent());
+    }
     _resumePendingCheck();
     // Resume any missed foreground refresh against the household that is active now.
     if (outcome == HouseholdSwitch.switched || _refreshPending.value) {
@@ -1795,6 +1874,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         : moduleDestinations(_modules.value!);
     var turnedOff = '';
     var open = _open;
+    final wasOpen = _open;
+    final hadFiles = _hostsFiles;
     if (open != _homeId &&
         open != _settingsId &&
         !found.any((m) => m.id == open)) {
@@ -1824,6 +1905,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _deliverSharedFiles();
     _countPhotos();
     _startNotices();
+    // Read the files when what Home shows changes; a return reads them on its own.
+    if (_open == _homeId &&
+        (before == null || wasOpen != _open || hadFiles != _hostsFiles)) {
+      unawaited(_loadRecent());
+    }
   }
 
   @override
@@ -2009,6 +2095,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           icon: const StubeIcon('user'),
         ),
       ],
+      recent: _recent,
+      openFile: (file) => unawaited(_openRecent(file)),
       tiles: [
         for (final module in modules)
           HomeTile(

@@ -9,7 +9,7 @@ Hub only, commit scope `app-files`. One group, one PR, in this order. All test d
 
 ## 2. Recently changed files
 
-- [ ] 2.1 "Pick up where you left off" lists recently changed files and opens one, if an existing read gives them; otherwise the group waits for a server change. Prove with `recent_files_open_their_file`, `an_unreadable_list_hides_the_part` and `a_household_switch_drops_late_files`.
+- [x] 2.1 "Pick up where you left off" lists the documents changed last and opens one; prove with `recent_files_open_their_file`, `an_unreadable_list_hides_the_part`, `a_household_switch_drops_late_files` and `the_greeting_is_right_after_hours_away`.
 
 ## 3. New photos
 
