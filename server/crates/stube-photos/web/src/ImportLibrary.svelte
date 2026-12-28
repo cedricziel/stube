@@ -87,7 +87,8 @@
       summary.unreadable.length === 0 &&
       summary.missing.length === 0 &&
       summary.refused === 0 &&
-      summary.orphans === 0,
+      summary.orphans === 0 &&
+      summary.undetailed === 0,
   );
   const names = (all: readonly string[]): string =>
     all.length > 5 ? `${all.slice(0, 5).join(", ")} and ${number.format(all.length - 5)} more` : all.join(", ");
@@ -145,6 +146,12 @@
               ? "was not"
               : "were not"
             : "cannot be"} imported. The names are under Needs attention.
+        </p>
+      {/if}
+      {#if summary.undetailed > 0}
+        <p>
+          {things(summary.undetailed, "item")} already in Stube {summary.undetailed === 1 ? "does" : "do"} not have
+          {summary.undetailed === 1 ? "its" : "their"} details from the export. The reasons are under Needs attention.
         </p>
       {/if}
       {#if summary.orphans > 0}
@@ -271,7 +278,16 @@
               same name.
             </li>
           {/if}
-          {#if summary.known > 0}<li>Photos already in Stube are not changed. They still join their albums.</li>{/if}
+          {#if summary.detailing > 0}
+            <li>
+              {things(summary.detailing, "item")} already in Stube will get a file with {summary.detailing === 1
+                ? "its"
+                : "their"} details from the export. Photos uses it only for what is missing.
+            </li>
+          {/if}
+          {#if summary.known > 0}
+            <li>Photos already in Stube are not sent again or replaced. They still join their albums.</li>
+          {/if}
         </ul>
       {/if}
       {@render albums()}
@@ -320,6 +336,8 @@
               ? "Try again"
               : summary && summary.fresh > 0
                 ? `Import ${things(summary.fresh, "item")} (${sizeText(summary.freshBytes)})`
+                : summary && summary.detailing > 0
+                  ? `Add details to ${things(summary.detailing, "item")}`
                 : "Fill albums"}
         </Button>
       {:else}

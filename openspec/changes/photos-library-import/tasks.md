@@ -55,6 +55,15 @@ Found in a second review: other archives and unfinished downloads were skipped s
 - [x] 4d.2 Give everything left out a reason, and match names cut by bytes; prove with `library-export.test.ts` (`everything_left_out_has_a_reason_and_unknown_types_are_listed`, `what_shares_the_name_of_a_trashed_picture_is_named`, `a_name_may_be_cut_by_its_bytes_or_before_its_accents_were_joined`).
 - [x] 4d.3 Store the name Photos can show, and outlast another tab; prove with `library-import.test.ts` (`the_name_photos_can_show_is_stored`, `another_tab_that_is_always_first_makes_nothing_fail`).
 
+## 4e. Details for pictures that are in Stube already (scope `photos`)
+
+Found in the second review: after a damaged part was downloaded again, its details were never written, and the dialog said that everything was in Stube.
+
+- [x] 4e.0 Find where the own copies lie and what is beside them, reading only; prove with `library-stored.test.ts` (`copies_are_found_with_what_lies_beside_them`).
+- [x] 4e.1 Write the details beside the person's own stored picture, or say why not; prove with `library-details.test.ts` (`details_from_a_part_that_was_damaged_come_with_the_second_run`, `a_picture_from_a_phone_backup_gets_details_beside_it`, `an_xmp_file_that_is_there_stays_and_is_said`, `an_xmp_file_that_appears_in_between_stays`, `another_tab_that_wrote_the_same_details_is_no_other_file`, `nothing_is_written_where_others_can_see_it`, `a_live_photo_from_a_phone_gets_details_once`, `a_stored_video_keeps_the_details_beside_it_and_its_date_is_not_claimed`, `a_picture_photos_was_slow_with_still_gets_its_details`, `a_failed_write_can_be_tried_again`).
+- [x] 4e.2 Offer it in the preview and withhold "everything" where it is not true; prove with `library-import-dialog.test.ts` (`details_for_stored_pictures_are_offered_and_what_gets_none_is_said`).
+- [x] 4e.3 Repeat the two runs and the phone backup in a real browser against a disposable server: the date and caption appear in Photos after the second run.
+
 ## 5. Import an exported library on the web (scope `photos`)
 
 A person can import their library.
