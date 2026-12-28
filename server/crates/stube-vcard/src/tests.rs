@@ -82,7 +82,7 @@ fn reads_every_field_of_phone_cards() {
         [
             ("nickname", None, "Addie"),
             ("department", None, "Research"),
-            ("website", Some("HomePage"), "https://example.test/ada"),
+            ("website", Some("Home page"), "https://example.test/ada"),
             ("social profile", None, "https://social.example.test/ada"),
         ]
     );
