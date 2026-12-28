@@ -9,6 +9,7 @@ import { libraryImport } from "../src/library-imports.ts";
 import { receiptCsv, tally } from "../src/library-receipt.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { json, libraryServer, picked } from "./library-server.ts";
+import { problem } from "./upload-fake.ts";
 
 beforeAll(polyfillDialog);
 
@@ -122,7 +123,11 @@ describe("Import an exported library", () => {
   it("an_unfinished_part_and_a_gap_are_said_at_every_step", async () => {
     const { server } = open();
     server.state.library.set(await blake3Hex(new Blob(["Z"])), "asset");
-    await choose([picked("z.jpg", "Z"), new File(["x"], "Export-001.zip.crdownload"), new File(["x"], "Export-003.tgz")]);
+    await choose([
+      picked("z.jpg", "Z"),
+      new File(["x"], "Export-001.zip.crdownload"),
+      new File(["x"], "Export-003.tgz"),
+    ]);
     await waitFor(() => {
       expect(alerts()).toContain("Export-001.zip.crdownload, Export-003.tgz could not be read");
     });
@@ -154,6 +159,42 @@ describe("Import an exported library", () => {
     await screen.findByText(/The receipt accounts for all 5 files/);
     expect(alerts()).toContain("1 description in this selection certainly fits no picture");
     expect(screen.queryByText(/Everything is done/)).toBeNull();
+  });
+
+  it.each([
+    ["a stored picture", "z.jpg.json"],
+    ["no picture", "metadata.json"],
+  ])("a_description_that_cannot_be_read_is_said (%s)", async (_, name) => {
+    const { server } = open();
+    await server.put("Phone/z.jpg", "Z");
+    await choose([picked("z.jpg", "Z"), picked(name, "{")]);
+    await waitFor(() => {
+      expect(alerts()).toContain("1 description in this selection could not be read");
+    });
+    expect(screen.queryByText(/already in Stube\.$/)).toBeNull();
+    // Named first, whatever else needs attention.
+    expect(document.querySelector("dialog details li")?.textContent).toContain(name);
+  });
+
+  it("a_description_of_a_new_picture_that_cannot_be_read_is_said_at_the_end", async () => {
+    open();
+    await choose([picked("n.jpg", "N"), picked("n.jpg.json", "{")]);
+    await fireEvent.click(await screen.findByRole("button", { name: /^Import 1 item/ }));
+    await screen.findByText(/The import ended, but it is not complete/);
+    expect(alerts()).toContain("1 description in this selection could not be read");
+    expect(screen.queryByText(/Everything is done/)).toBeNull();
+  });
+
+  it("a_lost_connection_offers_to_check_again", async () => {
+    const { server } = open();
+    const before = server.state.on;
+    server.state.on = (call) => (call.route.endsWith("/lookup") ? problem(422, { title: "Not now" }) : before(call));
+    await choose([picked("n.jpg", "N")]);
+    const again = await screen.findByRole("button", { name: "Try again" });
+    expect(alerts()).toContain("Not now");
+    server.state.on = before;
+    await fireEvent.click(again);
+    await screen.findByRole("button", { name: /^Import 1 item/ });
   });
 
   it("nothing_new_is_said_only_for_what_is_there", async () => {

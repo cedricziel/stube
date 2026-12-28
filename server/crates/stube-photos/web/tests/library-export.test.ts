@@ -113,6 +113,37 @@ describe("details", () => {
     expect(short.items[0]?.details).toBeNull();
   });
 
+  it("a_cut_title_that_fits_two_names_gives_no_details", async () => {
+    const long = "a_very_long_camera_name_that_goes_on_2019_0701x";
+    const both = {
+      [`A/${long}.jpg`]: null,
+      [`A/${long}(1).jpg`]: null,
+      [`A/${long.slice(0, 46)}.json`]: json(`${long}, first.jpg`),
+      [`A/${long.slice(0, 46)}(1).json`]: json(`${long}, second.jpg`),
+    };
+    const found = await read(both);
+    expect(found.items.map((i) => [i.details, i.note?.includes("may belong to another picture")])).toEqual([
+      [null, true],
+      [null, true],
+    ]);
+    expect(found.lines.every((l) => l.note?.includes("No picture certainly fits"))).toBe(true);
+    // The other picture is in a missing part, but its details are here.
+    const { [`A/${long}(1).jpg`]: _, ...less } = both;
+    expect((await read(less)).items[0]?.details).toBeNull();
+    // A name that is whole decides, and what is left then fits only one.
+    const whole = await read({ ...both, [`A/${long.slice(0, 46)}.json`]: json(`${long}.jpg`) });
+    expect(whole.items.map((i) => [i.name, i.unsure, i.details !== null])).toEqual([
+      [`${long}(1).jpg`, true, true],
+      [`${long}.jpg`, false, true],
+    ]);
+    // Left out because of a mark that may be another picture's: the person should look.
+    const gone = await read({
+      [`A/${long}.jpg`]: null,
+      [`A/${long.slice(0, 46)}.json`]: json(`${long}, first.jpg`, { trashed: true }),
+    });
+    expect(gone.lines.find((l) => l.outcome === "trash")).toMatchObject({ listed: true });
+  });
+
   it("a_title_may_be_cut_and_have_characters_replaced", async () => {
     const title = "Tom & Ann's “long” holiday: the first day at the lake.jpg";
     const name = "Tom _ Ann_s _long_ holiday_ the first day at th.jpg";
@@ -221,6 +252,12 @@ describe("details", () => {
       "Its details could not be read",
       "Its details could not be read",
       "The export has no date for it",
+    ]);
+    // Each file is named as well, also one that no picture needs.
+    const lines = (await read({ "A/a.jpg": null, "A/a.jpg.json": "{", "A/metadata.json": "" })).lines;
+    expect(lines.map((l) => [l.note, l.listed])).toEqual([
+      ["This file could not be read", true],
+      ["This file could not be read", true],
     ]);
   });
 });

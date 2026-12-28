@@ -30,6 +30,8 @@ export interface ExportItem {
   readonly mediaType: string | null;
   readonly details: Details | null;
   readonly archived: boolean;
+  /** Only a cut-off name connects the details with it, so they may be another picture's. */
+  readonly unsure: boolean;
   /** Why it needs attention. */
   readonly note: string | null;
 }
@@ -72,6 +74,9 @@ const MP4 = /\.(?:m4v|mp)$/i;
 const MAC = /(?:^|\/)(?:__MACOSX\/|\._[^/]*$)/;
 const NO_DETAILS = "No details found in the export";
 const BROKEN = "Its details could not be read";
+/** The line of a JSON file that nobody could read, whether or not a picture needs it. */
+export const UNREAD = "This file could not be read";
+export const UNSURE = "The export cut its name off, so the details may belong to another picture. They are not added";
 export const NO_PICTURE =
   "No picture certainly fits these details. Its part may be missing, or the export cut its name off.";
 const IN_TRASH = "In the trash of the export";
@@ -224,6 +229,8 @@ interface Media {
   json: Json | null;
   /** The picture that lent its details. */
   lender: string | null;
+  /** The details, or their absence, rest on a name that the export cut. */
+  unsure: boolean;
 }
 
 const key = (name: string, counter: string): string => `${counter}/${name}`;
@@ -319,22 +326,32 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
   }
   // The names only say that they may belong together. The title inside decides, whole ones first.
   const taken = new Set<Json>();
-  for (const how of ["same", "cut"] as const)
-    for (const json of later) {
-      const named = jsonName(json.name);
-      if (!reaches(named.plain, CUT) || taken.has(json)) continue;
-      const fits = (cut.get(key(beginning(named.plain), named.counter)) ?? []).filter(
-        (m) =>
-          !m.json &&
-          // A name that goes on where a short one ends says that the short one was not cut.
-          (m.parts.plain.startsWith(named.plain) ||
-            (m.parts.stem.length >= CUT && named.plain.startsWith(m.parts.stem))) &&
-          (json.title === "" ? how === "cut" : agrees(json.title, m) === how),
-      );
-      const [only] = fits;
-      if (!only || fits.length > 1) continue;
-      only.json = json;
-      taken.add(json);
+  const long = later.map((json) => ({ json, named: jsonName(json.name) })).filter((l) => reaches(l.named.plain, CUT));
+  type Long = (typeof long)[number];
+  const fit = ({ json, named }: Long, m: Media): "same" | "cut" | null =>
+    // A name that goes on where a short one ends says that the short one was not cut.
+    m.parts.plain.startsWith(named.plain) || (m.parts.stem.length >= CUT && named.plain.startsWith(m.parts.stem))
+      ? json.title === ""
+        ? "cut"
+        : agrees(json.title, m)
+      : null;
+  const fitting = (one: Long, how: "same" | "cut"): Media[] =>
+    (cut.get(key(beginning(one.named.plain), one.named.counter)) ?? []).filter((m) => !m.json && fit(one, m) === how);
+  for (const one of long) {
+    const [only, ...more] = fitting(one, "same");
+    if (!only || more.length > 0) continue;
+    only.json = one.json;
+    taken.add(one.json);
+  }
+  // A counter does not tell two cut names apart for certain: each side may fit only one of the other.
+  const open = media.filter((m) => !m.json);
+  const left = long.filter((one) => !taken.has(one.json));
+  for (const one of left)
+    for (const m of fitting(one, "cut")) {
+      m.unsure = true;
+      const alone =
+        !open.some((other) => other !== m && fit(one, other)) && !left.some((other) => other !== one && fit(other, m));
+      if (alone) m.json = one.json;
     }
   for (const m of media) {
     if (m.json) continue;
@@ -351,7 +368,10 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
       ? [...(stems.get(key(stem, counter)) ?? []), ...(stems.get(key(m.name, "")) ?? [])].filter((o) => !o.video)
       : [];
     for (const lenders of [originals, stills])
-      if (!m.json && (m.json = shared(lenders))) m.lender = lenders[0]?.name ?? null;
+      if (!m.json && (m.json = shared(lenders))) {
+        m.lender = lenders[0]?.name ?? null;
+        m.unsure = lenders.some((lender) => lender.unsure);
+      }
   }
 }
 
@@ -396,6 +416,7 @@ export async function readExport(
         parts: nameOf(name),
         json: null,
         lender: null,
+        unsure: false,
       };
       known.set(at, m);
       media.push(m);
@@ -453,15 +474,23 @@ export async function readExport(
     if (m.json?.trashed || inTrash(m.folder)) {
       // Only another picture is marked as trashed, so the person should know.
       const lender = inTrash(m.folder) ? null : m.lender;
-      const note = lender === null ? IN_TRASH : `Left out because ${lender} is in the trash of the export`;
-      for (const { path } of m.sources) lines.push({ path, outcome: "trash", note, listed: lender !== null });
+      const unsure = !inTrash(m.folder) && m.unsure;
+      const note =
+        lender !== null
+          ? `Left out because ${lender} is in the trash of the export`
+          : unsure
+            ? "Left out as in the trash of the export. Its name is cut off, so another picture may be meant."
+            : IN_TRASH;
+      for (const { path } of m.sources) lines.push({ path, outcome: "trash", note, listed: lender !== null || unsure });
       continue;
     }
     const note =
       m.kind === "other"
         ? "Photos cannot show this type. It is kept in Files."
         : !m.json
-          ? NO_DETAILS
+          ? m.unsure
+            ? UNSURE
+            : NO_DETAILS
           : m.json.kind === "broken"
             ? BROKEN
             : m.json.details?.taken === null
@@ -478,6 +507,7 @@ export async function readExport(
         mediaType: MP4.test(m.name) ? "video/mp4" : null,
         details: m.json?.details ?? null,
         archived: m.json?.archived ?? false,
+        unsure: m.unsure,
         note,
       });
   }
@@ -488,7 +518,7 @@ export async function readExport(
     if (json.kind === "none") lines.push({ path, outcome: "other", note: "Describes no picture", listed: false });
     else {
       const placed = json.kind === "folder" || json.sources.some((source) => used.has(source));
-      const note = placed ? null : json.kind === "broken" ? "This file could not be read" : NO_PICTURE;
+      const note = json.kind === "broken" ? UNREAD : placed ? null : NO_PICTURE;
       lines.push({ path, outcome: "details", note, listed: note !== null });
     }
   }

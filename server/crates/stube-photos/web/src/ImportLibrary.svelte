@@ -88,6 +88,7 @@
       summary.missing.length === 0 &&
       summary.refused === 0 &&
       summary.orphans === 0 &&
+      summary.broken === 0 &&
       summary.undetailed === 0,
   );
   const names = (all: readonly string[]): string =>
@@ -141,11 +142,14 @@
       {#if summary.refused > 0}
         <p>
           {things(summary.refused, "file")}
-          {view.phase === "finished"
-            ? summary.refused === 1
-              ? "was not"
-              : "were not"
-            : "cannot be"} imported. The names are under Needs attention.
+          {view.phase === "finished" ? (summary.refused === 1 ? "was not" : "were not") : "cannot be"} imported. The names
+          are under Needs attention.
+        </p>
+      {/if}
+      {#if summary.broken > 0}
+        <p>
+          {things(summary.broken, "description")} in this selection could not be read. Dates, places, captions or an album
+          title may be missing. Keep your old library, or look the files up under Needs attention.
         </p>
       {/if}
       {#if summary.undetailed > 0}
@@ -241,8 +245,8 @@
         {@render missing()}
         {#if !view.unfinished && whole}
           <p role="status">
-            {summary.trash + summary.leftOut > 0 ? "Everything that is not left out" : "Everything in this selection"} is already
-            in Stube.
+            {summary.trash + summary.leftOut > 0 ? "Everything that is not left out" : "Everything in this selection"} is
+            already in Stube.
           </p>
         {/if}
         <ul class="facts">
@@ -274,8 +278,8 @@
           {/if}
           {#if existing > 0}
             <li>
-              {things(existing, "album")} will be added to {existing === 1 ? "an album" : "albums"} you already have with the
-              same name.
+              {things(existing, "album")} will be added to {existing === 1 ? "an album" : "albums"} you already have with
+              the same name.
             </li>
           {/if}
           {#if summary.detailing > 0}
@@ -309,7 +313,10 @@
     {:else if view.phase === "choose"}
       <Button variant="quiet" onclick={() => (open = false)}>Close</Button>
       <Button onclick={() => zips?.click()}>Choose ZIP files</Button>
-      <Button variant="primary" onclick={() => folder?.click()}>Choose folder</Button>
+      <Button variant={view.again ? "secondary" : "primary"} onclick={() => folder?.click()}>Choose folder</Button>
+      {#if view.again}
+        <Button variant="primary" onclick={() => void library.again()}>Try again</Button>
+      {/if}
     {:else}
       <Button
         variant="quiet"
@@ -338,7 +345,7 @@
                 ? `Import ${things(summary.fresh, "item")} (${sizeText(summary.freshBytes)})`
                 : summary && summary.detailing > 0
                   ? `Add details to ${things(summary.detailing, "item")}`
-                : "Fill albums"}
+                  : "Fill albums"}
         </Button>
       {:else}
         <Button variant="primary" onclick={() => (open = false)}>Done</Button>

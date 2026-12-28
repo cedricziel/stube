@@ -39,15 +39,16 @@ Do this only when the end says **Everything is done** and shows no red message.
 - **A part could not be read**: it is damaged, not completely downloaded, or not a ZIP file. Download it again and import all parts together. What is already there is not stored twice.
 - **A part is not in this selection**: the numbers of the other parts leave a gap. Choose all parts together.
 - **Files were not imported**: look them up under **Needs attention** or in the receipt.
+- **Descriptions could not be read**: a JSON file in the export is damaged. A date, a place, a caption or an album title may be missing. Download that part again, or copy the details yourself.
 - **Descriptions certainly fit no picture**: a part may be missing. When you chose all parts, the export cut off a long name and Stube cannot tell which picture is meant. The picture is imported without these details.
-- **Items already in Stube do not have their details from the export**: Stube did not write them, because another `.xmp` file is beside the picture, or because other people can see its folder. Look up the reason under **Needs attention**, and copy the date or caption yourself if you need it.
+- **Items already in Stube do not have their details from the export**: Stube did not write them, because another `.xmp` file is beside the picture, because other people can see it, or because the export cut off its name. Look up the reason under **Needs attention**, and copy the date or caption yourself if you need it.
 - **Some items are not done yet**: choose **Try again**. Photos may still be working on them.
 
 Even then, look through **Needs attention**: those items are in Stube, but may lack a date, a place or a caption.
 
 ## If it stops
 
-Choose **Continue**. When your session has ended, reload the page and sign in first. After a reload or after closing the tab, choose the same export again: the preview shows the finished part as **Already in Stube**, and only the rest is imported.
+Choose **Continue**, or **Try again** when the connection broke before the preview. When your session has ended, reload the page and sign in first. After a reload or after closing the tab, choose the same export again: the preview shows the finished part as **Already in Stube**, and only the rest is imported.
 
 ## The receipt
 
@@ -62,8 +63,13 @@ At the end you see how every file in your selection was handled. **Save receipt*
 | Stube reads only ZIP files | Request the export as ZIP files, or unpack this one and choose the folder. |
 | Left out because … is in the trash of the export | A Live Photo's video or an edited copy of a picture you had deleted. |
 | Stube does not know this type | The file is left out. Keep it elsewhere if you need it. |
+| This file could not be read | The JSON file is damaged. The picture it describes may lack a date, a place or a caption. |
+| The export cut its name off | The details may belong to another picture, so Stube does not add them. Compare them yourself. |
 | Another XMP file is beside it in Stube | That file stays as it is. The details from the export are not in Stube. |
-| Other people can see its folder in Files | Stop sharing the folder and import again, or leave it. |
+| Other people can see it in Stube | You share the picture, its folder or an album with it, or it has a link. They would see the place and caption too. Stop sharing and import again, or leave it. |
+| Photos keeps the date it has for this picture | The export has another date. It is only in the file beside the picture. |
+| Its file in Stube has changed since | Choose the export again. |
+| Stube could not say where it is | The server did not answer for this picture. Choose **Try again** or import again later. |
 | Photos shows another date for this video | The date from the export is only in the file beside the video. |
 | Imported, but not in Photos yet | The file is stored. Choose **Try again** later. |
 | Photos cannot show this type | The file is in **Imported library** in Files. |
@@ -72,6 +78,7 @@ At the end you see how every file in your selection was handled. **Save receipt*
 ## Limits
 
 - Photos shows the date of a video from the export, but not its place or caption yet. They are kept in the file beside it.
+- Stube compares dates only for pictures it already had. A new picture with a date of its own keeps that date without a note.
 - Photos that were in Stube before the import keep the dates, places and captions they have. Only gaps are filled.
 - When someone shares an identical picture with you, Photos may show theirs, without the details added to yours.
 - A picture you deleted in Stube comes back when you import the same export again. One you hid is stored again, stays hidden and is reported as not in Photos yet.
