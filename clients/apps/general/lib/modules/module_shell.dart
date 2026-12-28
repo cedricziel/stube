@@ -48,7 +48,7 @@ import 'hosted_module_page.dart';
 import 'native_module_mount.dart';
 import 'native_module_page.dart';
 import 'native_modules.dart';
-import 'photos_tab_count.dart';
+import 'read_count.dart';
 import 'web_module_mount.dart';
 
 /// What General shows for a signed-in account: the household's modules as destinations, sorted
@@ -190,7 +190,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   final _nativeMounts = <String, NativeModuleMount>{};
 
   /// What the Photos tab counts as new, of this household.
-  final _photosCount = PhotosTabCount();
+  final _photosCount = ReadCount();
 
   /// The native modules the person has opened since the household was loaded; a native page is
   /// built, and starts reading, only from its first visit and is then kept alive.

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
 import '../theme/tokens.dart';
+import 'stube_count_badge.dart';
 import 'stube_page_bar.dart';
 
 /// One place the app goes: its label, its icon from the shared set and the page it shows.
@@ -315,19 +316,12 @@ class _StubeScaffoldState extends State<StubeScaffold> {
       builder: (context, _) {
         final count = counts.fold(0, (sum, each) => sum + each.value);
         if (count < 1) return icon;
-        final scheme = Theme.of(context).colorScheme;
-        final tokens = Theme.of(context).extension<StubeTokens>();
         return Semantics(
-          label: '$count new',
+          label: count > StubeCountBadge.max
+              ? 'more than ${StubeCountBadge.max} new'
+              : '$count new',
           excludeSemantics: true,
-          child: Badge(
-            label: Text('$count'),
-            backgroundColor: scheme.primary,
-            textColor: scheme.onPrimary,
-            // Clear of the icon, which says where this goes.
-            offset: Offset(tokens?.space3 ?? 0, -(tokens?.space2 ?? 0)),
-            child: icon,
-          ),
+          child: StubeCountBadge(count: count, child: icon),
         );
       },
     );
