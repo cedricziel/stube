@@ -31,6 +31,19 @@ A scan is a PDF that holds pictures of paper and no text layer. The server rende
 - A PDF with any text layer counts as text, so a scan with a typed cover page is found by the cover page only.
 - Recognition makes mistakes. Small or faint print, stamps over text, handwriting and old German typefaces (Fraktur) are read badly or not at all. If a word is not found, try another one from the page.
 
+To see whether a scan was read, select it and open **Details**. The line **Scan** says one of these:
+
+| Details says | What it means |
+| ------------ | ------------- |
+| Waiting to be read | The server has not read it yet, or will try again. |
+| Read. Search finds its words | Every page within the limits was read. |
+| Partly read. Search finds the words of some pages | A page could not be read, or the scan is over a limit. |
+| No words found | The pages were read and hold no print. |
+| Could not be read. Search finds it by name | No page could be read. It is not tried again until the file changes. |
+| Not read. Reading scans is off | A household owner or admin turned reading off. |
+
+Only a scan has this line, and only people who can see the file see it. It changes when the folder is loaded again. A folder that you opened through a view link does not show it.
+
 Nothing leaves your server. The pages are read by programs in the server image, inside the sandbox described under [Keeping the server safe](#keeping-the-server-safe).
 
 The two programs add about 61 MiB to the server image. Reading takes one page at a time on one processor core, mostly a second or two a page, and up to about 180 MB of memory while it works. It waits its turn behind other background work and pauses when the working space is nearly full.
