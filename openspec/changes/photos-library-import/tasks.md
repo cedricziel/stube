@@ -29,6 +29,12 @@ Unblocks groups 4 and 5. Asks what Stube has; stores nothing.
 - [x] 4.2 Fill albums; prove with `copies_join_every_album`, `a_shared_album_is_never_used`, `a_second_run_uses_the_same_album`.
 - [x] 4.3 Stop, continue and account for everything; prove with `continue_sends_only_the_rest`, `lost_create_keeps_its_key`, `full_storage_stops`, `picking_the_export_again_sends_only_the_rest`, `receipt_adds_up`.
 
+## 4a. Say which copies are the person's own (scope `photos`)
+
+Unblocks 4b. Found in review: a Live Photo's video never counted as imported, and shared pictures counted as the person's.
+
+- [x] 4a.1 Answer `own` from the lookup; prove with `lookup::tests::own_answers_the_still_for_a_live_photo_clip`, `own_leaves_out_what_others_share`, `own_omits_hidden_and_trashed_copies` and `photos_parity::photos_lookup_own_copies_match_rest`.
+
 ## 5. Import an exported library on the web (scope `photos`)
 
 A person can import their library.
