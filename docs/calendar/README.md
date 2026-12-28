@@ -267,6 +267,18 @@ calendar:write for import and deletion. Every member can see an event in the sha
 
 <!-- /contributors -->
 
+## What happens when someone leaves
+
+What you add to the household's calendar stays when you leave. Nobody can read your private
+calendar then, not even the owner of the household or you. It is kept for 30 days: if you
+join the same household again in that time, it is yours as before. Connect your phone again,
+because old app passwords do not work any more. After 30 days it is deleted. To take your
+events with you, open **Settings → My data** on the web before you leave and choose
+**Export my data**.
+
+A guest keeps the private calendar that they had as a member, and does not see the
+household's calendar.
+
 ## Connect a phone
 
 Your server needs HTTPS. Each person connects with their own account.

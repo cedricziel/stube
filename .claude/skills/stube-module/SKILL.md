@@ -172,6 +172,9 @@ uses the module. Every query then names one of those collections. An unknown col
 item and somebody else's get the same 404. Keep names and limits for each collection, not
 for the household. A new item needs the collection from the caller, without a default.
 Keep the token scope check separate and reauthorize before replay.
+The core takes a leaver's `owner` tuple away and gives it back on return. `collections.rs`
+notes `left_at` from the membership events, and its daily job deletes the collection with
+`remove_object_scoped` after 30 days, which also drops the tuple that the core kept.
 Test with an owner, an admin, a guest, a former member and another household, as in
 `stube/tests/calendar_private.rs`.
 GET /events and `calendar_list_events` list the shared calendar. Return global IDs only. Use the UUID segment for

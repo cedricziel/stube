@@ -19,7 +19,15 @@ pub(crate) async fn enable(f: &Fixture, household: stube_sdk::HouseholdId) {
     tx.commit().await.unwrap();
 }
 
+/// Makes the account a guest who never had a private calendar.
 pub(crate) async fn demote(f: &Fixture, account: AccountId) {
+    let pool = f.admin_pool().await;
+    sqlx::query("DELETE FROM m_calendar.calendars WHERE account_id=$1")
+        .bind(account)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
     let mut tx = f.db().instance_tx().await.unwrap();
     sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
         .bind(f.home)

@@ -49,7 +49,10 @@ fn context(db: &TestDb) -> ModuleCtx {
     ))
     .service::<dyn Authz>(
         Capability::Authz,
-        Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+        Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+            "calendar",
+        )),
     )
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<()>(Capability::Jobs, Arc::new(()))
@@ -93,7 +96,10 @@ async fn calendar_is_private_to_current_members() {
         );
         let mut store = Store::open(&ctx, &member, true).await.unwrap();
         assert!(store.get(id).await.unwrap().is_none());
-        store.put(store.shared, id, None, PICKUP).await.unwrap();
+        store
+            .put(store.shared.unwrap(), id, None, PICKUP)
+            .await
+            .unwrap();
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
             .fetch_one(store.tx.conn())
             .await
@@ -105,7 +111,7 @@ async fn calendar_is_private_to_current_members() {
         assert_eq!(reader.get(id).await.unwrap().unwrap().1, PICKUP);
         assert_eq!(
             reader
-                .put(reader.shared, id, None, MOVED)
+                .put(reader.shared.unwrap(), id, None, MOVED)
                 .await
                 .unwrap_err()
                 .status(),
@@ -137,7 +143,10 @@ async fn keeps_ordinary_events_byte_for_byte() {
         }
         let source = std::fs::read_to_string(&path).unwrap();
         let id = Uuid::now_v7();
-        let tag = store.put(store.shared, id, None, &source).await.unwrap();
+        let tag = store
+            .put(store.shared.unwrap(), id, None, &source)
+            .await
+            .unwrap();
         assert_eq!(
             store.get(id).await.unwrap().unwrap(),
             (tag, source),
@@ -159,31 +168,34 @@ async fn stale_edit_keeps_newer_bytes() {
     let p = user(h, Role::Member);
     let id = Uuid::now_v7();
     let mut s = Store::open(&ctx, &p, true).await.unwrap();
-    let first = s.put(s.shared, id, None, PICKUP).await.unwrap();
+    let first = s.put(s.shared.unwrap(), id, None, PICKUP).await.unwrap();
     assert_eq!(
-        s.put(s.shared, id, None, PICKUP)
+        s.put(s.shared.unwrap(), id, None, PICKUP)
             .await
             .unwrap_err()
             .status(),
         412
     );
     assert_eq!(
-        s.put(s.shared, Uuid::now_v7(), None, PICKUP)
+        s.put(s.shared.unwrap(), Uuid::now_v7(), None, PICKUP)
             .await
             .unwrap_err()
             .status(),
         409
     );
-    let second = s.put(s.shared, id, Some(first), MOVED).await.unwrap();
+    let second = s
+        .put(s.shared.unwrap(), id, Some(first), MOVED)
+        .await
+        .unwrap();
     assert_eq!(
-        s.put(s.shared, id, Some(first), PICKUP)
+        s.put(s.shared.unwrap(), id, Some(first), PICKUP)
             .await
             .unwrap_err()
             .status(),
         412
     );
     assert_eq!(
-        s.put(s.shared, id, Some(second), "invalid")
+        s.put(s.shared.unwrap(), id, Some(second), "invalid")
             .await
             .unwrap_err()
             .status(),
@@ -207,7 +219,10 @@ async fn only_members_of_the_household_delete_an_event() {
     let mut store = Store::open(&ctx, &user(home, Role::Member), true)
         .await
         .unwrap();
-    let tag = store.put(store.shared, id, None, PICKUP).await.unwrap();
+    let tag = store
+        .put(store.shared.unwrap(), id, None, PICKUP)
+        .await
+        .unwrap();
     store.commit().await.unwrap();
     let args = json!({"id":format!("stube:calendar:event:{id}"),"if_match":format!("\"{tag}\"")});
     for (who, status) in [
@@ -307,7 +322,7 @@ async fn request(ctx: &ModuleCtx, p: Principal, path: &str, input: Option<Value>
 }
 async fn shared(ctx: &ModuleCtx, p: &Principal) -> String {
     let store = Store::open(ctx, p, false).await.unwrap();
-    let id = store.shared.global();
+    let id = store.shared.unwrap().global();
     store.commit().await.unwrap();
     id
 }
@@ -415,7 +430,10 @@ async fn full_calendar_keeps_retries_and_edits_available() {
         .await
         .unwrap();
     let id = Uuid::now_v7();
-    let tag = store.put(store.shared, id, None, PICKUP).await.unwrap();
+    let tag = store
+        .put(store.shared.unwrap(), id, None, PICKUP)
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO events(household_id,id,href,uid,etag,payload)
         SELECT $1,gen_random_uuid(),n||'.ics',n::text,gen_random_uuid(),'fixture'
@@ -428,7 +446,7 @@ async fn full_calendar_keeps_retries_and_edits_available() {
     let extra = PICKUP.replace("pickup@example", "extra@example");
     assert_eq!(
         store
-            .put(store.shared, Uuid::now_v7(), None, &extra)
+            .put(store.shared.unwrap(), Uuid::now_v7(), None, &extra)
             .await
             .unwrap_err()
             .status(),
@@ -436,7 +454,7 @@ async fn full_calendar_keeps_retries_and_edits_available() {
     );
     assert_eq!(
         store
-            .put(store.shared, id, None, PICKUP)
+            .put(store.shared.unwrap(), id, None, PICKUP)
             .await
             .unwrap_err()
             .status(),
@@ -445,10 +463,16 @@ async fn full_calendar_keeps_retries_and_edits_available() {
     // Nothing is stored either way, so a caller who may not read learns nothing from it.
     store.read = false;
     for (id, source) in [(id, PICKUP), (Uuid::now_v7(), PICKUP), (id, &extra)] {
-        let refused = store.put(store.shared, id, None, source).await.unwrap_err();
+        let refused = store
+            .put(store.shared.unwrap(), id, None, source)
+            .await
+            .unwrap_err();
         assert_eq!(refused.status(), 507);
     }
-    store.put(store.shared, id, Some(tag), MOVED).await.unwrap();
+    store
+        .put(store.shared.unwrap(), id, Some(tag), MOVED)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -581,7 +605,10 @@ async fn exporting() -> (TestDb, ModuleCtx, [Principal; 2], [Uuid; 3]) {
     let mut ids = Vec::new();
     for (person, private) in [(0, true), (0, false), (1, true), (2, true), (2, false)] {
         let mut store = Store::open(&ctx, &people[person], true).await.unwrap();
-        let place = store.private.filter(|_| private).unwrap_or(store.shared);
+        let place = store
+            .private
+            .filter(|_| private)
+            .unwrap_or(store.shared.unwrap());
         let id = Uuid::now_v7();
         store.put(place, id, None, PICKUP).await.unwrap();
         store.commit().await.unwrap();
@@ -691,7 +718,7 @@ async fn existing_events_are_found_before_they_are_indexed() {
     let member = user(home, Role::Member);
     let mut store = Store::open(&ctx, &member, true).await.unwrap();
     store
-        .put(store.shared, Uuid::now_v7(), None, PICKUP)
+        .put(store.shared.unwrap(), Uuid::now_v7(), None, PICKUP)
         .await
         .unwrap();
     // As a server without the columns left it.
@@ -707,7 +734,7 @@ async fn existing_events_are_found_before_they_are_indexed() {
             .await
             .unwrap();
         let budget = crate::occurrences::budget();
-        let places = [store.shared];
+        let places = [store.shared.unwrap()];
         let scan = store.scan(&places, &window, budget, |event, _, _| {
             vec![event.payload.clone()]
         });
@@ -736,16 +763,92 @@ async fn an_answer_that_costs_too_much_says_where_it_stopped() {
     let ids = [Uuid::now_v7(), Uuid::now_v7()];
     for (n, id) in ids.iter().enumerate() {
         let source = PICKUP.replace("pickup@", &format!("pickup-{n}@"));
-        store.put(store.shared, *id, None, &source).await.unwrap();
+        store
+            .put(store.shared.unwrap(), *id, None, &source)
+            .await
+            .unwrap();
     }
     let window = stube_ical::Window::days("2027-03-01", "2027-04-01", "UTC").unwrap();
     let budget = stube_ical::Budget::new(std::time::Duration::from_secs(60), PICKUP.len() + 100);
     let scan = store
-        .scan(&[store.shared], &window, budget, |event, _, _| {
+        .scan(&[store.shared.unwrap()], &window, budget, |event, _, _| {
             vec![event.id]
         })
         .await
         .unwrap();
     assert_eq!(scan.found, [ids[0]]);
     assert_eq!(scan.stopped_after, Some(ids[0]));
+}
+
+#[tokio::test]
+async fn private_calendar_is_deleted_after_30_days() {
+    let (db, ctx, [anna, _], [mine, shared, _]) = exporting().await;
+    let home = anna.household_id().unwrap();
+    let account = anna.account_id().unwrap();
+    let scope = TxScope::for_job(home, "calendar.members");
+    let membership = async |statement: &'static str| {
+        let mut tx = db.db().instance_tx().await.unwrap();
+        let query = sqlx::query(statement).bind(home).bind(account);
+        query.execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let ago = async |days: i32| {
+        let mut tx = ctx.begin(&scope).await.unwrap();
+        let query =
+            "UPDATE calendars SET left_at=now()-make_interval(days=>$1) WHERE left_at IS NOT NULL";
+        let done = sqlx::query(query).bind(days).execute(tx.conn()).await;
+        tx.commit().await.unwrap();
+        done.unwrap().rows_affected()
+    };
+    let old = Store::open(&ctx, &anna, false)
+        .await
+        .unwrap()
+        .private
+        .unwrap();
+    membership("DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2").await;
+    // No event arrived: the job sees for itself who left, and the days begin then.
+    crate::COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(ago(29).await, 1);
+    crate::COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(ago(31).await, 1);
+    crate::COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(ago(31).await, 0);
+
+    membership("INSERT INTO core.memberships (household_id,account_id,role,created_at) VALUES ($1,$2,'member',now())").await;
+    let mut store = Store::open(&ctx, &anna, false).await.unwrap();
+    assert_ne!(store.private.unwrap().id(), old.id());
+    assert!(store.get(mine).await.unwrap().is_none());
+    assert!(store.get(shared).await.unwrap().is_some());
+    let grants: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.authz_tuples WHERE object_type='calendar/calendar' AND subject_id=$1",
+    )
+    .bind(account)
+    .fetch_one(store.tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(grants, 1);
+    let days = stube_ical::Window::days("2027-03-01", "2027-04-01", "UTC").unwrap();
+    let own = [store.private.unwrap()];
+    let scan = store
+        .scan(&own, &days, crate::occurrences::budget(), |event, _, _| {
+            vec![event.id]
+        })
+        .await
+        .unwrap();
+    assert_eq!(scan.found, Vec::<Uuid>::new());
+}
+
+#[tokio::test]
+async fn a_member_who_is_back_keeps_a_calendar_that_was_about_to_go() {
+    let (_db, ctx, [anna, _], [mine, ..]) = exporting().await;
+    let scope = TxScope::for_job(anna.household_id().unwrap(), "calendar.members");
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    sqlx::query("UPDATE calendars SET left_at=now()-interval '31 days'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    crate::COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+    let mut store = Store::open(&ctx, &anna, false).await.unwrap();
+    assert!(store.get(mine).await.unwrap().is_some());
 }

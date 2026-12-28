@@ -81,7 +81,7 @@ pub(crate) fn global(id: Uuid) -> String {
 
 impl Store {
     pub(crate) fn places(&self) -> impl Iterator<Item = Place> + use<> {
-        std::iter::once(self.shared).chain(self.private)
+        self.shared.into_iter().chain(self.private)
     }
 
     /// The calendar with this global ID. An unknown one and somebody else's get the same

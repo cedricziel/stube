@@ -115,6 +115,11 @@ impl Module for Calendar {
                 name: "private_calendars",
                 sql: include_str!("../migrations/0004_private_calendars.sql"),
             },
+            Migration {
+                version: 5,
+                name: "left_calendars",
+                sql: include_str!("../migrations/0005_left_calendars.sql"),
+            },
         ]
     }
 }
@@ -124,7 +129,8 @@ impl Module for Calendar {
 #[derive(Debug)]
 pub struct Store {
     tx: HouseholdTx,
-    shared: Place,
+    /// Missing for a guest.
+    shared: Option<Place>,
     private: Option<Place>,
     read: bool,
     write: bool,
@@ -166,7 +172,7 @@ impl Store {
     /// Check the current household audience before looking up any event.
     ///
     /// # Errors
-    /// Denies guests, unbound callers and missing scopes.
+    /// Denies guests without a private calendar, unbound callers and missing scopes.
     pub async fn open(ctx: &ModuleCtx, p: &Principal, write: bool) -> Result<Self, Problem> {
         let read = p.scopes().has("calendar:read");
         if !matches!(p.kind(), PrincipalKind::User | PrincipalKind::Agent)
@@ -180,12 +186,12 @@ impl Store {
         let mut tx = ctx.begin(&scope).await?;
         let permission = if write { "edit" } else { "view" };
         let opened = COLLECTIONS.open(ctx, &mut tx, p, permission).await?;
-        let shared = opened
-            .shared
-            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        if opened.shared.is_none() && opened.private.is_none() {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
         Ok(Self {
             tx,
-            shared: Place::shared(shared),
+            shared: opened.shared.map(Place::shared),
             private: opened.private.map(Place::private),
             read,
             write,
@@ -226,19 +232,27 @@ impl Store {
     async fn stored(&mut self, id: Uuid) -> Result<Option<Event>, Problem> {
         sqlx::query_as(
             "SELECT calendar_id,etag,payload FROM events
-             WHERE household_id=$1 AND id=$2 AND (calendar_id IS NULL OR calendar_id=$3)",
+             WHERE household_id=$1 AND id=$2
+               AND (calendar_id=$3 OR ($4 AND calendar_id IS NULL))",
         )
         .bind(self.tx.household().uuid())
         .bind(id)
         .bind(self.private.and_then(Place::column))
+        .bind(self.shared.is_some())
         .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)
     }
 
+    /// The household's calendar, which guests have no part in.
+    fn shared(&self) -> Result<Place, Problem> {
+        self.shared
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
+    }
+
     /// The calendar that a row names.
-    fn place(&self, calendar: Option<Uuid>) -> Place {
-        calendar.map_or(self.shared, Place::private)
+    fn place(&self, calendar: Option<Uuid>) -> Result<Place, Problem> {
+        calendar.map_or_else(|| self.shared(), |id| Ok(Place::private(id)))
     }
 
     /// Create once or replace exactly the revision seen by the client.

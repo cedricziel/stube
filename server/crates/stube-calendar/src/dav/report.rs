@@ -149,17 +149,13 @@ fn parse(body: &[u8]) -> Result<Request, Refused> {
 /// The names of the events with a day in the window. An event that cannot be read, or that
 /// the budget does not reach, is included: a phone must not lose it.
 async fn in_range(store: &mut Store, window: &Window) -> Result<Vec<String>, Status> {
+    let place = store.shared().map_err(|e| e.status())?;
     let scan = store
-        .scan(
-            &[store.shared],
-            window,
-            budget(),
-            |event, window, budget| {
-                let on =
-                    occurrences(&event.payload, window, budget).is_none_or(|days| !days.is_empty());
-                on.then_some(event.id).into_iter().collect()
-            },
-        )
+        .scan(&[place], window, budget(), |event, window, budget| {
+            let on =
+                occurrences(&event.payload, window, budget).is_none_or(|days| !days.is_empty());
+            on.then_some(event.id).into_iter().collect()
+        })
         .await
         .map_err(|e| e.status())?;
     sqlx::query_scalar(

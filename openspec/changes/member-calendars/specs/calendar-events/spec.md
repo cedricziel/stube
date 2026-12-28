@@ -33,8 +33,9 @@ that were stored.
 
 #### Scenario: No access
 
-- **WHEN** a guest saves to the shared calendar, or any caller lacks `calendar:write`
+- **WHEN** a guest without a private calendar saves an event, a guest's phone saves to the shared calendar, or any caller lacks `calendar:write`
 - **THEN** the answer is 403 before the content is read
+- **AND** a guest with a private calendar who names the shared one gets 404 `urn:stube:problem:not-found`, as for an unknown calendar
 
 ### Requirement: Bounded reading
 

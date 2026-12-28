@@ -243,7 +243,7 @@ async fn occurrences(
         Some(calendar) => vec![store.named(calendar)?],
         None => store.places().collect(),
     };
-    let shared = store.shared.global();
+    let shared = store.shared.map(Place::global);
     let fingerprint = query_fingerprint(query)?;
     let after: Option<Key> = match &query.page.cursor {
         Some(cursor) => {
@@ -274,8 +274,8 @@ async fn occurrences(
         .take(limit)
         .map(|(key, mut day)| {
             last = Some(key);
-            if day.calendar.is_empty() {
-                day.calendar.clone_from(&shared);
+            if let (true, Some(shared)) = (day.calendar.is_empty(), &shared) {
+                day.calendar.clone_from(shared);
             }
             day
         })

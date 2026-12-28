@@ -55,6 +55,9 @@ async fn handle(
         Ok(s) => s,
         Err(e) => return e.status().into_response(),
     };
+    if uri.path().starts_with(COLLECTION) && store.shared.is_none() {
+        return Status::FORBIDDEN.into_response();
+    }
     let result = match method.as_str() {
         "OPTIONS" => Ok((
             Status::NO_CONTENT,
@@ -200,7 +203,7 @@ async fn find(
             ));
         }
     }
-    if depth == Depth::One && path == HOME {
+    if depth == Depth::One && path == HOME && store.shared.is_some() {
         result.push(entry(COLLECTION, collection(COLLECTION), &mode));
     }
     Ok(xml(&result))
@@ -318,10 +321,8 @@ async fn upload(
         _ => return Err(Status::PRECONDITION_REQUIRED),
     };
     let source = std::str::from_utf8(bytes).map_err(|_| Status::BAD_REQUEST)?;
-    match store
-        .put_named(store.shared, id, href, expected, source)
-        .await
-    {
+    let place = store.shared().map_err(|e| e.status())?;
+    match store.put_named(place, id, href, expected, source).await {
         Ok(tag) => {
             let tag = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
             Ok((status, tag, ()).into_response())

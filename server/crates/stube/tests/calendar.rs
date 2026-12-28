@@ -57,14 +57,7 @@ async fn calendar_discovery_requires_bound_member() {
     let created = put();
     assert_eq!(created.status, 200, "{}", created.text);
     assert!(put().idempotency_replayed());
-    let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
-        .bind(f.home)
-        .bind(f.account)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    demote(&f, f.account).await;
     let denied = phone.send("PROPFIND", home, &[("Depth", "1")], "");
     assert!(matches!(denied.status, 401 | 403));
     assert!(!denied.text.contains(COLLECTION));

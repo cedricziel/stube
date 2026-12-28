@@ -96,7 +96,7 @@ async fn read(
     let mut store = Store::open(ctx, principal, false).await?;
     store.readable()?;
     let event = store.stored(id).await?.ok_or_else(missing)?;
-    let calendar = store.place(event.calendar_id).global();
+    let calendar = store.place(event.calendar_id)?.global();
     let (tag, ical) = (event.etag, event.payload);
     store.commit().await?;
     let source = ical.clone();
@@ -123,7 +123,7 @@ async fn seen(store: &mut Store, id: Uuid, expected: Uuid) -> Result<(Place, Str
     if event.etag != expected {
         return Err(Problem::core(CoreProblem::PreconditionFailed));
     }
-    Ok((store.place(event.calendar_id), event.payload))
+    Ok((store.place(event.calendar_id)?, event.payload))
 }
 
 async fn update(
@@ -265,6 +265,13 @@ async fn one_day(
     }
 }
 
+/// Whether an earlier answer may be given again: who has lost the calendar since gets the
+/// 404 of an unknown event instead of what it was.
+fn still_theirs(store: &Store, answer: &Value) -> Result<(), Problem> {
+    let calendar = answer["event"]["calendar"].as_str().unwrap_or_default();
+    store.named(calendar).map(|_| ())
+}
+
 async fn patch_event(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
@@ -278,6 +285,7 @@ async fn patch_event(
     // The answer shows the event, also one that was given earlier.
     store.readable()?;
     let stored = if let Some(Extension(stored)) = replay {
+        still_theirs(&store, &input(serde_json::from_slice(&stored.body))?)?;
         stored
     } else {
         let expected = revision(if_match(&headers)?.ok_or_else(invalid)?)?;
@@ -348,6 +356,7 @@ pub(super) async fn call_update(
     // The answer shows the event, also one that was given earlier.
     store.readable()?;
     let value = if let Some(ToolReplay::Stored(value)) = call.replay() {
+        still_theirs(&store, value)?;
         value.clone()
     } else {
         let target = (named(&args)?, if_match_argument(&args)?);
