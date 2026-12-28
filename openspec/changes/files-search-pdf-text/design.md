@@ -50,4 +50,4 @@ No REST route, MCP tool, CloudEvent, SDK trait or `ModuleCtx` change: the job an
 ## Open items
 
 - Where a manager reads the scan count (a counter only, for now).
-- Office documents (zip and XML), the kind-of-file filter and OCR are separate changes.
+- Office documents (zip and XML) and the kind-of-file filter are separate changes. Reading scans (OCR) is the change `files-search-scans`.

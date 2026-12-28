@@ -1,0 +1,216 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'notifications_controller.dart';
+import 'notifications_source.dart';
+
+/// The bell in Hub's top bar, with how many notices are unread.
+class NotificationsBell extends StatefulWidget {
+  /// Creates the bell for [unread].
+  const NotificationsBell({
+    required this.unread,
+    required this.onPressed,
+    required this.onShownAgain,
+    super.key,
+  });
+
+  /// The unread count, at most 100.
+  final ValueNotifier<int> unread;
+
+  /// Opens the list.
+  final VoidCallback onPressed;
+
+  /// Called when a page over the bell's own has closed.
+  final VoidCallback onShownAgain;
+
+  @override
+  State<NotificationsBell> createState() => _NotificationsBellState();
+}
+
+class _NotificationsBellState extends State<NotificationsBell> {
+  bool _onTop = true;
+
+  // Here and not in the shell: a dependency on the route rebuilds whoever has it each time a
+  // page opens or closes over it.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final onTop = ModalRoute.isCurrentOf(context) ?? true;
+    if (onTop && !_onTop) widget.onShownAgain();
+    _onTop = onTop;
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: widget.unread,
+    builder: (context, count, _) => IconButton(
+      tooltip: switch (count) {
+        < 1 => 'Notifications',
+        > StubeCountBadge.max =>
+          'Notifications, more than ${StubeCountBadge.max} unread',
+        _ => 'Notifications, $count unread',
+      },
+      onPressed: widget.onPressed,
+      icon: StubeCountBadge(count: count, child: const StubeIcon('bell')),
+    ),
+  );
+}
+
+/// The list of notices, newest first. It reads again each time it opens.
+class NotificationsPage extends StatefulWidget {
+  /// Creates the list of [controller]; [onOpen] shows what a notice is about.
+  const NotificationsPage({
+    required this.controller,
+    required this.onOpen,
+    super.key,
+  });
+
+  /// The account's notices.
+  final NotificationsController controller;
+
+  /// Opens a notice the person tapped.
+  final Future<void> Function(Notice notice) onOpen;
+
+  @override
+  State<NotificationsPage> createState() => _NotificationsPageState();
+}
+
+class _NotificationsPageState extends State<NotificationsPage> {
+  bool _opening = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Not while the tree is being built: loading notifies the list.
+    scheduleMicrotask(() => unawaited(widget.controller.load()));
+  }
+
+  Future<void> _open(Notice notice) async {
+    if (_opening) return;
+    _opening = true;
+    try {
+      await widget.onOpen(notice);
+    } finally {
+      _opening = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Notifications')),
+    body: ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) => _body(context, widget.controller),
+    ),
+  );
+
+  Widget _body(BuildContext context, NotificationsController controller) {
+    final items = controller.items;
+    final problem = controller.problem;
+    if (items == null) {
+      if (problem == null) {
+        return const StubeLoading(label: 'Loading notifications');
+      }
+      return StubeProblemView(
+        problem: problem,
+        onRetry: () => unawaited(controller.load()),
+      );
+    }
+    return Column(
+      children: [
+        if (problem != null)
+          StubeOfflineBanner(onRetry: () => unawaited(controller.load())),
+        Expanded(
+          child: items.isEmpty
+              ? const StubeEmptyState(icon: 'bell', title: 'No notifications')
+              : ListView(
+                  children: [
+                    for (final notice in items)
+                      _NoticeRow(
+                        key: ValueKey(notice.id),
+                        notice: notice,
+                        onTap: () => unawaited(_open(notice)),
+                      ),
+                    if (controller.nextCursor != null)
+                      Center(
+                        child: TextButton(
+                          onPressed: controller.loading
+                              ? null
+                              : () => unawaited(controller.loadMore()),
+                          child: const Text('Show more'),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _NoticeRow extends StatelessWidget {
+  const _NoticeRow({required this.notice, required this.onTap, super.key});
+
+  final Notice notice;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final theme = Theme.of(context);
+    final local = notice.createdAt.toLocal();
+    final words = MaterialLocalizations.of(context);
+    // Notices are kept 90 days, so the year says nothing.
+    final when =
+        '${words.formatShortMonthDay(local)}, '
+        '${words.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+    final from = switch (notice.actor) {
+      null => null,
+      (name: final name?) => 'From $name',
+      _ => 'From someone who left',
+    };
+    final subject = notice.subject?.title;
+    final spoken = [
+      if (!notice.read) 'Unread',
+      notice.title,
+      ?subject,
+      ?from,
+      when,
+    ].join('. ');
+    return Semantics(
+      button: true,
+      label: spoken,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: ListTile(
+        onTap: onTap,
+        // A shape, not only a colour, and the title's weight says it too.
+        leading: SizedBox(
+          width: tokens.space3,
+          child: notice.read
+              ? null
+              : Icon(
+                  Icons.circle,
+                  size: tokens.space3,
+                  color: theme.colorScheme.primary,
+                ),
+        ),
+        title: Text(
+          notice.title,
+          style: notice.read
+              ? null
+              : const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (subject != null) Text(subject),
+            Text([?from, when].join(' · ')),
+          ],
+        ),
+      ),
+    );
+  }
+}

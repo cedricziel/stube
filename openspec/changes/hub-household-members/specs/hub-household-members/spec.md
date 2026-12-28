@@ -55,3 +55,39 @@ Hub SHALL let a member leave the open household behind a confirmation that says 
 #### Scenario: Reply lost
 - **WHEN** the reply is lost
 - **THEN** Hub does not claim the household was left
+
+### Requirement: Sign a member out in Hub
+
+Hub SHALL offer signing a member out of all devices wherever it offers removal, except for service accounts, behind a confirmation that names the person and the household and says what ends. App passwords and access tokens SHALL keep working unless the unticked choice is ticked. Hub SHALL ask for a fresh sign-in only after the confirmation and only when the server asks for one, and SHALL claim only what the server confirmed.
+
+#### Scenario: Lost phone
+- **WHEN** an admin confirms signing out a member and the server answers `POST /api/v1/household/members/{id}/sign-out` with 401 and problem type `urn:stube:problem:step-up-required`
+- **THEN** Hub opens a fresh sign-in, reads the list again, sends the request once more and says the person was signed out
+
+#### Scenario: Recent sign-in
+- **WHEN** the admin's own sign-in is recent enough
+- **THEN** no browser opens
+
+#### Scenario: Fresh sign-in not completed
+- **WHEN** the admin cancels or declines, another account signs in, or the household changes or the page closes meanwhile
+- **THEN** nobody is signed out and the admin's own session stays
+
+#### Scenario: Still not fresh enough
+- **WHEN** the server asks for a newer sign-in again after the fresh one
+- **THEN** Hub says so and opens no second browser
+
+#### Scenario: Changed meanwhile
+- **WHEN** the person left, their role changed, or the admin may no longer manage them
+- **THEN** Hub sends no sign-out and says why
+
+#### Scenario: Refused
+- **WHEN** the server answers 403 with problem type `urn:stube:problem:forbidden`
+- **THEN** Hub says access was denied, opens no browser and reads the list again
+
+#### Scenario: Reply lost
+- **WHEN** the reply is lost
+- **THEN** Hub says the person may still be signed in, and keeps saying so while the page is open until the server confirms a sign-out, also after the action was cancelled and chosen again
+
+#### Scenario: Retry stopped early
+- **WHEN** a retry after a lost reply ends without a request or is refused, because a role changed or access was denied
+- **THEN** Hub gives that reason and says that an earlier request may have signed the person out

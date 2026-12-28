@@ -388,3 +388,87 @@ async fn exports_spans_to_configured_collector() {
         "{span_names:?}"
     );
 }
+
+/// A photo as a phone writes it, read the way the extraction job reads it, inside a span.
+fn read_a_photo() {
+    use stube_testkit::media::{TiffValue, jpeg_with_exif, tag, tiff};
+
+    let jpeg = jpeg_with_exif(&tiff(
+        vec![(tag::MODEL, TiffValue::Ascii("Pixel 8".into()))],
+        vec![(
+            tag::DATE_TIME_ORIGINAL,
+            TiffValue::Ascii("2026:07:04 10:15:00".into()),
+        )],
+        vec![],
+    ));
+    tracing::info_span!("job").in_scope(|| {
+        stube_photos::meta::exif::parse(&jpeg).unwrap();
+    });
+}
+
+/// Every span, and every event below WARN, the parser put into the trace export.
+fn parser_telemetry(spans: &[SpanData]) -> Vec<String> {
+    let of_parser = |attributes: &[opentelemetry::KeyValue]| {
+        attributes
+            .iter()
+            .any(|kv| kv.value.as_str().starts_with("nom_exif"))
+    };
+    let serious = |attributes: &[opentelemetry::KeyValue]| {
+        attributes
+            .iter()
+            .any(|kv| kv.key.as_str() == "level" && matches!(&*kv.value.as_str(), "WARN" | "ERROR"))
+    };
+    spans
+        .iter()
+        .flat_map(|span| {
+            span.events
+                .iter()
+                .filter(|event| of_parser(&event.attributes) && !serious(&event.attributes))
+                .map(|event| event.name.to_string())
+                .chain(of_parser(&span.attributes).then(|| span.name.to_string()))
+        })
+        .collect()
+}
+
+#[test]
+fn a_parsed_photo_leaves_nothing_in_the_log_or_the_trace() {
+    // `hive` sets a plain `info`, and `trace` is what someone debugging Stube sets.
+    for filter in ["info", "trace"] {
+        let harness = Harness::new(filter);
+
+        read_a_photo();
+
+        let noise: Vec<Value> = harness
+            .logs
+            .json_lines()
+            .into_iter()
+            .filter(|line| {
+                line["target"]
+                    .as_str()
+                    .is_some_and(|target| target.starts_with("nom_exif"))
+                    && line["level"] != "WARN"
+                    && line["level"] != "ERROR"
+            })
+            .collect();
+        assert_eq!(noise, Vec::<Value>::new(), "{filter}");
+        assert_eq!(
+            parser_telemetry(&harness.finished_spans()),
+            Vec::<String>::new(),
+            "{filter}"
+        );
+    }
+}
+
+#[test]
+fn a_filter_that_names_the_parser_gets_its_lines() {
+    let harness = Harness::new("info,nom_exif=info");
+
+    read_a_photo();
+
+    assert!(harness.logs.text().contains("nom_exif"));
+    // The trace export does not follow the log filter.
+    assert_eq!(
+        parser_telemetry(&harness.finished_spans()),
+        Vec::<String>::new()
+    );
+}

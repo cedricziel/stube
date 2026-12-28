@@ -48,7 +48,7 @@ import 'hosted_module_page.dart';
 import 'native_module_mount.dart';
 import 'native_module_page.dart';
 import 'native_modules.dart';
-import 'photos_tab_count.dart';
+import 'read_count.dart';
 import 'web_module_mount.dart';
 
 /// What General shows for a signed-in account: the household's modules as destinations, sorted
@@ -79,6 +79,7 @@ class ModuleShell extends StatefulWidget {
     this.shareUpload,
     this.saveDialog,
     this.nativeModules = hubNativeModules,
+    this.stepUp,
     super.key,
   });
 
@@ -137,6 +138,10 @@ class ModuleShell extends StatefulWidget {
   /// server's contract admits it (amendment A21), every other module as above.
   final Map<String, NativeModuleFactory> nativeModules;
 
+  /// Asks for a fresh sign-in of [session]'s account; actions that need one are not offered when
+  /// null.
+  final StepUp? stepUp;
+
   @override
   State<ModuleShell> createState() => _ModuleShellState();
 }
@@ -185,7 +190,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   final _nativeMounts = <String, NativeModuleMount>{};
 
   /// What the Photos tab counts as new, of this household.
-  final _photosCount = PhotosTabCount();
+  final _photosCount = ReadCount();
 
   /// The native modules the person has opened since the household was loaded; a native page is
   /// built, and starts reading, only from its first visit and is then kept alive.
@@ -637,6 +642,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             )
           : HouseholdMembersPage(
               household: household,
+              stepUp: widget.stepUp,
               onLeft: () => _leftHousehold(session, household.name),
               client: HouseholdMembersClient(
                 session: session,
