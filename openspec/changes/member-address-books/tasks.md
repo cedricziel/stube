@@ -94,7 +94,7 @@ About 480 lines. A person moves their contacts in without help and can leave wit
 
 - [x] 12.1 Start with "shows counts and reasons before importing", "asks what to do with different contacts" and "retries the same import".
 - [x] 12.2 Start with `one_file_round_trips_every_card` and `foreign_book_cannot_be_saved`. Add the export route with its `ParityExemption`, the `ObjectResolver` and Save on web, and `saves_an_address_book_file` in `object_saver_test.dart` for Hub.
-- [ ] 12.3 Write the guide for moving contacts in and out.
+- [x] 12.3 Write the guide for moving contacts in and out.
 
 ## 13. Show that a person can switch
 
