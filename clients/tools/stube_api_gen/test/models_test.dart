@@ -158,6 +158,35 @@ void main() {
     expect(source, contains("'limit': limit?.toString()"));
   });
 
+  test('a required query parameter is never null', () {
+    final source = emitOperations({
+      ...pagedWithoutParametersDocument,
+      'paths': {
+        '/api/notes/v1/notes': {
+          'get': {
+            'operationId': 'listNotes',
+            'tags': ['notes'],
+            'parameters': [
+              for (final (name, required) in [('from', true), ('to', false)])
+                {
+                  'name': name,
+                  'in': 'query',
+                  'required': required,
+                  'schema': {'type': 'string'},
+                },
+            ],
+            'responses': {
+              '204': {'description': 'Nothing'},
+            },
+          },
+        },
+      },
+    })['notes.dart']!;
+
+    expect(source, contains("'from': from.toString()"));
+    expect(source, contains("'to': to?.toString()"));
+  });
+
   test('activity streams response media type generates its response model', () {
     final document = <String, Object?>{
       'openapi': '3.1.0',

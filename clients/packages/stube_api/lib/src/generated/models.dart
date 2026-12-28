@@ -1112,6 +1112,97 @@ class CalendarListing {
   Map<String, dynamic> toJson() => {'ids': ids.map((item) => item).toList()};
 }
 
+/// One day on which an event happens.
+class CalendarOccurrence {
+  const CalendarOccurrence({
+    required this.allDay,
+    required this.changed,
+    required this.end,
+    required this.etag,
+    required this.id,
+    required this.place,
+    required this.recurrenceId,
+    required this.repeats,
+    required this.start,
+    required this.title,
+    required this.tooOften,
+  });
+
+  factory CalendarOccurrence.fromJson(Map<String, dynamic> json) =>
+      CalendarOccurrence(
+        allDay: json['all_day'] as bool,
+        changed: json['changed'] as bool,
+        end: json['end'] as String,
+        etag: json['etag'] as String,
+        id: json['id'] as String,
+        place: json['place'] == null ? null : json['place'] as String,
+        recurrenceId: json['recurrence_id'] == null
+            ? null
+            : json['recurrence_id'] as String,
+        repeats: json['repeats'] as bool,
+        start: json['start'] as String,
+        title: json['title'] as String,
+        tooOften: json['too_often'] as bool,
+      );
+
+  final bool allDay;
+  final bool changed;
+  final String end;
+  final String etag;
+  final String id;
+  final String? place;
+  final String? recurrenceId;
+  final bool repeats;
+  final String start;
+  final String title;
+  final bool tooOften;
+  Map<String, dynamic> toJson() => {
+    'all_day': allDay,
+    'changed': changed,
+    'end': end,
+    'etag': etag,
+    'id': id,
+    'place': place == null ? null : place,
+    'recurrence_id': recurrenceId == null ? null : recurrenceId,
+    'repeats': repeats,
+    'start': start,
+    'title': title,
+    'too_often': tooOften,
+  };
+}
+
+/// The days in a time range, in order of start.
+class CalendarOccurrences {
+  const CalendarOccurrences({
+    required this.incomplete,
+    required this.items,
+    required this.nextCursor,
+  });
+
+  factory CalendarOccurrences.fromJson(Map<String, dynamic> json) =>
+      CalendarOccurrences(
+        incomplete: json['incomplete'] as bool,
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) =>
+                  CalendarOccurrence.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final bool incomplete;
+  final List<CalendarOccurrence> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'incomplete': incomplete,
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor == null ? null : nextCursor,
+  };
+}
+
 class CalendarRevision {
   const CalendarRevision({required this.etag});
 

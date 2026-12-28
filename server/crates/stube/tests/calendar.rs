@@ -74,16 +74,20 @@ impl Phone {
 }
 
 async fn enabled() -> Fixture {
-    use stube_sdk::{TxScope, TxSource};
     let f = Fixture::with_modules(vec![Box::new(stube_calendar::Calendar::default())]).await;
+    enable(&f, f.home).await;
+    f
+}
+
+async fn enable(f: &Fixture, household: stube_sdk::HouseholdId) {
+    use stube_sdk::{TxScope, TxSource};
     let mut tx = stube_db::ModuleTxSource::new(f.db().clone(), "calendar")
         .unwrap()
-        .begin(&TxScope::for_job(f.home, "calendar.test"))
+        .begin(&TxScope::for_job(household, "calendar.test"))
         .await
         .unwrap();
-    sqlx::query("INSERT INTO core.household_modules(household_id,module_id,enabled,updated_by) VALUES($1,'calendar',true,$2)").bind(f.home).bind(f.account).execute(tx.conn()).await.unwrap();
+    sqlx::query("INSERT INTO core.household_modules(household_id,module_id,enabled,updated_by) VALUES($1,'calendar',true,$2)").bind(household).bind(f.account).execute(tx.conn()).await.unwrap();
     tx.commit().await.unwrap();
-    f
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -172,7 +176,6 @@ async fn calendar_report_hides_revoked_series() {
     }
     for invalid in [
         multiget("/dav/calendar/other/secret.ics"),
-        QUERY.replace("VEVENT", "VTODO"),
         QUERY.replace("VEVENT\"/>", "VEVENT\"><C:time-range/></C:comp-filter>"),
     ] {
         assert_eq!(reader.send("REPORT", COLLECTION, &[], &invalid).status, 400);
@@ -666,5 +669,327 @@ async fn delete_event_parity() {
     demote(&f, f.account).await;
     let denied = call(&agent, &tag, "once");
     assert!(denied.text.contains("\"status\":403"), "{}", denied.text);
+    f.stop().await;
+}
+
+fn sample(name: &str) -> String {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../docs/calendar/samples"
+    );
+    std::fs::read_to_string(format!("{folder}/{name}.ics")).unwrap()
+}
+
+/// A member's session, and an agent acting for the same person.
+fn callers(f: &Fixture) -> (String, String) {
+    let scopes = "core:read calendar:read calendar:write";
+    (
+        f.token("user", scopes, "/api", f.home),
+        f.token("agent", scopes, "/mcp", f.home),
+    )
+}
+
+const MARCH: [(&str, &str); 3] = [
+    ("from", "2027-03-01"),
+    ("to", "2027-04-01"),
+    ("time_zone", "Europe/Berlin"),
+];
+
+/// The same question through REST and MCP, with one answer.
+fn occurrences(f: &Fixture, (rest, agent): &(String, String), query: &[(&str, &str)]) -> Reply {
+    let line: Vec<_> = query
+        .iter()
+        .map(|(name, value)| format!("{name}={}", value.replace('+', "%2B")))
+        .collect();
+    let path = format!("/api/calendar/v1/occurrences?{}", line.join("&"));
+    let shown = f.rest(rest, "GET", &path, None);
+    let input = query
+        .iter()
+        .map(|(name, value)| {
+            let number = value.parse::<u32>().ok().filter(|_| *name == "limit");
+            let value = number.map_or_else(|| (*value).into(), Into::into);
+            ((*name).to_owned(), value)
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let tool = f.mcp_call(agent, "calendar_list_occurrences", &input.into());
+    if shown.status == 200 {
+        // Each cursor is sealed on its own.
+        let plain = |body: &serde_json::Value| {
+            let mut body = body.clone();
+            body["next_cursor"] = body["next_cursor"].is_string().into();
+            body
+        };
+        assert_eq!(
+            plain(tool.structured()),
+            plain(&shown.body),
+            "{}",
+            tool.text
+        );
+    } else {
+        assert!(tool.text.contains(shown.problem()), "{}", tool.text);
+    }
+    shown
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn occurrences_parity() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let callers = callers(&f);
+    for name in ["moved-across", "all-day", "weekly-changed"] {
+        let saved = phone.send(
+            "PUT",
+            &format!("{COLLECTION}{name}.ics"),
+            &CREATE,
+            &sample(name),
+        );
+        assert_eq!(saved.status, 201);
+    }
+    let pickup = phone.send("PUT", &format!("{COLLECTION}pickup.ics"), &CREATE, PICKUP);
+
+    let month = occurrences(&f, &callers, &MARCH);
+    assert_eq!(month.status, 200, "{}", month.text);
+    assert_eq!(month.body["incomplete"], false);
+    let items = month.body["items"].as_array().unwrap();
+    let days = |title: &str| -> Vec<_> {
+        items
+            .iter()
+            .filter(|item| item["title"] == title)
+            .map(|item| item["start"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // 09:00 in Berlin on each day, also after the clocks changed.
+    assert_eq!(
+        days("Practice pickup"),
+        ["2027-03-21T09:00:00+01:00", "2027-03-28T09:00:00+02:00"]
+    );
+    let holiday = items.iter().find(|item| item["all_day"] == true).unwrap();
+    assert_eq!(holiday["start"], "2027-03-26");
+    assert_eq!(holiday["end"], "2027-03-30");
+    let moved = items
+        .iter()
+        .find(|item| item["title"] == "Swimming (other pool)")
+        .unwrap();
+    assert_eq!(moved["start"], "2027-03-17T17:30:00+01:00");
+    assert_eq!(moved["recurrence_id"], "2027-03-16T16:00:00Z");
+    assert!(moved["changed"] == true && moved["repeats"] == true);
+    let first = items
+        .iter()
+        .find(|item| item["title"] == "Practice pickup")
+        .unwrap();
+    assert_eq!(first["etag"], pickup.headers["etag"].as_str());
+    assert!(
+        first["id"]
+            .as_str()
+            .unwrap()
+            .starts_with("stube:calendar:event:")
+    );
+
+    // The same instants elsewhere, and all pages together are the whole answer.
+    let mut away = MARCH;
+    away[2].1 = "America/New_York";
+    let away = occurrences(&f, &callers, &away);
+    assert!(
+        away.text.contains("2027-03-28T03:00:00-04:00"),
+        "{}",
+        away.text
+    );
+    let mut pages = Vec::new();
+    let mut cursor = None;
+    loop {
+        let mut query = [&MARCH[..], &[("limit", "3")]].concat();
+        let last: Option<String> = cursor.take();
+        if let Some(cursor) = &last {
+            query.push(("cursor", cursor));
+        }
+        let page = occurrences(&f, &callers, &query);
+        assert_eq!(page.status, 200, "{}", page.text);
+        pages.extend(page.body["items"].as_array().unwrap().clone());
+        match page.body["next_cursor"].as_str() {
+            Some(next) => cursor = Some(next.to_owned()),
+            None => break,
+        }
+    }
+    assert_eq!(&pages, items);
+
+    for (name, value) in [
+        ("to", "2028-04-06"),
+        ("to", "2027-03-01"),
+        ("from", "yesterday"),
+        ("time_zone", "Mars/Base"),
+        ("cursor", "made-up"),
+    ] {
+        let mut query: Vec<_> = MARCH.into_iter().filter(|(key, _)| *key != name).collect();
+        query.push((name, value));
+        let refused = occurrences(&f, &callers, &query);
+        assert_eq!(refused.status, 400, "{name} {}", refused.text);
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guest_gets_no_occurrences() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let path = format!("{COLLECTION}pickup.ics");
+    assert_eq!(phone.send("PUT", &path, &CREATE, PICKUP).status, 201);
+    let member = callers(&f);
+    assert!(
+        occurrences(&f, &member, &MARCH)
+            .text
+            .contains("Practice pickup")
+    );
+
+    let unscoped = "core:read calendar:write";
+    let path = "/api/calendar/v1/occurrences?from=2027-03-01&to=2027-04-01&time_zone=UTC";
+    let token = f.token("user", unscoped, "/api", f.home);
+    assert_eq!(f.rest(&token, "GET", path, None).status, 403);
+    // The same person sees nothing of it from another household, and a stranger is refused.
+    enable(&f, f.other).await;
+    f.join_other().await;
+    let away = f.token("user", "core:read calendar:read", "/api", f.other);
+    let foreign = f.rest(&away, "GET", path, None);
+    assert_eq!(foreign.status, 200, "{}", foreign.text);
+    assert_eq!(foreign.body["items"], serde_json::json!([]));
+    assert_eq!(foreign.body["incomplete"], false);
+    let stranger = f.token_for(
+        f.stranger().await,
+        "user",
+        "core:read calendar:read",
+        "/api",
+    );
+    assert_eq!(f.rest(&stranger, "GET", path, None).status, 401);
+
+    demote(&f, f.account).await;
+    let refused = occurrences(&f, &member, &MARCH);
+    assert_eq!(refused.status, 403);
+    assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+    // Access is decided before the question is read.
+    let unreadable = f.rest(
+        &member.0,
+        "GET",
+        "/api/calendar/v1/occurrences?from=x",
+        None,
+    );
+    assert_eq!(unreadable.status, 403);
+    let report = phone.send(
+        "REPORT",
+        COLLECTION,
+        &[("Depth", "1")],
+        &between("20270301T000000Z"),
+    );
+    assert!(matches!(report.status, 401 | 403), "{}", report.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hostile_event_does_not_hide_the_others() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let hostile = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:hostile\r\nDTSTART:19700101T000000Z\r\nRRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    for (name, source) in [("hostile", hostile), ("pickup", PICKUP)] {
+        let saved = phone.send("PUT", &format!("{COLLECTION}{name}.ics"), &CREATE, source);
+        assert_eq!(saved.status, 201, "{}", saved.text);
+    }
+    let asked = std::time::Instant::now();
+    let month = occurrences(&f, &callers(&f), &MARCH);
+    assert!(asked.elapsed().as_secs() < 3);
+    let items = month.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{}", month.text);
+    assert_eq!(items[0]["too_often"], true);
+    assert!(
+        items[0]["start"]
+            .as_str()
+            .unwrap()
+            .starts_with("1970-01-01")
+    );
+    assert!(
+        items[1..]
+            .iter()
+            .all(|item| item["title"] == "Practice pickup")
+    );
+    let report = phone.send(
+        "REPORT",
+        COLLECTION,
+        &[("Depth", "1")],
+        &between("20270301T000000Z"),
+    );
+    assert!(report.text.contains("hostile.ics") && report.text.contains("pickup.ics"));
+    f.stop().await;
+}
+
+/// A question for events from this instant on.
+fn between(start: &str) -> String {
+    QUERY.replace(
+        "VEVENT\"/>",
+        &format!("VEVENT\"><C:time-range start=\"{start}\"/></C:comp-filter>"),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_asks_for_a_time_range() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    for (name, source) in [("pickup", PICKUP.to_owned()), ("daily", sample("birthday"))] {
+        let path = format!("{COLLECTION}{name}.ics");
+        assert_eq!(phone.send("PUT", &path, &CREATE, &source).status, 201);
+    }
+    let range = |start: &str, end: &str| {
+        let body = between(start).replace("\"/></C:comp", &format!("\" end=\"{end}\"/></C:comp"));
+        let report = phone.send("REPORT", COLLECTION, &[("Depth", "1")], &body);
+        assert_eq!(report.status, 207, "{}", report.text);
+        report.text
+    };
+    let march = range("20270320T000000Z", "20270322T000000Z");
+    assert!(march.contains("pickup.ics") && march.contains("Practice pickup"));
+    assert!(!march.contains("daily.ics"));
+    assert!(!range("20270322T000000Z", "20270328T000000Z").contains("pickup.ics"));
+    // An open question reaches further than 400 days.
+    let later = phone.send("REPORT", COLLECTION, &[], &between("20270501T000000Z"));
+    assert!(later.text.contains("daily.ics") && !later.text.contains("pickup.ics"));
+
+    // 200 names fit into one request, and a missing one is answered.
+    let names = (0..199)
+        .map(|n| format!("<D:href>{COLLECTION}{}-{n}.ics</D:href>", "n".repeat(100)))
+        .collect::<Vec<_>>()
+        .concat();
+    let many = multiget(&format!("{COLLECTION}pickup.ics")).replace(
+        "</C:calendar-multiget>",
+        &format!("{names}</C:calendar-multiget>"),
+    );
+    let answer = phone.send("REPORT", COLLECTION, &[], &many);
+    assert_eq!(answer.status, 207, "{}", answer.text);
+    assert_eq!(answer.text.matches("404 Not Found").count(), 199);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unknown_filter_is_refused() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let inside =
+        |filter: &str| QUERY.replace("VEVENT\"/>", &format!("VEVENT\">{filter}</C:comp-filter>"));
+    for filter in [
+        QUERY.replace("VEVENT", "VTODO"),
+        inside("<C:is-not-defined/>"),
+        inside(r#"<C:prop-filter name="UID"><C:text-match>one</C:text-match></C:prop-filter>"#),
+        inside(r#"<C:comp-filter name="VALARM"/>"#),
+    ] {
+        let refused = phone.send("REPORT", COLLECTION, &[], &filter);
+        assert_eq!(refused.status, 403, "{filter}");
+        assert!(
+            refused.text.contains("supported-filter"),
+            "{}",
+            refused.text
+        );
+    }
+    for unreadable in [
+        inside("<C:time-range/>"),
+        inside(r#"<C:time-range start="2027-03-01"/>"#),
+        inside(r#"<C:time-range start="20270302T000000Z" end="20270301T000000Z"/>"#),
+    ] {
+        let refused = phone.send("REPORT", COLLECTION, &[], &unreadable);
+        assert_eq!(refused.status, 400, "{unreadable}");
+    }
     f.stop().await;
 }

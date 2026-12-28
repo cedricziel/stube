@@ -24,6 +24,45 @@ class CalendarApi {
     decode: (json) => CalendarListing.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listCalendarOccurrences
+  Future<CalendarOccurrences> listCalendarOccurrences({
+    required String from,
+    required String to,
+    required String timeZone,
+    String? cursor,
+    int? limit,
+  }) => _client.get<CalendarOccurrences>(
+    '/api/calendar/v1/occurrences',
+    query: {
+      'from': from.toString(),
+      'to': to.toString(),
+      'time_zone': timeZone.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) =>
+        CalendarOccurrences.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listCalendarOccurrences, all pages.
+  Stream<CalendarOccurrence> listCalendarOccurrencesAll({
+    required String from,
+    required String to,
+    required String timeZone,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/calendar/v1/occurrences',
+    query: {
+      'from': from.toString(),
+      'to': to.toString(),
+      'time_zone': timeZone.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => CalendarOccurrence.fromJson(json as Map<String, dynamic>),
+  );
+
   /// putCalendarEvent
   Future<CalendarRevision> putCalendarEvent({
     required String id,

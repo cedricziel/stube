@@ -711,6 +711,7 @@ impl Fixture {
                 .chain([
                     "files_list".to_owned(),
                     "calendar_list_events".to_owned(),
+                    "calendar_list_occurrences".to_owned(),
                     "calendar_get_event".to_owned(),
                     "calendar_put_event".to_owned(),
                     "calendar_delete_event".to_owned(),

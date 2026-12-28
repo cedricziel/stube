@@ -99,6 +99,21 @@ is no undo. A caller with calendar:write and without calendar:read gets 412 for 
 deletion that finds nothing to delete, so the answer does not tell whether the event
 exists.
 
+To ask what happens in a time range, send GET to `/api/calendar/v1/occurrences` or call
+`calendar_list_occurrences`. Both need calendar:read. `from` and `to` are dates at most
+400 days apart, and `to` itself is left out. `time_zone` is an IANA name such as
+`Europe/Berlin`. The dates begin at midnight there, and all-day events use it too.
+
+```sh
+curl -G -H "Authorization: Bearer $TOKEN" https://stube.example/api/calendar/v1/occurrences \
+  -d from=2027-03-01 -d to=2027-04-01 -d time_zone=Europe/Berlin
+```
+
+Each item is one day of one event, in order of start. Pass `next_cursor` as `cursor` for
+the next page. `incomplete: true` means that the range was too much work for one answer
+and events are missing: ask for a shorter range. `too_often: true` marks an event that
+repeats too often to work out, answered once.
+
 The corresponding MCP tools are `calendar_get_event`, `calendar_put_event` and
 `calendar_delete_event`. Pass `stube:calendar:event:{id}` as `id` and the quoted
 revision as `if_match` when replacing or deleting. Both interfaces require calendar:read for export and
@@ -137,10 +152,11 @@ Discovery and collection refresh use CalDAV protocol requests. Their
 REST and MCP counterparts above. Guests cannot browse the collection.
 
 Refresh uses full ETag listings and whole-event calendar-multiget or
-calendar-query with a VCALENDAR filter and optional VEVENT child. Clients
-requiring time-range filters, partial components or incremental sync are
-unsupported. Requests use absolute paths inside the household collection.
-Each XML request is limited to 4 KiB, multiget to 64 paths and reports to
+calendar-query with a VCALENDAR filter and optional VEVENT child, which may hold a
+`time-range`. The answer then holds the events with a day in that range, and any that
+Stube could not check. Another filter answers 403 with `supported-filter`. Clients
+requiring partial components or incremental sync are unsupported. Requests use absolute paths inside the household collection.
+Each XML request is limited to 64 KiB, multiget to 200 paths and reports to
 2,000 entries and 8 MiB of calendar content. Fetch larger sets in batches.
 
 ## Save one change and refresh

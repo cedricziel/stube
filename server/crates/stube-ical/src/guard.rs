@@ -10,7 +10,7 @@ use jiff::Timestamp;
 /// One step takes the library up to 0.5 µs. A daily event reaches this after 136 years.
 const MAX_STEPS: u64 = 50_000;
 const MAX_RULE_PARTS: usize = 1_000;
-const DAY: i64 = 86_400;
+pub(crate) const DAY: i64 = 86_400;
 
 /// The steps that are left for one stored event, over all its rules and zones.
 pub(crate) struct Steps {
@@ -136,7 +136,11 @@ fn until(rule: &ICalendarRecurrenceRule, window: &Window) -> Option<i64> {
     Some(reading(until, window)?.as_second() + rest)
 }
 
-fn first(part: &ICalendarComponent, name: &ICalendarProperty, window: &Window) -> Option<i64> {
+pub(crate) fn first(
+    part: &ICalendarComponent,
+    name: &ICalendarProperty,
+    window: &Window,
+) -> Option<i64> {
     match part.property(name)?.values.first()? {
         ICalendarValue::PartialDateTime(at) => reading(at, window).map(Timestamp::as_second),
         _ => None,
@@ -144,7 +148,7 @@ fn first(part: &ICalendarComponent, name: &ICalendarProperty, window: &Window) -
 }
 
 /// How far "this and all later days" moves a series: the library looks that much further.
-fn furthest_shift(calendar: &ICalendar, window: &Window) -> i64 {
+pub(crate) fn furthest_shift(calendar: &ICalendar, window: &Window) -> i64 {
     calendar
         .components
         .iter()

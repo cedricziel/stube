@@ -2,7 +2,10 @@
 mod api;
 mod dav;
 mod export;
-use stube_ical::Resource;
+mod index;
+mod occurrences;
+use std::sync::{Arc, OnceLock};
+use stube_ical::{Resource, Span};
 use stube_sdk::{
     Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
     PrincipalKind, Problem, TxScope, authz::ObjectRef, db::sqlx,
@@ -14,7 +17,7 @@ mod tests;
 
 /// The household Calendar module.
 #[derive(Debug, Default)]
-pub struct Calendar(std::sync::OnceLock<ModuleCtx>);
+pub struct Calendar(Arc<OnceLock<ModuleCtx>>);
 
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
@@ -22,7 +25,12 @@ impl Module for Calendar {
             .contract("^1.14")
             .default_enabled(false)
             .protocols(&["caldav"])
-            .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
+            .capabilities(&[
+                Capability::Db,
+                Capability::Authz,
+                Capability::Mcp,
+                Capability::Jobs,
+            ])
     }
     fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
         c.add::<Box<dyn stube_sdk::exports::Exporter>>(Box::new(Self::default()));
@@ -39,6 +47,7 @@ impl Module for Calendar {
         for r in api::routes() {
             c.add(r);
         }
+        index::contribute(c, self.0.clone());
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
             c.add(tool);
         }
@@ -54,6 +63,11 @@ impl Module for Calendar {
                 .map_err(|_| stube_sdk::ModuleError("calendar already started".into()))
         })
     }
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), stube_sdk::ModuleError> {
+        // A server that also runs jobs may have started the module already.
+        let _ = self.0.set(ctx);
+        Ok(())
+    }
     fn call_tool<'a>(
         &'a self,
         call: &'a dyn stube_sdk::mcp::ToolCallCtx,
@@ -63,11 +77,18 @@ impl Module for Calendar {
         self.dispatch(call, action, args)
     }
     fn migrations(&self) -> &'static [Migration] {
-        &[Migration {
-            version: 1,
-            name: "events",
-            sql: include_str!("../migrations/0001_events.sql"),
-        }]
+        &[
+            Migration {
+                version: 1,
+                name: "events",
+                sql: include_str!("../migrations/0001_events.sql"),
+            },
+            Migration {
+                version: 2,
+                name: "ranges",
+                sql: include_str!("../migrations/0002_ranges.sql"),
+            },
+        ]
     }
 }
 
@@ -82,6 +103,25 @@ pub struct Store {
 // A database diagnostic can contain the submitted event.
 fn database_error(_: sqlx::Error) -> Problem {
     Problem::core(CoreProblem::Internal)
+}
+
+/// The range columns, as seconds for `to_timestamp`. An event without a first start is
+/// always read.
+fn range(span: Option<Span>) -> (Option<f64>, Option<f64>) {
+    (
+        span.map(|span| postgres_seconds(span.first)),
+        span.and_then(|span| span.last).map(postgres_seconds),
+    )
+}
+
+/// Seconds since 1970 within the years 1 to 9999, which `PostgreSQL` can hold exactly.
+fn postgres_seconds(seconds: i64) -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the clamped seconds need fewer than 53 bits"
+    )]
+    let seconds = seconds.clamp(-62_135_596_800, 253_402_300_799) as f64;
+    seconds
 }
 
 impl Store {
@@ -162,9 +202,11 @@ impl Store {
             .ok_or_else(|| Problem::core(CoreProblem::Validation))?;
         let household = self.tx.household().uuid();
         let tag = Uuid::now_v7();
+        let (first, last) = range(event.span());
         let result = if let Some(previous) = expected {
             sqlx::query(
-                "UPDATE events SET etag=$1,payload=$2
+                "UPDATE events SET etag=$1,payload=$2,indexed=true,
+                        first_start=to_timestamp($7),last_end=to_timestamp($8)
                  WHERE household_id=$3 AND id=$4 AND etag=$5 AND uid=$6",
             )
             .bind(tag)
@@ -173,6 +215,8 @@ impl Store {
             .bind(id)
             .bind(previous)
             .bind(event.uid())
+            .bind(first)
+            .bind(last)
             .execute(self.tx.conn())
             .await
         } else {
@@ -199,8 +243,9 @@ impl Store {
                 return Err(Problem::core(CoreProblem::InsufficientStorage));
             }
             sqlx::query(
-                "INSERT INTO events(household_id,id,href,uid,etag,payload)
-                 VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+                "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end)
+                 VALUES ($1,$2,$3,$4,$5,$6,true,to_timestamp($7),to_timestamp($8))
+                 ON CONFLICT DO NOTHING",
             )
             .bind(household)
             .bind(id)
@@ -208,6 +253,8 @@ impl Store {
             .bind(event.uid())
             .bind(tag)
             .bind(source)
+            .bind(first)
+            .bind(last)
             .execute(self.tx.conn())
             .await
         }

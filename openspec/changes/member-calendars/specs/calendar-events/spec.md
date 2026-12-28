@@ -64,7 +64,7 @@ expanding it, and SHALL say when a result is not complete.
 `GET /api/calendar/v1/occurrences` and `calendar_list_occurrences` SHALL return each
 day on which an event of the caller's calendars happens between `from` and `to`, at
 most 400 days apart, in order of start, in pages. Each item SHALL have the event's
-ID, calendar, revision, title, place, start, end, whether it is all day, repeats or
+ID, calendar, current `etag`, title, place, start, end, whether it is all day, repeats or
 was changed, and a `recurrence_id` when it repeats. All-day events and events without a
 zone SHALL use the `time_zone` of the request.
 
@@ -101,7 +101,7 @@ zone SHALL use the `time_zone` of the request.
 #### Scenario: A phone asks for a time range
 
 - **WHEN** a client sends a `calendar-query` with a `time-range` for events
-- **THEN** it gets the events with a day in that range, and an unsupported filter answers 403 with `supported-filter`
+- **THEN** it gets the events with a day in that range and those that could not be checked, and an unsupported filter answers 403 with `supported-filter`
 
 ### Requirement: Create an event from fields
 
