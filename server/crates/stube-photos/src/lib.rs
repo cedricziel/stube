@@ -6,6 +6,7 @@ mod album_delete;
 mod album_edit;
 mod album_items;
 mod album_listing;
+mod album_notices;
 mod album_search;
 mod album_viewer;
 mod album_visits;
@@ -104,6 +105,7 @@ impl Module for Photos {
         pairing_sweep::contribute(contributions, self.0.clone());
         geocode::contribute(contributions, self.0.clone());
         curation::contribute(contributions, self.0.clone());
+        album_notices::contribute(contributions, self.0.clone());
         members::contribute(contributions, self.0.clone());
         search::contribute(contributions, self.0.clone());
         album_search::contribute(contributions, self.0.clone());

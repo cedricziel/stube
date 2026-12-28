@@ -1680,12 +1680,10 @@ fn route_table_and_authz(
         &collected.contributions,
         &versions,
     );
-    // No `notify` provider or semantic search exists yet: every feature off.
-    let manifest = stube_web::manifest::ManifestBuild::new(
-        shell,
-        manifest_modules,
-        stube_web::manifest::Features::default(),
-    );
+    // The core provides `notify`. No Web Push or semantic search exists yet.
+    let mut features = stube_web::manifest::Features::default();
+    features.notifications = true;
+    let manifest = stube_web::manifest::ManifestBuild::new(shell, manifest_modules, features);
     let event_types = stube_jobs::events::EventTypes::from_contributions(&collected.contributions);
     let contributions = Arc::new(collected.contributions);
     (
@@ -1749,6 +1747,10 @@ fn discovery(
             query_spaces,
             source_types,
         ),
+    )?;
+    builder = builder.capability(
+        "notifications",
+        serde_json::json!({"href": "/api/v1/notifications"}),
     )?;
     Ok(builder.build()?)
 }

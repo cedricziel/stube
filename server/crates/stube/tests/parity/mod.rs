@@ -464,6 +464,14 @@ impl Fixture {
         (jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap(), sid)
     }
 
+    /// Runs `statements` as the database's administrator, past row level security.
+    pub async fn admin_sql(&self, statements: &[&'static str]) {
+        let admin = sqlx::PgPool::connect(self.db.admin_url()).await.unwrap();
+        for statement in statements {
+            sqlx::query(*statement).execute(&admin).await.unwrap();
+        }
+    }
+
     /// Makes storing any answer under an `Idempotency-Key` fail.
     pub async fn refuse_replay_records(&self) {
         let admin = sqlx::PgPool::connect(self.db.admin_url()).await.unwrap();
