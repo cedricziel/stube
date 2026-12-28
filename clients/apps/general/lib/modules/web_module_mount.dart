@@ -455,7 +455,9 @@ final class WebModuleMount extends ChangeNotifier {
   void _navigated(int run, String path, bool replace) {
     if (!_live(run)) return;
     if (replace) {
-      _routes[_routes.length - 1] = path;
+      _routes.removeLast();
+      // Back to the route before is a step back, so a view that closed leaves nothing behind.
+      if (_routes.lastOrNull != path) _routes.add(path);
     } else if (_routes.last != path) {
       _routes.add(path);
     }

@@ -33,6 +33,7 @@ function pageFixture() {
         entries[at] = { state, url };
         go(at);
       },
+      back: () => void asked.push(back),
     },
     document: { title: "" },
     addEventListener: (_, cb) => popped.add(cb),
@@ -42,7 +43,12 @@ function pageFixture() {
     go(at - 1);
     for (const cb of popped) cb({ state: entries[at]?.state ?? null });
   };
-  return { page, back, length: () => entries.length };
+  /** What a page asks for happens later, as in a browser. */
+  const asked: (() => void)[] = [];
+  const settle = (): void => {
+    for (const step of asked.splice(0)) step();
+  };
+  return { page, back, settle, length: () => entries.length };
 }
 
 afterEach(() => {
@@ -50,6 +56,56 @@ afterEach(() => {
 });
 
 describe("compact mode", () => {
+  it("replacing_with_the_route_before_is_a_step_back", () => {
+    const windows = windowsFixture();
+    const { page, back, settle, length } = pageFixture();
+    const home = vi.fn();
+    syncLocation(windows, page, { compact: () => true, onhome: home });
+    const files = filesFixture();
+    const first = windows.open(files, { newWindow: true }) ?? "";
+    for (let n = 0; n < 3; n++) {
+      windows.navigate(first, "/form");
+      windows.navigate(first, "/", true);
+      // A change before the browser went back adds no step.
+      windows.setTitle(first, `Files ${String(n)}`);
+      settle();
+      expect(page.location.pathname).toBe("/app/files");
+    }
+    expect(page.document.title).toContain("Files 2");
+    // The entry of the closed form is only ahead, never behind.
+    expect(length()).toBe(3);
+
+    // A form that opens again before the browser went back has its step.
+    windows.navigate(first, "/form");
+    windows.navigate(first, "/", true);
+    windows.navigate(first, "/form");
+    settle();
+    expect(page.location.pathname).toBe("/app/files/form");
+    back();
+    expect(windows.focusedEntry()?.route).toBe("/files");
+    back();
+    expect(home).toHaveBeenCalledOnce();
+  });
+
+  it("back_from_a_form_after_another_app_returns_to_its_own_page", () => {
+    const windows = windowsFixture();
+    const { page, back, settle } = pageFixture();
+    syncLocation(windows, page, { compact: () => true });
+    const files = filesFixture();
+    const first = windows.open(files, { newWindow: true }) ?? "";
+    windows.navigate(first, "/form");
+    windows.navigate(first, "/", true);
+    settle();
+    const second = windows.open(files, { newWindow: true }) ?? "";
+    windows.focus(first);
+    windows.navigate(first, "/form");
+    back();
+    expect(windows.focusedEntry()?.id).toBe(first);
+    expect(windows.focusedEntry()?.route).toBe("/files");
+    back();
+    expect(windows.focusedEntry()?.id).toBe(second);
+  });
+
   it("back_returns_to_previous_screen", () => {
     const windows = windowsFixture();
     const { page, back } = pageFixture();

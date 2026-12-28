@@ -66,7 +66,10 @@ export async function openDeepLink(
 
 export interface Page {
   readonly location: { readonly pathname: string; readonly search: string };
-  readonly history: Pick<History, "replaceState" | "pushState" | "state">;
+  readonly history: Pick<
+    History,
+    "replaceState" | "pushState" | "back" | "state"
+  >;
   readonly document: { title: string };
   addEventListener(
     type: "popstate",
@@ -89,6 +92,8 @@ export interface SyncOptions {
 interface Entry {
   readonly window: string;
   readonly route: string;
+  /** The entry that Back leads to. */
+  readonly before?: { readonly window: string; readonly route: string };
 }
 
 const isEntry = (state: unknown): state is Entry =>
@@ -100,7 +105,8 @@ const isEntry = (state: unknown): state is Entry =>
 /**
  * Keeps the URL and `document.title` on the focused window from now on (design D7). In compact
  * mode each change pushes a history entry, and going back returns to the window and route of
- * the entry before.
+ * the entry before. A replacing navigation to the route of that entry is a step back, so a view
+ * that closes itself leaves nothing for Back to stop at.
  */
 export function syncLocation(
   windows: Windows,
@@ -109,28 +115,51 @@ export function syncLocation(
 ): Unsubscribe {
   /** Set while going back, so the steps there add no entries of their own. */
   let returning = false;
+  /** Set until the browser has made a step back that was asked for here. */
+  let stepping = false;
   /** Adds an entry only in compact mode, for a change that is not a replacing navigation. */
   const sync = (replace = false): void => {
-    if (returning) return;
+    if (returning || stepping) return;
     const link = windows.deepLink();
     const focused = windows.focusedEntry();
-    const state: Entry | null = focused
-      ? { window: focused.id, route: focused.route }
-      : null;
     const { pathname, search } = page.location;
-    const current: unknown = page.history.state;
+    const current = isEntry(page.history.state) ? page.history.state : null;
     const same =
       pathname + search === link &&
-      (isEntry(current) ? current.window : null) === (state?.window ?? null);
+      (current?.window ?? null) === (focused?.id ?? null);
     if (!same) {
-      if (compact() && !replace && !windows.replacing)
-        page.history.pushState(state, "", link);
-      else page.history.replaceState(state, "", link);
+      const push = compact() && !replace && !windows.replacing;
+      const before = push
+        ? current && { window: current.window, route: current.route }
+        : current?.before;
+      const state: Entry | null = focused
+        ? {
+            window: focused.id,
+            route: focused.route,
+            ...(before ? { before } : {}),
+          }
+        : null;
+      if (push) page.history.pushState(state, "", link);
+      else if (
+        compact() &&
+        windows.replacing &&
+        before?.window === focused?.id &&
+        before?.route === focused?.route
+      ) {
+        stepping = true;
+        page.history.back();
+      } else page.history.replaceState(state, "", link);
     }
     const title = windows.documentTitle();
     if (page.document.title !== title) page.document.title = title;
   };
   const popped = ({ state }: { state: unknown }): void => {
+    if (stepping) {
+      stepping = false;
+      // The windows may have changed since. That is a step of its own.
+      sync();
+      return;
+    }
     const entry = isEntry(state) ? windows.get(state.window) : undefined;
     if (!entry || !isEntry(state)) {
       if (compact()) onhome?.();

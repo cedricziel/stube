@@ -67,7 +67,10 @@ local time. They SHALL name who can see an event before it is saved.
 
 - **WHEN** the member uses Back, or closes the window, while the form holds something that is not saved
 - **THEN** the form asks whether to discard it and keeps it until the member confirms
+- **AND** once the member confirmed, nothing asks again about what they gave up
 - **AND** Back from a form without changes returns to the month, on a phone browser and in Hub
+- **AND** Back closes an open question of the form first, and the form stays
+- **AND** after Cancel or Save the next Back leaves the calendar, however many forms were open before
 
 #### Scenario: An answer to a delete is lost
 
