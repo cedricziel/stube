@@ -123,4 +123,11 @@ fn contributes_the_purge_and_retention_jobs() {
     assert!(job.per_household, "the schedule fans out per household");
     assert_eq!(job.payload, "{}");
     assert_eq!(job.cron, "0 3 * * *");
+
+    // Reading scans is on by default, so no schedule until turning it off erases the words.
+    let scans = collected
+        .contributions
+        .get::<RecurringJob>()
+        .any(|(_, job)| job.kind == stube_files::scan_job::JOB);
+    assert!(!scans);
 }
