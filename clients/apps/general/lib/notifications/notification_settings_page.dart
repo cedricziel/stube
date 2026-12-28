@@ -4,8 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'notifications_source.dart';
-
 /// Which new notices the person gets, one switch per category. A switch applies at once.
 class NotificationSettingsPage extends StatefulWidget {
   /// Creates the switches of [source]'s account.
