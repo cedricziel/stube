@@ -1377,7 +1377,8 @@ mod http {
             present: bool,
             phase: &str,
         ) {
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            // Long, because an open transaction of any other test on the server delays events (#1355).
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(40);
             while document_exists(f, kind, id).await != present {
                 assert!(
                     tokio::time::Instant::now() < deadline,
