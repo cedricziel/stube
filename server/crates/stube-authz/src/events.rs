@@ -31,6 +31,13 @@ pub(crate) struct Share {
     pub(crate) audience: Option<Audience>,
     pub(crate) role: String,
     pub(crate) expires_at: Option<String>,
+    /// Who made a new share; only `share.created` carries it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) actor: Option<String>,
+    /// The accounts that gained `view` through a new share; only `share.created`
+    /// carries it. Server-side: share events are not client-visible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) newly_viewing: Option<Vec<String>>,
 }
 
 /// Publishes `share`, whose tuple is `id`, as `type_` in `tx`.
@@ -175,6 +182,8 @@ mod tests {
                     "audience": null,
                     "role": "viewer",
                     "expires_at": null,
+                    "actor": account(&owner),
+                    "newly_viewing": [account(&bob)],
                 }),
             )]
         );

@@ -338,16 +338,22 @@ pub fn contribute(
         for route in crate::links::routes(&handle) {
             contributions.add(route);
         }
-        for type_ in [
-            crate::events::SHARE_CREATED,
-            crate::events::SHARE_UPDATED,
-            crate::events::SHARE_DELETED,
-            crate::events::SHARE_LEFT,
-        ] {
-            contributions.add(stube_sdk::EventType::new(type_));
+        for type_ in share_event_types() {
+            contributions.add(type_);
         }
         Ok(())
     }
+}
+
+/// The share events as declared. Their data names accounts, so none is client-visible.
+fn share_event_types() -> [stube_sdk::EventType; 4] {
+    [
+        crate::events::SHARE_CREATED,
+        crate::events::SHARE_UPDATED,
+        crate::events::SHARE_DELETED,
+        crate::events::SHARE_LEFT,
+    ]
+    .map(stube_sdk::EventType::new)
 }
 
 /// The body of `POST /authz/check`.
@@ -907,6 +913,13 @@ mod tests {
     use super::{Api, ApiHandle, AuditQuery, CheckRequest, audit, check};
     use crate::engine::Engine;
     use crate::test_support::{Fixture, context, link_principal, test_schema};
+
+    #[test]
+    fn share_events_are_not_client_visible() {
+        for type_ in super::share_event_types() {
+            assert!(!type_.client_visible, "{} names accounts", type_.type_);
+        }
+    }
 
     fn folder() -> ObjectRef {
         ObjectRef::new("files/folder", Uuid::now_v7())

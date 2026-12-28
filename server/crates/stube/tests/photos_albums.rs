@@ -1216,7 +1216,8 @@ async fn let_the_album_notice_fall_due(f: &Fixture) {
     .await;
 }
 
-/// The viewer of a shared album is told of new photos, and looking at the album reads it.
+/// The viewer of a shared album is told of the share and of new photos, and looking at the
+/// album reads both.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shared_albums_viewer_is_told_of_new_photos() {
     let f = fixture().await;
@@ -1237,13 +1238,15 @@ async fn a_shared_albums_viewer_is_told_of_new_photos() {
     let_the_album_notice_fall_due(&f).await;
 
     let start = std::time::Instant::now();
-    while inbox()["unread_count"] != 1 {
+    while inbox()["unread_count"] != 2 {
         assert!(start.elapsed().as_secs() < 30, "{}", inbox());
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let told = &inbox()["items"][0];
     assert_eq!(told["title"], "1 new photo", "{told}");
     assert_eq!(told["subject"]["id"], global(&album), "{told}");
+    let shared = &inbox()["items"][1];
+    assert_eq!(shared["title"], "An album was shared with you", "{shared}");
     let seen = json!({"through": "2999-01-01T00:00:00Z"});
     let looked = f.rest(
         &viewer,

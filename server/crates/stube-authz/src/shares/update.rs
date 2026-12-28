@@ -307,6 +307,8 @@ async fn update_grant(
             audience: item.audience,
             role: item.role.clone(),
             expires_at: item.expires_at.clone(),
+            actor: None,
+            newly_viewing: None,
         };
         events::publish(api.events(), &mut tx, events::SHARE_UPDATED, id, &share).await?;
     }

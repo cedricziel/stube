@@ -9,7 +9,7 @@
 //! subject while keeping the share id.
 
 use crate::declines::not_left;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Extension;
 use axum::Json;
@@ -18,7 +18,7 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post};
 use serde::{Deserialize, Serialize};
-use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey};
+use stube_sdk::authz::{AuthzError, ObjectRef, SubjectRef, TupleKey};
 use stube_sdk::http::{HouseholdPrincipal, Json as Body};
 use stube_sdk::mcp::ToolReplay;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
@@ -273,6 +273,8 @@ pub(crate) async fn create_grant(
         tx.commit().await?;
         return serde_json::from_value(value.clone()).map_err(|error| Problem::internal(&error));
     }
+    // Only this transaction knows who could view before the share.
+    let viewers_before = viewers(api.engine(), &mut tx, &object).await?;
     let written = write::replace_share(
         &mut tx,
         api.engine().schema(),
@@ -308,19 +310,8 @@ pub(crate) async fn create_grant(
             .map(|account| ObjectRef::new("core/account", account.uuid()).to_string()),
     };
     if written.changed {
-        let type_ = if written.replaced {
-            events::SHARE_UPDATED
-        } else {
-            events::SHARE_CREATED
-        };
-        let share = events::Share {
-            object: object.to_string(),
-            subject: dto.subject.clone(),
-            audience: dto.audience,
-            role: dto.role.clone(),
-            expires_at: dto.expires_at.clone(),
-        };
-        events::publish(api.events(), &mut tx, type_, written.id, &share).await?;
+        let before = (!written.replaced).then_some(&viewers_before);
+        announce(api, &mut tx, &object, &dto, written.id, before).await?;
     }
     if let Some(replay) = replay {
         let value = serde_json::to_value(&dto).map_err(|error| Problem::internal(&error))?;
@@ -328,6 +319,57 @@ pub(crate) async fn create_grant(
     }
     tx.commit().await?;
     Ok(dto)
+}
+
+/// Publishes a written share: as created, with its new viewers, given who could view
+/// `before` it, and as updated without.
+async fn announce(
+    api: &Api,
+    tx: &mut HouseholdTx,
+    object: &ObjectRef,
+    dto: &ShareItem,
+    id: Uuid,
+    before: Option<&BTreeSet<Uuid>>,
+) -> Result<(), Problem> {
+    let (type_, newly_viewing) = match before {
+        None => (events::SHARE_UPDATED, None),
+        Some(before) => {
+            let after = viewers(api.engine(), tx, object).await?;
+            let gained = after
+                .difference(before)
+                .map(|account| ObjectRef::new("core/account", *account).to_string())
+                .collect();
+            (events::SHARE_CREATED, Some(gained))
+        }
+    };
+    let share = events::Share {
+        object: object.to_string(),
+        subject: dto.subject.clone(),
+        audience: dto.audience,
+        role: dto.role.clone(),
+        expires_at: dto.expires_at.clone(),
+        actor: before.and(dto.created_by.clone()),
+        newly_viewing,
+    };
+    events::publish(api.events(), tx, type_, id, &share).await
+}
+
+/// The accounts that can view `object` now; none for a type without `view`.
+async fn viewers(
+    engine: &Engine,
+    tx: &mut HouseholdTx,
+    object: &ObjectRef,
+) -> Result<BTreeSet<Uuid>, Problem> {
+    let subjects = match engine.list_subjects(tx, object, "view").await {
+        Ok(subjects) => subjects,
+        Err(AuthzError::Undeclared { .. }) => Vec::new(),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(subjects
+        .into_iter()
+        .filter(|subject| subject.type_name == "core/account")
+        .map(|subject| subject.id)
+        .collect())
 }
 
 async fn resolve_for_share(
@@ -553,6 +595,8 @@ pub(crate) async fn revoke_grant(
             subject: ObjectRef::new(row.subject_type, row.subject_id).to_string(),
             role: row.relation,
             expires_at: format_optional(row.expires_at)?,
+            actor: None,
+            newly_viewing: None,
         };
         events::publish(api.events(), &mut tx, events::SHARE_DELETED, tuple, &share).await?;
     }
@@ -860,7 +904,7 @@ async fn resolve_objects(
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let unique: std::collections::BTreeSet<GlobalId> = ids.iter().cloned().collect();
+    let unique: BTreeSet<GlobalId> = ids.iter().cloned().collect();
     let ids: Vec<GlobalId> = unique.into_iter().collect();
     let summaries = api.objects()?.resolve(principal, &ids).await?;
     Ok(summaries

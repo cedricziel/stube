@@ -13,5 +13,5 @@ Requires: notifications-and-outbound groups 3, 15–19, 22, 32.
 
 After group 1.
 
-- [ ] 2.1 Add `actor` and `newly_viewing` to the `dev.stube.core.share.created` event data, computed in the share's transaction (additive); prove with failing tests `tests/sharing_events.rs::share_created_event_carries_actor_and_new_viewers`, `a_role_change_has_no_new_viewers`
-- [ ] 2.2 Declare the kind `photos.album-shared` and subscribe to `share.created` for albums; prove with failing tests `album_notices::tests::sharing_with_a_person_tells_them`, `sharing_with_the_household_tells_only_new_viewers`, `the_sharer_is_not_told`, `a_redelivered_share_tells_once`
+- [x] 2.1 Add `actor` and `newly_viewing` to the `dev.stube.core.share.created` event data, computed in the share's transaction (additive); prove with failing tests `tests/sharing_events.rs::share_created_event_carries_actor_and_new_viewers`, `a_role_change_has_no_new_viewers`
+- [x] 2.2 Declare the kind `photos.album-shared` and subscribe to `share.created` for albums; prove with failing tests `album_notices::tests::sharing_with_a_person_tells_them`, `sharing_with_the_household_tells_only_new_viewers`, `the_sharer_is_not_told`, `a_redelivered_share_tells_once`
