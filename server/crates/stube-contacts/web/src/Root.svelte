@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import type { ModuleContext, ProblemError } from "@stube/sdk";
+  import { ProblemError, type ModuleContext } from "@stube/sdk";
   import {
     Button,
     EmptyState,
@@ -15,15 +15,20 @@
     photoOf,
     problemOf,
     request,
+    signedOut,
     type Card,
     type Row,
   } from "./api.ts";
   import Contact from "./Contact.svelte";
+  import ContactForm from "./ContactForm.svelte";
+  import Delete from "./Delete.svelte";
+  import type { Result } from "./form.ts";
   import List from "./List.svelte";
-  import PhoneForm from "./PhoneForm.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
   const CONTACT = "/contact/";
+  const NEW = "/new";
+  const EDIT = "/edit";
   const PAGE = 200;
 
   let rows = $state.raw<Row[]>();
@@ -35,9 +40,20 @@
   let notice = $state("");
   /** The contact that the route names. */
   let selected = $state<string>();
-  let form = $state.raw<{
-    contact?: { href: string; revision: string; name: string; phone: string };
-  }>();
+  /** The form is open on its own route, for a new contact or for this one. */
+  let form = $state.raw<{ card?: Card; route: string }>();
+  let view = $state<{ mayLeave: () => Promise<boolean> }>();
+  /** Asked again after a wait, in which it may have opened or closed. */
+  const isOpen = () => form !== undefined;
+  /** The route behind the form. */
+  let home = "/";
+  /** A load behind the form found that the sign-in ended. */
+  let out = $state(false);
+  let deleting = $state.raw<Card>();
+  /** The deletion was sent and is not answered yet. */
+  let removing = $state(false);
+  /** Puts the person on the contact after its form closed. */
+  let returned = $state(false);
   /** Reads the open contact again when it changes. */
   let version = $state(0);
   let width = $state(0);
@@ -56,7 +72,8 @@
     query = "";
     shown = "";
     notice = "";
-    form = undefined;
+    deleting = undefined;
+    if (form) void leaveForm();
     selected = undefined;
   }
 
@@ -104,6 +121,12 @@
 
   function fail(error: unknown, current: number) {
     if (current !== generation || ctx.signal.aborted) return;
+    const status = error instanceof ProblemError ? error.status : 0;
+    // What was typed outlives a lost connection. The list loads again afterwards.
+    if (form && (signedOut(error) || ![403, 404].includes(status))) {
+      out = signedOut(error);
+      return;
+    }
     clear();
     problem = problemOf(error, "Could not load contacts");
   }
@@ -131,6 +154,12 @@
 
   /** The route says which contact is open, so that Back and a link lead there. */
   function follow(path: string) {
+    // A form that was open before a reload, or that Forward leads to, is empty now.
+    if (path === NEW || (path.startsWith(CONTACT) && path.endsWith(EDIT))) {
+      const behind = path === NEW ? "/" : path.slice(0, -EDIT.length);
+      ctx.navigate(behind, { replace: true });
+      path = behind;
+    }
     const [name] = path.startsWith(CONTACT)
       ? path.slice(CONTACT.length).split("/")
       : [];
@@ -141,10 +170,12 @@
     }
   }
 
-  function open(href: string, moved = false) {
+  async function open(href: string, moved = false) {
     // In a narrow window the contact replaces the list, so an arrow key only moves.
-    if ((moved && !beside) || href === selected) return;
+    if (moved && !beside) return;
+    if (!(await closeForm()) || href === selected) return;
     notice = "";
+    returned = false;
     ctx.navigate(CONTACT + encodeURIComponent(href), {
       // Beside the list, Back leaves the app instead of going through every contact.
       replace: beside && selected !== undefined,
@@ -171,15 +202,74 @@
     void refresh();
   }
 
-  async function saved(words = "") {
+  async function openForm(card?: Card) {
+    if (!(await closeForm())) return;
+    notice = "";
+    home = ctx.route.path;
+    out = false;
+    const route = card ? CONTACT + encodeURIComponent(card.href) + EDIT : NEW;
+    form = card ? { card, route } : { route };
+    ctx.navigate(route);
+  }
+
+  /**
+   * The form listens for Back until it is gone from the page. The host takes the route behind it
+   * as a step back.
+   */
+  async function leaveForm(to = home) {
+    const route = form?.route;
     form = undefined;
-    notice = words;
-    if (words) {
-      if (!selected) query = "";
-      void refresh();
+    await tick();
+    if (ctx.signal.aborted || isOpen()) return;
+    if (ctx.route.path === route) ctx.navigate(to, { replace: true });
+    else follow(ctx.route.path);
+  }
+
+  /** Whether another view may open. What was typed is only dropped when the person says so. */
+  async function closeForm() {
+    if (!form || !view) return true;
+    if (!(await view.mayLeave())) return false;
+    if (isOpen()) await leaveForm();
+    return !ctx.signal.aborted;
+  }
+
+  async function closed(result: Result, about?: string | ProblemError) {
+    const changed = form?.card;
+    if (about instanceof ProblemError) {
+      clear();
+      problem = about;
+      return;
     }
+    returned = true;
+    // A contact that does not match the search would not be in the list.
+    if (about && !changed) query = "";
+    // One that is gone is read once more behind the form, which then leads back to the list.
+    await leaveForm(about && CONTACT + encodeURIComponent(about));
+    if (result !== "closed") void refresh();
+    if (result === "saved") ctx.toast("Contact saved");
+    if (selected !== undefined) return;
     await tick();
     root?.querySelector<HTMLElement>("[data-new] button")?.focus();
+  }
+
+  async function deleted(
+    result: "cancelled" | "deleted" | "changed" | "denied",
+    denial?: ProblemError,
+  ) {
+    deleting = undefined;
+    if (ctx.signal.aborted || result === "cancelled") return;
+    if (denial) {
+      clear();
+      problem = denial;
+      return;
+    }
+    void refresh();
+    if (result === "deleted") {
+      await back();
+      ctx.toast("Contact deleted");
+    } else
+      notice =
+        "Someone else changed this contact in the meantime, so it was not deleted. This is the newer version.";
   }
 
   /** Settings owns app passwords, so this window never handles one. */
@@ -209,6 +299,15 @@
         focused = win.focused;
       }),
       ctx.onRouteChange(({ path }) => {
+        // The form decides itself, because it may have to ask first.
+        if (form) return;
+        if (deleting && path !== CONTACT + encodeURIComponent(deleting.href)) {
+          // Back closes the question first, as Escape does. It never hides a running deletion.
+          const { href } = deleting;
+          if (!removing) deleting = undefined;
+          ctx.navigate(CONTACT + encodeURIComponent(href));
+          return;
+        }
         follow(path);
       }),
     ];
@@ -235,18 +334,12 @@
   {#if problem}
     <ProblemView {problem} onretry={() => void refresh()} />
   {:else}
-    <div class="panes" class:open={selected !== undefined} class:beside>
+    <div class="panes" class:open={form ?? selected} class:beside>
       <div class="people">
         <header>
           <h2>Contacts</h2>
           <span data-new>
-            <Button
-              variant="primary"
-              onclick={() => {
-                notice = "";
-                form = {};
-              }}
-            >
+            <Button variant="primary" onclick={() => void openForm()}>
               New contact
             </Button>
           </span>
@@ -267,95 +360,99 @@
             ]}
           />
         </header>
-        {#if notice}<p role="status">{notice}</p>{/if}
-        {#if form && !form.contact}
-          <PhoneForm
-            {ctx}
-            contact={undefined}
-            done={(words?: string) => void saved(words)}
-            refused={refuse}
+        {#if notice && (beside || selected === undefined)}
+          <p role="status">{notice}</p>
+        {/if}
+        <TextField
+          type="search"
+          label="Find by name, number, email or company"
+          maxlength={200}
+          autocomplete="off"
+          bind:value={query}
+          oninput={search}
+        />
+        {#if !rows}
+          <Spinner label="Loading contacts" />
+        {:else if rows.length}
+          <List
+            {rows}
+            selected={form && !form.card ? undefined : selected}
+            letters={shown === ""}
+            photo={(row: Row) => photoOf(ctx, row)}
+            open={(href: string, moved?: boolean) => void open(href, moved)}
+            more={() => void more()}
+          />
+          <p class="hint" role="status">
+            {shown
+              ? `${String(rows.length)}${cursor ? "+" : ""} found`
+              : "Everyone in your household except guests sees these contacts."}
+          </p>
+        {:else if shown}
+          <EmptyState
+            icon="search"
+            title="No matching contacts"
+            description={`Nobody here has “${shown}” in their name, numbers, emails or company.`}
           />
         {:else}
-          <TextField
-            type="search"
-            label="Find by name, number, email or company"
-            maxlength={200}
-            autocomplete="off"
-            bind:value={query}
-            oninput={search}
-          />
-          {#if !rows}
-            <Spinner label="Loading contacts" />
-          {:else if rows.length}
-            <List
-              {rows}
-              {selected}
-              letters={shown === ""}
-              photo={(row: Row) => photoOf(ctx, row)}
-              {open}
-              more={() => void more()}
-            />
-            <p class="hint" role="status">
-              {shown
-                ? `${String(rows.length)}${cursor ? "+" : ""} found`
-                : "Everyone in your household except guests sees these contacts."}
-            </p>
-          {:else if shown}
-            <EmptyState
-              icon="search"
-              title="No matching contacts"
-              description={`Nobody here has “${shown}” in their name, numbers, emails or company.`}
-            />
-          {:else}
-            <EmptyState
-              icon="contacts"
-              title="No contacts yet"
-              description="Add someone, or connect a phone to share its contacts with your household."
-            >
-              {#snippet actions()}
-                <Button onclick={connectPhone}>Connect a phone</Button>
-              {/snippet}
-            </EmptyState>
-          {/if}
+          <EmptyState
+            icon="contacts"
+            title="No contacts yet"
+            description="Add someone, or connect a phone to share its contacts with your household."
+          >
+            {#snippet actions()}
+              <Button onclick={connectPhone}>Connect a phone</Button>
+            {/snippet}
+          </EmptyState>
         {/if}
       </div>
       <div class="person" data-beside={beside || undefined}>
-        {#if selected !== undefined}
+        {#if form}
+          {#key form}
+            <ContactForm
+              bind:this={view}
+              {ctx}
+              card={form.card}
+              route={form.route}
+              lost={out}
+              done={(result: Result, about?: string | ProblemError) =>
+                void closed(result, about)}
+            />
+          {/key}
+        {:else if selected !== undefined}
+          {#if notice && !beside}<p role="status">{notice}</p>{/if}
           {#key selected}
-            {#if form?.contact}
-              <PhoneForm
-                {ctx}
-                contact={form.contact}
-                done={(words?: string) => void saved(words)}
-                refused={refuse}
-              />
-            {:else}
-              <Contact
-                {ctx}
-                href={selected}
-                {version}
-                back={() => void back()}
-                refused={refuse}
-              >
-                {#snippet actions({ href, revision, contact }: Card)}
-                  <Button
-                    onclick={() => {
-                      const phone = contact.phones[0]?.value ?? "";
-                      const { name } = contact;
-                      form = { contact: { href, revision, name, phone } };
-                    }}
-                  >
-                    Edit number
-                  </Button>
-                {/snippet}
-              </Contact>
-            {/if}
+            <Contact
+              {ctx}
+              href={selected}
+              {version}
+              {returned}
+              back={() => void back()}
+              refused={refuse}
+            >
+              {#snippet actions(card: Card)}
+                <Button variant="quiet" onclick={() => (deleting = card)}>
+                  Delete
+                </Button>
+                <Button onclick={() => void openForm(card)}>Edit</Button>
+              {/snippet}
+            </Contact>
           {/key}
         {:else if rows?.length}
           <EmptyState icon="user" title="Choose a contact" />
         {/if}
       </div>
     </div>
+  {/if}
+  {#if deleting}
+    <Delete
+      {ctx}
+      card={deleting}
+      bind:busy={removing}
+      done={(
+        result: "cancelled" | "deleted" | "changed" | "denied",
+        denial?: ProblemError,
+      ) => void deleted(result, denial)}
+    />
   {/if}
 </section>
 
@@ -386,6 +483,8 @@
   }
   .person {
     overflow: auto;
+    /* Keeps the field with the focus above the buttons of the form. */
+    scroll-padding-block-end: 5rem;
   }
   .panes:not(.beside, .open) .person,
   .panes.open:not(.beside) .people {

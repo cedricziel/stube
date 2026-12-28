@@ -35,18 +35,31 @@ in Hub. Verify that **Private test** never appears. Change the second
 account to a guest and refresh both views. The previous results should
 disappear. Use a disposable household for this role change.
 
-## Share or correct a number
+## Add, change or delete a contact
 
-Choose **New contact**, enter a name and a number, then choose **Share
-contact**. Open a contact, choose **Edit number** and then **Save number** to
-change its first number. If another member changed the card first, check the refreshed
-number before editing again. Use **Retry save** after a connection loss
-to repeat the same request safely. Use CardDAV for other fields, encoded
-numbers, import and export.
+Choose **New contact**, or open a contact and choose **Edit**. A contact needs at
+least a name, a company, a number or an email address. Everything else is optional.
 
-On a separate trial, create **Shop test** on web, correct it in Hub as
-another member, then refresh web and export through CardDAV. Check for one
-corrected entry.
+- **Name:** choose **More name fields** for a title, a middle name, a suffix or
+  another name to show in the list.
+- **Phone, Email and Address:** **Add number**, **Add email** and **Add address**
+  add another entry. Give each one a label, or choose **Own words** and write your
+  own. The bin removes an entry.
+- **Birthday:** the year can stay empty.
+
+Choose **Save**. Only what you changed is written. Everything else that a phone or
+another app saved stays as it is. **Saved by another app** marks a value that you can
+keep or remove, but not change here.
+
+| What you see | What to do |
+| --- | --- |
+| **Try again** | The answer got lost. Choose it to repeat the same save. It is made only once. |
+| Someone else changed this contact | You see the newer version and what you had entered. Enter it again where you still want it, then save. |
+| You are signed out | Your text stays on the page. Copy what you need, reload the page and sign in again. |
+
+To remove a contact, open it and choose **Delete**, then **Delete contact**. It
+disappears for everyone in the household and from their phones after their next
+refresh.
 
 ## Change contacts through an assistant or the API
 

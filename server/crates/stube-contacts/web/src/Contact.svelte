@@ -17,6 +17,7 @@
     ctx,
     href,
     version,
+    returned,
     back,
     refused,
     actions,
@@ -25,6 +26,8 @@
     href: string;
     /** Changes when the contact has to be read again. */
     version: number;
+    /** The person comes from its form, so it takes the focus. */
+    returned: boolean;
     back: () => void;
     /** The contact is gone, or the person may not see it. */
     refused: (problem: ProblemError) => void;
@@ -75,7 +78,7 @@
   });
   onMount(() => {
     // On a phone this view replaces the list. Beside it, the list keeps the focus.
-    if (!place?.closest("[data-beside]")) heading?.focus();
+    if (returned || !place?.closest("[data-beside]")) heading?.focus();
     return () => {
       generation++;
       card = undefined;

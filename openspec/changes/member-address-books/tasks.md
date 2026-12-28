@@ -39,8 +39,8 @@ About 500 lines. An assistant can correct any field. Unblocks group 5.
 
 About 480 lines. A person can keep whole contacts without a phone.
 
-- [ ] 5.1 Start with "adds and removes numbers, emails and addresses", "keeps a value it cannot read", "shows the newer contact after a conflict" and "retries the same save". Replace the two-field form.
-- [ ] 5.2 Start with "asks before deleting" and the Hub test "corrects an address inside Hub".
+- [x] 5.1 Start with "adds and removes numbers, emails and addresses", "keeps a value it cannot read", "shows the newer contact after a conflict" and "retries the same save". Replace the two-field form.
+- [x] 5.2 Start with "asks before deleting" and the Hub test "corrects an address inside Hub".
 
 ## 6. Choose a photo
 

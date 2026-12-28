@@ -3,7 +3,8 @@ import { createTestContext } from "@stube/sdk/testing";
 import { fireEvent, render, within } from "@testing-library/svelte";
 import axe from "axe-core";
 import { expect } from "vitest";
-import type { Card, Fields, Row } from "../src/api.ts";
+import type { Address, Card, Fields, Row } from "../src/api.ts";
+import { follows } from "../src/form.ts";
 import Root from "../src/Root.svelte";
 
 const none: Fields = {
@@ -34,6 +35,19 @@ export const entry = (value: string, label: string | null = null, id = 0) => ({
   label,
   readable: true,
 });
+export const place = (fields: Partial<Address>): Address => ({
+  id: 0,
+  label: null,
+  po_box: "",
+  extended: "",
+  street: "",
+  city: "",
+  region: "",
+  postal_code: "",
+  country: "",
+  readable: true,
+  ...fields,
+});
 export const ada = person({
   name: "Dr. Ada Example",
   prefix: "Dr.",
@@ -49,18 +63,14 @@ export const ada = person({
     entry("work@example.test", "work", 1),
   ],
   addresses: [
-    {
-      id: 0,
+    place({
       label: "home",
-      po_box: "",
-      extended: "",
       street: "1 Example Street\nHouse B",
       city: "Springfield",
       region: "IL",
       postal_code: "62701",
       country: "USA",
-      readable: true,
-    },
+    }),
   ],
   birthday: "--04-12",
   company: "Example Works",
@@ -74,8 +84,15 @@ export const shop = person({
   phones: [entry("+1 202 555 0110")],
 });
 
-const problem = (status: number, title = "Refused") =>
-  Response.json({ type: "urn:stube:problem:x", title, status }, { status });
+export const problem = (
+  status: number,
+  title = "Refused",
+  more: Record<string, unknown> = {},
+) =>
+  Response.json(
+    { type: "urn:stube:problem:x", title, status, ...more },
+    { status, headers: { "Content-Type": "application/problem+json" } },
+  );
 
 /** One address book as the server keeps it. */
 export class Fake {
@@ -156,7 +173,12 @@ export class Fake {
       return card ? Response.json(card) : problem(404, "Not found");
     }
     if (method === "GET") return this.list(url.searchParams);
-    return this.write(method, name, body as Record<string, string>);
+    return this.write(
+      method,
+      name,
+      body as Record<string, unknown> | null,
+      new Headers(init.headers).get("If-Match"),
+    );
   };
 
   private list(query: URLSearchParams) {
@@ -173,21 +195,48 @@ export class Fake {
     });
   }
 
-  private write(method: string, name: string, body: Record<string, string>) {
-    const phones = [entry(body["phone"] ?? "")];
-    if (method === "POST") {
-      const card = this.put(
-        "new.vcf",
-        person({ name: body["name"] ?? "", phones }),
-      );
-      return Response.json(this.row(card), { status: 201 });
+  private write(
+    method: string,
+    name: string,
+    body: Record<string, unknown> | null,
+    expected: string | null,
+  ) {
+    const card = this.cards.get(name);
+    if (method !== "POST" && !card) return problem(404);
+    if (card && expected !== JSON.stringify(card.revision)) return problem(412);
+    if (method === "DELETE") {
+      this.cards.delete(name);
+      return new Response(null, { status: 204 });
     }
-    const card = this.cards.get(body["href"] ?? "");
-    if (name !== "phone" || !card) return problem(404);
-    if (card.revision !== body["revision"]) return problem(412);
-    return Response.json(
-      this.row(this.put(card.href, { ...card.contact, phones })),
-    );
+    const old = card?.contact ?? none;
+    const list = <T extends { id: number }>(key: string, olds: T[], blank: T) =>
+      (body?.[key] as Partial<T>[] | undefined)?.map((row, id) => {
+        const { label } = row as { label?: string };
+        return {
+          ...(olds.find((entry) => entry.id === row.id) ?? blank),
+          ...row,
+          ...(label === "" ? { label: null } : {}),
+          id,
+        };
+      }) ?? olds;
+    const contact: Fields = {
+      ...old,
+      ...body,
+      phones: list("phones", old.phones, entry("")),
+      emails: list("emails", old.emails, entry("")),
+      addresses: list("addresses", old.addresses, place({})),
+    };
+    // As the server does for a name that is made of its parts.
+    if (body?.["name"] === undefined && (!card || follows(old)))
+      contact.name =
+        [contact.prefix, contact.first_name, contact.last_name]
+          .filter(Boolean)
+          .join(" ") ||
+        (contact.company ?? "");
+    const saved = this.put(card ? name : "new.vcf", contact);
+    return card
+      ? Response.json(saved)
+      : Response.json(this.row(saved), { status: 201 });
   }
 
   sent = (method: string) => this.requests.filter((r) => r.method === method);
@@ -215,6 +264,22 @@ export function show(fake: Fake, width = 360) {
       fireEvent.click(await view.findByRole("option", { name })),
     type: async (label: string | RegExp, value: string) =>
       fireEvent.input(await view.findByLabelText(label), { target: { value } }),
+    /** The controls of one entry in the form, such as "Number 2". */
+    row: async (name: string) => {
+      const row = within(await view.findByRole("group", { name }));
+      return {
+        type: (label: string, value: string) =>
+          fireEvent.input(row.getByLabelText(label), { target: { value } }),
+        pick: async (label: string, option: string) => {
+          await fireEvent.click(row.getByRole("combobox", { name: label }));
+          await fireEvent.click(row.getByRole("option", { name: option }));
+        },
+        value: (label: string) =>
+          row.getByLabelText<HTMLInputElement>(label).value,
+      };
+    },
+    value: (label: string) =>
+      view.getByLabelText<HTMLInputElement>(label).value,
   };
 }
 

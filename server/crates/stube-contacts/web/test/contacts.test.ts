@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test } from "vitest";
 import { callOf, initials, mailOf } from "../src/words.ts";
 import { ada, Fake, person, shop, show, sound } from "./fake.ts";
 
@@ -241,66 +241,6 @@ test("a failed refresh hides what it cannot confirm", async () => {
   await menu("Refresh");
   await view.findByRole("alert");
   expect(container.textContent).not.toContain("Ada");
-});
-
-test("creates and corrects a shared number", async () => {
-  const fake = new Fake({});
-  const { view, press, type, choose } = show(fake);
-  await view.findByText("No contacts yet");
-  await press("New contact");
-  await type("Name", "Corner shop");
-  await type("Phone number", "+1 202 555 0110");
-  fake.next.push(() => Promise.reject(new Error("lost reply")));
-  await press("Share contact");
-  await press("Retry save");
-  await view.findByText("Contact saved.");
-  const [first, second] = fake.sent("POST");
-  expect(first?.key).toBeTruthy();
-  expect(first).toEqual(second);
-  await choose(/Corner shop/);
-  await press("Edit number");
-  await type("Phone number", "123");
-  await press("Save number");
-  await view.findByRole("link", { name: "123" });
-  expect(fake.sent("PUT")[0]?.body).toEqual({
-    href: "new.vcf",
-    revision: "r1",
-    phone: "123",
-  });
-});
-
-test("a stale edit reloads and a denied save clears the draft", async () => {
-  const fake = new Fake({ "shop.vcf": shop }, "/contact/shop.vcf");
-  const { container, view, press } = show(fake);
-  await press("Edit number");
-  fake.put("shop.vcf", { ...shop, phones: ada.phones.slice(0, 1) });
-  await press("Save number");
-  await view.findByRole("link", { name: "+1 (202) 555-0100" });
-  await press("Edit number");
-  fake.refuses = 403;
-  await press("Save number");
-  await view.findByRole("alert");
-  expect(container.textContent).not.toContain("Corner shop");
-  expect(view.queryByLabelText("Phone number")).toBeNull();
-});
-
-test("expired retry checks the list without creating a duplicate", async () => {
-  const fake = new Fake({ "shop.vcf": shop });
-  const { view, press, type } = show(fake);
-  await press("New contact");
-  await type("Name", "Corner shop");
-  await type("Phone number", "1");
-  fake.next.push(() => Promise.reject(new Error("lost")));
-  await press("Share contact");
-  await view.findByRole("button", { name: "Retry save" });
-  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400000);
-  try {
-    await press("Retry save");
-    await view.findByRole("option", { name: /Corner shop/ });
-  } finally {
-    now.mockRestore();
-  }
-  expect(fake.sent("POST")).toHaveLength(1);
 });
 
 test("connect_a_phone_opens_settings", async () => {
