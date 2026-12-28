@@ -46,6 +46,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
         Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
     )
     .service::<()>(Capability::Mcp, Arc::new(()))
+    .service::<()>(Capability::Jobs, Arc::new(()))
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(NoCursors))
@@ -503,4 +504,64 @@ async fn household_export_keeps_its_own_series_and_an_account_export_none() {
         .await
         .unwrap();
     assert!(own.0.is_empty());
+}
+
+#[tokio::test]
+async fn existing_events_are_found_before_they_are_indexed() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let home = homes.create("Home").await.unwrap().id;
+    let away = homes.create("Away").await.unwrap().id;
+    let member = user(home, Role::Member);
+    let mut store = Store::open(&ctx, &member, true).await.unwrap();
+    store.put(Uuid::now_v7(), None, PICKUP).await.unwrap();
+    // As a server without the columns left it.
+    sqlx::query("UPDATE events SET indexed=false,first_start=NULL,last_end=NULL")
+        .execute(store.tx.conn())
+        .await
+        .unwrap();
+    store.commit().await.unwrap();
+
+    let read = async |who: HouseholdId, from: &str, to: &str| {
+        let window = stube_ical::Window::days(from, to, "Europe/Berlin").unwrap();
+        let mut store = Store::open(&ctx, &user(who, Role::Member), false)
+            .await
+            .unwrap();
+        let budget = crate::occurrences::budget();
+        let scan = store.scan(&window, budget, |event, _, _| vec![event.payload.clone()]);
+        scan.await.unwrap().found.len()
+    };
+    let march = ("2027-03-01", "2027-04-01");
+    let winter = ("2027-11-01", "2027-12-01");
+    assert_eq!(read(home, march.0, march.1).await, 1);
+    // It has to be read to know that nothing happens in winter.
+    assert_eq!(read(home, winter.0, winter.1).await, 1);
+    assert_eq!(read(away, march.0, march.1).await, 0);
+
+    crate::index::fill(&ctx, &TxScope::for_job(home, "calendar.index"))
+        .await
+        .unwrap();
+    assert_eq!(read(home, march.0, march.1).await, 1);
+    assert_eq!(read(home, winter.0, winter.1).await, 0);
+}
+
+#[tokio::test]
+async fn an_answer_that_costs_too_much_says_where_it_stopped() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let member = user(homes.create("Home").await.unwrap().id, Role::Member);
+    let mut store = Store::open(&ctx, &member, true).await.unwrap();
+    let ids = [Uuid::now_v7(), Uuid::now_v7()];
+    for (n, id) in ids.iter().enumerate() {
+        let source = PICKUP.replace("pickup@", &format!("pickup-{n}@"));
+        store.put(*id, None, &source).await.unwrap();
+    }
+    let window = stube_ical::Window::days("2027-03-01", "2027-04-01", "UTC").unwrap();
+    let budget = stube_ical::Budget::new(std::time::Duration::from_secs(60), PICKUP.len() + 100);
+    let scan = store
+        .scan(&window, budget, |event, _, _| vec![event.id])
+        .await
+        .unwrap();
+    assert_eq!(scan.found, [ids[0]]);
+    assert_eq!(scan.stopped_after, Some(ids[0]));
 }

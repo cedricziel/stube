@@ -13,10 +13,12 @@ use stube_content_lines::{Line, lines};
 mod budget;
 mod days;
 mod guard;
+mod span;
 mod zones;
 
 pub use budget::Budget;
 pub use days::{Moment, Occurrence, Window, occurrences};
+pub use span::Span;
 
 #[cfg(test)]
 mod day_tests;
@@ -35,6 +37,7 @@ const MAX_UID_BYTES: usize = 255;
 /// One event with its changed days, as one calendar program wrote it.
 pub struct Resource {
     uid: String,
+    span: Option<Span>,
 }
 
 impl std::fmt::Debug for Resource {
@@ -63,13 +66,24 @@ impl Resource {
             };
             start.to_date_time()?;
         }
-        (events == outline.events).then_some(Self { uid: outline.uid })
+        (events == outline.events).then(|| Self {
+            uid: outline.uid,
+            span: catch_unwind(AssertUnwindSafe(|| span::span(&calendar)))
+                .ok()
+                .flatten(),
+        })
     }
 
     /// The identifier that all parts share, unique within one calendar.
     #[must_use]
     pub fn uid(&self) -> &str {
         &self.uid
+    }
+
+    /// Between which times it can happen. `None` when only reading its days would tell.
+    #[must_use]
+    pub fn span(&self) -> Option<Span> {
+        self.span
     }
 }
 

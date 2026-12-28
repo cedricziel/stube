@@ -1202,6 +1202,99 @@
         ],
         "type": "object"
       },
+      "CalendarOccurrence": {
+        "description": "One day on which an event happens.",
+        "properties": {
+          "all_day": {
+            "type": "boolean"
+          },
+          "changed": {
+            "description": "Whether this day differs from its series.",
+            "type": "boolean"
+          },
+          "end": {
+            "description": "Not part of the event any more: for an all-day event, the day after its last.",
+            "type": "string"
+          },
+          "etag": {
+            "description": "The revision to send in `If-Match`.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The event's global ID. All days of a series share it.",
+            "type": "string"
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recurrence_id": {
+            "description": "Which day of the series this is. It stays the same when the day is moved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repeats": {
+            "description": "Whether the event has other days.",
+            "type": "boolean"
+          },
+          "start": {
+            "description": "A date for an all-day event, else a time with the offset in the requested zone.",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "too_often": {
+            "description": "The event repeats too often to list its days. This is its first one, which can be\nbefore the range.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "etag",
+          "title",
+          "place",
+          "start",
+          "end",
+          "all_day",
+          "repeats",
+          "changed",
+          "recurrence_id",
+          "too_often"
+        ],
+        "type": "object"
+      },
+      "CalendarOccurrences": {
+        "description": "The days in a time range, in order of start.",
+        "properties": {
+          "incomplete": {
+            "description": "Some events are missing: the range needs too much work, or an event cannot be read.",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CalendarOccurrence"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "incomplete"
+        ],
+        "type": "object"
+      },
       "CalendarRevision": {
         "properties": {
           "etag": {
@@ -6093,6 +6186,111 @@
           {
             "oidc": [
               "calendar:write"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/calendar/v1/occurrences": {
+      "get": {
+        "description": "Each day on which a shared event happens",
+        "operationId": "listCalendarOccurrences",
+        "parameters": [
+          {
+            "description": "The first day, as in 2027-03-01",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The day after the last one, at most 400 days later",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA time zone for days and all-day events",
+            "in": "query",
+            "name": "time_zone",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The next_cursor of the page before",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Days for each page, 50 by default, at most 200",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarOccurrences"
+                }
+              }
+            },
+            "description": "The days in order of start"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:read"
             ]
           }
         ],

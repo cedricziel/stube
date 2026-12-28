@@ -199,6 +199,62 @@ fn a_window_can_be_open_on_either_side() {
 }
 
 #[test]
+fn every_day_is_within_the_span() {
+    let seconds = |moment| {
+        match moment {
+            Moment::Day(day) => day
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                .unwrap()
+                .timestamp(),
+            Moment::Time(at) => at,
+        }
+        .as_second()
+    };
+    let year = window("2027-01-01", "2028-01-01", "Pacific/Kiritimati");
+    let mut sources: Vec<_> = fs::read_dir(SAMPLES)
+        .unwrap()
+        .map(|file| fs::read_to_string(file.unwrap().path()).unwrap())
+        .filter(|text| text.starts_with("BEGIN"))
+        .collect();
+    sources.extend(
+        [
+            "DTSTART:20270301T080000Z\nDURATION:P40D",
+            "DTSTART:20270301T080000Z\nRRULE:FREQ=WEEKLY;INTERVAL=3;BYDAY=SU;COUNT=9",
+            "DTSTART:20270301T080000Z\nRRULE:FREQ=DAILY;COUNT=30;INTERVAL=5",
+            "DTSTART:20270301T080000Z\nRDATE;VALUE=PERIOD:20270801T080000Z/P20D,20270201T000000Z/20270301T000000Z",
+        ]
+        .map(event),
+    );
+    let mut found = 0;
+    for source in sources {
+        let span = Resource::parse(&source).unwrap().span().unwrap();
+        let days = occurrences(&source, &year).unwrap();
+        found += days.len();
+        for day in days {
+            assert!(span.first <= seconds(day.start), "{source}");
+            assert!(
+                span.last.is_none_or(|last| last >= seconds(day.end)),
+                "{source}"
+            );
+        }
+    }
+    assert!(found > 50, "{found}");
+    let last = |lines: &str| Resource::parse(&event(lines)).unwrap().span().unwrap().last;
+    let day = |day: i64| (20_513 + day) * 86_400;
+    assert_eq!(last("DTSTART:20260301T000000Z"), Some(day(0) + 3 * 86_400));
+    for (rule, ends) in [
+        ("FREQ=DAILY", false),
+        ("FREQ=MONTHLY;COUNT=2", false),
+        ("FREQ=DAILY;COUNT=2;BYMONTH=2", false),
+        ("FREQ=DAILY;COUNT=2", true),
+        ("FREQ=MONTHLY;UNTIL=20270401", true),
+    ] {
+        let span = last(&format!("DTSTART:20260301T000000Z\nRRULE:{rule}"));
+        assert_eq!(span.is_some(), ends, "{rule}");
+    }
+}
+
+#[test]
 fn times_are_shown_by_the_clocks_of_the_window() {
     let window = spring();
     let time = |text: &str| Moment::Time(text.parse().unwrap());

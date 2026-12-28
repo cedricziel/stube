@@ -42,10 +42,11 @@ async fn handle(
         return Status::FORBIDDEN.into_response();
     }
     let write = matches!(method, Method::PUT | Method::DELETE);
-    let limit = if method == Method::PUT {
-        stube_ical::MAX_BYTES
-    } else {
-        4096
+    let limit = match method.as_str() {
+        "PUT" => stube_ical::MAX_BYTES,
+        // Room for 200 names.
+        "REPORT" => 64 << 10,
+        _ => 4 << 10,
     };
     let Ok(bytes) = to_bytes(body, limit).await else {
         return Status::PAYLOAD_TOO_LARGE.into_response();

@@ -33,9 +33,9 @@ About 420 lines. Unblocks the month view of group 5.
 
 About 480 lines. A person or assistant can ask what happens this week.
 
-- [ ] 4.1 Start with `existing_events_are_found_before_they_are_indexed`. Add the range columns, fill them on write and in a daily job.
-- [ ] 4.2 Start with `occurrences_parity`, `guest_gets_no_occurrences` and `hostile_event_does_not_hide_the_others`. Add `GET /occurrences` and `calendar_list_occurrences`.
-- [ ] 4.3 Start with `phone_asks_for_a_time_range` and `unknown_filter_is_refused`. Support `time-range` in `calendar-query`, and raise the request limit to 64 KiB and 200 paths.
+- [x] 4.1 Start with `existing_events_are_found_before_they_are_indexed`. Add the range columns, fill them on write and in a daily job.
+- [x] 4.2 Start with `occurrences_parity`, `guest_gets_no_occurrences` and `hostile_event_does_not_hide_the_others`. Add `GET /occurrences` and `calendar_list_occurrences`.
+- [x] 4.3 Start with `phone_asks_for_a_time_range` and `unknown_filter_is_refused`. Support `time-range` in `calendar-query`, and raise the request limit to 64 KiB and 200 paths.
 
 ## 5. See the month
 

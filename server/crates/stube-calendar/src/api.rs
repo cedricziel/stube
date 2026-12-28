@@ -216,7 +216,7 @@ fn respond(stored: StoredResponse) -> Result<Response, Problem> {
     Ok(response)
 }
 
-fn parameter(name: &str, location: ParameterIn, required: Required) -> Parameter {
+pub(crate) fn parameter(name: &str, location: ParameterIn, required: Required) -> Parameter {
     Parameter::builder()
         .name(name)
         .parameter_in(location)
@@ -245,7 +245,7 @@ fn delete_route(id: Parameter) -> RouteSpec {
     .with_meta(RouteMeta::rest(&Method::DELETE).with_idempotency(IdempotencyMode::ReplayAuthorized))
 }
 
-pub(super) fn routes() -> [RouteSpec; 4] {
+pub(super) fn routes() -> [RouteSpec; 5] {
     let mut schemas = Components::new();
     schemas
         .schemas
@@ -328,10 +328,11 @@ pub(super) fn routes() -> [RouteSpec; 4] {
                 .with_body_limit(2 << 20),
         ),
         delete_route(id),
+        crate::occurrences::route(),
     ]
 }
 
-pub(super) fn tools() -> Result<[ToolSpec; 4], stube_sdk::mcp::IncompleteTool> {
+pub(super) fn tools() -> Result<[ToolSpec; 5], stube_sdk::mcp::IncompleteTool> {
     let id = json!({"type":"string","description":"Global stube:calendar:event UUIDv7 identifier"});
     let read = ToolSpec::builder(
         "get_event",
@@ -377,7 +378,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], stube_sdk::mcp::IncompleteTool> {
     .annotations(ToolAnnotations::new(true, false, true, false))
     .rest_counterpart("GET", COLLECTION)
     .build()?;
-    Ok([read, write, delete, list])
+    Ok([read, write, delete, list, crate::occurrences::tool()?])
 }
 
 impl Calendar {
@@ -394,6 +395,9 @@ impl Calendar {
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
             if action == "list_events" {
                 return Ok(json!(listing(ctx, call.principal()).await?));
+            }
+            if action == "list_occurrences" {
+                return crate::occurrences::call(ctx, call.principal(), args).await;
             }
             let write = matches!(action, "put_event" | "delete_event");
             let mut store = Store::open(ctx, call.principal(), write).await?;

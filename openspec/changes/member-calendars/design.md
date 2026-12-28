@@ -221,13 +221,28 @@ are a test that a replacement must pass. `chrono` leaves `stube-ical`.
 - A range is at most 400 days. Parsing and expanding run off the request threads
   and stop between resources, and between the parts of a time zone, after 2 seconds or
   64 MiB of text.
-- When a bound is hit the answer carries `incomplete: true` with the days found, and
+- When a bound is hit, or a range holds more than 20,000 days, the answer carries
+  `incomplete: true` with the days found, and
   the screen says so. An event is never missing in silence.
 - 20,000 events for each calendar. One import file has at most 32 MiB and 50,000
   components.
 
 `first_start` and `last_end` on each row let the database leave out events outside
-the range. A series without an end has `last_end` null.
+the range. `last_end` is null for a series without an end, and for one whose end cannot be
+read off its rule without expanding it. Such a row is read in every later range.
+
+Each day carries the event's current revision as `etag`, the name it has in the other
+answers. The `calendar` field and filter come with the `calendars` table in group 6;
+until then every event is in the shared calendar.
+
+One report carries at most 8 MiB of events. A `calendar-multiget` above that answers 507
+for each event that does not fit, and the phone asks for those again. One event always
+fits. A `calendar-query` for more data than that is refused as a whole with 507, because
+it names no events that a phone could ask for again.
+
+A phone that asks with `time-range` also gets the events that could not be checked, because
+they cannot be expanded or because the request ran out of its budget. A phone removes what
+an answer leaves out, so an extra event is the safe side.
 
 ### 9. Structured create and change
 
