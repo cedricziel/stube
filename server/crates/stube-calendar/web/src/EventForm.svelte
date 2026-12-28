@@ -4,6 +4,7 @@
     Button,
     Checkbox,
     Dialog,
+    RadioGroup,
     Select,
     TextField,
     tooOldToRepeat,
@@ -11,12 +12,15 @@
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import {
+    audience,
     base,
     FORM,
+    names,
     path,
     read,
     request,
     signedOut,
+    type Calendar,
     type Opened,
   } from "./api.ts";
   import Delete from "./Delete.svelte";
@@ -41,6 +45,7 @@
     ctx,
     day,
     zone,
+    places,
     opened: first,
     lost,
     done,
@@ -50,6 +55,8 @@
     day: string;
     /** The time zone of this device. */
     zone: string;
+    /** The calendars of this person, their own first. */
+    places: Calendar[];
     /** The event to change. Without it the form makes a new one. */
     opened?: Opened | undefined;
     /** The page behind the form found out that the sign-in ended. */
@@ -94,6 +101,9 @@
   let out = $state(untrack(() => lost));
   /** Whether what was typed may be thrown away. Waits for the person. */
   let leaving = $state.raw<(discard: boolean) => void>();
+  /** Where the event is, or where a new one goes. */
+  let chosen = $state(untrack(() => first?.calendar ?? places[0]?.id ?? ""));
+  const kind = $derived(places.find(({ id }) => id === chosen)?.kind);
   let form = $state<HTMLFormElement>();
   let heading = $state<HTMLElement>();
 
@@ -211,14 +221,6 @@
     form?.querySelector<HTMLElement>("[data-zone] [role=combobox]")?.focus();
   }
 
-  async function calendar() {
-    const answer = await request(ctx, "/api/calendar/v1/calendars");
-    const { items } = (await answer.json()) as {
-      items: { id: string; kind: string }[];
-    };
-    return items.find(({ kind }) => kind === "shared")?.id;
-  }
-
   const send = (path: string, method: string, body: object, etag?: string) => ({
     path,
     started: Date.now(),
@@ -233,10 +235,10 @@
     },
   });
 
-  async function prepare(discard: boolean) {
+  function prepare(discard: boolean) {
     if (!opened)
       return send(base, "POST", {
-        calendar: await calendar(),
+        calendar: chosen,
         ...fieldsOf(draft),
       });
     return send(
@@ -303,7 +305,7 @@
     const again = unconfirmed !== undefined;
     sending = true;
     try {
-      const sent = unconfirmed ?? (await prepare(discard));
+      const sent = unconfirmed ?? prepare(discard);
       unconfirmed = sent;
       await request(ctx, sent.path, sent.init);
     } catch (error) {
@@ -589,8 +591,20 @@
       </p>
     {/if}
     {#if !gone}
+      {#if !opened && places.length > 1}
+        <RadioGroup
+          legend="Calendar"
+          options={places.map(({ id, kind }) => ({
+            value: id,
+            label: names[kind],
+            disabled: locked,
+          }))}
+          bind:value={chosen}
+        />
+      {/if}
       <p class="audience">
-        Everyone in your household except guests can see and change this event.
+        {#if opened}<b>{names[kind ?? "shared"]}.</b>{/if}
+        {audience[kind ?? "shared"]}
       </p>
     {/if}
     <div class="actions">
@@ -635,7 +649,8 @@
       ? "Lose 1 changed day?"
       : `Lose ${String(losing)} changed days?`}
     description={(losing === 1 ? "This day was" : "These days were") +
-      " changed, added or deleted one by one. The new start or repeat replaces that, for everyone in the household."}
+      " changed, added or deleted one by one. The new start or repeat replaces that" +
+      (kind === "private" ? "." : ", for everyone in the household.")}
   >
     {#snippet actions()}
       <Button onclick={() => (losing = 0)}>Keep editing</Button>
@@ -686,6 +701,7 @@
   <Delete
     {ctx}
     {opened}
+    kind={kind ?? "shared"}
     day={inFull(opened.day)}
     bind:busy={removing}
     done={deleted}

@@ -5,6 +5,28 @@ import type { Occurrence } from "./month.ts";
 export const base = "/api/calendar/v1/events";
 /** The route while the form is open, so that Back has a step to close it. */
 export const FORM = "/form";
+
+/** A calendar that this person can use. */
+export interface Calendar {
+  id: string;
+  kind: "shared" | "private";
+}
+export const names = { private: "Private", shared: "Household" };
+/** Who sees an event there. */
+export const audience = {
+  private:
+    "Only you see this event in Stube. Whoever runs the server can reach the stored data.",
+  shared:
+    "Everyone in your household except guests can see and change this event.",
+};
+
+/** Their own calendar comes first: a new event starts there. */
+export async function calendars(ctx: ModuleContext): Promise<Calendar[]> {
+  const answer = await request(ctx, "/api/calendar/v1/calendars");
+  const { items } = (await answer.json()) as { items: Calendar[] };
+  return items.sort((a, b) => a.kind.localeCompare(b.kind));
+}
+
 export async function request(
   ctx: ModuleContext,
   path: string,
@@ -38,6 +60,7 @@ export const signedOut = (error: unknown) =>
 /** An event, or one day of it, as the form opens it. */
 export interface Opened {
   id: string;
+  calendar: string;
   /** The day alone. None for the whole event. */
   recurrence: string | null;
   repeats: boolean;
@@ -62,15 +85,19 @@ export const dayPath = (opened: Pick<Opened, "id" | "recurrence">) =>
         recurrence_id: opened.recurrence,
       }).toString());
 
-type Asked = Pick<Opened, "id" | "recurrence" | "repeats" | "day" | "title">;
+type Asked = Pick<
+  Opened,
+  "id" | "calendar" | "recurrence" | "repeats" | "day" | "title"
+>;
 
 export async function read(ctx: ModuleContext, asked: Asked): Promise<Opened> {
   const { etag, event, has_reminder } = (await (
     await request(ctx, dayPath(asked))
   ).json()) as Pick<Opened, "etag" | "event" | "has_reminder">;
-  const { id, recurrence, repeats, day, title } = asked;
+  const { title } = asked;
   return {
-    ...{ id, recurrence, repeats, day, etag, event, has_reminder },
+    ...asked,
+    ...{ etag, event, has_reminder },
     title: event?.title === "" ? title : (event?.title ?? title),
   };
 }
@@ -78,6 +105,7 @@ export async function read(ctx: ModuleContext, asked: Asked): Promise<Opened> {
 /** What to open for a row of the day list. */
 export const asked = (row: Occurrence, whole: boolean): Asked => ({
   id: row.id,
+  calendar: row.calendar,
   // A day without its series is still a day of its own.
   recurrence: whole ? null : row.recurrence_id,
   repeats: row.repeats,

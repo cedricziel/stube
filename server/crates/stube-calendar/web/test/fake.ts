@@ -1,11 +1,13 @@
 import "../../../../../web/packages/tokens/dist/tokens.css";
 import { createTestContext } from "@stube/sdk/testing";
-import { render } from "@testing-library/svelte";
+import { fireEvent, render, waitFor } from "@testing-library/svelte";
 import type { Occurrence } from "../src/month.ts";
 import Root from "../src/Root.svelte";
 
 export const id = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10";
 export const calendar = "stube:calendar:calendar:" + id;
+export const own =
+  "stube:calendar:calendar:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b11";
 export const events = "/api/calendar/v1/events";
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -28,6 +30,7 @@ export function occurrence(
   const all_day = start.length === 10;
   return {
     id: "stube:calendar:event:" + id,
+    calendar,
     etag: '"tag"',
     title,
     place: null,
@@ -42,10 +45,25 @@ export function occurrence(
   };
 }
 
-/** The household's calendar behind a page. */
+/** Chooses New event, which waits until the calendars are known. */
+export async function newEvent(view: ReturnType<Fake["open"]>) {
+  const button = await waitFor(() => {
+    const found = view.getByRole("button", { name: "New event" });
+    if ((found as HTMLButtonElement).disabled) throw new Error("Still loading");
+    return found;
+  });
+  await fireEvent.click(button);
+  return view.findByRole("form", { name: "New event" });
+}
+
+/** The calendars behind a page. */
 export class Fake {
   days: Occurrence[] = [];
   incomplete = false;
+  calendars = [
+    { id: calendar, kind: "shared" },
+    { id: own, kind: "private" },
+  ];
   /** A status for every request, once set. */
   denied = 0;
   pageSize = 200;
@@ -71,7 +89,7 @@ export class Fake {
     if (this.denied) return Fake.problem(this.denied, "Access revoked");
     const url = new URL(path, "https://stube.example");
     if (url.pathname === "/api/calendar/v1/calendars")
-      return Response.json({ items: [{ id: calendar, kind: "shared" }] });
+      return Response.json({ items: this.calendars });
     if (url.pathname !== "/api/calendar/v1/occurrences")
       return this.event(path, init) ?? Fake.problem(404, "Not found");
     this.asked.push(url.searchParams);

@@ -7,12 +7,18 @@
     events,
     locale,
     zone,
+    ownCalendar,
+    hiding,
     open,
   }: {
     day: string;
     events: Occurrence[];
     locale: string;
     zone: string;
+    /** The person's private calendar, to mark what is in it. */
+    ownCalendar: string | undefined;
+    /** A calendar is not shown. */
+    hiding: boolean;
     /** Opens an event to read, change or delete it. */
     open: (event: Occurrence) => void;
   } = $props();
@@ -58,6 +64,9 @@
         </button>
         <time datetime={event.start}>{when(event)}</time>
         {#if event.place}<span class="place">{event.place}</span>{/if}
+        {#if event.calendar === ownCalendar}
+          <span class="mark"><Icon name="lock" size="sm" /> Private</span>
+        {/if}
         {#if event.changed}<span class="mark">Changed</span>
         {:else if event.repeats && !event.too_often}
           <span class="mark">Repeats</span>
@@ -67,7 +76,9 @@
     {/each}
   </ol>
 {:else}
-  <p>No events on this day</p>
+  <p>
+    {hiding ? "No events in the calendars you show" : "No events on this day"}
+  </p>
 {/if}
 
 <style>
@@ -94,6 +105,9 @@
     color: var(--ink-muted);
   }
   .mark {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
     color: var(--accent-ink);
     font: var(--type-label);
   }

@@ -11,6 +11,8 @@ const shots = process.env["CALENDAR_SHOTS"];
 const root = new URL("../../../../../", import.meta.url).pathname;
 const dist = process.env["CALENDAR_DIST"] ?? join(root, "server/crates/stube-calendar/web/dist");
 const zone = "Europe/Berlin";
+const calendar = (n: number) => `stube:calendar:calendar:0190aa00-0000-7000-8000-00000000000${String(n)}`;
+const [HOUSEHOLD, PRIVATE] = [calendar(1), calendar(2)];
 
 /** Title, day in March 2027, start and end, or none for an all-day event with its number of days. */
 const EVENTS: [string, number, string?, string?, number?][] = [
@@ -44,6 +46,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
     const repeats = !/evening|Dentist|cake|parcel|lake/.test(title);
     return {
       id: `stube:calendar:event:0190aa00-0000-7000-8000-0000000000${pad(n)}`,
+      calendar: /Dentist|cake/.test(title) ? PRIVATE : HOUSEHOLD,
       etag: '"tag"',
       title,
       place: title === "Football practice" ? "Sports ground" : null,
@@ -62,7 +65,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
     ical: "",
     has_reminder: true,
     event: {
-      calendar: "stube:calendar:calendar:0190aa00-0000-7000-8000-000000000001",
+      calendar: HOUSEHOLD,
       title: "Football practice",
       start: training("17:30"),
       end: training("19:00"),
@@ -103,6 +106,15 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
               incomplete: false,
             },
           };
+        if (path === "/api/calendar/v1/calendars")
+          return {
+            body: {
+              items: [
+                { id: HOUSEHOLD, kind: "shared" },
+                { id: PRIVATE, kind: "private" },
+              ],
+            },
+          };
         if (path.startsWith("/api/calendar/v1/events/")) return { body: football };
         return undefined;
       },
@@ -124,8 +136,12 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await shoot("which");
       await page.getByRole("button", { name: "All days" }).click();
       await page.getByRole("form").waitFor();
-      await page.setViewportSize({ width: Math.min(width, 640), height: 1180 });
+      await page.setViewportSize({ width: Math.min(width, 640), height: 1240 });
       await shoot("event");
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "New event" }).click();
+      await page.getByRole("radio", { name: "Private" }).waitFor();
+      await shoot("new");
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

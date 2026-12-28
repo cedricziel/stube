@@ -225,6 +225,7 @@ button names say the full date, today and the number of events. It stays local u
 second screen needs a month. Take week start and names from the session's locale.
 `EventForm.svelte` sends fields to the server and never writes iCalendar text; `form.ts` holds its rules without a page. An all-day end
 is the last day in the form and the day after it for the server. While a save is unconfirmed the form is locked and sends the same request again.
+A new event starts in the first of `calendars()`, the private one, and `audience` in `api.ts` says beside Save who sees it.
 The same form changes an event: it sends only the fields that differ from what it loaded, with the `etag` it loaded. Keep every
 byte question on the server. A 409 with `changed_days` asks before days are lost, and a 412 loads the newer event.
 What a person typed outlives a conflict, a lost connection and a 401; only 403, 404 and the end of the session close the form. The form has its

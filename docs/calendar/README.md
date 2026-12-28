@@ -92,12 +92,17 @@ The reader needs UTF-8 with CRLF line ends and `VERSION:2.0`. It refuses:
 The server image includes the web page. If you build the server yourself, run
 `make web` first. When Calendar is on, choose **Calendar**.
 
-![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events, and a list of the four events of that day beside the month](month.png)
+![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events, a lock at private ones, a list of the four events of that day beside the month, and a checkbox each for Private and Household above it](month.png)
 
 The page opens on this month with today marked and chosen. Choose a day to list its
 events with their times and places. Use the arrows beside **Today** to change the month
 and **Today** to come back. On a narrow screen each day shows the number of its events,
 and the list is below the month.
+
+You have two calendars. **Household** is the one that you share, and **Private** is only
+yours. A lock marks private events. Clear **Private** or **Household** above the month to
+hide its events for now. Both show again when you save an event or open the page again. A
+guest sees only **Private**, if they were a member before.
 
 With a keyboard, move between days with the arrow keys, to the start or end of the week
 with Home and End, and to another month with Page Up and Page Down.
@@ -133,8 +138,14 @@ another one, for example for a flight.
 can have several days. It goes on forever unless **Stops** names a date or a number of
 times. **Place** and **Notes** are optional.
 
-Everyone in the household except guests can see and change the event. **Save** adds it
-and shows its day. If the connection drops or the server is too busy, **Try again** sends
+A new event starts in **Private**. Choose **Household** to share it. The line above
+**Save** says who sees it:
+
+- **Private:** only you see the event in Stube. Owners and admins of the household do not.
+  Whoever runs the server can reach the stored data.
+- **Household:** everyone in the household except guests can see and change it.
+
+**Save** adds the event and shows its day. If the connection drops or the server is too busy, **Try again** sends
 the same event, so it is added only once. After a day, the page asks you to look for the
 event in the calendar first.
 
@@ -175,8 +186,8 @@ Invited people are not told about a change.
 ### Delete an event
 
 Open it as above and choose **Delete this day** or **Delete event**. Read the question
-and confirm. The day, or the event with all its days, goes away for every member and on
-connected phones at their next refresh. If someone changed the event in the meantime, it
+and confirm. The day, or the event with all its days, goes away on connected
+phones at their next refresh, and for every member if it was in **Household**. If someone changed the event in the meantime, it
 stays and the form shows the newer version. If no answer arrives, the page says that it
 is not known whether the event was deleted. Confirm again: it is deleted only once.
 There is no undo.
