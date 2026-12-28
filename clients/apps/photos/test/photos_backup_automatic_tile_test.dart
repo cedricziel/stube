@@ -2,6 +2,7 @@
 // it shows the saved choice, saves a flip at once, makes the system follow it, and says in words
 // when the system has not caught up.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -280,6 +281,40 @@ void main() {
     expect(find.text("Couldn't save this. Try again."), findsOneWidget);
     expect(find.textContaining('Saved, but'), findsNothing);
     expect(asked, isEmpty, reason: 'nothing was asked of the system');
+  });
+
+  testWidgets('a_control_replaced_during_a_save_leaves_a_switch_that_works', (
+    tester,
+  ) async {
+    final policy = Completer<BackupPolicy>();
+    var asking = false;
+    final first = AutomaticBackupControl(
+      switchFile: file,
+      uploads: uploads,
+      accountKey: _key,
+      policy: () {
+        asking = true;
+        return policy.future;
+      },
+      wanted: (_) async => true,
+      tasks: BackgroundTasks(),
+    );
+    Widget tile(AutomaticBackupControl control) => MaterialApp(
+      theme: StubeTheme.light(),
+      home: Scaffold(body: AutomaticBackupSwitchTile(control: control)),
+    );
+    await tester.pumpWidget(tile(first));
+    await applied(tester);
+    await tester.tap(find.byType(Switch));
+    await settleOrFail(tester, done: () => asking, what: 'the save to be held');
+
+    // Signing in again gives the screen the new sign-in's control.
+    await tester.pumpWidget(tile(control()));
+    await applied(tester);
+
+    expect(shownOn(tester), isTrue, reason: 'the choice was saved');
+    policy.complete(const BackupPolicy());
+    await tester.runAsync(pumpEventQueue);
   });
 
   testWidgets(
