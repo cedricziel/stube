@@ -61,14 +61,22 @@ impl std::fmt::Debug for Fixture {
 /// lock, and fails the test after ten seconds.
 pub async fn wait_for_lock(tx: &mut InstanceTx) {
     let blocked = async {
-        while !sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
-             WHERE datname = current_database() AND wait_event_type = 'Lock')",
-        )
-        .fetch_one(tx.conn())
-        .await
-        .unwrap()
-        {
+        loop {
+            // A transaction keeps the activity it saw first.
+            sqlx::query("SELECT pg_stat_clear_snapshot()")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            let found: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock')",
+            )
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            if found {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     };
