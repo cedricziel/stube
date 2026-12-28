@@ -1,10 +1,12 @@
 //! An event as a person fills it in, and the lines that say the same (RFC 5545).
+use crate::zones::Clock;
 use calcard_next::common::timezone::Tz;
 use jiff::{
     Timestamp,
     civil::{Date, DateTime, Time, Weekday, date},
     tz::TimeZone,
 };
+use std::rc::Rc;
 use stube_content_lines::{escape, fold};
 
 const MAX_TITLE: usize = 255;
@@ -134,7 +136,7 @@ pub struct Fault {
     pub detail: &'static str,
 }
 
-const fn fault(field: &'static str, detail: &'static str) -> Fault {
+pub(crate) const fn fault(field: &'static str, detail: &'static str) -> Fault {
     Fault { field, detail }
 }
 
@@ -147,7 +149,7 @@ pub fn create(uid: &str, now: Timestamp, fields: &Fields) -> Result<String, Vec<
     if let Point::Time(_, None) = &fields.start {
         faults.push(UNKNOWN_ZONE);
     }
-    let times = check_times(&fields.start, &fields.end, &known_zone);
+    let times = check_times(&fields.start, &fields.end, &known_clock);
     faults.extend(times.as_ref().err());
     faults.extend(check_repeat(&fields.repeat, fields.start.date()));
     if fields.repeat == Repeat::Custom {
@@ -185,7 +187,7 @@ pub fn create(uid: &str, now: Timestamp, fields: &Fields) -> Result<String, Vec<
     ];
     lines.extend(time_lines(&fields.start, &fields.end));
     if let Repeat::By(rule) = &fields.repeat {
-        lines.push(rule_line(rule, &fields.start, &known_zone));
+        lines.push(rule_line(rule, &fields.start, &known_clock));
     }
     lines.push(text_line("SUMMARY", &fields.title));
     lines.extend(
@@ -206,7 +208,8 @@ pub fn create(uid: &str, now: Timestamp, fields: &Fields) -> Result<String, Vec<
     ))
 }
 
-const UNKNOWN_ZONE: Fault = fault("start", "Name an IANA time zone, as in Europe/Berlin.");
+pub(crate) const UNKNOWN_ZONE: Fault =
+    fault("start", "Name an IANA time zone, as in Europe/Berlin.");
 
 /// The time zone with exactly this IANA name.
 pub(crate) fn known_zone(name: &str) -> Option<TimeZone> {
@@ -214,7 +217,11 @@ pub(crate) fn known_zone(name: &str) -> Option<TimeZone> {
     (is_utc(name) || zone.name()? == name).then(|| zone.to_time_zone())
 }
 
-fn is_utc(name: &str) -> bool {
+fn known_clock(name: &str) -> Option<Rc<Clock>> {
+    known_zone(name).map(|zone| Rc::new(Clock::Known(zone)))
+}
+
+pub(crate) fn is_utc(name: &str) -> bool {
     name == "UTC" || name == "Etc/UTC"
 }
 
@@ -249,7 +256,7 @@ fn fits(text: &str, max: usize) -> bool {
 pub(crate) fn check_times(
     start: &Point,
     end: &Point,
-    zone: &dyn Fn(&str) -> Option<TimeZone>,
+    zone: &dyn Fn(&str) -> Option<Rc<Clock>>,
 ) -> Result<(Timestamp, Timestamp), Fault> {
     let years = date(1800, 1, 1)..=date(2200, 12, 31);
     if !years.contains(&start.date()) {
@@ -258,10 +265,11 @@ pub(crate) fn check_times(
     if !years.contains(&end.date()) {
         return Err(fault("end", "Choose a date from 1800 to 2200."));
     }
+    let utc = Rc::new(Clock::Known(TimeZone::UTC));
     let instant = |point: &Point, field| {
         let (clock, zone) = match point {
-            Point::Day(day) => (day.to_datetime(Time::midnight()), TimeZone::UTC),
-            Point::Time(clock, None) => (*clock, TimeZone::UTC),
+            Point::Day(day) => (day.to_datetime(Time::midnight()), utc.clone()),
+            Point::Time(clock, None) => (*clock, utc.clone()),
             Point::Time(clock, Some(name)) => (
                 *clock,
                 zone(name).ok_or(Fault {
@@ -270,9 +278,8 @@ pub(crate) fn check_times(
                 })?,
             ),
         };
-        zone.to_ambiguous_timestamp(clock)
-            .compatible()
-            .map_err(|_| fault(field, "Choose another time."))
+        zone.instant(clock)
+            .ok_or(fault(field, "Choose another time."))
     };
     let (from, to) = (instant(start, "start")?, instant(end, "end")?);
     match (start, end) {
@@ -365,7 +372,7 @@ pub(crate) fn text_line(name: &str, text: &str) -> String {
 pub(crate) fn rule_line(
     rule: &Rule,
     start: &Point,
-    zone: &dyn Fn(&str) -> Option<TimeZone>,
+    zone: &dyn Fn(&str) -> Option<Rc<Clock>>,
 ) -> String {
     let frequency = match rule.frequency {
         Frequency::Daily => "DAILY",
@@ -393,17 +400,15 @@ pub(crate) fn rule_line(
 }
 
 /// The end of a last day, in the form that RFC 5545 asks for beside such a start.
-pub(crate) fn until(last: Date, start: &Point, zone: &dyn Fn(&str) -> Option<TimeZone>) -> String {
+pub(crate) fn until(last: Date, start: &Point, zone: &dyn Fn(&str) -> Option<Rc<Clock>>) -> String {
     let night = last.at(23, 59, 59, 0);
     match start {
         Point::Day(_) => last.strftime("%Y%m%d").to_string(),
         Point::Time(_, None) => night.strftime("%Y%m%dT%H%M%S").to_string(),
-        Point::Time(_, Some(name)) => zone(name)
-            .and_then(|zone| zone.to_ambiguous_timestamp(night).compatible().ok())
-            .map_or_else(
-                || night.strftime("%Y%m%dT%H%M%SZ").to_string(),
-                |at| at.strftime("%Y%m%dT%H%M%SZ").to_string(),
-            ),
+        Point::Time(_, Some(name)) => zone(name).and_then(|zone| zone.instant(night)).map_or_else(
+            || night.strftime("%Y%m%dT%H%M%SZ").to_string(),
+            |at| at.strftime("%Y%m%dT%H%M%SZ").to_string(),
+        ),
     }
 }
 

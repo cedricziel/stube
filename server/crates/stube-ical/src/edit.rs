@@ -1,0 +1,897 @@
+//! Changes an event that another program may have written. Only the lines that say what
+//! was changed are replaced; every other byte stays, whether we know the line or not.
+use crate::{
+    Budget, MAX_BYTES, Moment, Occurrence, Window,
+    fields::{
+        Fault, Fields, Point, Repeat, UNKNOWN_ZONE, check_repeat, check_texts, check_times, fault,
+        is_utc, known_zone, rule_line, text_line, time_line, time_lines,
+    },
+    occurrences,
+    values::{self, at, point},
+    zones::Clock,
+};
+use calcard_next::icalendar::ICalendar;
+use jiff::{SignedDuration, Timestamp};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ops::Range,
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+    time::Duration,
+};
+use stube_content_lines::{Line, fold, lines};
+
+const TIME: Duration = Duration::from_secs(2);
+const TIMES: [&str; 3] = ["DTSTART", "DTEND", "DURATION"];
+const RULES: [&str; 2] = ["RRULE", "EXRULE"];
+const LISTS: [&str; 2] = ["EXDATE", "RDATE"];
+
+/// What to change. `None` keeps a field, and the inner `None` empties it.
+#[derive(Debug, Clone, Default)]
+pub struct Change {
+    /// What it is called.
+    pub title: Option<String>,
+    /// When it starts.
+    pub start: Option<Point>,
+    /// When it ends.
+    pub end: Option<Point>,
+    /// Whether it happens again.
+    pub repeat: Option<Repeat>,
+    /// Where it is.
+    pub location: Option<Option<String>>,
+    /// Anything else.
+    pub notes: Option<Option<String>>,
+    /// Whether days that were changed, left out or added one by one may be lost.
+    pub discard_changed_days: bool,
+}
+
+/// Why an event stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// These fields cannot be stored.
+    Fields(Vec<Fault>),
+    /// The event has no such day.
+    NoSuchDay,
+    /// So many changed, left-out and added days would be lost.
+    ChangedDays(usize),
+    /// The event would be larger than [`MAX_BYTES`].
+    TooLarge,
+    /// The event says something that the fields cannot.
+    Unreadable,
+}
+
+impl From<Fault> for Refusal {
+    fn from(fault: Fault) -> Self {
+        Self::Fields(vec![fault])
+    }
+}
+
+const ONE_DAY: &str = "recurrence_id";
+const TOO_OFTEN: Fault = fault(
+    ONE_DAY,
+    "This event repeats too often to change one of its days.",
+);
+const LATER_DAYS: Fault = fault(
+    ONE_DAY,
+    "Another program changed this day together with all later ones. Change the whole event.",
+);
+const NO_ZONE: Fault = fault(
+    ONE_DAY,
+    "The time zone of this event is not known, so its days cannot be told apart. Change the whole event.",
+);
+const ONE_DAY_REPEAT: Fault = fault(
+    "repeat",
+    "One day has no repeat of its own. Change the whole event.",
+);
+const NEW_REPEAT: Fault = fault(
+    "repeat",
+    "This event repeats by a rule that belongs to its present date. Choose a new repeat with the new date.",
+);
+
+/// An event for a form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Details {
+    /// What a person can change. For one day of a series, the repeat is `Never`.
+    pub fields: Fields,
+    /// Whether a calendar program will ring for it.
+    pub alarm: bool,
+}
+
+/// The fields of an event, or of one day that [`occurrences`] named.
+///
+/// # Errors
+/// [`Refusal::NoSuchDay`], or another reason why the fields cannot say it.
+pub fn details(source: &str, day: Option<&str>) -> Result<Details, Refusal> {
+    guarded(|| {
+        let file = File::read(source)?;
+        let (part, fields) = match day {
+            None => file.series()?,
+            Some(day) => {
+                let day = file.day(day)?;
+                (day.part, file.day_fields(&day))
+            }
+        };
+        let alarm = file.parts[part].alarm;
+        Ok(Details { fields, alarm })
+    })
+}
+
+/// The event after a change to all of it, or to one day that [`occurrences`] named.
+///
+/// # Errors
+/// Says what to correct.
+pub fn change(
+    source: &str,
+    day: Option<&str>,
+    now: Timestamp,
+    change: &Change,
+) -> Result<String, Refusal> {
+    guarded(|| {
+        let file = File::read(source)?;
+        let changed = match day {
+            None => file.change_series(change, now)?,
+            Some(day) => file.change_day(&file.day(day)?, change, now)?,
+        };
+        (changed.len() <= MAX_BYTES)
+            .then_some(changed)
+            .ok_or(Refusal::TooLarge)
+    })
+}
+
+/// The event without one of its days, or `None` when it has no other.
+///
+/// # Errors
+/// Says why the day cannot be left out.
+pub fn delete_day(source: &str, day: &str, now: Timestamp) -> Result<Option<String>, Refusal> {
+    guarded(|| {
+        let file = File::read(source)?;
+        let left = file.without(&file.day(day)?, now)?;
+        Ok(left.filter(|left| has_days(left)))
+    })
+}
+
+fn guarded<T>(work: impl FnOnce() -> Result<T, Refusal>) -> Result<T, Refusal> {
+    // Hostile text can reach the library here too.
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(Refusal::Unreadable))
+}
+
+fn budget() -> Budget {
+    Budget::new(TIME, 0)
+}
+
+/// Whether an event still happens. One that cannot be worked out is kept.
+fn has_days(source: &str) -> bool {
+    let window = || {
+        let span = crate::Resource::parse(source)?.span()?;
+        Window::around(
+            Timestamp::from_second(span.first).ok()?,
+            Timestamp::from_second(span.last?).ok()?,
+        )
+    };
+    window()
+        .and_then(|window| occurrences(source, &window, &budget()))
+        .is_none_or(|days| !days.is_empty())
+}
+
+/// The lines of one `VEVENT`.
+struct Part<'a> {
+    range: Range<usize>,
+    /// Its own lines, without those of its alarms.
+    lines: Vec<Line<'a>>,
+    /// Where its own lines end.
+    own_end: usize,
+    alarm: bool,
+}
+
+impl<'a> Part<'a> {
+    fn named(&self, name: &str) -> impl Iterator<Item = &Line<'a>> {
+        self.lines
+            .iter()
+            .filter(move |line| line.name().eq_ignore_ascii_case(name))
+    }
+
+    fn first(&self, name: &str) -> Option<&Line<'a>> {
+        self.named(name).next()
+    }
+
+    fn all_later_days(&self) -> bool {
+        self.first("RECURRENCE-ID").is_some_and(|line| {
+            line.params().any(|(name, value)| {
+                name.eq_ignore_ascii_case("RANGE") && value.eq_ignore_ascii_case("THISANDFUTURE")
+            })
+        })
+    }
+
+    fn count(&self, name: &str) -> usize {
+        self.named(name)
+            .filter_map(|line| Some(line.value()?.split(',').count()))
+            .sum()
+    }
+}
+
+/// One day of an event.
+struct Day {
+    /// The part that says what happens on it.
+    part: usize,
+    /// Whether that part is about this day alone.
+    own: bool,
+    /// When the series has it.
+    original: Point,
+    /// When it happens.
+    start: Point,
+    end: Point,
+}
+
+struct File<'a> {
+    source: &'a str,
+    calendar: ICalendar,
+    parts: Vec<Part<'a>>,
+    /// The part that all others belong to. Without one, only single days are known.
+    main: Option<usize>,
+    /// Each defined time zone and where.
+    zones: Vec<(String, Range<usize>)>,
+    /// Reading a definition is work, and thousands of days can name the same one.
+    clocks: RefCell<HashMap<String, Option<Rc<Clock>>>>,
+}
+
+impl<'a> File<'a> {
+    fn read(source: &'a str) -> Result<Self, Refusal> {
+        let calendar = crate::read(source).ok_or(Refusal::Unreadable)?;
+        let mut parts: Vec<Part<'a>> = Vec::new();
+        let mut zones = Vec::new();
+        let mut open: Vec<(String, usize)> = Vec::new();
+        for line in lines(source) {
+            let value = line.value().unwrap_or_default().trim();
+            if line.name().eq_ignore_ascii_case("BEGIN") {
+                let name = value.to_ascii_uppercase();
+                if let (Some(part), 2) = (parts.last_mut(), open.len())
+                    && open[1].0 == "VEVENT"
+                {
+                    part.own_end = part.own_end.min(line.range.start);
+                    part.alarm |= name == "VALARM";
+                } else if name == "VEVENT" {
+                    parts.push(Part {
+                        range: line.range.clone(),
+                        lines: Vec::new(),
+                        own_end: usize::MAX,
+                        alarm: false,
+                    });
+                } else if name == "VTIMEZONE" {
+                    zones.push((String::new(), line.range.clone()));
+                }
+                open.push((name, line.range.start));
+                continue;
+            }
+            if line.name().eq_ignore_ascii_case("END") {
+                let closed = open.pop();
+                match (closed.as_ref().map(|(name, _)| name.as_str()), open.len()) {
+                    (Some("VEVENT"), 1) => {
+                        if let Some(part) = parts.last_mut() {
+                            part.own_end = part.own_end.min(line.range.start);
+                            part.range.end = line.range.end;
+                        }
+                    }
+                    (Some("VTIMEZONE"), 1) => {
+                        if let Some((_, range)) = zones.last_mut() {
+                            range.end = line.range.end;
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            match (open.last().map(|(name, _)| name.as_str()), open.len()) {
+                (Some("VEVENT"), 2) => {
+                    if let Some(part) = parts.last_mut() {
+                        part.lines.push(line);
+                    }
+                }
+                (Some("VTIMEZONE"), 2) if line.name().eq_ignore_ascii_case("TZID") => {
+                    if let Some((name, _)) = zones.last_mut() {
+                        value.clone_into(name);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let main = parts
+            .iter()
+            .position(|part| part.first("RECURRENCE-ID").is_none());
+        Ok(Self {
+            source,
+            calendar,
+            parts,
+            main,
+            zones,
+            clocks: RefCell::default(),
+        })
+    }
+
+    /// The clocks behind a name: the file's own, the ones it means by a name of another
+    /// program, or those of an IANA zone that it does not use yet.
+    fn clock(&self, name: &str) -> Option<Rc<Clock>> {
+        if let Some(clock) = self.clocks.borrow().get(name) {
+            return clock.clone();
+        }
+        let clock = self.read_clock(name).map(Rc::new);
+        self.clocks
+            .borrow_mut()
+            .insert(name.to_owned(), clock.clone());
+        clock
+    }
+
+    fn read_clock(&self, name: &str) -> Option<Clock> {
+        if is_utc(name) {
+            return known_zone(name).map(Clock::Known);
+        }
+        if self.is_defined(name) {
+            return Clock::defined(&self.calendar, name);
+        }
+        let used = self
+            .parts
+            .iter()
+            .flat_map(|part| &part.lines)
+            .flat_map(Line::params)
+            .any(|(param, value)| param.eq_ignore_ascii_case("TZID") && value == name);
+        if used {
+            Clock::named(name)
+        } else {
+            known_zone(name).map(Clock::Known)
+        }
+    }
+
+    fn is_defined(&self, name: &str) -> bool {
+        self.zones.iter().any(|(known, _)| known == name)
+    }
+
+    fn instant(&self, point: &Point, time: jiff::civil::Time) -> Option<Timestamp> {
+        let clock = at(point, time);
+        match point {
+            Point::Time(_, Some(name)) => self.clock(name)?.instant(clock),
+            _ => jiff::tz::Offset::UTC.to_timestamp(clock).ok(),
+        }
+    }
+
+    /// The same kind of time as `like` at an instant, with the clock of `like` if that
+    /// is the same instant: a clock that is set can show it in two ways.
+    fn point_at(&self, instant: Timestamp, like: &Point) -> Option<Point> {
+        Some(match like {
+            Point::Day(_) => Point::Day(jiff::tz::Offset::UTC.to_datetime(instant).date()),
+            Point::Time(_, None) => Point::Time(jiff::tz::Offset::UTC.to_datetime(instant), None),
+            Point::Time(time, Some(name)) => {
+                let clock = self.clock(name)?;
+                let shown = clock.local(instant);
+                let usual = shown.date().to_datetime(time.time());
+                let same = clock.instant(usual) == Some(instant);
+                Point::Time(if same { usual } else { shown }, Some(name.clone()))
+            }
+        })
+    }
+
+    fn moment(&self, moment: Moment, like: &Point) -> Option<Point> {
+        match moment {
+            Moment::Day(day) => Some(Point::Day(day)),
+            Moment::Time(at) => self.point_at(at, like),
+        }
+    }
+
+    /// When a part starts and ends.
+    fn times(&self, part: &Part<'_>) -> Option<(Point, Point)> {
+        let start = point(part.first("DTSTART")?)?;
+        if let Some(line) = part.first("DTEND") {
+            return Some((start, point(line)?));
+        }
+        let (days, rest) = match (part.first("DURATION"), &start) {
+            (Some(line), _) => values::length(line)?,
+            (None, Point::Day(_)) => (1, SignedDuration::ZERO),
+            (None, Point::Time(..)) => (0, SignedDuration::ZERO),
+        };
+        let days = jiff::Span::new().try_days(days).ok()?;
+        let end = match &start {
+            Point::Day(day) => Point::Day(day.checked_add(days).ok()?),
+            Point::Time(clock, zone) => {
+                let later = Point::Time(clock.checked_add(days).ok()?, zone.clone());
+                if rest == SignedDuration::ZERO {
+                    later
+                } else {
+                    let instant = self.instant(&later, clock.time())?;
+                    self.point_at(instant.checked_add(rest).ok()?, &later)?
+                }
+            }
+        };
+        Some((start, end))
+    }
+
+    /// The text of a part, or that of the series when the part does not name it.
+    fn text(&self, part: usize, name: &str) -> Option<String> {
+        self.parts[part]
+            .first(name)
+            .or_else(|| self.parts[self.main?].first(name))
+            .and_then(values::text)
+    }
+
+    fn fields(&self, part: usize, (start, end): (Point, Point), repeat: Repeat) -> Fields {
+        Fields {
+            title: self.text(part, "SUMMARY").unwrap_or_default(),
+            start,
+            end,
+            repeat,
+            location: self.text(part, "LOCATION"),
+            notes: self.text(part, "DESCRIPTION"),
+        }
+    }
+
+    fn series(&self) -> Result<(usize, Fields), Refusal> {
+        let index = self.main.ok_or(Refusal::Unreadable)?;
+        let part = &self.parts[index];
+        let times = self.times(part).ok_or(Refusal::Unreadable)?;
+        let rules: Vec<_> = RULES.iter().flat_map(|name| part.named(name)).collect();
+        let repeat = match rules.as_slice() {
+            _ if part.first("RDATE").is_some() => Repeat::Custom,
+            [] => Repeat::Never,
+            [rule] if rule.name().eq_ignore_ascii_case("RRULE") => values::repeat(
+                rule.value().unwrap_or_default(),
+                &times.0,
+                &|at| match &times.0 {
+                    Point::Time(_, Some(name)) => Some(self.clock(name)?.local(at)),
+                    _ => None,
+                },
+            ),
+            _ => Repeat::Custom,
+        };
+        Ok((index, self.fields(index, times, repeat)))
+    }
+
+    /// The name that [`occurrences`] gives to the day of a changed part.
+    fn name(&self, part: &Part<'_>) -> Option<(String, Point)> {
+        let day = point(part.first("RECURRENCE-ID")?)?;
+        let series = self.main.map_or(part, |main| &self.parts[main]);
+        let start = point(series.first("DTSTART")?)?;
+        let name = match &start {
+            Point::Day(_) => day.date().to_string(),
+            Point::Time(first, None) => at(&day, first.time()).to_string(),
+            Point::Time(first, Some(zone)) => {
+                let day = match day {
+                    Point::Day(day) => {
+                        Point::Time(day.to_datetime(first.time()), Some(zone.clone()))
+                    }
+                    day @ Point::Time(..) => day,
+                };
+                let instant = self.instant(&day, first.time())?;
+                return Some((instant.to_string(), self.point_at(instant, &start)?));
+            }
+        };
+        Some((name, day))
+    }
+
+    fn day(&self, name: &str) -> Result<Day, Refusal> {
+        for (index, part) in self.parts.iter().enumerate() {
+            if let Some((_, original)) = self.name(part).filter(|(known, _)| known == name) {
+                if part.all_later_days() {
+                    return Err(LATER_DAYS.into());
+                }
+                let (start, end) = self.times(part).ok_or(Refusal::Unreadable)?;
+                return Ok(Day {
+                    part: index,
+                    own: true,
+                    original,
+                    start,
+                    end,
+                });
+            }
+        }
+        let main = self.main.ok_or(Refusal::NoSuchDay)?;
+        let found = self.find(name)?;
+        let first = point(
+            self.parts[main]
+                .first("DTSTART")
+                .ok_or(Refusal::Unreadable)?,
+        )
+        .ok_or(Refusal::Unreadable)?;
+        if let Point::Time(_, Some(zone)) = &first
+            && self.clock(zone).is_none()
+        {
+            return Err(NO_ZONE.into());
+        }
+        let instant = |name: &str| name.parse::<Timestamp>().ok();
+        let original = match &first {
+            Point::Day(_) => crate::day(name).map(Point::Day),
+            Point::Time(_, None) => name.parse().ok().map(|clock| Point::Time(clock, None)),
+            Point::Time(..) => instant(name).and_then(|at| self.point_at(at, &first)),
+        }
+        .ok_or(Refusal::NoSuchDay)?;
+        // The last part before this day that speaks for all later ones, or the series.
+        let part = self
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| part.all_later_days())
+            .filter_map(|(index, part)| Some((self.name(part)?.0, index)))
+            .filter(|(from, _)| from.as_str() < name)
+            .max()
+            .map_or(main, |(_, index)| index);
+        if found.changed && part == main {
+            return Err(Refusal::NoSuchDay);
+        }
+        let (start, end) = self.times(&self.parts[part]).ok_or(Refusal::Unreadable)?;
+        Ok(Day {
+            part,
+            own: false,
+            original,
+            start: self
+                .moment(found.start, &start)
+                .ok_or(Refusal::Unreadable)?,
+            end: self.moment(found.end, &end).ok_or(Refusal::Unreadable)?,
+        })
+    }
+
+    fn find(&self, name: &str) -> Result<Occurrence, Refusal> {
+        let date = name.get(..10).and_then(crate::day);
+        let around = date.and_then(|date| {
+            let at = jiff::tz::Offset::UTC
+                .to_timestamp(date.at(0, 0, 0, 0))
+                .ok()?;
+            let room = SignedDuration::from_hours(24 * 366);
+            let near = SignedDuration::from_hours(72);
+            // A part that speaks for all later days can move them far.
+            let room = if self.parts.iter().any(Part::all_later_days) {
+                room
+            } else {
+                near
+            };
+            Window::around(at.checked_sub(room).ok()?, at.checked_add(room).ok()?)
+        });
+        let days = occurrences(self.source, &around.ok_or(Refusal::NoSuchDay)?, &budget())
+            .ok_or(Refusal::Unreadable)?;
+        if days.iter().any(|day| day.too_often) {
+            return Err(TOO_OFTEN.into());
+        }
+        days.into_iter()
+            .find(|day| day.recurrence_id.as_deref() == Some(name))
+            .ok_or(Refusal::NoSuchDay)
+    }
+
+    fn day_fields(&self, day: &Day) -> Fields {
+        let times = (day.start.clone(), day.end.clone());
+        self.fields(day.part, times, Repeat::Never)
+    }
+
+    fn change_series(&self, change: &Change, now: Timestamp) -> Result<String, Refusal> {
+        let (index, old) = self.series()?;
+        let part = &self.parts[index];
+        let mut new = change.apply(&old);
+        let moved = new.start != old.start;
+        let repeats_anew = new.repeat != old.repeat;
+        let has_rule = RULES.iter().any(|name| part.first(name).is_some());
+        let another_date = std::mem::discriminant(&new.start) != std::mem::discriminant(&old.start)
+            || new.start.date() != old.start.date();
+        if !repeats_anew && moved {
+            match &mut new.repeat {
+                // A weekly event on one weekday follows its start.
+                Repeat::By(rule) if rule.weekdays == [old.start.date().weekday()] => {
+                    rule.weekdays = vec![new.start.date().weekday()];
+                }
+                Repeat::Custom if another_date && has_rule => return Err(NEW_REPEAT.into()),
+                _ => {}
+            }
+        }
+        if repeats_anew && new.repeat == Repeat::Custom {
+            return Err(fault(
+                "repeat/frequency",
+                "Choose daily, weekly, monthly or yearly.",
+            )
+            .into());
+        }
+        let mut edits = Edits::default();
+        let mut faults = self.edit_texts(&mut edits, part, (&old, &new), false);
+        if moved || repeats_anew {
+            faults.extend(check_repeat(&new.repeat, new.start.date()));
+        }
+        if moved || new.end != old.end {
+            faults.extend(self.edit_times(&mut edits, part, &new, None).err());
+        }
+        if !faults.is_empty() {
+            return Err(Refusal::Fields(faults));
+        }
+        if moved || repeats_anew {
+            let lost =
+                LISTS.iter().map(|name| part.count(name)).sum::<usize>() + self.parts.len() - 1;
+            if lost > 0 && !change.discard_changed_days {
+                return Err(Refusal::ChangedDays(lost));
+            }
+            for name in LISTS {
+                edits.remove(part, name);
+            }
+            for (other, part) in self.parts.iter().enumerate() {
+                if other != index {
+                    edits.replace(part.range.clone(), String::new());
+                }
+            }
+            if repeats_anew || matches!(new.repeat, Repeat::By(_)) {
+                let line = match &new.repeat {
+                    Repeat::By(rule) => {
+                        vec![rule_line(rule, &new.start, &|name| self.clock(name))]
+                    }
+                    _ => Vec::new(),
+                };
+                edits.write(part, &RULES, &line);
+            }
+        }
+        if edits.is_empty() {
+            return Ok(self.source.to_owned());
+        }
+        let moved = moved || repeats_anew || new.end != old.end;
+        edits.mark(part, now, moved);
+        Ok(edits.apply(self.source, 0..self.source.len()))
+    }
+
+    fn change_day(&self, day: &Day, change: &Change, now: Timestamp) -> Result<String, Refusal> {
+        if change
+            .repeat
+            .as_ref()
+            .is_some_and(|repeat| *repeat != Repeat::Never)
+        {
+            return Err(ONE_DAY_REPEAT.into());
+        }
+        let part = &self.parts[day.part];
+        let old = self.day_fields(day);
+        let new = change.apply(&old);
+        let moved = new.start != old.start || new.end != old.end;
+        let mut edits = Edits::default();
+        let mut faults = self.edit_texts(&mut edits, part, (&old, &new), true);
+        if !moved && edits.is_empty() && faults.is_empty() {
+            return Ok(self.source.to_owned());
+        }
+        // The lines of the series are about its first day.
+        let original = (!day.own).then_some(&day.original);
+        if moved || !day.own {
+            faults.extend(self.edit_times(&mut edits, part, &new, original).err());
+        }
+        if !faults.is_empty() {
+            return Err(Refusal::Fields(faults));
+        }
+        edits.mark(part, now, moved);
+        if day.own {
+            return Ok(edits.apply(self.source, 0..self.source.len()));
+        }
+        for name in RULES.iter().chain(&LISTS) {
+            edits.remove(part, name);
+        }
+        let zones = std::mem::take(&mut edits.zones);
+        let copy = edits.apply(self.source, part.range.clone());
+        let last = self.parts.iter().map(|part| part.range.end).max();
+        let end = last.unwrap_or(part.range.end);
+        let mut edits = Edits {
+            zones,
+            ..Edits::default()
+        };
+        edits.replace(end..end, copy);
+        Ok(edits.apply(self.source, 0..self.source.len()))
+    }
+
+    fn without(&self, day: &Day, now: Timestamp) -> Result<Option<String>, Refusal> {
+        let mut edits = Edits::default();
+        if day.own {
+            edits.replace(self.parts[day.part].range.clone(), String::new());
+        }
+        let Some(main) = self.main.map(|main| &self.parts[main]) else {
+            return Ok(
+                (self.parts.len() > 1).then(|| edits.apply(self.source, 0..self.source.len()))
+            );
+        };
+        self.define_zone(&mut edits, &day.original)?;
+        let line = fold(&time_line("EXDATE", &day.original));
+        edits.replace(main.own_end..main.own_end, line);
+        edits.mark(main, now, true);
+        let left = edits.apply(self.source, 0..self.source.len());
+        if left.len() > MAX_BYTES {
+            return Err(Refusal::TooLarge);
+        }
+        Ok(Some(left))
+    }
+
+    /// Writes the texts that differ, and says which cannot be stored.
+    fn edit_texts(
+        &self,
+        edits: &mut Edits,
+        part: &Part<'_>,
+        (old, new): (&Fields, &Fields),
+        one_day: bool,
+    ) -> Vec<Fault> {
+        let series = self.main.map(|main| &self.parts[main]);
+        let texts = [
+            ("title", "SUMMARY", Some(&old.title), Some(&new.title)),
+            (
+                "location",
+                "LOCATION",
+                old.location.as_ref(),
+                new.location.as_ref(),
+            ),
+            (
+                "notes",
+                "DESCRIPTION",
+                old.notes.as_ref(),
+                new.notes.as_ref(),
+            ),
+        ];
+        let mut faults = check_texts(new);
+        faults.retain(|fault| {
+            texts
+                .iter()
+                .any(|(field, _, old, new)| *field == fault.field && old != new)
+        });
+        for (_, name, _, new) in texts.iter().filter(|(_, _, old, new)| old != new) {
+            let line = match new {
+                Some(text) => vec![text_line(name, text)],
+                // One day without a place says so, or that of the series would count.
+                None if one_day && series.is_some_and(|series| series.first(name).is_some()) => {
+                    vec![format!("{name}:")]
+                }
+                None => Vec::new(),
+            };
+            edits.write(part, &[name], &line);
+        }
+        faults
+    }
+
+    /// Writes start and end, and for a new changed day which one it is.
+    fn edit_times(
+        &self,
+        edits: &mut Edits,
+        part: &Part<'_>,
+        new: &Fields,
+        original: Option<&Point>,
+    ) -> Result<(), Fault> {
+        check_times(&new.start, &new.end, &|name| self.clock(name))?;
+        let mut lines = Vec::new();
+        for point in [&new.start, &new.end].into_iter().chain(original) {
+            self.define_zone(edits, point)?;
+        }
+        lines.extend(original.map(|day| time_line("RECURRENCE-ID", day)));
+        lines.extend(time_lines(&new.start, &new.end));
+        if original.is_some() {
+            edits.remove(part, "RECURRENCE-ID");
+        }
+        edits.write(part, &TIMES, &lines);
+        Ok(())
+    }
+
+    /// Sees to it that the file defines the zone of a time, and so that the definition
+    /// gives this time: one that was written for later years can be too short.
+    fn define_zone(&self, edits: &mut Edits, point: &Point) -> Result<(), Fault> {
+        let Point::Time(clock, Some(name)) = point else {
+            return Ok(());
+        };
+        if is_utc(name) || edits.zones.iter().any(|(known, ..)| known == name) {
+            return Ok(());
+        }
+        let defined = self.zones.iter().find(|(known, _)| known == name);
+        let Some(zone) = known_zone(name) else {
+            // Another program's name is as good as the definition beside it.
+            return defined.map(|_| ()).ok_or(UNKNOWN_ZONE);
+        };
+        let wanted = Clock::Known(zone.clone())
+            .instant(*clock)
+            .ok_or(UNKNOWN_ZONE)?;
+        let written = Clock::by_definition(&self.calendar, name);
+        if written.is_some_and(|written| written.instant(*clock) == Some(wanted)) {
+            return Ok(());
+        }
+        let first = self
+            .parts
+            .iter()
+            .filter_map(|part| Some(self.times(part)?.0))
+            .filter_map(|start| self.instant(&start, jiff::civil::Time::midnight()))
+            .chain([wanted])
+            .min()
+            .unwrap_or(wanted);
+        let text = crate::zone_text::definition(name, &zone, first).ok_or(UNKNOWN_ZONE)?;
+        let at = self
+            .parts
+            .iter()
+            .map(|part| part.range.start)
+            .min()
+            .unwrap_or(0);
+        let range = defined.map_or(at..at, |(_, range)| range.clone());
+        edits.zones.push((name.clone(), range, text));
+        Ok(())
+    }
+}
+
+impl Change {
+    pub(crate) fn apply(&self, old: &Fields) -> Fields {
+        let start = self.start.clone().unwrap_or_else(|| old.start.clone());
+        let repeat = match &self.repeat {
+            Some(Repeat::By(rule)) => Repeat::By(rule.clone().in_full(start.date())),
+            Some(repeat) => repeat.clone(),
+            None => old.repeat.clone(),
+        };
+        Fields {
+            title: self.title.clone().unwrap_or_else(|| old.title.clone()),
+            end: self.end.clone().unwrap_or_else(|| old.end.clone()),
+            start,
+            repeat,
+            location: self
+                .location
+                .clone()
+                .unwrap_or_else(|| old.location.clone()),
+            notes: self.notes.clone().unwrap_or_else(|| old.notes.clone()),
+        }
+    }
+}
+
+/// Replacements of parts of the source, and time zones to define.
+#[derive(Default)]
+struct Edits {
+    text: Vec<(Range<usize>, String)>,
+    zones: Vec<(String, Range<usize>, String)>,
+}
+
+impl Edits {
+    fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    fn replace(&mut self, range: Range<usize>, text: String) {
+        self.text.push((range, text));
+    }
+
+    fn remove(&mut self, part: &Part<'_>, name: &str) {
+        for line in part.named(name) {
+            self.replace(line.range.clone(), String::new());
+        }
+    }
+
+    /// Puts new lines where the first of the old ones was.
+    fn write(&mut self, part: &Part<'_>, names: &[&str], lines: &[String]) {
+        let text: String = lines.iter().map(|line| fold(line)).collect();
+        let mut old = names
+            .iter()
+            .flat_map(|name| part.named(name))
+            .map(|line| line.range.clone())
+            .collect::<Vec<_>>();
+        old.sort_by_key(|range| range.start);
+        let at = old.first().map_or(part.own_end, |first| first.start);
+        self.replace(at..at, text);
+        for range in old {
+            self.replace(range, String::new());
+        }
+    }
+
+    /// Tells other programs that this is a newer version (RFC 5545, section 3.8.7).
+    fn mark(&mut self, part: &Part<'_>, now: Timestamp, moved: bool) {
+        let now = now.strftime("%Y%m%dT%H%M%SZ");
+        self.write(part, &["DTSTAMP"], &[format!("DTSTAMP:{now}")]);
+        if part.first("LAST-MODIFIED").is_some() {
+            self.write(part, &["LAST-MODIFIED"], &[format!("LAST-MODIFIED:{now}")]);
+        }
+        if moved {
+            let version = part
+                .first("SEQUENCE")
+                .and_then(|line| line.value()?.trim().parse::<u32>().ok())
+                .unwrap_or(0);
+            let next = format!("SEQUENCE:{}", version.saturating_add(1));
+            self.write(part, &["SEQUENCE"], &[next]);
+        }
+    }
+
+    fn apply(mut self, source: &str, whole: Range<usize>) -> String {
+        for (_, range, text) in std::mem::take(&mut self.zones) {
+            self.replace(range, text);
+        }
+        // Stable, so that new lines at one place keep their order. An insertion comes
+        // before what is removed there.
+        self.text
+            .sort_by_key(|(range, _)| (range.start, !range.is_empty()));
+        let mut result = String::with_capacity(whole.len() + 512);
+        let mut at = whole.start;
+        for (range, text) in self.text {
+            result.push_str(source.get(at..range.start).unwrap_or_default());
+            result.push_str(&text);
+            at = at.max(range.end);
+        }
+        result.push_str(&source[at..whole.end]);
+        result
+    }
+}

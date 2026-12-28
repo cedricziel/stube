@@ -13,14 +13,17 @@ use stube_content_lines::{Line, lines};
 
 mod budget;
 mod days;
+mod edit;
 mod fields;
 mod guard;
 mod span;
+mod values;
 mod zone_text;
 mod zones;
 
 pub use budget::Budget;
 pub use days::{Moment, Occurrence, Window, occurrences};
+pub use edit::{Change, Details, Refusal, change, delete_day, details};
 pub use fields::{End, Fault, Fields, Frequency, Point, Repeat, Rule, code, create, day};
 pub use jiff::{
     Timestamp,
@@ -32,6 +35,8 @@ pub use span::Span;
 mod create_tests;
 #[cfg(test)]
 mod day_tests;
+#[cfg(test)]
+mod edit_tests;
 #[cfg(test)]
 mod tests;
 
