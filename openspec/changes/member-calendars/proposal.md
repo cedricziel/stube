@@ -60,7 +60,7 @@ weekly events are accepted and that a phone cannot delete.
 This is a module change in Calendar. It adds no core or SDK surface and does not
 change the module contract. A new pure helper crate `stube-content-lines` reads the
 line format that iCalendar and vCard share; Contacts uses it in
-[`member-address-books`](https://github.com/cedricziel/stube/issues/2231).
+[`member-address-books`](../member-address-books/proposal.md).
 
 | REST under `/api/calendar/v1` | MCP tool |
 | --- | --- |
