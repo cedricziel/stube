@@ -118,3 +118,56 @@ async fn a_role_change_has_no_new_viewers() {
     assert_eq!(updated[0].get("newly_viewing"), None);
     f.stop().await;
 }
+
+/// Who is given a folder is told of it, and loses the folder's name with their access.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_viewer_is_told_until_the_share_is_removed() {
+    let f = fixture().await;
+    let owner = f.token_for(
+        f.account,
+        "user",
+        "core:read core:write files:read files:write",
+        "/api",
+    );
+    let spaces = f.rest(&owner, "GET", "/api/files/v1/spaces", None).body;
+    let root = spaces["items"][0]["root"].as_str().unwrap().to_owned();
+    let folder = f.rest_with_idempotency(
+        &owner,
+        "POST",
+        "/api/files/v1/folders",
+        Some(json!({"parent": root, "name": "Holiday plans"})),
+        "folder",
+    );
+    assert_eq!(folder.status, 201, "{}", folder.text);
+    let folder = folder.body["id"].as_str().unwrap().to_owned();
+    let bob = f.new_member().await;
+    let reader = f.token_for(bob, "user", "core:read core:write files:read", "/api");
+    let inbox = || f.rest(&reader, "GET", "/api/v1/notifications", None).body;
+
+    let body = json!({"object": folder, "subject": gid(bob), "role": "viewer"});
+    let made = f.rest_with_idempotency(&owner, "POST", "/api/v1/shares", Some(body), "share");
+    assert_eq!(made.status, 201, "{}", made.text);
+
+    let start = std::time::Instant::now();
+    while inbox()["unread_count"] != 1 {
+        assert!(start.elapsed().as_secs() < 30, "{}", inbox());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let told = inbox();
+    assert_eq!(
+        told["items"][0]["title"], "A folder was shared with you",
+        "{told}"
+    );
+    assert_eq!(
+        told["items"][0]["subject"]["title"], "Holiday plans",
+        "{told}"
+    );
+
+    let share = made.body["id"].as_str().unwrap();
+    let removed = f.rest(&owner, "DELETE", &format!("/api/v1/shares/{share}"), None);
+    assert!(removed.status < 300, "{}", removed.text);
+    let after = inbox();
+    assert_eq!(after["unread_count"], 0, "{after}");
+    assert!(!after.to_string().contains("Holiday plans"), "{after}");
+    f.stop().await;
+}

@@ -86,7 +86,7 @@ The second sender. After both album notices.
 
 Requires: photos-album-notices group 2.
 
-- [ ] 33.1 Files declares `notify` and the kind `files.folder-shared` and subscribes to `share.created` for folders (D13); prove with failing tests `notices::tests::share_with_account_notifies_that_account`, `group_share_notifies_others_not_the_sharer`, `recipient_who_cannot_view_gets_nothing`, `household_share_notifies_every_new_viewer`, `earlier_viewers_are_not_told`, `stored_text_has_no_names`, `redelivered_event_yields_one_notification`
+- [x] 33.1 Files declares `notify` and the kind `files.folder-shared` and subscribes to `share.created` for folders (D13); prove with failing tests `notices::tests::share_with_account_notifies_that_account`, `group_share_notifies_others_not_the_sharer`, `recipient_who_cannot_view_gets_nothing`, `household_share_notifies_every_new_viewer`, `earlier_viewers_are_not_told`, `stored_text_has_no_names`, `redelivered_event_yields_one_notification`
 
 ## 34. The inbox in the Hub app
 

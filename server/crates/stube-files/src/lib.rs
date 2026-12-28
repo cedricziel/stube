@@ -18,6 +18,7 @@ mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+mod notices;
 mod path_ids;
 pub mod pdf_text;
 pub mod purge;
@@ -153,6 +154,7 @@ impl Module for Files {
                 Capability::Mcp,
                 Capability::Scratch,
                 Capability::Thumbnails,
+                Capability::Notify,
             ])
             .protocols(&["webdav"])
     }
@@ -222,6 +224,7 @@ impl Module for Files {
             contributions.add(kind);
         }
         search::contribute(contributions, &self.context);
+        notices::contribute(contributions, &self.context);
         contributions.add(subtree::kind(&self.context));
         contributions.add(EventSubscriber::new(
             "files.watcher",
@@ -431,6 +434,7 @@ mod tests {
                 Capability::Mcp,
                 Capability::Scratch,
                 Capability::Thumbnails,
+                Capability::Notify,
             ]
         );
     }
