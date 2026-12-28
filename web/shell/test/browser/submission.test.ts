@@ -171,10 +171,13 @@ async function pick(target: HTMLElement, ...files: File[]) {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-const says = (target: HTMLElement, words: string) =>
-  vi.waitFor(() => {
-    expect(target.textContent.replace(/\s+/g, " ")).toContain(words);
-  });
+const says = (target: HTMLElement, words: string, timeout = 1_000) =>
+  vi.waitFor(
+    () => {
+      expect(target.textContent.replace(/\s+/g, " ")).toContain(words);
+    },
+    { timeout },
+  );
 
 it("a guest sends several files and can add more", async () => {
   const uploads: string[] = [];
@@ -247,7 +250,8 @@ it("waits out a busy link and carries on by itself", async () => {
       await pick(target, new File(["a"], "cake.jpg"));
       await press(target, "Send 1 file");
       await says(target, "Continuing in a moment…");
-      await says(target, "Done, thank you. 1 file arrived.");
+      // The server asked for a second, which a wait of a second can miss.
+      await says(target, "Done, thank you. 1 file arrived.", 5_000);
       expect(uploads).toBe(2);
     },
   );
