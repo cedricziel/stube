@@ -101,7 +101,9 @@ class SignInStep extends StatelessWidget {
           Text(
             'It opens in a browser window, where your passkeys and saved '
             'sign-ins work.',
-            style: text.bodyMedium,
+            style: text.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
             textAlign: TextAlign.center,
           ),
         if (declineLabel case final label?)
@@ -147,12 +149,17 @@ class _FoundRow extends StatelessWidget {
                         SizedBox(height: tokens.space1),
                         Row(
                           children: <Widget>[
-                            const StubeIcon('check'),
+                            StubeIcon(
+                              'check',
+                              color: theme.colorScheme.primary,
+                            ),
                             SizedBox(width: tokens.space1),
                             Flexible(
                               child: Text(
                                 'Found',
-                                style: theme.textTheme.bodyMedium,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                ),
                               ),
                             ),
                           ],

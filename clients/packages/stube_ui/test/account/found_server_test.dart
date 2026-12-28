@@ -124,6 +124,45 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('found_stands_out_and_the_explanation_stays_quiet', (
+    tester,
+  ) async {
+    double contrast(Color a, Color b) {
+      final [low, high] = [a.computeLuminance(), b.computeLuminance()]..sort();
+      return (high + 0.05) / (low + 0.05);
+    }
+
+    for (final theme in [StubeTheme.light(), StubeTheme.dark()]) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(app(home, theme: theme));
+      await connect(tester, home);
+
+      final colors = theme.colorScheme;
+      final found = tester.widget<Text>(find.text('Found'));
+      expect(found.style!.color, colors.primary);
+      expect(
+        tester
+            .widgetList<StubeIcon>(find.byType(StubeIcon))
+            .singleWhere((icon) => icon.name == 'check')
+            .color,
+        colors.primary,
+      );
+      final help = tester.widget<Text>(find.text(explanation)).style!;
+      expect(help.fontSize, theme.textTheme.bodySmall!.fontSize);
+      expect(help.fontWeight, theme.textTheme.bodySmall!.fontWeight);
+      expect(help.color, colors.onSurfaceVariant);
+
+      final card = tester.widget<Material>(
+        find.descendant(of: find.byType(Card), matching: find.byType(Material)),
+      );
+      expect(contrast(colors.primary, card.color!), greaterThanOrEqualTo(4.5));
+      expect(
+        contrast(colors.onSurfaceVariant, theme.scaffoldBackgroundColor),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+  });
+
   testWidgets('found_fits_320dp_at_2x_text_in_both_themes', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
