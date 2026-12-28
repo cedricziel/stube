@@ -598,6 +598,38 @@ async fn subtree_sync_resumes_after_crash() {
     }
 }
 
+/// A subscriber passes over a `deleted` that is older than the last event it knows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permanent_delete_names_the_version_a_running_sync_gave_the_file() {
+    let world = World::new().await;
+    let folder = world.folder(world.root, "Photos").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let file = world.upload_with("one.jpg", &hash, folder).await;
+    world.trash(folder).await;
+    let mut syncing = begin(world.db.db(), world.household).await;
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE m_files.nodes SET version = core.next_version(version) WHERE id = $1 \
+         RETURNING version",
+    )
+    .bind(file)
+    .fetch_one(syncing.conn())
+    .await
+    .unwrap();
+
+    let commit = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        syncing.commit().await.unwrap();
+    };
+    let deleting = stube_files::purge::delete_permanently(&world.ctx, &world.alice, folder);
+    let (deleted, ()) = tokio::join!(deleting, commit);
+    deleted.unwrap();
+
+    assert_eq!(
+        world.of_type(stube_files::events::FILE_DELETED)[0].subject_version,
+        Some(version)
+    );
+}
+
 /// The change is not committed when the sync starts. A restore in this place enqueued nothing
 /// if the trash's own sync was still queued, so this run is the only one that can tell of it.
 #[tokio::test(flavor = "multi_thread")]

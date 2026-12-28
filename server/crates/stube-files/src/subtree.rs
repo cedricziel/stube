@@ -119,10 +119,15 @@ pub async fn step(
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     // The versions the pump committed, not `row.version + 1`: a concurrent writer may have
     // bumped the row between the batch's `SELECT` and this `UPDATE`.
+    // Locked in ID order, as a purge of the same rows locks them.
     let bumped: Vec<(Uuid, i64)> = sqlx::query_as(
-        "UPDATE m_files.nodes SET version = core.next_version(version) \
-          WHERE household_id = core.current_household() AND id = ANY($1) \
-          RETURNING id, version",
+        "WITH locked AS MATERIALIZED ( \
+           SELECT id FROM m_files.nodes \
+            WHERE household_id = core.current_household() AND id = ANY($1) \
+            ORDER BY id FOR NO KEY UPDATE) \
+         UPDATE m_files.nodes n SET version = core.next_version(n.version) FROM locked \
+          WHERE n.household_id = core.current_household() AND n.id = locked.id \
+          RETURNING n.id, n.version",
     )
     .bind(&ids)
     .fetch_all(tx.conn())
