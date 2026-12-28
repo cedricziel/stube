@@ -277,10 +277,11 @@ async fn kept_media_type(
     Ok(crate::uploads::media_type(uploaded, &name))
 }
 
-/// Some editors save by moving a new file over the note. The note about to be
-/// replaced then hands its saves, and its last contents, to the incoming file.
-/// They stay where they are when the incoming file has versions of its own, or
-/// when somebody may edit it who may not edit the note.
+/// Some editors save by moving or copying a new file over the note. The note
+/// about to be replaced then hands its saves, and its last contents, to the
+/// incoming file, whose own earlier saves are numbered after them. They stay
+/// where they are when somebody may edit the incoming file who may not edit the
+/// note.
 pub(crate) async fn follow_rename(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -288,11 +289,11 @@ pub(crate) async fn follow_rename(
     replaced: Uuid,
     incoming: Uuid,
 ) -> Result<(), Problem> {
-    let current: Option<Vec<u8>> = sqlx::query_scalar(concat!(
-        "SELECT n.blob_hash FROM m_files.nodes n, m_files.nodes i
+    let current: Option<(Vec<u8>, bool)> = sqlx::query_as(concat!(
+        "SELECT n.blob_hash, i.blob_hash IS NOT DISTINCT FROM n.blob_hash
+         FROM m_files.nodes n, m_files.nodes i
          WHERE n.id = $1 AND i.id = $2 AND i.id <> n.id
            AND n.kind = 'file' AND n.origin = 'managed' AND i.kind = 'file' AND i.origin = 'managed'
-           AND NOT EXISTS (SELECT 1 FROM m_files.note_versions v WHERE v.file_id = i.id)
            AND ",
         keeps_all!(),
         " FOR UPDATE OF n, i"
@@ -302,7 +303,10 @@ pub(crate) async fn follow_rename(
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let Some(hash) = current.as_deref().and_then(crate::uploads::blake3_of) else {
+    let Some((current, identical)) = current else {
+        return Ok(());
+    };
+    let Some(hash) = crate::uploads::blake3_of(&current) else {
         return Ok(());
     };
     let note = ObjectRef::new("files/file", replaced);
@@ -314,28 +318,69 @@ pub(crate) async fn follow_rename(
     if !arriving.iter().all(|subject| editors.contains(subject)) {
         return Ok(());
     }
-    let file =
-        GlobalId::from_parts("files", "file", replaced).map_err(|e| Problem::internal(&e))?;
-    let home = home_account(tx, replaced).await?;
-    append(ctx, tx, principal, &file, &hash, home).await?;
+    if !identical {
+        let file =
+            GlobalId::from_parts("files", "file", replaced).map_err(|e| Problem::internal(&e))?;
+        let home = home_account(tx, replaced).await?;
+        append(ctx, tx, principal, &file, &hash, home).await?;
+    }
     adopt(ctx, tx, principal, replaced).await?;
+    adopt(ctx, tx, principal, incoming).await?;
+    take_over(ctx, tx, replaced, incoming).await
+}
+
+/// Gives `incoming` the versions of `replaced`, keeping every number unique.
+async fn take_over(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    replaced: Uuid,
+    incoming: Uuid,
+) -> Result<(), Problem> {
+    // A client that creates a file empty before writing it saved nothing.
+    let placeholders: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM m_files.note_versions WHERE file_id = $1 AND size = 0 RETURNING id",
+    )
+    .bind(incoming)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let blobs = ctx.blobs().map_err(|error| Problem::internal(&error))?;
+    for version in placeholders {
+        blobs.release(tx, &object(version)?, None).await?;
+    }
+    // Past every number either file has used.
+    let used: i64 =
+        sqlx::query_scalar("SELECT max(content_version) FROM m_files.nodes WHERE id IN ($1, $2)")
+            .bind(replaced)
+            .bind(incoming)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    let own = sqlx::query(
+        "UPDATE m_files.note_versions v SET content_version = $2 + r.n
+         FROM (SELECT id, row_number() OVER (ORDER BY content_version) AS n
+               FROM m_files.note_versions WHERE file_id = $1) r
+         WHERE v.id = r.id",
+    )
+    .bind(incoming)
+    .bind(used)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let own = i64::try_from(own.rows_affected()).map_err(|error| Problem::internal(&error))?;
     sqlx::query("UPDATE m_files.note_versions SET file_id = $2 WHERE file_id = $1")
         .bind(replaced)
         .bind(incoming)
         .execute(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
-    // The incoming file's next save must be numbered after the ones it took over.
-    sqlx::query(
-        "UPDATE m_files.nodes SET content_version = core.next_version(greatest(content_version,
-           (SELECT content_version FROM m_files.nodes WHERE id = $1)))
-         WHERE id = $2",
-    )
-    .bind(replaced)
-    .bind(incoming)
-    .execute(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
+    // The incoming file's next save must be numbered after all of them.
+    sqlx::query("UPDATE m_files.nodes SET content_version = core.next_version($2) WHERE id = $1")
+        .bind(incoming)
+        .bind(used + own)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     Ok(())
 }
 

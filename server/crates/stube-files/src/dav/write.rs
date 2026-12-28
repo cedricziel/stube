@@ -398,7 +398,7 @@ async fn transfer_in(
         }
         None
     } else {
-        match copy_into(ctx, &mut tx, principal, source_id, parent, name).await {
+        match copy_into(ctx, &mut tx, principal, source_id, parent, name, replaced).await {
             Ok(payload) => payload,
             Err(response) => return response,
         }
@@ -425,6 +425,7 @@ async fn copy_into(
     source: Uuid,
     parent: Uuid,
     name: &str,
+    replaced: Option<Uuid>,
 ) -> Result<Option<copy::CopyPayload>, Response> {
     let plan = copy::prepare_dav_in(ctx, tx, principal, source, parent, name)
         .await
@@ -435,9 +436,16 @@ async fn copy_into(
                 raw_problem(&problem)
             }
         })?;
-    copy::copy_dav_in(ctx, tx, principal, plan)
+    let (copy, payload) = copy::copy_dav_in(ctx, tx, principal, plan)
         .await
-        .map_err(|problem| raw_problem(&problem))
+        .map_err(|problem| raw_problem(&problem))?;
+    // A copy over a note takes its saves, as a move does.
+    if let Some(replaced) = replaced {
+        crate::history::follow_rename(ctx, tx, principal, replaced, copy)
+            .await
+            .map_err(|problem| raw_problem(&problem))?;
+    }
+    Ok(payload)
 }
 
 async fn check_transfer_locks(

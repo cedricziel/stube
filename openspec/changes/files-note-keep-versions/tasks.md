@@ -29,3 +29,8 @@
 ## 7. Review findings: who sees a version
 
 - [x] 7.1 Start with `a_version_stays_with_the_shared_folder_it_was_saved_in`, `hidden_versions_leave_no_trace_on_a_renamed_note` and `versions_are_shut_to_links_leavers_and_lost_access`. Record the space of each version and decide visibility in one place.
+
+## 8. Review findings: saving by rename and copy
+
+- [x] 8.1 Start with `a_save_by_rename_never_repeats_a_number`, `an_identical_save_by_rename_adds_no_version`, `a_restored_note_keeps_what_it_handed_over_apart` and `a_copy_over_a_note_keeps_its_versions`. Hand the history over on move and copy.
+- [x] 8.2 Start with the generator test `only a GET is paged through`. Run `make api-client`.

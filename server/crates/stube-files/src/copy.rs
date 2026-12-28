@@ -185,10 +185,9 @@ pub(crate) async fn copy_dav_in(
     tx: &mut HouseholdTx,
     principal: &Principal,
     plan: CopyPlan,
-) -> Result<Option<CopyPayload>, Problem> {
+) -> Result<(Uuid, Option<CopyPayload>), Problem> {
     if plan.rows.len() <= COPY_BATCH {
-        copy_rows(ctx, tx, principal, plan).await?;
-        return Ok(None);
+        return Ok((copy_rows(ctx, tx, principal, plan).await?, None));
     }
     let CopyPlan {
         root_source,
@@ -213,11 +212,12 @@ pub(crate) async fn copy_dav_in(
     record_copy_node(tx, target, root_source, target).await?;
     accept_sources(ctx, tx, principal, root_source, target).await?;
     let requester = principal.account_id().ok_or_else(forbidden)?;
-    Ok(Some(CopyPayload {
+    let payload = CopyPayload {
         requester,
         source: root_source,
         target,
-    }))
+    };
+    Ok((target, Some(payload)))
 }
 
 /// Copies a visible managed file or a folder of at most 500 nodes.

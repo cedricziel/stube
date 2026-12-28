@@ -37,15 +37,30 @@ Identical bytes SHALL add no version.
 - **WHEN** a note with versions is renamed to `name.txt` in its space and saved again
 - **THEN** its versions stay listed and restorable, and the displaced text joins them
 
-#### Scenario: Saving by moving a file over the note
+#### Scenario: Saving by moving or copying a file over the note
 
-- **WHEN** a WebDAV client moves a new file over a note with `Overwrite: T`
+- **WHEN** a WebDAV client moves or copies a new file over a note with `Overwrite: T`
 - **THEN** the file at that path lists the note's versions and its last text
+
+#### Scenario: A temporary file written more than once
+
+- **WHEN** the new file was written several times before it was moved over the note
+- **THEN** its earlier saves are listed after the note's, empty ones left out, and no two versions share a number
+
+#### Scenario: An identical file moved over the note
+
+- **WHEN** the file moved over a note holds the note's current text
+- **THEN** no version is added
 
 #### Scenario: Moving a file that more people may edit over a note
 
 - **WHEN** somebody may edit the incoming file who may not edit the note
 - **THEN** the versions stay with the trashed note and nobody gains access to them
+
+#### Scenario: Replacing a note in two steps
+
+- **WHEN** a client renames or deletes a note and then writes a new file under its name
+- **THEN** the versions stay with the renamed or trashed note, and the guide says so
 
 ### Requirement: Show versions only to those who may see them
 
