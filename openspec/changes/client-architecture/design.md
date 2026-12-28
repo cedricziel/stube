@@ -631,7 +631,7 @@ Implemented by task groups of this change; the owning changes' folders are not e
 
 ### D27. Public share page
 
-`GET /s/` serves `share.html`, a second entry of the shell build with no dock, launcher or window manager (budget 40 KB gzip), under the same CSP and import map as `index.html`, plus `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`. A share URL is `<public_url>/s/#<token>` (authorization D13); the fragment never reaches the server.
+`GET /s/` serves `share.html`, a second document of the shell with no dock, launcher or window manager (budget 40 KB gzip). It is built on its own into the same output, so it carries only the Svelte and UI code it uses: the shell's shared runtime chunks hold everything a module may import and alone exceed the budget, under the same CSP and import map as `index.html`, plus `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`. A share URL is `<public_url>/s/#<token>` (authorization D13); the fragment never reaches the server.
 
 1. The page reads the token from `location.hash` and posts `{token}` to `POST /api/v1/share-links/redeem` with `credentials: "omit"`, so a signed-in visitor's web session is never used.
 2. 401 `unauthenticated` with `password_required: true` shows a password form; a wrong password shows the problem's title and keeps the form. 429 `rate-limited` disables the form and says when to try again from `Retry-After`. 404 `not-found` shows "This link is not available" (expired, revoked and unknown are not distinguished).
