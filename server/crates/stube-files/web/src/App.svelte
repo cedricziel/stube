@@ -108,7 +108,6 @@
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
-  import NoteEditor from "./NoteEditor.svelte";
   import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -883,6 +882,20 @@
     created?: string;
   } | null>(null);
   let editing = $state(false);
+  // Loaded beside the window, while there is a connection: it works offline afterwards.
+  let NoteEditor = $state.raw<(typeof import("./NoteEditor.svelte"))["default"]>();
+  const loadEditor = () => {
+    import("./NoteEditor.svelte").then(
+      (module) => (NoteEditor = module.default),
+      (error: unknown) => {
+        console.error(error);
+      },
+    );
+  };
+  loadEditor();
+  $effect(() => {
+    if (editing && !NoteEditor) loadEditor();
+  });
   /** True while the New note dialog asks for a name. */
   let namingNote = $state(false);
 
@@ -2023,7 +2036,7 @@
     </Details>
   {/if}
 </div>
-{#if note}
+{#if note && NoteEditor}
   <NoteEditor {ctx} bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
 {/if}
 {#if scans}

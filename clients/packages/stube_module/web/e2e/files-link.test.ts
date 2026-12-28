@@ -171,6 +171,39 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     expect(errors).toEqual([]);
   });
 
+  it("saves a shared note in place by touch", async () => {
+    await openReports(COMPACT);
+    const puts: { ifMatch: string | undefined; key: string | undefined }[] = [];
+    let reachable = false;
+    await page.route("**/api/v1/uploads", (route) =>
+      route.fulfill({ status: 201, headers: { location: "/api/v1/uploads/u1", "upload-offset": "0" } }),
+    );
+    await page.route("**/api/v1/uploads/u1", (route) =>
+      route.fulfill({ status: 201, json: { blake3: "0".repeat(64) } }),
+    );
+    await page.route(`**/files/${local(NOTE.id)}/content`, (route) => {
+      const headers = route.request().headers();
+      if (route.request().method() === "GET")
+        return route.fulfill({ body: "# Route", contentType: "text/markdown", headers: { etag: '"1"' } });
+      puts.push({ ifMatch: headers["if-match"], key: headers["idempotency-key"] });
+      return reachable
+        ? route.fulfill({ json: { ...NOTE, parent: REPORTS.id }, headers: { etag: '"2"' } })
+        : route.abort();
+    });
+    await (await actions(NOTE.name)).getByRole("button", { name: "Edit note" }).tap();
+    await page.getByRole("textbox", { name: "Markdown" }).fill("# Detour");
+    const save = page.getByRole("button", { name: "Save note" });
+    await save.tap();
+    await page.getByText("Stube didn't confirm the save.", { exact: false }).waitFor();
+    reachable = true;
+    await save.tap();
+    await page.getByText("Saved Trip.md.").waitFor();
+    expect(new Set(puts.map((put) => `${put.ifMatch} ${put.key}`)).size).toBe(1);
+    expect(puts[0]?.ifMatch).toBe('"1"');
+    const box = (await save.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(COMPACT.width);
+  });
+
   it("retries_recovery without losing edits and notices removal in another tab", async () => {
     await openReports(COMPACT);
     await page.route("**/DraftCopy-*.js", route => route.abort(), { times: 1 });
