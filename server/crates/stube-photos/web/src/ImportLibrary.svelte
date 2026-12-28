@@ -81,10 +81,16 @@
         ]
       : [],
   );
-  /** Whether everything the export should hold was there and could be imported. */
+  /** Whether nothing says that a part of the export is missing or could not be imported. */
   const whole = $derived(
-    summary !== null && summary.unreadable.length === 0 && summary.refused === 0 && summary.orphans === 0,
+    summary !== null &&
+      summary.unreadable.length === 0 &&
+      summary.missing.length === 0 &&
+      summary.refused === 0 &&
+      summary.orphans === 0,
   );
+  const names = (all: readonly string[]): string =>
+    all.length > 5 ? `${all.slice(0, 5).join(", ")} and ${number.format(all.length - 5)} more` : all.join(", ");
   const results = $derived(view.phase === "finished" ? tally(library.receipt()) : []);
   const waiting = $derived(
     view.phase === "reading"
@@ -119,10 +125,16 @@
     <div role="alert">
       {#if summary.unreadable.length > 0}
         <p>
-          {summary.unreadable.join(", ")} could not be read, so this import is not complete. Download {summary
-            .unreadable.length === 1
-            ? "it"
-            : "them"} again, then choose all parts together. Keep your old library until then.
+          {names(summary.unreadable)} could not be read, so this import is not complete. Download {summary.unreadable
+            .length === 1
+            ? "it again as a ZIP file"
+            : "them again as ZIP files"}, then choose all parts together. Keep your old library until then.
+        </p>
+      {/if}
+      {#if summary.missing.length > 0}
+        <p>
+          {names(summary.missing)}
+          {summary.missing.length === 1 ? "is" : "are"} not in this selection. Keep your old library until all parts are imported.
         </p>
       {/if}
       {#if summary.refused > 0}
@@ -137,8 +149,8 @@
       {/if}
       {#if summary.orphans > 0}
         <p>
-          {things(summary.orphans, "description")} in the export {summary.orphans === 1 ? "fits" : "fit"} no picture in this
-          selection. A part may be missing.
+          {things(summary.orphans, "description")} in this selection certainly {summary.orphans === 1 ? "fits" : "fit"} no
+          picture. A part may be missing, or the export cut off a long name. The names are under Needs attention.
         </p>
       {/if}
     </div>
@@ -205,7 +217,7 @@
               : "Everything is done."}
         {summary.unreadable.length > 0
           ? "The receipt lists only what could be read."
-          : `The receipt accounts for all ${things(summary.entries, "file")} in the export.`}
+          : `The receipt accounts for all ${things(summary.entries, "file")} in this selection.`}
       </p>
       {@render albums()}
       {@render attention()}
@@ -222,7 +234,7 @@
         {@render missing()}
         {#if !view.unfinished && whole}
           <p role="status">
-            {summary.trash + summary.leftOut > 0 ? "Everything that is not left out" : "Everything in this export"} is already
+            {summary.trash + summary.leftOut > 0 ? "Everything that is not left out" : "Everything in this selection"} is already
             in Stube.
           </p>
         {/if}
@@ -246,8 +258,11 @@
           {/if}
           {#if summary.shared > 0}
             <li>
-              {things(summary.shared, "item")} that you see in Stube {summary.shared === 1 ? "is" : "are"} not in your own space,
-              for example because others share {summary.shared === 1 ? "it" : "them"} with you. You get your own copy.
+              {things(summary.shared, "item")} that you see in Stube {summary.shared === 1 ? "is" : "are"} not stored in your
+              own space, for example because others share {summary.shared === 1 ? "it" : "them"} with you or because {summary.shared ===
+              1
+                ? "it lies"
+                : "they lie"} on an external drive. You get your own copy.
             </li>
           {/if}
           {#if existing > 0}

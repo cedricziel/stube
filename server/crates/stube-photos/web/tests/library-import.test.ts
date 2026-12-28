@@ -156,6 +156,37 @@ describe("files", () => {
   });
 });
 
+describe("names", () => {
+  it("the_name_photos_can_show_is_stored", async () => {
+    const files = [picked("Trip/a.jfif", "same"), picked("Year/a.jpg", "same"), picked("Year/a.jpg.json", json())];
+    const made = await done(files);
+    expect(server.created()).toEqual(["a.jpg"]);
+    expect(made.view.unfinished).toBe(false);
+    expect(made.receipt().map((l) => [l.path, l.result, l.note])).toEqual([
+      ["Trip/a.jfif", "Same as another item", ""],
+      ["Year/a.jpg", "Imported", ""],
+      ["Year/a.jpg.json", "Details", ""],
+    ]);
+  });
+
+  it("another_tab_that_is_always_first_makes_nothing_fail", async () => {
+    const made = await ready();
+    // Another import of the same export creates each file just before this one does.
+    let theirs = false;
+    server.state.on = (call) => {
+      if (call.route !== FILES || theirs) return null;
+      theirs = true;
+      void server.api.fetch("/api/files/v1/files", { method: "POST", body: JSON.stringify(call.body) });
+      theirs = false;
+      return null;
+    };
+    await made.start();
+    expect(made.view).toMatchObject({ phase: "finished", unfinished: false });
+    expect(made.receipt().map((l) => l.result)).not.toContain("Not imported");
+    expect(server.created().sort()).toEqual(["a.jpg", "b.jpg", "c.mp4"]);
+  });
+});
+
 describe("albums", () => {
   it("copies_join_every_album", async () => {
     await done();

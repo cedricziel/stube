@@ -25,8 +25,10 @@ export interface Refused {
 export interface Selection {
   readonly sources: readonly Source[];
   readonly refused: readonly Refused[];
-  /** The names of ZIP files that could not be read to their end; what they hold is not known. */
+  /** The names of parts that could not be read to their end; what they hold is not known. */
   readonly unreadable: readonly string[];
+  /** The parts that the numbers of the others say there must be. */
+  readonly missing: readonly string[];
 }
 
 /** The most entries one selection may have. */
@@ -82,6 +84,38 @@ async function unpack(entry: FileEntry, signal: AbortSignal): Promise<Blob> {
 }
 
 const isZip = (file: File): boolean => /\.zip$/i.test(file.name);
+const UNFINISHED = /\.(?:crdownload|part|partial|download|opdownload)$/i;
+const ARCHIVE = /\.(?:tgz|tar|gz|7z|rar|bz2|xz|tbz2|txz|zst)$/i;
+
+/**
+ * The parts missing between the numbers of `names`: 2 when there are 1 and 3. Whether the last one is
+ * there only a name like "2 of 3" tells. A number counts parts when it starts with 0, follows "part",
+ * says of how many, or another file has the same name with another number.
+ */
+export function missingParts(names: readonly string[]): string[] {
+  const series = new Map<string, { counts: boolean; width: number; total: string; numbers: Set<number> }>();
+  for (const file of names) {
+    const whole = file.replace(UNFINISHED, "");
+    if (!/\.zip$/i.test(whole) && !ARCHIVE.test(whole)) continue;
+    const stem = whole.replace(/(?:\.(?:zip|tar|tgz|gz|7z|rar|bz2|xz|tbz2|txz|zst))+$/i, "").replace(/\s*\(\d+\)$/, "");
+    const found = /^(.*?)(?<!\d)(\d{1,3})([ _-]?of[ _-]?(\d{1,3}))?$/i.exec(stem);
+    if (!found) continue;
+    const [, start = "", number = "", total = "", last = "0"] = found;
+    const held = series.get(start + total) ?? { counts: false, width: 0, total, numbers: new Set() };
+    held.numbers.add(Number(number)).add(0);
+    held.counts ||= number.startsWith("0") || total !== "" || /part[ _-]?$/i.test(start) || held.numbers.size > 2;
+    held.width = Math.max(held.width, number.length);
+    series.set(start + total, held);
+    if (Number(last) > 0) held.numbers.add(Number(last) + 1);
+  }
+  return [...series].flatMap(([key, { counts, width, total, numbers }]) =>
+    !counts
+      ? []
+      : Array.from({ length: Math.max(...numbers) }, (_, n) => n)
+          .filter((n) => !numbers.has(n))
+          .map((n) => `${key.slice(0, key.length - total.length)}${String(n).padStart(width, "0")}${total}.zip`),
+  );
+}
 
 /** Reads what the person chose: the files of a folder, or ZIP parts. */
 export async function readSelection(files: readonly File[], signal: AbortSignal): Promise<Selection> {
@@ -95,6 +129,16 @@ export async function readSelection(files: readonly File[], signal: AbortSignal)
   for (const file of files) {
     signal.throwIfAborted();
     // A ZIP inside a chosen folder is a part too: people often keep them together.
+    if (UNFINISHED.test(file.name) || ARCHIVE.test(file.name)) {
+      count();
+      const path = shown(file.name);
+      unreadable.push(path);
+      refused.push({
+        path,
+        reason: UNFINISHED.test(file.name) ? "This download is not finished" : "Stube reads only ZIP files",
+      });
+      continue;
+    }
     if (!isZip(file)) {
       count();
       const path = (file.webkitRelativePath || file.name).normalize();
@@ -141,5 +185,5 @@ export async function readSelection(files: readonly File[], signal: AbortSignal)
       refused.push({ path, reason: "This ZIP could not be read" });
     }
   }
-  return { sources, refused, unreadable };
+  return { sources, refused, unreadable, missing: missingParts(files.map((file) => file.name)).map(shown) };
 }

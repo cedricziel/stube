@@ -61,8 +61,10 @@ export interface Summary {
   readonly trash: number;
   readonly leftOut: number;
   readonly entries: number;
-  /** ZIP files that could not be read: nobody knows what is missing. */
+  /** Parts that could not be read: nobody knows what is missing. */
   readonly unreadable: readonly string[];
+  /** Parts that the numbers of the others say there must be. */
+  readonly missing: readonly string[];
   /** Files of the export that are not imported and should be. */
   readonly refused: number;
   /** Details whose picture is not in the selection. */
@@ -135,6 +137,8 @@ const PARALLEL = 3;
 const CHUNK = 8 * 1024 * 1024;
 const LOOKUP_MAX = 1000;
 const TRIES = 6;
+/** How often another import may take the name first: once for each name, and for its XMP file. */
+const NAME_TRIES = 6;
 /** How long nothing new may appear in Photos before the albums are filled without the rest. */
 const QUIET = 3 * 60_000;
 const SWITCHED = "You switched to another account or household. Reload this page, then choose the export again.";
@@ -199,6 +203,7 @@ export class LibraryImport {
   #albums: Album[] = [];
   #lines: readonly Line[] = [];
   #unreadable: readonly string[] = [];
+  #missing: readonly string[] = [];
   /** The person's own copy of each content; for the video of a Live Photo, its photo. */
   #assets = new Map<string, string>();
   /** Content that Photos shows the person from someone else's space only. */
@@ -259,7 +264,7 @@ export class LibraryImport {
     const fresh = this.#groups.filter((group) => !group.stored);
     const lines = (outcome: Line["outcome"]): number => this.#lines.filter((l) => l.outcome === outcome).length;
     const noted = (line: Line): { path: string; note: string }[] =>
-      line.note && line.outcome !== "trash" ? [{ path: line.path, note: line.note }] : [];
+      line.note && line.listed ? [{ path: line.path, note: line.note }] : [];
     const told = (row: Row): { path: string; note: string }[] => {
       const note = row.failure ?? row.note;
       return note ? [{ path: row.item.source.path, note }] : [];
@@ -278,6 +283,7 @@ export class LibraryImport {
       leftOut: lines("other"),
       entries: rows.length + this.#lines.length,
       unreadable: this.#unreadable,
+      missing: this.#missing,
       refused: lines("refused") - this.#unreadable.length + count((row) => row.outcome === "failed"),
       orphans: this.#lines.filter((line) => line.note === NO_PICTURE).length,
       albums: this.#albums.map((album) => ({
@@ -325,6 +331,7 @@ export class LibraryImport {
     this.#albums = [];
     this.#lines = [];
     this.#unreadable = [];
+    this.#missing = [];
     this.#assets.clear();
     this.#theirs.clear();
     this.#folders.clear();
@@ -349,6 +356,7 @@ export class LibraryImport {
         this.#progress(done, total, done / total);
       });
       this.#unreadable = selection.unreadable;
+      this.#missing = selection.missing;
       const albums = new Set(found.albums.map((album) => album.folder));
       this.#lines = found.lines;
       this.#rows = found.items.map((item) => ({
@@ -372,7 +380,7 @@ export class LibraryImport {
       if (this.#rows.length === 0)
         throw new Halt(
           this.#unreadable.length > 0
-            ? `${this.#unreadable.join(", ")} could not be read. Download it again, then choose all parts together.`
+            ? `${this.#unreadable.join(", ")} could not be read. Download it again as a ZIP file, then choose all parts together.`
             : "There are no photos or videos in this selection.",
         );
       this.#to("checking");
@@ -427,10 +435,11 @@ export class LibraryImport {
     }
   }
 
-  /** Puts rows with the same bytes together; the one outside the albums is stored. */
+  /** Puts rows with the same bytes together. A name Photos can show is stored, best outside the albums. */
   #group(): void {
     const groups = new Map(this.#groups.map((group) => [group.hash, group]));
-    const rows = [...this.#rows].sort((a, b) => Number(a.inAlbum) - Number(b.inAlbum));
+    const order = (row: Row): number => Number(row.item.kind === "other") * 2 + Number(row.inAlbum);
+    const rows = [...this.#rows].sort((a, b) => order(a) - order(b));
     for (const row of rows) {
       if (!row.hash) continue;
       const group = groups.get(row.hash);
@@ -449,10 +458,13 @@ export class LibraryImport {
         });
     }
     this.#groups = [...groups.values()];
-    for (const { rows: same } of this.#groups)
+    for (const { rows: same } of this.#groups) {
       // The bytes are the same picture, so its details in another folder are its own.
       if (same.some((row) => row.item.details))
         for (const row of same) if (!row.item.details && row.item.kind !== "other") row.note = null;
+      if (same.some((row) => row.item.kind !== "other"))
+        for (const row of same) if (row.item.kind === "other") row.note = null;
+    }
   }
 
   /** Starts the import, or goes on with what is left. */
@@ -537,7 +549,7 @@ export class LibraryImport {
     const xmp = text ? new Blob([text]) : null;
     const xmpHash = xmp ? await blake3Hex(xmp) : null;
     const place = await this.#folder(api, item.folder, signal);
-    for (let again = false; ; again = true) {
+    for (let tries = 1; ; tries += 1) {
       const name = freeName(place, fileName(item.name), group.hash, xmpHash);
       if (name === null) return;
       // Taken at once, so that a transfer beside this one looks for another.
@@ -598,7 +610,7 @@ export class LibraryImport {
           group.location = null;
           group.uploadKey = `"${crypto.randomUUID()}"`;
         }
-        if (again || !(error instanceof ProblemError && error.type === NAME_CONFLICT)) throw error;
+        if (tries >= NAME_TRIES || !(error instanceof ProblemError && error.type === NAME_CONFLICT)) throw error;
         for (const [key, hash] of await listNames(api, place.id, signal)) place.names.set(key, hash);
       }
     }

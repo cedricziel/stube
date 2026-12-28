@@ -28,6 +28,7 @@ const read = (files: Readonly<Record<string, string | null>>): Promise<LibraryEx
       sources: Object.entries(files).map(([path, text]) => source(path, text ?? path)),
       refused: [],
       unreadable: [],
+      missing: [],
     },
     signal,
   );
@@ -39,6 +40,7 @@ const readParts = (...parts: readonly Readonly<Record<string, string>>[]): Promi
       sources: parts.flatMap((files, part) => Object.entries(files).map(([path, text]) => source(path, text, part))),
       refused: [],
       unreadable: [],
+      missing: [],
     },
     signal,
   );
@@ -97,7 +99,7 @@ describe("details", () => {
       [`A/${long}.json`]: json(`${long}y.jpg`, { trashed: true }),
     });
     expect(other.items.map((i) => [i.name, i.note])).toEqual([[`${long}x.jpg`, "No details found in the export"]]);
-    expect(other.lines[0]?.note).toContain("No picture for these details");
+    expect(other.lines[0]?.note).toContain("No picture certainly fits");
     const type = await read({
       [`A/${long}x.png`]: null,
       [`A/${long}.json`]: json(`${long}x.jpg`),
@@ -120,6 +122,21 @@ describe("details", () => {
     expect(untitled.items[0]?.details).not.toBeNull();
   });
 
+  it("a_name_may_be_cut_by_its_bytes_or_before_its_accents_were_joined", async () => {
+    const cut = async (name: string, jsonFile: string, title: string): Promise<string | undefined> =>
+      Object.values(captions(await read({ [`A/${name}`]: null, [`A/${jsonFile}.json`]: json(title) })))[0];
+    const cyrillic = "Отпуск на море с друзьями и собакой.jpg";
+    // 46 bytes, 26 characters.
+    expect(await cut("Отпуск на море с друзьями.jpg", "Отпуск на море с друзьями", cyrillic)).toBe(`About ${cyrillic}`);
+    const accents = `${"ä".repeat(23)} am See.jpg`;
+    expect(await cut(`${"ä".repeat(23)}.jpg`.normalize("NFD"), "ä".repeat(22).normalize("NFD"), accents)).toBe(
+      `About ${accents}`,
+    );
+    // The JSON name goes on where the picture's ends: that name was not cut, it is another picture.
+    expect(await cut("Отпуск на море с друзьями.jpg", "Отпуск на море с друзьями и соб", cyrillic)).toBeUndefined();
+    expect(await cut("Отпуск.jpg", "Отпуск", cyrillic)).toBeUndefined();
+  });
+
   it("an_ambiguous_name_matches_nothing", async () => {
     const long = "a_very_long_camera_name_that_goes_on_2019_0701";
     const files = {
@@ -132,7 +149,7 @@ describe("details", () => {
       "No details found in the export",
       "No details found in the export",
     ]);
-    expect(found.lines[0]?.note).toContain("No picture for these details");
+    expect(found.lines[0]?.note).toContain("No picture certainly fits");
     const decided = await read({
       ...files,
       [`A/${long}.json`]: json(`${long}y.jpg`),
@@ -258,7 +275,7 @@ describe("parts", () => {
     );
     expect(found.items).toEqual([]);
     expect(found.lines.map((l) => [l.outcome, l.note])).toEqual([
-      ["trash", "In the trash"],
+      ["trash", "In the trash of the export"],
       ["details", null],
       ["details", null],
     ]);
@@ -294,7 +311,9 @@ describe("everything else", () => {
       "__MACOSX/A/a.jpg.json": json("a"),
     });
     expect(found.items.map((i) => i.source.path)).toEqual(["A/a.jpg"]);
-    expect(found.lines.map((l) => [l.outcome, l.note])).toEqual(Array(4).fill(["other", null]));
+    expect(found.lines.map((l) => [l.outcome, l.note, l.listed])).toEqual(
+      Array(4).fill(["other", "Made by a Mac for its own use", false]),
+    );
     expect(found.albums.map((a) => a.folder)).toEqual(["A"]);
   });
 
@@ -308,6 +327,31 @@ describe("everything else", () => {
     });
     expect(found.items.map((i) => [i.name, i.archived])).toEqual([["b.jpg", true]]);
     expect(found.lines.filter((l) => l.outcome === "trash")).toHaveLength(2);
+  });
+
+  it("what_shares_the_name_of_a_trashed_picture_is_named", async () => {
+    const found = await read({
+      "A/IMG_1.HEIC": null,
+      "A/IMG_1.HEIC.json": json("IMG_1.HEIC", { trashed: true }),
+      "A/IMG_1.MP4": null,
+      "A/IMG_1-edited.HEIC": null,
+    });
+    expect(found.items).toEqual([]);
+    const trash = found.lines.filter((l) => l.outcome === "trash");
+    expect(trash.filter((l) => l.listed).map((l) => [l.path, l.note])).toEqual([
+      ["A/IMG_1-edited.HEIC", "Left out because IMG_1.HEIC is in the trash of the export"],
+      ["A/IMG_1.MP4", "Left out because IMG_1.HEIC is in the trash of the export"],
+    ]);
+  });
+
+  it("everything_left_out_has_a_reason_and_unknown_types_are_listed", async () => {
+    const found = await read({ "index.html": null, "memories.json": "{}", "A/scan.xcf": null, "A/a.jpg.xmp": null });
+    expect(Object.fromEntries(found.lines.map((l) => [l.path, [l.note, l.listed]]))).toEqual({
+      "index.html": ["Not a picture or video", false],
+      "memories.json": ["Describes no picture", false],
+      "A/scan.xcf": ["Stube does not know this type", true],
+      "A/a.jpg.xmp": ["Stube does not know this type", true],
+    });
   });
 
   it("every_entry_is_accounted_for_once", async () => {

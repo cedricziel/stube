@@ -73,7 +73,7 @@ describe("Import an exported library", () => {
     expect(screen.getByText("Needs attention (1)")).toBeTruthy();
     expect(server.nodes).toEqual([]);
     await fireEvent.click(confirm);
-    await screen.findByText(/The receipt accounts for all 4 files/);
+    await screen.findByText(/The receipt accounts for all 4 files in this selection/);
     expect(server.created().sort()).toEqual(["a.jpg", "b.jpg"]);
     expect(server.albums[0]?.items.size).toBe(2);
   });
@@ -119,6 +119,17 @@ describe("Import an exported library", () => {
     expect(screen.queryByText(/already in Stube\.$/)).toBeNull();
   });
 
+  it("an_unfinished_part_and_a_gap_are_said_at_every_step", async () => {
+    const { server } = open();
+    server.state.library.set(await blake3Hex(new Blob(["Z"])), "asset");
+    await choose([picked("z.jpg", "Z"), new File(["x"], "Export-001.zip.crdownload"), new File(["x"], "Export-003.tgz")]);
+    await waitFor(() => {
+      expect(alerts()).toContain("Export-001.zip.crdownload, Export-003.tgz could not be read");
+    });
+    expect(alerts()).toContain("Export-002.zip is not in this selection");
+    expect(screen.queryByText(/already in Stube\.$/)).toBeNull();
+  });
+
   it("only_damaged_parts_are_not_called_empty", async () => {
     open();
     await choose([new File(["broken"], "part-1.zip")]);
@@ -141,7 +152,7 @@ describe("Import an exported library", () => {
     await choose([...files, picked("Export/Holiday/gone.jpg.json", json())]);
     await fireEvent.click(await screen.findByRole("button", { name: /^Import 2 items/ }));
     await screen.findByText(/The receipt accounts for all 5 files/);
-    expect(alerts()).toContain("1 description in the export fits no picture in this selection");
+    expect(alerts()).toContain("1 description in this selection certainly fits no picture");
     expect(screen.queryByText(/Everything is done/)).toBeNull();
   });
 
@@ -149,7 +160,7 @@ describe("Import an exported library", () => {
     const { server } = open();
     server.state.library.set(await blake3Hex(new Blob(["Z"])), "asset");
     await choose([picked("z.jpg", "Z"), picked("z.jpg.json", json())]);
-    await screen.findByText("Everything in this export is already in Stube.");
+    await screen.findByText("Everything in this selection is already in Stube.");
     await fireEvent.click(screen.getByRole("button", { name: "Choose another export" }));
     await fireEvent.change(await screen.findByLabelText("Export folder"), {
       target: { files: [picked("z.jpg", "Z"), picked("Trash/t.jpg", "T")] },

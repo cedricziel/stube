@@ -19,7 +19,9 @@ A source is a path, a size and a way to read the bytes. Two inputs give sources:
 - A folder chosen with the folder picker, by its relative paths.
 - One or more ZIP files, read in place through their directory. Nothing is extracted to disk. Parts are merged by path, so a JSON file in one part finds its picture in another. Pictures of one path and size in several parts are one picture, and JSON files of one path are one description: when any of them says `trashed`, no copy is imported. Pictures of one path but different sizes are different pictures, and each takes only the details from its own part.
 
-The export is untrusted. An entry is refused, listed as needing attention and never read when it is encrypted, a link, has an absolute path or a `.`, `..`, empty or backslash segment or a control character, lies deeper than 32 folders, or claims to unpack to more than 200 times its packed size plus 1 MiB. Unpacking stops at the size the entry claims. A JSON file above 1 MiB is not read. A selection above 500,000 entries is refused. A ZIP that cannot be read is named, and the others go on.
+The export is untrusted. An entry is refused, listed as needing attention and never read when it is encrypted, a link, has an absolute path or a `.`, `..`, empty or backslash segment or a control character, lies deeper than 32 folders, or claims to unpack to more than 200 times its packed size plus 1 MiB. Unpacking stops at the size the entry claims. A JSON file above 1 MiB is not read. A selection above 500,000 entries is refused. A ZIP that cannot be read is named, and the others go on. So are an unfinished download (`.crdownload`, `.part`, `.download`) and an archive of another type (`.tgz`, `.tar`, `.gz`, `.7z`, `.rar`): each may be a part that nobody read.
+
+The names of the parts are also checked for gaps. With `-001` and `-003` in the selection, `-002` is named as missing. A number counts parts when it starts with 0, follows "part", says of how many, or another file has the same name with another number. A missing last part cannot be seen unless the name says how many there are, so no text claims that the export is complete. Texts speak of "this selection".
 
 Paths are used only for matching and for the names of the created folder and file. No name, place or caption is logged.
 
@@ -31,11 +33,11 @@ Within one folder, after NFC normalization, the first rule that gives exactly on
 
 1. The JSON name without `.json` is the picture's full name.
 2. The same after removing `.supplemental-metadata` or a cut-off part of it, and moving a counter: `IMG_1.JPG(2).json` and `IMG_1.JPG.supplemental-metadata(2).json` belong to `IMG_1(2).JPG`.
-3. Names in exports are cut at about 46 characters. A JSON name of at least 40 characters that begins the picture's name, or the other way round, matches when the counters agree and the `title` inside, the picture's name before the export, agrees with the picture. That holds for a single candidate too: its own JSON file may be in a missing part, and a wrong match would give it another picture's date or drop it as trashed. A title agrees when type and name are equal, or when the picture's name was cut (46 characters or more) and begins the title. A `_` in the picture's name stands for any character that is not a letter or digit in ASCII. Only a JSON file without a title may match by name alone. When several pictures agree, nothing matches.
+3. Names in exports are cut at about 46 characters. Some count bytes, or characters before accents are joined, so a name counts as long when its decomposed form reaches the limit in bytes. Below 40 characters the JSON name must then begin the picture's name: when it goes on where the picture's name ends, that name was not cut. A JSON name of at least 40 characters that begins the picture's name, or the other way round, matches when the counters agree and the `title` inside, the picture's name before the export, agrees with the picture. That holds for a single candidate too: its own JSON file may be in a missing part, and a wrong match would give it another picture's date or drop it as trashed. A title agrees when type and name are equal, or when the picture's name was cut (46 characters or more) and begins the title. A `_` in the picture's name stands for any character that is not a letter or digit in ASCII. Only a JSON file without a title may match by name alone. When several pictures agree, nothing matches.
 
 A picture left without JSON takes that of its original when its name is the original's plus a known edited suffix, such as `-edited` or `-bearbeitet`. When several originals share the stem, the one of the same kind and type counts. A video takes that of the photo with the same stem, because the two are a Live Photo. When several still fit and their details differ, or one has none, nothing is taken. Identical bytes in another folder lend their details as well.
 
-A picture still without details is imported and listed as needing attention. A JSON file without a picture is listed too: a part of the export is probably missing.
+A picture still without details is imported and listed as needing attention. A JSON file without a picture is listed too: a part of the export may be missing, or a cut-off name fits no picture for certain.
 
 ### D4: What becomes an album
 
@@ -45,7 +47,7 @@ Exports number the folders of albums with one title: `Holiday`, `Holiday(1)`. Th
 
 ### D5: What is left out
 
-Items whose JSON says `trashed`, and those in a trash folder, are skipped. Archived items are imported like any other. The preview says both. Other files, such as HTML pages, are left out and listed. So is what a Mac adds to a ZIP, `__MACOSX/` and `._` files, which are named like pictures and hold none. Pictures and videos of a type Photos does not index are saved to the same folder in Files and need attention.
+Items whose JSON says `trashed`, and those in a trash folder, are skipped. A Live Photo's video or an edited copy takes the mark of its picture. It is then listed by name under Needs attention, because the export does not say it of the file itself. Archived items are imported like any other. The preview says both. Other files, such as HTML pages, are left out with a reason in the receipt. A type Stube does not know needs attention as well. So is what a Mac adds to a ZIP, `__MACOSX/` and `._` files, which are named like pictures and hold none. Pictures and videos of a type Photos does not index are saved to the same folder in Files and need attention.
 
 ### D6: Preview
 
@@ -57,7 +59,7 @@ The lookup therefore answers a second map, `own`: the hash and the asset of the 
 
 A picture that is only shared with the person is imported as their own copy. The preview says how many. Photos shows identical copies once.
 
-A person deletes their old copy because of what this dialog says, so it claims nothing it does not know. The preview and the end carry an alert when a ZIP part could not be read, when a file was refused or could not be imported, or when the export holds descriptions that fit no picture in the selection. Then neither "Everything is done" nor "Everything in this export is already in Stube" appears, and the receipt no longer claims to account for the whole export when a part was unreadable. Refused and failed files come first under Needs attention, because the dialog shows only the start of a long list.
+A person deletes their old copy because of what this dialog says, so it claims nothing it does not know. The preview and the end carry an alert when a part could not be read or its number is missing, when a file was refused or could not be imported, or when the export holds descriptions that fit no picture in the selection. Then neither "Everything is done" nor "Everything in this selection is already in Stube" appears, and the receipt no longer claims to account for the whole selection when a part was unreadable. Refused and failed files come first under Needs attention, because the dialog shows only the start of a long list.
 
 Screen readers hear each phase once, not every count. The summary counts every file, so it is made when a phase ends and not on each progress event.
 
@@ -75,7 +77,9 @@ Placing the check in the client, by leaving out what the picture already has, wa
 
 `Imported library` in the home space, with one folder per export folder. Every folder and file is created with `private_home_only`, so Files itself refuses when anyone else can see the place, at the moment of the create. When the home space is shared, nothing is imported and the person is told. When `Imported library` exists but is shared, the next name is used.
 
-A name taken by other bytes gets a short piece of the content hash: `IMG_1 (3fa9c2d1).jpg`. The same bytes at that name count as imported.
+A name taken by other bytes gets a short piece of the content hash: `IMG_1 (3fa9c2d1).jpg`. The same bytes at that name count as imported. When another tab takes the names first, the client lists the folder again and tries six times.
+
+Of identical bytes under several names, one that Photos can show is stored: `IMG_1.jpg` rather than `IMG_1.jfif`.
 
 Before each item and album the client compares the home space with the one of the preview, as `photos-web-upload` D3 does. A switch of account or household stops the import. So does the end of the session: every further file would fail the same way, and a sign-in in another tab gives the page no valid token. The person reloads, signs in and picks the export again.
 
@@ -105,6 +109,7 @@ An independent review of the first five parts found claims that were not true. T
 - D5: a Mac's own files in a ZIP are left out.
 - D6: "already in Stube" means the person's own copy. The lookup gained `own`, so the change is no longer free of API changes.
 - D6 and D11: an incomplete import is said to be incomplete.
+- D2, D3, D5 and D8, after a second review: unread and missing parts are named, names cut by bytes match, everything left out has a reason, and the name Photos can show is stored.
 - D8 to D10: the end of the session stops the import, and files that Photos does not show yet keep it unfinished.
 
 ## Portability
@@ -117,5 +122,6 @@ Originals keep their bytes. Details are standard XMP files next to them. Both ar
 - Pictures in a household space that is nobody's home are stored once more in the person's home, because others can delete them there.
 - Times in the export are UTC. A picture without its own time shows that time without a local offset.
 - Adding to an album has no condition that the album is still private, as Files has for creates. Another tab that shares the album between the check and the add would show the added pictures to those people. A condition on the server was left out of this change.
+- A missing last part is not noticed when the names do not say how many parts there are. The guide says to compare the list.
 - When only one half of a Live Photo is in Stube already, the other is imported to another folder, and Photos shows the two separately.
 - A browser holds one unpacked file at a time per transfer. Very large videos need free disk space in the browser's temporary storage.

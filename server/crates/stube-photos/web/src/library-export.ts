@@ -44,6 +44,8 @@ export interface Line {
   readonly path: string;
   readonly outcome: "details" | "trash" | "other" | "refused";
   readonly note: string | null;
+  /** The person should look at it. */
+  readonly listed: boolean;
 }
 
 export interface LibraryExport {
@@ -70,7 +72,11 @@ const MP4 = /\.(?:m4v|mp)$/i;
 const MAC = /(?:^|\/)(?:__MACOSX\/|\._[^/]*$)/;
 const NO_DETAILS = "No details found in the export";
 const BROKEN = "Its details could not be read";
-export const NO_PICTURE = "No picture for these details. A part of the export may be missing.";
+export const NO_PICTURE =
+  "No picture certainly fits these details. Its part may be missing, or the export cut its name off.";
+const IN_TRASH = "In the trash of the export";
+/** What exports hold besides pictures. */
+const PLAIN = /(?:\.(?:html?|css|js|txt|csv)|(?:^|\/)(?:\.DS_Store|Thumbs\.db|desktop\.ini))$/i;
 
 const YEAR_ALBUM =
   /^(?:(?:photos from|photos de|photos du|fotos von|fotos aus|fotos de|fotos del|foto del|foto dal|foto['’]s uit|zdjęcia z|foton från|bilder från|bilder fra|billeder fra|kuvat vuodelta|fotky z) (?:19|20)\d\d|(?:19|20)\d\d\s?年の写真)$/i;
@@ -216,9 +222,20 @@ interface Media {
   readonly video: boolean;
   readonly parts: Name;
   json: Json | null;
+  /** The picture that lent its details. */
+  lender: string | null;
 }
 
 const key = (name: string, counter: string): string => `${counter}/${name}`;
+
+const bytes = new TextEncoder();
+/**
+ * Whether a name may have been cut at `limit`. An export may count bytes, or characters before the
+ * accents were joined; this is the largest of those.
+ */
+const reaches = (name: string, limit: number): boolean => bytes.encode(name.normalize("NFD")).length >= limit;
+/** Where to look for the names that begin like this one. */
+const beginning = (name: string): string => name.slice(0, name.length >= CUT ? CUT : 4);
 
 const ending = (name: string): string => {
   const dot = name.lastIndexOf(".");
@@ -240,7 +257,7 @@ function agrees(title: string, m: Media): "same" | "cut" | null {
     if (held.length > whole.length) continue;
     if (!held.every((c, at) => c === whole[at] || (c === "_" && !/[A-Za-z0-9]/.test(whole[at] ?? "")))) continue;
     if (held.length === whole.length) return "same";
-    if (m.name.length >= PICTURE_CUT) return "cut";
+    if (reaches(m.name, PICTURE_CUT)) return "cut";
   }
   return null;
 }
@@ -286,7 +303,9 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
   };
   for (const m of media) {
     push(stems, key(m.parts.stem, m.parts.counter), m);
-    if (m.parts.stem.length >= CUT) push(cut, key(m.parts.stem.slice(0, CUT), m.parts.counter), m);
+    if (reaches(m.parts.stem, CUT))
+      for (const start of new Set([beginning(m.parts.stem), m.parts.stem.slice(0, 4)]))
+        push(cut, key(start, m.parts.counter), m);
   }
   const later: Json[] = [];
   for (const json of jsons) {
@@ -303,11 +322,13 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
   for (const how of ["same", "cut"] as const)
     for (const json of later) {
       const named = jsonName(json.name);
-      if (named.plain.length < CUT || taken.has(json)) continue;
-      const fits = (cut.get(key(named.plain.slice(0, CUT), named.counter)) ?? []).filter(
+      if (!reaches(named.plain, CUT) || taken.has(json)) continue;
+      const fits = (cut.get(key(beginning(named.plain), named.counter)) ?? []).filter(
         (m) =>
           !m.json &&
-          (m.parts.plain.startsWith(named.plain) || named.plain.startsWith(m.parts.stem)) &&
+          // A name that goes on where a short one ends says that the short one was not cut.
+          (m.parts.plain.startsWith(named.plain) ||
+            (m.parts.stem.length >= CUT && named.plain.startsWith(m.parts.stem))) &&
           (json.title === "" ? how === "cut" : agrees(json.title, m) === how),
       );
       const [only] = fits;
@@ -329,7 +350,8 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
     const stills = m.video
       ? [...(stems.get(key(stem, counter)) ?? []), ...(stems.get(key(m.name, "")) ?? [])].filter((o) => !o.video)
       : [];
-    m.json = shared(originals) ?? shared(stills);
+    for (const lenders of [originals, stills])
+      if (!m.json && (m.json = shared(lenders))) m.lender = lenders[0]?.name ?? null;
   }
 }
 
@@ -343,6 +365,7 @@ export async function readExport(
     path,
     outcome: "refused",
     note: reason,
+    listed: true,
   }));
   const media: Media[] = [];
   const details: Source[] = [];
@@ -350,7 +373,7 @@ export async function readExport(
   for (const source of selection.sources) {
     const [folder, name] = split(source.path);
     if (MAC.test(source.path)) {
-      lines.push({ path: source.path, outcome: "other", note: null });
+      lines.push({ path: source.path, outcome: "other", note: "Made by a Mac for its own use", listed: false });
       continue;
     }
     const shows = accepted({ name, type: "" }) || MP4.test(name);
@@ -372,10 +395,19 @@ export async function readExport(
         video,
         parts: nameOf(name),
         json: null,
+        lender: null,
       };
       known.set(at, m);
       media.push(m);
-    } else lines.push({ path: source.path, outcome: "other", note: null });
+    } else {
+      const plain = PLAIN.test(source.path);
+      lines.push({
+        path: source.path,
+        outcome: "other",
+        note: plain ? "Not a picture or video" : "Stube does not know this type",
+        listed: !plain,
+      });
+    }
   }
 
   const jsons: Json[] = [];
@@ -419,7 +451,10 @@ export async function readExport(
   const items: ExportItem[] = [];
   for (const m of media) {
     if (m.json?.trashed || inTrash(m.folder)) {
-      for (const { path } of m.sources) lines.push({ path, outcome: "trash", note: "In the trash" });
+      // Only another picture is marked as trashed, so the person should know.
+      const lender = inTrash(m.folder) ? null : m.lender;
+      const note = lender === null ? IN_TRASH : `Left out because ${lender} is in the trash of the export`;
+      for (const { path } of m.sources) lines.push({ path, outcome: "trash", note, listed: lender !== null });
       continue;
     }
     const note =
@@ -448,17 +483,15 @@ export async function readExport(
   }
 
   const used = new Set(media.flatMap((m) => m.json?.sources ?? []));
-  for (const json of jsons)
-    lines.push({
-      path: pathOf(json),
-      outcome: json.kind === "none" ? "other" : "details",
-      note:
-        json.sources.some((source) => used.has(source)) || json.kind === "folder" || json.kind === "none"
-          ? null
-          : json.kind === "broken"
-            ? "This file could not be read"
-            : NO_PICTURE,
-    });
+  for (const json of jsons) {
+    const path = pathOf(json);
+    if (json.kind === "none") lines.push({ path, outcome: "other", note: "Describes no picture", listed: false });
+    else {
+      const placed = json.kind === "folder" || json.sources.some((source) => used.has(source));
+      const note = placed ? null : json.kind === "broken" ? "This file could not be read" : NO_PICTURE;
+      lines.push({ path, outcome: "details", note, listed: note !== null });
+    }
+  }
 
   const titles = new Set<string>();
   const folders = [...new Set(items.map((item) => item.folder))].sort(byPath);

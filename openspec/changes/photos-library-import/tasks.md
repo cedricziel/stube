@@ -47,6 +47,14 @@ Unblocks 4b. Found in review: a Live Photo's video never counted as imported, an
 - [x] 4c.1 Take only details that are certainly the picture's; prove with `library-export.test.ts` (`a_cut_name_needs_the_title_to_agree`, `a_title_may_be_cut_and_have_characters_replaced`, `an_edited_copy_takes_the_details_of_its_own_original`).
 - [x] 4c.2 Merge parts by path, leave out a Mac's own files and keep album titles steady; prove with `one_path_in_two_parts_is_one_picture`, `details_repeated_in_two_parts_keep_the_trash_mark`, `different_pictures_at_one_path_keep_their_own_details`, `what_a_mac_adds_is_left_out`, `an_album_keeps_its_title_without_the_other_part`.
 
+## 4d. Claim nothing about parts and files nobody read (scope `photos`)
+
+Found in a second review: other archives and unfinished downloads were skipped silently and the end still said that all is done.
+
+- [x] 4d.1 Name unread parts and gaps in part numbers; prove with `library-source.test.ts` (`an_unfinished_download_or_another_archive_is_a_part_nobody_read`, `gaps_in_part_numbers_are_named`) and `library-import-dialog.test.ts` (`an_unfinished_part_and_a_gap_are_said_at_every_step`).
+- [x] 4d.2 Give everything left out a reason, and match names cut by bytes; prove with `library-export.test.ts` (`everything_left_out_has_a_reason_and_unknown_types_are_listed`, `what_shares_the_name_of_a_trashed_picture_is_named`, `a_name_may_be_cut_by_its_bytes_or_before_its_accents_were_joined`).
+- [x] 4d.3 Store the name Photos can show, and outlast another tab; prove with `library-import.test.ts` (`the_name_photos_can_show_is_stored`, `another_tab_that_is_always_first_makes_nothing_fail`).
+
 ## 5. Import an exported library on the web (scope `photos`)
 
 A person can import their library.

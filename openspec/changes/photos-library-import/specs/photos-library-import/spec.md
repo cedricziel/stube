@@ -41,7 +41,7 @@ An entry that is encrypted, is a link, has an unsafe path, or claims to unpack o
 
 ### Requirement: Pictures find their details
 
-The client SHALL match a picture and its JSON file across cut-off names, counters, edited copies, Live Photo videos and ZIP parts, as in design D3. A picture without a certain match SHALL be imported and listed as needing attention. It SHALL NOT get another picture's details, nor be left out because another picture is in the trash. Where a name in the export is cut off, the title inside the JSON file SHALL agree with the picture's name.
+The client SHALL match a picture and its JSON file across cut-off names, counters, edited copies, Live Photo videos and ZIP parts, as in design D3. A picture without a certain match SHALL be imported and listed as needing attention. It SHALL NOT get another picture's details. Where a name in the export is cut off, the title inside the JSON file SHALL agree with the picture's name. The limit of a name MAY count characters or bytes.
 
 #### Scenario: Counter
 
@@ -58,6 +58,16 @@ The client SHALL match a picture and its JSON file across cut-off names, counter
 - **WHEN** a cut-off JSON name fits only one picture, but its title names another picture, which is trashed and missing from the selection
 - **THEN** the picture is imported without details and listed
 
+#### Scenario: A name cut by bytes
+
+- **WHEN** a Cyrillic name is cut at 46 bytes, which is fewer than 46 characters, and the title begins with it
+- **THEN** the picture gets its details
+
+#### Scenario: The picture of a video is in the trash
+
+- **WHEN** `IMG_1.HEIC` is marked as trashed and `IMG_1.MP4` has no details of its own
+- **THEN** both are left out, and the video is listed by name with that reason
+
 #### Scenario: Two originals
 
 - **WHEN** a folder holds `IMG_1.HEIC`, `IMG_1.JPG` and `IMG_1-edited.JPG`
@@ -65,7 +75,17 @@ The client SHALL match a picture and its JSON file across cut-off names, counter
 
 ### Requirement: Parts are one export
 
-The same path in several ZIP parts SHALL count as one picture with the details of all parts. An album SHALL keep its title when parts are imported one at a time. Files a Mac adds to a ZIP (`__MACOSX/` and `._*`) SHALL be left out.
+The same path in several ZIP parts SHALL count as one picture with the details of all parts. An album SHALL keep its title when parts are imported one at a time. Files a Mac adds to a ZIP (`__MACOSX/` and `._*`) SHALL be left out. An unfinished download, an archive other than ZIP, and a part whose number is missing between the others SHALL be named as not read.
+
+#### Scenario: A part is missing
+
+- **WHEN** the person picks `Export-001.zip` and `Export-003.zip`
+- **THEN** the preview and the end say in an alert that `Export-002.zip` is not in this selection, and nowhere that everything is done or already in Stube
+
+#### Scenario: An unfinished download
+
+- **WHEN** the selection holds `Export-002.zip.crdownload` or `Export-002.tgz`
+- **THEN** it is named in an alert as a part that could not be read
 
 #### Scenario: One path in two parts
 
@@ -138,6 +158,11 @@ Identical bytes SHALL be stored once and SHALL be in each album whose folder hel
 - **WHEN** the same bytes lie in "Photos from 2019" and in "Holiday"
 - **THEN** one file is stored and the album "Holiday" shows it
 
+#### Scenario: Two names for the same bytes
+
+- **WHEN** the same bytes are in the export as `a.jfif`, which Photos cannot show, and as `a.jpg`
+- **THEN** they are stored as `a.jpg`, and the import finishes
+
 #### Scenario: A Live Photo is imported
 
 - **WHEN** an album folder holds a Live Photo's picture and video, and the import ends
@@ -184,7 +209,7 @@ A stopped import SHALL continue where it stopped. After a reload, picking the sa
 
 ### Requirement: Receipt
 
-At the end the client SHALL show a receipt that accounts for every entry of the selection exactly once, with a reason for each that was not imported, and SHALL let the person save it. It SHALL say that everything is done only when every part could be read and no file was refused, failed or missing.
+At the end the client SHALL show a receipt that accounts for every entry of the selection exactly once, with a reason for each that was not imported, and SHALL let the person save it. A file of a type Stube does not know, and one left out only because a picture of the same name is in the trash, SHALL be listed by name as needing attention. It SHALL say that everything is done only when every part could be read and no file was refused, failed or missing.
 
 #### Scenario: A damaged part
 
