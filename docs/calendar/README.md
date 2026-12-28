@@ -274,6 +274,31 @@ calendar already has an event with this UID. An assistant asks you before every 
 when you allowed it to change things unattended. Moving needs calendar:read and
 calendar:write.
 
+To add a whole calendar file, send it with POST to `/api/calendar/v1/calendars/{id}/import`.
+`{id}` is the last part of the calendar's ID. Ask with `dry_run=true` first: the answer
+counts the events that are new, already there or different, and lists what is left out with
+its line and the reason. Nothing is stored then. The same request without `dry_run` stores
+all events or none.
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: text/calendar' \
+  --data-binary @calendar.ics \
+  'https://stube.example/api/calendar/v1/calendars/<id>/import?dry_run=true'
+```
+
+An event that is already there with other text stays as it is, unless you add
+`replace=true`. Events marked private or confidential are left out of the shared calendar,
+unless you add `include_private=true`. A repeated request adds nothing twice, so it needs no
+Idempotency-Key, and the route ignores one. A file has at most 32 MiB and 50,000 entries, and
+a calendar holds 20,000 events. A 429 means that two other files are being read: wait as
+long as `Retry-After` says. Importing needs calendar:read and calendar:write.
+
+An assistant uses `calendar_import_events` for a file of at most 1 MiB. It asks you before
+every import, also when you allowed it to change things unattended. The question names the
+calendar and who sees it, says when private events are shared or different ones replaced, and
+gives the numbers. It shows no text from the file. If Stube could not check the file first,
+the question says so.
+
 To ask what happens in a time range, send GET to `/api/calendar/v1/occurrences` or call
 `calendar_list_occurrences`. Both need calendar:read. `from` and `to` are dates at most
 400 days apart, and `to` itself is left out. `time_zone` is an IANA name such as
@@ -298,7 +323,7 @@ Before an assistant saves a new event with `calendar_put_event`, it asks you and
 calendar and who sees it: "Private, seen only by you" or "Household, seen by all but
 guests". Before it replaces, changes or deletes an event, the question says which calendar
 the event is in. `calendar_create_event` only adds an event and does not ask. If you allowed
-the assistant to change things unattended, it asks only before a move.
+the assistant to change things unattended, it asks only before a move or an import.
 
 <!-- /contributors -->
 
@@ -439,7 +464,7 @@ calendar-query with a VCALENDAR filter and optional VEVENT child, which may hold
 Stube could not check. Another filter answers 403 with `supported-filter`. Clients
 requiring partial components or incremental sync are unsupported. Requests use absolute paths inside the collection that they are sent to.
 Each XML request is limited to 64 KiB, multiget to 200 paths and reports to
-2,000 entries and 8 MiB of calendar content. Fetch larger sets in batches.
+20,000 entries and 8 MiB of calendar content. Fetch larger sets in batches.
 
 ## Save one change and refresh
 
@@ -448,8 +473,8 @@ with `PUT`, `Content-Type: text/calendar` and `If-None-Match: *`. For an edit,
 send the whole series with the same UID and the latest quoted ETag in
 `If-Match`. After a 412, fetch the current series and reconcile changes
 before saving. A 428 means a required condition is missing or unsupported.
-At 2,000 series the household can still edit and refresh existing entries,
-but a new series returns 507.
+At 20,000 events a calendar can still edit and refresh existing entries,
+but a new event returns 507.
 
 `DELETE` with the latest quoted ETag in `If-Match` removes the event for everyone.
 A 412 means that someone changed it since. A 404 means that it is already gone.

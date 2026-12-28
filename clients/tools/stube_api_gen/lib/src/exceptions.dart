@@ -106,6 +106,11 @@ const Map<String, GeneratorException> generatorExceptions = {
     'The client sends If-Match only where a response has an ETag, and a deletion has none. The server refuses a deletion without it. The Calendar page sends both itself.',
     omitMethod: true,
   ),
+  'importCalendar': GeneratorException(
+    {GeneratorGap.nonJsonRequestBody},
+    'The Calendar page sends the bytes of a file itself. A bodyless method would import nothing.',
+    omitMethod: true,
+  ),
   'deleteContact': GeneratorException(
     {GeneratorGap.unsupportedHeader},
     'The client sends If-Match only where a response has an ETag, and a deletion has none. The server refuses a deletion without it. The Contacts page sends both itself.',

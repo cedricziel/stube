@@ -437,7 +437,7 @@ async fn full_calendar_keeps_retries_and_edits_available() {
     sqlx::query(
         "INSERT INTO events(household_id,id,href,uid,etag,payload)
         SELECT $1,gen_random_uuid(),n||'.ics',n::text,gen_random_uuid(),'fixture'
-        FROM generate_series(1,1999) n",
+        FROM generate_series(1,19999) n",
     )
     .bind(home.uuid())
     .execute(store.tx.conn())

@@ -108,8 +108,8 @@ About 490 lines. A person decides who sees an event, and can change their mind.
 
 About 490 lines. Unblocks the import screen; an assistant can already import small files.
 
-- [ ] 14.1 Start with `splits_an_export_into_events_with_their_zones`, `reports_what_is_left_out_and_why` and `event_without_uid_is_imported_once`.
-- [ ] 14.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_calendar_is_refused_before_reading`, `private_events_need_consent_in_shared` and `standing_approval_cannot_import`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
+- [x] 14.1 Start with `splits_an_export_into_events_with_their_zones`, `reports_what_is_left_out_and_why` and `event_without_uid_is_imported_once`.
+- [x] 14.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_calendar_is_refused_before_reading`, `private_events_need_consent_in_shared` and `standing_approval_cannot_import`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
 
 ## 15. Import with a preview
 

@@ -5,6 +5,7 @@ mod dav;
 mod edit;
 mod export;
 mod fields;
+mod import;
 mod index;
 mod occurrences;
 mod target;
@@ -23,7 +24,7 @@ mod tests;
 
 /// The household Calendar module.
 #[derive(Debug, Default)]
-pub struct Calendar(Arc<OnceLock<ModuleCtx>>);
+pub struct Calendar(Arc<OnceLock<ModuleCtx>>, import::Slots);
 
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
@@ -54,6 +55,7 @@ impl Module for Calendar {
         for r in api::routes() {
             c.add(r);
         }
+        c.add(import::route(&self.1));
         c.add(COLLECTIONS.authz_type());
         COLLECTIONS.contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
@@ -91,7 +93,13 @@ impl Module for Calendar {
         action: &'a str,
         args: &'a serde_json::Value,
     ) -> stube_sdk::BoxFuture<'a, Option<String>> {
-        Box::pin(async move { target::target(self.0.get()?, call.principal(), action, args).await })
+        Box::pin(async move {
+            let (ctx, principal) = (self.0.get()?, call.principal());
+            if action == "import_events" {
+                return Some(import::question(ctx, &self.1, principal, args).await);
+            }
+            target::target(ctx, principal, action, args).await
+        })
     }
     fn migrations(&self) -> &'static [Migration] {
         &[
@@ -306,14 +314,9 @@ impl Store {
             .execute(self.tx.conn())
             .await
         } else {
-            // Keep the entire collection enumerable by a newly connected phone.
-            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-                .bind(format!("calendar:events:{household}:{}", place.id()))
-                .execute(self.tx.conn())
-                .await
-                .map_err(database_error)?;
+            self.lock(place).await?;
             let full: bool = sqlx::query_scalar(
-                "SELECT count(*) >= 2000 AND NOT ($5 AND bool_or(id=$2 OR href=$3 OR uid=$4))
+                "SELECT count(*) >= $7 AND NOT ($5 AND bool_or(id=$2 OR href=$3 OR uid=$4))
                  FROM events WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $6",
             )
             .bind(household)
@@ -323,6 +326,7 @@ impl Store {
             // Without this, a full calendar would tell anyone which events it has.
             .bind(self.read)
             .bind(place.column())
+            .bind(import::MAX_EVENTS)
             .fetch_one(self.tx.conn())
             .await
             .map_err(database_error)?;
@@ -354,6 +358,18 @@ impl Store {
             self.collision(place, id, href, event.uid(), expected)
                 .await?,
         ))
+    }
+
+    /// Lets one request at a time add events to a calendar, so that it stays within what a
+    /// newly connected phone can list.
+    async fn lock(&mut self, place: Place) -> Result<(), Problem> {
+        let household = self.tx.household().uuid();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("calendar:events:{household}:{}", place.id()))
+            .execute(self.tx.conn())
+            .await
+            .map_err(database_error)?;
+        Ok(())
     }
 
     /// Why a write found no room. An ID that somebody else's calendar has taken gets the
