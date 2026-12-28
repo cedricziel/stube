@@ -33,7 +33,7 @@ impl ShareObjects for Anything {
 /// `Secret/Shared/inside.txt` beside `Secret/Sibling/other.txt`, and links into it.
 struct View {
     db: TestDb,
-    home: stube_sdk::HouseholdId,
+    home: HouseholdId,
     alice: Principal,
     ctx: stube_sdk::ModuleCtx,
     api: Api,
