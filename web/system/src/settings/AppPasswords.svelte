@@ -18,7 +18,8 @@
   import Loaded from "../Loaded.svelte";
   import AppChoices from "./AppChoices.svelte";
   import type { AppPassword, CreatedAppPassword, Me } from "./api.ts";
-  import { type PhoneApp, serverUrl } from "./phone.ts";
+  import DeviceSetup from "./DeviceSetup.svelte";
+  import { type PhoneApp, serverUrl, unusable } from "./phone.ts";
   import PhoneSetup from "./PhoneSetup.svelte";
 
   /** How long a creation without an answer keeps its dialog open. */
@@ -237,9 +238,7 @@
 {#snippet creation()}
   <div>
     {#if apps.length > 0}
-      <Button variant={phone ? "primary" : "secondary"} onclick={startCreate}>
-        Create app password
-      </Button>
+      <Button onclick={startCreate}>Create app password</Button>
     {:else}
       <p class="type-meta">No app here needs an app password.</p>
     {/if}
@@ -251,10 +250,6 @@
     <h2 id="app-passwords-heading" class="type-title">
       Connect a phone to {appName(phone.id)}
     </h2>
-    <p>
-      Create an app password for the phone. Then enter it there with these
-      values.
-    </p>
   {:else}
     <h3 id="app-passwords-heading" class="type-heading">App passwords</h3>
     <p class="type-meta muted">
@@ -264,6 +259,14 @@
   {/if}
   <Loaded {load}>
     {#if phone}
+      {#if !unusable(serverUrl(discovery, phone.id))}
+        <DeviceSetup {ctx} {passwords} />
+      {/if}
+      <h3 class="type-heading">Connect by hand</h3>
+      <p>
+        Create an app password for the phone. Then enter it there with these
+        values.
+      </p>
       {@render creation()}
       <PhoneSetup
         {ctx}
