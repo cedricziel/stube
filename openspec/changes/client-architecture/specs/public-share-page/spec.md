@@ -115,7 +115,7 @@ The share page SHALL load the module's bundle from `GET /ui/link-entry/<module>`
 #### Scenario: Previews without a session
 
 - **WHEN** a link opens an audio or video file, or a PDF
-- **THEN** audio and video of up to 16 MiB play from bytes the page read with the link token, larger ones are offered as "Download to watch" or "Download to listen", and a PDF is offered as a download only
+- **THEN** audio and video play as in "Large recordings play without being held in memory"; where that is not available, those of up to 16 MiB play from bytes the page read with the link token and larger ones are offered as "Download to watch" or "Download to listen"; a PDF is offered as a download only
 
 #### Scenario: Other module
 
@@ -126,3 +126,62 @@ The share page SHALL load the module's bundle from `GET /ui/link-entry/<module>`
 
 - **WHEN** a browser requests `/ui/link-entry/notes` while `notes` is not built or instance-disabled
 - **THEN** the response is 404
+
+### Requirement: Large recordings play without being held in memory
+
+In browsers that support it, the share page SHALL play audio and video through a service worker scoped to `/s/`, so that the media element's own range requests carry the link token. The token SHALL NOT appear in any URL or cookie, the worker SHALL hold nothing between requests and store nothing, and the page SHALL decide in one place whether a browser gets the worker: it does not in Firefox, where the worker multiplies the memory playback uses with the size of the file.
+
+#### Scenario: A large video
+
+- **WHEN** a visitor opens a video over 16 MiB through a link
+- **THEN** it plays and seeks, its bytes are read in ranges from the content route, and no request for it goes out without the link token
+
+#### Scenario: Only the one address
+
+- **WHEN** the worker sees any request other than a video or audio element's GET of its media address under `/s/`, a tab or a script asking for that address included
+- **THEN** it does not answer it
+
+#### Scenario: The answer is the content route's
+
+- **WHEN** the worker answers a media request
+- **THEN** it returns a new response with the content route's status, range and safety headers, so that later ranges are asked of the worker's address again
+
+#### Scenario: A token for every request
+
+- **WHEN** the worker answers a media request, also after the browser stopped and started it
+- **THEN** it asks the page that owns the address for the current token; if no page answers, it answers an error and sends no request
+
+#### Scenario: A request given up
+
+- **WHEN** the media element gives up a request whose answer is arriving
+- **THEN** the server's connection closes
+
+#### Scenario: Two links at once
+
+- **WHEN** two tabs of one browser hold two different links
+- **THEN** neither link's token or file is ever used for the other tab's address
+
+#### Scenario: A signed-in member
+
+- **WHEN** a member whose browser runs the app's own worker opens a share link
+- **THEN** both workers work side by side: the share page is controlled by the `/s/` worker and the app by its own
+
+#### Scenario: No worker
+
+- **WHEN** the worker cannot register, as in some private windows and older browsers, or the page does not offer it
+- **THEN** the page shows no error and behaves as without it: small recordings play from memory and larger ones are offered for download
+
+#### Scenario: Link ends while playing
+
+- **WHEN** the link expires, is revoked or is rate limited during playback
+- **THEN** the page shows its usual message for that, not a broken player
+
+#### Scenario: Leaving
+
+- **WHEN** a visitor leaves the page, or the page opens and finds a worker registration of an earlier visit
+- **THEN** the page unregisters it
+
+#### Scenario: Watching with much seeking
+
+- **WHEN** a visitor plays a video and seeks 20 times
+- **THEN** no request is refused by the rate limit
