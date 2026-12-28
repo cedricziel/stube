@@ -6,11 +6,11 @@ Each group is one pull request under about 500 changed lines, in this order of v
 
 A member opens an iPhone photo, a CSV or a settings file in the browser and in Hub. The photo uses the small picture that exists.
 
-- [ ] 1.1 Show HEIC and HEIF through the existing preview route, with its waiting, missing and denied answers, for members only; prove with `web/test/known-types.test.ts` `an_iphone_photo_opens_as_a_picture`, `a_picture_still_being_made_is_asked_for_again`, `without_access_there_is_no_picture` and `a_guest_still_gets_the_download`.
-- [ ] 1.2 Choose text formats by extension, then type, and show them as text up to 1 MiB; prove with `a_csv_with_a_spreadsheet_type_opens_as_text`, `a_typescript_file_is_no_video`, `markup_in_json_is_shown_as_typed` and `svg_and_html_stay_downloads`.
-- [ ] 1.3 Tell a recording the browser cannot decode from a lost connection; prove with `an_undecodable_film_offers_the_download` and `a_lost_connection_offers_a_retry`.
+- [x] 1.1 Show HEIC and HEIF through the existing preview route, with its waiting, missing and denied answers, for members only; prove with `web/test/known-types.test.ts` `an_iphone_photo_opens_as_a_picture`, `a_picture_still_being_made_is_asked_for_again`, `without_access_there_is_no_picture` and `a_guest_still_gets_the_download`.
+- [x] 1.2 Choose text formats by extension, then type, and show them as text up to 1 MiB; prove with `a_csv_with_a_spreadsheet_type_opens_as_text`, `a_typescript_file_is_no_video`, `markup_in_json_is_shown_as_typed` and `svg_and_html_stay_downloads`.
+- [x] 1.3 Tell a recording the browser cannot decode from a lost connection; prove with `an_undecodable_film_offers_the_download` and `a_lost_connection_offers_a_retry`.
 - [ ] 1.4 Open a two-page PDF in Safari on the iPhone simulator, and in Safari and Firefox on a computer. Where pages are missing, offer the download; prove with `a_browser_that_shows_one_page_gets_the_download` and record the versions checked in the pull request.
-- [ ] 1.5 Update `docs/files-previews.md` and its picture, amend `files` "Open with", and run the Files web tests and the `verify` skill.
+- [x] 1.5 Update `docs/files-previews.md` and its picture, amend `files` "Open with", and run the Files web tests and the `verify` skill.
 
 ## 2. Open files in the system viewer on iPhone and iPad (scope `app-files`)
 

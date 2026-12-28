@@ -237,7 +237,7 @@ Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd tog
 
 ### Requirement: Open with
 
-Files SHALL navigate into opened folders and send a file's global ID to shell dispatch. The shell SHALL select a session-authorized module with a built web bundle that accepts the file's media type, or fall back to Files. Files SHALL preview text, PDF, images, audio and video from inline downloads and offer downloads for other types. The "Open with" menu SHALL list every enabled, authorized module with a built web bundle that accepts the media type.
+Files SHALL navigate into opened folders and send a file's global ID to shell dispatch. The shell SHALL select a session-authorized module with a built web bundle that accepts the file's media type, or fall back to Files. Files SHALL preview text, PDF, images, audio and video from inline downloads and offer downloads for other types. A signed-in member SHALL also see HEIC and HEIF photos as the picture the server makes for lists, and CSV, code and other plain text formats, known by extension or type, as source text (`files-known-types`). The "Open with" menu SHALL list every enabled, authorized module with a built web bundle that accepts the media type.
 
 #### Scenario: Open a song
 
@@ -248,6 +248,12 @@ Files SHALL navigate into opened folders and send a file's global ID to shell di
 
 - **WHEN** a user opens `archive.7z`
 - **THEN** Files' viewer offers a download and never renders the content inline
+
+#### Scenario: Open an iPhone photo as a member and as a guest
+
+- **WHEN** a signed-in member opens `IMG_4012.HEIC`
+- **THEN** Files' viewer shows the picture the server made, and Download saves the original
+- **AND** a guest who opens it through a view link is offered the download only
 
 #### Scenario: Unlaunchable opener is omitted
 

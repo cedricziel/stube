@@ -4,6 +4,8 @@
 
 A file's stored type comes from the client that uploaded it or from its name. Some are misleading: `.ts` is stored as a video type, and some computers send CSV as a spreadsheet type. So the viewer looks at the extension first for text formats and at the type otherwise. An unknown type is still never read.
 
+Browsers report a format they cannot decode and a server they cannot reach with the same error. The viewer then asks the content route for one byte: an answer means the format is the problem, anything else offers a retry.
+
 Text is put on the page as text, never as markup, up to the existing limit of 1 MiB. SVG and HTML stay downloads. A drawn SVG could not run a script, but its address could be opened as a page of its own, and few households keep SVG files.
 
 Everything new in groups 1 to 9 applies to signed-in members only. The share page keeps its rules.

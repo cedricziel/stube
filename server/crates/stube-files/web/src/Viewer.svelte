@@ -20,9 +20,11 @@
   import {
     NOT_FROM_LINK,
     type Preview,
+    memberPreviewOf,
     mounted,
     previewOf,
   } from "./open.ts";
+  import { pictureOf } from "./previews.ts";
   import { saveBlob, saveUrl } from "./save.ts";
 
   let {
@@ -77,7 +79,8 @@
     signed && mounted(node);
   let shown = $state.raw<Shown>({ kind: "loading" });
   let downloading = $state(false);
-  let mediaFailed = $state(false);
+  /** Why a recording stopped: a lost connection may pass, an unknown format does not. */
+  let mediaFailed = $state<"lost" | "unplayable" | null>(null);
   let mediaRetry = $state(0);
 
   // Each file loads afresh; leaving it cancels its requests and frees its object URL.
@@ -86,7 +89,7 @@
     const signal = AbortSignal.any([ctx.signal, leave.signal]);
     let url: string | null = null;
     shown = { kind: "loading" };
-    mediaFailed = false;
+    mediaFailed = null;
     mediaRetry = 0;
     void (async () => {
       const node = await getNode(ctx.api, id, signal);
@@ -96,7 +99,11 @@
       }
       ctx.window.setTitle(node.name);
       let preview =
-        node.available && !withheld(node) ? previewOf(node.media_type) : null;
+        !node.available || withheld(node)
+          ? null
+          : signed
+            ? previewOf(node.media_type)
+            : memberPreviewOf(node);
       // The share page allows no frames, and a browser without a PDF viewer would leave one empty.
       if (preview === "pdf" && (signed || !navigator.pdfViewerEnabled))
         preview = null;
@@ -113,6 +120,14 @@
             ? LIMIT.played
             : LIMIT.buffered;
       let offer: string | undefined;
+      if (preview === "picture") {
+        shown = { kind: "file", node, preview, body: null };
+        const picture = await pictureOf(ctx.api, node, signal);
+        if (signal.aborted) return null;
+        if (!picture) return { kind: "file", node, preview: null, body: null } as const;
+        url = URL.createObjectURL(picture);
+        return { kind: "file", node, preview, body: url } as const;
+      }
       if (!streamed && (node.size ?? 0) > limit) {
         if (signed && played(preview))
           offer =
@@ -164,6 +179,28 @@
 
   const played = (preview: Preview | null): boolean =>
     preview === "audio" || preview === "video";
+
+  /**
+   * A browser reports a format it cannot decode and a server it cannot reach with the same code, so
+   * one byte is asked for to tell them apart. A guest keeps the one message.
+   */
+  async function mediaStopped(media: HTMLMediaElement): Promise<void> {
+    const at = shown;
+    const code = media.error?.code;
+    let lost = signed || (code !== 3 && code !== 4);
+    if (!lost && code === 4)
+      try {
+        const response = await ctx.api.fetch(fileContentPath(id, true), {
+          headers: { range: "bytes=0-0" },
+          signal: ctx.signal,
+        });
+        lost = !response.ok;
+        await response.body?.cancel();
+      } catch {
+        lost = true;
+      }
+    if (shown === at) mediaFailed = lost ? "lost" : "unplayable";
+  }
 
   /** A page whose policy allows no frames refuses the PDF's: offer the download instead. */
   function onrefused(event: SecurityPolicyViolationEvent): void {
@@ -268,19 +305,28 @@
       {#if mediaFailed && played(preview)}
         <div class="center" role="alert">
           <div>
-            <p>This preview could not be loaded. Try again or download the file.</p>
-            <Button
-              class="retry-preview"
-              onclick={() => {
-                mediaFailed = false;
-                mediaRetry += 1;
-              }}>Retry preview</Button
-            >
+            {#if mediaFailed === "unplayable"}
+              <p>This browser can't play this file. Download it to open it.</p>
+            {:else}
+              <p>This preview could not be loaded. Try again or download the file.</p>
+              <Button
+                class="retry-preview"
+                onclick={() => {
+                  mediaFailed = null;
+                  mediaRetry += 1;
+                }}>Retry preview</Button
+              >
+            {/if}
           </div>
         </div>
       {:else if preview === "text"}
         <pre>{body}</pre>
-      {:else if url && preview === "image"}
+      {:else if preview === "picture" && !url}
+        <div class="center waiting">
+          <Spinner />
+          <p role="status">Preparing the picture…</p>
+        </div>
+      {:else if url && (preview === "image" || preview === "picture")}
         <img src={url} alt={node.name} />
       {:else if url && preview === "audio"}
         {#key mediaRetry}
@@ -288,9 +334,7 @@
             src={url}
             controls
             preload="metadata"
-            onerror={() => {
-              mediaFailed = true;
-            }}
+            onerror={(event) => void mediaStopped(event.currentTarget as HTMLMediaElement)}
           ></audio>
         {/key}
       {:else if url && preview === "video"}
@@ -301,9 +345,7 @@
             controls
             playsinline
             preload="metadata"
-            onerror={() => {
-              mediaFailed = true;
-            }}
+            onerror={(event) => void mediaStopped(event.currentTarget as HTMLMediaElement)}
           ></video>
         {/key}
       {:else if url && preview === "pdf"}
@@ -398,5 +440,8 @@
     place-items: center;
     padding: var(--space-4);
     color: var(--ink-muted);
+  }
+  .waiting {
+    align-content: center;
   }
 </style>

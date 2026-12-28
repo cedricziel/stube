@@ -43,8 +43,8 @@ const TRIP = node(2, "Summer trip", null, 0, "2026-12-20T09:15:00Z");
 const PAPERS = node(3, "Paperwork", null, 0, "2026-12-18T17:40:00Z");
 const NOTE = node(10, "Directions.md", "text/markdown", 412, "2026-12-20T09:15:00Z");
 const TICKETS = node(11, "Ferry tickets.pdf", "application/pdf", 184_320, "2026-12-12T18:02:00Z");
-const PICTURES = ["Beach.jpg", "Harbour.jpg", "Mountains.jpg", "Sunset.jpg"].map((name, at) =>
-  node(20 + at, name, "image/jpeg", 2_400_000 + at * 310_000, `2026-08-0${String(at + 2)}T14:20:00Z`),
+const PICTURES = ["Beach.jpg", "Harbour.jpg", "IMG_4012.HEIC", "Sunset.jpg"].map((name, at) =>
+  node(20 + at, name, name.endsWith("HEIC") ? "image/heic" : "image/jpeg", 2_400_000 + at * 310_000, `2026-08-0${String(at + 2)}T14:20:00Z`),
 );
 const INSURANCE = node(12, "Letter 2026-11.pdf", "application/pdf", 96_256, "2026-11-28T08:30:00Z");
 const CHILDREN = new Map([
@@ -237,6 +237,14 @@ describe("the screens the guides show", () => {
     await page.getByRole("radio", { name: /grid/i }).or(page.getByRole("button", { name: /grid/i })).first().click();
     await page.locator("img").nth(PICTURES.length - 1).waitFor();
     await save(page, "files/previews.png");
+  });
+
+  it("files-previews.md: an open iPhone photo", async () => {
+    const page = await open([TRIP.name], { height: 480 });
+    await option(page, "IMG_4012.HEIC").click();
+    await page.keyboard.press("Space");
+    await page.getByRole("img", { name: "IMG_4012.HEIC" }).last().waitFor();
+    await save(page, "files/open-photo.png");
   });
 
   it("files-search.md: a hit inside a PDF", async () => {
