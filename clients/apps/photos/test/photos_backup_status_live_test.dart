@@ -1265,10 +1265,8 @@ void main() {
       await until(tester, (s) => s.hold == PhotosBackupHold.waitingForWifi);
 
       expect((ended! as RunEnded).stopReason, 'waiting-for-wifi');
-      expect(
-        find.text('Waiting for Wi-Fi. Press “Back up now” to carry on.'),
-        findsOneWidget,
-      );
+      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      expect(find.text('Press “Back up now” to carry on'), findsWidgets);
       expect(find.textContaining('up to date'), findsNothing);
     });
 

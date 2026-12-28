@@ -313,9 +313,9 @@ enum PhotosBackupMainAction {
   backUp,
 
   /// The phone's settings, where the person allows what the backup waits for.
-  openSettings,
+  allowInSettings,
 
-  /// Nothing: the app carries on by itself.
+  /// Nothing: the app carries on by itself, or a press could not end the hold.
   none,
 }
 
@@ -591,7 +591,15 @@ final class PhotosBackupStatus {
       switch (hold) {
         PhotosBackupHold.accessRequired ||
         PhotosBackupHold.waitingForLocation =>
-          PhotosBackupMainAction.openSettings,
+          PhotosBackupMainAction.allowInSettings,
+        PhotosBackupHold.signInRequired ||
+        PhotosBackupHold.storageFull ||
+        PhotosBackupHold.storageFullAccount ||
+        PhotosBackupHold.storageFullHousehold ||
+        PhotosBackupHold.storageFullInstance ||
+        PhotosBackupHold.folderMissing ||
+        PhotosBackupHold.folderShared ||
+        PhotosBackupHold.folderNameTaken => PhotosBackupMainAction.none,
         final hold? when automatic && hold.endsByItself =>
           PhotosBackupMainAction.none,
         _ => PhotosBackupMainAction.backUp,

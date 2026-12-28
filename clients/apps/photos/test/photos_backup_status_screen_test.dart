@@ -393,10 +393,8 @@ void main() {
           ended: true,
         ),
       );
-      expect(
-        find.text('Waiting for Wi-Fi. The next automatic backup carries on.'),
-        findsOneWidget,
-      );
+      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      expect(find.text('Goes on by itself'), findsOneWidget);
       expect(press, findsNothing);
     });
 
@@ -1501,10 +1499,35 @@ void main() {
         action(PhotosBackupHold.waitingForWifi, automatic: true),
         PhotosBackupMainAction.none,
       );
-      expect(
-        action(PhotosBackupHold.folderShared, automatic: true),
-        PhotosBackupMainAction.backUp,
-      );
+    });
+
+    test('is none for a pause a press cannot end', () {
+      for (final hold in [
+        PhotosBackupHold.signInRequired,
+        PhotosBackupHold.storageFull,
+        PhotosBackupHold.storageFullAccount,
+        PhotosBackupHold.storageFullHousehold,
+        PhotosBackupHold.storageFullInstance,
+        PhotosBackupHold.folderMissing,
+        PhotosBackupHold.folderShared,
+        PhotosBackupHold.folderNameTaken,
+      ]) {
+        for (final automatic in [false, true]) {
+          expect(
+            action(hold, automatic: automatic),
+            PhotosBackupMainAction.none,
+            reason: '$hold, automatic $automatic',
+          );
+        }
+      }
+      for (final hold in [
+        PhotosBackupHold.waitingForSpace,
+        PhotosBackupHold.waitingForOriginal,
+        PhotosBackupHold.serverStillBusy,
+        PhotosBackupHold.stillWaiting,
+      ]) {
+        expect(action(hold), PhotosBackupMainAction.backUp, reason: '$hold');
+      }
     });
 
     test('is Settings for what only Settings can allow', () {
@@ -1514,7 +1537,7 @@ void main() {
       ]) {
         expect(
           action(hold, automatic: true),
-          PhotosBackupMainAction.openSettings,
+          PhotosBackupMainAction.allowInSettings,
           reason: '$hold',
         );
       }
@@ -1522,6 +1545,76 @@ void main() {
   });
 
   group('waiting and paused', () {
+    testWidgets('failed items are among those to keep on the phone', (
+      tester,
+    ) async {
+      for (final (waitingCount, failedCount, total) in [
+        (18, 3, 21),
+        (0, 3, 3),
+      ]) {
+        await show(
+          tester,
+          PhotosBackupStatus(
+            phase: PhotosBackupPhase.paused,
+            hold: PhotosBackupHold.signInRequired,
+            waitingCount: waitingCount,
+            failedCount: failedCount,
+          ),
+        );
+
+        expect(
+          find.text(
+            '$total items aren’t backed up yet, so keep them on this phone '
+            'until they are.',
+          ),
+          findsOneWidget,
+        );
+      }
+    });
+
+    testWidgets('the two numbers under the bar share one total', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.batterySaver,
+          progress: const PhotosBackupProgress(doneItems: 23, totalItems: 41),
+          sentCount: 23,
+          waitingCount: 41,
+        ),
+      );
+
+      expect(find.text('23 sent'), findsOneWidget);
+      expect(find.text('18 waiting'), findsOneWidget);
+    });
+
+    testWidgets('a waiting reason is the headline and is said once', (
+      tester,
+    ) async {
+      for (final (ended, next) in [
+        (false, 'Goes on by itself'),
+        (true, 'Press “Back up now” to carry on'),
+      ]) {
+        await show(
+          tester,
+          PhotosBackupStatus(
+            phase: PhotosBackupPhase.waiting,
+            hold: PhotosBackupHold.waitingForWifi,
+            holdEnded: ended,
+            waitingCount: 2,
+            waiting: waiting(2, PhotosBackupHold.waitingForWifi),
+          ),
+        );
+
+        expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+        expect(find.text('Backup is waiting'), findsNothing);
+        expect(find.text(next), findsOneWidget);
+        expect(find.text('IMG_1000.HEIC'), findsOneWidget);
+      }
+    });
+
     testWidgets('waiting_for_wifi_shows_reason', (tester) async {
       await show(
         tester,
@@ -1533,8 +1626,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Waiting for Wi-Fi'), findsWidgets);
-      expect(find.text('Backup is waiting'), findsOneWidget);
+      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
       expect(
         find.text(
           '5 items aren’t backed up yet, so keep them on this phone until '
@@ -1609,7 +1701,12 @@ void main() {
           tester,
           PhotosBackupStatus(phase: PhotosBackupPhase.waiting, hold: hold),
         );
-        expect(find.text('Backup is waiting'), findsOneWidget);
+        final reason = hold.reasonOn(defaultTargetPlatform);
+        expect(
+          find.text('Backup is waiting'),
+          reason.startsWith('Waiting for') ? findsNothing : findsOneWidget,
+          reason: '$hold',
+        );
         expect(
           find.text(hold.reasonOn(defaultTargetPlatform)),
           findsOneWidget,
@@ -1639,7 +1736,8 @@ void main() {
             of: find.byKey(ValueKey('photos-backup-waiting-w$i')),
             matching: find.text('Waiting for Wi-Fi'),
           ),
-          findsOneWidget,
+          findsNothing,
+          reason: 'the headline says it for all of them',
         );
         expect(find.text('IMG_${1000 + i}.HEIC'), findsOneWidget);
       }

@@ -155,9 +155,8 @@ void main() {
 
   group('while the home server cannot be reached', () {
     final waiting = find.text('Waiting for your home server');
-    final gaveUp = find.text(
-      'Waiting for your home server. Press “Back up now” to carry on.',
-    );
+    // The second line under the headline, once nothing goes on by itself.
+    final gaveUp = find.text('Press “Back up now” to carry on');
     Future<String?> away() =>
         Future.error(http.ClientException('no route to the server'));
 

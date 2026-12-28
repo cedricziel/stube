@@ -299,16 +299,22 @@ class _Body extends StatelessWidget {
                   return ListTile(
                     key: ValueKey('photos-backup-waiting-${item.id}'),
                     title: Text(item.name),
-                    subtitle: Text(
-                      item.retryAt == null
-                          ? item.hold.itemLabelOn(
-                              defaultTargetPlatform,
-                              automatic: automatic,
-                            )
-                          : '${item.hold.itemLabelOn(defaultTargetPlatform, automatic: automatic)}'
-                                ' · next try '
-                                '${_at(context, item.retryAt!, now())}',
-                    ),
+                    // The headline above already says what this waits for.
+                    subtitle:
+                        item.hold == status.hold &&
+                            item.retryAt == null &&
+                            _isHeadline(item.hold)
+                        ? null
+                        : Text(
+                            item.retryAt == null
+                                ? item.hold.itemLabelOn(
+                                    defaultTargetPlatform,
+                                    automatic: automatic,
+                                  )
+                                : '${item.hold.itemLabelOn(defaultTargetPlatform, automatic: automatic)}'
+                                      ' · next try '
+                                      '${_at(context, item.retryAt!, now())}',
+                          ),
                   );
                 },
               ),
@@ -457,13 +463,7 @@ class _Headline extends StatelessWidget {
       ),
       PhotosBackupPhase.waiting || PhotosBackupPhase.paused => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            hold!.needsPerson ? 'Backup paused' : 'Backup is waiting',
-            style: style.titleMedium,
-          ),
-          Text(_reason(hold), style: hold.needsPerson ? null : muted),
-        ],
+        children: _held(hold!, style.titleMedium, muted),
       ),
     };
     final failed = status.lastRunError;
@@ -570,9 +570,12 @@ class _Headline extends StatelessWidget {
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
-          if (held && status.waitingCount > 0) ...<Widget>[
+          if (held && status.waitingCount + status.failedCount > 0) ...<Widget>[
             SizedBox(height: tokens.space2),
-            Text(_keepThem(status.waitingCount), style: style.bodyMedium),
+            Text(
+              _keepThem(status.waitingCount + status.failedCount),
+              style: style.bodyMedium,
+            ),
             if (progress?.totalItems case final total?) ...<Widget>[
               SizedBox(height: tokens.space3),
               ExcludeSemantics(
@@ -594,7 +597,9 @@ class _Headline extends StatelessWidget {
                   ),
                   Flexible(
                     child: Text(
-                      '${status.waitingCount} waiting',
+                      // Of the same run as what was sent, which may still be among the
+                      // waiting ones until the server confirms it.
+                      '${progress.leftItems} waiting',
                       style: style.bodySmall,
                     ),
                   ),
@@ -622,6 +627,34 @@ class _Headline extends StatelessWidget {
     );
   }
 
+  /// The headline of a held backup and the line under it. A reason that says what is waited
+  /// for is the headline itself, followed by what happens next.
+  List<Widget> _held(
+    PhotosBackupHold hold,
+    TextStyle? headline,
+    TextStyle? muted,
+  ) {
+    final reason = hold.reasonOn(defaultTargetPlatform);
+    if (_isHeadline(hold)) {
+      return <Widget>[
+        Text(reason, style: headline),
+        Text(
+          automatic || !status.holdEnded
+              ? 'Goes on by itself'
+              : 'Press “Back up now” to carry on',
+          style: muted,
+        ),
+      ];
+    }
+    return <Widget>[
+      Text(
+        hold.needsPerson ? 'Backup paused' : 'Backup is waiting',
+        style: headline,
+      ),
+      Text(_reason(hold), style: hold.needsPerson ? null : muted),
+    ];
+  }
+
   /// Why the backup is held, and whether anything carries on by itself.
   String _reason(PhotosBackupHold hold) {
     if (hold.needsPerson) {
@@ -633,6 +666,11 @@ class _Headline extends StatelessWidget {
         '${automatic ? _carriesOn : 'Press “Back up now” to carry on.'}';
   }
 }
+
+/// Whether the words of [hold] say what is waited for, so they are the headline themselves.
+bool _isHeadline(PhotosBackupHold hold) =>
+    !hold.needsPerson &&
+    hold.reasonOn(defaultTargetPlatform).startsWith('Waiting for');
 
 /// The state as a picture. The words beside it say the same.
 class _Mark extends StatelessWidget {

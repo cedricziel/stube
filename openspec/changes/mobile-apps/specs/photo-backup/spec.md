@@ -323,13 +323,14 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 
 #### Scenario: Interrupted
 
-- **WHEN** backup waits or is paused with items waiting
-- **THEN** the card says "Backup is waiting" or "Backup paused", the reason, and that those items are not backed up yet and should stay on the phone
-- **AND** it shows how many are sent and waiting only while the run knows its total
+- **WHEN** backup waits or is paused with items waiting or failed
+- **THEN** the card says why, and that the waiting and failed items are not backed up yet and should stay on the phone
+- **AND** where the reason says what is waited for, it is the headline, followed by "Goes on by itself" or how to carry on, and the rows below don't repeat it; otherwise the headline is "Backup is waiting" or "Backup paused" above the reason
+- **AND** it shows how many are sent and how many are still to go only while the run knows its total, both counted from that run
 
 #### Scenario: One main action
 
-- **WHEN** the app carries on by itself
+- **WHEN** the app carries on by itself, or pressing "Back up now" cannot end the pause (sign-in required, server storage full, or the backup folder deleted, shared or its name taken)
 - **THEN** no button is the main one
 - **AND** where only the phone's settings can end the pause, "Open Settings" is the main button
 
