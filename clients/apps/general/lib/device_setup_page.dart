@@ -8,8 +8,11 @@ import 'package:stube_ui/stube_ui.dart';
 import 'modules_index.dart' show ModuleBrowserLauncher;
 import 'step_up_message.dart';
 
-/// Whether this device can install the setup file.
+bool get _android => defaultTargetPlatform == TargetPlatform.android;
+
+/// Whether this device can take the setup itself.
 bool get canSetUpThisDevice =>
+    _android ||
     defaultTargetPlatform == TargetPlatform.iOS ||
     defaultTargetPlatform == TargetPlatform.macOS;
 
@@ -60,6 +63,8 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
     if (_setup != null || _name.text.isNotEmpty) return;
     _name.text = defaultTargetPlatform == TargetPlatform.macOS
         ? 'Mac'
+        : _android
+        ? 'Android'
         : MediaQuery.sizeOf(context).shortestSide < 600
         ? 'iPhone'
         : 'iPad';
@@ -159,10 +164,14 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
     final name = _name.text.trim();
     final connected = setup.connected(name, _chosen);
     return [
-      const Text(
-        'The setup continues in your default browser, which must be Safari. '
-        'The page there gives you a file for this device and shows how to '
-        'install it.',
+      Text(
+        _android
+            ? 'Android needs an extra app for this. Install the app DAVx5 '
+                  'first. The setup continues in your browser, and the page '
+                  'there opens DAVx5 with everything filled in.'
+            : 'The setup continues in your default browser, which must be '
+                  'Safari. The page there gives you a file for this device and '
+                  'shows how to install it.',
       ),
       const Text(
         'If you added Calendar or Contacts to this device by hand before, '

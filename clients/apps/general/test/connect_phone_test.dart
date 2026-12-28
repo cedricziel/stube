@@ -591,6 +591,16 @@ void main() {
       expect(browser.opened, isEmpty);
     }, variant: apple);
 
+    testWidgets('sets_up_an_android_phone', (tester) async {
+      server.recentSignIn = true;
+      await setUpDevice(tester);
+      expect(find.textContaining('Install the app DAVx5'), findsOneWidget);
+      expect(find.textContaining('Safari'), findsNothing);
+      await tap(tester, find.text('Continue'));
+      expect(server.setupRequests.single.body, containsPair('name', 'Android'));
+      expect(opened, hasLength(1));
+    });
+
     testWidgets('signs_in_again_first', (tester) async {
       await setUpDevice(tester);
       await tap(tester, find.text('Continue'));

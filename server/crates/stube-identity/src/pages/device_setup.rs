@@ -7,24 +7,32 @@ use std::net::IpAddr;
 
 use askama::Template;
 use axum::extract::{FromRequest, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
 use serde::Deserialize;
 use serde_json::json;
+use url::{Position, Url};
 use zeroize::Zeroizing;
 
 use super::{
     Pages, asset, json_error, json_rate_limited, message, page_not_found, rate_limited, render,
 };
 use crate::authn::login::LoginError;
-use crate::device_setup::{DeviceSetupError, DeviceSetups, apple};
+use crate::device_setup::{DeviceSetupError, DeviceSetups, Redeemed, apple};
 
 const SCRIPT: &str = include_str!("../../static/device-setup.js");
 
 #[derive(Template)]
 #[template(path = "device_setup.html")]
 struct SetupPage;
+
+#[derive(Template)]
+#[template(path = "device_setup_android.html")]
+struct AndroidPage {
+    link: Zeroizing<String>,
+    apps: String,
+}
 
 /// `GET /device-setup`.
 pub(super) async fn page() -> Response {
@@ -38,6 +46,14 @@ pub(super) async fn script() -> Response {
 #[derive(Deserialize)]
 struct TokenForm {
     token: Zeroizing<String>,
+    /// What takes the accounts: the Apple setup file when absent.
+    to: Option<Target>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Target {
+    DavX5,
 }
 
 /// Why a request ends early.
@@ -93,12 +109,12 @@ impl Refused {
 async fn answer<T>(
     pages: &Pages,
     request: Request,
-    ask: impl AsyncFnOnce(DeviceSetups, &str) -> Result<T, DeviceSetupError>,
+    ask: impl AsyncFnOnce(DeviceSetups, TokenForm) -> Result<T, DeviceSetupError>,
 ) -> Result<T, Refused> {
     let setups = pages.0.device_setups.clone().ok_or(Refused::NotFound)?;
     let ip: IpAddr = pages.request_ip(&request).ok_or(Refused::Unavailable)?;
     let result = match Form::<TokenForm>::from_request(request, &()).await {
-        Ok(Form(form)) => ask(setups, &form.token).await,
+        Ok(Form(form)) => ask(setups, form).await,
         Err(_) => Err(DeviceSetupError::Dead),
     };
     match result {
@@ -115,8 +131,8 @@ async fn answer<T>(
 
 /// `POST /device-setup/details`: what the link is for. It keeps working.
 pub(super) async fn details(State(pages): State<Pages>, request: Request) -> Response {
-    let found = answer(&pages, request, async |setups, token| {
-        setups.details(token).await
+    let found = answer(&pages, request, async |setups, form| {
+        setups.details(&form.token).await
     });
     match found.await {
         Ok(account) => Json(json!({
@@ -131,13 +147,27 @@ pub(super) async fn details(State(pages): State<Pages>, request: Request) -> Res
     }
 }
 
-/// `POST /device-setup`: uses up the link and answers with the Apple setup file.
+/// `POST /device-setup`: uses up the link and answers with the Apple setup file, or with a
+/// page that opens `DAVx5`.
 pub(super) async fn redeem(State(pages): State<Pages>, request: Request) -> Response {
-    let redeemed = answer(&pages, request, async |setups, token| {
-        setups.redeem(token).await
+    let redeemed = answer(&pages, request, async |setups, form| {
+        Ok((setups.redeem(&form.token).await?, form.to))
     });
     match redeemed.await {
-        Ok(setup) => (
+        Ok((setup, Some(Target::DavX5))) => {
+            let mut answer = render(
+                &AndroidPage {
+                    link: davx5(&pages.0.config.public_url, &setup),
+                    apps: setup.account.app_names(),
+                },
+                StatusCode::OK,
+            );
+            answer
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            answer
+        }
+        Ok((setup, None)) => (
             [
                 (header::CONTENT_TYPE, "application/x-apple-aspen-config"),
                 (
@@ -151,4 +181,16 @@ pub(super) async fn redeem(State(pages): State<Pages>, request: Request) -> Resp
             .into_response(),
         Err(refused) => refused.page().await,
     }
+}
+
+/// The link that opens `DAVx5`, and no other app, with `setup` filled in. Android turns it
+/// into `davx5://…` for the named package. That app reads `davx5` as `https` and splits the
+/// user information at each colon. Neither value can hold a character that a URL escapes.
+/// It has no `browser_fallback_url`, so a browser without the app gets no address to load.
+fn davx5(public_url: &Url, setup: &Redeemed) -> Zeroizing<String> {
+    let host = &public_url[Position::BeforeHost..Position::AfterPort];
+    Zeroizing::new(format!(
+        "intent://{}:{}@{host}/#Intent;scheme=davx5;package=at.bitfire.davdroid;end",
+        setup.account.username, *setup.password.value
+    ))
 }

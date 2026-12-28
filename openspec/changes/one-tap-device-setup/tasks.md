@@ -47,8 +47,8 @@ A member sets up a phone from a computer.
 
 Requires group 2.
 
-- [ ] 6.1 The page's Android answer. Prove with failing tests `one_link_finds_both_apps` and `calendar_alone_finds_no_contacts` in `server/crates/stube/tests/device_setup.rs`. Update both guides.
-- [ ] 6.2 Run the focused checks and the `verify` skill, and make every applicable required CI check pass.
+- [x] 6.1 The page's Android answer. Prove with failing tests `one_link_finds_both_apps` and `calendar_alone_finds_no_contacts` in `server/crates/stube/tests/device_setup.rs`, `sets_up_an_android_phone` on the web and in Hub, and the Android cases in `web/system/test/browser/device-setup.test.ts`. Update both guides.
+- [x] 6.2 Run the focused checks and the `verify` skill, and make every applicable required CI check pass.
 
 A member fills in DAVx5 with one tap.
 

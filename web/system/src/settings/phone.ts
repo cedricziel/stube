@@ -64,13 +64,14 @@ export function thisDevice(): Device {
   return platform.startsWith("Mac") && maxTouchPoints < 2 ? "mac" : "iphone";
 }
 
-/** Whether this device can install the setup file. */
-export const isApple = (): boolean => /^(Mac|iP)/.test(navigator.platform);
+/** Whether this device can take the setup itself. */
+export const canSetUp = (): boolean =>
+  /^(Mac|iP)/.test(navigator.platform) || thisDevice() === "android";
 
-/** What to call this Apple device until its owner says otherwise. */
-export const deviceName = (): string =>
-  thisDevice() === "mac"
-    ? "Mac"
-    : navigator.platform.startsWith("iPhone")
-      ? "iPhone"
-      : "iPad";
+/** What to call this device until its owner says otherwise. */
+export function deviceName(): string {
+  const device = thisDevice();
+  if (device === "android") return "Android";
+  if (device === "mac") return "Mac";
+  return navigator.platform.startsWith("iPhone") ? "iPhone" : "iPad";
+}
