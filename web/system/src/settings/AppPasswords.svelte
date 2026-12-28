@@ -260,7 +260,7 @@
   <Loaded {load}>
     {#if phone}
       {#if !unusable(serverUrl(discovery, phone.id))}
-        <DeviceSetup {ctx} {passwords} />
+        <DeviceSetup {ctx} />
       {/if}
       <h3 class="type-heading">Connect by hand</h3>
       <p>

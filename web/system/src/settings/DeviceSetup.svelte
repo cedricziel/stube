@@ -8,14 +8,7 @@
   import { leaveFor } from "./leave.ts";
   import { deviceName, isApple, phoneAccount } from "./phone.ts";
 
-  let {
-    ctx,
-    passwords,
-  }: {
-    ctx: ModuleContext;
-    /** The account's app passwords, to find the device that is set up again. */
-    passwords: readonly AppPassword[];
-  } = $props();
+  let { ctx }: { ctx: ModuleContext } = $props();
 
   const apple = isApple();
   let open = $state(false);
@@ -23,30 +16,40 @@
   /** The household's apps that a device can sync. */
   let apps: readonly string[] = $state([]);
   const chosen = new SvelteSet<string>();
+  /** The account's app passwords, to find the device that is set up again. */
+  let passwords: readonly AppPassword[] = $state([]);
   let busy = $state(false);
   let refusal: string | null = $state(null);
 
-  /** The connection of this device that the new one ends: only ever one for these apps. */
-  const replaced = $derived(
-    passwords
-      .filter(
-        (p) =>
-          p.household_id === ctx.session.householdId &&
-          p.name.toLowerCase() === name.trim().toLowerCase() &&
-          p.scopes.every((scope) => apps.includes(scope.split(":")[0] ?? "")),
-      )
-      .at(-1),
+  /** The device's connections. Two made by hand open one app each. */
+  const connected = $derived(
+    passwords.filter(
+      (p) =>
+        p.household_id === ctx.session.householdId &&
+        p.name.toLowerCase() === name.trim().toLowerCase() &&
+        p.scopes.some((scope) => apps.includes(appOf(scope))),
+    ),
   );
+  /** Those that the new one ends: none that an app not chosen now still needs. */
+  const replaced = $derived(
+    connected.filter((p) => p.scopes.every((s) => chosen.has(appOf(s)))),
+  );
+
+  const appOf = (scope: string): string => scope.split(":")[0] ?? "";
 
   async function start(): Promise<void> {
     busy = true;
     refusal = null;
     try {
-      const modules = await listAll<{
-        id: string;
-        enabled: boolean;
-        protocols?: readonly string[];
-      }>(ctx.api, "/household/modules", ctx.signal);
+      const [modules, own] = await Promise.all([
+        listAll<{
+          id: string;
+          enabled: boolean;
+          protocols?: readonly string[];
+        }>(ctx.api, "/household/modules", ctx.signal),
+        listAll<AppPassword>(ctx.api, "/me/app-passwords", ctx.signal),
+      ]);
+      passwords = own;
       apps = modules
         .filter((m) => m.enabled && phoneAccount(m.protocols ?? []))
         .map((m) => m.id);
@@ -73,21 +76,31 @@
           body: {
             name: name.trim(),
             apps: apps.filter((app) => chosen.has(app)),
-            ...(replaced ? { replaces: replaced.id } : {}),
+            ...(replaced.length > 0
+              ? { replaces: replaced.map((p) => p.id) }
+              : {}),
           },
           signal: ctx.signal,
         },
       );
+      // Still busy: a second link would end the one that is opening.
       if (open) leaveFor(data.url);
+      else busy = false;
     } catch (error) {
+      busy = false;
       const problem = asProblem(error);
       refusal =
         problem.errors.map((e) => e.detail).join(" ") || explain(problem);
-    } finally {
-      busy = false;
     }
   }
+
+  /** Starts over when the browser brings back the page it left for the setup page. */
+  function returned(event: PageTransitionEvent): void {
+    if (event.persisted) open = busy = false;
+  }
 </script>
+
+<svelte:window onpageshow={returned} />
 
 {#snippet refused()}
   {#if refusal}<p class="error" role="alert">{refusal}</p>{/if}
@@ -120,6 +133,11 @@
   locked={busy}
 >
   <div class="form">
+    <p>
+      Use Safari. Other browsers may not offer to install the file. If you added
+      Calendar or Contacts to this device by hand before, remove those accounts
+      from it first. Otherwise you see everything twice.
+    </p>
     <TextField
       label="Device name"
       description="You see it in the list of connected phones."
@@ -127,10 +145,16 @@
       required
     />
     <AppChoices {apps} {chosen} />
-    {#if replaced}
+    {#if replaced[0]}
       <p role="status">
-        {replaced.name} is already connected. This setup replaces that connection
+        {replaced[0].name} is already connected. This setup replaces that connection
         once the device uses it. For another device, enter another name.
+      </p>
+    {/if}
+    {#if connected.length > replaced.length}
+      <p role="status">
+        A connection called {name.trim()} opens an app that you did not choose here,
+        so it stays. You can disconnect it in the list of connected phones.
       </p>
     {/if}
     {@render refused()}
@@ -151,7 +175,7 @@
       disabled={name.trim() === "" || chosen.size === 0}
       onclick={create}
     >
-      {replaced ? "Replace and continue" : "Continue"}
+      {replaced.length > 0 ? "Replace and continue" : "Continue"}
     </Button>
   {/snippet}
 </Dialog>

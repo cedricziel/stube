@@ -115,7 +115,7 @@ describe("Settings: set up this device", () => {
     const user = userEvent.setup();
     const { bodies } = connect({}, [
       password("ap-0", "iPhone"),
-      password("ap-1", "iPhone"),
+      password("ap-1", "iPhone", { scopes: ["contacts:read"] }),
       password("ap-2", "Player", { scopes: ["music:read"] }),
       password("ap-3", "iPad", { household_id: `${HOME}9` }),
     ]);
@@ -143,10 +143,68 @@ describe("Settings: set up this device", () => {
         {
           name: "iphone",
           apps: ["calendar", "contacts"],
-          replaces: "ap-1",
+          replaces: ["ap-0", "ap-1"],
         },
       ]);
     });
+  });
+
+  it("keeps_a_connection_that_opens_an_app_not_chosen", async () => {
+    const user = userEvent.setup();
+    const { bodies } = connect({}, [
+      password("ap-0", "iPhone"),
+      password("ap-1", "iPhone", { scopes: ["contacts:read"] }),
+    ]);
+    const dialog = await start(user);
+
+    await user.click(dialog.getByRole("checkbox", { name: "Calendar" }));
+
+    expect(dialog.getByText(/opens an app that you did not/)).toBeTruthy();
+    await user.click(
+      dialog.getByRole("button", { name: "Replace and continue" }),
+    );
+    await vi.waitFor(() => {
+      expect(bodies).toEqual([
+        { name: "iPhone", apps: ["contacts"], replaces: ["ap-1"] },
+      ]);
+    });
+  });
+
+  it("says_what_to_do_first", async () => {
+    connect();
+
+    const dialog = await start(userEvent.setup());
+
+    expect(dialog.getByText(/Use Safari/)).toBeTruthy();
+    expect(dialog.getByText(/remove those accounts/)).toBeTruthy();
+  });
+
+  it("makes_one_link_until_the_person_comes_back", async () => {
+    const user = userEvent.setup();
+    const list: object[] = [];
+    const { bodies } = connect({
+      "GET /api/v1/me/app-passwords": () => json({ items: list }),
+    });
+    const dialog = await start(user);
+    const button = dialog.getByRole("button", { name: "Continue" });
+    await user.click(button);
+    await vi.waitFor(() => {
+      expect(leaveFor).toHaveBeenCalledOnce();
+    });
+
+    await user.click(button);
+    expect(bodies).toHaveLength(1);
+
+    // The browser kept this page while the setup page made a password.
+    list.push(password("ap-0", "iPhone"));
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    const again = await start(user);
+    expect(again.getByText(/iPhone is already connected/)).toBeTruthy();
   });
 
   it("shows_a_refusal", async () => {

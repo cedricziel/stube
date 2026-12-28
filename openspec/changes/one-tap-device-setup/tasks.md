@@ -21,7 +21,7 @@ A person with a link can download a setup file that works.
 
 Requires group 2.
 
-- [x] 3.1 **Set up this device** on the connect page. Prove with failing tests in `web/system/test/settings/device-setup.test.ts`: `suggests_a_name`, `opens_the_setup_page`, `asks_before_replacing_a_device`, `shows_a_refusal`, `no_button_for_an_unusable_address`, `says_where_to_open_the_page_on_another_computer` and an axe check. Review it in Day and Evening at phone width.
+- [x] 3.1 **Set up this device** on the connect page. Prove with failing tests in `web/system/test/settings/device-setup.test.ts`: `suggests_a_name`, `opens_the_setup_page`, `asks_before_replacing_a_device`, `keeps_a_connection_that_opens_an_app_not_chosen`, `says_what_to_do_first`, `makes_one_link_until_the_person_comes_back`, `shows_a_refusal`, `no_button_for_an_unusable_address`, `says_where_to_open_the_page_on_another_computer` and an axe check. Review it in Day and Evening at phone width.
 - [x] 3.2 Put the setup steps, the removal from the device and the missing trial on real devices into `docs/calendar/README.md` and `docs/household-contacts.md`. Add the setup to the `verify` and `stube-ui` skills.
 
 A member sets up an iPhone, iPad or Mac from the web.
