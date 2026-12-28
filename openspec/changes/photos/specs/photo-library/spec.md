@@ -94,6 +94,17 @@ An asset SHALL follow its file: a new version SHALL re-run extraction and deriva
 - **WHEN** a photo is hidden by the trash of another folder at its former path, its own file is trashed, and that folder is restored
 - **THEN** the photo stays hidden until its own file is restored
 
+#### Scenario: Repeated place of a file
+
+- **WHEN** an asset has a former folder path and Files publishes `file.moved` with the current path and an empty `changed`
+- **THEN** the asset has the current path, keeps its id, album items and per-account state, and no extraction or thumbnail job runs
+- **AND** a second event with the same path changes nothing
+
+#### Scenario: Another folder at a stored path trashed
+
+- **WHEN** a photo is hidden because another folder with its former path was trashed, and Files publishes `file.moved` for its live file
+- **THEN** the photo is visible again, and a photo whose own file is in the trash stays hidden
+
 #### Scenario: Another folder at a stored path deleted
 
 - **WHEN** an asset still has a former folder path and the folder that has that path now is deleted for good

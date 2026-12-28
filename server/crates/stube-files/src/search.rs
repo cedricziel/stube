@@ -547,6 +547,10 @@ impl EventHandler for IndexEvents {
         event: &'a EventEnvelope,
     ) -> BoxFuture<'a, Result<(), ErrorCode>> {
         Box::pin(async move {
+            // The document holds no folder path, so reading the file again changes nothing.
+            if crate::events::repeats_place(event) {
+                return Ok(());
+            }
             let Some(tx) = delivery.household_tx() else {
                 return Err(error_code("wrong-scope"));
             };

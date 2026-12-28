@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use stube_identity::clock::SystemClock;
 use stube_identity::tokens::app_passwords::{AppPasswords, NewAppPassword};
 use stube_sdk::db::sqlx::{self, Connection as _, PgConnection};
+use stube_sdk::events::NewEvent;
 use stube_testkit::media::{heic_with_exif, tiff};
 use uuid::Uuid;
 
@@ -140,6 +141,78 @@ impl World {
         sqlx::raw_sql(statements).execute(&mut admin).await.unwrap();
     }
 
+    /// Runs the place recovery, as the first start after the update does, and answers how many
+    /// events it published. An existing household gets a new run when its module is turned on.
+    async fn recover_places(&self) -> i64 {
+        let mut admin = self.admin().await;
+        let generation = "SELECT coalesce(max(backfill_generation), 0) FROM core.event_lanes \
+             WHERE subscriber = $1 AND backfill_state = 'none'";
+        let lane = stube_files::place_recovery::SUBSCRIBER;
+        let events = "SELECT count(*) FROM core.events WHERE type = 'dev.stube.files.file.moved'";
+        let before: i64 = sqlx::query_scalar(generation)
+            .bind(lane)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        let known: i64 = sqlx::query_scalar(events)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        let home = format!("stube:core:household:{}", self.f.home.uuid());
+        let on = "dev.stube.core.module.enabled";
+        let on = NewEvent::new(on, home.parse().unwrap(), r#"{"module":"files"}"#);
+        let mut tx = self.f.db().instance_tx().await.unwrap();
+        stube_jobs::events::publish_instance(&mut tx, self.f.home, on)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let started = Instant::now();
+        loop {
+            let now: i64 = sqlx::query_scalar(generation)
+                .bind(lane)
+                .fetch_one(&mut admin)
+                .await
+                .unwrap();
+            if now > before {
+                break;
+            }
+            assert!(started.elapsed() < DEADLINE, "the recovery did not run");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let now: i64 = sqlx::query_scalar(events)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        now - known
+    }
+
+    /// What a person or a sync client sees of the file `id`, the feeds, and how many jobs ran
+    /// other than those that only compare stored paths and names.
+    async fn seen(&self, id: &str, path: &str) -> Vec<Value> {
+        let get = |path: &str| {
+            let read = self.f.rest(&self.owner, "GET", path, None);
+            assert_eq!(read.status, 200, "{path}: {}", read.text);
+            read.body
+        };
+        let depth = [("Depth", "0".to_owned())];
+        let work: Vec<String> = sqlx::query_scalar(
+            "SELECT kind || count(*) FROM core.jobs WHERE kind NOT LIKE 'core.%' \
+               AND kind NOT IN ('photos.pair', 'photos.curation-check', 'music.album-refresh') \
+             GROUP BY kind ORDER BY kind",
+        )
+        .fetch_all(&mut self.admin().await)
+        .await
+        .unwrap();
+        vec![
+            get(&node(id)),
+            get(&format!("/api/files/v1/files/{}/versions", local(id))),
+            get("/api/v1/activity"),
+            get("/api/v1/notifications"),
+            json!(self.dav("PROPFIND", path, &depth, b"").text),
+            json!(work),
+        ]
+    }
+
     /// The module's own ID of the file `name`, trashed or not.
     async fn row(&self, name: &str) -> Option<Uuid> {
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -150,6 +223,41 @@ impl World {
         .fetch_optional(&mut self.admin().await)
         .await
         .unwrap()
+    }
+
+    async fn live(&self, name: &str) -> bool {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT trashed_at IS NULL FROM {} WHERE file_name = $1",
+            self.table
+        )))
+        .bind(name)
+        .fetch_one(&mut self.admin().await)
+        .await
+        .unwrap()
+    }
+
+    /// Waits until every event is delivered and no job is left.
+    async fn settled(&self) {
+        let started = Instant::now();
+        let mut admin = self.admin().await;
+        loop {
+            let busy: Vec<String> = sqlx::query_scalar(
+                "SELECT subscriber FROM core.event_lanes WHERE position < target \
+                 UNION ALL SELECT kind FROM core.jobs WHERE run_at < now() + interval '2 seconds' \
+                   AND state::text IN ('scheduled', 'pending', 'running') \
+                 UNION ALL SELECT subscriber FROM core.event_subscriptions \
+                  WHERE scanned < (SELECT max(position) FROM core.events) \
+                 UNION ALL SELECT type FROM core.events WHERE position IS NULL",
+            )
+            .fetch_all(&mut admin)
+            .await
+            .unwrap();
+            if busy.is_empty() {
+                return;
+            }
+            assert!(started.elapsed() < DEADLINE, "still busy: {busy:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     async fn gone(&self, name: &str) {
@@ -262,12 +370,15 @@ async fn follows_every_way(w: &World, name: impl Fn(&str) -> String, body: &[u8]
 }
 
 /// Files once named no old path. Such an event stops nothing, and what lies under the old path
-/// by then is not mistaken for what the folder holds.
+/// by then is not mistaken for what the folder holds. The place recovery then corrects the
+/// paths, and nobody notices anything else.
 async fn passes_over_an_old_event(w: &World, name: impl Fn(&str) -> String, body: &[u8]) {
-    let (one, two, three) = (name("one"), name("two"), name("three"));
+    let [one, two, three, four] = ["one", "two", "three", "four"].map(name);
     let trips = w.folder(&w.home, "Trips");
-    w.put(&format!("Trips/{one}"), body);
-    w.known("Trips", &one, "uploaded").await;
+    for name in [&one, &four] {
+        w.put(&format!("Trips/{name}"), body);
+        w.known("Trips", name, "uploaded").await;
+    }
     let before = w.row(&one).await;
     w.without_old_paths().await;
 
@@ -283,6 +394,21 @@ async fn passes_over_an_old_event(w: &World, name: impl Fn(&str) -> String, body
     w.gone(&two).await;
     assert!(before.is_some());
     assert_eq!(w.row(&one).await, before, "the file is still in Files");
+
+    let path = format!("Travel/{one}");
+    let id = w.child(&trips, &one);
+    let trashed = w.child(&trips, &four);
+    w.call("DELETE", &node(&trashed), json!({}), 204);
+    w.settled().await;
+    let seen = w.seen(&id, &path).await;
+    assert_eq!(w.recover_places().await, 1);
+    w.known("Travel", &one, "announced again").await;
+    w.settled().await;
+    assert_eq!(w.row(&one).await, before);
+    assert!(!w.live(&four).await, "it stays in the trash");
+    for (now, before) in w.seen(&id, &path).await.iter().zip(&seen) {
+        assert_eq!(now, before);
+    }
 }
 
 fn photo(name: &str) -> String {

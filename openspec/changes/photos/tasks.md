@@ -261,4 +261,5 @@ A person who asks guests for files keeps the caption, time and place of their ow
 
 - [x] Follow a restore to another place and pass over folder events without `old_path`; prove with `lifecycle::tests::restore_elsewhere_updates_the_place_without_extract` and `ingest::tests::a_folder_rename_without_its_old_path_is_passed_over`.
 - [x] Keep a photo hidden while its own file is in the trash, whatever a folder at its former path does, and leave what members set alone; prove with `lifecycle::tests::a_folder_restore_shows_no_photo_whose_file_was_trashed_after_it` and `a_folder_restore_leaves_archived_and_hidden_photos_alone`.
+- [x] Take a repeated place as a path change only, and show a photo that another folder's trash hid; prove with `lifecycle::tests::a_repeated_place_changes_the_path_and_nothing_else` and `a_live_file_shows_a_photo_another_folder_hid`.
 - [x] Delete by file ID only, not by folder path; prove with `files_folder_moves::photos_passes_over_an_old_event`.

@@ -176,6 +176,27 @@ Folder event data SHALL contain `id`, `space`, `parent`, `name`, `path`, `origin
 - **WHEN** folder `Trips` is renamed to `Travel`
 - **THEN** `dev.stube.files.folder.updated` carries `changed: ["name"]`, `name: "Travel"`, `path` ending in `Travel` and `old_path` ending in `Trips`
 
+#### Scenario: Stored paths corrected once
+
+- **WHEN** a household has files below a folder that was renamed before folder events carried `old_path`
+- **THEN** Files publishes `dev.stube.files.file.moved` once for each live file below it, with the current `path`, an empty `changed`, no `old_path` and the version the file already has
+- **AND** the file's `ETag`, dates, history and sharing stay the same, and the activity list and the notifications gain no entry
+
+#### Scenario: Trash during the correction
+
+- **WHEN** a file is trashed, moved or deleted while its path is being published
+- **THEN** the event of that change is delivered last, and a file that was already in the trash gets no `moved` event
+
+#### Scenario: Older change still open during the correction
+
+- **WHEN** a transaction that began before the correction renames a folder after the correction has started
+- **THEN** the correction waits for it and publishes the path after the rename
+
+#### Scenario: Mount scan during the correction
+
+- **WHEN** a mount scan runs while the paths of files on that mount are being published
+- **THEN** neither waits for a lock of the other
+
 #### Scenario: Private folder event stays private
 
 - **WHEN** member A moves a folder inside A's private home and member B listens for `dev.stube.files.folder.*`

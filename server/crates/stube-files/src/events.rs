@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Value};
 use stube_sdk::db::sqlx;
-use stube_sdk::events::{EventType, NewEvent};
+use stube_sdk::events::{EventEnvelope, EventType, NewEvent};
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{ChangeKind, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal, Problem};
 use uuid::Uuid;
@@ -366,6 +366,14 @@ pub(crate) async fn home_account(
     .await
     .map_err(|e| Problem::internal(&e))?;
     Ok(account.flatten())
+}
+
+/// Whether `event` only repeats where a file is, as [`crate::place_recovery`] publishes it. A
+/// move names what changed or where the file was.
+pub(crate) fn repeats_place(event: &EventEnvelope) -> bool {
+    event.type_ == FILE_MOVED
+        && event.data.get("old_path").is_none()
+        && event.data["changed"].as_array().is_some_and(Vec::is_empty)
 }
 
 /// A node whose chain has no root, which the schema forbids.
