@@ -2331,6 +2331,148 @@ class ContactFields {
   };
 }
 
+/// What an import did, or in a preview would do.
+class ContactImport {
+  const ContactImport({
+    required this.book,
+    required this.counts,
+    required this.different,
+    required this.dryRun,
+    required this.filled,
+    required this.leftOut,
+  });
+
+  factory ContactImport.fromJson(Map<String, dynamic> json) => ContactImport(
+    book: json['book'] as String,
+    counts: ContactImportCounts.fromJson(
+      json['counts'] as Map<String, dynamic>,
+    ),
+    different: (json['different'] as List<dynamic>)
+        .map((item) => ContactImportNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    dryRun: json['dry_run'] as bool,
+    filled: (json['filled'] as List<dynamic>)
+        .map((item) => ContactImportNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    leftOut: (json['left_out'] as List<dynamic>)
+        .map((item) => ContactImportNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final String book;
+  final ContactImportCounts counts;
+  final List<ContactImportNote> different;
+  final bool dryRun;
+  final List<ContactImportNote> filled;
+  final List<ContactImportNote> leftOut;
+  Map<String, dynamic> toJson() => {
+    'book': book,
+    'counts': counts.toJson(),
+    'different': different.map((item) => item.toJson()).toList(),
+    'dry_run': dryRun,
+    'filled': filled.map((item) => item.toJson()).toList(),
+    'left_out': leftOut.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// How many contacts of the file each thing happened to, or would happen to in a preview.
+class ContactImportCounts {
+  const ContactImportCounts({
+    required this.added,
+    required this.converted,
+    required this.filled,
+    required this.kept,
+    required this.leftOut,
+    required this.replaced,
+    required this.unchanged,
+  });
+
+  factory ContactImportCounts.fromJson(Map<String, dynamic> json) =>
+      ContactImportCounts(
+        added: json['added'] as int,
+        converted: json['converted'] as int,
+        filled: json['filled'] as int,
+        kept: json['kept'] as int,
+        leftOut: json['left_out'] as int,
+        replaced: json['replaced'] as int,
+        unchanged: json['unchanged'] as int,
+      );
+
+  final int added;
+  final int converted;
+  final int filled;
+  final int kept;
+  final int leftOut;
+  final int replaced;
+  final int unchanged;
+  Map<String, dynamic> toJson() => {
+    'added': added,
+    'converted': converted,
+    'filled': filled,
+    'kept': kept,
+    'left_out': leftOut,
+    'replaced': replaced,
+    'unchanged': unchanged,
+  };
+}
+
+/// One contact of the file.
+class ContactImportNote {
+  const ContactImportNote({
+    required this.line,
+    required this.name,
+    required this.reason,
+  });
+
+  factory ContactImportNote.fromJson(Map<String, dynamic> json) =>
+      ContactImportNote(
+        line: json['line'] as int,
+        name: json['name'] as String,
+        reason: ContactImportReason.fromJson(json['reason'] as String),
+      );
+
+  final int line;
+  final String name;
+  final ContactImportReason reason;
+  Map<String, dynamic> toJson() => {
+    'line': line,
+    'name': name,
+    'reason': reason.toJson(),
+  };
+}
+
+/// Why a contact of the file is named in the report.
+enum ContactImportReason {
+  tooLarge('too_large'),
+  tooManyLines('too_many_lines'),
+  unfinished('unfinished'),
+  nested('nested'),
+  version('version'),
+  characters('characters'),
+  noName('no_name'),
+  unreadable('unreadable'),
+  repeated('repeated'),
+  fromName('from_name'),
+  fromCompany('from_company'),
+  fromEmail('from_email'),
+  fromPhone('from_phone'),
+  different('different');
+
+  const ContactImportReason(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static ContactImportReason fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown ContactImportReason: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// Where a contact goes.
 class ContactMove {
   const ContactMove({required this.to});

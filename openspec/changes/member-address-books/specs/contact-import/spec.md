@@ -70,8 +70,24 @@ chooses to replace them.
 
 #### Scenario: Connection lost
 
-- **WHEN** the connection drops and the request is repeated with the same `Idempotency-Key`
-- **THEN** the report of the first import is returned and each contact exists once
+- **WHEN** the connection drops and the request is repeated, with the same `Idempotency-Key` or without one
+- **THEN** it succeeds, each contact exists once, and the report counts those of the first import as already there
+- **AND** the route ignores the key, because the gateway would have to read the file for it before the book is checked
+
+#### Scenario: Access ends on the way
+
+- **WHEN** a member becomes a guest or leaves while their file for the household's book arrives
+- **THEN** the answer is 404 `urn:stube:problem:not-found` and nothing is stored
+
+#### Scenario: Two imports at once
+
+- **WHEN** the same file is imported twice at the same time into one book
+- **THEN** both succeed and each contact exists once
+
+#### Scenario: Server is busy
+
+- **WHEN** the server already holds as many files as it takes at a time
+- **THEN** the answer is 429 `urn:stube:problem:rate-limited` with `Retry-After`, and the file is not read
 
 #### Scenario: Book would be too full
 
@@ -87,6 +103,11 @@ chooses to replace them.
 
 - **WHEN** an assistant that holds a standing approval for `contacts:write`, attended or not, imports a file
 - **THEN** the call waits for the person's confirmation, which names the target book, and without it nothing is stored
+
+#### Scenario: Question about a file that could not be checked
+
+- **WHEN** an assistant asks to replace contacts that differ, and the file cannot be compared with the book, for example because the server is busy
+- **THEN** the question still says that contacts that differ are replaced, and that the file could not be checked
 
 ### Requirement: Take a book out
 

@@ -8,6 +8,7 @@ mod books;
 mod dav;
 mod details;
 mod export;
+mod import;
 mod photo;
 mod storage;
 mod summaries;

@@ -26,6 +26,7 @@ futures-util = { workspace = true, default-features = false, features = ["std"] 
 http.workspace = true
 stube-sdk.workspace = true
 stube-web-embed.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 sqlx = { workspace = true, features = ["json", "postgres", "uuid"] }
 unicode-normalization.workspace = true
 utoipa.workspace = true
