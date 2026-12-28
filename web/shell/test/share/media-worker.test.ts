@@ -72,7 +72,7 @@ function worker(
   /** What the worker answers `request` with; `undefined` where it leaves it alone. */
   async function request(
     url: string,
-    init: { method?: string; range?: string } = {},
+    init: { method?: string; range?: string; destination?: string } = {},
   ) {
     let answered: Promise<Response> | undefined;
     const signal = new AbortController().signal;
@@ -80,6 +80,7 @@ function worker(
       request: {
         url,
         method: init.method ?? "GET",
+        destination: init.destination ?? "video",
         headers: new Headers(init.range ? { range: init.range } : {}),
         signal,
       },
@@ -111,6 +112,28 @@ describe("media worker", () => {
       (await request(ADDRESS, { method: "POST" })).response,
     ).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  /** Not a tab, a frame or a script: nothing shows the file as a page of this origin. */
+  it("answers_only_a_media_element", async () => {
+    const { request, fetch } = worker([page(NONCE, () => "tok")]);
+    for (const destination of [
+      "",
+      "document",
+      "iframe",
+      "embed",
+      "object",
+      "script",
+      "image",
+    ])
+      expect(
+        (await request(ADDRESS, { destination })).response,
+        destination,
+      ).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(
+      (await request(ADDRESS, { destination: "audio" })).response?.status,
+    ).toBe(206);
   });
 
   it("asks_the_content_route_with_the_pages_token_and_range", async () => {

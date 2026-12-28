@@ -138,7 +138,7 @@ In browsers that support it, the share page SHALL play audio and video through a
 
 #### Scenario: Only the one address
 
-- **WHEN** the worker sees any request other than a GET of its media address under `/s/`
+- **WHEN** the worker sees any request other than a video or audio element's GET of its media address under `/s/`, a tab or a script asking for that address included
 - **THEN** it does not answer it
 
 #### Scenario: The answer is the content route's

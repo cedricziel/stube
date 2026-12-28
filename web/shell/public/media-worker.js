@@ -1,6 +1,6 @@
 // The share page's media worker (design D27), served from `/s/media-worker.js`, so its scope is
 // `/s/`. A media element cannot send a link's token; this adds it to the element's own range
-// requests. It answers one address, holds nothing between requests and stores nothing: every
+// requests. It answers one address, to a media element only, holds nothing between requests and stores nothing: every
 // request asks the page that owns the address for the token.
 
 // `media/<the page's nonce>/<file id>` under the scope.
@@ -31,6 +31,9 @@ worker.addEventListener("activate", (event) => {
 worker.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
+  // Only a media element: a tab or a frame would show the stored file as a page of this origin.
+  if (request.destination !== "video" && request.destination !== "audio")
+    return;
   const url = new URL(request.url);
   if (url.origin !== worker.location.origin || url.search) return;
   const [, nonce, file] = ADDRESS.exec(url.pathname) ?? [];

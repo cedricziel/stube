@@ -11,7 +11,21 @@ const file = (name: string): Buffer =>
 const FILE = "0190aa00-0000-7000-8000-000000000001";
 /** Larger than anything a page should hold; its bytes are made as they are asked for. */
 const SIZE = 150 * 1024 * 1024;
-const CHUNK = Buffer.alloc(64 * 1024, 7);
+const CHUNK = Buffer.alloc(64 * 1024, 128);
+/** The start of a WAV file of that size: 8 kHz mono silence, which a media element can seek. */
+const HEAD = Buffer.alloc(44);
+HEAD.write("RIFF", 0);
+HEAD.writeUInt32LE(SIZE - 8, 4);
+HEAD.write("WAVEfmt ", 8);
+HEAD.writeUInt32LE(16, 16);
+HEAD.writeUInt16LE(1, 20);
+HEAD.writeUInt16LE(1, 22);
+HEAD.writeUInt32LE(8000, 24);
+HEAD.writeUInt32LE(8000, 28);
+HEAD.writeUInt16LE(1, 32);
+HEAD.writeUInt16LE(8, 34);
+HEAD.write("data", 36);
+HEAD.writeUInt32LE(SIZE - 44, 40);
 
 interface Served {
   readonly authorization: string | undefined;
@@ -74,7 +88,7 @@ beforeAll(async () => {
     const start = Number(range?.[1] ?? 0);
     const end = range?.[2] ? Number(range[2]) : SIZE - 1;
     response.writeHead(range ? 206 : 200, {
-      "content-type": "video/mp4",
+      "content-type": "audio/wav",
       "content-length": end - start + 1,
       "content-security-policy": "sandbox",
       ...(range
@@ -84,6 +98,11 @@ beforeAll(async () => {
         : {}),
     });
     let left = end - start + 1;
+    if (start < HEAD.length) {
+      const part = HEAD.subarray(start, Math.min(end + 1, HEAD.length));
+      left -= part.length;
+      response.write(part);
+    }
     const pump = () => {
       while (left > 0) {
         const part = CHUNK.subarray(0, Math.min(left, CHUNK.length));
@@ -118,12 +137,23 @@ async function open(context: BrowserContext, name: string) {
   return page;
 }
 
-/** Asks for `range` of the page's recording; the status, range, policy and length. */
-const ask = (range: string) => `(async () => {
-  const got = await fetch(window.address, { headers: { range: "${range}" } });
-  const body = await got.arrayBuffer();
-  return [got.status, got.headers.get("content-range"), got.headers.get("content-security-policy"), body.byteLength];
+/** Plays the page's recording in an audio element and seeks to `part` of its length. */
+const play = (part: number) => `(async () => {
+  const audio = document.createElement("audio");
+  audio.preload = "auto";
+  const next = (name) => new Promise((done, failed) => {
+    audio.addEventListener(name, done, { once: true });
+    audio.addEventListener("error", () => failed(new Error("did not load")), { once: true });
+  });
+  audio.src = window.address;
+  document.body.append(audio);
+  await next("loadedmetadata");
+  audio.currentTime = audio.duration * ${String(part)};
+  await next("seeked");
 })()`;
+
+const startOf = (range: string | undefined): number =>
+  Number(/^bytes=(\d+)-/.exec(range ?? "")?.[1] ?? -1);
 
 describe("media worker in a browser", () => {
   it(
@@ -135,18 +165,17 @@ describe("media worker in a browser", () => {
       const two = await open(context, "two");
       served.length = 0;
 
-      expect(await one.evaluate(ask("bytes=140000000-140000009"))).toEqual([
-        206,
-        `bytes 140000000-140000009/${String(SIZE)}`,
-        "sandbox",
-        10,
-      ]);
-      await two.evaluate(ask("bytes=0-9"));
+      await one.evaluate(play(0.9));
+      expect(new Set(served.map((s) => s.authorization))).toEqual(
+        new Set(["Bearer token-one"]),
+      );
+      expect(served.some((s) => startOf(s.range) > SIZE * 0.8)).toBe(true);
 
-      expect(served.map((s) => [s.authorization, s.range])).toEqual([
-        ["Bearer token-one", "bytes=140000000-140000009"],
-        ["Bearer token-two", "bytes=0-9"],
-      ]);
+      served.length = 0;
+      await two.evaluate(play(0.5));
+      expect(new Set(served.map((s) => s.authorization))).toEqual(
+        new Set(["Bearer token-two"]),
+      );
       await context.close();
     },
   );
@@ -159,19 +188,41 @@ describe("media worker in a browser", () => {
       const page = await open(context, "one");
       served.length = 0;
 
-      await page.evaluate(`(async () => {
-        const stop = new AbortController();
-        const got = await fetch(window.address, { headers: { range: "bytes=0-" }, signal: stop.signal });
-        await got.body.getReader().read();
-        stop.abort();
+      await page.evaluate(play(0.5));
+      await page.evaluate(`(() => {
+        const audio = document.querySelector("audio");
+        audio.removeAttribute("src");
+        audio.load();
       })()`);
 
       await vi.waitFor(
         () => {
-          expect(served[0]?.closedEarly).toBe(true);
+          expect(served.length).toBeGreaterThan(0);
+          expect(served.every((s) => s.closedEarly)).toBe(true);
         },
         { timeout: 20_000 },
       );
+      await context.close();
+    },
+  );
+
+  it(
+    "a_tab_or_a_script_opening_the_address_gets_nothing",
+    { timeout: 60_000 },
+    async () => {
+      const context = await browser.newContext();
+      const page = await open(context, "one");
+      served.length = 0;
+
+      expect(
+        await page.evaluate("fetch(window.address).then((got) => got.status)"),
+      ).toBe(404);
+      const tab = await context.newPage();
+      const address = await page.evaluate<string>(
+        "new URL(window.address, location.href).href",
+      );
+      expect((await tab.goto(address))?.status()).toBe(404);
+      expect(served).toEqual([]);
       await context.close();
     },
   );
@@ -194,12 +245,9 @@ describe("media worker in a browser", () => {
           .map((r) => new URL(r.scope).pathname + " " + new URL(r.active.scriptURL).pathname)
           .sort())()`);
       expect(workers).toEqual(["/ /sw.js", "/s/ /s/media-worker.js"]);
-      expect(await share.evaluate(ask("bytes=0-9"))).toEqual([
-        206,
-        `bytes 0-9/${String(SIZE)}`,
-        "sandbox",
-        10,
-      ]);
+      served.length = 0;
+      await share.evaluate(play(0.5));
+      expect(served[0]?.authorization).toBe("Bearer token-one");
       await context.close();
     },
   );
