@@ -754,6 +754,45 @@ async fn toggle_folder(
     Ok(())
 }
 
+/// Hides the photo of a trashed file, or shows it again; `by_folder` limits that to a photo
+/// that a folder's trash hid.
+async fn toggle_file(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    event: &EventEnvelope,
+    trashed: bool,
+    by_folder: bool,
+) -> Result<(), ErrorCode> {
+    let changed: Vec<(Uuid, i64, bool)> = sqlx::query_as(
+        "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
+         trashed_by_folder = NULL, revision = revision + 1, updated_at = now() \
+         WHERE household_id = $1 AND file_id = $2 \
+           AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
+           AND (NOT $4 OR trashed_by_folder IS NOT NULL) \
+         RETURNING id, content_version, state = 'pending'",
+    )
+    .bind(tx.household())
+    .bind(event.subject.uuid())
+    .bind(trashed)
+    .bind(by_folder)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    let seeds: Vec<Uuid> = changed.iter().map(|(asset, _, _)| *asset).collect();
+    if by_folder && seeds.is_empty() {
+        return Ok(());
+    }
+    if trashed {
+        hand_over(ctx, tx, &seeds).await?;
+    }
+    crate::search::settle_toggled(ctx, tx, event.subject.uuid(), trashed, &seeds).await?;
+    enqueue_restored(ctx, tx, changed, trashed).await?;
+    if !seeds.is_empty() {
+        crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
+    }
+    Ok(())
+}
+
 /// Takes the mark of a folder's trash from the photo of a file that was trashed in another
 /// place: that folder only had the path Photos still stored, so its restore says nothing here.
 async fn forget_folder_trash(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), ErrorCode> {
@@ -779,34 +818,27 @@ async fn handle_lifecycle(
     event: &EventEnvelope,
 ) -> Result<(), ErrorCode> {
     match event.type_.as_str() {
-        FILE_UPDATED | FILE_MOVED => update_file(ctx, tx, event).await,
-        FILE_TRASHED | FILE_RESTORED => {
-            let trashed = event.type_ == FILE_TRASHED;
-            let changed: Vec<(Uuid, i64, bool)> = sqlx::query_as(
-                "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
-                 trashed_by_folder = NULL, revision = revision + 1, updated_at = now() \
-                 WHERE household_id = $1 AND file_id = $2 \
-                   AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
-                 RETURNING id, content_version, state = 'pending'",
-            )
-            .bind(tx.household())
-            .bind(event.subject.uuid())
-            .bind(trashed)
-            .fetch_all(tx.conn())
-            .await
-            .map_err(|error| storage_error(&error))?;
-            let seeds: Vec<Uuid> = changed.iter().map(|(asset, _, _)| *asset).collect();
-            if trashed {
-                forget_folder_trash(tx, event).await?;
-                hand_over(ctx, tx, &seeds).await?;
+        FILE_UPDATED => update_file(ctx, tx, event).await,
+        FILE_MOVED => {
+            // A file moves only while it is live, so a folder's trash hid its photo by mistake:
+            // another folder had the path Photos still kept for this one.
+            if event.data["live"] == true {
+                toggle_file(ctx, tx, event, false, true).await?;
             }
-            crate::search::settle_toggled(ctx, tx, event.subject.uuid(), trashed, &seeds).await?;
-            enqueue_restored(ctx, tx, changed, trashed).await?;
-            if !seeds.is_empty() {
-                crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
+            let repeated = event.data["changed"].as_array().is_some_and(Vec::is_empty);
+            if repeated && !place_changed(tx, event).await? {
+                return Ok(());
             }
+            update_file(ctx, tx, event).await
+        }
+        FILE_TRASHED => {
+            forget_folder_trash(tx, event).await?;
+            toggle_file(ctx, tx, event, true, false).await
+        }
+        FILE_RESTORED => {
+            toggle_file(ctx, tx, event, false, false).await?;
             // It may come back with another name or in another folder.
-            if !trashed && place_changed(tx, event).await? {
+            if place_changed(tx, event).await? {
                 update_file(ctx, tx, event).await?;
             }
             Ok(())

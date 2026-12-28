@@ -350,6 +350,74 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
+    /// Files repeats where a file is after folder changes Photos could not follow.
+    #[tokio::test]
+    async fn a_repeated_place_changes_the_path_and_nothing_else() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (live, live_file) = b.copy(db, "Trips").await;
+        let (trashed, trashed_file) = b.copy(db, "Trips").await;
+        b.mark(db, live).await;
+        b.hide(db, live).await;
+        let states = b.states(db).await;
+        b.tree.file(db, &trashed_file, FILE_TRASHED).await;
+        let album = b.in_album(db).await;
+        let row = async |asset: Uuid| -> serde_json::Value {
+            let mut tx = begin(db, b.tree.home).await;
+            sqlx::query_scalar(
+                "SELECT to_jsonb(a) - 'folder_path' - 'revision' - 'updated_at' \
+                 FROM m_photos.assets a WHERE id = $1",
+            )
+            .bind(asset)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+        };
+        let before = (row(live).await, row(trashed).await);
+
+        for file in [&live_file, &trashed_file] {
+            let mut event = event_in_place(db, b.tree.home, file, FILE_MOVED).await;
+            let name = event.data["name"].as_str().unwrap().to_owned();
+            event.data["path"] = json!(format!("Travel/{name}"));
+            event.data["live"] = json!(true);
+            deliver(db, b.tree.handler.as_ref(), &event).await;
+            let revision = revision(db, b.tree.home, live).await;
+            deliver(db, b.tree.handler.as_ref(), &event).await;
+            assert_eq!(self::revision(db, b.tree.home, live).await, revision);
+        }
+
+        assert_eq!((row(live).await, row(trashed).await), before);
+        assert_eq!(b.states(db).await, states);
+        assert_eq!(b.in_album(db).await, album);
+        let mut tx = begin(db, b.tree.home).await;
+        let folders: Vec<String> =
+            sqlx::query_scalar("SELECT DISTINCT folder_path FROM m_photos.assets")
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(folders, ["Travel"]);
+    }
+
+    /// The trash of a folder hides what Photos knows below its path; a live file's own event
+    /// says when that was another folder's photo.
+    #[tokio::test]
+    async fn a_live_file_shows_a_photo_another_folder_hid() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let t = tree(db).await;
+        let (asset, file) = t.asset_at(db, "Trips").await;
+        t.folder(db, Uuid::now_v7(), "Trips", FOLDER_TRASHED).await;
+        assert!(!eligible(db, t.home, asset).await);
+
+        let mut event = event_in_place(db, t.home, &file, FILE_MOVED).await;
+        event.data["path"] = json!("Travel/beach.jpg");
+        event.data["live"] = json!(true);
+        deliver(db, t.handler.as_ref(), &event).await;
+
+        assert!(eligible(db, t.home, asset).await);
+    }
+
     /// A file can leave the trash under another name, in another folder.
     #[tokio::test]
     async fn restore_elsewhere_updates_the_place_without_extract() {
