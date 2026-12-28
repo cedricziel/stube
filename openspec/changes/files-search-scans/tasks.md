@@ -42,7 +42,7 @@ About 250 lines. Requires: files-search-scans group 2 ("A scan is found by a pri
 
 About 400 lines. Requires: files-search-scans group 3 ("A household turns reading off").
 
-- [ ] 5.1 `scan_text` in the folder listing and `POST /nodes/stat`, in one query a page, absent elsewhere; prove with `tests/nodes.rs::a_scan_says_whether_it_was_read`, `only_scans_carry_the_status` and `a_scan_the_caller_cannot_view_says_nothing`. Run `make api-client`.
-- [ ] 5.2 `files_list` returns the same value as REST and refuses the same people; prove with `parity::files_list_scan_status_matches_rest` and its denied variant.
-- [ ] 5.3 Details shows the sentence for each value; prove with `web/test/scan-status.test.ts` and the compact Files host test in `stube_module`. Update the guide.
+- [x] 5.1 `scan_text` in the folder listing and `POST /nodes/stat`, in one query a page, absent elsewhere; prove with `tests/nodes.rs::a_scan_says_whether_it_was_read`, `only_scans_carry_the_status` and `a_scan_the_caller_cannot_view_says_nothing`. Run `make api-client`.
+- [x] 5.2 `files_list` returns the same value as REST and refuses the same people; prove through the real server with `files_scan_search::files_list_scan_status_matches_rest` and `files_list_scan_status_denied_matches_rest`.
+- [ ] 5.3 Details shows the sentence for each value; prove with `web/test/scan-status.test.ts` and the compact Files host test `files_details_say_how_a_scan_was_read_on_a_phone` in `stube_module`. Update the guide.
 - [ ] 5.4 Run the focused checks, `make check-dart-visuals` if Dart visuals changed, and the `verify` skill; every applicable required CI check passes. Record the search for a synthetic scan on the web and in Hub in #1831.

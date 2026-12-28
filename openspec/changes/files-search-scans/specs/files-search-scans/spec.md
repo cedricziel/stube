@@ -132,7 +132,7 @@ Files SHALL offer the household setting `read_scans`, on by default, to people w
 
 ### Requirement: A person sees whether a scan was read
 
-For a live managed PDF without a text layer, the folder listing, `POST /nodes/stat` and `files_list` SHALL return `scan_text` as `waiting`, `read`, `partial`, `no-words`, `failed` or `off`, and Details SHALL say it in words. Other items SHALL NOT carry the field. The value SHALL NOT contain recognized text or an error message.
+For a live managed PDF without a text layer, the folder listing, `POST /nodes/stat` and `files_list` SHALL return `scan_text` as `waiting`, `read`, `partial`, `no-words`, `failed` or `off`, and Details SHALL say it in words. Other items, an encrypted file, `GET /nodes/{id}` and every answer to a share link's bearer SHALL NOT carry the field. The value SHALL NOT contain recognized text or an error message.
 
 #### Scenario: The same status in REST and MCP
 
@@ -148,3 +148,13 @@ For a live managed PDF without a text layer, the folder listing, `POST /nodes/st
 
 - **WHEN** a person without `view` on the scan lists the folder or asks for its status
 - **THEN** the listing leaves it out, `POST /nodes/stat` names it in `not_found`, and neither returns `scan_text`
+
+#### Scenario: A view link
+
+- **WHEN** a person opens a folder with a scan through a view link
+- **THEN** the scan is listed without `scan_text`
+
+#### Scenario: Reading was just turned off
+
+- **WHEN** an admin turns reading off and the words are not erased yet
+- **THEN** every scan already says `off`
