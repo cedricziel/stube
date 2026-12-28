@@ -66,6 +66,9 @@ impl Walk {
     async fn next(&mut self) -> Result<Vec<String>, Problem> {
         let mut store = Store::open(&self.ctx, &self.principal, false).await?;
         let place = store.named(&self.calendar)?;
+        store
+            .still(&self.ctx, &self.principal, place, "view")
+            .await?;
         let rows: Vec<(Uuid, String)> = sqlx::query_as(
             "SELECT id,payload FROM (
                SELECT id,payload,

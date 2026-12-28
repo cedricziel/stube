@@ -16,7 +16,12 @@ mod parity;
 use household::{MARCH, callers, demote, enabled, occurrences, shared_id};
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
-use std::fs;
+use std::{
+    fs,
+    io::{Read as _, Write as _},
+    net::TcpStream,
+    time::Duration,
+};
 use stube_sdk::db::sqlx;
 use uuid::Uuid;
 
@@ -228,5 +233,46 @@ async fn foreign_calendar_cannot_be_saved() {
     demote(&f, guest).await;
     assert_eq!(save(&f, &member(guest), &shared_id(&f)).status, 403);
     assert_eq!(resolve(&member(guest), &shared_id(&f))["items"], json!([]));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_breaks_off_when_access_ends() {
+    let f = enabled().await;
+    let shared = shared_id(&f);
+    let member = f.new_member().await;
+    let token = f.token_for(member, "user", "core:read calendar:read", "/api");
+    // More than the buffers between the server and a reader that waits.
+    f.admin_sql(&[
+        "INSERT INTO m_calendar.events (household_id,id,href,uid,etag,payload) \
+         SELECT household_id,gen_random_uuid(),n||'.ics','u-'||n,gen_random_uuid(), \
+                E'BEGIN:VCALENDAR\\r\\nBEGIN:VEVENT\\r\\nX-A:'||repeat('x',1000000) \
+                ||E'\\r\\nEND:VEVENT\\r\\nEND:VCALENDAR\\r\\n' \
+         FROM m_calendar.calendars, generate_series(1,100) n WHERE account_id IS NULL",
+    ])
+    .await;
+    let mut stream = TcpStream::connect(&f.addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    write!(
+        stream,
+        "GET {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n",
+        path(&shared, "export"),
+        f.addr
+    )
+    .unwrap();
+    // The first events are here, so the walk through them has begun.
+    let mut start = vec![0; 100_000];
+    stream.read_exact(&mut start).unwrap();
+    assert!(start.starts_with(b"HTTP/1.1 200"));
+    demote(&f, member).await;
+    let mut rest = Vec::new();
+    // It may also end in an error, which is as clear to a browser.
+    let _ = stream.read_to_end(&mut rest);
+    assert!(rest.len() < 90_000_000, "{}", rest.len());
+    let end = String::from_utf8_lossy(&rest[rest.len().saturating_sub(100)..]);
+    assert!(!end.contains("END:VCALENDAR"), "{end}");
+    assert!(!end.ends_with("\r\n0\r\n\r\n"), "{end}");
     f.stop().await;
 }
