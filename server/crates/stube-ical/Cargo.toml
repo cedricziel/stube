@@ -12,6 +12,7 @@ publish.workspace = true
 kind = "helper"
 
 [dependencies]
+blake3.workspace = true
 calcard-next = { workspace = true, default-features = false }
 jiff.workspace = true
 stube-content-lines.workspace = true

@@ -5576,6 +5576,7 @@ dependencies = [
 name = "stube-ical"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "calcard-next",
  "jiff 1.1.1",
  "stube-content-lines",
