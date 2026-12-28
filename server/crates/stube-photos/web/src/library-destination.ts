@@ -1,0 +1,102 @@
+/**
+ * The private folders an exported library goes to (change `photos-library-import`, design D8).
+ * Files itself refuses a create when anyone but the owner can see its place.
+ */
+import { type ApiAccess, ProblemError } from "@stube/sdk";
+import { send } from "@stube/upload";
+import { NAME_CONFLICT } from "./upload-destination.ts";
+
+const FOLDER = "Imported library";
+const NAMES = 50;
+
+/** A folder and the content hash of each file in it, by `nameKey`. */
+export interface Folder {
+  readonly id: string;
+  readonly names: Map<string, string | null>;
+}
+
+/** The place can be seen by someone else, so nothing goes there. */
+export class NotPrivate extends Error {}
+
+const uuid = (id: string): string => id.slice(id.lastIndexOf(":") + 1);
+
+/** Files compares names without case. */
+export const nameKey = (name: string): string => name.normalize().toLowerCase();
+
+/** `name` as Files takes it, with room for a piece of the hash and `.xmp`. */
+export function fileName(name: string): string {
+  const clean = name
+    .normalize()
+    .replace(/[\\/\p{Cc}]/gu, "_")
+    .trim();
+  const dot = clean.lastIndexOf(".");
+  const extension = dot > 0 ? clean.slice(dot).slice(0, 20) : "";
+  let stem = dot > 0 ? clean.slice(0, dot) : clean;
+  const size = (): number => new TextEncoder().encode(stem + extension).length;
+  while (size() > 235) stem = Array.from(stem).slice(0, -1).join("");
+  return stem + extension === "" || /^\.+$/.test(stem + extension) ? "Unnamed" : stem + extension;
+}
+
+/** Whether only the person can see `folder`. An older server cannot say, which counts as no. */
+async function isPrivate(api: ApiAccess, folder: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await send(api, `/api/files/v1/nodes/${uuid(folder)}?private_home_only=true`, {
+      signal,
+      cache: "no-store",
+    });
+    return response.headers.get("stube-private-home") === "true";
+  } catch (error) {
+    if (error instanceof ProblemError && (error.status === 403 || error.status === 404)) return false;
+    throw error;
+  }
+}
+
+export async function listNames(
+  api: ApiAccess,
+  folder: string,
+  signal: AbortSignal,
+): Promise<Map<string, string | null>> {
+  const names = new Map<string, string | null>();
+  let cursor: string | null = null;
+  do {
+    const query = new URLSearchParams({ sort: "name", order: "asc" });
+    if (cursor) query.set("cursor", cursor);
+    const page = (await (
+      await send(api, `/api/files/v1/folders/${uuid(folder)}/children?${query.toString()}`, { signal })
+    ).json()) as {
+      items: readonly { name: string; blake3?: string | null }[];
+      next_cursor?: string | null;
+    };
+    for (const item of page.items) names.set(nameKey(item.name), item.blake3 ?? null);
+    cursor = page.next_cursor ?? null;
+  } while (cursor);
+  return names;
+}
+
+/** The first of `name`, `name (2)` and so on that is new or is a folder only the person can see. */
+export async function privateFolder(
+  api: ApiAccess,
+  parent: string,
+  name: string,
+  create: (path: string, body: object, signal: AbortSignal) => Promise<Response>,
+  signal: AbortSignal,
+): Promise<Folder> {
+  for (let n = 1; n <= NAMES; n += 1) {
+    const tried = n === 1 ? name : `${name} (${String(n)})`;
+    try {
+      const response = await create("/api/files/v1/folders", { parent, name: tried, private_home_only: true }, signal);
+      const { id } = (await response.json()) as { id: string };
+      return { id, names: new Map() };
+    } catch (error) {
+      if (!(error instanceof ProblemError)) throw error;
+      if (error.status === 403) throw new NotPrivate();
+      const existing = error.extensions["existing"];
+      if (error.type !== NAME_CONFLICT || typeof existing !== "string") throw error;
+      if (existing.startsWith("stube:files:folder:") && (await isPrivate(api, existing, signal)))
+        return { id: existing, names: await listNames(api, existing, signal) };
+    }
+  }
+  throw new NotPrivate();
+}
+
+export const importFolder = FOLDER;

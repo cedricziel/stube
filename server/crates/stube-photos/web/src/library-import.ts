@@ -4,11 +4,20 @@
  * and fills the person's own albums. It lives in module scope, so it goes on when Photos is closed.
  */
 import { type ApiAccess, type ProgressState, ProblemError } from "@stube/sdk";
-import { blake3Hex, INSUFFICIENT_STORAGE, send, transient } from "@stube/upload";
-import { listEvery, LIST_PAGE, retriesWithSameKey } from "./albums.ts";
-import { type ExportAlbum, type ExportItem, type Line, readExport } from "./library-export.ts";
+import { appendAll, blake3Hex, INSUFFICIENT_STORAGE, send, startUpload, transient, uploadOffset } from "@stube/upload";
+import { addToAlbum, ADD_LIMIT, createAlbum, listEvery, LIST_PAGE, retriesWithSameKey } from "./albums.ts";
+import {
+  fileName,
+  type Folder,
+  importFolder,
+  listNames,
+  nameKey,
+  NotPrivate,
+  privateFolder,
+} from "./library-destination.ts";
+import { type Details, type ExportAlbum, type ExportItem, type Line, readExport, xmpFor } from "./library-export.ts";
 import { readSelection, TooManyEntries } from "./library-source.ts";
-import { homeRoot, inSessionHousehold } from "./upload-destination.ts";
+import { granted, homeRoot, inSessionHousehold, NAME_CONFLICT } from "./upload-destination.ts";
 
 export type Phase = "choose" | "reading" | "checking" | "ready" | "running" | "stopped" | "finished";
 type Outcome = "waiting" | "imported" | "known" | "copy" | "files" | "failed";
@@ -105,9 +114,16 @@ interface Album {
 
 const TASK = "photos-library-import";
 const PARALLEL = 3;
+const CHUNK = 8 * 1024 * 1024;
 const LOOKUP_MAX = 1000;
 const TRIES = 6;
+/** How long nothing new may appear in Photos before the albums are filled without the rest. */
+const QUIET = 3 * 60_000;
 const SWITCHED = "You switched to another account or household. Reload this page, then choose the export again.";
+const SHARED =
+  "Other people can see your home space or the import folder, so nothing more was imported. Stop sharing it in Files, then try again.";
+const LATE = "Imported, but not in Photos yet";
+
 /** Ends the run: going on would fail the same way or do harm. */
 class Halt extends Error {}
 /** The export's own file cannot be read; the others can. */
@@ -130,6 +146,7 @@ const isFull = (error: unknown): boolean => error instanceof ProblemError && err
 
 function why(error: unknown): string {
   if (error instanceof Halt || error instanceof Unreadable) return error.message;
+  if (error instanceof NotPrivate) return SHARED;
   if (error instanceof TooManyEntries) return "This selection has too many files. Choose fewer parts at a time.";
   if (!(error instanceof ProblemError)) return "The connection was lost";
   if (isFull(error)) return "Your Stube storage is full. Free up space, then continue.";
@@ -162,6 +179,9 @@ export class LibraryImport {
   #albums: Album[] = [];
   #lines: readonly Line[] = [];
   #assets = new Map<string, string>();
+  #folders = new Map<string, Promise<Folder>>();
+  /** One `Idempotency-Key` per request body, until its answer is known. */
+  readonly #keys = new Map<string, string>();
   #count = { done: 0, total: 0, fraction: null as number | null };
   #view: ImportView | null = null;
   readonly #listeners = new Set<() => void>();
@@ -265,6 +285,8 @@ export class LibraryImport {
     this.#albums = [];
     this.#lines = [];
     this.#assets.clear();
+    this.#folders.clear();
+    this.#keys.clear();
     this.#to("choose");
   }
 
@@ -384,6 +406,255 @@ export class LibraryImport {
         for (const row of same) if (!row.item.details && row.item.kind !== "other") row.note = null;
   }
 
+  /** Starts the import, or goes on with what is left. */
+  async start(): Promise<void> {
+    const host = this.#host;
+    if (!host || this.busy || !this.view.unfinished || this.#rows.length === 0) return;
+    const { api } = host;
+    const { signal } = (this.#controller = new AbortController());
+    for (const row of this.#rows) row.failure = null;
+    // They may have been shared or changed since.
+    this.#folders.clear();
+    this.#to("running");
+    try {
+      await this.#sameHome(api, signal);
+      for (const row of this.#rows)
+        if (!row.hash)
+          await this.#hash(row, signal).catch((error: unknown) => {
+            signal.throwIfAborted();
+            row.failure = why(error);
+          });
+      this.#group();
+      await this.#store(api, signal);
+      await this.#settle(api, signal);
+      for (const album of this.#albums) if (!album.filled) await this.#fill(api, album, signal);
+      this.#to("finished");
+    } catch (error) {
+      this.#to("stopped", signal.aborted ? null : why(await this.#reasonOf(api, error)));
+    }
+    for (const cb of this.#landed) cb();
+  }
+
+  /** After a switch the server refuses for reasons that say nothing; the switch does. */
+  async #reasonOf(api: ApiAccess, error: unknown): Promise<unknown> {
+    if (!(error instanceof ProblemError) && !(error instanceof NotPrivate)) return error;
+    return this.#sameHome(api, new AbortController().signal).then(
+      () => error,
+      (other: unknown) => (other instanceof Halt ? other : error),
+    );
+  }
+
+  async #store(api: ApiAccess, signal: AbortSignal): Promise<void> {
+    const left = this.#groups.filter((group) => !group.stored);
+    const size = (group: Group): number => group.rows[0]?.item.source.size ?? 0;
+    const total = left.reduce((sum, group) => sum + size(group), 0);
+    let done = 0;
+    const report = (): void => {
+      const sent = left.reduce((sum, group) => sum + (group.stored ? size(group) : group.sent), 0);
+      this.#progress(done, left.length, total === 0 ? 1 : sent / total);
+    };
+    report();
+    await this.#each(left, async (group) => {
+      const [first] = group.rows;
+      if (!first) return;
+      try {
+        await this.#storeOne(api, group, first.item, report, signal);
+        group.stored = true;
+        first.outcome = first.item.kind === "other" ? "files" : "imported";
+      } catch (error) {
+        signal.throwIfAborted();
+        // Another file would meet the same.
+        if (!(error instanceof ProblemError || error instanceof Unreadable) || isFull(error)) throw error;
+        const reason = await this.#reasonOf(api, error);
+        if (reason instanceof Halt) throw reason;
+        first.outcome = "failed";
+        first.failure = why(error);
+      }
+      done += 1;
+      report();
+    });
+  }
+
+  async #storeOne(
+    api: ApiAccess,
+    group: Group,
+    item: ExportItem,
+    report: () => void,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const details: Details | null = item.details ?? group.rows.find((row) => row.item.details)?.item.details ?? null;
+    const text = details && xmpFor(details);
+    const xmp = text ? new Blob([text]) : null;
+    const xmpHash = xmp ? await blake3Hex(xmp) : null;
+    const place = await this.#folder(api, item.folder, signal);
+    for (let again = false; ; again = true) {
+      const name = freeName(place, fileName(item.name), group.hash, xmpHash);
+      if (name === null) return;
+      // Taken at once, so that a transfer beside this one looks for another.
+      place.names.set(nameKey(name), group.hash);
+      try {
+        const blob = await this.#upload(api, group, () => this.#read(item, signal), report, signal);
+        await this.#sameHome(api, signal);
+        const file = {
+          parent: place.id,
+          on_conflict: "fail",
+          private_home_only: true,
+        };
+        if (xmp && xmpHash && !place.names.has(nameKey(`${name}.xmp`))) {
+          const beside = {
+            hash: xmpHash,
+            uploadKey: `"${crypto.randomUUID()}"`,
+            location: null,
+            sent: 0,
+          };
+          await this.#create(
+            api,
+            "/api/files/v1/files",
+            {
+              ...file,
+              name: `${name}.xmp`,
+              blob: await this.#upload(
+                api,
+                beside,
+                () => Promise.resolve(xmp),
+                () => undefined,
+                signal,
+              ),
+              media_type: "application/rdf+xml",
+            },
+            signal,
+          );
+          place.names.set(nameKey(`${name}.xmp`), xmpHash);
+        }
+        await this.#create(
+          api,
+          "/api/files/v1/files",
+          {
+            ...file,
+            name,
+            blob,
+            ...(item.mediaType ? { media_type: item.mediaType } : {}),
+            modified_at: new Date(details?.taken ?? item.source.modified).toISOString(),
+          },
+          signal,
+        );
+        return;
+      } catch (error) {
+        place.names.delete(nameKey(name));
+        if (error instanceof ProblemError && error.status === 403) throw new NotPrivate();
+        // The server no longer holds the bytes: a retry sends them again.
+        if (error instanceof ProblemError && error.status === 404) {
+          group.location = null;
+          group.uploadKey = `"${crypto.randomUUID()}"`;
+        }
+        if (again || !(error instanceof ProblemError && error.type === NAME_CONFLICT)) throw error;
+        for (const [key, hash] of await listNames(api, place.id, signal)) place.names.set(key, hash);
+      }
+    }
+  }
+
+  /** Sends the bytes and answers their hash as the server computed it. */
+  async #upload(
+    api: ApiAccess,
+    to: Pick<Group, "hash" | "uploadKey" | "location" | "sent">,
+    open: () => Promise<Blob>,
+    report: () => void,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const file = await open();
+    const renew = (): void => {
+      to.location = null;
+      to.sent = 0;
+      to.uploadKey = `"${crypto.randomUUID()}"`;
+    };
+    let offset = 0;
+    if (to.location)
+      offset = await uploadOffset(api, to.location, signal).catch(() => {
+        renew();
+        return 0;
+      });
+    if (!to.location) {
+      const started = await this.#persist(
+        () => startUpload(api, file.size, to.hash, signal, to.uploadKey),
+        signal,
+      ).catch((error: unknown) => {
+        if (!retriesWithSameKey(error)) renew();
+        throw error;
+      });
+      if (started.completion) return started.completion.blake3;
+      to.location = started.location;
+    }
+    const blob = await appendAll(api, {
+      file,
+      location: to.location,
+      offset,
+      chunkSize: CHUNK,
+      retries: 8,
+      retryDelay: (attempt) => Math.min(30_000, 1000 * 2 ** attempt),
+      signal,
+      onOffset: (at) => {
+        to.sent = at;
+        report();
+      },
+      onGone: renew,
+    });
+    if (blob !== to.hash) {
+      renew();
+      throw new Unreadable("This file changed while it was read. Choose the export again.");
+    }
+    return blob;
+  }
+
+  #folder(api: ApiAccess, exported: string, signal: AbortSignal): Promise<Folder> {
+    const leaf = exported.slice(exported.lastIndexOf("/") + 1);
+    const name = leaf === "" ? "" : fileName(leaf);
+    const at = nameKey(name);
+    let found = this.#folders.get(at);
+    if (!found) {
+      const make = (parent: string, called: string): Promise<Folder> =>
+        privateFolder(api, parent, called, (path, body, s) => this.#create(api, path, body, s), signal);
+      found =
+        name === ""
+          ? this.#sameHome(api, signal).then(() => make(this.#home ?? "", importFolder))
+          : this.#folder(api, "", signal).then((top) => make(top.id, name));
+      this.#folders.set(at, found);
+      found.catch(() => this.#folders.delete(at));
+    }
+    return found;
+  }
+
+  /** Creates something once: a lost answer is asked for again under the same key. */
+  async #create(api: ApiAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
+    const text = JSON.stringify(body);
+    const key = this.#keyFor(path + text);
+    try {
+      const response = await this.#persist(
+        () =>
+          send(api, path, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "idempotency-key": `"${key}"`,
+            },
+            body: text,
+            signal,
+          }),
+        signal,
+      );
+      this.#keys.delete(path + text);
+      return response;
+    } catch (error) {
+      if (!retriesWithSameKey(error)) this.#keys.delete(path + text);
+      throw error;
+    }
+  }
+
+  #keyFor(request: string): string {
+    const key = this.#keys.get(request) ?? crypto.randomUUID();
+    this.#keys.set(request, key);
+    return key;
+  }
+
   /** Tries again after a break, a busy server or a rate limit. */
   async #persist<T>(ask: () => Promise<T>, signal: AbortSignal): Promise<T> {
     for (let attempt = 1; ; attempt += 1) {
@@ -417,10 +688,78 @@ export class LibraryImport {
     }
   }
 
+  /** Waits until Photos has made its assets, for as long as new ones keep coming. */
+  async #settle(api: ApiAccess, signal: AbortSignal): Promise<void> {
+    const now = this.#options.now ?? (() => Date.now());
+    const missing = (): string[] =>
+      this.#groups
+        .filter((group) => group.stored && group.rows.some((row) => row.item.kind !== "other"))
+        .map((group) => group.hash)
+        .filter((hash) => !this.#assets.has(hash));
+    const total = missing().length;
+    this.#progress(0, 0, null);
+    let since = now();
+    for (let wait = 1000, before = total; before > 0;) {
+      await this.#lookUp(api, missing(), signal);
+      const left = missing().length;
+      if (left < before) [since, wait] = [now(), 1000];
+      before = left;
+      if (left === 0 || now() - since >= QUIET) break;
+      await (this.#options.pause ?? sleep)(wait, signal);
+      wait = Math.min(wait * 2, 15_000);
+    }
+    const late = new Set(missing());
+    for (const row of this.#rows) if (row.hash && late.has(row.hash)) row.failure = LATE;
+    if (late.size < total) for (const cb of this.#landed) cb();
+  }
+
   /** The person's albums that nobody else can open, as far as the list says. */
   async #own(api: ApiAccess, signal: AbortSignal): Promise<{ id: string; title: string }[]> {
     const own = await this.#persist(() => listEvery(api, signal, "owned", LIST_PAGE), signal);
     return own.filter((album) => !album.shared).map(({ id, title }) => ({ id, title: title.normalize() }));
+  }
+
+  async #fill(api: ApiAccess, album: Album, signal: AbortSignal): Promise<void> {
+    const { rows } = album;
+    const assets = rows.flatMap((row) => (row.hash ? (this.#assets.get(row.hash) ?? []) : []));
+    album.note = null;
+    if (assets.length > 0) {
+      await this.#sameHome(api, signal);
+      const { title } = album.plan;
+      album.id = null;
+      for (const own of await this.#own(api, signal))
+        // The list does not know about links.
+        if (own.title === title && !(await granted(api, own.id, signal))) {
+          album.id = own.id;
+          break;
+        }
+      const once = async <T>(request: string, ask: (key: string) => Promise<T>): Promise<T> => {
+        const key = this.#keyFor(request);
+        try {
+          const answer = await this.#persist(() => ask(key), signal);
+          this.#keys.delete(request);
+          return answer;
+        } catch (error) {
+          if (!retriesWithSameKey(error)) this.#keys.delete(request);
+          throw error;
+        }
+      };
+      album.id ??= (
+        await once(`album ${title}`, (key) => createAlbum(api, { title, description: "" }, key, signal))
+      ).id;
+      const { id } = album;
+      const unique = [...new Set(assets)].sort();
+      let refused = 0;
+      for (let at = 0; at < unique.length; at += ADD_LIMIT) {
+        const part = unique.slice(at, at + ADD_LIMIT);
+        const { skipped } = await once(`add ${id} ${part.join()}`, (key) => addToAlbum(api, id, part, key, signal));
+        refused += skipped.filter((skip) => skip.reason !== "already-present").length;
+      }
+      if (refused > 0) album.note = `${String(refused)} could not be added`;
+    }
+    const absent = rows.filter((row) => !row.hash || !this.#assets.has(row.hash)).length;
+    if (absent > 0) album.note = `${String(absent)} of its items are not in Photos yet`;
+    album.filled = album.note === null;
   }
 
   /** Refuses to go on in another household or account than the one the export was chosen in. */
@@ -472,4 +811,21 @@ export class LibraryImport {
     );
     for (const cb of this.#listeners) cb();
   }
+}
+
+/**
+ * The name for a file of these bytes: its own, or one with a piece of the hash when other bytes have
+ * it. Null when the folder already holds them.
+ */
+function freeName(folder: Folder, name: string, hash: string, xmp: string | null): string | null {
+  const dot = name.lastIndexOf(".");
+  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  const names = [name, `${stem} (${hash.slice(0, 8)})${extension}`, `${stem} (${hash.slice(0, 16)})${extension}`];
+  for (const tried of names) {
+    if (folder.names.get(nameKey(tried)) === hash) return null;
+    const beside = folder.names.get(nameKey(`${tried}.xmp`));
+    // Details left by another picture of this name are not this one's.
+    if (!folder.names.has(nameKey(tried)) && (beside === undefined || beside === xmp)) return tried;
+  }
+  return names[2] ?? name;
 }
