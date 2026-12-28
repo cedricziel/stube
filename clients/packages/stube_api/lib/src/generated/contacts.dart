@@ -4,6 +4,7 @@
 // ignore_for_file: type=lint
 
 import '../runtime/stube_client.dart';
+import 'models.dart';
 
 class ContactsApi {
   const ContactsApi(this._client);
@@ -18,11 +19,22 @@ class ContactsApi {
         decode: (json) => json as Object,
       );
 
+  /// getContact
+  Future<ContactCard> getContact({required String name}) =>
+      _client.get<ContactCard>(
+        '/api/contacts/v1/cards/${name}',
+        decode: (json) => ContactCard.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listSharedContacts
-  Future<Object> listSharedContacts({String? cursor, int? limit}) =>
+  Future<Object> listSharedContacts({String? cursor, int? limit, String? q}) =>
       _client.get<Object>(
         '/api/contacts/v1/cards',
-        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        query: {
+          'cursor': cursor?.toString(),
+          'limit': limit?.toString(),
+          'q': q?.toString(),
+        },
         decode: (json) => json as Object,
       );
 
