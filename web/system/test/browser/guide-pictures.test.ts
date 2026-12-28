@@ -6,7 +6,10 @@ import "../../../packages/tokens/dist/tokens.css";
 import "../../../packages/tokens/dist/typography.css";
 import { json, openAdmin, SELF } from "../admin/fixtures.ts";
 
-/** Set to a folder, this draws the pictures of the server guides. */
+/**
+ * Walks to every screen the server guides show, so a control a guide names cannot go missing
+ * unnoticed. A failure names the guide to update. Set to a folder, this saves the pictures too.
+ */
 const shots = import.meta.env["VITE_GUIDE_SHOTS"] as string | undefined;
 
 const ADA = "stube:core:account:00000000-0000-7000-8000-00000000000b";
@@ -52,7 +55,7 @@ const api = {
       ),
 };
 
-describe.skipIf(!shots)("draws the pictures of the server guides", () => {
+describe("the screens the server guides show", () => {
   const open = (route: string, more: object = {}): HTMLElement => {
     document.documentElement.dataset["theme"] = "light";
     document.body.style.cssText =
@@ -62,17 +65,18 @@ describe.skipIf(!shots)("draws the pictures of the server guides", () => {
     return el;
   };
   const save = async (name: string): Promise<void> => {
+    if (!shots) return;
     await document.fonts.ready;
     await Promise.all(
       document.getAnimations().map((a) => a.finished.catch(() => undefined)),
     );
-    await page.screenshot({ path: `${shots ?? ""}/${name}` });
+    await page.screenshot({ path: `${shots}/${name}` });
   };
   const press = async (name: string | RegExp): Promise<void> => {
     await userEvent.click(await screen.findByRole("button", { name }));
   };
 
-  it("backups", async () => {
+  it("operations/backup.md: the last good backup", async () => {
     await page.viewport(1000, 420);
     const el = open("/", {
       "GET /api/v1/system/backup": {
@@ -88,7 +92,7 @@ describe.skipIf(!shots)("draws the pictures of the server guides", () => {
     await save("backups.png");
   });
 
-  it("recovery link", async () => {
+  it("operations/account-recovery.md: making a recovery link", async () => {
     await page.viewport(1000, 640);
     open("/sign-in");
     await press("Choose a person");
@@ -97,7 +101,7 @@ describe.skipIf(!shots)("draws the pictures of the server guides", () => {
     await save("recovery-link.png");
   });
 
-  it("sign-in provider", async () => {
+  it("sign-in-providers.md: adding a provider", async () => {
     await page.viewport(1000, 760);
     open("/sign-in").style.height = "760px";
     await press("Manage sign-in providers");
