@@ -41,6 +41,13 @@ final class NotificationsController extends ChangeNotifier {
 
   bool _disposed = false;
 
+  /// How many changes the server has taken, so that a page read across one is read again.
+  int _changes = 0;
+
+  /// The notices being dismissed.
+  final _dismissing = <String>{};
+  bool _markingAll = false;
+
   /// Reads how many are unread; with [throttled], at most once a minute.
   Future<void> count({required bool throttled}) => unread.refresh(() async {
     try {
@@ -66,8 +73,13 @@ final class NotificationsController extends ChangeNotifier {
     _problem = null;
     notifyListeners();
     try {
-      final page = await source.list(cursor: cursor);
-      if (_disposed) return;
+      NoticePage page;
+      int before;
+      do {
+        before = _changes;
+        page = await source.list(cursor: cursor);
+        if (_disposed) return;
+      } while (before != _changes);
       _items = [if (cursor != null) ...?_items, ...page.items];
       _nextCursor = page.nextCursor;
       unread.report(page.unread);
@@ -96,6 +108,7 @@ final class NotificationsController extends ChangeNotifier {
       return;
     }
     if (_disposed) return;
+    _changes++;
     _items = [
       for (final item in _items ?? const <Notice>[])
         item.id == notice.id ? item.asRead() : item,
@@ -104,9 +117,47 @@ final class NotificationsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Deletes [notice] on the server; false when that failed and it stays.
+  Future<bool> dismiss(Notice notice) async {
+    if (_disposed || !_dismissing.add(notice.id)) return true;
+    try {
+      await source.dismiss(notice.id);
+    } on StubeProblem catch (problem) {
+      // Gone already, so it leaves the list all the same.
+      if (problem.type != 'urn:stube:problem:not-found') return false;
+    } on Object {
+      return false;
+    } finally {
+      _dismissing.remove(notice.id);
+    }
+    await drop(notice);
+    return true;
+  }
+
+  /// Marks every notice read, on further pages too; false when that failed.
+  Future<bool> markAllRead() async {
+    if (_disposed || _markingAll) return true;
+    _markingAll = true;
+    final int left;
+    try {
+      left = await source.markAllRead();
+    } on Object {
+      return false;
+    } finally {
+      _markingAll = false;
+    }
+    if (_disposed) return true;
+    _changes++;
+    _items = [for (final item in _items ?? const <Notice>[]) item.asRead()];
+    unread.report(left);
+    notifyListeners();
+    return true;
+  }
+
   /// Takes a notice about something that is gone off the list, and counts again.
   Future<void> drop(Notice notice) async {
     if (_disposed) return;
+    _changes++;
     _items = [
       for (final item in _items ?? const <Notice>[])
         if (item.id != notice.id) item,
