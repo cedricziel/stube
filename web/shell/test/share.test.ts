@@ -2,7 +2,8 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { buildSharePage } from "../vite/share.ts";
 import { buildShell, type BuiltShell } from "./build.ts";
 
 const specifiersFile = join(
@@ -25,9 +26,28 @@ describe("share page", () => {
     expect(shell.read("share.html")).not.toContain("manifest.webmanifest");
   });
 
+  /** A part loaded later can fail on a weak signal, and cannot be asked for again. */
+  it("needs no more of its own code to open a view link", () => {
+    const entry = /src="\/(assets\/share-[^"]+\.js)"/.exec(
+      shell.read("share.html"),
+    )?.[1];
+    expect(shell.read(entry ?? "missing")).not.toMatch(/import\([^)]*View-/);
+  });
+
   it("has its own, smaller budget", async () => {
     await expect(
       buildShell({ specifiersFile, shareBudget: 1_000 }),
     ).rejects.toThrow(/share: entry and static imports are .* over the budget/);
+  }, 120_000);
+
+  it("leaves an unset NODE_ENV unset", async () => {
+    vi.stubEnv("NODE_ENV", undefined);
+    try {
+      const out = mkdtempSync(join(tmpdir(), "stube-share-"));
+      await buildSharePage({ imports: {} }, [], out);
+      expect("NODE_ENV" in process.env).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   }, 120_000);
 });

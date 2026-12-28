@@ -9,13 +9,25 @@
     RejectedFile,
     PasswordRequired,
     redeemSubmission,
+    ViewLink,
   } from "./submission.ts";
+  import type { Grant } from "./share/redeem.ts";
   import { uploadWithProgress } from "./upload.ts";
   /** The most one file may hold, as the server takes it. */
   const LIMIT = 100 * 1048576;
   /** How often one file waits for a busy link before the guest is asked. */
   const RETRIES = 5;
-  let { secret }: { secret: string } = $props();
+  let {
+    secret,
+    onview,
+  }: {
+    secret: string;
+    /** The link turned out to be one to look at, not to send to. */
+    onview?: (grant: Grant, password: string | undefined) => void;
+  } = $props();
+  /** Minutes until a link that had too many tries takes another, when the server said. */
+  let wait = $state<number>();
+  let ready: ReturnType<typeof setInterval> | undefined;
   let submit = $state<Awaited<ReturnType<typeof redeemSubmission>>>();
   let phase = $state<
     | "checking"
@@ -24,6 +36,7 @@
     | "sending"
     | "sent"
     | "closed"
+    | "reopen"
     | "failed"
     | "busy"
     | "full"
@@ -45,6 +58,7 @@
   onDestroy(() => {
     gone = true;
     clearTimeout(resume);
+    clearInterval(ready);
   });
   /** The pressed button is gone: focus lands on what took its place. */
   const land = (node: HTMLElement) => {
@@ -64,13 +78,33 @@
     sent: "Add files",
     full: "Add files",
     closed: "This link does not work",
+    reopen: "Open your link again",
     failed: "Could not open the link",
     busy: "Please wait",
   } as const;
   const count = (files: number) =>
     files === 1 ? "1 file" : `${String(files)} files`;
 
+  /** Keeps the minutes left until another try up to date. */
+  function countDown(seconds: number | undefined) {
+    clearInterval(ready);
+    wait = undefined;
+    if (!seconds) return;
+    const until = Date.now() + seconds * 1000;
+    const tick = () => {
+      wait = Math.max(0, Math.ceil((until - Date.now()) / 60_000));
+      if (wait === 0) clearInterval(ready);
+    };
+    ready = setInterval(tick, 1000);
+    tick();
+  }
+
   async function open() {
+    // The secret leaves the address bar at once, so a reloaded page has none.
+    if (!secret) {
+      phase = "reopen";
+      return;
+    }
     phase = "checking";
     message = "";
     try {
@@ -85,8 +119,13 @@
       if (error instanceof PasswordRequired) {
         message = password ? "That password is not right. Try again." : "";
         phase = "password";
-      } else if (error instanceof ClosedRequest) phase = "closed";
-      else phase = error instanceof BusyRequest ? "busy" : "failed";
+      } else if (error instanceof ViewLink && onview)
+        onview(error.grant, password || undefined);
+      else if (error instanceof ClosedRequest) phase = "closed";
+      else if (error instanceof BusyRequest) {
+        countDown(error.retryAfter);
+        phase = "busy";
+      } else phase = "failed";
     }
   }
   onMount(() => {
@@ -181,6 +220,11 @@
         Open it again from the message you got. If it still does not work, ask
         the person who sent it for a new one.
       </p>
+    {:else if phase === "reopen"}
+      <p role="status">
+        To keep your link private, this page does not remember it. Open it again
+        from the message you got.
+      </p>
     {:else if phase === "full"}
       <p role="status" tabindex="-1" use:land>
         There is no space left for this upload. Tell the person who sent you the
@@ -193,8 +237,23 @@
       <p role="alert">Check your connection, then try again.</p>
       <Button variant="primary" onclick={() => void open()}>Try again</Button>
     {:else if phase === "busy"}
-      <p role="alert">Too many tries. Wait a few minutes, then try again.</p>
-      <Button variant="primary" onclick={() => void open()}>Try again</Button>
+      <p role="alert">
+        Too many tries.
+        {#if wait === undefined}
+          Wait a few minutes, then try again.
+        {:else if wait > 0}
+          Try again in {wait === 1 ? "a minute" : `${String(wait)} minutes`}.
+        {:else}
+          You can try again now.
+        {/if}
+      </p>
+      <Button
+        variant="primary"
+        disabled={(wait ?? 0) > 0}
+        onclick={() => void open()}
+      >
+        Try again
+      </Button>
     {:else if phase === "password"}
       <p>
         This link has a password. The person who sent it can tell you what it

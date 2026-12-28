@@ -1,0 +1,217 @@
+<script lang="ts" module>
+  /** The stylesheets of the runtime chunks, set by the share page's build. */
+  declare const STUBE_RUNTIME_STYLES: readonly string[] | undefined;
+</script>
+
+<script lang="ts">
+  import { CONTRACT_VERSION } from "@stube/sdk";
+  import { Button, ProgressBar } from "@stube/ui";
+  import { onDestroy, onMount } from "svelte";
+  import Mark from "../apps/Mark.svelte";
+  import type { BundleInfo, ManifestModule } from "../boot/types.ts";
+  import { Progress, type ProgressTask } from "../context/progress.ts";
+  import { shellTheme } from "../context/services.ts";
+  import ToastRegion from "../context/ToastRegion.svelte";
+  import { Toasts } from "../context/toasts.ts";
+  import { ModuleLoader } from "../loader/loader.ts";
+  import ModuleView from "../loader/ModuleView.svelte";
+  import { createLinkContext } from "./context.ts";
+  import { type Grant, LinkSession, redeem } from "./redeem.ts";
+
+  let {
+    secret,
+    password,
+    grant,
+  }: { secret: string; password: string | undefined; grant: Grant } = $props();
+
+  let phase = $state<"opening" | "open" | "gone" | "failed" | "closed">(
+    "opening",
+  );
+  let title = $state("Shared with you");
+  let module = $state.raw<ManifestModule>();
+  let tasks = $state.raw<readonly ProgressTask[]>([]);
+
+  const toasts = new Toasts();
+  const progress = new Progress();
+  const stopProgress = progress.subscribe(() => (tasks = progress.tasks));
+  const theme = shellTheme((query) => window.matchMedia(query)).state;
+  // A grant belongs to one mount of this component; a new link makes a new one.
+  // svelte-ignore state_referenced_locally
+  const link = new LinkSession(
+    grant,
+    () => redeem(secret, fetch, password),
+    () => (phase = "gone"),
+  );
+  // The loader's own copy of the runtime's styles, beside what this page links itself.
+  const loader = new ModuleLoader({
+    contract: CONTRACT_VERSION,
+    svelte: "",
+    manifestSvelte: "",
+    sharedStyles: () =>
+      (typeof STUBE_RUNTIME_STYLES === "undefined" ? [] : STUBE_RUNTIME_STYLES)
+        .map((href) =>
+          Object.assign(document.createElement("link"), {
+            rel: "stylesheet",
+            href,
+          }),
+        )
+        .concat([
+          ...document.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]"),
+        ]),
+  });
+
+  async function open() {
+    phase = "opening";
+    const id = link.grant.object.split(":")[1] ?? "";
+    try {
+      const response = await fetch(`/ui/link-entry/${id}`, {
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+      });
+      if (response.status === 404) {
+        phase = "gone";
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const { build, bundle } = (await response.json()) as {
+        build: string;
+        bundle: BundleInfo;
+      };
+      module = {
+        id,
+        version: build,
+        authorized: true,
+        surface: { nav: null, routes: [], open_with: [], share_targets: [] },
+        bundle,
+        content_reads: [],
+      };
+      phase = "open";
+    } catch {
+      phase = "failed";
+    }
+  }
+
+  const context = (of: ManifestModule) => (signal: AbortSignal) =>
+    createLinkContext(
+      {
+        link,
+        fetch: (input, init) => fetch(input, init),
+        origin: location.origin,
+        history: window.history,
+        events: window,
+        theme,
+        toasts,
+        progress,
+        setTitle: (next, shared) => {
+          if (shared) title = next;
+          document.title = next;
+        },
+        close: () => (phase = "closed"),
+        locale: navigator.language,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+      of,
+      signal,
+    );
+
+  // A page that says it is over asks nothing more of the link.
+  $effect(() => {
+    if (phase === "closed" || phase === "gone") link.stop();
+  });
+
+  onMount(() => {
+    void open();
+  });
+  onDestroy(() => {
+    link.stop();
+    stopProgress();
+  });
+</script>
+
+<div class="page">
+  <header>
+    <span class="mark"><Mark /></span>
+    <div>
+      <h1>{phase === "gone" ? "This link does not work" : title}</h1>
+      {#if phase === "open"}
+        <p>Somebody shared this with you. You can look and download.</p>
+      {/if}
+    </div>
+  </header>
+  <main>
+    {#if phase === "opening"}
+      <p role="status">Opening your link…</p>
+    {:else if phase === "gone"}
+      <p role="status">Ask the person who sent it to you for a new one.</p>
+    {:else if phase === "failed"}
+      <p role="alert">Check your connection, then try again.</p>
+      <Button variant="primary" onclick={() => void open()}>Try again</Button>
+    {:else if phase === "closed"}
+      <p role="status">You can close this tab.</p>
+    {:else if module}
+      <ModuleView
+        {module}
+        {loader}
+        context={context(module)}
+        onclose={() => (phase = "closed")}
+        words={{
+          loading: "Opening your link…",
+          failed: "This did not load",
+          advice: "Check your connection, then try again.",
+        }}
+      />
+    {/if}
+  </main>
+  {#if tasks.length > 0}
+    <footer>
+      {#each tasks as task (task.module + task.id)}
+        <ProgressBar
+          label={task.label}
+          value={task.total ? task.done / task.total : undefined}
+        />
+      {/each}
+    </footer>
+  {/if}
+  <ToastRegion {toasts} />
+</div>
+
+<style>
+  .page {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    block-size: 100dvh;
+    background: var(--surface);
+    color: var(--ink);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-block-end: 1px solid var(--line);
+    overflow-wrap: anywhere;
+  }
+  h1,
+  p {
+    margin: 0;
+  }
+  h1 {
+    font: var(--type-heading);
+  }
+  header p {
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
+  main {
+    min-block-size: 0;
+  }
+  main > :global(p),
+  main > :global(.button) {
+    margin: var(--space-4);
+  }
+  footer {
+    padding: var(--space-2) var(--space-4);
+    border-block-start: 1px solid var(--line);
+  }
+</style>
