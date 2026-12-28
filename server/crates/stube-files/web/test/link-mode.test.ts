@@ -228,7 +228,13 @@ describe("Link mode", () => {
     await waitFor(() => {
       expect(el.querySelector("audio")?.getAttribute("src")).toBe("blob:toast");
     });
-    expect(ctx.calls.api).toContain(content);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue();
+    const save = button(el, "Download");
+    if (!save) throw new Error("no Download");
+    fireEvent.click(save);
+    expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual([
+      content,
+    ]);
   });
 
   /** The share page allows no frames, so a framed preview would stay blank. */
@@ -245,5 +251,69 @@ describe("Link mode", () => {
     expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
       [],
     );
+  });
+
+  it("says the ZIP leaves files out that lie deeper in the folder", async () => {
+    const { el } = open(TRIP, {
+      ...folder(TRIP, [DAY, BEACH]),
+      ...folder(DAY, [NAS]),
+    });
+    await waitFor(() => {
+      expect(el.textContent).toContain("are not in the ZIP.");
+    });
+  });
+
+  it.each([
+    ["video/mp4", "Download to watch", "video"],
+    ["audio/mpeg", "Download to listen", "audio"],
+  ])("offers a large %s file to download, not a player", async (type, say, tag) => {
+    const film = node(fileId(26), "film", {
+      media_type: type,
+      size: 20 * 1024 * 1024,
+    });
+    const { el, ctx } = open(film, folder(film, []));
+    await waitFor(() => {
+      expect(button(el, say)).toBeDefined();
+    });
+    expect(el.querySelector(tag)).toBeNull();
+    expect(button(el, "Download")).toBeUndefined();
+    expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
+      [],
+    );
+  });
+
+  /** Opened by its address, a saved file renders nothing on Stube's origin. */
+  it.each([
+    ["page.html", "text/html"],
+    ["drawing.svg", "image/svg+xml"],
+    ["run.js", "text/javascript"],
+  ])("only downloads %s, as bytes no browser renders", async (name, type) => {
+    const file = node(fileId(27), name, { media_type: type });
+    const content = `GET /api/files/v1/files/${pathId(file.id)}/content`;
+    const made: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      made.push((blob as Blob).type);
+      return "blob:saved";
+    });
+    vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue();
+    const { el, ctx } = open(file, {
+      ...folder(file, []),
+      [content]: () =>
+        new Response("<script>1</script>", {
+          headers: { "content-type": type },
+        }),
+    });
+    await waitFor(() => {
+      expect(button(el, "Download")).toBeDefined();
+    });
+    expect(el.querySelector("iframe, img, object, embed, script")).toBeNull();
+    expect(ctx.calls.api).not.toContain(content);
+    const save = button(el, "Download");
+    if (!save) throw new Error("no Download");
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(made).toEqual(["application/octet-stream"]);
+    });
   });
 });

@@ -24,7 +24,7 @@
     sortNodes,
   } from "./format.ts";
   import FolderDownload from "./FolderDownload.svelte";
-  import { NOT_FROM_LINK } from "./open.ts";
+  import { NOT_FROM_LINK, mounted } from "./open.ts";
   import { MediaQuery } from "svelte/reactivity";
 
   /**
@@ -124,13 +124,47 @@
   );
 
   /** Files on a mounted folder stay out of reach of a link, and out of its ZIP. */
-  const withheld = $derived.by(() => {
+  const zipGap = $derived.by(() => {
     if (shown.kind !== "folder") return undefined;
-    if (shown.self.origin === "external") return "all";
-    return shown.items.some((item) => item.origin === "external")
-      ? "some"
-      : undefined;
+    if (mounted(shown.self)) return "all";
+    return deeper || shown.items.some(mounted) ? "some" : undefined;
   });
+
+  /** A mounted folder may sit at any depth, and the ZIP reaches all of them. */
+  const LOOK = 50;
+  let deeper = $state(false);
+
+  $effect(() => {
+    if (shown.kind !== "folder" || shown.items.some(mounted)) return;
+    const leave = new AbortController();
+    const signal = AbortSignal.any([ctx.signal, leave.signal]);
+    const waiting = shown.items.filter(holding);
+    void (async () => {
+      for (let looked = 0; looked < LOOK; looked += 1) {
+        const next = waiting.shift();
+        if (!next) return;
+        const { items } = await listChildren(ctx.api, next.id, signal);
+        if (items.some(mounted)) {
+          deeper = true;
+          return;
+        }
+        waiting.push(...items.filter(holding));
+      }
+    })().catch((error: unknown) => {
+      // The notice is a courtesy: the folder shows without it.
+      if (!signal.aborted) console.error(error);
+    });
+    return () => {
+      leave.abort();
+      deeper = false;
+    };
+  });
+
+  /** A folder that may have something in it. */
+  const holding = (item: FileNode): boolean =>
+    item.kind === "folder" &&
+    (item.child_count === undefined ||
+      item.child_count.shown + (item.child_count.hidden ?? 0) > 0);
 
   function open(item: FileNode): void {
     ctx.navigate(
@@ -159,7 +193,7 @@
         />
       {/if}
     </div>
-    {#if shown.kind === "folder" && withheld !== "all"}
+    {#if shown.kind === "folder" && zipGap !== "all"}
       {#key shown.self.id}
         <FolderDownload {ctx} folder={shown.self} label={shown.self.name} />
       {/key}
@@ -174,9 +208,9 @@
       />
     </Toolbar>
   </header>
-  {#if withheld}
+  {#if zipGap}
     <p class="withheld">
-      {withheld === "all"
+      {zipGap === "all"
         ? "These files can't be downloaded from this link."
         : "Some files can't be downloaded from this link and are not in the ZIP."}
     </p>
@@ -204,8 +238,7 @@
         tapToOpen={touch.current}
         emptyHint="Nothing has been shared in this folder."
         note={(item: FileNode) =>
-          item.kind === "file" && item.origin === "external"
-            ? NOT_FROM_LINK
+          item.kind === "file" && mounted(item) ? NOT_FROM_LINK
             : undefined}
         {formats}
       />

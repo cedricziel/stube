@@ -105,7 +105,7 @@ The share page SHALL load the module's bundle from `GET /ui/link-entry/<module>`
 #### Scenario: Previews without a session
 
 - **WHEN** a link opens an audio or video file, or a PDF
-- **THEN** audio and video play from bytes the page read with the link token, and a PDF is offered as a download only
+- **THEN** audio and video of up to 16 MiB play from bytes the page read with the link token, larger ones are offered as "Download to watch" or "Download to listen", and a PDF is offered as a download only
 
 #### Scenario: Other module
 

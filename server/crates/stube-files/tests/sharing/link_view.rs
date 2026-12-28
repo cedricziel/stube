@@ -389,3 +389,39 @@ async fn a_wrong_password_gives_no_token() {
         assert_eq!(problem.status(), StatusCode::UNAUTHORIZED);
     }
 }
+
+/// Nothing a link serves runs on Stube's origin, however the address asks for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_serves_active_content_only_as_a_download() {
+    let v = view().await;
+    let (_, token) = v.open("folder", v.shared).await;
+    for media_type in ["text/html", "image/svg+xml", "text/javascript"] {
+        let mut tx = begin(v.db.db(), v.home).await;
+        sqlx::query("UPDATE m_files.nodes SET media_type = $2 WHERE id = $1")
+            .bind(v.inside)
+            .bind(media_type)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let path = format!(
+            "/api/files/v1/files/{}/content?disposition=inline",
+            v.inside
+        );
+        let (status, headers, _) =
+            common::send(v.web.clone(), Method::GET, &path, &token, &[], None).await;
+
+        assert_eq!(status, StatusCode::OK, "{media_type}");
+        let header = |name: &str| headers[name].to_str().unwrap().to_owned();
+        assert!(
+            header("content-disposition").starts_with("attachment;"),
+            "{media_type}"
+        );
+        assert_eq!(header("x-content-type-options"), "nosniff", "{media_type}");
+        assert!(
+            header("content-security-policy").contains("sandbox"),
+            "{media_type}"
+        );
+    }
+}
