@@ -607,7 +607,7 @@ mod tests {
     /// `pairs` paired Live Photos and `singles` other photos over 48 months, all `ready`.
     async fn live_library(tx: &mut HouseholdTx, pairs: i32, singles: i32) -> Vec<Uuid> {
         sqlx::query(
-            "WITH still AS (SELECT uuidv7() AS id, n, \
+            "WITH still AS (SELECT gen_random_uuid() AS id, n, \
                timestamp '2026-07-01' - make_interval(months => n % 48) AS taken \
              FROM generate_series(1, $1 + $2) n), \
              photo AS (INSERT INTO m_photos.assets (household_id, id, file_id, content_version, \
@@ -619,7 +619,7 @@ mod tests {
              INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
                kind, media_type, size, file_name, folder_path, state, taken_local, taken_at, \
                taken_source, space_id, file_etag, motion_of) \
-             SELECT core.current_household(), uuidv7(), gen_random_uuid(), 1, \
+             SELECT core.current_household(), gen_random_uuid(), gen_random_uuid(), 1, \
                'managed', 'video', 'video/quicktime', 4, n || '.mov', 'Photos', 'ready', \
                taken, taken, 'mtime', core.current_household(), 'etag', id \
              FROM still WHERE n <= $1",
