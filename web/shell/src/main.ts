@@ -11,13 +11,6 @@ async function start(target: HTMLElement): Promise<void> {
   // Before boot, so the boot error page follows the system settings too.
   const theme = shellTheme((query) => window.matchMedia(query));
   reflectTheme(theme.state, document.documentElement);
-  if (location.pathname === "/s/") {
-    const secret = location.hash.slice(1);
-    history.replaceState(null, "", "/s/");
-    const { default: GuestPage } = await import("./GuestPage.svelte");
-    mount(GuestPage, { target, props: { initial: secret } });
-    return;
-  }
   const signal = guardDesktop(window, () => {
     location.replace("/");
   });

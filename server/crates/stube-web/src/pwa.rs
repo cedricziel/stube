@@ -79,6 +79,7 @@ mod tests {
         ("index.html", b"<script type=\"importmap\">{}</script>"),
         ("manifest.webmanifest", MANIFEST_JSON),
         ("sw.js", b"self.addEventListener(\"install\", () => {});"),
+        ("share.html", b"<script type=\"importmap\">{}</script>"),
     ];
 
     #[tokio::test]
@@ -119,8 +120,10 @@ mod tests {
 
     #[tokio::test]
     async fn unbuilt_shell_has_neither() {
-        static INDEX_ONLY: &[(&str, &[u8])] =
-            &[("index.html", b"<script type=\"importmap\">{}</script>")];
+        static INDEX_ONLY: &[(&str, &[u8])] = &[
+            ("index.html", b"<script type=\"importmap\">{}</script>"),
+            ("share.html", b"<script type=\"importmap\">{}</script>"),
+        ];
         for path in ["/manifest.webmanifest", "/sw.js"] {
             let (status, _, body) = get(app(INDEX_ONLY), path).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{path}");

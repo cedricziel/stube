@@ -73,8 +73,8 @@ pub(crate) fn base_headers(headers: &mut HeaderMap) {
     headers.insert(CORP, SAME_ORIGIN);
 }
 
-async fn share(state: State<Arc<ShellState>>) -> Response {
-    let mut response = index(state).await;
+async fn share(State(state): State<Arc<ShellState>>) -> Response {
+    let mut response = document(&state, state.shell.share());
     response
         .headers_mut()
         .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
@@ -86,6 +86,11 @@ async fn share(state: State<Arc<ShellState>>) -> Response {
 }
 
 async fn index(State(state): State<Arc<ShellState>>) -> Response {
+    document(&state, state.shell.index())
+}
+
+/// One of the shell's two HTML documents with the headers both carry.
+fn document(state: &ShellState, body: &'static [u8]) -> Response {
     let mut headers = HeaderMap::new();
     base_headers(&mut headers);
     headers.insert(
@@ -97,7 +102,7 @@ async fn index(State(state): State<Arc<ShellState>>) -> Response {
     headers.insert(COOP, SAME_ORIGIN);
     headers.insert(REFERRER_POLICY, SAME_ORIGIN);
     headers.insert(PERMISSIONS_POLICY, PERMISSIONS);
-    (StatusCode::OK, headers, state.shell.index()).into_response()
+    (StatusCode::OK, headers, body).into_response()
 }
 
 async fn asset(State(state): State<Arc<ShellState>>, Path(file): Path<String>) -> Response {
@@ -159,11 +164,16 @@ mod tests {
     use tower::ServiceExt as _;
 
     use super::*;
+    use crate::shell::ShellError;
 
     static FILES: &[(&str, &[u8])] = &[
         (
             "index.html",
             b"<!doctype html><head><script type=\"importmap\">{\"imports\":{\"svelte\":\"/assets/rt/svelte-CekXFifN.js\"}}</script></head>",
+        ),
+        (
+            "share.html",
+            b"<!doctype html><head><script type=\"importmap\">{\"imports\":{\"svelte\":\"/assets/rt/svelte-CekXFifN.js\"}}</script><title>share</title></head>",
         ),
         ("assets/index-CsWfOdol.js", b"export {}"),
         ("assets/rt/svelte-CekXFifN.js", b"export const x = 1;"),
@@ -257,13 +267,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn public_share_page_has_no_referrer() {
+    async fn share_page_has_the_shells_headers_but_no_referrer() {
+        let (_, shell, _) = get(app(&[]), "/").await;
         let (status, headers, body) = get(app(&[]), "/s/").await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, FILES[0].1);
+        assert_eq!(body, FILES[1].1);
         assert_eq!(header(&headers, "referrer-policy"), "no-referrer");
         assert_eq!(header(&headers, "x-robots-tag"), "noindex");
-        assert!(header(&headers, "content-security-policy").contains("frame-ancestors 'none'"));
+        for name in [
+            "content-security-policy",
+            "content-type",
+            "cache-control",
+            "cross-origin-opener-policy",
+            "cross-origin-resource-policy",
+            "permissions-policy",
+            "x-content-type-options",
+        ] {
+            assert_eq!(headers.get(name), shell.get(name), "{name}");
+        }
+    }
+
+    /// One hash in the policy has to cover both documents.
+    #[test]
+    fn a_build_whose_share_page_has_another_import_map_is_refused() {
+        static OTHER: &[(&str, &[u8])] = &[
+            ("index.html", b"<script type=\"importmap\">{}</script>"),
+            (
+                "share.html",
+                b"<script type=\"importmap\">{\"a\":1}</script>",
+            ),
+        ];
+        static NONE: &[(&str, &[u8])] =
+            &[("index.html", b"<script type=\"importmap\">{}</script>")];
+        assert_eq!(Shell::from_files(OTHER).unwrap_err(), ShellError::SharePage);
+        assert_eq!(Shell::from_files(NONE).unwrap_err(), ShellError::SharePage);
     }
 
     #[tokio::test]
