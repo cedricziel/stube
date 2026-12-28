@@ -1356,6 +1356,42 @@ class CalendarMoment {
   };
 }
 
+/// Where an event goes.
+class CalendarMove {
+  const CalendarMove({required this.calendar});
+
+  factory CalendarMove.fromJson(Map<String, dynamic> json) =>
+      CalendarMove(calendar: json['calendar'] as String);
+
+  final String calendar;
+  Map<String, dynamic> toJson() => {'calendar': calendar};
+}
+
+/// An event in its new calendar. Its old ID names nothing any more.
+class CalendarMovedEvent {
+  const CalendarMovedEvent({
+    required this.calendar,
+    required this.etag,
+    required this.id,
+  });
+
+  factory CalendarMovedEvent.fromJson(Map<String, dynamic> json) =>
+      CalendarMovedEvent(
+        calendar: json['calendar'] as String,
+        etag: json['etag'] as String,
+        id: json['id'] as String,
+      );
+
+  final String calendar;
+  final String etag;
+  final String id;
+  Map<String, dynamic> toJson() => {
+    'calendar': calendar,
+    'etag': etag,
+    'id': id,
+  };
+}
+
 /// One day on which an event happens.
 class CalendarOccurrence {
   const CalendarOccurrence({

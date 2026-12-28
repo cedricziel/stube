@@ -76,7 +76,9 @@ fn schemas() -> Vec<(&'static str, RefOr<Schema>)> {
 }
 
 /// Reads what a caller sent. The answer names no field, because the reader does not.
-fn input<T: DeserializeOwned>(value: Result<T, serde_json::Error>) -> Result<T, Problem> {
+pub(crate) fn input<T: DeserializeOwned>(
+    value: Result<T, serde_json::Error>,
+) -> Result<T, Problem> {
     value.map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))
 }
 
@@ -115,7 +117,11 @@ async fn read(
 
 /// The stored text of the revision that the caller has seen. The statement that changes
 /// it compares the revision again.
-async fn seen(store: &mut Store, id: Uuid, expected: Uuid) -> Result<(Place, String), Problem> {
+pub(crate) async fn seen(
+    store: &mut Store,
+    id: Uuid,
+    expected: Uuid,
+) -> Result<(Place, String), Problem> {
     let event = store
         .stored(id)
         .await?
@@ -342,7 +348,7 @@ pub(super) async fn call_read(
     Ok(json!(read(ctx, principal, named(args)?, day).await?))
 }
 
-fn if_match_argument(args: &Value) -> Result<Uuid, Problem> {
+pub(crate) fn if_match_argument(args: &Value) -> Result<Uuid, Problem> {
     revision(args["if_match"].as_str().ok_or_else(invalid)?)
 }
 
@@ -407,7 +413,7 @@ fn one_day_parameter() -> Parameter {
     day
 }
 
-fn if_match_parameter() -> Parameter {
+pub(crate) fn if_match_parameter() -> Parameter {
     parameter("If-Match", ParameterIn::Header, Required::True)
 }
 

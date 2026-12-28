@@ -46,6 +46,15 @@ impl Place {
         self.private.then_some(self.id)
     }
 
+    /// Its name on every surface, and who sees what is in it.
+    pub(crate) const fn words(self) -> &'static str {
+        if self.private {
+            "Private, seen only by you"
+        } else {
+            "Household, seen by all but guests"
+        }
+    }
+
     pub(crate) fn global(self) -> String {
         global(self.id)
     }

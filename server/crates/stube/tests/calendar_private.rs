@@ -863,3 +863,295 @@ async fn household_calendar_keeps_its_address() {
     assert_eq!(phone.send("GET", &path, &tag, "").status, 304);
     f.stop().await;
 }
+
+const CONFLICT: &str = "urn:stube:problem:conflict";
+const NOT_FOUND: &str = "urn:stube:problem:not-found";
+const STALE: &str = "urn:stube:problem:precondition-failed";
+const INVALID: &str = "urn:stube:problem:validation";
+const MOVE: &str = "calendar_move_event";
+
+fn move_args(id: &str, tag: &str, calendar: &str, key: &str) -> Value {
+    json!({"id": format!("stube:calendar:event:{id}"), "if_match": tag,
+           "calendar": calendar, "idempotency_key": key})
+}
+
+impl Person {
+    fn move_by_rest(&self, f: &Fixture, id: &str, tag: &str, calendar: &str, key: &str) -> Reply {
+        let mut headers = vec![
+            ("Content-Type", "application/json".to_owned()),
+            ("Idempotency-Key", format!("\"{key}\"")),
+        ];
+        if !tag.is_empty() {
+            headers.push(("If-Match", tag.to_owned()));
+        }
+        let path = format!("{API}/events/{id}/move");
+        let body = json!({"calendar": calendar}).to_string();
+        f.rest_with_headers(&self.callers.0, "POST", &path, &headers, Some(&body))
+    }
+
+    /// What the assistant asks before it moves an event.
+    fn asked(&self, f: &Fixture, args: &Value) -> Reply {
+        f.mcp_call_as(&self.callers.1, MOVE, args, &json!({"elicitation": {}}))
+    }
+
+    /// Moves through the assistant, with an answer to its question.
+    fn move_by_tool(&self, f: &Fixture, args: &Value, answer: &Value) -> Reply {
+        let asked = self.asked(f, args);
+        let state = &asked.body["result"]["requestState"];
+        if state.is_null() {
+            return asked;
+        }
+        let params = json!({"arguments": args, "requestState": state,
+                            "inputResponses": {"confirm": answer}});
+        f.mcp_call_params(&self.callers.1, MOVE, params, &json!({"elicitation": {}}))
+    }
+}
+
+fn yes() -> Value {
+    json!({"action": "accept", "content": {"confirm": true}})
+}
+
+fn fresh() -> String {
+    Uuid::now_v7().to_string()
+}
+
+/// The event's new ID, last part, and its revision.
+fn moved(answer: &Value) -> (String, String) {
+    let id = answer["id"].as_str().unwrap().rsplit(':').next().unwrap();
+    (id.to_owned(), answer["etag"].as_str().unwrap().to_owned())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_event_parity() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.account).await;
+    let [shared, private] = anna.calendars(&f);
+    let (id, tag) = anna.create(&f, &private, SECRET);
+    let source = anna.text(&f, &id).body["ical"].clone();
+
+    let public = anna.move_by_rest(&f, &id, &tag, &shared, "there");
+    assert_eq!(public.status, 200, "{}", public.text);
+    assert_eq!(public.body["calendar"], shared);
+    assert_eq!(public.headers["etag"], public.body["etag"]);
+    let (there, tag) = moved(&public.body);
+    assert_ne!(there, id);
+    let seen = ben.text(&f, &there);
+    assert_eq!(seen.body["ical"], source);
+    assert_eq!(seen.body["etag"], tag);
+
+    let back = move_args(&there, &tag, &private, "back");
+    let back = anna.move_by_tool(&f, &back, &yes());
+    assert_eq!(back.structured()["calendar"], private, "{}", back.text);
+    let (here, tag) = moved(back.structured());
+    assert_eq!(anna.text(&f, &here).body["ical"], source);
+    assert_eq!(ben.text(&f, &there).status, 404);
+
+    // The other calendar holds an event with the same UID.
+    let path = format!("{COLLECTION}same.ics");
+    let source = source.as_str().unwrap();
+    assert_eq!(anna.phone.send("PUT", &path, &NEW, source).status, 201);
+    let stale = format!("\"{}\"", Uuid::now_v7());
+    for (tag, target, status, problem) in [
+        (&tag, &shared, 409, CONFLICT),
+        (&stale, &shared, 412, STALE),
+        (&tag, &private, 400, INVALID),
+        (&String::new(), &shared, 400, INVALID),
+    ] {
+        let rest = anna.move_by_rest(&f, &here, tag, target, &fresh());
+        assert_eq!((rest.status, rest.problem()), (status, problem));
+        let mut args = move_args(&here, tag, target, &fresh());
+        if tag.is_empty() {
+            args.as_object_mut().unwrap().remove("if_match");
+        }
+        let tool = anna.move_by_tool(&f, &args, &yes());
+        assert!(tool.text.contains(problem), "{}", tool.text);
+    }
+    assert_eq!(anna.text(&f, &here).status, 200);
+    assert_eq!(count(&f, EVENTS).await, 2);
+
+    let scopes = "core:read calendar:write";
+    let writer = f.token_for(anna.account, "user", scopes, "/api");
+    let assistant = f.token_for(anna.account, "agent", scopes, "/mcp");
+    let writer = Person {
+        callers: (writer, assistant),
+        ..anna
+    };
+    let rest = writer.move_by_rest(&f, &here, &tag, &shared, "writer");
+    assert_eq!(rest.status, 403, "{}", rest.text);
+    let args = move_args(&here, &tag, &shared, "assistant");
+    let tool = writer.move_by_tool(&f, &args, &yes());
+    assert!(tool.text.contains("\"status\":403"), "{}", tool.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moved_event_has_no_old_id() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.account).await;
+    let [_, private] = anna.calendars(&f);
+    let path = format!("{COLLECTION}pickup.ics");
+    let made = anna.phone.send("PUT", &path, &NEW, PICKUP);
+    let listed = ben.rest(&f, "GET", "/events", "", &Value::Null);
+    let id = listed.body["ids"][0].as_str().unwrap().rsplit(':').next();
+    let old = id.unwrap().to_owned();
+    assert_eq!(ben.text(&f, &old).status, 200);
+
+    let answer = anna.move_by_rest(&f, &old, &made.headers["etag"], &private, "mine");
+    let (new, _) = moved(&answer.body);
+    let unknown = fresh();
+    for (who, id) in [(&anna, &old), (&ben, &old), (&ben, &new)] {
+        let gone = who.text(&f, id);
+        let none = who.text(&f, &unknown);
+        assert_eq!(gone.status, 404);
+        assert_eq!(shape(&gone, id), shape(&none, &unknown));
+    }
+    let days = occurrences(&f, &ben.callers, &MARCH);
+    assert_eq!(days.body["items"], json!([]));
+    for phone in [&anna.phone, &ben.phone] {
+        let listing = phone.send("PROPFIND", COLLECTION, &[("Depth", "1")], "");
+        assert!(!listing.text.contains(".ics"), "{}", listing.text);
+        assert_eq!(phone.send("GET", &path, &[], "").status, 404);
+    }
+    let own = format!("{PRIVATE}{new}.ics");
+    assert_eq!(anna.phone.send("GET", &own, &[], "").text, PICKUP);
+    assert_eq!(ben.phone.send("GET", &own, &[], "").status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_into_a_foreign_calendar_is_not_found() {
+    let f = enabled().await;
+    enable(&f, f.other).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let owner = Person::new(&f, f.account).await;
+    let admin = Person::new(&f, f.new_member().await).await;
+    let guest = Person::new(&f, f.new_member().await).await;
+    let gone = Person::new(&f, f.new_member().await).await;
+    let [shared, private] = anna.calendars(&f);
+    let (id, tag) = anna.create(&f, &private, SECRET);
+    let (ours, ours_tag) = anna.create(&f, &shared, "Bring cake");
+    let (own, own_tag) = {
+        let [_, private] = guest.calendars(&f);
+        guest.create(&f, &private, "Their own")
+    };
+    role(&f, owner.account, "owner").await;
+    role(&f, admin.account, "admin").await;
+    set_role(&f, guest.account, "guest").await;
+    let theirs = |who: &Person| who.calendars(&f)[1].clone();
+    let (of_owner, of_admin) = (theirs(&owner), theirs(&admin));
+    let nowhere = format!("stube:calendar:calendar:{}", Uuid::now_v7());
+    let anna_id = id.clone();
+
+    // Somebody else's event, their calendar, and for a guest the household's.
+    for (who, id, tag, target) in [
+        (&owner, &id, &tag, &shared),
+        (&owner, &id, &tag, &of_owner),
+        (&owner, &ours, &ours_tag, &private),
+        (&admin, &id, &tag, &of_admin),
+        (&admin, &ours, &ours_tag, &private),
+        (&anna, &id, &tag, &of_owner),
+        (&guest, &id, &tag, &private),
+        (&guest, &ours, &ours_tag, &private),
+        (&guest, &own, &own_tag, &shared),
+        (&guest, &own, &own_tag, &private),
+    ] {
+        let denied = who.move_by_rest(&f, id, tag, target, &fresh());
+        assert_eq!((denied.status, denied.problem()), (404, NOT_FOUND));
+        let none = who.move_by_rest(&f, id, tag, &nowhere, &fresh());
+        assert_eq!(shape(&denied, id), shape(&none, id));
+        let args = move_args(id, tag, target, &fresh());
+        // Neither the event nor what kind of calendar it is.
+        let question = who.asked(&f, &args).text;
+        if *id == anna_id {
+            assert_eq!(question.contains(SECRET), who.account == anna.account);
+        }
+        if *target == private && who.account != anna.account {
+            assert!(question.contains("To another calendar"), "{question}");
+        }
+        let tool = who.move_by_tool(&f, &args, &yes());
+        assert!(tool.text.contains(NOT_FOUND), "{}", tool.text);
+    }
+    f.leave_home(gone.account).await;
+    let denied = gone.move_by_rest(&f, &id, &tag, &shared, &fresh());
+    assert!(matches!(denied.status, 401 | 403));
+    assert!(!denied.text.contains(&private));
+    f.join_other().await;
+    let scopes = "core:read calendar:read calendar:write";
+    let away = Person {
+        callers: (f.token("user", scopes, "/api", f.other), String::new()),
+        ..owner
+    };
+    let denied = away.move_by_rest(&f, &id, &tag, &shared, &fresh());
+    assert_eq!((denied.status, denied.problem()), (404, NOT_FOUND));
+    assert_eq!(anna.text(&f, &id).body["etag"], tag);
+    assert_eq!(anna.text(&f, &ours).body["etag"], ours_tag);
+    assert_eq!(count(&f, EVENTS).await, 3);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_move_makes_one_event() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let [shared, private] = anna.calendars(&f);
+    let (id, tag) = anna.create(&f, &private, SECRET);
+    let first = anna.move_by_rest(&f, &id, &tag, &shared, "once");
+    let again = anna.move_by_rest(&f, &id, &tag, &shared, "once");
+    assert!(again.idempotency_replayed());
+    assert_eq!((again.status, &again.body), (200, &first.body));
+
+    let (other, tag) = anna.create(&f, &private, "Dentist");
+    let args = move_args(&other, &tag, &shared, "twice");
+    let first = anna.move_by_tool(&f, &args, &yes());
+    let again = anna.move_by_tool(&f, &args, &yes());
+    assert_eq!(first.structured(), again.structured(), "{}", again.text);
+    assert_eq!(count(&f, EVENTS).await, 2);
+
+    // The earlier answer names an event that a guest can no longer see.
+    set_role(&f, anna.account, "guest").await;
+    let again = anna.move_by_rest(&f, &id, &tag, &shared, "once");
+    assert!(!again.text.contains("etag"), "{}", again.text);
+    assert_ne!(again.status, 200);
+    let again = anna.move_by_tool(&f, &args, &yes());
+    assert!(again.text.contains(NOT_FOUND), "{}", again.text);
+    f.stop().await;
+}
+
+/// Also with the approval to change things unattended, which the fixture gives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn assistant_asks_before_every_move() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let [shared, private] = anna.calendars(&f);
+    let (id, tag) = anna.create(&f, &private, SECRET);
+    let args = move_args(&id, &tag, &shared, "move");
+    let refused = f.mcp_call(&anna.callers.1, MOVE, &args);
+    let required = "urn:stube:problem:mcp:confirmation-required";
+    assert!(refused.text.contains(required), "{}", refused.text);
+    let asked = anna.asked(&f, &args);
+    let question = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
+    assert_eq!(
+        *question,
+        format!(
+            "Move an event to another calendar: \"To Household, seen by all but guests: \
+             23 March 2027, 10:00 (Europe/Berlin): {SECRET}\" (stube:calendar:event:{id})\n\
+             Also named: calendar {shared}"
+        )
+    );
+    let no = anna.move_by_tool(&f, &args, &json!({"action": "decline"}));
+    let declined = "urn:stube:problem:mcp:confirmation-declined";
+    assert!(no.text.contains(declined), "{}", no.text);
+    assert_eq!(anna.text(&f, &id).body["event"]["calendar"], private);
+
+    let answer = anna.move_by_tool(&f, &args, &yes());
+    let (id, tag) = moved(answer.structured());
+    let asked = anna.asked(&f, &move_args(&id, &tag, &private, "back"));
+    assert!(
+        asked
+            .text
+            .contains("To Private, seen only by you: 23 March")
+    );
+    f.stop().await;
+}
