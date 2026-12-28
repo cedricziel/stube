@@ -38,7 +38,6 @@ import '../mac_folder.dart';
 import '../modules_index.dart';
 import '../notifications/notifications_controller.dart';
 import '../notifications/notifications_page.dart';
-import '../notifications/notifications_source.dart';
 import '../open_link_page.dart';
 import '../private_link.dart';
 import '../sessions_page.dart';

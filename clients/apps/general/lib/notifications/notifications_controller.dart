@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:stube_core/stube_core.dart';
 
 import '../modules/read_count.dart';
-import 'notifications_source.dart';
 
 /// The notices of one account in one household, kept in memory only: they name albums and
 /// people.

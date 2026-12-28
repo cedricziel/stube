@@ -2,14 +2,15 @@
 
 ## Purpose
 
-Two members can keep one weekly plan current in their phone calendars without
-sharing either person's other appointments.
+Two members can keep one shared plan current in their phone calendars without
+sharing either person's other appointments. Private calendars are specified in
+`member-calendars`.
 
 ## ADDED Requirements
 
 ### Requirement: Portable series
 
-Calendar SHALL import and export one RFC 5545 weekly event as a single resource,
+Calendar SHALL import and export one RFC 5545 event, such as a weekly series, as a single resource,
 preserving its time zone and detached exceptions without expanding the series.
 
 #### Scenario: Move only the middle pickup
@@ -20,13 +21,13 @@ preserving its time zone and detached exceptions without expanding the series.
 
 #### Scenario: Protect other appointments
 
-- **WHEN** a member submits a second UID, orphan exception, invalid calendar or unsupported component
+- **WHEN** a member submits a second UID, an invalid calendar or a task in one resource
 - **THEN** REST returns 400 urn:stube:problem:validation and leaves the previous resource intact
 
 #### Scenario: Denied import and export
 
-- **WHEN** a guest or former member tries to read or replace a series
-- **THEN** access is denied before parsing or returning any content with 403 urn:stube:problem:forbidden
+- **WHEN** a guest or former member tries to read or replace a series of the shared calendar
+- **THEN** access is denied before parsing or returning any content, with 403 urn:stube:problem:forbidden, or 404 urn:stube:problem:not-found for a guest who has a private calendar
 
 ### Requirement: Consistent access and retries
 

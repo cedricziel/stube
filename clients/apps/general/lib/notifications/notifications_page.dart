@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'notifications_controller.dart';
-import 'notifications_source.dart';
 
 /// The bell in Hub's top bar, with how many notices are unread.
 class NotificationsBell extends StatefulWidget {

@@ -6,6 +6,7 @@ import 'package:stube_api/stube_api.dart';
 
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
+import 'guarded_transport.dart';
 import 'step_up.dart';
 
 /// Reads who is in the household (`GET /api/v1/household/members`), and who was.
@@ -124,7 +125,7 @@ final class HouseholdMembersClient {
 
   CoreApi _apiIn(String household) => CoreApi(
     _client(
-      _GuardedTransport(httpClient, () {
+      GuardedTransport(httpClient, () {
         if (!isCurrent() || session.tokens.household != household) {
           throw StateError('Household changed');
         }
@@ -215,7 +216,7 @@ final class MemberInvitation {
   /// Creates or recovers the same private link. Never log the result.
   Future<String> create() async {
     final response = await _members
-        ._client(_GuardedTransport(_members.httpClient, _check))
+        ._client(GuardedTransport(_members.httpClient, _check))
         .post<Object?>(
           '/api/v1/household/invitations',
           body: {'role': 'member', 'max_uses': 1, 'expires_in_days': 7},
@@ -239,14 +240,3 @@ final class MemberInvitation {
 
 // StubeClient can replay after a transport failure, a conflict or a token refresh.
 // Check the original household and deadline on every send, including after suspension.
-final class _GuardedTransport extends http.BaseClient {
-  _GuardedTransport(this.inner, this.check);
-  final http.Client inner;
-  final void Function() check;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    check();
-    return inner.send(request);
-  }
-}
