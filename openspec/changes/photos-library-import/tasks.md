@@ -25,9 +25,9 @@ Unblocks groups 4 and 5. Asks what Stube has; stores nothing.
 
 ## 4. Import (scope `photos`)
 
-- [ ] 4.1 Create private files with their details first; prove with `details_go_before_the_picture`, `shared_home_imports_nothing`, `identical_bytes_are_sent_once`, `a_taken_name_gets_a_piece_of_the_hash`, `an_existing_xmp_stays`, `switched_household_stops`.
-- [ ] 4.2 Fill albums; prove with `copies_join_every_album`, `a_shared_album_is_never_used`, `a_second_run_uses_the_same_album`.
-- [ ] 4.3 Stop, continue and account for everything; prove with `continue_sends_only_the_rest`, `lost_create_keeps_its_key`, `full_storage_stops`, `picking_the_export_again_sends_only_the_rest`, `receipt_adds_up`.
+- [x] 4.1 Create private files with their details first; prove with `details_go_before_the_picture`, `shared_home_imports_nothing`, `identical_bytes_are_sent_once`, `a_taken_name_gets_a_piece_of_the_hash`, `an_existing_xmp_stays`, `switched_household_stops`.
+- [x] 4.2 Fill albums; prove with `copies_join_every_album`, `a_shared_album_is_never_used`, `a_second_run_uses_the_same_album`.
+- [x] 4.3 Stop, continue and account for everything; prove with `continue_sends_only_the_rest`, `lost_create_keeps_its_key`, `full_storage_stops`, `picking_the_export_again_sends_only_the_rest`, `receipt_adds_up`.
 
 ## 5. Import an exported library on the web (scope `photos`)
 
