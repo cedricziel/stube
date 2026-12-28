@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/connect_phone_page.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
+import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart';
@@ -17,22 +19,31 @@ import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/webview_platform.dart';
 
-/// From the button in the hosted Calendar to the phone setup, through the real shell and bridge
-/// with a synthetic server.
+const secret = 'stube_app_SECRET';
+
+/// From the button in the hosted Calendar to a phone that can sign in, through the real shell,
+/// bridge and step-up with a synthetic server.
 void main() {
+  late JsonWebKey key;
   late Phone phone;
   late HouseholdServer server;
+  late FakeBrowser browser;
   late AccountSession session;
   late AccountSessions sessions;
   late HostWebViewPlatform platform;
   late HostPageAssets assets;
   late List<String?> copied;
 
+  setUpAll(() => key = JsonWebKey.generate('RS256', keyBitLength: 2048));
+
   setUp(() async {
     platform = HostWebViewPlatform();
     WebViewPlatform.instance = platform;
     phone = await Phone.create();
+    browser = FakeBrowser();
     server = HouseholdServer()
+      ..key = key
+      ..browser = browser
       ..modules[homeId] = [navModule('calendar', 'Calendar')]
       ..extraManifestModules.add({
         'id': 'calendar',
@@ -120,6 +131,11 @@ void main() {
           loadHostPage: () async => assets,
           onSignInAgain: () {},
           onSignedOut: (_, _) {},
+          stepUp: sessions.stepUp(
+            session,
+            app: generalOAuthApp,
+            browser: browser,
+          ),
         ),
       ),
     );
@@ -163,6 +179,13 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> create(WidgetTester tester, {String name = 'New phone'}) async {
+    await tap(tester, find.text('Create app password'));
+    await tester.enterText(find.byType(TextField), name);
+    await tester.pump();
+    await tap(tester, find.text('Create'));
+  }
+
   testWidgets('shows_values_steps_and_only_this_apps_phones', (tester) async {
     await connect(tester);
     expect(find.text('Connect a phone to Calendar'), findsOneWidget);
@@ -196,6 +219,74 @@ void main() {
     }
   });
 
+  testWidgets('creates_for_one_app_after_a_fresh_sign_in_and_shows_it_once', (
+    tester,
+  ) async {
+    await connect(tester);
+    await create(tester);
+    expect(browser.opened, hasLength(1));
+    expect(server.passwordRequests.map((r) => r.fresh), [false, true]);
+    expect(
+      server.passwordRequests.first.key,
+      isNot(server.passwordRequests.last.key),
+      reason: 'the refusal is stored under the first key',
+    );
+    expect(server.passwordRequests.last.body, {
+      'name': 'New phone',
+      'scopes': ['calendar:read', 'calendar:write'],
+    });
+    expect(find.text(secret), findsOneWidget);
+    expect(find.text('$home/dav/calendar/'), findsOneWidget);
+    await tap(tester, find.byTooltip('Copy app password'));
+    expect(copied, [secret]);
+    expect(
+      platform.page.scripts.join(),
+      isNot(contains(secret)),
+      reason: 'the module never sees it',
+    );
+    expect(server.revokedTokens, ['fresh-refresh']);
+
+    // The notice about the copy lies over the buttons for a moment.
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Done'));
+    expect(find.text(secret), findsNothing);
+    expect(find.text('New phone'), findsOneWidget);
+  });
+
+  testWidgets('a_cancelled_sign_in_creates_nothing', (tester) async {
+    browser.answer = FakeBrowser.close;
+    await connect(tester);
+    await create(tester);
+    expect(find.text('You did not finish signing in.'), findsOneWidget);
+    expect(server.passwordRequests, hasLength(1));
+    expect(server.appPasswords, hasLength(4));
+    expect(find.text(secret), findsNothing);
+  });
+
+  testWidgets('a_denied_creation_shows_no_password', (tester) async {
+    server.passwordStatus = 403;
+    await connect(tester);
+    await create(tester);
+    expect(find.byType(StubeMessageBlock), findsOneWidget);
+    expect(browser.opened, isEmpty);
+    expect(find.text(secret), findsNothing);
+  });
+
+  testWidgets('a_lost_reply_is_retried_with_the_same_key', (tester) async {
+    server
+      ..recentSignIn = true
+      // The client sends an unanswered request twice.
+      ..lostPasswords = 2;
+    await connect(tester);
+    await create(tester);
+    expect(find.textContaining('did not confirm'), findsOneWidget);
+    await tap(tester, find.text('Create'));
+    expect(find.text(secret), findsOneWidget);
+    expect(server.passwordRequests, hasLength(3));
+    expect(server.passwordRequests.map((r) => r.key).toSet(), hasLength(1));
+  });
+
   testWidgets('disconnects_one_phone_after_a_confirmation', (tester) async {
     server.revokePasswordStatus = 403;
     await connect(tester);
@@ -216,8 +307,10 @@ void main() {
   });
 
   testWidgets('fits_large_text', (tester) async {
+    server.recentSignIn = true;
     await connect(tester, textScale: 2);
-    expect(find.text('Connected phones'), findsOneWidget);
+    await create(tester);
+    expect(find.text(secret), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

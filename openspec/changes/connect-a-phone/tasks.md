@@ -8,7 +8,7 @@ A member who opens the link can set up a phone. Group 3 puts the button in the a
 ## 2. Phone setup in Hub
 
 - [x] 2.1 `AppPasswordsClient` in `stube_core` lists, creates and revokes, bound to one household. Prove with failing tests in `clients/packages/stube_core/test/app_passwords_client_test.dart`.
-- [ ] 2.2 `ConnectPhonePage` in Hub with step-up. Prove with failing tests in `clients/apps/general/test/connect_phone_test.dart`: values, one-app creation, step-up, cancelled sign-in, denial, lost reply, disconnect and large text.
+- [x] 2.2 `ConnectPhonePage` in Hub with step-up. Prove with failing tests in `clients/apps/general/test/connect_phone_test.dart`: values, one-app creation, step-up, cancelled sign-in, denial, lost reply, disconnect and large text.
 - [x] 2.3 The bridge passes `openModule` on and Hub accepts only the setup of the asking module. Prove with failing tests in `clients/packages/stube_module/test/module_bridge_open_module_test.dart` and `connect_phone_test.dart`.
 
 This unblocks the button of group 3 inside Hub.
