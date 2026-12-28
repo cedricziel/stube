@@ -15,11 +15,12 @@ use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
 use stube_sdk::{
-    CoreProblem, FieldError, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, ScopeLevel,
+    CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, Principal, Problem, RouteMeta,
+    RouteSpec, ScopeLevel, StoredResponse,
 };
 use uuid::Uuid;
 
-use crate::http::{ApiHandle, Inbox, Seen, walk};
+use crate::http::{Answer, ApiHandle, Inbox, Replay, Seen, walk};
 
 /// The most ids one request may name.
 const MAX_IDS: usize = 100;
@@ -86,7 +87,8 @@ fn parse_id(text: &str) -> Option<Uuid> {
     text.strip_prefix(PREFIX)?.parse().ok()
 }
 
-/// Marks read what `request` selects among the notifications the caller can see.
+/// Marks read what `request` selects among the notifications the caller can see. With
+/// `completion`, the replay record of the answer commits together with the change.
 ///
 /// # Errors
 ///
@@ -96,6 +98,7 @@ pub async fn mark_read(
     handle: &ApiHandle,
     principal: &Principal,
     request: &MarkRead,
+    completion: Option<&IdempotencyCompletion>,
 ) -> Result<MarkedRead, Problem> {
     let api = handle.get()?;
     let inbox = Inbox::open(ctx, principal).await?;
@@ -120,10 +123,27 @@ pub async fn mark_read(
         .filter(|row| seen.visible(*row))
         .map(|(id, _)| *id)
         .collect();
+    // Counted before the change, so that the whole answer can commit with it.
+    let unread_count = inbox.unread_count_without(&mut seen, &ids).await?;
     let ids: Vec<Uuid> = ids.into_iter().collect();
+    let replay: Option<Replay<'_>> = completion.map(|completion| {
+        let answer: Answer<'_> = Box::new(move |updated| {
+            let marked = MarkedRead {
+                updated,
+                unread_count,
+            };
+            let body = serde_json::to_vec(&marked).map_err(|error| Problem::internal(&error))?;
+            Ok(Some(StoredResponse {
+                status: StatusCode::OK.as_u16(),
+                headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+                body: body.into(),
+            }))
+        });
+        (completion, answer)
+    });
     Ok(MarkedRead {
-        updated: inbox.stamp("read_at", &ids).await?,
-        unread_count: inbox.unread_count(&mut seen).await?,
+        updated: inbox.stamp("read_at", &ids, replay).await?,
+        unread_count,
     })
 }
 
@@ -140,7 +160,7 @@ async fn unread_after(
 }
 
 /// Takes one notification out of the caller's inbox. It is kept, unseen, so its event
-/// does not deliver it again.
+/// does not deliver it again. `completion` as for [`mark_read`].
 ///
 /// # Errors
 ///
@@ -151,6 +171,7 @@ pub async fn dismiss(
     handle: &ApiHandle,
     principal: &Principal,
     id: &str,
+    completion: Option<&IdempotencyCompletion>,
 ) -> Result<(), Problem> {
     let api = handle.get()?;
     let inbox = Inbox::open(ctx, principal).await?;
@@ -159,7 +180,20 @@ pub async fn dismiss(
     let rows = inbox.named(&[id]).await?;
     let mut seen = Seen::new(api.subjects.as_ref(), principal);
     seen.ask(&rows).await?;
-    if !rows.iter().any(|row| seen.visible(row)) || inbox.stamp("dismissed_at", &[id]).await? == 0 {
+    if !rows.iter().any(|row| seen.visible(row)) {
+        return Err(not_found());
+    }
+    let replay: Option<Replay<'_>> = completion.map(|completion| {
+        let answer: Answer<'_> = Box::new(|dismissed: u64| {
+            Ok((dismissed > 0).then(|| StoredResponse {
+                status: StatusCode::NO_CONTENT.as_u16(),
+                headers: Vec::new(),
+                body: Vec::new().into(),
+            }))
+        });
+        (completion, answer)
+    });
+    if inbox.stamp("dismissed_at", &[id], replay).await? == 0 {
         return Err(not_found());
     }
     Ok(())
@@ -169,9 +203,11 @@ async fn mark_read_route(
     State(ctx): State<ModuleCtx>,
     Extension(handle): Extension<ApiHandle>,
     principal: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
     Json(request): Json<MarkRead>,
 ) -> Result<axum::Json<MarkedRead>, Problem> {
-    let marked = mark_read(&ctx, &handle, &principal, &request).await?;
+    let completion = completion.as_ref().map(|Extension(completion)| completion);
+    let marked = mark_read(&ctx, &handle, &principal, &request, completion).await?;
     Ok(axum::Json(marked))
 }
 
@@ -179,9 +215,11 @@ async fn dismiss_route(
     State(ctx): State<ModuleCtx>,
     Extension(handle): Extension<ApiHandle>,
     principal: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, Problem> {
-    dismiss(&ctx, &handle, &principal, &id).await?;
+    let completion = completion.as_ref().map(|Extension(completion)| completion);
+    dismiss(&ctx, &handle, &principal, &id, completion).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
