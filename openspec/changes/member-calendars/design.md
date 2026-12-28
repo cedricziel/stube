@@ -22,7 +22,9 @@ Non-goals are in the proposal.
 ### 1. A collection decides who can read. An item has no access rule of its own
 
 A collection is a calendar here and an address book in Contacts. Each household has
-one shared collection, and each member has one private collection.
+one shared collection, and each member has one private collection. These are the default
+ones. Calendars that a member adds have a type of their own, see decision 1 of
+[`several-calendars`](../several-calendars/design.md).
 
 ```rust
 AuthzTypeDef::new("calendar")
@@ -90,6 +92,8 @@ deleted after 30 days.
   joining (decision 2), so neither the row nor its time says whether that person uses
   Calendar. Opening Calendar, saving and reading add no row. Leaving and returning
   add rows only at the moment the membership changes, which the household sees anyway.
+  This holds for the default calendars. A calendar that a person adds does leave rows, see
+  decision 8 of [`several-calendars`](../several-calendars/design.md).
 
 An app password, a session or an assistant with `calendar:read` acts for its account
 and so reads that account's private calendar, as `files:read` does for a Home
@@ -136,6 +140,8 @@ On the web and in Hub, a new event has its calendar as a choice beside **Save**,
 event that is there has **Move to …** in its place, for the whole event only and after other
 changes are saved. The month shows both calendars. What a person hides is not kept, and
 saving or moving an event shows both again, so that no one loses sight of what they just made.
+Group 6 of [`several-calendars`](../several-calendars/design.md) replaces this:
+what is hidden is kept, and only the calendar that was saved to is shown again.
 
 ### 5. Leaving, guests and deletion
 
@@ -163,6 +169,9 @@ calendar with another ID. The job also makes calendars that are missing and corr
 `left_at` when an event never came. It does not run while Calendar is off, so a calendar can
 then stay longer than 30 days, still readable by nobody. Handlers and job look at who
 belongs to the household now, so a late or repeated event is harmless.
+
+Added calendars follow decisions 6 and 7 of [`several-calendars`](../several-calendars/design.md):
+others keep a shared one, and one that only its owner sees is kept for the same 30 days.
 
 Household owners do not receive the collection. This differs from Files, where the
 Home goes to the owners, and is deliberate: here the promise is that only the owner
@@ -379,7 +388,8 @@ it answers `413` and names the web.
 - The household export contains only the shared calendar, as today, and a fixed note
   in `calendar/private.txt` that private calendars are left out and each member exports
   their own. The note
-  does not say whether any exist.
+  does not say whether any exist. For added calendars see decision 10 of
+  [`several-calendars`](../several-calendars/design.md).
 
 In Hub the file is saved with the system dialog. The page passes the calendar's
 global ID to `ctx.objects.save`, and Hub fetches the file. This needs an
