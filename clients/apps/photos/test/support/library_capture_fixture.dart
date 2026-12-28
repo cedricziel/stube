@@ -22,7 +22,8 @@ enum LibraryCapture {
   error('library-error', Size(390, 844)),
   stillViewer('still-viewer', Size(390, 844)),
   stillViewerCompact('still-viewer-320-short', Size(320, 480)),
-  stillViewerWide('still-viewer-wide', Size(1194, 834));
+  stillViewerWide('still-viewer-wide', Size(1194, 834)),
+  info('still-viewer-info', Size(390, 844));
 
   const LibraryCapture(this.screen, this.size);
 
@@ -33,6 +34,7 @@ enum LibraryCapture {
   bool get opensViewer =>
       this == stillViewer ||
       this == stillViewerCompact ||
+      this == info ||
       this == stillViewerWide;
 
   static LibraryCapture? named(String screen) {
@@ -209,6 +211,36 @@ class LibraryCaptureFixture {
         ],
       });
     }
+    if (path.startsWith('/api/photos/v1/assets/') && !path.contains('/thumb')) {
+      final id = request.url.pathSegments.last;
+      return _json({
+        'account_state': {
+          'archived': false,
+          'favourite': false,
+          'hidden': false,
+        },
+        'camera': {'make': 'Example', 'model': 'Pocket 3'},
+        'file_name': 'IMG_2041.HEIC',
+        'has_motion': false,
+        'height': 3024,
+        'width': 4032,
+        'id': 'stube:photos:asset:$id',
+        'kind': 'photo',
+        'media_type': 'image/heic',
+        'place': {
+          'city': 'Hamburg',
+          'country': 'DE',
+          'country_name': 'Germany',
+        },
+        'revision': 1,
+        'size': 3214567,
+        'source': {'file': 'stube:files:file:$id'},
+        'sources': {'description': 'file', 'location': 'file', 'taken': 'file'},
+        'state': 'ready',
+        'taken_at': '2026-07-05T10:00:00Z',
+        'taken_local': '2026-07-05T12:00:00',
+      });
+    }
     if (path.contains('/thumbnail/')) {
       return http.Response.bytes(_thumbnail(path), 200);
     }
@@ -277,7 +309,8 @@ class LibraryCaptureFixture {
       LibraryCapture.compact ||
       LibraryCapture.stillViewer ||
       LibraryCapture.stillViewerCompact ||
-      LibraryCapture.stillViewerWide => true,
+      LibraryCapture.stillViewerWide ||
+      LibraryCapture.info => true,
       LibraryCapture.empty || LibraryCapture.error => false,
     };
     await phase(
@@ -295,7 +328,8 @@ class LibraryCaptureFixture {
             LibraryCapture.compact ||
             LibraryCapture.stillViewer ||
             LibraryCapture.stillViewerCompact ||
-            LibraryCapture.stillViewerWide =>
+            LibraryCapture.stillViewerWide ||
+            LibraryCapture.info =>
               find.byType(StubeMediaTile).evaluate().isNotEmpty,
             LibraryCapture.empty =>
               find.text('No photos yet').evaluate().isNotEmpty,
@@ -315,7 +349,8 @@ class LibraryCaptureFixture {
           LibraryCapture.compact ||
           LibraryCapture.stillViewer ||
           LibraryCapture.stillViewerCompact ||
-          LibraryCapture.stillViewerWide:
+          LibraryCapture.stillViewerWide ||
+          LibraryCapture.info:
         expect(_decodedPictures(), greaterThanOrEqualTo(3));
         expect(find.text('Retry'), findsNothing);
       case LibraryCapture.empty:
@@ -338,6 +373,13 @@ class LibraryCaptureFixture {
         find.byKey(const ValueKey('photos-library-still-reset')),
         findsNothing,
       );
+      if (capture == LibraryCapture.info) {
+        await tester.tap(find.byTooltip('Photo info'));
+        await phase(
+          'info',
+          () => find.text('IMG_2041.HEIC').evaluate().isNotEmpty,
+        );
+      }
     }
   }
 }

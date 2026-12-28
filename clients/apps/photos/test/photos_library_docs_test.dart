@@ -8,6 +8,7 @@ const _screens = [
   'still-viewer',
   'still-viewer-320-short',
   'still-viewer-wide',
+  'still-viewer-info',
   'library-empty',
   'library-error',
 ];

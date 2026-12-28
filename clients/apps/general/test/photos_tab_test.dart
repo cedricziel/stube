@@ -413,12 +413,12 @@ void main() {
     await photoInfo(tester);
     expect(server.count(assetPath), 1);
     expect(find.text('Harbour.jpg'), findsOneWidget);
-    expect(find.textContaining('09:17'), findsOneWidget);
+    expect(find.textContaining('9:17 AM'), findsOneWidget);
     expect(find.text('Example Lens 2'), findsOneWidget);
     expect(find.text('Kiel, Germany'), findsOneWidget);
-    expect(find.text('2048 × 1536'), findsOneWidget);
+    expect(find.textContaining('2048 × 1536 · '), findsOneWidget);
     expect(find.textContaining('private/path'), findsNothing);
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byTooltip('Close photo info'));
     await idle(tester);
     expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(server.count('$assetPath/thumbnail/preview'), 1);
@@ -944,7 +944,7 @@ void main() {
       final hold = households.holdNextResolve = Completer<void>();
       await choose(tester);
       expect(households.resolves, hasLength(1));
-      await tester.tap(find.byType(BackButton));
+      await tester.tap(find.byTooltip('Close photo info'));
       await tester.pump();
       hold.complete();
       await idle(tester);
@@ -981,7 +981,7 @@ void main() {
   testWidgets('photo_info_late_reply', (tester) async {
     server.holdInfo = Completer<void>();
     await photoInfo(tester);
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byTooltip('Close photo info'));
     await idle(tester);
     server.holdInfo!.complete();
     await idle(tester);
