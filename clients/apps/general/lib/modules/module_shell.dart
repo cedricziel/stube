@@ -188,6 +188,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   NavigatorState? _navigator;
   StubeProblem? _problem;
   String _open = _homeId;
+
+  /// The files Home lists; [_recentRun] drops the answer of an earlier read.
+  final _recent = ValueNotifier<List<RecentFile>>(const []);
+  int _recentRun = 0;
   int _generation = 0;
   int _linkRun = 0;
   int _intakeRun = 0;
@@ -534,6 +538,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _mountChanges.dispose();
     _refreshPending.dispose();
     _modules.dispose();
+    _recentRun++;
+    _recent.dispose();
     super.dispose();
   }
 
@@ -762,6 +768,54 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void _selectDestination(String next) {
     _refreshOnEntry(next);
     setState(() => _open = next);
+    if (next == _homeId) unawaited(_loadRecent());
+  }
+
+  void _dropRecent() {
+    _recentRun++;
+    _recent.value = const [];
+  }
+
+  /// Reads the files Home lists. A read that fails lists none.
+  Future<void> _loadRecent() async {
+    final run = ++_recentRun;
+    final household = widget.session.tokens.household;
+    if (!_hostsFiles || household == null) {
+      _recent.value = const [];
+      return;
+    }
+    bool current() =>
+        mounted &&
+        run == _recentRun &&
+        widget.session.tokens.household == household;
+    var found = const <RecentFile>[];
+    try {
+      found = await recentFiles(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: _endSession,
+      );
+    } on Object {
+      // The part stays away; the greeting and the apps do not depend on it.
+    }
+    if (current()) _recent.value = found;
+  }
+
+  Future<void> _openRecent(RecentFile file) async {
+    final household = widget.session.tokens.household;
+    bool current() => mounted && widget.session.tokens.household == household;
+    final origin = widget.session.server.origin;
+    final error =
+        await _filesLinkOpener(
+          isCurrent: current,
+          showRoute: _showFilesRoute,
+        ).open(
+          '$origin/app/files/file/${Uri.encodeComponent(file.id)}',
+          pasted: false,
+        );
+    if (error == null || !current()) return;
+    _toast(error, ToastKind.error);
   }
 
   bool _selectTab(ModuleItem module) {
@@ -1290,6 +1344,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// Stop work tied to the departing household or account.
   void _dropAccountWork() {
+    _dropRecent();
     _dropNotices();
     _copyLifetime?.stop();
     _searchQuery = '';
@@ -1589,6 +1644,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // The greeting and the ages on Home follow the clock, whatever the reads below say.
+      setState(() {});
       _checkFolder();
       if (_open == 'music') unawaited(_mounts[_open]?.refreshRoute());
       unawaited(widget.webSession.settle());
@@ -1824,6 +1881,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _deliverSharedFiles();
     _countPhotos();
     _startNotices();
+    if (_open == _homeId) unawaited(_loadRecent());
   }
 
   @override
@@ -2009,6 +2067,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           icon: const StubeIcon('user'),
         ),
       ],
+      recent: _recent,
+      openFile: (file) => unawaited(_openRecent(file)),
       tiles: [
         for (final module in modules)
           HomeTile(

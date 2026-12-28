@@ -158,7 +158,7 @@ The rules and the privacy invariants are in the [design-process spec](../../open
 | Photos phone: info | Not built (mobile-apps 20.1) | None | References: mobile-apps 20.1, photos 10 |
 | Photos phone: share | Not built (mobile-apps 20) | None | Single-asset links use authorization 11 (2 of 2); albums are owner-only (photos D11), so no album sharing UI until sharing lands |
 | Photos phone: albums, compact and tablet | Partly built: the albums list shows square covers, two to a row on a phone and three on a wider screen (`photos_album_card.dart`, `owner_albums_section.dart`). **New album** and the backup state sit on the title line, the two lists are chosen with the Library's pills, and the navigation shows an album icon. The list has a sort and filter line, and on a wide window the latest shared album stands large above the grid (`photos_album_feature_card.dart`). On a phone, one album starts with its cover (`album_cover_header.dart`). Below it, a row names who the album is shared with and offers Add (mobile-apps 21.1, 30) | "Album · compact", "Albums · tablet" | Reference: mobile-apps 21 and 30 |
-| General app: Home | Built: greeting, household, app tiles; new photos and recently changed files to follow (`hub-home`) | "Home" | Reference: mobile-apps 25.1 |
+| General app: Home | Built: greeting, household, app tiles, recently changed files; the new photos card to follow (`hub-home`) | "Home" | Reference: mobile-apps 25.1 |
 | General app: module index, household switcher, More | Not built (mobile-apps 25.2) | None | |
 | General app: links and share intents | Not built (mobile-apps 26) | None | |
 | iPad: Photos grid and viewer, Music | Not built (mobile-apps 32, 33) | None | |

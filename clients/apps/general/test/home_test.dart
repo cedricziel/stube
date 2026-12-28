@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/incoming_links.dart';
 import 'package:general/modules/module_shell.dart';
@@ -5,12 +8,15 @@ import 'package:general/modules/native_modules.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/module_web_view.dart' show HostPageAssets;
 import 'package:stube_ui/stube_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart' show WebViewPlatform;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
+import 'support/webview_platform.dart';
 
 void main() {
   late Phone phone;
@@ -20,6 +26,7 @@ void main() {
   late AccountSessions sessions;
   late IncomingLinks links;
   var now = DateTime(2026, 3, 20, 9);
+  HostPageAssets? assets;
 
   setUp(() async {
     phone = await Phone.create();
@@ -36,6 +43,7 @@ void main() {
     sessions = signedIn.sessions;
     links = IncomingLinks();
     now = DateTime(2026, 3, 20, 9);
+    assets = null;
   });
 
   tearDown(() async {
@@ -68,6 +76,7 @@ void main() {
           nativeModules: hubNativeModules,
           incomingLinks: links,
           now: () => now,
+          loadHostPage: assets == null ? null : () async => assets!,
           openInBrowser: (_) async => true,
           onSignInAgain: () {},
           onSignedOut: (_, _) {},
@@ -83,6 +92,55 @@ void main() {
   }
 
   Finder tile(String id) => find.byKey(ValueKey('home-tile-$id'));
+
+  const file = 'stube:files:file:0190a000-0000-7000-8000-000000000001';
+
+  /// Hub can show Files itself, which is when it lists recently changed files.
+  void hostFiles() {
+    WebViewPlatform.instance = HostWebViewPlatform();
+    const host = '../../packages/stube_module/assets/host';
+    assets = HostPageAssets(
+      template: File('$host/host.html').readAsStringSync(),
+      bridge: File('$host/host.js').readAsStringSync(),
+    );
+  }
+
+  Map<String, Object> hit(
+    String id,
+    String title, {
+    required DateTime changed,
+    String subtitle = 'Home \u203a Contracts',
+  }) => {
+    'id': id,
+    'type': 'files/file',
+    'title': title,
+    'subtitle': subtitle,
+    'icon': 'file-text',
+    'updated_at': changed.toUtc().toIso8601String(),
+    'deep_link': '/files/file/$id',
+    'snippet': '',
+    'score': 0.0,
+  };
+
+  Future<void> waitFor(WidgetTester tester, Finder finder) => settleOrFail(
+    tester,
+    done: () => finder.evaluate().isNotEmpty,
+    what: '$finder',
+  );
+
+  Future<void> resume(WidgetTester tester) async {
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester);
+  }
 
   testWidgets('hub_opens_on_home', (tester) async {
     await open(tester);
@@ -236,5 +294,94 @@ void main() {
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     semantics.dispose();
+  });
+
+  testWidgets('recent_files_open_their_file', (tester) async {
+    hostFiles();
+    households.objects[homeId] = {
+      file: objectSummary(file, deepLink: '/files/file/$file'),
+    };
+    server.tripHits = [
+      hit(file, 'Lease.pdf', changed: now.subtract(const Duration(hours: 2))),
+      hit(
+        '${file.substring(0, file.length - 1)}2',
+        'Tomorrow.txt',
+        changed: DateTime(2026, 3, 22, 9),
+        subtitle: 'Home',
+      ),
+    ];
+    await open(tester);
+    await waitFor(tester, find.text('Pick up where you left off'));
+    expect(
+      find.text('Changed \u00b7 2 h ago \u00b7 Contracts'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Changed \u00b7 Sun, Mar 22 \u00b7 Home'),
+      findsOneWidget,
+      reason: 'a wrong clock shows the date, not a time to come',
+    );
+    expect(
+      tester.getTopLeft(find.text('Lease.pdf')).dy,
+      lessThan(tester.getTopLeft(find.text('Tomorrow.txt')).dy),
+      reason: "the server's order",
+    );
+    final asked = server.browses.single;
+    expect(asked.queryParameters['type'], 'files/file');
+    expect(asked.queryParameters.containsKey('query'), isFalse);
+    expect(asked.queryParametersAll['facet.origin'], ['managed']);
+    expect(asked.queryParametersAll['facet.media'], ['application', 'text']);
+    expect(asked.queryParameters['limit'], '4');
+    await tester.tap(find.text('Lease.pdf'));
+    await settle(
+      tester,
+      done: () =>
+          tester
+              .widget<NavigationBar>(find.byType(NavigationBar))
+              .selectedIndex ==
+          1,
+    );
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      1,
+    );
+  });
+
+  testWidgets('an_unreadable_list_hides_the_part', (tester) async {
+    hostFiles();
+    server.denySearch = true;
+    await open(tester);
+    await settle(tester, done: () => server.browses.isNotEmpty);
+    await settle(tester);
+    expect(find.text('Pick up where you left off'), findsNothing);
+    expect(find.textContaining('Good morning'), findsOneWidget);
+    expect(tile('files'), findsOneWidget);
+  });
+
+  testWidgets('a_household_switch_drops_late_files', (tester) async {
+    hostFiles();
+    server.tripHits = [hit(file, 'Lease.pdf', changed: now)];
+    final held = server.holdSearch = Completer<void>();
+    await open(tester);
+    await waitFor(tester, find.byTooltip('Switch household'));
+    await tester.tap(find.byTooltip('Switch household'));
+    await settle(tester);
+    server.tripHits = [];
+    await tester.tap(find.text('Cabin').last);
+    await waitFor(tester, find.text('Switched to Cabin'));
+    held.complete();
+    await settle(tester);
+    expect(find.text('Lease.pdf'), findsNothing);
+  });
+
+  testWidgets('the_greeting_is_right_after_hours_away', (tester) async {
+    await open(tester);
+    expect(find.textContaining('Good morning'), findsOneWidget);
+    now = DateTime(2026, 3, 21, 19);
+    server.manifestStatus = 503;
+    households.modulesStatus = 503;
+    await resume(tester);
+    expect(find.textContaining('Good evening'), findsOneWidget);
+    expect(find.text('Saturday, March 21, 2026'), findsOneWidget);
   });
 }
