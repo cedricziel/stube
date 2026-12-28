@@ -646,3 +646,57 @@ async fn an_overwriting_move_never_shows_the_versions_to_more_editors() {
     // The saves stay with the trashed note.
     assert_eq!(world.versions(id).await.len(), 1);
 }
+
+/// A file whose first content came through an upload link stays the link's when that save
+/// comes back, whichever way its earlier saves are kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_earlier_save_comes_back_with_its_writer() {
+    let world = World::home().await;
+    let link = format!("stube:core:link:{}", Uuid::now_v7());
+    let account = format!(
+        "stube:core:account:{}",
+        world.alice.account_id().unwrap().uuid()
+    );
+    for name in ["photo.xmp", "note.md"] {
+        let id = create_file(&world, name, b"first").await;
+        let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+        let created: Option<String> = sqlx::query_scalar(
+            "WITH before AS (SELECT written_by FROM m_files.nodes WHERE id = $1) \
+             UPDATE m_files.nodes SET written_by = $2 WHERE id = $1 \
+             RETURNING (SELECT written_by FROM before)",
+        )
+        .bind(id)
+        .bind(&link)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(created.as_ref(), Some(&account), "{name}: created");
+
+        assert_eq!(
+            world.overwrite(&world.alice, id, b"second").await,
+            StatusCode::OK
+        );
+        assert_eq!(world.writer(id).await.as_ref(), Some(&account), "{name}");
+        let first = world.shown(&world.alice, id).await[0];
+        assert_eq!(world.restore(&world.alice, id, first).await, StatusCode::OK);
+        assert_eq!(world.writer(id).await.as_ref(), Some(&link), "{name}");
+        let second = world.shown(&world.alice, id).await[0];
+        assert_eq!(
+            world.restore(&world.alice, id, second).await,
+            StatusCode::OK
+        );
+        assert_eq!(world.writer(id).await.as_ref(), Some(&account), "{name}");
+    }
+}
+
+impl World {
+    async fn writer(&self, id: Uuid) -> Option<String> {
+        let mut tx = begin(self.db.db(), self.alice.household_id().unwrap()).await;
+        sqlx::query_scalar("SELECT written_by FROM m_files.nodes WHERE id = $1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+}

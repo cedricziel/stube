@@ -3912,6 +3912,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "seen_by_others": {
+            "description": "Whether any other person, or anyone with a link, can see it: through its file or folder,\nan album or a share of its own. It does not say who. Only for a copy that Stube stores\nin the caller's own home space.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "size": {
             "format": "int64",
             "type": "integer"

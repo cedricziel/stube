@@ -936,7 +936,8 @@ async fn update_file(
          full_name = CASE WHEN $5 THEN $6 ELSE full_name END, \
          folder_path = CASE WHEN $5 THEN $7 ELSE folder_path END, \
          stem = CASE WHEN $5 THEN $8 ELSE stem END, \
-         space_id = CASE WHEN $5 THEN $9::uuid ELSE space_id END \
+         space_id = CASE WHEN $5 THEN $9::uuid ELSE space_id END, \
+         by_account = CASE WHEN $3 THEN $10 ELSE by_account END \
          WHERE household_id = $1 AND file_id = $2",
     )
     .bind(tx.household())
@@ -948,6 +949,7 @@ async fn update_file(
     .bind(folder)
     .bind(split_stem(&data.path).1)
     .bind(data.space)
+    .bind(data.by_account())
     .execute(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
@@ -1271,6 +1273,18 @@ struct FileData {
     content_version: i64,
     modified_at: String,
     space: Uuid,
+    /// Who wrote the content: an account or an upload link. Absent where Files does not know.
+    #[serde(default)]
+    written_by: Option<GlobalId>,
+}
+
+impl FileData {
+    /// Whether a signed-in account wrote the content, which takes `edit`.
+    fn by_account(&self) -> bool {
+        self.written_by
+            .as_ref()
+            .is_some_and(|writer| writer.type_name() == "account")
+    }
 }
 
 /// What one Files event changed.
@@ -1419,8 +1433,8 @@ async fn insert_file(
 }
 
 /// Stores a sidecar and returns the assets to extract again: whoever gained or lost it
-/// when its owner changed, and its owner when a known sidecar arrives with a new version.
-/// The same sidecar at the same version in the same place returns nothing.
+/// when its owner changed, and its owner when a known sidecar arrives with a new version or
+/// another kind of writer. The same sidecar in the same place returns nothing.
 async fn insert_sidecar(
     tx: &mut HouseholdTx,
     file: &GlobalId,
@@ -1428,8 +1442,8 @@ async fn insert_sidecar(
 ) -> Result<BTreeSet<Uuid>, sqlx::Error> {
     let (folder, stem) = split_stem(&data.path);
     sidecar::lock_pairing(tx).await?;
-    let known: Option<i64> = sqlx::query_scalar(
-        "SELECT content_version FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
+    let known: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT content_version, by_account FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
     )
     .bind(tx.household())
     .bind(file.uuid())
@@ -1438,12 +1452,12 @@ async fn insert_sidecar(
     sqlx::query(
         "INSERT INTO m_photos.sidecar_files \
          (household_id, file_id, content_version, folder_path, stem, full_name, \
-          pairing_revision, space_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, 1, $7) \
+          pairing_revision, space_id, by_account) \
+         VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8) \
          ON CONFLICT (household_id, file_id) DO UPDATE SET \
            content_version = EXCLUDED.content_version, folder_path = EXCLUDED.folder_path, \
            stem = EXCLUDED.stem, full_name = EXCLUDED.full_name, \
-           space_id = EXCLUDED.space_id",
+           space_id = EXCLUDED.space_id, by_account = EXCLUDED.by_account",
     )
     .bind(tx.household())
     .bind(file.uuid())
@@ -1452,11 +1466,12 @@ async fn insert_sidecar(
     .bind(stem)
     .bind(&data.name)
     .bind(data.space)
+    .bind(data.by_account())
     .execute(tx.conn())
     .await?;
     let moves = sidecar::assign_owners(tx, sidecar::Scope::Sidecar(file.uuid())).await?;
     let mut reextract = sidecar::touched(&moves);
-    if known.is_some_and(|version| version != data.content_version) {
+    if known.is_some_and(|known| known != (data.content_version, data.by_account())) {
         let owner: Option<Uuid> = sqlx::query_scalar(
             "SELECT asset_id FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
         )
@@ -2739,6 +2754,31 @@ pub(crate) mod tests {
                 serde_json::from_value(payload["asset"].clone()).unwrap()
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_sidecar_whose_writer_becomes_known_is_read_again() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = handler_with_jobs(true, Arc::new(EventRecorder::default()), jobs.clone());
+        let [image, sidecar] =
+            [(); 2].map(|()| GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap());
+        let created = "dev.stube.files.file.created";
+        let photo = file_event(home, &image, "image/jpeg", "managed", created);
+        deliver(db, handler.as_ref(), &photo).await;
+        deliver(db, handler.as_ref(), &sidecar_event(home, &sidecar)).await;
+
+        for (writer, extracted) in [("link", 0), ("account", 1), ("account", 0), ("link", 1)] {
+            let before = jobs.0.lock().unwrap().len();
+            let mut snapshot = sidecar_event(home, &sidecar);
+            snapshot.type_ = "dev.stube.files.file.snapshot".to_owned();
+            snapshot.data["written_by"] = json!(format!("stube:core:{writer}:{}", Uuid::now_v7()));
+            deliver(db, handler.as_ref(), &snapshot).await;
+            let after = extract_jobs_since(&jobs, before).len();
+            assert_eq!(after, extracted, "{writer}");
+        }
     }
 
     #[tokio::test]

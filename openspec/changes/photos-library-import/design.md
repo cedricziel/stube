@@ -4,7 +4,7 @@
 
 Photos builds its library from files in Files. It already pairs `IMG_1.JPG.xmp` with `IMG_1.JPG` in the same folder and reads capture time, place and caption from it. Files can refuse a create unless only the owner can see the folder (`private_home_only`). The web client can hash, upload with resume, look up content hashes and fill albums. What is missing is reading the export, and a rule that keeps the export's details behind the picture's own.
 
-The change owns no schema, table or migration and adds no event. Files emits `file.created` and `folder.created` as for any new file. Rollback is reverting the server and web code. Imported files, XMP files and albums stay readable. An older server would let the XMP values win over the picture's own.
+The change adds two columns to `m_photos.sidecar_files` (migration 18, D7), no table and no event. Files gains the column `written_by` (its migration 17), and its file events carry it. Files emits `file.created` and `folder.created` as for any new file. The migration only adds columns, but an older server refuses a database with a migration it does not know. The way back is the backup made before the update, restored with the previous image. What was imported after that backup must be imported again.
 
 ## Decisions
 
@@ -67,6 +67,14 @@ Screen readers hear each phase once, not every count. The summary counts every f
 
 The client writes `<file name>.xmp` with `exif:DateTimeOriginal` (UTC), GPS and `dc:description`, and `stube:supplement` set to `True`. Photos then uses each of the three only when embedded XMP, EXIF and the video container state none. The supplement's time comes before a date guessed from the file name and before the file time. An override by the person stays first. Without the property an XMP file ranks as before, so files from photo editors keep winning.
 
+A photo can have two XMP files, `IMG_1.JPG.xmp` and `IMG_1.xmp`, and Photos reads one. The full name came first, so the client's file would hide what an editor stores later as `IMG_1.xmp`. A file without the property that a signed-in account wrote now comes first under either name. The mark is inside the file, and the checks that a job still works with the current file run in SQL. The extraction therefore records the version in which it read the mark, and looks again for the first file. A new version counts as unmarked until it is read.
+
+Someone with an upload link may add files to a folder but may not edit it. Such a person must not replace the imported details by adding `IMG_1.xmp`. Files therefore stores who wrote the content of a file as `written_by` (migration 17): the account or the upload link, set when content is stored. A rename or a move leaves it, and a copy, a restore from the trash and an earlier save that comes back carry it. It is empty for files from before this change and on mounts. File events carry it, and Photos keeps whether an account wrote the version it has. When that answer changes, the photo is read again.
+
+`created_by` and `modified_by` do not answer the question: a copy has a new creator, and a rename changes the second. Neither does a version above 1, because after a restore new files start far above it.
+
+Where no account is known, the order by name stays: the full name first. That covers upload links, and also XMP files from before this change and on mounts.
+
 The XMP file is created before its picture, so an interruption cannot separate a new picture from its details. An XMP file that already exists is never replaced. A picture found in Stube may still lack them; D12 covers that.
 
 The picture's file time is set to the capture time from the JSON. That covers videos, which own no XMP file in Photos (`photos` design D3). Their place and caption stay in the file beside them, and the preview says so. Changing that rule was rejected here: it would change pairing for every library.
@@ -127,6 +135,7 @@ An independent review of the first five parts found claims that were not true. T
 - D6 and D11: an incomplete import is said to be incomplete.
 - D2, D3, D5 and D8, after a second review: unread and missing parts are named, names cut by bytes match, everything left out has a reason, and the name Photos can show is stored.
 - D12, after the second review: stored pictures get their details. Before, they were called complete without them, and the proposal ruled the change out.
+- D7, after a third review: an editor's file comes before a supplement only when an account wrote it. Files stores `written_by` for that and says it in its file events. `authorization` D8 changed too: `list_subjects` no longer returns a link that is revoked or expired.
 - D8 to D10: the end of the session stops the import, and files that Photos does not show yet keep it unfinished.
 
 ## Portability

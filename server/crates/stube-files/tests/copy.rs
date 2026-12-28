@@ -840,6 +840,56 @@ async fn large_copy_completes_nested_tree_after_short_batch() {
 }
 
 #[tokio::test]
+async fn a_copy_keeps_who_wrote_its_content() {
+    let world = World::new().await;
+    for (total, name, accepted) in [
+        (3_i64, "few", StatusCode::CREATED),
+        (501, "many", StatusCode::ACCEPTED),
+    ] {
+        let parent = world.create_folder(world.alice_root, name).await;
+        let source = world
+            .create_file_folder(parent, usize::try_from(total).unwrap())
+            .await;
+        let link = format!("stube:core:link:{}", Uuid::now_v7());
+        let mut tx = begin(world.db.db(), world.household).await;
+        sqlx::query("UPDATE m_files.nodes SET written_by = $2 WHERE parent_id = $1")
+            .bind(source)
+            .bind(&link)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let target = format!("{name}-copy");
+        let (status, response) = world
+            .copy(&world.alice, source, world.alice_root, &target, &target)
+            .await;
+        assert_eq!(status, accepted, "{response}");
+        let scope = TxScope::for_job(world.household, "files.copy-tree");
+        if let Some(job) = world.jobs.of_kind("files.copy-tree").first() {
+            let payload = serde_json::from_str(&job.payload).unwrap();
+            while !stube_files::copy::step(&world.ctx, &scope, &payload)
+                .await
+                .unwrap()
+            {}
+        }
+
+        let mut tx = begin(world.db.db(), world.household).await;
+        let kept: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_files.nodes copy JOIN m_files.nodes folder \
+                 ON folder.id = copy.parent_id AND folder.name = $1 WHERE copy.written_by = $2",
+        )
+        .bind(&target)
+        .bind(&link)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(kept, total, "{name}");
+    }
+}
+
+#[tokio::test]
 async fn large_copy_does_not_restore_trashed_descendants() {
     let world = World::new().await;
     let source = world.create_file_folder(world.alice_root, 501).await;

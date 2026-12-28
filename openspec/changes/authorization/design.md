@@ -271,7 +271,7 @@ Result `{ all_objects, items, next_cursor }`:
 
 ### D8. `list_subjects`
 
-Forward expansion (Zanzibar `Expand`): collect direct subjects of every relation reached through `Ref` and `Arrow`. Expand `core/group#member` recursively. Expand household usersets and `Household(p)` terms through `core.memberships`, read in an `InstanceTx`. Return accounts and links, deduplicated.
+Forward expansion (Zanzibar `Expand`): collect direct subjects of every relation reached through `Ref` and `Arrow`. Expand `core/group#member` recursively. Expand household usersets and `Household(p)` terms through `core.memberships`, read in an `InstanceTx`. Return accounts and links, deduplicated. A link is returned only while it is neither revoked nor expired: a revoked link keeps its tuple when its creator leaves the household, and `check` already gives it nothing.
 
 ### D9. Principals
 

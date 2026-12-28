@@ -509,6 +509,14 @@ impl Expansion<'_> {
         } else {
             Vec::new()
         };
+        let links: Vec<Uuid> = rows
+            .iter()
+            .filter(|(type_name, _, relation)| {
+                relation.is_none() && *type_name == SubjectType::LINK.type_name
+            })
+            .map(|(_, id, _)| *id)
+            .collect();
+        let live = live_links(conn, self.household, &links).await?;
         for (type_name, id, relation) in rows {
             match relation {
                 Some(relation) => {
@@ -544,6 +552,7 @@ impl Expansion<'_> {
                         .extend(apart.found.into_iter().filter(|s| !without.contains(&s.id)));
                 }
                 None if type_name == SubjectType::ACCOUNT.type_name && guests.contains(&id) => {}
+                None if type_name == SubjectType::LINK.type_name && !live.contains(&id) => {}
                 None if type_name == SubjectType::ACCOUNT.type_name
                     || type_name == SubjectType::LINK.type_name =>
                 {
@@ -626,6 +635,28 @@ impl Expansion<'_> {
             Ok(())
         })
     }
+}
+
+/// Those of `links` that still open something. A revoked link keeps its tuple when its
+/// creator left the household, and grants nothing, as in the check (design D13).
+async fn live_links(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    links: &[Uuid],
+) -> Result<Vec<Uuid>, AuthzError> {
+    if links.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar(
+        "SELECT id FROM core.share_links \
+          WHERE household_id = $1 AND id = ANY($2) \
+            AND revoked_at IS NULL AND expires_at > clock_timestamp()",
+    )
+    .bind(household)
+    .bind(links)
+    .fetch_all(conn)
+    .await
+    .map_err(internal)
 }
 
 /// The accounts that left a household share of `object#relation`, by the household
@@ -1787,6 +1818,7 @@ mod tests {
         let (a, b) = (folder(), folder());
         let link = SubjectRef::new("core/link", Uuid::now_v7());
         let mut tx = fx.tx(h).await;
+        insert_link(&mut tx, link.id, &b, "NULL", "1 day").await;
         add(
             &mut tx,
             h,
@@ -1801,6 +1833,62 @@ mod tests {
         let subjects = engine().list_subjects(&mut tx, &a, "view").await.unwrap();
 
         assert_eq!(subjects, vec![link]);
+    }
+
+    async fn insert_link(
+        tx: &mut HouseholdTx,
+        id: Uuid,
+        object: &ObjectRef,
+        revoked_at: &str,
+        expires_in: &str,
+    ) {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+             token_hash, expires_at, revoked_at, created_by) \
+             VALUES ($1, core.current_household(), $2, $3, 'viewer', $4, \
+                     now() + interval '{expires_in}', {revoked_at}, $1)"
+        )))
+        .bind(id)
+        .bind(&object.type_name)
+        .bind(object.id)
+        .bind(id.as_bytes().as_slice())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+
+    /// The tuple of a link outlives its revocation when the creator leaves the household.
+    #[tokio::test]
+    async fn a_link_that_opens_nothing_is_not_listed() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let engine = engine();
+        for (revoked_at, expires_in, listed) in [
+            ("NULL", "1 day", true),
+            ("now()", "1 day", false),
+            ("NULL", "-1 day", false),
+        ] {
+            let f = folder();
+            let link = link_principal(h);
+            let subject = SubjectRef::new("core/link", link.link_id().unwrap().uuid());
+            let mut tx = fx.tx(h).await;
+            insert_link(&mut tx, subject.id, &f, revoked_at, expires_in).await;
+            let keys = vec![TupleKey::new(f.clone(), "viewer", subject.clone())];
+            add(&mut tx, h, keys).await;
+
+            let subjects = engine.list_subjects(&mut tx, &f, "view").await.unwrap();
+
+            assert_eq!(
+                subjects.contains(&subject),
+                listed,
+                "{revoked_at} {expires_in}"
+            );
+            let checked = engine.check(&mut tx, &link, "view", &f).await.unwrap();
+            assert_eq!(
+                checked, listed,
+                "the check agrees: {revoked_at} {expires_in}"
+            );
+        }
     }
 
     /// A small deterministic generator (no extra dependency): xorshift64*.
