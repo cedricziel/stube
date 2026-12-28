@@ -266,12 +266,17 @@ A household's owners SHALL be able to name those who left it or were removed, th
 
 ### Requirement: Leaving and removing members
 
-A member SHALL be able to leave the current household (`DELETE /api/v1/household/members/{own id}`); owners and admins SHALL be able to remove members they may manage. Leaving or removal deletes the membership, emits `dev.stube.core.membership.removed`, and immediately invalidates the account's tokens bound to that household.
+A member SHALL be able to leave the current household (`DELETE /api/v1/household/members/{own id}`); owners and admins SHALL be able to remove members they may manage. Leaving or removal deletes the membership, emits `dev.stube.core.membership.removed`, immediately invalidates the account's tokens bound to that household, and deletes the account's app passwords for that household. Its app passwords for other households stay.
 
 #### Scenario: Admin removes a guest
 
 - **WHEN** an admin calls `DELETE /api/v1/household/members/{guest}`
 - **THEN** the response is 204 and the guest's next request with a token bound to that household returns 401
+
+#### Scenario: App passwords of a former member
+
+- **WHEN** a member with app passwords for two households leaves or is removed from one of them, and later joins it again
+- **THEN** the old app password for that household is refused, and the one for the other household still works
 
 #### Scenario: Member cannot remove another member
 

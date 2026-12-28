@@ -222,3 +222,38 @@ async fn suspended_household_rejected() {
 
     assert_unauthenticated(result);
 }
+
+#[tokio::test]
+async fn leaving_or_removal_deletes_the_passwords_of_that_household_only() {
+    for leaves in [true, false] {
+        let s = setup().await;
+        let owner = s.fx.account("olivia").await;
+        s.fx.member(s.household, owner, "owner").await;
+        let other = s.fx.household("Cabin").await;
+        s.fx.member(other, s.account, "member").await;
+        let service = passwords(&s.fx);
+        let new = NewAppPassword {
+            name: "phone",
+            scopes: &["files:read"],
+        };
+        let elsewhere = service.create(s.account, other, &new).await.unwrap();
+        let owners = service.create(owner, s.household, &new).await.unwrap();
+        let actor = if leaves { s.account } else { owner };
+
+        stube_identity::accounts::Accounts::new(s.fx.db().clone())
+            .remove_member(s.household, actor, s.account)
+            .await
+            .unwrap();
+        s.fx.member(s.household, s.account, "member").await;
+
+        let old =
+            stube_sdk::AppPasswordVerifier::verify(&service, "alice", s.created.value.as_str())
+                .await;
+        assert_unauthenticated(old);
+        for (username, kept) in [("alice", &elsewhere), ("olivia", &owners)] {
+            stube_sdk::AppPasswordVerifier::verify(&service, username, kept.value.as_str())
+                .await
+                .unwrap();
+        }
+    }
+}
