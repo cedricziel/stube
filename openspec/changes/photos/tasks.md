@@ -256,3 +256,9 @@ A person who asks guests for files keeps the caption, time and place of their ow
 - [x] Let such a file change only what the same link brought; prove with `photos_sidecar_writers::a_file_from_an_upload_link_changes_no_photo_it_did_not_bring`, `a_guests_picture_keeps_the_details_that_came_with_it` and `pairing_plan::tests::plan_pairs_only_halves_that_came_the_same_way`.
 - [x] Compute the owner of an XMP file again when its content or its photo changes or its photo is deleted; prove with `ingest::tests::new_content_gives_a_sidecar_to_the_photo_that_came_the_same_way`, `a_guests_sidecar_beside_another_photo_belongs_to_none` and `a_sidecar_outlives_the_photo_it_belonged_to`.
 - [x] Count only files of one origin towards the Live Photo limits; prove with `pairing_plan::tests::a_crowd_from_a_link_changes_no_pair_it_did_not_bring` and `pairing_sweep::tests::pair_sweep_leaves_a_guests_clip_beside_another_photo_alone`.
+
+## Folders that get another name or place (files 38.1)
+
+- [x] Follow a restore to another place and pass over folder events without `old_path`; prove with `lifecycle::tests::restore_elsewhere_updates_the_place_without_extract` and `ingest::tests::a_folder_rename_without_its_old_path_is_passed_over`.
+- [x] Keep a photo hidden while its own file is in the trash, whatever a folder at its former path does, and leave what members set alone; prove with `lifecycle::tests::a_folder_restore_shows_no_photo_whose_file_was_trashed_after_it` and `a_folder_restore_leaves_archived_and_hidden_photos_alone`.
+- [x] Delete by file ID only, not by folder path; prove with `files_folder_moves::photos_passes_over_an_old_event`.

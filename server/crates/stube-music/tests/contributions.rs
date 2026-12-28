@@ -164,22 +164,20 @@ fn assert_music_events(collected: &Collected) {
         .filter(|(module, _)| *module == stube_music::MODULE_ID)
         .map(|(_, subscriber)| subscriber)
         .collect();
-    assert_eq!(subscribers.len(), 3);
+    assert_eq!(subscribers.len(), 2);
     assert!(
         subscribers
             .iter()
             .any(|subscriber| { subscriber.name == "music.files" && subscriber.backfill })
     );
-    assert!(
-        subscribers
-            .iter()
-            .any(|subscriber| { subscriber.name == "music.files-live" && !subscriber.backfill })
-    );
-    assert!(
-        subscribers
-            .iter()
-            .any(|subscriber| { subscriber.name == "music.folders" && !subscriber.backfill })
-    );
+    // One lane for files and folders keeps a rename behind the upload before it.
+    assert!(subscribers.iter().any(|subscriber| {
+        subscriber.name == "music.files-live"
+            && !subscriber.backfill
+            && subscriber
+                .patterns
+                .contains(&"dev.stube.files.folder.moved".into())
+    }));
 }
 
 fn assert_music_jobs(collected: &Collected) {

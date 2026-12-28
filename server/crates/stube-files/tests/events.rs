@@ -16,7 +16,8 @@ use http::{Method, StatusCode};
 use serde_json::Value;
 use stube_db::testing::TestDb;
 use stube_files::events::{
-    FILE_CREATED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FOLDER_CREATED, event_types,
+    FILE_CREATED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FOLDER_CREATED, FOLDER_MOVED,
+    FOLDER_UPDATED, event_types,
 };
 use stube_files::snapshot::FilesSnapshot;
 use stube_files::subtree::{self, SyncRequest};
@@ -177,6 +178,21 @@ impl World {
         .await;
         tx.commit().await.unwrap();
         (space, root)
+    }
+
+    /// Renames or moves `id`.
+    async fn patch(&self, id: Uuid, change: Value) {
+        let (status, _, response) = send(
+            self.app(&self.alice),
+            Method::PATCH,
+            &format!("/api/files/v1/nodes/{id}"),
+            TOKEN,
+            &[("content-type", "application/json")],
+            Some(change.to_string().as_bytes()),
+        )
+        .await;
+        let text = String::from_utf8_lossy(&response);
+        assert_eq!(status, StatusCode::OK, "{text}");
     }
 
     async fn trash(&self, id: Uuid) {
@@ -402,6 +418,72 @@ async fn rename_publishes_updated_with_name_change() {
     assert_eq!(updated[0]["name"], "new.txt");
     assert_eq!(updated[0]["path"], "new.txt");
     assert_eq!(updated[0]["changed"], serde_json::json!(["name"]));
+    assert_eq!(updated[0]["old_path"], "old.txt");
+}
+
+fn folder_id(id: Uuid) -> String {
+    format!("stube:files:folder:{id}")
+}
+
+#[tokio::test]
+async fn folder_move_event_carries_old_path_and_old_parent() {
+    let world = World::new().await;
+    let photos = world.folder(world.root, "Photos").await;
+    let trip = world.folder(photos, "2026").await;
+    let phone = world.folder(photos, "Pixel 9").await;
+
+    world
+        .patch(
+            trip,
+            serde_json::json!({ "parent": folder_id(phone), "name": "Trip" }),
+        )
+        .await;
+
+    let moved = world.data(FOLDER_MOVED);
+    assert_eq!(moved.len(), 1, "{:?}", world.events.published());
+    assert_eq!(moved[0]["path"], "Photos/Pixel 9/Trip");
+    assert_eq!(moved[0]["old_path"], "Photos/2026");
+    assert_eq!(moved[0]["old_parent"], folder_id(photos));
+}
+
+#[tokio::test]
+async fn folder_rename_event_carries_old_path() {
+    let world = World::new().await;
+    let photos = world.folder(world.root, "Photos").await;
+    let trips = world.folder(photos, "Trips").await;
+
+    world
+        .patch(trips, serde_json::json!({ "name": "Travel" }))
+        .await;
+
+    let updated = world.data(FOLDER_UPDATED);
+    assert_eq!(updated.len(), 1, "{:?}", world.events.published());
+    assert_eq!(updated[0]["path"], "Photos/Travel");
+    assert_eq!(updated[0]["old_path"], "Photos/Trips");
+    assert!(updated[0].get("old_parent").is_none());
+}
+
+#[tokio::test]
+async fn ancestor_move_publishes_no_file_events() {
+    let world = World::new().await;
+    let trips = world.folder(world.root, "Trips").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    world.upload_with("1.jpg", &hash, trips).await;
+    let kept = world.folder(world.root, "Kept").await;
+    let before = world.events.published().len();
+
+    world
+        .patch(trips, serde_json::json!({ "parent": folder_id(kept) }))
+        .await;
+
+    let types: Vec<String> = world
+        .events
+        .published()
+        .into_iter()
+        .skip(before)
+        .map(|event| event.type_)
+        .collect();
+    assert_eq!(types, [FOLDER_MOVED]);
 }
 
 #[tokio::test]
@@ -443,6 +525,11 @@ async fn cross_space_move_publishes_for_both_collections() {
     assert_eq!(
         world.data(FILE_MOVED)[0]["changed"],
         serde_json::json!(["parent"])
+    );
+    assert_eq!(world.data(FILE_MOVED)[0]["old_path"], "trip.txt");
+    assert_eq!(
+        world.data(FILE_MOVED)[0]["old_parent"],
+        folder_id(world.root)
     );
 }
 
@@ -519,6 +606,37 @@ async fn trashing_folder_emits_trashed_for_each_file() {
     }
 }
 
+/// Photos and Music delete by these events alone.
+#[tokio::test]
+async fn deleting_a_folder_for_good_names_every_file_before_it() {
+    let world = World::new().await;
+    let trips = world.folder(world.root, "Trips").await;
+    let year = world.folder(trips, "2026").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let files = [
+        world.upload_with("1.jpg", &hash, trips).await,
+        world.upload_with("2.jpg", &hash, year).await,
+    ];
+    world.trash(trips).await;
+
+    let path = format!("/api/files/v1/trash/{trips}");
+    let app = world.app(&world.alice);
+    let (status, _, _) = send(app, Method::DELETE, &path, TOKEN, &[], None).await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let deleted: Vec<Uuid> = world
+        .events
+        .published()
+        .iter()
+        .filter(|event| event.type_.ends_with(".deleted"))
+        .map(|event| event.subject.uuid())
+        .collect();
+    let at = |id: Uuid| deleted.iter().position(|deleted| *deleted == id).unwrap();
+    assert_eq!(deleted.len(), 4);
+    assert!(files.iter().all(|file| at(*file) < at(trips)));
+    assert!(at(files[1]) < at(year));
+}
+
 #[tokio::test]
 async fn trash_then_restore_converges_to_restored() {
     let world = World::new().await;
@@ -545,6 +663,34 @@ async fn trash_then_restore_converges_to_restored() {
     assert_eq!(restored[0]["live"], true);
     assert_eq!(restored[0]["id"], format!("stube:files:file:{file}"));
     // The job read the folder's current state, so nothing was left trashed.
+    assert_eq!(world.of_type(FILE_TRASHED).len(), 0);
+}
+
+/// A file that is deleted for good while the sync reads it gets no event after `deleted`.
+#[tokio::test(flavor = "multi_thread")]
+async fn subtree_sync_says_nothing_about_a_file_deleted_meanwhile() {
+    let world = World::new().await;
+    let photos = world.folder(world.root, "Photos").await;
+    let hash = world.storage.upload(&world.alice, b"one", None).await;
+    let file = world.upload_with("one.jpg", &hash, photos).await;
+    world.trash(photos).await;
+    let mut deleting = begin(world.db.db(), world.household).await;
+    sqlx::query("DELETE FROM m_files.nodes WHERE id = $1")
+        .bind(file)
+        .execute(deleting.conn())
+        .await
+        .unwrap();
+    let request = SyncRequest {
+        folder: photos,
+        after: None,
+    };
+
+    let commit = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        deleting.commit().await.unwrap();
+    };
+    tokio::join!(world.sync_step(&request, 500), commit);
+
     assert_eq!(world.of_type(FILE_TRASHED).len(), 0);
 }
 

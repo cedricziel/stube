@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use http::{Method, StatusCode, header};
 use serde::{Deserialize, Serialize};
-use stube_sdk::authz::{Access, Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::authz::{Access, Authz, ObjectRef, SubjectRef};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder, Parameter, ParameterIn};
@@ -23,7 +23,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::events::{self, Verb};
+use crate::events::{self, OldPlace, Verb};
 use crate::items::{NODE_COLUMNS, NodeItem, NodeRow};
 use crate::names::Name;
 use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
@@ -521,6 +521,10 @@ async fn patch_change_in(
         return Err(Problem::core(CoreProblem::Internal));
     };
     let renamed = name.as_str() != chain.node().name;
+    let old = OldPlace {
+        path: events::path_of(&chain),
+        parent: moved.then_some(current_parent),
+    };
     if moved || renamed {
         crate::dav::locks::check_rest_lock(tx, principal, current_parent).await?;
     }
@@ -531,25 +535,8 @@ async fn patch_change_in(
         crate::history::leave_space(ctx, tx, principal, id).await?;
     }
     write_node(tx, principal, id, parent, space, &name).await?;
-    if moved {
-        let object = chain.node().object();
-        authz
-            .write(
-                tx,
-                principal,
-                &[TupleWrite::permanent(TupleKey::new(
-                    object.clone(),
-                    "parent",
-                    SubjectRef::new("files/folder", parent),
-                ))],
-                &[TupleKey::new(
-                    object,
-                    "parent",
-                    SubjectRef::new("files/folder", current_parent),
-                )],
-            )
-            .await?;
-    }
+    let kind = chain.node().kind;
+    crate::trash::swap_parent(authz, tx, principal, kind, id, Some(current_parent), parent).await?;
     changed(
         ctx,
         tx,
@@ -560,6 +547,7 @@ async fn patch_change_in(
             renamed,
             old_space: source.space,
             new_space: space,
+            old,
         },
     )
     .await?;
@@ -572,6 +560,7 @@ struct Patch {
     renamed: bool,
     old_space: Uuid,
     new_space: Uuid,
+    old: OldPlace,
 }
 
 /// Publishes the `moved` or `updated` event of a patched node and records it in the
@@ -588,8 +577,10 @@ async fn changed(
         renamed,
         old_space,
         new_space,
+        old,
     } = patch;
-    let data = events::NodeData::load(tx, id).await?;
+    let mut data = events::NodeData::load(tx, id).await?;
+    data.old = (moved || renamed).then_some(old);
     let verb = if moved { Verb::Moved } else { Verb::Updated };
     let mut fields: Vec<&str> = Vec::new();
     if moved {

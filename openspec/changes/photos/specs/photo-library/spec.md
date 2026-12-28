@@ -79,9 +79,29 @@ An asset SHALL follow its file: a new version SHALL re-run extraction and deriva
 - **WHEN** Files publishes `dev.stube.files.folder.moved` from `Camera/` to `Archive/Camera/`
 - **THEN** every asset under the old path has its `file_path` under the new path
 
+#### Scenario: File restored to another place
+
+- **WHEN** a trashed image is restored to another folder, or under another name because its own is taken
+- **THEN** the asset reappears with the new folder and file name, and no extraction job runs
+
+#### Scenario: Folder event without the old path
+
+- **WHEN** the event log holds a folder rename from before Files sent `old_path`, followed by the upload of an image
+- **THEN** the image becomes an asset, and the rename changes no path
+
+#### Scenario: File trashed after a folder hid its photo
+
+- **WHEN** a photo is hidden by the trash of another folder at its former path, its own file is trashed, and that folder is restored
+- **THEN** the photo stays hidden until its own file is restored
+
+#### Scenario: Another folder at a stored path deleted
+
+- **WHEN** an asset still has a former folder path and the folder that has that path now is deleted for good
+- **THEN** the asset stays, with its album items and per-account state, because its file has no `file.deleted` event
+
 #### Scenario: Folder events stay inside their space
 
-- **WHEN** two spaces of one household both hold `Trips/2024/` and Files publishes a folder trashed, moved or deleted event for the path in one space
+- **WHEN** two spaces of one household both hold `Trips/2024/` and Files publishes a folder trashed or moved event for the path in one space
 - **THEN** only the assets and sidecar files of that space change, and the other space's assets, sidecar files and blob references are untouched
 
 ### Requirement: Live Photo videos pair with their still
