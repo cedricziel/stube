@@ -526,3 +526,85 @@ async fn foreign_household_event_is_not_found() {
     refuse(&who, 403, "urn:stube:problem:forbidden");
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writer_cannot_tell_a_missing_event_from_a_stale_revision() {
+    let f = enabled().await;
+    let who = callers(&f);
+    let [(one, tag), (two, other)] = twice(&f, &who.0);
+    let scopes = "core:read calendar:write";
+    let writer = (
+        f.token("user", scopes, "/api", f.home),
+        f.token("agent", scopes, "/mcp", f.home),
+    );
+    let missing = uuid::Uuid::now_v7().to_string();
+    let stale = format!("\"{}\"", uuid::Uuid::now_v7());
+    let day = |id: &str, day: &str| format!("{EVENTS}/{id}?recurrence_id={day}");
+    let unknown = "2027-03-05T16:00:00Z";
+    let failed = "urn:stube:problem:precondition-failed";
+    let mut answers = std::collections::BTreeSet::new();
+    for (path, tag) in [
+        (format!("{EVENTS}/{missing}"), &stale),
+        (format!("{EVENTS}/{one}"), &stale),
+        (day(&missing, DAY), &stale),
+        (day(&one, DAY), &stale),
+        // What the event says stays hidden as well.
+        (day(&one, unknown), &tag),
+        (day(&one, "soon"), &tag),
+    ] {
+        let refused = send(&f, &writer.0, "DELETE", &path, tag, &json!({}));
+        assert_eq!(refused.status, 412, "{path}: {}", refused.text);
+        assert_eq!(refused.problem(), failed);
+        answers.insert(refused.text);
+    }
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    answers.clear();
+    for (id, tag, input) in [
+        (&missing, &stale, json!({})),
+        (&one, &stale, json!({})),
+        (&missing, &stale, json!({"recurrence_id": DAY})),
+        (&one, &stale, json!({"recurrence_id": DAY})),
+        (&one, &tag, json!({"recurrence_id": unknown})),
+    ] {
+        let refused = agent(&f, &writer.1, "calendar_delete_event", id, tag, &input);
+        assert!(refused.text.contains(failed), "{id}: {}", refused.text);
+        answers.insert(refused.text);
+    }
+    assert_eq!(answers.len(), 1, "{answers:?}");
+
+    // A change shows the event, also one that was made with more access before.
+    let title = json!({"title": "Newer"});
+    for id in [&missing, &one] {
+        assert_eq!(patch(&f, &writer.0, id, &stale, &title).status, 403);
+        let refused = agent(&f, &writer.1, "calendar_update_event", id, &stale, &title);
+        assert!(refused.text.contains("\"status\":403"), "{}", refused.text);
+    }
+    let headers = [
+        ("If-Match", tag.clone()),
+        ("Idempotency-Key", "\"once\"".into()),
+    ];
+    let path = format!("{EVENTS}/{one}");
+    let change = |token: &str| {
+        f.rest_with_headers(token, "PATCH", &path, &headers, Some(&title.to_string()))
+    };
+    let changed = change(&who.0);
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    let replayed = change(&writer.0);
+    assert_eq!(replayed.status, 403, "{}", replayed.text);
+
+    // Whoever holds the revision can still delete.
+    let tag = &changed.headers["etag"];
+    let left = send(&f, &writer.0, "DELETE", &day(&one, DAY), tag, &json!({}));
+    assert_eq!(left.status, 204, "{}", left.text);
+    let tag = &left.headers["etag"];
+    let gone = send(&f, &writer.0, "DELETE", &path, tag, &json!({}));
+    assert_eq!(gone.status, 204, "{}", gone.text);
+    let day = json!({"recurrence_id": DAY});
+    let left = agent(&f, &writer.1, "calendar_delete_event", &two, &other, &day);
+    let tag = left.structured()["etag"].as_str().unwrap().to_owned();
+    let none = json!({});
+    let gone = agent(&f, &writer.1, "calendar_delete_event", &two, &tag, &none);
+    assert_eq!(gone.structured()["deleted"], true, "{}", gone.text);
+    assert_eq!(ids(&f, &who.0), 0);
+    f.stop().await;
+}

@@ -173,9 +173,10 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 
 #### Scenario: Deletion by a caller who may not read
 
-- **WHEN** a caller with `calendar:write` and without `calendar:read` deletes an event
+- **WHEN** a caller with `calendar:write` and without `calendar:read` deletes an event or one of its days
 - **THEN** REST, MCP and CalDAV delete it when `If-Match` names the current revision
-- **AND** they answer 412 when the event is missing or its revision is another one, so the answer does not tell which
+- **AND** they answer 412 when the event is missing, its revision is another one or it has no such day, so the answer does not tell which
+- **AND** a change by such a caller answers 403, also when it repeats the `Idempotency-Key` of a change made with more access
 
 #### Scenario: Changed days would be lost
 

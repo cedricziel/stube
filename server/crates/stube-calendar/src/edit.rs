@@ -115,7 +115,10 @@ async fn read(
 /// The stored text of the revision that the caller has seen. The statement that changes
 /// it compares the revision again.
 async fn seen(store: &mut Store, id: Uuid, expected: Uuid) -> Result<String, Problem> {
-    let (tag, source) = store.stored(id).await?.ok_or_else(missing)?;
+    let (tag, source) = store
+        .stored(id)
+        .await?
+        .ok_or_else(|| store.refusal(missing()))?;
     if tag != expected {
         return Err(Problem::core(CoreProblem::PreconditionFailed));
     }
@@ -129,10 +132,6 @@ async fn update(
     (id, expected): (Uuid, Uuid),
     wanted: CalendarEventChange,
 ) -> Result<CalendarSavedEvent, Problem> {
-    // The answer shows the event.
-    if !store.read {
-        return Err(Problem::core(CoreProblem::Forbidden));
-    }
     let edit = wanted.read()?;
     let source = seen(store, id, expected).await?;
     let (source, found) = work(move || {
@@ -162,7 +161,7 @@ async fn delete_event(
         let source = seen(store, id, expected).await?;
         let left = work(move || delete_day(&source, &day, Timestamp::now()))
             .await?
-            .map_err(refusal)?;
+            .map_err(|refused| store.refusal(refusal(refused)))?;
         if let Some(left) = left {
             let tag = store.put(id, Some(expected), &left).await?;
             return Ok(Some(format!("\"{tag}\"")));
@@ -280,6 +279,8 @@ async fn patch_event(
     body: Bytes,
 ) -> Result<Response, Problem> {
     let mut store = Store::open(&ctx, &p, true).await?;
+    // The answer shows the event, also one that was given earlier.
+    store.readable()?;
     let stored = if let Some(Extension(stored)) = replay {
         stored
     } else {
@@ -348,6 +349,8 @@ pub(super) async fn call_update(
 ) -> Result<Value, Problem> {
     let p = call.principal();
     let mut store = Store::open(ctx, p, true).await?;
+    // The answer shows the event, also one that was given earlier.
+    store.readable()?;
     let value = if let Some(ToolReplay::Stored(value)) = call.replay() {
         value.clone()
     } else {
