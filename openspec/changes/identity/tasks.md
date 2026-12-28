@@ -239,6 +239,8 @@ A stolen access token must not be enough to make an owner or admin invitation, o
 
 - [x] 40.1 Creating an owner or admin invitation, creating a service account and rotating its secret need step-up; prove with `tests/api_invitations.rs::owner_and_admin_invitations_need_a_recent_sign_in` and `tests/api_service_accounts.rs::secrets_need_a_recent_sign_in`
 - [x] 40.2 Web Admin asks for the sign-in in its own dialog and then shows the link, or keeps the form when the person cancels; prove with `web/shell/test/browser/invitation-step-up.test.ts`
+- [x] 40.3 Promoting a member to owner or admin needs step-up, decided on the role they have when the change is saved; demotions do not; prove with `tests/api_household.rs::promotion_to_owner_or_admin_needs_a_recent_sign_in`
+- [x] 40.4 Web Admin asks for the sign-in and then changes the role, or shows the old role when the person cancels; prove with `web/shell/test/browser/role-step-up.test.ts`
 
 ## 38. Recovery link from web Admin
 

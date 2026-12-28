@@ -428,6 +428,35 @@ An owner or admin invitation and a service account's secret outlive the sign-in 
 - **WHEN** a third-party client or a personal access token asks for an owner or admin invitation or a service account
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
+### Requirement: Recent sign-in for promotions
+
+A promotion outlives the sign-in that made it. Changing a guest or member to `admin` or `owner`, or an admin to `owner`, SHALL require the same step-up. The role the member has when the change is saved decides. Every other role change SHALL NOT. No MCP tool changes roles; one added later SHALL require the same.
+
+#### Scenario: Promotion without a recent sign-in
+
+- **WHEN** an owner whose sign-in is more than 10 minutes old changes a guest or member to `admin` or `owner`, or an admin to `owner`
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required` and the role is unchanged
+
+#### Scenario: Promotion after signing in again
+
+- **WHEN** the owner confirms the sign-in inside the app and the app repeats the request
+- **THEN** the response is 200 with the new role
+
+#### Scenario: Promotion by someone who may not grant the role
+
+- **WHEN** an admin whose sign-in is more than 10 minutes old changes a member to `admin`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`, and nobody is asked to sign in
+
+#### Scenario: Promotion in another client
+
+- **WHEN** a third-party client or a personal access token of an owner changes a member to `admin` or `owner`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and the role is unchanged
+
+#### Scenario: Other role changes with an older sign-in
+
+- **WHEN** an owner whose sign-in is more than 10 minutes old changes an owner to `admin`, or anyone to `member` or `guest`
+- **THEN** the response is 200, unless the household would lose its last owner
+
 ### Requirement: Instance administrators
 
 An account flag `instance_admin` SHALL grant management of the instance through `/api/v1/admin/*`: listing accounts (ID, username, display name, email, status, last login), disabling and enabling accounts, granting and revoking the flag, listing, creating, suspending and resuming households, managing upstream identity providers and join-rule approvals, and listing or deleting registered clients. Calls require the `instance:admin` scope; mutations also require step-up.
