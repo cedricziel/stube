@@ -352,6 +352,15 @@ describe("shell services", () => {
     expect(windowStorage.length).toBe(1);
   });
 
+  it("a_module_opens_settings_at_a_path", async () => {
+    const { shell } = shellWith(() => Promise.resolve(Response.json({})));
+    const ctx = filesContext(shell);
+    await ctx.openModule("system:settings", "/app-passwords?connect=files");
+    expect(shell.windows.deepLink()).toBe(
+      "/app/system:settings/app-passwords?connect=files",
+    );
+  });
+
   it("a_sign_in_redirect_while_opening_returns_to_the_deep_link", async () => {
     const { shell, assign } = shellWith(
       () =>

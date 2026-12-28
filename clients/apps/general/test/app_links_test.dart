@@ -91,4 +91,28 @@ void main() {
       reason: 'both platforms read one build-time default',
     );
   });
+
+  test('the_signed_mac_app_claims_the_callback_domain', () {
+    // Without webcredentials macOS ends an https sign-in at once and calls it cancelled.
+    final signed = File('macos/Runner/AppStore.entitlements')
+        .readAsStringSync();
+    expect(
+      signed,
+      contains('<string>webcredentials:\$(APP_LINK_DOMAIN)</string>'),
+    );
+    expect(
+      File('macos/Runner/Configs/AppInfo.xcconfig').readAsStringSync(),
+      contains('APP_LINK_DOMAIN = $_domain'),
+    );
+
+    // The two files differ in the claimed domain only.
+    final keys = RegExp('<key>(.*)</key>');
+    Set<String> keysOf(String text) => {
+      for (final match in keys.allMatches(text)) match[1]!,
+    };
+    expect(keysOf(signed), {
+      ...keysOf(File('macos/Runner/Release.entitlements').readAsStringSync()),
+      'com.apple.developer.associated-domains',
+    });
+  });
 }

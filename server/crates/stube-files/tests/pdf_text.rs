@@ -17,7 +17,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::{
-    FakeBlobs, begin, context_with_recorders, file_with_content, folder, household, migrated, space,
+    FakeBlobs, begin, capture, context_with_recorders, file_with_content, folder, household,
+    migrated, space,
 };
 use stube_files::content_text::{self, Status};
 use stube_files::pdf_text::{self, Budget, Counts, Extract, Raw};
@@ -573,6 +574,105 @@ async fn a_delete_removes_the_document_and_sweeps_the_text() {
     assert_eq!(w.stored(&hash).await, None);
 }
 
+const OWNER_OPEN: &[u8] = include_bytes!("../testdata/pdf/owner-open.pdf");
+const OWNER_NOCOPY: &[u8] = include_bytes!("../testdata/pdf/owner-nocopy.pdf");
+const USER_PASSWORD: &[u8] = include_bytes!("../testdata/pdf/protected.pdf");
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_encrypted_pdf_is_never_given_to_the_extractor() {
+    let w = World::new().await;
+    let mut hashes = Vec::new();
+    for (name, bytes) in [
+        ("Offen.pdf", OWNER_OPEN),
+        ("Nicht-kopieren.pdf", OWNER_NOCOPY),
+        ("Passwort.pdf", USER_PASSWORD),
+        // The key spelled with a character escape means the same to poppler.
+        ("Getarnt.pdf", b"%PDF-1.4\ntrailer << /Encr#79pt 5 0 R >>"),
+    ] {
+        hashes.push((name, w.file(name, bytes).await.1));
+    }
+    let extract = Fake::default();
+
+    w.run(&extract, budget(20)).await;
+
+    for (name, hash) in hashes {
+        assert_eq!(
+            w.stored(&hash).await,
+            Some(("protected".to_owned(), String::new())),
+            "{name}"
+        );
+    }
+    assert_eq!(extract.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(w.jobs.of_kind("files.index").len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn words_read_from_an_encrypted_file_before_are_taken_out() {
+    let w = World::new().await;
+    let (_, hash) = w.file("Offen.pdf", OWNER_OPEN).await;
+    // What the first version of the reader stored.
+    let mut tx = begin(w.db.db(), w.home).await;
+    content_text::store_at(&mut tx, &hash, Status::Text, "Kaution", 1)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(
+        w.stored(&hash).await,
+        Some(("protected".to_owned(), String::new()))
+    );
+    assert_eq!(w.jobs.of_kind("files.index").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_words_are_not_dropped_as_a_duplicate_of_a_waiting_index_job() {
+    let w = World::new().await;
+    w.pdf("Alt.pdf", "Zaunpfosten").await;
+
+    w.run(&Fake::default(), budget(20)).await;
+
+    let index = w.jobs.of_kind("files.index");
+    assert_eq!(index.len(), 1);
+    // A waiting job may read the row before these words are committed.
+    assert_eq!(index[0].dedup_key, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pdf_in_a_trashed_folder_is_not_read_and_loses_its_text() {
+    let w = World::new().await;
+    let (_, old) = w.pdf("Alt.pdf", "Zaunpfosten").await;
+    w.run(&Fake::default(), budget(20)).await;
+    let (_, new) = w.pdf("Neu.pdf", "Hecke").await;
+    trash_the_folder_above(&w).await;
+    let extract = Fake::default();
+
+    let report = w.run(&extract, budget(20)).await;
+
+    assert_eq!(report.swept, 1);
+    assert_eq!(w.stored(&old).await, None);
+    assert_eq!(w.stored(&new).await, None);
+    assert_eq!(extract.calls.load(Ordering::SeqCst), 0);
+}
+
+/// Moves the files into a folder below `Belege` and trashes `Belege`, two levels up.
+async fn trash_the_folder_above(w: &World) {
+    let mut tx = begin(w.db.db(), w.home).await;
+    let inner = folder(&mut tx, w.space, w.dir, "Innen").await;
+    sqlx::query("UPDATE m_files.nodes SET parent_id = $1 WHERE kind = 'file'")
+        .bind(inner)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE m_files.nodes SET trashed_at = now() WHERE id = $1")
+        .bind(w.dir)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_raised_version_re_extracts_keeping_the_old_text_meanwhile() {
     let w = World::new().await;
@@ -690,48 +790,6 @@ async fn another_households_copy_of_the_same_file_is_read_by_that_household() {
         "B read its own copy itself"
     );
     assert_eq!(before.calls.load(Ordering::SeqCst), 1);
-}
-
-/// What tracing wrote while a test ran.
-#[derive(Clone, Default)]
-struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl Log {
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-    }
-}
-
-impl std::io::Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self {
-        self.clone()
-    }
-}
-
-/// Starts capturing the tracing output of the current thread until the guard drops: the test
-/// runs on one thread (`current_thread`), so nothing of other tests lands in it.
-fn capture() -> (Log, tracing::subscriber::DefaultGuard) {
-    let log = Log::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(log.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::DEBUG)
-        .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
-    (log, guard)
 }
 
 // The tests below run the real `pdftotext` through the real sandbox launcher, so they need a

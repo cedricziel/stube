@@ -42,10 +42,10 @@ const _maxCount = 9007199254740991;
 /// call without any user interface of the app's own.
 ///
 /// Every service the bridge answers with `unavailable` is missing here on
-/// purpose: `events.subscribe`, `objects.resolve`, `openModule`, `dnd.offer` and
+/// purpose: `events.subscribe`, `objects.resolve`, `dnd.offer` and
 /// `background.*` need the app's event stream and sheets
-/// (mobile-apps task 24.3). A window member, `objects.open`, `toast` or `progress` whose
-/// callback is null answers `unavailable` too.
+/// (mobile-apps task 24.3). A window member, `objects.open`, `openModule`, `toast` or `progress`
+/// whose callback is null answers `unavailable` too.
 final class ModuleBridgeHandlers {
   /// Creates the handlers of one mounted module.
   const ModuleBridgeHandlers({
@@ -59,6 +59,7 @@ final class ModuleBridgeHandlers {
     this.onClose,
     this.onToast,
     this.onOpenObject,
+    this.onOpenModule,
     this.onSaveObject,
     this.onProgress,
     this.onTakeUploads,
@@ -103,6 +104,11 @@ final class ModuleBridgeHandlers {
   /// [NoModuleForObject] when nothing here shows it; any other failure answers
   /// `failed` without its detail.
   final Future<void> Function(String id)? onOpenObject;
+
+  /// `ctx.openModule`: shows the app `moduleId` at its own route `path`, and answers whether it
+  /// did. False answers `unavailable`; the page's words are not trusted, so accept only the
+  /// routes the app knows.
+  final bool Function(String moduleId, String? path)? onOpenModule;
 
   /// `ctx.objects.save`: lets the person save the file with global id `id` where
   /// they choose, and answers whether they did (false when they cancelled). Only
@@ -176,7 +182,6 @@ final class ModuleBridge {
     'events.subscribe',
     'events.unsubscribe',
     'objects.resolve',
-    'openModule',
     'dnd.offer',
     'background.start',
     'background.stop',
@@ -362,6 +367,17 @@ final class ModuleBridge {
           throw const _Refusal('out-of-order', 'The module is not mounted');
         }
         return _openObject(open, _objectIdOf(args['object']));
+      case 'openModule':
+        final open = _window(_handlers.onOpenModule, method);
+        if (!_ready) {
+          throw const _Refusal('out-of-order', 'The module is not mounted');
+        }
+        final path = args['path'] == null
+            ? null
+            : _text(args, 'path', max: 2048);
+        if (!open(_text(args, 'moduleId', max: 64), path)) {
+          _unavailableHere(method);
+        }
       case 'objects.save':
         final save = _window(_handlers.onSaveObject, method);
         if (!_ready) {
@@ -399,13 +415,14 @@ final class ModuleBridge {
         if (!_notYetProvided.contains(method)) {
           throw _Refusal('unknown-method', 'Unknown method');
         }
-        _unavailable.update(method, (n) => n + 1, ifAbsent: () => 1);
-        throw _Refusal(
-          'unavailable',
-          '$method is not available in this app yet',
-        );
+        _unavailableHere(method);
     }
     return null;
+  }
+
+  Never _unavailableHere(String method) {
+    _unavailable.update(method, (n) => n + 1, ifAbsent: () => 1);
+    throw _Refusal('unavailable', '$method is not available in this app yet');
   }
 
   /// The id the page named: a global id, or a reference carrying one. Nothing

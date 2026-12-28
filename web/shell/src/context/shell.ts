@@ -188,7 +188,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   });
   const { objects, openModule } = createObjects({
     api,
-    modules,
+    modules: openable,
     windows,
     toasts,
   });

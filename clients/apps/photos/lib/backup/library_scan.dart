@@ -92,6 +92,7 @@ Future<ScanOutcome> scanLibrary(
       return ScanNoAccess(access);
     }
     var added = 0, changed = 0, unchanged = 0, assets = 0;
+    final due = <AssetKey>[];
     final batch = <LibraryListing>[];
 
     Future<void> flush() async {
@@ -114,6 +115,7 @@ Future<ScanOutcome> scanLibrary(
       added += summary.added;
       changed += summary.changed;
       unchanged += summary.unchanged;
+      due.addAll(summary.due);
       batch.clear();
     }
 
@@ -131,6 +133,7 @@ Future<ScanOutcome> scanLibrary(
         added: added,
         changed: changed,
         unchanged: unchanged,
+        due: due,
       ),
     );
   } on LedgerException {

@@ -35,6 +35,7 @@ export 'src/account_record.dart';
 export 'src/account_session_auth_handler.dart'
     show AccountSessionAuthHandler, sessionRefreshUnavailable;
 export 'src/account_sessions.dart';
+export 'src/app_passwords_client.dart';
 export 'src/backup_health.dart';
 export 'src/canonical_origin.dart';
 export 'src/discovery.dart';
@@ -44,6 +45,7 @@ export 'src/event_stream/event_stream.dart';
 export 'src/files_backup_client.dart';
 export 'src/household_members_client.dart';
 export 'src/household_modules_client.dart';
+export 'src/household_request.dart' show newIdempotencyKey, stepUpRequired;
 export 'src/household_scope.dart';
 export 'src/household_search.dart';
 export 'src/left_behind_albums_client.dart';

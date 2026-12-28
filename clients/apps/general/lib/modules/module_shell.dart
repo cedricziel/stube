@@ -28,6 +28,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import '../backup_health.dart';
 import '../checked_copy.dart';
+import '../connect_phone_page.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
 import '../household_members_page.dart';
@@ -552,6 +553,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       onAuthenticationFailure: _endSession,
       openProgress: _openProgress,
       saveDialog: widget.saveDialog,
+      onConnectPhone: () => _connectPhone(id),
       isBusy: () => _hasRunningTask(id),
     )..addListener(_mountChanged);
   }
@@ -764,7 +766,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
-  void _openAccountPage({
+  /// Whether the setup opened. If not, the module says where else to find it.
+  bool _connectPhone(String id) {
+    if (!mounted || _open != id || _signingOut || _switching != null) {
+      return false;
+    }
+    final module = _modules.value?.where((m) => m.id == id).firstOrNull;
+    final app = module == null ? null : moduleDestination(module);
+    return app != null && _openAccountPage(phone: app);
+  }
+
+  bool _openAccountPage({
+    ModuleDestination? phone,
     MyHousehold? household,
     bool offline = false,
     bool copy = false,
@@ -772,8 +785,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }) {
     final confirmed = widget.session.tokens.household;
     final home = confirmed ?? paired;
-    if (_accountRoute != null) return;
-    if (household != null && !_isCurrentHousehold(household.id)) return;
+    if (_accountRoute != null) return false;
+    if (phone != null && home == null) return false;
+    if (household != null && !_isCurrentHousehold(household.id)) return false;
     final session = widget.session;
     final navigator = _navigator = Navigator.of(context);
     late final MaterialPageRoute<void> route;
@@ -816,6 +830,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               onAuthenticationFailure: _endSession,
               unconfirmed: confirmed == null,
             )
+          : phone != null
+          ? ConnectPhonePage(
+              appName: phone.name,
+              stepUp: widget.stepUp,
+              client: AppPasswordsClient(
+                session: session,
+                household: home!,
+                app: phone.id,
+                httpClient: widget.httpClient,
+                isCurrent: () => current() && _isCurrentHousehold(home),
+                onAuthenticationFailure: _endSession,
+              ),
+            )
           : household == null
           ? SessionsPage(
               client: MySessionsClient(
@@ -852,6 +879,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         }
       }),
     );
+    return true;
   }
 
   void _openModules() {

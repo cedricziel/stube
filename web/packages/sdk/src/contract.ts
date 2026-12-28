@@ -207,6 +207,10 @@ export interface BaseContext {
   /** Reports a long-running task; `null` ends it. */
   progress(taskId: string, state: ProgressState | null): void;
   toast(message: string, opts?: ToastOptions): void;
+  /**
+   * Opens another app. Rejects when the host cannot; a `QuotaExceededError` means the window
+   * limit, which the host has already told the person.
+   */
   openModule(
     moduleId: string,
     path?: string,

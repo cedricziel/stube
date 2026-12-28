@@ -28,6 +28,8 @@ final class _Keeper implements RunKeeper {
     required int? total,
     int bytes = 0,
     int? bytesTotal,
+    String? words,
+    int? bar,
   }) async {
     calls.add('show $done of $total');
     sizes.add(bytesTotal);

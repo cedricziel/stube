@@ -162,6 +162,10 @@ Calendar discovery uses the same member check for GET /events and
 `calendar_list_events`. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP.
 
+### Connecting a phone
+
+A module never creates or reads app passwords. A module whose manifest lists `caldav` or `carddav` offers **Connect a phone** with `ctx.openModule("system:settings", "/app-passwords?connect=<module id>")`. Settings shows the address, username, steps and connected phones for that app. Hub answers the same call with its own page, and only for the module that asks. An older Hub rejects the call, so catch it and name the place in web Settings.
+
 ### Mac pairing observations
 
 Files POST `/folders/{id}/sync-pairings/{pairing}/contact` has a documented

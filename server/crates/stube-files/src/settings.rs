@@ -13,7 +13,8 @@ pub const MIN_RETENTION_DAYS: i64 = 1;
 /// The longest retention the setting accepts.
 pub const MAX_RETENTION_DAYS: i64 = 365;
 
-/// The settings schema Files contributes: `trash_retention_days` in whole days.
+/// The settings schema Files contributes: `trash_retention_days` in whole days, and
+/// `read_scans`, whether scanned PDFs are read for their printed words.
 #[must_use]
 pub fn schema() -> SettingsSchema {
     SettingsSchema::new(
@@ -25,7 +26,8 @@ pub fn schema() -> SettingsSchema {
                     "minimum": MIN_RETENTION_DAYS,
                     "maximum": MAX_RETENTION_DAYS,
                     "default": DEFAULT_RETENTION_DAYS
-                }
+                },
+                "read_scans": {"type": "boolean", "default": true}
             }
         }),
         json!({"type": "object"}),
@@ -46,6 +48,20 @@ pub async fn retention_days(ctx: &ModuleCtx, scope: &TxScope) -> Result<i64, Pro
         .and_then(serde_json::Value::as_i64)
         .filter(|days| (MIN_RETENTION_DAYS..=MAX_RETENTION_DAYS).contains(days))
         .unwrap_or(DEFAULT_RETENTION_DAYS))
+}
+
+/// Whether the household lets its scans be read; on until an admin turns it off.
+///
+/// # Errors
+///
+/// The settings service's failure: without the setting nothing is read.
+pub async fn read_scans(ctx: &ModuleCtx, scope: &TxScope) -> Result<bool, Problem> {
+    let effective = ctx.settings(scope).await?;
+    Ok(effective
+        .household
+        .get("read_scans")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true))
 }
 
 /// [`retention_days`] for the listing's cosmetic `purge_at`, defaulting on failure.
@@ -71,7 +87,7 @@ mod tests {
 
         assert_eq!(
             compiled.household().defaults(),
-            &serde_json::json!({"trash_retention_days": 30})
+            &serde_json::json!({"trash_retention_days": 30, "read_scans": true})
         );
         for value in [MIN_RETENTION_DAYS, MAX_RETENTION_DAYS] {
             assert!(
