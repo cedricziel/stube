@@ -14,6 +14,8 @@ use stube_sdk::scope::TxScope;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
 use uuid::Uuid;
 
+use crate::extract::effective_sidecar;
+
 mod sandbox;
 
 pub(crate) const DERIVE_KIND: &str = "photos.derive";
@@ -330,22 +332,12 @@ async fn derive(
     // derivative rows or blob references are written. If the pairing changed since extraction
     // was enqueued, discard this job and re-enqueue extraction so the new sidecar drives
     // the next derive.
-    let current_sidecar: Option<(Uuid, i64)> = sqlx::query_as(
-        "SELECT sidecar.file_id, sidecar.content_version \
-         FROM m_photos.sidecar_files AS sidecar \
-         JOIN m_photos.assets AS asset \
-           ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
-         WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
-           AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
-           AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
-         ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
-                  sidecar.file_id LIMIT 1",
-    )
-    .bind(tx.household())
-    .bind(payload.asset)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|_| DeriveFailure::Retry("database"))?;
+    let current_sidecar: Option<(Uuid, i64)> = sqlx::query_as(effective_sidecar!())
+        .bind(tx.household())
+        .bind(payload.asset)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
     let (current_sidecar_id, current_sidecar_version) = match current_sidecar {
         Some((id, v)) => (Some(id), Some(v)),
         None => (None, None),
@@ -1052,28 +1044,18 @@ async fn fail_asset(
     // Guard with the sidecar identity so a stale derive (mismatched sidecar) can never
     // override state='ready' set by a fresh derive, nor permanently fail an asset whose
     // pairing changed since it was enqueued.
-    let revision: Option<i64> = sqlx::query_scalar(
+    let revision: Option<i64> = sqlx::query_scalar(concat!(
         "UPDATE m_photos.assets SET state = 'failed', error_code = $4, \
          revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $3 AND state = 'pending' \
-           AND (SELECT sidecar.file_id FROM m_photos.sidecar_files AS sidecar \
-                JOIN m_photos.assets AS asset \
-                  ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
-                WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
-                  AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
-                  AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
-                ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
-                         sidecar.file_id LIMIT 1) IS NOT DISTINCT FROM $5 \
-           AND (SELECT sidecar.content_version FROM m_photos.sidecar_files AS sidecar \
-                JOIN m_photos.assets AS asset \
-                  ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
-                WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
-                  AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
-                  AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
-                ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
-                         sidecar.file_id LIMIT 1) IS NOT DISTINCT FROM $6 \
-         RETURNING revision",
-    )
+           AND (SELECT effective.file_id FROM (",
+        effective_sidecar!(),
+        ") AS effective) IS NOT DISTINCT FROM $5 \
+           AND (SELECT effective.content_version FROM (",
+        effective_sidecar!(),
+        ") AS effective) IS NOT DISTINCT FROM $6 \
+         RETURNING revision"
+    ))
     .bind(tx.household())
     .bind(payload.asset)
     .bind(payload.content_version)
@@ -1798,22 +1780,13 @@ mod db_tests {
         // Returns early (Ok) before any DELETE on m_photos.derivatives.
         let mut tx = ctx.begin(&scope).await.unwrap();
         crate::sidecar::lock_pairing(&mut tx).await.unwrap();
-        let current_sidecar: Option<(Uuid, i64)> = sqlx::query_as(
-            "SELECT sidecar.file_id, sidecar.content_version \
-             FROM m_photos.sidecar_files AS sidecar \
-             JOIN m_photos.assets AS asset \
-               ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
-             WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
-               AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
-               AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
-             ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
-                      sidecar.file_id LIMIT 1",
-        )
-        .bind(tx.household())
-        .bind(asset)
-        .fetch_optional(tx.conn())
-        .await
-        .unwrap();
+        let current_sidecar: Option<(Uuid, i64)> =
+            sqlx::query_as(crate::extract::effective_sidecar!())
+                .bind(tx.household())
+                .bind(asset)
+                .fetch_optional(tx.conn())
+                .await
+                .unwrap();
         let (current_id, current_ver) = match current_sidecar {
             Some((id, v)) => (Some(id), Some(v)),
             None => (None, None),

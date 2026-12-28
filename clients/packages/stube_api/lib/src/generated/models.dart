@@ -3298,6 +3298,7 @@ class PhotosAsset {
     this.place,
     this.rating,
     required this.revision,
+    this.seenByOthers,
     required this.size,
     this.source,
     required this.sources,
@@ -3338,6 +3339,9 @@ class PhotosAsset {
         : PhotosAssetPlace.fromJson(json['place'] as Map<String, dynamic>),
     rating: json['rating'] == null ? null : json['rating'] as int,
     revision: json['revision'] as int,
+    seenByOthers: json['seen_by_others'] == null
+        ? null
+        : json['seen_by_others'] as bool,
     size: json['size'] as int,
     source: json['source'] == null
         ? null
@@ -3371,6 +3375,7 @@ class PhotosAsset {
   final PhotosAssetPlace? place;
   final int? rating;
   final int revision;
+  final bool? seenByOthers;
   final int size;
   final PhotosAssetSource? source;
   final PhotosAssetSources sources;
@@ -3397,6 +3402,7 @@ class PhotosAsset {
     if (place != null) 'place': place!.toJson(),
     if (rating != null) 'rating': rating!,
     'revision': revision,
+    if (seenByOthers != null) 'seen_by_others': seenByOthers!,
     'size': size,
     if (source != null) 'source': source!.toJson(),
     'sources': sources.toJson(),

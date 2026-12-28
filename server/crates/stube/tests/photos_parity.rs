@@ -217,6 +217,21 @@ async fn photos_get_asset_matches_rest() {
     assert_eq!(body["file_path"], "Photos/a.jpg");
     assert_eq!(body["account_state"]["favourite"], true);
 
+    // At home, both surfaces say whether anyone else sees it.
+    assert!(body.get("seen_by_others").is_none(), "{body}");
+    exec(
+        &f,
+        f.home,
+        "WITH home AS (INSERT INTO m_photos.home_spaces (household_id, space_id, account_id) \
+         VALUES (core.current_household(), $1, $2::uuid) RETURNING space_id) \
+         UPDATE m_photos.assets SET space_id = $1 WHERE id = $1",
+        id,
+        &f.account.uuid().to_string(),
+    )
+    .await;
+    let body = assert_same_object(&both(&f, f.account, &global_id));
+    assert_eq!(body["seen_by_others"], false);
+
     // A sharee of the asset alone sees the same object on both surfaces, without Files data.
     let sharee = f.new_member().await;
     f.approve_account(sharee).await;
@@ -233,6 +248,9 @@ async fn photos_get_asset_matches_rest() {
     // Not in their library: the name says when it was taken, not what the owner called it.
     assert_eq!(body["file_name"], "2026-07-12_100000.jpg");
     assert_eq!(body["account_state"]["favourite"], false);
+    assert!(body.get("seen_by_others").is_none(), "{body}");
+    let body = assert_same_object(&both(&f, f.account, &global_id));
+    assert_eq!(body["seen_by_others"], true);
 
     // A member without access, and an id of another household.
     let stranger = f.new_member().await;

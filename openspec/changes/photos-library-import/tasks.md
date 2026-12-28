@@ -64,6 +64,13 @@ Found in the second review: after a damaged part was downloaded again, its detai
 - [x] 4e.2 Offer it in the preview and withhold "everything" where it is not true; prove with `library-import-dialog.test.ts` (`details_for_stored_pictures_are_offered_and_what_gets_none_is_said`).
 - [x] 4e.3 Repeat the two runs and the phone backup in a real browser against a disposable server: the date and caption appear in Photos after the second run.
 
+## 4f. Answers that keep details private and an editor's file first (scope `photos`)
+
+Found in a third review. Unblocks 4g: details could reach people who see a picture through a share, and hid an editor's XMP file.
+
+- [x] 4f.1 Tell the owner whether anyone else sees a picture; prove with `assets::tests::seen_by_others_tells_the_owner_of_every_kind_of_share`, `seen_by_others_is_only_told_of_what_stube_stores_at_home` and `photos_parity::photos_get_asset_matches_rest`.
+- [x] 4f.2 Let an XMP file without the mark win under either name; prove with `extract::tests::an_editors_sidecar_wins_over_a_supplement_in_either_order` and `a_supplement_that_an_editor_rewrote_counts_as_the_editors`.
+
 ## 5. Import an exported library on the web (scope `photos`)
 
 A person can import their library.

@@ -4,7 +4,7 @@
 
 Photos builds its library from files in Files. It already pairs `IMG_1.JPG.xmp` with `IMG_1.JPG` in the same folder and reads capture time, place and caption from it. Files can refuse a create unless only the owner can see the folder (`private_home_only`). The web client can hash, upload with resume, look up content hashes and fill albums. What is missing is reading the export, and a rule that keeps the export's details behind the picture's own.
 
-The change owns no schema, table or migration and adds no event. Files emits `file.created` and `folder.created` as for any new file. Rollback is reverting the server and web code. Imported files, XMP files and albums stay readable. An older server would let the XMP values win over the picture's own.
+The change adds one column to `m_photos.sidecar_files` (migration 18, D7), no table and no event. Files emits `file.created` and `folder.created` as for any new file. Rollback is reverting the server and web code. Imported files, XMP files and albums stay readable. An older server would let the XMP values win over the picture's own. It ignores the new column, which can be dropped.
 
 ## Decisions
 
@@ -66,6 +66,8 @@ Screen readers hear each phase once, not every count. The summary counts every f
 ### D7: Details beside the picture
 
 The client writes `<file name>.xmp` with `exif:DateTimeOriginal` (UTC), GPS and `dc:description`, and `stube:supplement` set to `True`. Photos then uses each of the three only when embedded XMP, EXIF and the video container state none. The supplement's time comes before a date guessed from the file name and before the file time. An override by the person stays first. Without the property an XMP file ranks as before, so files from photo editors keep winning.
+
+A photo can have two XMP files, `IMG_1.JPG.xmp` and `IMG_1.xmp`, and Photos reads one. The full name came first, so the client's file would hide what an editor stores later as `IMG_1.xmp`. A file without the property now comes first under either name. The mark is inside the file, and the checks that a job still works with the current file run in SQL. The extraction therefore records the version in which it read the mark, and looks again for the first file. A new version counts as unmarked until it is read.
 
 The XMP file is created before its picture, so an interruption cannot separate a new picture from its details. An XMP file that already exists is never replaced. A picture found in Stube may still lack them; D12 covers that.
 
