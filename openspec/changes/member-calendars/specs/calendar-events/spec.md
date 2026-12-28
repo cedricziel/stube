@@ -159,7 +159,7 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 
 - **WHEN** a member deletes one day, also one that was moved before
 - **THEN** that day is gone everywhere and the other days stay
-- **AND** when it was the last day, the event is deleted
+- **AND** when it was the last day, the event is deleted, also when its rule ends after a number of times
 
 #### Scenario: Delete the series
 
@@ -195,6 +195,16 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 
 - **WHEN** a weekly event ends on a Tuesday by its `until`, and a member moves it from Tuesdays to Thursdays without naming a repeat
 - **THEN** `until` stays the date that the member sees in the form, so the event no longer happens in the week of that Tuesday
+
+#### Scenario: A change that names no time
+
+- **WHEN** a member changes only the title, place or note of an event or of one of its days, also in the night when the clocks change
+- **THEN** every day starts and ends at the same instants as before, in every time zone
+
+#### Scenario: Days as other programs name them
+
+- **WHEN** a stored event names a changed day by its date alone, without a time zone, or twice
+- **THEN** the day is listed once, in every time zone, and a change or deletion reaches the day that is listed
 
 #### Scenario: One day that stands for all later ones
 

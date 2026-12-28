@@ -2,7 +2,7 @@
 use crate::zones::Clock;
 use calcard_next::common::timezone::Tz;
 use jiff::{
-    Timestamp,
+    SignedDuration, Timestamp,
     civil::{Date, DateTime, Time, Weekday, date},
     tz::TimeZone,
 };
@@ -345,6 +345,13 @@ pub(crate) fn time_lines(start: &Point, end: &Point) -> Vec<String> {
         lines.push(time_line("DTEND", end));
     }
     lines
+}
+
+/// An exact length, for an end that its clock shows twice.
+pub(crate) fn length_line(length: SignedDuration) -> String {
+    let seconds = length.as_secs();
+    let (hours, minutes) = (seconds / 3_600, seconds / 60 % 60);
+    format!("DURATION:PT{hours}H{minutes}M{}S", seconds % 60)
 }
 
 pub(crate) fn time_line(name: &str, point: &Point) -> String {

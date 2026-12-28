@@ -464,7 +464,7 @@ fn an_earlier_start_gets_a_definition_that_covers_it() {
     let changed = change(&source, None, now(), &edit).unwrap();
     let calendar = read(&changed).unwrap();
     assert_eq!(changed.matches("BEGIN:VTIMEZONE").count(), 1);
-    let clock = zones::Clock::by_definition(&calendar, "Europe/Berlin").unwrap();
+    let clock = zones::Clock::of(&calendar, "Europe/Berlin").unwrap();
     let at = clock
         .instant("1975-07-05T20:00:00".parse().unwrap())
         .unwrap();
