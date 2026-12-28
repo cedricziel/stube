@@ -1,0 +1,195 @@
+/**
+ * The `ModuleContext` of a view link (design D27): every member, with what a guest has no
+ * part in answering as a host without it. Requests carry the link's token and no cookie.
+ */
+import {
+  CONTRACT_VERSION,
+  type ModuleContext,
+  type ObjectRef,
+  type Route,
+  type ThemeState,
+  type Unsubscribe,
+} from "@stube/sdk";
+import type { Progress } from "../context/progress.ts";
+import type { Toasts } from "../context/toasts.ts";
+import { uuidv7 } from "../context/uuid.ts";
+import type { LinkSession } from "./redeem.ts";
+
+export interface LinkHost {
+  readonly link: LinkSession;
+  fetch: typeof fetch;
+  readonly origin: string;
+  /** Where the views a guest moved through are kept, so that Back works. */
+  readonly history: Pick<History, "state" | "pushState" | "replaceState">;
+  /** Fires `popstate`. */
+  readonly events: EventTarget;
+  readonly theme: ThemeState;
+  readonly toasts: Toasts;
+  readonly progress: Progress;
+  /** `shared` when it is the title of the shared object itself, not of something in it. */
+  setTitle(title: string, shared: boolean): void;
+  close(): void;
+  readonly locale: string;
+  readonly timeZone: string;
+}
+
+const none: Unsubscribe = () => undefined;
+
+const refuse = (what: string): Promise<never> =>
+  Promise.reject(new Error(`a shared link cannot ${what}`));
+
+/** The reference for a global id, `stube:<module>:<type>:<uuid>`. */
+function refOf(id: string): ObjectRef {
+  const [, module = "", type = ""] = id.split(":");
+  return { id, type: `${module}/${type}` };
+}
+
+/** The scopes the token names; empty when it cannot be read. */
+function scopesOf(token: string): string[] {
+  try {
+    const claims = atob(
+      (token.split(".")[1] ?? "").replaceAll("-", "+").replaceAll("_", "/"),
+    );
+    const { scope } = JSON.parse(claims) as { scope?: unknown };
+    return typeof scope === "string" ? scope.split(" ") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function createLinkContext(
+  host: LinkHost,
+  module: { readonly id: string; readonly version: string },
+  signal: AbortSignal,
+): ModuleContext {
+  const { link, history } = host;
+  const origin = new URL(host.origin);
+  const local = (path: string): URL => {
+    const url = new URL(path, origin);
+    if (!path.startsWith("/") || url.origin !== origin.origin)
+      throw new TypeError(`not a same-origin path: ${path}`);
+    return url;
+  };
+
+  let intent: ModuleContext["intent"] = {
+    kind: "open",
+    objects: [refOf(link.grant.object)],
+  };
+  // The route lives in the history entry, never in the address: that stays `/s/`.
+  const held = (): string =>
+    (history.state as { route?: string } | null)?.route ?? "/";
+  const route = (): Route => {
+    const url = new URL(held(), "http://module.invalid");
+    return { path: url.pathname, query: url.searchParams };
+  };
+  const listeners = new Set<(route: Route) => void>();
+  const changed = (): void => {
+    for (const listener of listeners) listener(route());
+  };
+  host.events.addEventListener("popstate", changed, { signal });
+
+  const session = {
+    kind: "link",
+    accountId: null,
+    householdId: "",
+    role: link.grant.role,
+    displayName: "",
+    locale: host.locale,
+    timeZone: host.timeZone,
+    scopes: scopesOf(link.grant.access_token),
+  } as const;
+
+  return {
+    contractVersion: CONTRACT_VERSION,
+    module,
+    basePath: "/s",
+    signal,
+    session,
+    theme: host.theme,
+    api: {
+      mediaUrl: (path) => local(path).href,
+      async fetch(path, init = {}) {
+        local(path);
+        const headers = new Headers(init.headers);
+        headers.set("authorization", `Bearer ${await link.token()}`);
+        const answer = await host.fetch(path, {
+          ...init,
+          headers,
+          credentials: "omit",
+          redirect: "error",
+          referrerPolicy: "no-referrer",
+        });
+        if (answer.status === 401) await link.refused();
+        return answer;
+      },
+    },
+    events: { subscribe: () => none },
+    objects: {
+      open(target) {
+        const ref = typeof target === "string" ? refOf(target) : target;
+        if (!ref.id.startsWith(`stube:${module.id}:`))
+          return refuse("open another app");
+        intent = { kind: "open", objects: [ref] };
+        changed();
+        return Promise.resolve();
+      },
+      resolve: () => Promise.resolve([]),
+    },
+    dnd: {
+      pointerDrag: false,
+      draggable: () => none,
+      dropTarget: () => none,
+      offer: () => undefined,
+    },
+    background: {
+      start: () => refuse("run in the background"),
+      stop: () => undefined,
+      running: () => false,
+    },
+    progress: (taskId, state) => {
+      host.progress.report(module.id, taskId, state);
+    },
+    toast: (message, opts) => {
+      host.toasts.show(message, opts);
+    },
+    openModule: () => refuse("open an app"),
+    window: {
+      id: `w_${uuidv7()}`,
+      presentation: "fullscreen",
+      focused: true,
+      state: "maximized",
+      setTitle: (title) => {
+        host.setTitle(
+          title,
+          held() === "/" && intent?.objects?.[0]?.id === link.grant.object,
+        );
+      },
+      setBadge: () => undefined,
+      focus: () => undefined,
+      close: () => {
+        host.close();
+      },
+      onStateChange: () => none,
+      onBeforeClose: () => none,
+    },
+    get route() {
+      return route();
+    },
+    get intent() {
+      return intent;
+    },
+    onRouteChange(cb) {
+      listeners.add(cb);
+      const stop = () => void listeners.delete(cb);
+      signal.addEventListener("abort", stop, { once: true });
+      return stop;
+    },
+    navigate(path, opts) {
+      const state = { route: path };
+      // No URL: the address bar keeps `/s/` and learns nothing.
+      if (opts?.replace) history.replaceState(state, "");
+      else history.pushState(state, "");
+      changed();
+    },
+  };
+}

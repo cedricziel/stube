@@ -1,46 +1,35 @@
 import { uuidv7 } from "./context/uuid.ts";
+import {
+  BusyRequest,
+  ClosedRequest,
+  type Grant,
+  options,
+  PasswordRequired,
+  redeem,
+} from "./share/redeem.ts";
 
-export class ClosedRequest extends Error {}
+export { BusyRequest, ClosedRequest, PasswordRequired };
+
 export class RejectedFile extends Error {}
 export class FullRequest extends Error {}
-/** Nothing is wrong with the file: try it again after `retryAfter` seconds. */
-export class BusyRequest extends Error {
-  readonly retryAfter: number | undefined;
-  constructor(retryAfter?: number) {
+/** A view link was redeemed: nothing is sent to it. */
+export class ViewLink extends ClosedRequest {
+  readonly grant: Grant;
+  constructor(grant: Grant) {
     super();
-    this.retryAfter = retryAfter;
+    this.grant = grant;
   }
 }
-export class PasswordRequired extends Error {}
-
-const options = {
-  method: "POST",
-  credentials: "omit",
-  redirect: "error",
-  referrerPolicy: "no-referrer",
-} as const;
 
 async function credential(
   secret: string,
   send: typeof fetch,
   password?: string,
 ) {
-  if (!secret) throw new ClosedRequest();
-  const response = await send("/api/v1/share-links/redeem", {
-    ...options,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ token: secret, password }),
-  });
-  if (response.status === 401) throw new PasswordRequired();
-  if (response.status === 404) throw new ClosedRequest();
-  if (response.status === 429) throw new BusyRequest();
-  if (!response.ok) throw new Error();
-  const { access_token, submission_url } = (await response.json()) as {
-    access_token: string;
-    submission_url?: string;
-  };
+  const grant = await redeem(secret, send, password);
+  const { access_token, submission_url } = grant;
+  if (!submission_url) throw new ViewLink(grant);
   if (
-    !submission_url ||
     !/^\/api\/[a-z][a-z0-9-]*\/v1\/submissions\/[0-9a-f-]{36}$/.test(
       submission_url,
     )
