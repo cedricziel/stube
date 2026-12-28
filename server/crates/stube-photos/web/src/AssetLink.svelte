@@ -61,6 +61,7 @@
       h: details.height,
       kind: details.kind,
       duration_ms: details.duration_ms,
+      has_motion: details.has_motion ?? false,
       favourite: false,
       thumbhash: null,
       thumb_v: "",
