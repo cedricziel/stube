@@ -9,10 +9,10 @@ the API runs `make api-client`.
 
 About 480 lines. A member's phone appointments arrive and stay unchanged.
 
-- [ ] 1.1 Start with `finds_each_logical_line_and_its_bytes` and `folds_without_splitting_a_character`. Add the helper crate `stube-content-lines`.
-- [ ] 1.2 Start with `keeps_ordinary_events_byte_for_byte`, over synthetic samples in the shape of common clients (one-off, all-day, yearly, monthly by weekday, changed and left-out days, alarms, unknown properties, a zone defined in the file), and `refuses_two_uids_methods_and_tasks`. Rewrite `stube-ical` on `calcard-next`, pinned exactly, and drop `chrono`. Check `cargo deny`.
-- [ ] 1.3 Start with `bounds_size_nesting_and_parts`. Enforce the limits of design decision 6.
-- [ ] 1.4 Start with `phone_saves_a_one_off_event` and `guest_cannot_save_any_event` through the gateway, and the web test "shows events that do not repeat weekly". The current list must keep working with the new events.
+- [x] 1.1 Start with `finds_each_logical_line_and_its_bytes` and `folds_without_splitting_a_character`. Add the helper crate `stube-content-lines`.
+- [x] 1.2 Start with `keeps_ordinary_events_byte_for_byte`, over synthetic samples in the shape of common clients (one-off, all-day, yearly, monthly by weekday, changed and left-out days, alarms, unknown properties, a zone defined in the file), and `refuses_two_uids_methods_and_tasks`. Rewrite `stube-ical` on `calcard-next`, pinned exactly, and drop `chrono`. Check `cargo deny`.
+- [x] 1.3 Start with `bounds_size_nesting_and_parts`. Enforce the limits of design decision 6.
+- [x] 1.4 Start with `phone_saves_a_one_off_event` and `guest_cannot_save_any_event` through the gateway, and the web test "shows events that do not repeat weekly". The current list must keep working with the new events.
 
 ## 2. Delete an event
 

@@ -322,15 +322,15 @@ async fn upload(
                 return Ok(calendar_error("<C:no-uid-conflict/>"));
             }
             // A replacement cannot change the UID at the requested href.
-            // A create may instead collide with a series at a different href.
+            // A create may instead collide with an event at a different href.
             let name = if expected.is_some() {
                 href.to_owned()
             } else {
-                let series =
-                    stube_ical::Series::parse(bytes).ok_or(Status::INTERNAL_SERVER_ERROR)?;
+                let event =
+                    stube_ical::Resource::parse(source).ok_or(Status::INTERNAL_SERVER_ERROR)?;
                 sqlx::query_scalar("SELECT href FROM events WHERE household_id=$1 AND uid=$2")
                     .bind(store.tx.household().uuid())
-                    .bind(series.uid())
+                    .bind(event.uid())
                     .fetch_one(store.tx.conn())
                     .await
                     .map_err(|_| Status::INTERNAL_SERVER_ERROR)?

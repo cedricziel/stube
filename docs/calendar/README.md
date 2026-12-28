@@ -51,32 +51,39 @@ household on the two phones. Keep the display zones above.
 Run the local format check from the repository root with Rust installed.
 
 ```sh
-cargo run --quiet -p stube-ical --example check-series < docs/calendar/pickup-moved.ics
+cargo run --quiet -p stube-ical --example check-event < docs/calendar/pickup-moved.ics
 ```
 
 The check reads standard input, leaves the file untouched and sends no event
-data to a server. A successful check means the file fits this first profile.
+data to a server. A successful check means that Calendar can store the file.
 Read the event details yourself before sharing. A title can still be private.
 
-The reader accepts UTF-8 with CRLF endings up to 1 MiB. Use the examples as
-templates. Include one time zone, a weekly event with a count of 1–520 and
-at most one moved occurrence in the same zone. Extra properties, alarms,
-attendees, private classifications and additional series are rejected. A
-calendar app may export a valid file outside this narrow profile. Keep the
-original and avoid deleting fields to force an import.
+A file holds one event: one-off or repeating by any rule, timed or all day,
+with its changed, added and left-out days. Alarms, invited people, private
+classifications and properties that Stube does not know are kept exactly as
+sent. Stube never contacts invited people. In the shared calendar, an event
+marked private is as visible as any other. [samples](samples) holds synthetic
+examples in the shape that calendar programs write.
+
+The reader needs UTF-8 with CRLF line ends and `VERSION:2.0`. It refuses:
+
+- a second UID, a UID above 255 bytes, tasks, journals and files with a `METHOD`
+- an event without a readable start, and control characters in the text
+- more than 1 MiB, 20,000 lines, 2,000 changed days, 5,000 left-out or added
+  days, or parts nested deeper than 8 levels
 
 ## Import and export
 
 Calendar is off until a household owner or admin turns it on, in
 **Admin → Apps** on the web or **Settings → Modules** in Hub. GET `/api/calendar/v1/events` or call
-`calendar_list_events` with `{}` to find shared series with calendar:read.
+`calendar_list_events` with `{}` to find shared events with calendar:read.
 Both return `ids` in ascending UUID order. Use the full global ID for MCP
 and its last UUID segment for REST. Guests cannot list or open series.
 
 A member can PUT JSON with an `ical` string
 to `/api/calendar/v1/events/{id}` using a fresh UUIDv7. Without an If-Match
 header this only creates. Keep the quoted `etag` from the response and send
-it as If-Match when replacing the series. Use a fresh Idempotency-Key for
+it as If-Match when replacing the event. Use a fresh Idempotency-Key for
 each change and reuse it only to retry that same change. GET returns the
 original `ical` and current `etag`. A 412 means refresh before editing again.
 
@@ -146,10 +153,11 @@ Compatibility with specific phone apps still needs the two-phone check above.
 
 The server image includes the web page. If you build the server yourself, run
 `make web` first. When Calendar is on, choose **Calendar**. The agenda lists ten shared
-series at a time, newest IDs first. Use **Older series** for the next group.
+events at a time, newest IDs first. Use **Older series** for the next group.
 Use **Later occurrences** and **Earlier occurrences** to page through 40
 pickups at a time. Titles over 120 characters appear shortened. The shared
-calendar keeps the full title.
+calendar keeps the full title. An event marked **Repeats** is listed on its first
+day and on its changed days only.
 Times use the device's time zone. **Refresh** starts over with current access.
 Personal calendars on your device stay separate.
 
@@ -168,7 +176,9 @@ times in the event's time zone and select **Move this occurrence**. Refresh
 the other client. If a newer revision wins, refresh and check it before
 editing again. The supported profile allows one exception per series. Once
 moved, only that occurrence can move again. Imported overnight events or
-times with seconds remain view-only in this editor.
+times with seconds remain view-only in this editor, as do events with alarms or
+other details that the editor cannot keep, and events in a time zone that their
+file does not define. Change those on your phone.
 
 ### Check the same pickup in Hub
 

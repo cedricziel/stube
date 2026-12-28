@@ -36,6 +36,7 @@
   }
   let rows = $state.raw<Pickup[]>();
   let problem = $state.raw<ProblemError>();
+  let unreadable = $state(0);
   let offset = $state(0);
   let count = $state(0);
   const batch = 10;
@@ -49,6 +50,7 @@
       timeStyle: "short",
     }),
   );
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
   const clock = $derived(
     new Intl.DateTimeFormat(undefined, { timeZone: zone, timeStyle: "short" }),
   );
@@ -66,14 +68,20 @@
         ids: string[];
       };
       const result: Pickup[] = [];
+      let failed = 0;
       for (const id of ids.reverse().slice(from, from + batch)) {
         if (current !== generation) return;
         const path = base + "/" + id.slice("stube:calendar:event:".length);
         const series = (await (await request(ctx, path)).json()) as Series;
-        result.push(...expand(series, path));
+        try {
+          result.push(...expand(series, path));
+        } catch {
+          failed++;
+        }
       }
       if (current === generation) {
         count = ids.length;
+        unreadable = failed;
         if (from !== offset || first >= result.length) first = 0;
         offset = from;
         rows = result.sort((a, b) => a.start.getTime() - b.start.getTime());
@@ -213,13 +221,18 @@
         {#each rows.slice(first, first + pageSize) as row (row)}
           <li>
             <strong>{row.title}</strong>
-            <time datetime={row.start.toISOString()}>
-              {format.format(row.start)} – {row.start.toDateString() ===
-              row.end.toDateString()
-                ? clock.format(row.end)
-                : format.format(row.end)}
-            </time>
+            {#if row.day}
+              <time datetime={row.day}>{date.format(row.start)}</time>
+            {:else}
+              <time datetime={row.start.toISOString()}>
+                {format.format(row.start)} – {row.start.toDateString() ===
+                row.end.toDateString()
+                  ? clock.format(row.end)
+                  : format.format(row.end)}
+              </time>
+            {/if}
             {#if row.moved}<span>Moved</span>{/if}
+            {#if row.repeats}<span>Repeats</span>{/if}
             {#if row.edit}
               <Button
                 variant="quiet"
@@ -235,8 +248,16 @@
           </li>
         {/each}
       </ol>
-    {:else}
+    {:else if !unreadable}
       <EmptyState icon="calendar" title="No shared events" />
+    {/if}
+    {#if unreadable}
+      <p>
+        {unreadable === 1
+          ? "1 event cannot be shown here."
+          : `${String(unreadable)} events cannot be shown here.`}
+        Nothing in the calendar was changed.
+      </p>
     {/if}
   {/if}
 </section>

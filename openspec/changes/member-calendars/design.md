@@ -143,8 +143,8 @@ The stored text is always the truth. `calcard-next` reads it to answer questions
 never writes a stored event. A change made in Stube replaces only the content lines
 of the properties it changes and leaves every other line, its folding and its
 order as it was. `stube-content-lines` finds those lines. It returns the byte range,
-name and parameters of each logical line, unfolds, escapes and folds, and does
-nothing else. Contacts already does this for one phone number.
+name and parameters of each logical line, unfolds and folds, and does nothing else.
+Group 6 adds escaping, with its first use. Contacts already does this for one phone number.
 
 A stored resource holds one UID and only `VEVENT` and `VTIMEZONE` components, plus
 unknown components, which are kept. It may consist only of changed days without a
@@ -152,7 +152,9 @@ series, which clients write when someone is invited to one day. Refused with
 `valid-calendar-object-resource`, as RFC 4791 section 4.1 requires: a second UID,
 no event, a `METHOD`, tasks and journals. Also refused: more than 1 MiB, nesting
 deeper than 8, more than 20,000 content lines, 2,000 changed days, 5,000 left-out or
-added days, or bytes that are not UTF-8. Embedded addresses are never fetched.
+added days, a UID above 255 bytes (RFC 7986, section 5.3), control characters, which neither
+RFC 5545 nor an XML report allows, an event nested in another component, a start that
+cannot be read, or bytes that are not UTF-8 with CRLF line ends. Embedded addresses are never fetched.
 People listed as invited are kept and never contacted.
 
 An event marked `CLASS:PRIVATE` is kept as sent. In the shared calendar it is as
@@ -182,8 +184,9 @@ only, so an event that repeats every minute since 2000 took 2.7 s and one every
 second since 1970 did not finish. `stube-ical` therefore checks each rule before it
 expands it, see decision 8.
 
-Risk: one maintainer. The version is pinned exactly, only `stube-ical` and later
-the vCard helper use it, stored bytes do not depend on it, and the sample calendars
+Risk: one maintainer. The version is pinned exactly and left out of automatic
+updates, `cargo deny` lets only `stube-ical` (and later the vCard helper) use it, a panic
+inside it counts as an unreadable event, stored bytes do not depend on it, and the sample calendars
 are a test that a replacement must pass. `chrono` leaves `stube-ical`.
 
 ### 8. Bounded work for each request

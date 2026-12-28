@@ -1,258 +1,178 @@
-//! A narrow RFC 5545 import boundary for a timed weekly household event.
-//! Unrecognized properties are refused, never dropped from an export.
+//! What Calendar needs to know about an iCalendar event (RFC 5545) that came from
+//! outside. This is the only crate that uses `calcard-next`: size, nesting and part
+//! limits come before the library, a panic inside it becomes "unreadable", and nothing
+//! it writes is ever stored. The stored bytes are always the ones a client sent.
 
-use chrono::NaiveDateTime;
-use std::collections::BTreeMap;
+use calcard_next::{
+    Entry, Parser,
+    icalendar::{ICalendar, ICalendarComponentType, ICalendarProperty, ICalendarValue},
+};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use stube_content_lines::{Line, lines};
 
 #[cfg(test)]
 mod tests;
 
 /// Maximum size of one calendar resource, before unfolding.
 pub const MAX_BYTES: usize = 1 << 20;
+const MAX_LINES: usize = 20_000;
+const MAX_DEPTH: usize = 8;
+const MAX_CHANGED_DAYS: usize = 2_000;
+const MAX_LISTED_DAYS: usize = 5_000;
+/// RFC 7986, section 5.3.
+const MAX_UID_BYTES: usize = 255;
 
-/// One master and at most one moved occurrence, with their original bytes.
-pub struct Series<'a> {
+/// One event with its changed days, as one calendar program wrote it.
+pub struct Resource {
     uid: String,
-    source: &'a [u8],
 }
 
-impl std::fmt::Debug for Series<'_> {
+impl std::fmt::Debug for Resource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Series").finish_non_exhaustive()
+        f.debug_struct("Resource").finish_non_exhaustive()
     }
 }
 
-impl<'a> Series<'a> {
-    /// Accept a single weekly series in the supported import profile.
-    /// No calendar contents are included in diagnostics.
+impl Resource {
+    /// Accepts one event with one UID (RFC 4791, section 4.1). Diagnostics hold no
+    /// calendar contents.
     #[must_use]
-    pub fn parse(source: &'a [u8]) -> Option<Self> {
-        (source.len() <= MAX_BYTES).then_some(())?;
-        let text = std::str::from_utf8(source).ok()?;
-        let mut physical = text.strip_suffix("\r\n")?.split("\r\n");
-        let first = physical.next()?;
-        if first.contains(['\r', '\n']) {
-            return None;
-        }
-        let mut unfolded = first.to_owned();
-        for line in physical {
-            if line.contains(['\r', '\n']) {
+    pub fn parse(source: &str) -> Option<Self> {
+        let outline = Outline::read(source)?;
+        let calendar = read(source)?;
+        // Both readers must see the same events, or a limit was checked on another text.
+        let mut events = 0;
+        for component in &calendar.components {
+            if component.component_type != ICalendarComponentType::VEvent {
+                continue;
+            }
+            events += 1;
+            let start = component.property(&ICalendarProperty::Dtstart)?;
+            let Some(ICalendarValue::PartialDateTime(start)) = start.values.first() else {
                 return None;
-            }
-            if let Some(rest) = line.strip_prefix([' ', '\t']) {
-                unfolded.push_str(rest);
-            } else {
-                unfolded.push_str("\r\n");
-                unfolded.push_str(line);
-            }
+            };
+            start.to_date_time()?;
         }
-        let mut lines = unfolded.split("\r\n").peekable();
-        require(&mut lines, "BEGIN:VCALENDAR")?;
-        let mut calendar = properties(&mut lines)?;
-        (calendar.remove("VERSION")? == "2.0").then_some(())?;
-        calendar.remove("PRODID")?;
-        if calendar
-            .remove("CALSCALE")
-            .is_some_and(|v| v != "GREGORIAN")
-            || !calendar.is_empty()
-        {
-            return None;
-        }
-
-        let mut zone = None;
-        let mut events = Vec::new();
-        while let Some(line) = lines.next() {
-            match line {
-                "BEGIN:VTIMEZONE" if zone.is_none() => zone = Some(timezone(&mut lines)?),
-                "BEGIN:VEVENT" if events.len() < 2 => {
-                    events.push(properties(&mut lines)?);
-                    require(&mut lines, "END:VEVENT")?;
-                }
-                "END:VCALENDAR" if lines.peek().is_none() => {
-                    let uid = validate_events(events, zone?)?;
-                    return Some(Self { uid, source });
-                }
-                _ => return None,
-            }
-        }
-        None
+        (events == outline.events).then_some(Self { uid: outline.uid })
     }
 
-    /// The unfolded resource identifier, local to the destination collection.
+    /// The identifier that all parts share, unique within one calendar.
     #[must_use]
     pub fn uid(&self) -> &str {
         &self.uid
     }
+}
 
-    /// Export the complete resource, including original line folds.
-    #[must_use]
-    pub fn bytes(&self) -> &'a [u8] {
-        self.source
+/// The library's view of text that [`Outline::read`] accepted.
+fn read(source: &str) -> Option<ICalendar> {
+    // The library is young and its input is hostile. Nothing it holds outlives a panic.
+    match catch_unwind(AssertUnwindSafe(|| Parser::new(source).entry())) {
+        Ok(Entry::ICalendar(calendar)) => Some(calendar),
+        _ => None,
     }
 }
 
-type Lines<'a> = std::iter::Peekable<std::str::Split<'a, &'static str>>;
-type Fields<'a> = BTreeMap<&'a str, &'a str>;
-
-fn require(lines: &mut Lines<'_>, expected: &str) -> Option<()> {
-    (lines.next()? == expected).then_some(())
+/// The components and limits of a resource, read without the library.
+#[derive(Default)]
+struct Outline {
+    uid: String,
+    events: usize,
+    changed_days: usize,
+    listed_days: usize,
 }
 
-fn properties<'a>(lines: &mut Lines<'a>) -> Option<Fields<'a>> {
-    let mut fields = Fields::new();
-    while let Some(line) = lines.next_if(|s| !s.starts_with("BEGIN:") && !s.starts_with("END:")) {
-        let (key, value) = line.split_once(':')?;
-        if matches!(key, "SUMMARY" | "PRODID" | "TZNAME") {
-            validate_text(value)?;
-        }
-        if fields.len() >= 16
-            || value.trim().is_empty()
-            || line.chars().any(char::is_control)
-            || fields.insert(key, value).is_some()
-        {
+impl Outline {
+    fn read(source: &str) -> Option<Self> {
+        if source.len() > MAX_BYTES || !printable(source) {
             return None;
         }
-    }
-    Some(fields)
-}
-
-fn validate_text(value: &str) -> Option<()> {
-    let mut chars = value.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            ',' | ';' => return None,
-            '\\' if !matches!(chars.next()?, '\\' | ',' | ';' | 'N' | 'n') => return None,
-            _ => {}
-        }
-    }
-    Some(())
-}
-
-fn timestamp(value: &str) -> Option<NaiveDateTime> {
-    let format = "%Y%m%dT%H%M%S";
-    let time = NaiveDateTime::parse_from_str(value, format).ok()?;
-    (time.format(format).to_string() == value).then_some(time)
-}
-
-fn short_digits(value: &str) -> Option<()> {
-    ((1..=2).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())).then_some(())
-}
-
-fn timezone<'a>(lines: &mut Lines<'a>) -> Option<&'a str> {
-    let mut zone = properties(lines)?;
-    let name = zone.remove("TZID")?;
-    if !zone.is_empty()
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/_-+".contains(&b))
-    {
-        return None;
-    }
-    let mut standard = false;
-    let mut daylight = false;
-    while let Some(line) = lines.next() {
-        let end = match line {
-            "BEGIN:STANDARD" if !standard => {
-                standard = true;
-                "END:STANDARD"
-            }
-            "BEGIN:DAYLIGHT" if !daylight => {
-                daylight = true;
-                "END:DAYLIGHT"
-            }
-            "END:VTIMEZONE" if standard => return Some(name),
-            _ => return None,
-        };
-        let mut fields = properties(lines)?;
-        timestamp(fields.remove("DTSTART")?)?;
-        for key in ["TZOFFSETFROM", "TZOFFSETTO"] {
-            let offset = fields.remove(key)?;
-            if offset == "-0000"
-                || offset.len() != 5
-                || !offset.starts_with(['+', '-'])
-                || !offset[1..].bytes().all(|b| b.is_ascii_digit())
-                || &offset[1..3] > "23"
-                || &offset[3..] > "59"
-            {
+        let mut outline = Self::default();
+        let mut open: Vec<String> = Vec::new();
+        let mut version = false;
+        let mut ended = false;
+        // Whether the open event has its UID, start and original day.
+        let (mut uid, mut start, mut changed) = (false, false, false);
+        for (count, line) in lines(source).enumerate() {
+            let name = line.name().to_ascii_uppercase();
+            let value = line.value()?;
+            if count >= MAX_LINES || ended || name.is_empty() {
                 return None;
             }
-        }
-        fields.remove("TZNAME");
-        if let Some(rule) = fields.remove("RRULE") {
-            let (month, day) = rule
-                .strip_prefix("FREQ=YEARLY;BYMONTH=")?
-                .split_once(";BYDAY=")?;
-            short_digits(month)?;
-            (1..=12)
-                .contains(&month.parse::<u8>().ok()?)
-                .then_some(())?;
-            let (index, weekday) = day.split_at_checked(day.len().checked_sub(2)?)?;
-            short_digits(index.strip_prefix(['+', '-']).unwrap_or(index))?;
-            let index = index.parse::<i8>().ok()?;
-            if !matches!(index, -5..=-1 | 1..=5)
-                || !matches!(weekday, "MO" | "TU" | "WE" | "TH" | "FR" | "SA" | "SU")
-            {
-                return None;
+            match (name.as_str(), open.len()) {
+                ("BEGIN", depth) => {
+                    let part = value.to_ascii_uppercase();
+                    let allowed = match part.as_str() {
+                        "VCALENDAR" => depth == 0,
+                        "VEVENT" => depth == 1,
+                        "VTODO" | "VJOURNAL" | "VFREEBUSY" => false,
+                        _ => depth > 0,
+                    };
+                    if !allowed || depth >= MAX_DEPTH {
+                        return None;
+                    }
+                    if part == "VEVENT" {
+                        (uid, start, changed) = (false, false, false);
+                    }
+                    open.push(part);
+                }
+                ("END", _) => {
+                    let part = open.pop()?;
+                    if !part.eq_ignore_ascii_case(value) {
+                        return None;
+                    }
+                    if part == "VEVENT" {
+                        outline.close_event(uid && start, changed)?;
+                    }
+                    ended = open.is_empty();
+                }
+                (_, 0) | ("METHOD", 1) => return None,
+                ("VERSION", 1) => {
+                    version = true;
+                    (value.trim() == "2.0").then_some(())?;
+                }
+                (_, 2) if open[1] == "VEVENT" => match name.as_str() {
+                    "UID" if !uid => {
+                        uid = true;
+                        outline.take_uid(value)?;
+                    }
+                    "DTSTART" if !start => start = true,
+                    "RECURRENCE-ID" if !changed => changed = true,
+                    "UID" | "DTSTART" | "RECURRENCE-ID" => return None,
+                    "EXDATE" | "RDATE" => outline.list_days(&line)?,
+                    _ => {}
+                },
+                _ => {}
             }
         }
-        fields.is_empty().then_some(())?;
-        require(lines, end)?;
+        (ended && version && outline.events > 0).then_some(outline)
     }
-    None
+
+    fn take_uid(&mut self, value: &str) -> Option<()> {
+        if self.uid.is_empty() {
+            value.clone_into(&mut self.uid);
+        }
+        (!value.trim().is_empty() && value.len() <= MAX_UID_BYTES && self.uid == value)
+            .then_some(())
+    }
+
+    fn close_event(&mut self, complete: bool, changed: bool) -> Option<()> {
+        self.events += 1;
+        self.changed_days += usize::from(changed);
+        (complete && self.changed_days <= MAX_CHANGED_DAYS && self.events - self.changed_days <= 1)
+            .then_some(())
+    }
+
+    fn list_days(&mut self, line: &Line<'_>) -> Option<()> {
+        self.listed_days += line.value()?.split(',').count();
+        (self.listed_days <= MAX_LISTED_DAYS).then_some(())
+    }
 }
 
-fn validate_events(events: Vec<Fields<'_>>, zone: &str) -> Option<String> {
-    let start_key = format!("DTSTART;TZID={zone}");
-    let end_key = format!("DTEND;TZID={zone}");
-    let recurrence_key = format!("RECURRENCE-ID;TZID={zone}");
-    let mut master = None;
-    let mut exception = None;
-    let uid = *events.first()?.get("UID")?;
-    if uid.len() > 255
-        || !uid
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"@._+-".contains(&b))
-    {
-        return None;
-    }
-    for mut fields in events {
-        (fields.remove("UID")? == uid).then_some(())?;
-        timestamp(fields.remove("DTSTAMP")?.strip_suffix('Z')?)?;
-        let start = timestamp(fields.remove(start_key.as_str())?)?;
-        let end = timestamp(fields.remove(end_key.as_str())?)?;
-        (end > start).then_some(())?;
-        fields.remove("SUMMARY")?;
-        if let Some(sequence) = fields.remove("SEQUENCE") {
-            i32::try_from(sequence.parse::<u32>().ok()?).ok()?;
-        }
-        if let Some(original) = fields.remove(recurrence_key.as_str()) {
-            exception
-                .replace(timestamp(original)?)
-                .is_none()
-                .then_some(())?;
-        } else {
-            let rule = fields.remove("RRULE")?;
-            let value = rule.strip_prefix("FREQ=WEEKLY;COUNT=")?;
-            let count = value.parse::<u32>().ok()?;
-            if !value.bytes().all(|b| b.is_ascii_digit()) || count > 520 {
-                return None;
-            }
-            if count == 0 || master.replace((start, count)).is_some() {
-                return None;
-            }
-        }
-        fields.is_empty().then_some(())?;
-    }
-    let (start, count) = master?;
-    if let Some(original) = exception {
-        let days = (original.date() - start.date()).num_days();
-        if original.time() != start.time()
-            || days < 0
-            || days % 7 != 0
-            || days / 7 >= i64::from(count)
-        {
-            return None;
-        }
-    }
-    Some(uid.to_owned())
+/// Whether the text has only CRLF line ends and characters that RFC 5545 allows and an
+/// XML 1.0 report can carry.
+fn printable(source: &str) -> bool {
+    source
+        .replace("\r\n", "")
+        .chars()
+        .all(|c| (c >= ' ' && !matches!(c, '\u{7f}' | '\u{fffe}' | '\u{ffff}')) || c == '\t')
 }

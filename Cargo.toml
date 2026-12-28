@@ -19,6 +19,9 @@ axum = "0.8.9"
 base64 = "0.23.1"
 blake3 = "1.8.9"
 bytes = "1.12.2"
+# A young fork kept by one person. Only `stube-ical` may use it, its version changes by
+# hand (see `.github/dependabot.yml`), and it never writes a stored event.
+calcard-next = "=4.0.0"
 caseless = "0.2.2"
 chacha20poly1305 = "0.11.0"
 chrono = "0.4.45"
@@ -78,6 +81,7 @@ sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false }
 stube-authz = { path = "server/crates/stube-authz" }
 stube-blobs = { path = "server/crates/stube-blobs" }
+stube-content-lines = { path = "server/crates/stube-content-lines" }
 stube-dav = { path = "server/crates/stube-dav" }
 stube-calendar = { path = "server/crates/stube-calendar" }
 stube-ical = { path = "server/crates/stube-ical" }

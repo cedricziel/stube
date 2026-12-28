@@ -2,7 +2,11 @@
 import { createTestContext } from "@stube/sdk/testing";
 import { cleanup, render, fireEvent } from "@testing-library/svelte";
 import { afterEach, test, expect, vi } from "vitest";
+import pickup from "../../../../../docs/calendar/pickup.ics?raw";
 import moved from "../../../../../docs/calendar/pickup-moved.ics?raw";
+import birthday from "../../../../../docs/calendar/samples/birthday.ics?raw";
+import changed from "../../../../../docs/calendar/samples/weekly-changed.ics?raw";
+import oneOff from "../../../../../docs/calendar/samples/one-off.ics?raw";
 import Root from "../src/Root.svelte";
 
 afterEach(cleanup);
@@ -88,6 +92,31 @@ test("shows the moved pickup once", async () => {
     "2027-04-04T07:00:00.000Z",
   ]);
 });
+test("shows events that do not repeat weekly", async () => {
+  const single = open(oneOff);
+  await single.view.findByText("Zahnärztin");
+  const time = single.view.container.querySelector("time");
+  expect(time?.dateTime).toBe("2027-03-10T13:30:00.000Z");
+  expect(single.view.queryByText("Repeats")).toBeNull();
+  expect(single.view.queryByText("Move")).toBeNull();
+  single.view.unmount();
+
+  const yearly = open(birthday);
+  await yearly.view.findByText("Repeats");
+  const day = yearly.view.container.querySelector("time");
+  expect(day?.dateTime).toBe("1988-02-29");
+  expect(day?.textContent).not.toMatch(/\d:\d\d/);
+  yearly.view.unmount();
+
+  const other = open(changed);
+  await other.view.findByText("Swimming (other pool)");
+  expect(other.view.getAllByText("Moved")).toHaveLength(2);
+  other.view.unmount();
+
+  const broken = open("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
+  await broken.view.findByText(/1 event cannot be shown/);
+});
+
 test("clears on denial", async () => {
   const { view, revoke } = open();
   await view.findAllByText("Practice pickup");
@@ -174,4 +203,20 @@ test("connect_a_phone_needs_access", async () => {
   await fireEvent.click(await view.findByText("Refresh"));
   await view.findByText("Access revoked");
   expect(view.queryByText("Connect a phone")).toBeNull();
+});
+
+test("offers no move in a zone that the file does not define", async () => {
+  const { expand } = await import("../src/agenda.ts");
+  const movable = (ical: string) =>
+    expand({ ical, etag: '"rev"' }, "/events/id").some((day) => day.edit);
+  expect(movable(pickup)).toBe(true);
+  // ical.js calls such a zone "floating", which must never be written back.
+  const without = pickup.replace(/BEGIN:VTIMEZONE[^]*END:VTIMEZONE\r\n/, "");
+  expect(without).toContain("DTSTART;TZID=Europe/Berlin");
+  for (const ical of [
+    without.replaceAll("Europe/Berlin", "Europe/London"),
+    without,
+    pickup.replace("DTEND;TZID=Europe/Berlin", "DTEND;TZID=Europe/London"),
+  ])
+    expect(movable(ical)).toBe(false);
 });

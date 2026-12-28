@@ -707,6 +707,7 @@ impl Fixture {
             "demo:write".to_owned(),
             "notes:read".to_owned(),
             "calendar:read".to_owned(),
+            "calendar:write".to_owned(),
             "files:read".to_owned(),
             "files:write".to_owned(),
             "tasks:read".to_owned(),
@@ -723,6 +724,8 @@ impl Fixture {
                 .chain([
                     "files_list".to_owned(),
                     "calendar_list_events".to_owned(),
+                    "calendar_get_event".to_owned(),
+                    "calendar_put_event".to_owned(),
                     "files_read".to_owned(),
                     "tasks_list_shopping".to_owned(),
                     "tasks_list_lists".to_owned(),
