@@ -3334,6 +3334,68 @@ mod tests {
         assert_eq!(band, None);
     }
 
+    /// The job has read the cover, and writes while the event that trashes it is not committed.
+    #[tokio::test]
+    async fn a_cover_that_goes_to_the_trash_while_it_is_read_is_not_written() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        let library = Library::new().await;
+        library.track("Back", ALBUM, Home, None).await;
+        library.image("Back", "folder.png", Home, 8).await;
+        library.track("Sent", ALBUM, Link(1), None).await;
+        library.image("Sent", "cover.png", Link(1), 9).await;
+        assert_eq!(library.cover().await, Some(8));
+
+        let music = &library.world.music;
+        let scope = TxScope::for_job(library.household, ARTWORK_JOB);
+        let mut cache = ArtworkTemplateCache::default();
+        let mut read = Vec::new();
+        for album in load_albums(music, &scope).await.unwrap() {
+            let chosen = select_album_image(music, &scope, &album, &mut cache)
+                .await
+                .unwrap();
+            let staged = chosen.selected.map(SelectedImage::into_staged);
+            read.push((album, staged, chosen.folder_candidates));
+        }
+
+        let mut event = common::begin(library.db.db(), library.household).await;
+        lock_source_set(&mut event).await.unwrap();
+        for trash in [
+            "UPDATE m_music.tracks SET trashed_at=now(), file_version=2, revision=revision+1 \
+             WHERE household_id=core.current_household() AND link_id IS NULL",
+            "UPDATE m_music.folder_images SET trashed_at=now(), file_version=2 \
+             WHERE household_id=core.current_household() AND link_id IS NULL",
+        ] {
+            sqlx::query(trash).execute(event.conn()).await.unwrap();
+        }
+        let commit_once_the_job_waits = async {
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while !sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks \
+                     WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+                )
+                .fetch_one(event.conn())
+                .await
+                .unwrap()
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the job waits for the event");
+            event.commit().await.unwrap();
+        };
+        let (written, ()) = tokio::join!(
+            persist_artwork(music, &scope, read, Vec::new()),
+            commit_once_the_job_waits
+        );
+
+        assert!(
+            matches!(&written, JobOutcome::Retry { code, .. } if code.as_str() == "library-changed"),
+            "{written:?}"
+        );
+        assert_eq!(library.cover().await, Some(9), "the next run");
+    }
+
     #[tokio::test]
     async fn a_cover_from_a_link_does_not_restart_a_running_refresh() {
         let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;

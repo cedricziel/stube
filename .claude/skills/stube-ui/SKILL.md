@@ -68,6 +68,8 @@ Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin
 A module UI that sends files uses `@stube/upload` (`createUpload`, `appendAll`, `hashInWorker`), never its own copy and never another module's.
 For a retry with a saved idempotency key, use `startUpload` and check its `completion` before sending bytes again.
 
+A view link mounts the module on the share page with `ctx.session.kind === "link"`, the linked object as `ctx.intent` and no account or household. Check it and offer read-only views of that object. Only `ctx.api.fetch` carries the link's token: a `mediaUrl` on a media element or a download anchor answers 401, so read the bytes with `fetch`. The page allows no frames. A file on a mounted folder (`origin: "external"`) cannot be read through a link; say so instead of offering a download.
+
 ## Native module in the General app
 
 Hub on Mac uses Save ZIP… for the native panel and checks the active export again before publishing the chosen file. Hub on iPhone and iPad reuses the Photos album action under More actions. Supply the system save dialog through the native module factory and keep the location warning and cancellation in the shared view.
