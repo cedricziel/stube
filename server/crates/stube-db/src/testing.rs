@@ -7,6 +7,10 @@
 //! superuser nor `BYPASSRLS` and has no `TEMP` privilege, and drops both, or
 //! the container holding them, when dropped.
 //!
+//! A test that starts a whole Stube server uses up to about 20 connections. Give a server
+//! that parallel tests share a `max_connections` for that: one that refuses connections
+//! makes tests time out waiting for the pool.
+//!
 //! Containers are not shared between tests: `testcontainers` removes one only
 //! when its handle drops, and a handle kept in a `static` never drops.
 

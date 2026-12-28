@@ -112,6 +112,11 @@ The system SHALL keep a durable cursor per subscriber and household and advance 
 - **WHEN** a module adds a new subscriber to a running instance
 - **THEN** it receives events committed after its registration, not the retained history
 
+#### Scenario: Registered before the server is ready
+
+- **WHEN** the server starts with a subscriber the database does not know yet
+- **THEN** it does not report ready before the subscriber is registered, so the subscriber receives every matching event a request causes
+
 ### Requirement: Ordered delivery per household
 
 The system SHALL deliver events to each subscriber one at a time per household in position order; only an event that was dead-lettered and later redelivered arrives out of order.

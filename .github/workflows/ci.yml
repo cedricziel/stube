@@ -71,6 +71,9 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+      - run: scripts/ci-postgres-connections.sh "$POSTGRES"
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
       # One cache for all shards. One shard on main writes it, so shards and pull
       # requests do not fill the repository's cache quota with copies.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -117,6 +120,9 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: scripts/ci-postgres-connections.sh "$POSTGRES"
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
       - run: make rust-check
 
   # Restore custom-format dumps from every older supported major into PostgreSQL 19.

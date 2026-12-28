@@ -1127,6 +1127,14 @@ pub async fn serve(
         health.close_database().await;
         return Err(StartupError::from(error).into());
     }
+    // Before modules start and requests are served: a new subscriber starts at the newest
+    // event, so it would never see one that the sequencer reaches first (#2379).
+    if let Err(error) = register_subscribers(&started.db, &subscriptions).await {
+        server.abort();
+        Admin::abort(admin);
+        health.close_database().await;
+        return Err(StartupError::from(error).into());
+    }
 
     let scratch_modules: Vec<&'static str> = order
         .iter()
@@ -1275,6 +1283,15 @@ pub async fn serve(
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;
     outcome
+}
+
+async fn register_subscribers(
+    db: &stube_db::Db,
+    subscriptions: &stube_jobs::subscriptions::Subscriptions,
+) -> Result<(), stube_db::DbError> {
+    let mut tx = db.instance_tx().await?;
+    stube_jobs::subscriptions::register_subscriptions(&mut tx, subscriptions).await?;
+    tx.commit().await
 }
 
 /// The object resolver service for the share routes and the questions of the MCP host.
