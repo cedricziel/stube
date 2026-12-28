@@ -1,12 +1,21 @@
-//! One collection that a household shares, and a private one for each member. A collection
-//! decides who reads and changes its items; an item has no access rule of its own.
+//! One collection that a household shares, and a private one for each member, such as
+//! calendars or address books. A collection decides who reads and changes its items; an item
+//! has no access rule of its own.
 //!
-//! This file names nothing of the module, so that another one can use it.
-use std::{
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
-use stube_sdk::{
+//! A module needs the capabilities `Db`, `Authz`, `Jobs` and `Events`. It registers
+//! [`Collections::authz_type`] and [`Collections::contribute`], opens its collections with
+//! [`Collections::open`] in every request, and names one of them in every query. Its table
+//! needs forced row-level security and these columns, and deleting a row must delete its items:
+//!
+//! ```sql
+//! household_id uuid NOT NULL,
+//! id uuid NOT NULL,
+//! account_id uuid, -- null: the shared one
+//! left_at timestamptz,
+//! PRIMARY KEY (household_id, id),
+//! UNIQUE NULLS NOT DISTINCT (household_id, account_id)
+//! ```
+use crate::{
     AccountId, BoxFuture, Contributions, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal,
     Problem, TxScope,
     authz::{AuthzTypeDef, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite},
@@ -14,17 +23,18 @@ use stube_sdk::{
     events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber},
     jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
 };
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use uuid::Uuid;
 
 /// What a module calls its collections.
-#[derive(Debug)]
-pub(crate) struct Collections {
-    pub(crate) module: &'static str,
-    /// The local name of the object type.
-    pub(crate) name: &'static str,
-    /// Has `household_id`, `id`, `left_at` and `account_id`, which is null for the shared one.
-    /// Deleting a row deletes its items.
-    pub(crate) table: &'static str,
+#[derive(Debug, Clone, Copy)]
+pub struct Collections {
+    module: &'static str,
+    name: &'static str,
+    table: &'static str,
 }
 
 /// How long the private one of someone who left is kept for their return.
@@ -32,9 +42,12 @@ const KEPT_DAYS: i32 = 30;
 
 /// The collections on which a caller holds the permission that they asked for.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Opened {
-    pub(crate) shared: Option<Uuid>,
-    pub(crate) private: Option<Uuid>,
+#[non_exhaustive]
+pub struct Opened {
+    /// The household's. Guests have no part in it.
+    pub shared: Option<Uuid>,
+    /// The caller's own.
+    pub private: Option<Uuid>,
 }
 
 /// Who the audit names for a change of access.
@@ -49,8 +62,31 @@ fn home(tx: &HouseholdTx) -> ObjectRef {
 }
 
 impl Collections {
+    /// The collections of `module`, whose object type has the local name `name` and whose rows
+    /// are in `table`.
+    ///
+    /// # Panics
+    /// When `table` is not a plain lower-case name. In a constant, that stops the build.
+    #[must_use]
+    pub const fn new(module: &'static str, name: &'static str, table: &'static str) -> Self {
+        let letters = table.as_bytes();
+        assert!(!letters.is_empty(), "a table has a name");
+        let mut at = 0;
+        while at < letters.len() {
+            let plain = letters[at].is_ascii_lowercase() || letters[at] == b'_';
+            assert!(plain, "a table name has only lower-case letters and _");
+            at += 1;
+        }
+        Self {
+            module,
+            name,
+            table,
+        }
+    }
+
     /// Nobody can share a collection, and managing the household gives no access to one.
-    pub(crate) fn authz_type(&self) -> AuthzTypeDef {
+    #[must_use]
+    pub fn authz_type(&self) -> AuthzTypeDef {
         AuthzTypeDef::new(self.name)
             .relation("owner", [SubjectType::ACCOUNT])
             .relation("member", [SubjectType::HOUSEHOLD_EDIT])
@@ -67,8 +103,13 @@ impl Collections {
         AssertSqlSafe(statement.replace("{table}", self.table))
     }
 
-    /// The collections that the caller may use. All other access goes through these two.
-    pub(crate) async fn open(
+    /// The collections on which the caller holds `permission`, `view` or `edit`. All other
+    /// access goes through these two. Makes what is missing when a member asks. The caller
+    /// checks the scopes of the token.
+    ///
+    /// # Errors
+    /// Denies a caller without an account, and propagates database and authorization failures.
+    pub async fn open(
         &self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -173,8 +214,11 @@ impl Collections {
 
 impl Collections {
     /// The private collection of this account, while the account can use it. For a job, which
-    /// has no caller.
-    pub(crate) async fn private_of(
+    /// has no caller, such as an export.
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn private_of(
         &self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -267,8 +311,11 @@ impl Collections {
     }
 
     /// Brings everything in line with who belongs to the household, also when an event about
-    /// it never came.
-    pub(crate) async fn tidy(&self, ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
+    /// it never came. The daily job of [`Collections::contribute`] does this.
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn tidy(&self, ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
         let mut tx = ctx.begin(scope).await?;
         self.complete(ctx, &mut tx, Actor::Module(scope)).await?;
         self.note_leavers(ctx, &mut tx, None).await?;
@@ -307,29 +354,30 @@ impl Collections {
 const REMOVED: &str = "dev.stube.core.membership.removed";
 const ACCOUNT_DELETED: &str = "dev.stube.core.account.deleted";
 
-/// Follows who belongs to the household.
-pub(crate) fn contribute(
-    c: &mut Contributions,
-    collections: &'static Collections,
-    ctx: Arc<OnceLock<ModuleCtx>>,
-) {
-    c.add(EventSubscriber::new(
-        format!("{}.members", collections.module),
-        [
-            "dev.stube.core.membership.created",
-            // A guest who becomes a member.
-            "dev.stube.core.membership.updated",
-            REMOVED,
-            ACCOUNT_DELETED,
-        ],
-        Arc::new(Members(collections, ctx.clone())),
-    ));
-    let job = format!("{}.members", collections.module);
-    c.add(JobKind::new(&job, Arc::new(Members(collections, ctx))).lease(Duration::from_secs(300)));
-    c.add(RecurringJob::new(&job, &job, "41 3 * * *").per_household());
+impl Collections {
+    /// Follows who belongs to the household: a new member gets a private collection, one who
+    /// left cannot lose it for 30 days, and then a daily job deletes it. `ctx` is set when the
+    /// module starts and when its worker is ready.
+    pub fn contribute(self, c: &mut Contributions, ctx: Arc<OnceLock<ModuleCtx>>) {
+        let name = format!("{}.members", self.module);
+        let members = Arc::new(Members(self, ctx));
+        c.add(EventSubscriber::new(
+            name.clone(),
+            [
+                "dev.stube.core.membership.created",
+                // A guest who becomes a member.
+                "dev.stube.core.membership.updated",
+                REMOVED,
+                ACCOUNT_DELETED,
+            ],
+            members.clone(),
+        ));
+        c.add(JobKind::new(&name, members).lease(Duration::from_secs(300)));
+        c.add(RecurringJob::new(&name, &name, "41 3 * * *").per_household());
+    }
 }
 
-struct Members(&'static Collections, Arc<OnceLock<ModuleCtx>>);
+struct Members(Collections, Arc<OnceLock<ModuleCtx>>);
 
 impl EventHandler for Members {
     fn handle<'a>(

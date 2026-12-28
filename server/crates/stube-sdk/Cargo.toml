@@ -37,6 +37,11 @@ uuid = { workspace = true, features = ["v7"] }
 [dev-dependencies]
 sqlx = { workspace = true, features = ["postgres", "uuid", "runtime-tokio"] }
 http-body-util = { workspace = true }
+stube-authz.workspace = true
+stube-db = { workspace = true, features = ["testing"] }
+stube-identity.workspace = true
+# Turns on `core-mint`, which mints the callers of these tests.
+stube-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }
 trybuild = { workspace = true }

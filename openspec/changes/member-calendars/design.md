@@ -167,8 +167,8 @@ Home goes to the owners, and is deliberate: here the promise is that only the ow
 ever reads it. A former member who needs their data asks to be let in again within
 the 30 days, then exports it.
 
-This code lives in one file, `collections.rs`, that names no calendar term, so
-that Contacts can move it into the SDK as the second consumer.
+This code is `stube_sdk::collections`, which names no calendar term, so that Contacts uses
+the same.
 
 ## Decisions: events
 

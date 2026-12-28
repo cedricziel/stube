@@ -164,17 +164,21 @@ transaction creating the node. When file settlement needs a committed blob
 reference, save the exact node and content version first. Recheck privacy
 on the locked path before publishing metadata, including on retries.
 
-For one shared collection and a private one for each member, use the pattern of
-`stube-calendar/src/collections.rs`. A collection decides who reads its items, and items get
+For one shared collection and a private one for each member, use `stube_sdk::collections`
+(module contract 1.27), as Calendar does. Never copy it: it decides who reads private data. Give
+it your module, object type and table with `Collections::new`, and register its `authz_type` and
+`contribute`. Its documentation names the columns that the table needs and the capabilities.
+A collection decides who reads its items, and items get
 no tuples. `Collections::open` returns the ones the caller may use, and makes what is missing
 for every member at once: one for the caller alone would tell the readers of the audit who
 uses the module. Every query then names one of those collections. An unknown collection or
 item and somebody else's get the same 404. Keep names and limits for each collection, not
 for the household. A new item needs the collection from the caller, without a default.
 Keep the token scope check separate and reauthorize before replay.
-The core takes a leaver's `owner` tuple away and gives it back on return. `collections.rs`
+The core takes a leaver's `owner` tuple away and gives it back on return. `contribute`
 notes `left_at` from the membership events, and its daily job deletes the collection with
-`remove_object_scoped` after 30 days, which also drops the tuple that the core kept.
+`remove_object_scoped` after 30 days, which also drops the tuple that the core kept. An export
+asks `private_of` for the collection of its account.
 Test with an owner, an admin, a guest, a former member and another household, as in
 `stube/tests/calendar_private.rs`.
 GET /events and `calendar_list_events` list the shared calendar. Return global IDs only. Use the UUID segment for
