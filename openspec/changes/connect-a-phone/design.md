@@ -10,9 +10,13 @@ App passwords are account credentials. Creating one needs a recent sign-in, and 
 
 **One Hub page.** The bridge passes `openModule` to a handler of the app. Hub accepts only the settings route above, and only for the module whose page asked, then pushes `ConnectPhonePage`. Every other target stays `unavailable`. The page sends the module nothing back, so a module never sees a password. A Hub that is too old refuses the call, and the module then names the place in web Settings.
 
-**Step-up unchanged.** The web shell asks for a fresh sign-in as it does for Settings. Hub tries with its session and, on `urn:stube:problem:step-up-required`, repeats the creation once inside the existing `StepUp`. The refused answer is stored under its idempotency key, so the repeat uses a new one. An uncertain answer keeps the key.
+**Step-up unchanged.** The web shell asks for a fresh sign-in as it does for Settings. Hub tries with its session and, on `urn:stube:problem:step-up-required`, repeats the creation once inside the existing `StepUp`. The refused answer is stored under its idempotency key, so the repeat uses a new one. An uncertain answer keeps the key. In the web shell only `ctx.api.fetch` knows the new key, so it remembers which key replaced a caller's own. A caller that repeats its request after a lost reply then reaches the attempt that may have run, and a second refusal is replaced again. This holds for every request that asks for a fresh sign-in.
 
-**Address.** `public_url` from discovery, then `/dav/<module id>/`. The slash is part of the CalDAV and CardDAV routes. Other protocols keep their address without one.
+**No unseen password.** While a creation runs, its dialog or page stays open, for 30 seconds at most. After that the person may close it, which stops the request. Every creation without a final answer reloads the list and says that an unused password may exist and how to remove it.
+
+**Unavailable setup.** A failed discovery request shows an error with a retry instead of the ordinary section. At the window limit `openModule` rejects with a `QuotaExceededError`, so an app adds no second message to the one the desktop shows.
+
+**Address.** `public_url` from discovery, then `/dav/<module id>/`. The slash is part of the CalDAV and CardDAV routes. Other protocols keep their address without one. The setup says that a phone cannot use a loopback or plain http address, and who can change it.
 
 ## Data
 
@@ -22,6 +26,7 @@ No table, event or file changes. The password lives in memory while its page or 
 
 - No phone has been tried against the current CalDAV and CardDAV profile. The guides keep saying so.
 - Settings names in iOS move between versions. The steps follow Apple's current user guide.
-- A lost creation reply can leave an unused password. A retry with the same key returns the same one, and the list shows it otherwise.
+- A lost creation reply can leave an unused password. A retry with the same key returns the same one. Otherwise the reloaded list shows it.
+- Apple's current iPhone guide gives two paths for a CardDAV account: **Contact Accounts → Other** and **Contacts Accounts → Add Other Account**. The setup uses the first.
 
 SDK surface: the web contract is unchanged. The Dart `ModuleBridgeHandlers` and `ModuleWebViewHost` gain one optional callback, which is additive.

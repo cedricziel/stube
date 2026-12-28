@@ -151,7 +151,9 @@
   function connectPhone() {
     ctx
       .openModule("system:settings", "/app-passwords?connect=contacts")
-      .catch(() => {
+      .catch((error: unknown) => {
+        // The host already told the person about its window limit.
+        if ((error as Error).name === "QuotaExceededError") return;
         ctx.toast(
           "Open Settings on the web and choose App passwords and tokens.",
           { kind: "error" },

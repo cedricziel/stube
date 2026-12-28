@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, Spinner } from "@stube/ui";
+  import { Button } from "@stube/ui";
   import { untrack } from "svelte";
-  import { discover } from "../api.ts";
+  import { readDiscovery } from "../api.ts";
+  import Loaded from "../Loaded.svelte";
   import AppPasswords from "./AppPasswords.svelte";
   import { phoneApp } from "./phone.ts";
   import Tokens from "./Tokens.svelte";
@@ -20,40 +21,45 @@
       app = route.query.get("connect");
     }),
   );
-  const phone = $derived(
-    app === null
-      ? null
-      : discover(ctx.api, ctx.signal).then((found) => phoneApp(found, app)),
-  );
 </script>
 
-{#await phone}
-  <Spinner />
-{:then phone}
-  {#if phone}
-    {#key phone.id}
-      <div class="parts">
-        <AppPasswords {ctx} {phone} />
-        <div>
-          <Button
-            variant="quiet"
-            onclick={() => {
-              ctx.navigate("/app-passwords");
-            }}
-          >
-            All app passwords and tokens
-          </Button>
-        </div>
-      </div>
-    {/key}
-  {:else}
-    <h2 class="type-title">App passwords and tokens</h2>
-    <div class="parts">
-      <AppPasswords {ctx} />
-      <Tokens {ctx} />
-    </div>
-  {/if}
-{/await}
+{#snippet everything()}
+  <h2 class="type-title">App passwords and tokens</h2>
+  <div class="parts">
+    <AppPasswords {ctx} />
+    <Tokens {ctx} />
+  </div>
+{/snippet}
+
+{#if app === null}
+  {@render everything()}
+{:else}
+  {#key app}
+    <Loaded
+      load={async () => phoneApp(await readDiscovery(ctx.api, ctx.signal), app)}
+    >
+      {#snippet children(phone)}
+        {#if phone}
+          <div class="parts">
+            <AppPasswords {ctx} {phone} />
+            <div>
+              <Button
+                variant="quiet"
+                onclick={() => {
+                  ctx.navigate("/app-passwords");
+                }}
+              >
+                All app passwords and tokens
+              </Button>
+            </div>
+          </div>
+        {:else}
+          {@render everything()}
+        {/if}
+      {/snippet}
+    </Loaded>
+  {/key}
+{/if}
 
 <style>
   .parts {

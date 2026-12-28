@@ -230,7 +230,7 @@ Hub mounts Tasks through `hubNativeModules` and the household client in `NativeM
 
 ## Connect a phone
 
-Web Settings → App passwords and tokens is one view with a variant: `AppPasswords.svelte` with `phone` set shows one app only. Hub's `ConnectPhonePage` says the same words, so change the steps in both. Copy a value that is not an address with `CopyAddressButton.value`; its widget key never holds the value. Name why a fresh sign-in did not count with `stepUpMessage`.
+Web Settings → App passwords and tokens is one view with a variant: `AppPasswords.svelte` with `phone` set shows one app only. Hub's `ConnectPhonePage` says the same words, so change the steps in both. Both keep the page open while a password is created, for 30 seconds at most, and reload the list after a creation the server did not confirm. Name the other apps a password opens before disconnecting it. Copy a value that is not an address with `CopyAddressButton.value`; its widget key never holds the value. Name why a fresh sign-in did not count with `stepUpMessage`.
 
 ## Hub account sessions
 

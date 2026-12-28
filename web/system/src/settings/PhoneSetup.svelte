@@ -3,7 +3,7 @@
   import { Button, Tabs } from "@stube/ui";
   import { copyText } from "../api.ts";
   import { appName } from "../format.ts";
-  import type { PhoneApp } from "./phone.ts";
+  import { type Device, type PhoneApp, reach, thisDevice } from "./phone.ts";
 
   let {
     ctx,
@@ -26,6 +26,19 @@
     ["Username", username],
     ...(password === undefined ? [] : [["App password", password] as const]),
   ] as const);
+  /** Apple names these steps differently in its two apps. */
+  const words = $derived(
+    phone.account === "CardDAV"
+      ? { accounts: "Contact Accounts", other: "Other" }
+      : { accounts: "Calendar Accounts", other: "Add Other Account" },
+  );
+  const first = thisDevice();
+  const devices: { id: Device; label: string }[] = [
+    { id: "iphone", label: "iPhone" },
+    { id: "android", label: "Android" },
+    { id: "mac", label: "Mac" },
+  ];
+  devices.sort((a, b) => Number(b.id === first) - Number(a.id === first));
 </script>
 
 <dl>
@@ -52,23 +65,30 @@
     </div>
   {/each}
 </dl>
-<Tabs
-  label="Phone"
-  tabs={[
-    { id: "iphone", label: "iPhone" },
-    { id: "android", label: "Android" },
-  ]}
->
+<p class="type-meta">{reach(server)}</p>
+<Tabs label="Device" tabs={devices}>
   {#snippet panel(system)}
     {#if system === "iphone"}
       <ol>
         <li>
-          Open the iPhone’s Settings, then Apps, {app} and {app} Accounts.
+          Open the iPhone’s Settings, then Apps, {app} and {words.accounts}.
         </li>
         <li>
-          Tap Add Account, then Add Other Account, then Add {phone.account} Account.
+          Tap Add Account, then {words.other}, then Add {phone.account} Account.
         </li>
         <li>Enter the server address, username and app password, then save.</li>
+        <li>In {app}, use Household. Decline any offer to merge or upload.</li>
+      </ol>
+    {:else if system === "mac"}
+      <ol>
+        <li>Open System Settings on the Mac, then Internet Accounts.</li>
+        <li>
+          Click Add Account, then Add Other Account, then {phone.account} account.
+        </li>
+        <li>
+          Enter the username, app password and server address. If the Mac asks
+          for an account type, choose Manual.
+        </li>
         <li>In {app}, use Household. Decline any offer to merge or upload.</li>
       </ol>
     {:else}

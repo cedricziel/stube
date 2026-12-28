@@ -99,6 +99,9 @@ Use HTTPS and a separate household member account for each client.
    - **iPhone:** open **Settings → Apps → Calendar → Calendar Accounts → Add
      Account → Add Other Account → Add CalDAV Account**. Before iOS 18,
      start at **Settings → Calendar → Accounts**.
+   - **Mac:** open **System Settings → Internet Accounts → Add Account → Add
+     Other Account → CalDAV account**. If the Mac asks for an account type,
+     choose **Manual**.
    - **Android:** Android has no CalDAV account of its own. Install an app
      that syncs CalDAV and add the account there.
 4. Enter the server address, username and app password. Select **Household**.
@@ -106,7 +109,8 @@ Use HTTPS and a separate household member account for each client.
    or upload existing calendars.
 
 **Connected phones** on the same page lists each password with its last use.
-**Disconnect** revokes one, for example after a lost phone. If an older Hub
+**Disconnect** asks first and then revokes one, for example after a lost phone.
+It names any other app that the password also opens. If an older Hub
 cannot open the page, use **Settings → App passwords and tokens** on the web.
 
 Discovery and collection refresh use CalDAV protocol requests. Their
