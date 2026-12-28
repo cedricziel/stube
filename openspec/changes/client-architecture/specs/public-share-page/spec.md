@@ -129,7 +129,7 @@ The share page SHALL load the module's bundle from `GET /ui/link-entry/<module>`
 
 ### Requirement: Large recordings play without being held in memory
 
-In browsers that support it, the share page SHALL play audio and video through a service worker scoped to `/s/`, so that the media element's own range requests carry the link token. The token SHALL NOT appear in any URL or cookie, the worker SHALL store nothing, and the page SHALL decide in one place whether a browser gets the worker: it does not in Firefox, where the worker multiplies the memory playback uses with the size of the file.
+In browsers that support it, the share page SHALL play audio and video through a service worker scoped to `/s/`, so that the media element's own range requests carry the link token. The token SHALL NOT appear in any URL or cookie, the worker SHALL hold nothing between requests and store nothing, and the page SHALL decide in one place whether a browser gets the worker: it does not in Firefox, where the worker multiplies the memory playback uses with the size of the file.
 
 #### Scenario: A large video
 
@@ -146,10 +146,15 @@ In browsers that support it, the share page SHALL play audio and video through a
 - **WHEN** the worker answers a media request
 - **THEN** it returns a new response with the content route's status, range and safety headers, so that later ranges are asked of the worker's address again
 
-#### Scenario: The worker was stopped
+#### Scenario: A token for every request
 
-- **WHEN** the browser stops the worker and a media request starts it again
-- **THEN** it asks the page that owns the address for the token; if no page answers, it answers an error and sends no request
+- **WHEN** the worker answers a media request, also after the browser stopped and started it
+- **THEN** it asks the page that owns the address for the current token; if no page answers, it answers an error and sends no request
+
+#### Scenario: A request given up
+
+- **WHEN** the media element gives up a request whose answer is arriving
+- **THEN** the server's connection closes
 
 #### Scenario: Two links at once
 
