@@ -516,16 +516,19 @@ pub trait Blobs: Send + Sync {
         Box::pin(async { Err(BlobError::NotFound) })
     }
 
-    /// Attaches `hash`, held by `source`, to `owner` with no account: the household
-    /// pays, and no member can claim the bytes through it. For keeping what a shared
-    /// object held before. Both objects must belong to this module. Returns
-    /// authoritative metadata.
+    /// Attaches `hash`, held by `source`, to `owner` and charges the acting account,
+    /// which gets no claim on the bytes by paying. For keeping what an object held
+    /// before, when the actor's write displaces it. The charge stays with the account
+    /// until the reference is released, also after it leaves the household; a principal
+    /// without an account charges only the household. Both objects must belong to this
+    /// module. Returns authoritative metadata.
     ///
     /// # Errors
     ///
     /// [`BlobError::NotFound`] when the actor cannot view `source`, `source` does not
-    /// reference `hash`, or the blob is unavailable; [`BlobError::ForeignOwner`] when
-    /// either object belongs to another module. The default refuses every call.
+    /// reference `hash`, or the blob is unavailable; [`BlobError::InsufficientStorage`]
+    /// when the actor's quota has no room; [`BlobError::ForeignOwner`] when either
+    /// object belongs to another module. The default refuses every call.
     fn keep<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

@@ -18,8 +18,8 @@ save, only in a Home. A second save drops the first text for good.
 - Versions use storage. A save that does not fit is refused.
 - `GET /files/{id}/versions` lists every version in pages and keeps the old
   `previous` field. MCP `files_versions` matches it.
-- The blob store gains one operation: keep a displaced blob on the household's
-  account, without charging or granting a claim to any member.
+- The blob store gains one operation: keep a displaced blob at the cost of the
+  account whose write displaced it, without granting that account a claim.
 
 Other files keep today's rule: one previous save, only in a Home.
 
@@ -33,6 +33,6 @@ Other files keep today's rule: one previous save, only in a Home.
 ## Impact
 
 Files server, web module and MCP; `stube-sdk` and `stube-blobs` for the new blob
-operation (module contract minor bump). One schema-only migration. No Dart
+operation (module contract minor bump). Two schema-only migrations (Files and `core/blobs`). No Dart
 change, no reindex. `files-version-history` now applies to files that are not
 Markdown notes.

@@ -90,10 +90,21 @@ keep every other version and SHALL make the displaced text a version.
 
 ### Requirement: Count versions as storage and drop nothing silently
 
-A Home version SHALL be charged to the Home owner and a shared version to the
-household only. A save that does not fit SHALL be refused. Trash and restore
-SHALL keep versions; permanent deletion and a Files data purge SHALL remove them
+A version SHALL be charged to the account whose write displaced it, and paying
+SHALL give that account no read access to the bytes and no claim on them. A save
+that does not fit the writer's or the household's quota SHALL be refused. Trash
+and restore SHALL keep versions; permanent deletion and a Files data purge SHALL remove them
 and release their blobs. A member leaving SHALL NOT delete them.
+
+#### Scenario: An editor saves often
+
+- **WHEN** an editor saves another person's note until their own storage is full
+- **THEN** their next save is refused and the note's owner can still save
+
+#### Scenario: The payer leaves
+
+- **WHEN** the person who was charged for a version leaves the household
+- **THEN** the version stays, and nobody else's account is charged for it
 
 #### Scenario: Storage is full
 
