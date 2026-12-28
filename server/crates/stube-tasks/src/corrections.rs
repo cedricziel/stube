@@ -21,7 +21,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::api::{self, EditChore, RenameItem, Revision, Write};
+use crate::api::{self, Clear, EditChore, RenameItem, Revision, Write};
 use crate::deletions::Kind;
 
 type Id = Result<Path<Uuid>, PathRejection>;
@@ -101,6 +101,16 @@ async fn delete_chore(
     saved: Option<Extension<StoredResponse>>,
 ) -> Result<Response, Problem> {
     remove(ctx, p, (Kind::Chore, path, seen), completion, saved).await
+}
+
+async fn clear_completed(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(input): Json<Clear>,
+) -> Result<Response, Problem> {
+    api::write(ctx, p, completion, saved, Write::Clear(input)).await
 }
 
 async fn undo(
@@ -221,6 +231,26 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
     }
     declare(
         out,
+        post(clear_completed),
+        Correction {
+            method: Method::POST,
+            path: "/shopping/clear-completed",
+            operation_id: "clearCompletedTasks",
+            action: "clear_completed",
+            title: "Clear completed tasks",
+            description: "Delete every completed task in list_id or the default Shopping list. tasks_undo_delete brings them back for 30 days.",
+            body: Some((
+                "ClearCompletedTasks",
+                json!({"type":"object","additionalProperties":false,"required":[],
+                    "properties":{"list_id":{"type":"string","format":"uuid"}}}),
+            )),
+            reply: ("TaskDeletion", deletion),
+            revision_query: false,
+            destructive: true,
+        },
+    )?;
+    declare(
+        out,
         post(undo),
         Correction {
             method: Method::POST,
@@ -228,7 +258,7 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             operation_id: "undoTaskDeletion",
             action: "undo_delete",
             title: "Undo a task deletion",
-            description: "Bring back the task one delete removed, by its deletion_id.",
+            description: "Bring back the tasks one delete or clear removed, by its deletion_id.",
             body: None,
             reply: (
                 "RestoredTasks",

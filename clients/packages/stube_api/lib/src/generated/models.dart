@@ -1222,6 +1222,18 @@ class ChorePage {
   };
 }
 
+class ClearCompletedTasks {
+  const ClearCompletedTasks({this.listId});
+
+  factory ClearCompletedTasks.fromJson(Map<String, dynamic> json) =>
+      ClearCompletedTasks(
+        listId: json['list_id'] == null ? null : json['list_id'] as String,
+      );
+
+  final String? listId;
+  Map<String, dynamic> toJson() => {if (listId != null) 'list_id': listId!};
+}
+
 class CompleteChore {
   const CompleteChore({required this.dueOn, required this.takeOver});
 

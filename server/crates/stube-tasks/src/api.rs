@@ -78,6 +78,12 @@ pub(super) struct EditChore {
 pub(super) struct Revision {
     pub revision: i64,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Clear {
+    #[serde(default, deserialize_with = "present_id")]
+    list_id: Option<Uuid>,
+}
 
 pub(super) enum Write {
     Create(CreateList),
@@ -89,6 +95,7 @@ pub(super) enum Write {
     RenameItem(Uuid, RenameItem),
     EditChore(Uuid, EditChore),
     Delete(Kind, Uuid, Revision),
+    Clear(Clear),
     Restore(Uuid),
 }
 
@@ -102,6 +109,7 @@ impl Write {
             "create_list" => return parse(args).map(Self::Create),
             "add_chore" => return parse(args).map(Self::Assign),
             "add_item" => return parse(args).map(Self::Add),
+            "clear_completed" => return parse(args).map(Self::Clear),
             _ => {}
         }
         let id = args
@@ -184,6 +192,11 @@ impl Write {
                 let mut tx = shop.into_transaction();
                 let deleted = deletions::delete(&mut tx, kind, id, input.revision).await?;
                 return Ok((json!(deleted), tx));
+            }
+            Self::Clear(input) => {
+                let mut tx = shop.into_transaction();
+                let cleared = deletions::clear_completed(&mut tx, input.list_id).await?;
+                return Ok((json!(cleared), tx));
             }
             Self::Restore(id) => {
                 let mut service = Chores::from(shop);
@@ -273,6 +286,7 @@ pub(super) async fn write(
         | Write::RenameItem(..)
         | Write::EditChore(..)
         | Write::Delete(..)
+        | Write::Clear(..)
         | Write::Restore(..) => StatusCode::OK,
     };
     let (item, mut tx) = input.apply(&ctx, shop).await?;
@@ -312,7 +326,7 @@ pub(super) async fn call(
         }
         "create_list" | "rename_list" | "add_item" | "set_checked" | "add_chore"
         | "complete_chore" | "rename_item" | "edit_chore" | "delete_item" | "delete_chore"
-        | "undo_delete" => {
+        | "clear_completed" | "undo_delete" => {
             let input = Write::from_tool(action, args)?;
             let shop = Shopping::open(ctx, p).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {

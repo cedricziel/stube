@@ -27,6 +27,15 @@ class TasksApi {
         decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
       );
 
+  /// clearCompletedTasks
+  Future<TaskDeletion> clearCompletedTasks({
+    required ClearCompletedTasks body,
+  }) => _client.post<TaskDeletion>(
+    '/api/tasks/v1/shopping/clear-completed',
+    body: body.toJson(),
+    decode: (json) => TaskDeletion.fromJson(json as Map<String, dynamic>),
+  );
+
   /// completeChore
   Future<WeeklyChore> completeChore({
     required String id,

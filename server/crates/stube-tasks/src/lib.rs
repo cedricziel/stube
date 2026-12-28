@@ -1,5 +1,7 @@
 //! Shared household tasks.
 
+use std::sync::{Arc, OnceLock};
+
 use futures_util::TryStreamExt as _;
 use serde_json::json;
 use stube_sdk::{
@@ -26,7 +28,7 @@ mod tests;
 
 /// The household Tasks module.
 #[derive(Debug, Default)]
-pub struct Tasks(std::sync::OnceLock<ModuleCtx>);
+pub struct Tasks(Arc<OnceLock<ModuleCtx>>);
 
 fn item_type() -> AuthzTypeDef {
     AuthzTypeDef::new("item")
@@ -39,7 +41,12 @@ impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
             .contract("^1.17")
-            .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
+            .capabilities(&[
+                Capability::Db,
+                Capability::Authz,
+                Capability::Jobs,
+                Capability::Mcp,
+            ])
     }
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
@@ -48,6 +55,11 @@ impl Module for Tasks {
                 .set(ctx)
                 .map_err(|_| ModuleError("Tasks already started".into()))
         })
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        let _ = self.0.set(ctx);
+        Ok(())
     }
 
     fn call_tool<'a>(
@@ -97,6 +109,7 @@ impl Module for Tasks {
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         api::contribute(contributions)?;
+        deletions::contribute(contributions, self.0.clone());
         contributions.add(item_type());
         contributions.add(chores::chore_type());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(chores::Resolver));
