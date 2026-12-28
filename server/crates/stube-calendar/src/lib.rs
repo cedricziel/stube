@@ -164,6 +164,11 @@ impl Store {
         if !self.read {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
+        self.stored(id).await
+    }
+
+    /// The same for work that shows none of it to the caller.
+    async fn stored(&mut self, id: Uuid) -> Result<Option<(Uuid, String)>, Problem> {
         sqlx::query_as("SELECT etag,payload FROM events WHERE household_id=$1 AND id=$2")
             .bind(self.tx.household().uuid())
             .bind(id)

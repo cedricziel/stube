@@ -4,7 +4,7 @@ use axum::{
     body::Body,
     extract::{Path, State},
     response::Response,
-    routing::{delete, get, put},
+    routing::{get, put},
 };
 use http::{
     HeaderMap, Method,
@@ -33,7 +33,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 const COLLECTION: &str = "/events";
-const PATH: &str = "/events/{id}";
+pub(crate) const PATH: &str = "/events/{id}";
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -44,29 +44,15 @@ struct CalendarImport {
 struct CalendarRevision {
     etag: String,
 }
-#[derive(Serialize, ToSchema)]
-struct CalendarEvent {
-    etag: String,
-    ical: String,
-}
-
-fn invalid() -> Problem {
+pub(crate) fn invalid() -> Problem {
     Problem::core(CoreProblem::Validation)
 }
-fn missing() -> Problem {
+pub(crate) fn missing() -> Problem {
     Problem::core(CoreProblem::NotFound)
 }
 
-async fn read(store: &mut Store, id: Uuid) -> Result<CalendarEvent, Problem> {
-    let (tag, ical) = store.get(id).await?.ok_or_else(missing)?;
-    Ok(CalendarEvent {
-        etag: format!("\"{tag}\""),
-        ical,
-    })
-}
-
 /// The revision in a quoted `ETag`. Anything else names no revision of ours.
-fn revision(value: &str) -> Result<Uuid, Problem> {
+pub(crate) fn revision(value: &str) -> Result<Uuid, Problem> {
     value
         .strip_prefix('"')
         .and_then(|value| value.strip_suffix('"'))
@@ -119,18 +105,7 @@ async fn list(
     listing(&ctx, &p).await.map(Json)
 }
 
-async fn export(
-    State(ctx): State<ModuleCtx>,
-    p: HouseholdPrincipal,
-    Path(id): Path<Uuid>,
-) -> Result<Json<CalendarEvent>, Problem> {
-    let mut store = Store::open(&ctx, &p, false).await?;
-    let event = read(&mut store, id).await?;
-    store.commit().await?;
-    Ok(Json(event))
-}
-
-fn if_match(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
+pub(crate) fn if_match(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
     if headers.get_all(IF_MATCH).iter().count() > 1 || headers.contains_key(IF_NONE_MATCH) {
         return Err(invalid());
     }
@@ -157,34 +132,6 @@ async fn import(
         let input: CalendarImport = serde_json::from_slice(&body).map_err(|_| invalid())?;
         let revision = save(&mut store, id, expected, &input.ical).await?;
         let response = revision_answer(200, &revision.etag, &revision)?;
-        if let Some(Extension(ticket)) = completion {
-            ticket.complete(store.tx.conn(), &response).await?;
-        }
-        response
-    };
-    store.commit().await?;
-    respond(stored)
-}
-
-async fn remove(
-    State(ctx): State<ModuleCtx>,
-    p: HouseholdPrincipal,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    completion: Option<Extension<IdempotencyCompletion>>,
-    replay: Option<Extension<StoredResponse>>,
-) -> Result<Response, Problem> {
-    let mut store = Store::open(&ctx, &p, true).await?;
-    let stored = if let Some(Extension(stored)) = replay {
-        stored
-    } else {
-        let expected = if_match(&headers)?.ok_or_else(invalid)?;
-        store.delete(id, revision(expected)?).await?;
-        let response = StoredResponse {
-            status: 204,
-            headers: Vec::new(),
-            body: Vec::new().into(),
-        };
         if let Some(Extension(ticket)) = completion {
             ticket.complete(store.tx.conn(), &response).await?;
         }
@@ -301,33 +248,19 @@ pub(crate) fn inline(name: &str, schemas: &[(&'static str, RefOr<Schema>)]) -> V
     schema
 }
 
-fn delete_route(id: Parameter) -> RouteSpec {
-    RouteSpec::new(
-        1,
-        Method::DELETE,
-        PATH,
-        delete(remove),
-        OperationBuilder::new()
-            .operation_id(Some("deleteCalendarEvent"))
-            .tag("calendar")
-            .description(Some("Deletes the event with all its days"))
-            .parameter(id)
-            .parameter(parameter("If-Match", ParameterIn::Header, Required::True))
-            .response("204", ApiResponse::new("Deleted"))
-            .build(),
-    )
-    .with_meta(RouteMeta::rest(&Method::DELETE).with_idempotency(IdempotencyMode::ReplayAuthorized))
+pub(crate) fn event_id() -> Parameter {
+    let mut id = parameter("id", ParameterIn::Path, Required::True);
+    id.description = Some("The event's UUIDv7, the last part of its global ID".into());
+    id
 }
 
 pub(super) fn routes() -> Vec<RouteSpec> {
     let schemas = components([
-        ("CalendarEvent", CalendarEvent::schema()),
         ("CalendarRevision", CalendarRevision::schema()),
         ("CalendarImport", CalendarImport::schema()),
         ("CalendarListing", CalendarListing::schema()),
     ]);
-    let mut id = parameter("id", ParameterIn::Path, Required::True);
-    id.description = Some("The event's UUIDv7, the last part of its global ID".into());
+    let id = event_id();
     let op = |name, schema, etag_header| {
         let description = "The quoted ETag identifies this revision";
         operation(name, schema, description, etag_header).parameter(id.clone())
@@ -349,14 +282,6 @@ pub(super) fn routes() -> Vec<RouteSpec> {
         .with_components(schemas.clone()),
         RouteSpec::new(
             1,
-            Method::GET,
-            PATH,
-            get(export),
-            op("getCalendarEvent", "CalendarEvent", false).build(),
-        )
-        .with_components(schemas.clone()),
-        RouteSpec::new(
-            1,
             Method::PUT,
             PATH,
             put(import),
@@ -371,7 +296,6 @@ pub(super) fn routes() -> Vec<RouteSpec> {
                 .with_idempotency(IdempotencyMode::ReplayAuthorized)
                 .with_body_limit(2 << 20),
         ),
-        delete_route(id),
         crate::occurrences::route(),
         crate::calendars::route(),
     ];
@@ -381,18 +305,6 @@ pub(super) fn routes() -> Vec<RouteSpec> {
 
 pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
     let id = json!({"type":"string","description":"Global stube:calendar:event UUIDv7 identifier"});
-    let read = ToolSpec::builder(
-        "get_event",
-        "Export household event",
-        "Read a shared iCalendar event with its changed days, and its quoted revision.",
-    )
-    .input_schema(json!({
-"type":"object","properties":{"id":id},"required":["id"],"additionalProperties":false}))
-    .output_schema(json!(CalendarEvent::schema()))
-    .output_trust(OutputTrust::UserControlled)
-    .annotations(ToolAnnotations::new(true, false, true, false))
-    .rest_counterpart("GET", PATH)
-    .build()?;
     let write = ToolSpec::builder(
 "put_event","Share household event","Share one iCalendar event, with its changed days, with all household members. Any repeat rule, alarms and unknown properties are kept as sent. Supply the current quoted if_match to replace it.")
  .input_schema(json!({
@@ -401,19 +313,6 @@ pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
 .output_trust(OutputTrust::Trusted)
  .annotations(ToolAnnotations::new(false,true,true,false)).transactional_replay()
 .rest_counterpart("PUT",PATH).build()?;
-    let delete = ToolSpec::builder(
-        "delete_event",
-        "Delete household event",
-        "Delete a shared event with all its days for all household members, also on their phones. This cannot be undone. Supply the current quoted if_match from calendar_get_event.",
-    )
-    .input_schema(json!({
-"type":"object","properties":{"id":id,"if_match":{"type":"string"}},"required":["id","if_match"],"additionalProperties":false}))
-    .output_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean"}},"required":["deleted"]}))
-    .output_trust(OutputTrust::Trusted)
-    .annotations(ToolAnnotations::new(false, true, true, false))
-    .transactional_replay()
-    .rest_counterpart("DELETE", PATH)
-    .build()?;
     let list = ToolSpec::builder(
         "list_events",
         "List household events",
@@ -426,15 +325,23 @@ pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
     .rest_counterpart("GET", COLLECTION)
     .build()?;
     let mut tools = vec![
-        read,
         write,
-        delete,
         list,
         crate::occurrences::tool()?,
         crate::calendars::tool()?,
     ];
     tools.extend(crate::edit::tools()?);
     Ok(tools)
+}
+
+/// The event that a tool call names by its global ID.
+pub(crate) fn named(args: &Value) -> Result<Uuid, Problem> {
+    args["id"]
+        .as_str()
+        .and_then(|s| s.parse::<GlobalId>().ok())
+        .filter(|g| g.module() == "calendar" && g.type_name() == "event")
+        .map(|g| g.uuid())
+        .ok_or_else(invalid)
 }
 
 impl Calendar {
@@ -449,51 +356,34 @@ impl Calendar {
                 .0
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
-            if action == "list_events" {
-                return Ok(json!(listing(ctx, call.principal()).await?));
-            }
-            if action == "list_occurrences" {
-                return crate::occurrences::call(ctx, call.principal(), args).await;
-            }
-            if action == "list_calendars" {
-                return crate::calendars::call(ctx, call.principal()).await;
-            }
-            if action == "create_event" {
-                return crate::edit::call_create(ctx, call, args).await;
-            }
-            let write = matches!(action, "put_event" | "delete_event");
-            let mut store = Store::open(ctx, call.principal(), write).await?;
-            let id = args["id"]
-                .as_str()
-                .and_then(|s| s.parse::<GlobalId>().ok())
-                .filter(|g| g.module() == "calendar" && g.type_name() == "event")
-                .ok_or_else(invalid)?
-                .uuid();
-            let result = match action {
-                "get_event" => json!(read(&mut store, id).await?),
-                "put_event" | "delete_event" => {
-                    if let Some(ToolReplay::Stored(value)) = call.replay() {
+            let principal = call.principal();
+            match action {
+                "list_events" => Ok(json!(listing(ctx, principal).await?)),
+                "list_occurrences" => crate::occurrences::call(ctx, principal, args).await,
+                "list_calendars" => crate::calendars::call(ctx, principal).await,
+                "get_event" => crate::edit::call_read(ctx, principal, &args).await,
+                "create_event" => crate::edit::call_create(ctx, call, args).await,
+                "update_event" => crate::edit::call_update(ctx, call, args).await,
+                "delete_event" => crate::edit::call_delete(ctx, call, &args).await,
+                "put_event" => {
+                    let mut store = Store::open(ctx, principal, true).await?;
+                    let id = named(&args)?;
+                    let value = if let Some(ToolReplay::Stored(value)) = call.replay() {
                         value.clone()
                     } else {
+                        let ical = args["ical"].as_str().ok_or_else(invalid)?;
                         let expected = args["if_match"].as_str();
-                        let value = if action == "put_event" {
-                            let ical = args["ical"].as_str().ok_or_else(invalid)?;
-                            json!(save(&mut store, id, expected, ical).await?)
-                        } else {
-                            let expected = revision(expected.ok_or_else(invalid)?)?;
-                            store.delete(id, expected).await?;
-                            json!({"deleted": true})
-                        };
+                        let value = json!(save(&mut store, id, expected, ical).await?);
                         if let Some(ticket) = call.replay() {
                             ticket.complete(&mut store.tx, &value).await?;
                         }
                         value
-                    }
+                    };
+                    store.commit().await?;
+                    Ok(value)
                 }
-                _ => return Err(missing()),
-            };
-            store.commit().await?;
-            Ok(result)
+                _ => Err(missing()),
+            }
         })
     }
 }

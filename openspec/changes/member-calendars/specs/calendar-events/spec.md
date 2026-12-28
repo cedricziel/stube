@@ -22,7 +22,9 @@ that were stored.
 #### Scenario: A zone that is named and not defined
 
 - **WHEN** a phone saves a weekly event whose `TZID` has no `VTIMEZONE` in the file
-- **THEN** the event is accepted, web and Hub do not offer to move its days, and no change writes another zone into it
+- **THEN** the event is accepted
+- **AND** when the name is an IANA one, a change of its time or of one day adds the missing definition
+- **AND** when nobody knows the name, one day cannot be changed or deleted, and a new time for the whole event needs another zone
 
 #### Scenario: Refused content
 
@@ -139,7 +141,14 @@ title, start and end, repeat, place and notes in the calendar that the request n
 `PATCH` and `DELETE /api/calendar/v1/events/{id}` with `If-Match`, and
 `calendar_update_event` and `calendar_delete_event`, SHALL act on one day when
 `recurrence_id` is given and on the whole series otherwise. Every property that the
-change does not name SHALL keep its bytes.
+change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED` and
+`SEQUENCE`, which tell calendar programs that the event is newer.
+
+#### Scenario: Read the fields
+
+- **WHEN** a member reads an event through `GET /events/{id}` or `calendar_get_event`, with or without `recurrence_id`
+- **THEN** both return the same fields that `PATCH` takes, whether the event has a reminder, and the stored text
+- **AND** a repeat that the fields cannot say is `custom`, and an event whose fields cannot be read has none
 
 #### Scenario: Move one day
 
@@ -150,6 +159,7 @@ change does not name SHALL keep its bytes.
 
 - **WHEN** a member deletes one day, also one that was moved before
 - **THEN** that day is gone everywhere and the other days stay
+- **AND** when it was the last day, the event is deleted
 
 #### Scenario: Delete the series
 
@@ -169,8 +179,19 @@ change does not name SHALL keep its bytes.
 
 #### Scenario: Changed days would be lost
 
-- **WHEN** a member changes the time or repeat of a series with changed or left-out days
+- **WHEN** a member changes the start or repeat of a series with changed, left-out or added days
 - **THEN** the answer is 409 `urn:stube:problem:calendar:changed-days` with their number, and repeating it with `discard_changed_days` true makes the change
+- **AND** a new title, place, note or end keeps those days without asking
+
+#### Scenario: A rule that belongs to its date
+
+- **WHEN** a member moves an event with a `custom` repeat to another date without choosing a new repeat
+- **THEN** the answer is 400 `urn:stube:problem:validation` at `/repeat`, and the event stays
+
+#### Scenario: One day that stands for all later ones
+
+- **WHEN** another program changed "this and all later days", and a member changes or deletes that first day alone
+- **THEN** the answer is 400 `urn:stube:problem:validation`, and later days can still be changed one by one
 
 #### Scenario: Someone was faster
 

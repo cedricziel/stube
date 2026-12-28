@@ -92,12 +92,36 @@ it as If-Match when replacing the event. Use a fresh Idempotency-Key for
 each change and reuse it only to retry that same change. GET returns the
 original `ical` and current `etag`. A 412 means refresh before editing again.
 
+To add an event without iCalendar text, send its fields to `POST /api/calendar/v1/events`
+or call `calendar_create_event`. `GET /api/calendar/v1/calendars` and
+`calendar_list_calendars` give the calendar's ID.
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: "swimming-1"' https://stube.example/api/calendar/v1/events \
+  -d '{"calendar": "stube:calendar:calendar:<id>", "title": "Swimming",
+       "start": {"date_time": "2027-03-02T17:00:00", "time_zone": "Europe/Berlin"},
+       "end": {"date_time": "2027-03-02T18:00:00", "time_zone": "Europe/Berlin"},
+       "repeat": {"frequency": "weekly", "weekdays": ["tu", "th"], "until": "2027-04-08"},
+       "location": "City pool", "notes": null}'
+```
+
+For an all-day event, give `{"date": "2027-03-02"}` for both. The end is the day after
+the last one.
+
+To change an event, send the fields that differ with PATCH to
+`/api/calendar/v1/events/{id}`, with the current `etag` as If-Match, or call
+`calendar_update_event`. Everything else that a phone saved stays as it is. Add
+`recurrence_id`, as the list below returns it, to change one day only. A new start or
+repeat does not fit days that were changed one by one. The server then answers 409 with
+their number until the request has `"discard_changed_days": true`.
+
 To delete an event with all its days, send DELETE to the same address with the
-current `etag` as If-Match. A repeated request with the same Idempotency-Key gets
-the first answer. Without a key, an event that is already gone answers 404. There
-is no undo. A caller with calendar:write and without calendar:read gets 412 for every
-deletion that finds nothing to delete, so the answer does not tell whether the event
-exists.
+current `etag` as If-Match. Add `?recurrence_id=` to delete one day. A repeated request
+with the same Idempotency-Key gets the first answer. Without a key, an event that is
+already gone answers 404. There is no undo. A caller with calendar:write and without
+calendar:read gets 412 for every deletion that finds nothing to delete, so the answer
+does not tell whether the event exists.
 
 To ask what happens in a time range, send GET to `/api/calendar/v1/occurrences` or call
 `calendar_list_occurrences`. Both need calendar:read. `from` and `to` are dates at most
@@ -114,9 +138,9 @@ the next page. `incomplete: true` means that the range was too much work for one
 and events are missing: ask for a shorter range. `too_often: true` marks an event that
 repeats too often to work out, answered once.
 
-The corresponding MCP tools are `calendar_get_event`, `calendar_put_event` and
-`calendar_delete_event`. Pass `stube:calendar:event:{id}` as `id` and the quoted
-revision as `if_match` when replacing or deleting. Both interfaces require calendar:read for export and
+The corresponding MCP tools are `calendar_get_event`, `calendar_put_event`,
+`calendar_update_event` and `calendar_delete_event`. Pass `stube:calendar:event:{id}` as `id` and the quoted
+revision as `if_match` when replacing, changing or deleting. Both interfaces require calendar:read for export and
 calendar:write for import and deletion. Every member can see the shared event.
 
 ## Connect a test account

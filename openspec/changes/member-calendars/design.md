@@ -267,10 +267,16 @@ need it.
 first answer stops trying. With `recurrence_id`, the value that
 `GET /occurrences` returned for that day, they act on one day: a change writes one
 changed `VEVENT`, a deletion adds an `EXDATE` and removes a changed day. Without it
-they act on the series. Changing the time or the repeat of a series that has changed
-or left-out days would leave them pointing at nothing. The server refuses with
+they act on the series. Changing the start or the repeat of a series that has changed,
+left-out or added days would leave them pointing at nothing. The server refuses with
 `409 urn:stube:problem:calendar:changed-days` and the count, until the request
-says `discard_changed_days: true`. Changing only text keeps them.
+says `discard_changed_days: true`. Changing only text or the end keeps them.
+
+`GET /events/{id}` returns the same fields beside the stored text, for the event or
+for one day, so a form needs no iCalendar reader. `PATCH` does not take `calendar`:
+moving an event has its own request in group 13. A value that is the same as before
+is no change. A one-day weekly event follows its new start; any other rule keeps its
+weekdays, and an `UNTIL` is written again when the start has another form.
 
 The server writes `VTIMEZONE` for any IANA zone from the time zone data in `jiff`: a
 yearly rule where the zone follows one, and single transitions for 20 years where

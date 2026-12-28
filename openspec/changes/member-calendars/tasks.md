@@ -56,8 +56,8 @@ About 500 lines. An assistant can add any appointment. Unblocks the form of grou
 
 About 490 lines. Unblocks editing in group 9.
 
-- [ ] 7.1 Start with `change_keeps_every_other_line`, `moves_one_day` and `deletes_one_day_that_was_moved`. Edit the content lines in `stube-ical`.
-- [ ] 7.2 Start with `update_event_parity`, `changed_days_need_consent`, `stale_change_keeps_newer_event` and `foreign_household_event_is_not_found`. Add `PATCH`, `recurrence_id` on `DELETE`, and `calendar_update_event`.
+- [x] 7.1 Start with `change_keeps_every_other_line`, `moves_one_day` and `deletes_one_day_that_was_moved`. Edit the content lines in `stube-ical`.
+- [x] 7.2 Start with `update_event_parity`, `changed_days_need_consent`, `stale_change_keeps_newer_event` and `foreign_household_event_is_not_found`. Add `PATCH`, `recurrence_id` on `DELETE`, and `calendar_update_event`.
 
 ## 8. Add an event with a real form
 

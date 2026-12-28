@@ -245,3 +245,284 @@ async fn create_retry_after_revocation() {
     assert!(denied.text.contains("\"status\":403"), "{}", denied.text);
     f.stop().await;
 }
+
+/// Weekly swimming with two changed days and one left out, as a phone saved it.
+const SWIMMING: &str = include_str!("../../../../docs/calendar/samples/weekly-changed.ics");
+
+/// Saves the same event twice, for one change through each surface.
+fn twice(f: &Fixture, token: &str) -> [(String, String); 2] {
+    [1, 2].map(|n| {
+        let id = uuid::Uuid::now_v7().to_string();
+        let ical = SWIMMING.replace("weekly-changed@", &format!("weekly-{n}@"));
+        let path = format!("{EVENTS}/{id}");
+        let saved = f.rest(token, "PUT", &path, Some(json!({"ical": ical})));
+        assert_eq!(saved.status, 200, "{}", saved.text);
+        (id, saved.headers["etag"].clone())
+    })
+}
+
+fn send(f: &Fixture, token: &str, method: &str, path: &str, tag: &str, body: &Value) -> Reply {
+    let headers = [
+        ("If-Match", tag.to_owned()),
+        ("Content-Type", "application/json".to_owned()),
+        ("Idempotency-Key", format!("\"{}\"", uuid::Uuid::now_v7())),
+    ];
+    let body = (method == "PATCH").then(|| body.to_string());
+    f.rest_with_headers(token, method, path, &headers, body.as_deref())
+}
+
+fn patch(f: &Fixture, token: &str, id: &str, tag: &str, body: &Value) -> Reply {
+    send(f, token, "PATCH", &format!("{EVENTS}/{id}"), tag, body)
+}
+
+fn agent(f: &Fixture, token: &str, name: &str, id: &str, tag: &str, body: &Value) -> Reply {
+    let mut input = body.clone();
+    input["id"] = format!("stube:calendar:event:{id}").into();
+    input["if_match"] = tag.into();
+    tool(f, token, name, &uuid::Uuid::now_v7().to_string(), &input)
+}
+
+fn text(f: &Fixture, token: &str, id: &str) -> String {
+    let read = f.rest(token, "GET", &format!("{EVENTS}/{id}"), None);
+    assert_eq!(read.status, 200, "{}", read.text);
+    read.body["ical"].as_str().unwrap().to_owned()
+}
+
+const DAY: &str = "2027-03-04T16:00:00Z";
+const MOVED_DAY: &str = "2027-03-16T16:00:00Z";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn update_event_parity() {
+    let f = enabled().await;
+    let who = callers(&f);
+    let [(one, tag), (two, other)] = twice(&f, &who.0);
+    let read = f.rest(
+        &who.0,
+        "GET",
+        &format!("{EVENTS}/{one}?recurrence_id={DAY}"),
+        None,
+    );
+    let input = json!({"id": format!("stube:calendar:event:{one}"), "recurrence_id": DAY});
+    let same = f.mcp_call(&who.1, "calendar_get_event", &input);
+    assert_eq!(same.structured(), &read.body, "{}", same.text);
+    assert_eq!(
+        read.body["event"]["start"]["date_time"],
+        "2027-03-04T17:00:00"
+    );
+    assert_eq!(read.body["has_reminder"], true);
+
+    let move_day = json!({
+        "recurrence_id": DAY,
+        "title": "Swimming late",
+        "start": {"date_time": "2027-03-04T19:00:00", "time_zone": "Europe/Berlin"},
+        "end": {"date_time": "2027-03-04T20:00:00", "time_zone": "Europe/Berlin"},
+        "notes": "Bring fins",
+    });
+    let rest = patch(&f, &who.0, &one, &tag, &move_day);
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(rest.headers["etag"], rest.body["etag"].as_str().unwrap());
+    let mcp = agent(&f, &who.1, "calendar_update_event", &two, &other, &move_day);
+    assert_eq!(
+        mcp.structured()["event"],
+        rest.body["event"],
+        "{}",
+        mcp.text
+    );
+    assert_eq!(rest.body["event"]["title"], "Swimming late");
+    let without_marks = |text: String| {
+        let marks = ["UID:weekly", "DTSTAMP"];
+        let lines = text.lines().map(str::to_owned);
+        lines
+            .filter(|line| !marks.iter().any(|mark| line.starts_with(mark)))
+            .collect::<Vec<_>>()
+    };
+    let changed = without_marks(text(&f, &who.0, &one));
+    assert_eq!(changed, without_marks(text(&f, &who.0, &two)));
+    let before = without_marks(SWIMMING.to_owned());
+    assert_eq!(changed[..before.len() - 1], before[..before.len() - 1]);
+
+    // Both also delete one day, one that was moved before.
+    let tag = rest.body["etag"].as_str().unwrap();
+    let path = format!("{EVENTS}/{one}?recurrence_id={MOVED_DAY}");
+    let rest = send(&f, &who.0, "DELETE", &path, tag, &json!({}));
+    assert_eq!(rest.status, 204, "{}", rest.text);
+    let day = json!({"recurrence_id": MOVED_DAY});
+    let other = mcp.structured()["etag"].as_str().unwrap();
+    let mcp = agent(&f, &who.1, "calendar_delete_event", &two, other, &day);
+    assert_eq!(mcp.structured()["deleted"], true, "{}", mcp.text);
+    for (id, left) in [
+        (&one, &rest.headers["etag"]),
+        (&two, &mcp.structured()["etag"].as_str().unwrap().to_owned()),
+    ] {
+        let read = f.rest(&who.0, "GET", &format!("{EVENTS}/{id}"), None);
+        assert_eq!(read.body["etag"], left.as_str());
+    }
+    let left = without_marks(text(&f, &who.0, &one));
+    assert_eq!(left, without_marks(text(&f, &who.0, &two)));
+    let days = occurrences(&f, &who, &MARCH);
+    assert!(!days.text.contains("other pool") && !days.text.contains(MOVED_DAY));
+    assert_eq!(
+        days.text.matches("Swimming late").count(),
+        2,
+        "{}",
+        days.text
+    );
+    let gone = send(
+        &f,
+        &who.0,
+        "DELETE",
+        &path,
+        &rest.headers["etag"],
+        &json!({}),
+    );
+    assert_eq!(gone.problem(), "urn:stube:problem:not-found");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changed_days_need_consent() {
+    let f = enabled().await;
+    let who = callers(&f);
+    let [(one, tag), (two, other)] = twice(&f, &who.0);
+    let mut daily = json!({"repeat": {"frequency": "daily", "count": 5}});
+    let rest = patch(&f, &who.0, &one, &tag, &daily);
+    assert_eq!(rest.status, 409, "{}", rest.text);
+    assert_eq!(rest.problem(), "urn:stube:problem:calendar:changed-days");
+    assert_eq!(rest.body["changed_days"], 3);
+    let mcp = agent(&f, &who.1, "calendar_update_event", &two, &other, &daily);
+    assert!(
+        mcp.text.contains("urn:stube:problem:calendar:changed-days")
+            && mcp.text.contains("\"changed_days\":3"),
+        "{}",
+        mcp.text
+    );
+    assert!(text(&f, &who.0, &one).contains("other pool"));
+
+    daily["discard_changed_days"] = true.into();
+    let rest = patch(&f, &who.0, &one, &tag, &daily);
+    let mcp = agent(&f, &who.1, "calendar_update_event", &two, &other, &daily);
+    assert_eq!(rest.body["event"]["repeat"]["count"], 5, "{}", rest.text);
+    assert_eq!(
+        mcp.structured()["event"],
+        rest.body["event"],
+        "{}",
+        mcp.text
+    );
+    let days = occurrences(&f, &who, &MARCH);
+    assert_eq!(days.body["items"].as_array().unwrap().len(), 10);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_change_keeps_newer_event() {
+    let f = enabled().await;
+    let who = callers(&f);
+    let [(one, old), _] = twice(&f, &who.0);
+    let title = json!({"title": "Newer"});
+    let key = [
+        ("If-Match", old.clone()),
+        ("Idempotency-Key", "\"once\"".into()),
+    ];
+    let path = format!("{EVENTS}/{one}");
+    let attempt = || f.rest_with_headers(&who.0, "PATCH", &path, &key, Some(&title.to_string()));
+    let first = attempt();
+    assert_eq!(first.status, 200, "{}", first.text);
+    let again = attempt();
+    assert!(again.idempotency_replayed());
+    assert_eq!(again.body, first.body);
+    let newer = text(&f, &who.0, &one);
+
+    // Also a change that asks for consent, and one of a single day.
+    for change in [
+        json!({"title": "Older"}),
+        json!({"title": "Older", "recurrence_id": DAY}),
+        json!({"repeat": null}),
+    ] {
+        let rest = patch(&f, &who.0, &one, &old, &change);
+        assert_eq!(rest.status, 412, "{}", rest.text);
+        assert_eq!(rest.problem(), "urn:stube:problem:precondition-failed");
+        let mcp = agent(&f, &who.1, "calendar_update_event", &one, &old, &change);
+        assert!(mcp.text.contains(rest.problem()), "{}", mcp.text);
+    }
+    let day = format!("{path}?recurrence_id={DAY}");
+    assert_eq!(
+        send(&f, &who.0, "DELETE", &day, &old, &json!({})).status,
+        412
+    );
+    let missing = f.rest(&who.0, "PATCH", &path, Some(title.clone()));
+    assert_eq!(missing.status, 400);
+    assert_eq!(text(&f, &who.0, &one), newer);
+
+    demote(&f, f.account).await;
+    let denied = attempt();
+    assert_eq!(denied.status, 403);
+    assert!(!denied.idempotency_replayed() && !denied.text.contains("Newer"));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn foreign_household_event_is_not_found() {
+    let f = enabled().await;
+    let who = callers(&f);
+    let [(one, tag), _] = twice(&f, &who.0);
+    let before = text(&f, &who.0, &one);
+    enable(&f, f.other).await;
+    f.join_other().await;
+    f.approve_client_in(f.account, parity::CLIENT, f.other)
+        .await;
+    let scopes = "core:read calendar:read calendar:write";
+    let away = (
+        f.token("user", scopes, "/api", f.other),
+        f.token("agent", scopes, "/mcp", f.other),
+    );
+    let path = format!("{EVENTS}/{one}");
+    let day = format!("{path}?recurrence_id={DAY}");
+    let title = json!({"title": "Mine", "recurrence_id": DAY});
+    let refuse = |who: &(String, String), status: u16, problem: &str| {
+        for reply in [
+            send(&f, &who.0, "PATCH", &path, &tag, &title),
+            send(&f, &who.0, "DELETE", &day, &tag, &json!({})),
+        ] {
+            assert_eq!(reply.status, status, "{}", reply.text);
+            assert_eq!(reply.problem(), problem);
+        }
+        for (name, input) in [
+            ("calendar_update_event", &title),
+            ("calendar_delete_event", &json!({"recurrence_id": DAY})),
+        ] {
+            let reply = agent(&f, &who.1, name, &one, &tag, input);
+            // A guest's app has no standing approval, so it stops before the module.
+            let unapproved = status == 403 && reply.text.contains("did not run");
+            assert!(
+                reply.text.contains(problem) || reply.status == status || unapproved,
+                "{}",
+                reply.text
+            );
+        }
+    };
+    refuse(&away, 404, "urn:stube:problem:not-found");
+    let read = f.rest(&away.0, "GET", &day, None);
+    assert_eq!(read.problem(), "urn:stube:problem:not-found");
+    let reader = (
+        f.token("user", "core:read calendar:read", "/api", f.home),
+        f.token("agent", "core:read calendar:read", "/mcp", f.home),
+    );
+    refuse(&reader, 403, "urn:stube:problem:forbidden");
+    // Changing an event shows it, so writing alone is not enough.
+    let writer = f.token("user", "core:read calendar:write", "/api", f.home);
+    assert_eq!(patch(&f, &writer, &one, &tag, &title).status, 403);
+    // A member asks for a day that the event does not have, or for one that is no day.
+    for unknown in ["2027-03-05T16:00:00Z", "soon"] {
+        let read = f.rest(
+            &who.0,
+            "GET",
+            &format!("{path}?recurrence_id={unknown}"),
+            None,
+        );
+        assert_eq!(read.status, 404, "{}", read.text);
+    }
+    assert_eq!(text(&f, &who.0, &one), before);
+    demote(&f, f.account).await;
+    refuse(&who, 403, "urn:stube:problem:forbidden");
+    f.stop().await;
+}

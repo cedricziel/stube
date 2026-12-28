@@ -168,7 +168,9 @@ off the request threads within one budget of time and bytes. Do the same for any
 answer that has to read untrusted files. `POST /events` and `calendar_create_event` write
 a file from fields with `stube_ical::create`, which also writes the time zone. Take a
 calendar from the caller through `Store::calendar`, which answers 404 for one that they
-cannot use, also before a stored answer is replayed.
+cannot use, also before a stored answer is replayed. `PATCH` and `calendar_update_event`
+edit the stored text with `stube_ical::change`, line by line: never write an event again
+from parsed values, or a phone loses what we do not know. `recurrence_id` names one day.
 
 ### Connecting a phone
 

@@ -290,6 +290,9 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' \
   "http://127.0.0.1:$port/api/calendar/v1/events" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PATCH -H 'Content-Type: application/json' -H 'If-Match: "verify"' -d '{}' \
+  "http://127.0.0.1:$port/api/calendar/v1/events/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/calendar/v1/occurrences?from=2027-03-01&to=2027-04-01&time_zone=UTC" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"

@@ -1,8 +1,11 @@
 //! The fields of an event as REST and MCP name them.
-use serde::{Deserialize, Serialize};
-use stube_ical::{Date, End, Fault, Fields, Frequency, Point, Repeat, Rule, Weekday, day};
+use http::StatusCode;
+use serde::{Deserialize, Deserializer, Serialize};
+use stube_ical::{
+    Change, Date, End, Fault, Fields, Frequency, Point, Refusal, Repeat, Rule, Weekday, day,
+};
 use stube_sdk::{
-    FieldError, Problem,
+    CoreProblem, FieldError, Problem,
     openapi::{
         PartialSchema as _,
         openapi::{RefOr, schema::Schema},
@@ -107,6 +110,95 @@ pub(crate) struct CalendarEventFields {
     #[schema(required)]
     #[serde(default)]
     notes: Option<String>,
+}
+
+/// What to change about an event. What is left out stays as it is.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, default)]
+#[expect(
+    clippy::option_option,
+    reason = "null empties a field, and leaving it out keeps it"
+)]
+pub(crate) struct CalendarEventChange {
+    /// One day of a repeating event, as `GET /occurrences` names it. The whole event when
+    /// left out.
+    #[serde(deserialize_with = "present")]
+    #[schema(value_type = String, required = false)]
+    pub(crate) recurrence_id: Option<String>,
+    /// Allows a new start or repeat although days that were changed, left out or added
+    /// one by one are lost.
+    pub(crate) discard_changed_days: bool,
+    /// 1 to 255 characters.
+    #[serde(deserialize_with = "present")]
+    #[schema(value_type = String, required = false)]
+    title: Option<String>,
+    #[serde(deserialize_with = "present")]
+    #[schema(value_type = CalendarMoment, required = false)]
+    start: Option<CalendarMoment>,
+    /// Stays as it is when only `start` is given.
+    #[serde(deserialize_with = "present")]
+    #[schema(value_type = CalendarMoment, required = false)]
+    end: Option<CalendarMoment>,
+    /// Null to stop repeating. Not for one day.
+    #[serde(deserialize_with = "present")]
+    #[schema(value_type = Option<CalendarRepeat>, required = false)]
+    repeat: Option<Option<CalendarRepeat>>,
+    /// Null to leave it empty.
+    #[serde(deserialize_with = "present")]
+    #[schema(value_type = Option<String>, required = false)]
+    location: Option<Option<String>>,
+    /// Null to leave it empty.
+    #[serde(deserialize_with = "present")]
+    #[schema(value_type = Option<String>, required = false)]
+    notes: Option<Option<String>>,
+}
+
+/// Tells null from a field that is left out.
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
+}
+
+impl CalendarEventChange {
+    pub(crate) fn read(&self) -> Result<Change, Problem> {
+        let moment = |moment: &Option<CalendarMoment>, field| {
+            moment.as_ref().map(|at| at.read(field)).transpose()
+        };
+        let text = |text: &Option<Option<String>>| text.as_ref().map(|text| filled(text.as_ref()));
+        Ok(Change {
+            title: self.title.as_ref().map(|title| title.trim().to_owned()),
+            start: moment(&self.start, "start")?,
+            end: moment(&self.end, "end")?,
+            repeat: match &self.repeat {
+                None => None,
+                Some(None) => Some(Repeat::Never),
+                Some(Some(repeat)) => Some(repeat.read()?),
+            },
+            location: text(&self.location),
+            notes: text(&self.notes),
+            discard_changed_days: self.discard_changed_days,
+        })
+    }
+}
+
+/// Why an event stays as it is.
+pub(crate) fn refusal(refusal: Refusal) -> Problem {
+    match refusal {
+        Refusal::Fields(found) => faults(found),
+        Refusal::NoSuchDay => Problem::core(CoreProblem::NotFound),
+        Refusal::TooLarge => Problem::core(CoreProblem::PayloadTooLarge),
+        Refusal::ChangedDays(count) => Problem::module(
+            "calendar",
+            "changed-days",
+            StatusCode::CONFLICT,
+            "Changed days would be lost",
+        )
+        .with_detail("Days that were changed, left out or added one by one do not fit the new start or repeat. Send discard_changed_days true to lose them.")
+        .with_extension("changed_days", count),
+        Refusal::Unreadable => Problem::validation([FieldError::new(
+            "",
+            "This event has no form that these fields can change. Name one of its days, or replace it as iCalendar text.",
+        )]),
+    }
 }
 
 /// The schemas that `CalendarEventFields` needs, by name.
