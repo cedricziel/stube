@@ -38,8 +38,13 @@ keeping them under any later name. Identical bytes SHALL add no version.
 
 #### Scenario: Saving by moving a file over the note
 
-- **WHEN** a WebDAV client moves a new, unshared file over a note with `Overwrite: T`
+- **WHEN** a WebDAV client moves a new file over a note with `Overwrite: T`
 - **THEN** the file at that path lists the note's versions and its last text
+
+#### Scenario: Moving a file that more people may edit over a note
+
+- **WHEN** somebody may edit the incoming file who may not edit the note
+- **THEN** the versions stay with the trashed note and nobody gains access to them
 
 ### Requirement: Show versions only to those who may see them
 

@@ -63,9 +63,14 @@ file for someone who may edit only the file) and removes it again.
 
 Some editors write a temporary file and move it over the note. WebDAV `MOVE`
 trashes the note, and trash is purged after 30 days, which would drop its
-versions. When the moved file has no versions of its own and no direct share,
-the note's versions and last text move to it. Otherwise they stay with the
-trashed note.
+versions. The note's versions and last text move to the incoming file, unless
+that file has versions of its own or somebody may edit it who may not edit the
+note; then they stay with the trashed note. Its content version is bumped past
+the note's, so numbers stay unique.
+
+Not covered: an editor that renames the note away and then writes a new file, or
+deletes it first, leaves the history with the renamed or trashed file. `COPY`
+over a note does the same.
 
 ## Deletion
 

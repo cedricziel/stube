@@ -486,3 +486,101 @@ async fn home_versions_stay_private_in_a_shared_folder() {
     world.assert_denied(&world.bob, id, 2).await;
     assert_eq!(world.shown(&world.alice, id).await, [2, 1]);
 }
+
+impl World {
+    /// Writes `text` to a temporary file and moves it over `name` in Home, as some
+    /// editors save. Returns the id now at `name`.
+    async fn save_by_rename(&self, name: &str, text: &[u8]) -> Uuid {
+        self.dav_put("/dav/files/home/incoming.tmp", text).await;
+        self.move_over("incoming.tmp", name).await
+    }
+
+    async fn move_over(&self, from: &str, to: &str) -> Uuid {
+        let destination = format!("http://files.test/dav/files/home/{to}");
+        let (status, _, _) = send(
+            self.app(&self.alice),
+            Method::from_bytes(b"MOVE").unwrap(),
+            &format!("/dav/files/home/{from}"),
+            TOKEN,
+            &[
+                ("host", "files.test"),
+                ("destination", &destination),
+                ("overwrite", "T"),
+            ],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        self.named(to).await
+    }
+
+    /// The live file called `name`.
+    async fn named(&self, name: &str) -> Uuid {
+        let mut tx = begin(self.db.db(), self.alice.household_id().unwrap()).await;
+        sqlx::query_scalar("SELECT id FROM m_files.nodes WHERE name = $1 AND trashed_at IS NULL")
+            .bind(name)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_overwriting_move_keeps_the_notes_versions() {
+    let world = World::home().await;
+    // The oldest save is the one the note had before the update.
+    let id = create_file(&world, "plan.txt", b"one").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"two").await,
+        StatusCode::OK
+    );
+    let node = format!("/api/files/v1/nodes/{id}");
+    world
+        .expect(
+            Method::PATCH,
+            &node,
+            Some(serde_json::json!({"name":"plan.md"})),
+        )
+        .await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"three").await,
+        StatusCode::OK
+    );
+
+    let saved = world.save_by_rename("plan.md", b"four").await;
+    assert_ne!(saved, id);
+    assert_eq!(world.text(saved).await, b"four");
+    let shown = world.shown(&world.alice, saved).await;
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    // What is left in the trash can be deleted for good without losing a save.
+    world
+        .expect(Method::DELETE, &format!("/api/files/v1/trash/{id}"), None)
+        .await;
+    for (version, text) in shown.into_iter().zip(["three", "two", "one"]) {
+        assert_eq!(
+            world.restore(&world.alice, saved, version).await,
+            StatusCode::OK
+        );
+        assert_eq!(world.text(saved).await, text.as_bytes());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_overwriting_move_never_shows_the_versions_to_more_editors() {
+    let world = World::home().await;
+    let id = create_file(&world, "plan.md", b"private").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"public").await,
+        StatusCode::OK
+    );
+    world
+        .dav_put("/dav/files/home/bobs.tmp", b"bob may edit this")
+        .await;
+    let incoming = world.named("bobs.tmp").await;
+    world.editor(incoming).await;
+    let saved = world.move_over("bobs.tmp", "plan.md").await;
+    assert_eq!(saved, incoming);
+    assert_eq!(world.shown(&world.alice, saved).await, Vec::<i64>::new());
+    // The saves stay with the trashed note.
+    assert_eq!(world.versions(id).await.len(), 1);
+}
