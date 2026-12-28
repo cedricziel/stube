@@ -87,10 +87,17 @@ it as If-Match when replacing the event. Use a fresh Idempotency-Key for
 each change and reuse it only to retry that same change. GET returns the
 original `ical` and current `etag`. A 412 means refresh before editing again.
 
-The corresponding MCP tools are `calendar_get_event` and `calendar_put_event`.
-Pass `stube:calendar:event:{id}` as `id` and the quoted revision as `if_match`
-when replacing. Both interfaces require calendar:read for export and
-calendar:write for import. Every member can see the shared event.
+To delete an event with all its days, send DELETE to the same address with the
+current `etag` as If-Match. A repeated request with the same Idempotency-Key gets
+the first answer. Without a key, an event that is already gone answers 404. There
+is no undo. A caller with calendar:write and without calendar:read gets 412 for every
+deletion that finds nothing to delete, so the answer does not tell whether the event
+exists.
+
+The corresponding MCP tools are `calendar_get_event`, `calendar_put_event` and
+`calendar_delete_event`. Pass `stube:calendar:event:{id}` as `id` and the quoted
+revision as `if_match` when replacing or deleting. Both interfaces require calendar:read for export and
+calendar:write for import and deletion. Every member can see the shared event.
 
 ## Connect a test account
 
@@ -139,7 +146,10 @@ send the whole series with the same UID and the latest quoted ETag in
 `If-Match`. After a 412, fetch the current series and reconcile changes
 before saving. A 428 means a required condition is missing or unsupported.
 At 2,000 series the household can still edit and refresh existing entries,
-but a new series returns 507. This first version has no DAV delete operation.
+but a new series returns 507.
+
+`DELETE` with the latest quoted ETag in `If-Match` removes the event for everyone.
+A 412 means that someone changed it since. A 404 means that it is already gone.
 
 Run `cargo test -p stube --test calendar` with the test database configured.
 Two synthetic members use different app passwords. The test rejects a file
@@ -179,6 +189,13 @@ moved, only that occurrence can move again. Imported overnight events or
 times with seconds remain view-only in this editor, as do events with alarms or
 other details that the editor cannot keep, and events in a time zone that their
 file does not define. Change those on your phone.
+
+### Delete an event
+
+Choose **Delete** under any of its days, read the question and choose **Delete
+event**. The event goes away with all its days, for every member and on connected
+phones at their next refresh. If someone changed the event in the meantime, it
+stays and the page says so.
 
 ### Check the same pickup in Hub
 

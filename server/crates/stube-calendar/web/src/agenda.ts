@@ -20,6 +20,13 @@ export interface Series {
   ical: string;
   etag: string;
 }
+/** The event behind a row, as far as deleting it needs. */
+export interface Target {
+  title: string;
+  path: string;
+  etag: string;
+  repeats: boolean;
+}
 export interface Pickup {
   title: string;
   start: Date;

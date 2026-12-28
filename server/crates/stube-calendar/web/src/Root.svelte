@@ -2,7 +2,15 @@
   import { onMount } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
-  import { base, expand, request, type Pickup, type Series } from "./agenda.ts";
+  import {
+    base,
+    expand,
+    request,
+    type Pickup,
+    type Series,
+    type Target,
+  } from "./agenda.ts";
+  import Delete from "./Delete.svelte";
   import Editor from "./Editor.svelte";
   import type { write } from "./write.ts";
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -34,7 +42,26 @@
     if (current === generation)
       await refresh(change.init.headers["If-Match"] ? offset : 0);
   }
-  let rows = $state.raw<Pickup[]>();
+  type Row = Pickup & { target: Target };
+  let deleting = $state.raw<Target>();
+  let changed = $state<string>();
+  async function deleted(
+    result: "cancelled" | "deleted" | "changed" | "denied",
+    denied?: ProblemError,
+  ) {
+    const title = deleting?.title;
+    deleting = undefined;
+    if (ctx.signal.aborted || result === "cancelled") return;
+    if (denied) {
+      generation++;
+      rows = undefined;
+      problem = denied;
+      return;
+    }
+    await refresh(offset);
+    if (result === "changed") changed = title;
+  }
+  let rows = $state.raw<Row[]>();
   let problem = $state.raw<ProblemError>();
   let unreadable = $state(0);
   let offset = $state(0);
@@ -62,19 +89,27 @@
     const current = ++generation;
     rows = undefined;
     problem = undefined;
+    changed = undefined;
     count = 0;
     try {
       const { ids } = (await (await request(ctx, base)).json()) as {
         ids: string[];
       };
-      const result: Pickup[] = [];
+      const result: Row[] = [];
       let failed = 0;
       for (const id of ids.reverse().slice(from, from + batch)) {
         if (current !== generation) return;
         const path = base + "/" + id.slice("stube:calendar:event:".length);
         const series = (await (await request(ctx, path)).json()) as Series;
         try {
-          result.push(...expand(series, path));
+          const days = expand(series, path);
+          const target = {
+            title: days[0]?.title ?? "",
+            path,
+            etag: series.etag,
+            repeats: days.length > 1 || Boolean(days[0]?.repeats),
+          };
+          result.push(...days.map((day) => ({ ...day, target })));
         } catch {
           failed++;
         }
@@ -127,6 +162,7 @@
       retry = undefined;
       editing = undefined;
       saving = false;
+      deleting = undefined;
       rows = undefined;
       count = 0;
       problem = undefined;
@@ -190,6 +226,12 @@
         <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
       </div>
     </div>
+    {#if changed}
+      <p role="alert">
+        “{changed}” was changed in the meantime and was not deleted. Check it
+        before you delete it again.
+      </p>
+    {/if}
     {#if count > batch || offset}
       <nav aria-label="Shared series">
         <Button disabled={!offset} onclick={() => void refresh(offset - batch)}>
@@ -245,6 +287,16 @@
                 Move
               </Button>
             {/if}
+            <Button
+              variant="quiet"
+              aria-label={"Delete " +
+                row.title +
+                " on " +
+                (row.day ? date : format).format(row.start)}
+              onclick={() => (deleting = row.target)}
+            >
+              Delete
+            </Button>
           </li>
         {/each}
       </ol>
@@ -259,6 +311,11 @@
         Nothing in the calendar was changed.
       </p>
     {/if}
+  {/if}
+  {#if deleting}
+    {#key deleting}
+      <Delete {ctx} target={deleting} done={deleted} />
+    {/key}
   {/if}
 </section>
 

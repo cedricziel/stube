@@ -462,3 +462,209 @@ async fn guest_cannot_save_any_event() {
     }
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_deletes_with_the_current_etag() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let second = f.new_member().await;
+    let other = Phone::new(&f, second).await;
+    let path = format!("{COLLECTION}one-off.ics");
+    let options = phone.send("OPTIONS", COLLECTION, &[], "");
+    assert!(options.headers["allow"].contains("DELETE"));
+    assert_eq!(phone.send("PUT", &path, &CREATE, ONE_OFF).status, 201);
+    let tag = &other.send("GET", &path, &[], "").headers["etag"];
+    let gone = other.send("DELETE", &path, &[("If-Match", tag)], "");
+    assert_eq!(gone.status, 204, "{}", gone.text);
+    assert_eq!(phone.send("GET", &path, &[], "").status, 404);
+    let listing = phone.send("PROPFIND", COLLECTION, &[("Depth", "1")], "");
+    assert!(!listing.text.contains(&path));
+    let again = other.send("DELETE", &path, &[("If-Match", tag)], "");
+    assert_eq!(again.status, 404);
+    // The UID and the name are free again.
+    assert_eq!(phone.send("PUT", &path, &CREATE, ONE_OFF).status, 201);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_or_denied_delete_keeps_the_event() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let second = f.new_member().await;
+    let reader = Phone::scoped(&f, second, &["calendar:read"]).await;
+    let guest = Phone::new(&f, second).await;
+    let path = format!("{COLLECTION}pickup.ics");
+    let old = phone.send("PUT", &path, &CREATE, PICKUP).headers["etag"].clone();
+    let edit = [CREATE[1], ("If-Match", old.as_str())];
+    let new = phone.send("PUT", &path, &edit, MOVED).headers["etag"].clone();
+    let current = [("If-Match", new.as_str())];
+    for (who, target, condition, status) in [
+        (
+            &phone,
+            path.as_str(),
+            &[("If-Match", old.as_str())][..],
+            412,
+        ),
+        (&phone, &path, &[], 428),
+        (&phone, &path, &[("If-Match", "*")], 428),
+        (&phone, COLLECTION, &current, 403),
+        (&reader, &path, &current, 403),
+    ] {
+        let refused = who.send("DELETE", target, condition, "");
+        assert_eq!(refused.status, status, "{target} {condition:?}");
+    }
+    demote(&f, second).await;
+    let refused = guest.send("DELETE", &path, &current, "");
+    assert!(matches!(refused.status, 401 | 403));
+    assert_eq!(phone.send("GET", &path, &[], "").text, MOVED);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writing_phone_cannot_tell_a_missing_event_from_a_stale_etag() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let writer = Phone::scoped(&f, f.account, &["calendar:write"]).await;
+    let path = format!("{COLLECTION}pickup.ics");
+    let missing = format!("{COLLECTION}missing.ics");
+    let tag = phone.send("PUT", &path, &CREATE, PICKUP).headers["etag"].clone();
+    let stale = format!("\"{}\"", uuid::Uuid::now_v7());
+    let edit = [CREATE[1], ("If-Match", stale.as_str())];
+    for (method, body) in [("DELETE", ""), ("PUT", PICKUP), ("PUT", "no calendar")] {
+        let [here, nowhere] = [&path, &missing].map(|path| writer.send(method, path, &edit, body));
+        assert_eq!(here.status, 412, "{method}");
+        assert_eq!((nowhere.status, nowhere.text), (here.status, here.text));
+    }
+    // Someone who may read is told which of the two it was.
+    assert_eq!(phone.send("DELETE", &missing, &edit, "").status, 404);
+    assert_eq!(phone.send("GET", &path, &[], "").text, PICKUP);
+    let gone = writer.send("DELETE", &path, &[("If-Match", &tag)], "");
+    assert_eq!(gone.status, 204, "{}", gone.text);
+    assert_eq!(phone.send("GET", &path, &[], "").status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writer_cannot_tell_a_missing_event_from_a_stale_revision() {
+    let f = enabled().await;
+    let token = f.token("user", "core:read calendar:write", "/api", f.home);
+    let agent = f.token("agent", "core:read calendar:write", "/mcp", f.home);
+    let ids = [uuid::Uuid::now_v7(), uuid::Uuid::now_v7()];
+    let path = |id| format!("/api/calendar/v1/events/{id}");
+    let input = serde_json::json!({"ical":ONE_OFF});
+    let tag = f.rest(&token, "PUT", &path(ids[0]), Some(input)).headers["etag"].clone();
+    let stale = format!("\"{}\"", uuid::Uuid::now_v7());
+    let delete = |id, tag: &str| {
+        let headers = [
+            ("Authorization".to_owned(), format!("Bearer {token}")),
+            ("If-Match".to_owned(), tag.to_owned()),
+        ];
+        parity::request(&f.addr, "DELETE", &path(id), &headers, None)
+    };
+    let [here, nowhere] = ids.map(|id| delete(id, &stale));
+    assert_eq!(here.status, 412);
+    assert_eq!((nowhere.status, nowhere.text), (here.status, here.text));
+    let [here, nowhere] = ids.map(|id| {
+        let id = format!("stube:calendar:event:{id}");
+        let key = uuid::Uuid::now_v7();
+        let args = serde_json::json!({"id":id,"if_match":stale,"idempotency_key":key});
+        f.mcp_call(&agent, "calendar_delete_event", &args)
+    });
+    assert!(here.text.contains("precondition-failed"), "{}", here.text);
+    assert_eq!(nowhere.text, here.text);
+    assert_eq!(delete(ids[0], &tag).status, 204);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_delete_answers_once() {
+    let f = enabled().await;
+    let token = f.token(
+        "user",
+        "core:read calendar:read calendar:write",
+        "/api",
+        f.home,
+    );
+    let path = format!("/api/calendar/v1/events/{}", uuid::Uuid::now_v7());
+    let input = serde_json::json!({"ical":ONE_OFF});
+    let tag = f.rest(&token, "PUT", &path, Some(input)).headers["etag"].clone();
+    let delete = |tag: Option<&str>, key: Option<&str>| {
+        let mut headers = vec![("Authorization".to_owned(), format!("Bearer {token}"))];
+        headers.extend(tag.map(|tag| ("If-Match".to_owned(), tag.to_owned())));
+        headers.extend(key.map(|key| ("Idempotency-Key".to_owned(), format!("\"{key}\""))));
+        parity::request(&f.addr, "DELETE", &path, &headers, None)
+    };
+    let missing = delete(None, None);
+    assert_eq!(missing.status, 400);
+    assert_eq!(missing.problem(), "urn:stube:problem:validation");
+    let first = delete(Some(&tag), Some("delete-once"));
+    assert_eq!(first.status, 204, "{}", first.text);
+    let again = delete(Some(&tag), Some("delete-once"));
+    assert_eq!(again.status, 204);
+    assert!(again.idempotency_replayed());
+    let unkeyed = delete(Some(&tag), None);
+    assert_eq!(unkeyed.status, 404);
+    assert_eq!(unkeyed.problem(), "urn:stube:problem:not-found");
+    demote(&f, f.account).await;
+    let denied = delete(Some(&tag), Some("delete-once"));
+    assert_eq!(denied.status, 403);
+    assert!(!denied.idempotency_replayed());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_event_parity() {
+    let f = enabled().await;
+    let token = f.token(
+        "user",
+        "core:read calendar:read calendar:write",
+        "/api",
+        f.home,
+    );
+    let agent = f.token(
+        "agent",
+        "core:read calendar:read calendar:write",
+        "/mcp",
+        f.home,
+    );
+    let read_only = f.token("agent", "core:read calendar:read", "/mcp", f.home);
+    let id = uuid::Uuid::now_v7();
+    let path = format!("/api/calendar/v1/events/{id}");
+    let input = serde_json::json!({"ical":ONE_OFF});
+    let tag = f.rest(&token, "PUT", &path, Some(input)).headers["etag"].clone();
+    let stale = format!("\"{}\"", uuid::Uuid::now_v7());
+    let call = |who: &str, tag: &str, key: &str| {
+        let id = format!("stube:calendar:event:{id}");
+        let args = serde_json::json!({"id":id,"if_match":tag,"idempotency_key":key});
+        f.mcp_call(who, "calendar_delete_event", &args)
+    };
+    assert_eq!(call(&read_only, &tag, "scope").status, 403);
+    let refused = call(&agent, &stale, "stale");
+    assert!(
+        refused
+            .text
+            .contains("urn:stube:problem:precondition-failed"),
+        "{}",
+        refused.text
+    );
+    let headers = [
+        ("Authorization".to_owned(), format!("Bearer {token}")),
+        ("If-Match".to_owned(), stale),
+    ];
+    let refused = parity::request(&f.addr, "DELETE", &path, &headers, None);
+    assert_eq!(refused.status, 412);
+    assert_eq!(f.rest(&token, "GET", &path, None).status, 200);
+    let gone = call(&agent, &tag, "once");
+    assert_eq!(gone.structured()["deleted"], true, "{}", gone.text);
+    assert_eq!(call(&agent, &tag, "once").structured()["deleted"], true);
+    assert!(
+        call(&agent, &tag, "twice")
+            .text
+            .contains("urn:stube:problem:not-found")
+    );
+    assert_eq!(f.rest(&token, "GET", &path, None).status, 404);
+    demote(&f, f.account).await;
+    let denied = call(&agent, &tag, "once");
+    assert!(denied.text.contains("\"status\":403"), "{}", denied.text);
+    f.stop().await;
+}

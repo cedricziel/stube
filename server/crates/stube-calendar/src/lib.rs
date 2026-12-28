@@ -123,6 +123,16 @@ impl Store {
             .map_err(database_error)
     }
 
+    /// Why nothing was changed. A caller who may not read learns only that the event is not
+    /// there in the revision that they named.
+    fn refusal(&self, problem: Problem) -> Problem {
+        if self.read {
+            problem
+        } else {
+            Problem::core(CoreProblem::PreconditionFailed)
+        }
+    }
+
     /// Create once or replace exactly the revision seen by the client.
     ///
     /// # Errors
@@ -173,13 +183,15 @@ impl Store {
                 .await
                 .map_err(database_error)?;
             let full: bool = sqlx::query_scalar(
-                "SELECT count(*) >= 2000 AND NOT bool_or(id=$2 OR href=$3 OR uid=$4)
+                "SELECT count(*) >= 2000 AND NOT ($5 AND bool_or(id=$2 OR href=$3 OR uid=$4))
                  FROM events WHERE household_id=$1",
             )
             .bind(household)
             .bind(id)
             .bind(href)
             .bind(event.uid())
+            // Without this, a full calendar would tell anyone which events it has.
+            .bind(self.read)
             .fetch_one(self.tx.conn())
             .await
             .map_err(database_error)?;
@@ -218,6 +230,40 @@ impl Store {
         } else {
             CoreProblem::PreconditionFailed
         }))
+    }
+
+    /// Delete exactly the revision seen by the client, with all its days.
+    ///
+    /// # Errors
+    /// Rejects missing permissions, unknown events and stale revisions.
+    pub async fn delete(&mut self, id: Uuid, expected: Uuid) -> Result<(), Problem> {
+        if !self.write {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let household = self.tx.household().uuid();
+        let deleted = sqlx::query("DELETE FROM events WHERE household_id=$1 AND id=$2 AND etag=$3")
+            .bind(household)
+            .bind(id)
+            .bind(expected)
+            .execute(self.tx.conn())
+            .await
+            .map_err(database_error)?;
+        if deleted.rows_affected() == 1 {
+            return Ok(());
+        }
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM events WHERE household_id=$1 AND id=$2)",
+        )
+        .bind(household)
+        .bind(id)
+        .fetch_one(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        Err(self.refusal(Problem::core(if exists {
+            CoreProblem::PreconditionFailed
+        } else {
+            CoreProblem::NotFound
+        })))
     }
 
     /// Complete the transaction.
