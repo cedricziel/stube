@@ -380,9 +380,64 @@ void main() {
     server.tripHits = [];
     await tester.tap(find.text('Cabin').last);
     await waitFor(tester, find.text('Switched to Cabin'));
+    await settle(tester, done: () => server.browses.length > 1);
     held.complete();
     await settle(tester);
     expect(find.text('Lease.pdf'), findsNothing);
+  });
+
+  testWidgets('a_return_reads_the_files_once_even_without_the_app_list', (
+    tester,
+  ) async {
+    hostFiles();
+    server.tripHits = [hit(file, 'Lease.pdf', changed: now)];
+    await open(tester);
+    await waitFor(tester, find.text('Lease.pdf'));
+    await resume(tester);
+    await settle(tester);
+    expect(server.browses, hasLength(2), reason: 'one read per return');
+    // The file is no longer shared, and the app list cannot be read.
+    server.tripHits = [];
+    households.modulesStatus = 503;
+    await resume(tester);
+    await settle(tester, done: () => find.text('Lease.pdf').evaluate().isEmpty);
+    expect(find.text('Lease.pdf'), findsNothing);
+    expect(server.browses, hasLength(3));
+  });
+
+  testWidgets('a_failed_household_switch_drops_the_file_being_opened', (
+    tester,
+  ) async {
+    hostFiles();
+    households.objects[homeId] = {
+      file: objectSummary(file, deepLink: '/files/file/$file'),
+    };
+    server.tripHits = [hit(file, 'Lease.pdf', changed: now)];
+    await open(tester);
+    await waitFor(tester, find.text('Lease.pdf'));
+    await waitFor(tester, find.byTooltip('Switch household'));
+    households.exchangeRefusal = (status: 500, error: 'server_error');
+    final manifests = server.count('/api/v1/ui/manifest');
+    final held = server.holdNextManifest = Completer<void>();
+    await tester.tap(find.text('Lease.pdf'));
+    await settle(
+      tester,
+      done: () => server.count('/api/v1/ui/manifest') > manifests,
+    );
+    await tester.tap(find.byTooltip('Switch household'));
+    await settle(tester);
+    await tester.tap(find.text('Cabin').last);
+    await waitFor(tester, find.textContaining("Couldn't switch"));
+    held.complete();
+    await settle(tester);
+    await settle(tester);
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+      reason: 'the person stays on Home',
+    );
+    // The household is still the same one, so its files are listed again.
+    expect(find.text('Lease.pdf'), findsOneWidget);
   });
 
   testWidgets('the_greeting_is_right_after_hours_away', (tester) async {

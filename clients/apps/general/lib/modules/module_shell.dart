@@ -192,6 +192,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The files Home lists; [_recentRun] drops the answer of an earlier read.
   final _recent = ValueNotifier<List<RecentFile>>(const []);
   int _recentRun = 0;
+
+  /// Moves on with each switch or sign-out, begun or finished, so work started before it stops.
+  int _accountWork = 0;
   int _generation = 0;
   int _linkRun = 0;
   int _intakeRun = 0;
@@ -804,7 +807,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   Future<void> _openRecent(RecentFile file) async {
     final household = widget.session.tokens.household;
-    bool current() => mounted && widget.session.tokens.household == household;
+    final work = _accountWork;
+    // A switch that fails keeps the household, but the person has moved on from this file.
+    bool current() =>
+        mounted &&
+        work == _accountWork &&
+        widget.session.tokens.household == household;
     final origin = widget.session.server.origin;
     final error =
         await _filesLinkOpener(
@@ -1344,6 +1352,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// Stop work tied to the departing household or account.
   void _dropAccountWork() {
+    _accountWork++;
     _dropRecent();
     _dropNotices();
     _copyLifetime?.stop();
@@ -1651,6 +1660,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       unawaited(widget.webSession.settle());
       unawaited(_refresh());
       _countPhotos();
+      // Read apart from the app list: a file no longer shared must leave even if that fails.
+      if (_open == _homeId && _switching == null && !_signingOut) {
+        unawaited(_loadRecent());
+      }
       unawaited(_discovery?.refresh(DiscoveryTrigger.foreground));
     } else {
       _stopChecks();
@@ -1787,8 +1800,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         }
     }
     // A switch that did not happen leaves this household, and no load follows to bring its
-    // notices back.
-    if (outcome != HouseholdSwitch.switched) _startNotices();
+    // notices and files back.
+    if (outcome != HouseholdSwitch.switched) {
+      _startNotices();
+      if (_open == _homeId) unawaited(_loadRecent());
+    }
     _resumePendingCheck();
     // Resume any missed foreground refresh against the household that is active now.
     if (outcome == HouseholdSwitch.switched || _refreshPending.value) {
@@ -1852,6 +1868,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         : moduleDestinations(_modules.value!);
     var turnedOff = '';
     var open = _open;
+    final wasOpen = _open;
+    final hadFiles = _hostsFiles;
     if (open != _homeId &&
         open != _settingsId &&
         !found.any((m) => m.id == open)) {
@@ -1881,7 +1899,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _deliverSharedFiles();
     _countPhotos();
     _startNotices();
-    if (_open == _homeId) unawaited(_loadRecent());
+    // Read the files when what Home shows changes; a return reads them on its own.
+    if (_open == _homeId &&
+        (before == null || wasOpen != _open || hadFiles != _hostsFiles)) {
+      unawaited(_loadRecent());
+    }
   }
 
   @override

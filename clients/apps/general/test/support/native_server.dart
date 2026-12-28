@@ -423,12 +423,14 @@ class NativeServer extends http.BaseClient {
       case '/api/v1/search':
         (request.url.queryParameters.containsKey('query') ? searches : browses)
             .add(request.url);
+        // What this request answers is fixed when it arrives, however long it is held.
+        final answer = tripHits;
         final held = holdSearch;
         holdSearch = null;
         if (held != null) await held.future;
         if (denySearch) return _problem(403, request);
         if (searchFailure case final status?) return _problem(status, request);
-        if (tripHits case final hits?) {
+        if (answer case final hits?) {
           return _json({
             'facets': <Object>[],
             'facets_exact': true,
