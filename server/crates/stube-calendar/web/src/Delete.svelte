@@ -47,7 +47,8 @@
         failed =
           (status === 400
             ? (error as ProblemError).errors[0]?.detail
-            : undefined) ?? "Could not confirm the deletion. Try again.";
+            : undefined) ??
+          "The server did not answer, so it is not known whether it was deleted. Try again: it is deleted only once.";
     } finally {
       busy = false;
     }
@@ -55,6 +56,7 @@
 </script>
 
 <Dialog
+  locked={busy}
   bind:open={
     () => true,
     (open) => {
@@ -75,6 +77,7 @@
   {/if}
   {#snippet actions()}
     <Button
+      disabled={busy}
       onclick={() => {
         void done("cancelled");
       }}

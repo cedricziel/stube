@@ -79,7 +79,7 @@ test("asks before deleting and keeps the event on failure", async () => {
 
   await ask();
   await confirm();
-  await view.findByText("Could not confirm the deletion. Try again.");
+  await view.findByText(/not known whether it was deleted/);
   expect(shown()).toBe(true);
 
   await confirm();

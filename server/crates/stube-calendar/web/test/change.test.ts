@@ -272,6 +272,8 @@ test("says so when the event is gone", async () => {
   await type("Title", "Choir and tea");
   fake.days = [];
   await press("Save");
+  await view.findByText(/not on that day any more, so nothing was saved/);
+  await press("Close");
   await view.findByText("“Choir” is not on that day any more.");
 });
 

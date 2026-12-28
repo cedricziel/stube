@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Dialog, IconButton, ProblemView, Spinner } from "@stube/ui";
-  import { asked, read, request, type Opened } from "./api.ts";
+  import { asked, read, request, signedOut, type Opened } from "./api.ts";
   import Day from "./Day.svelte";
   import EventForm from "./EventForm.svelte";
   import type { Result } from "./form.ts";
@@ -36,9 +36,13 @@
   let problem = $state.raw<ProblemError>();
   /** The form is open, for a new event or for this one. */
   let form = $state.raw<{ opened?: Opened }>();
+  /** Asked again after a wait, in which it may have opened. */
+  const isOpen = () => form !== undefined;
   /** A repeating event that was chosen: one day of it, or all? */
   let choosing = $state.raw<Occurrence>();
   let opening = $state(false);
+  /** A background load found that the sign-in ended while the form is open. */
+  let out = $state(false);
   let root = $state<HTMLElement>();
   let notice = $state<string>();
   let generation = 0;
@@ -113,6 +117,12 @@
       incomplete = missing;
     } catch (error) {
       if (current !== generation) return;
+      const status = error instanceof ProblemError ? error.status : 0;
+      // What was typed outlives a lost connection. The month loads again afterwards.
+      if (isOpen() && (signedOut(error) || ![403, 404].includes(status))) {
+        out = signedOut(error);
+        return;
+      }
       clear();
       problem =
         error instanceof ProblemError
@@ -150,7 +160,7 @@
     opening = true;
     try {
       const opened = await read(ctx, asked(row, whole));
-      if (current === generation) form = { opened };
+      if (current === generation) openForm({ opened });
     } catch (error) {
       if (current !== generation) return;
       const problem = error instanceof ProblemError ? error : undefined;
@@ -167,6 +177,11 @@
     } finally {
       opening = false;
     }
+  }
+
+  function openForm(what: { opened?: Opened }) {
+    out = false;
+    form = what;
   }
 
   const show = (denied: ProblemError) => (problem = denied);
@@ -193,13 +208,13 @@
 
   async function closed(result: Result, about?: string | ProblemError) {
     const opened = form?.opened;
-    form = undefined;
     if (about instanceof ProblemError) {
       clear();
       show(about);
       return;
     }
     if (about) selected = about;
+    form = undefined;
     const loading = refresh();
     await tick();
     focusOn(opened);
@@ -246,6 +261,7 @@
       day={selected}
       {zone}
       opened={form.opened}
+      lost={out}
       done={(result: Result, about?: string | ProblemError) =>
         void closed(result, about)}
     />
@@ -285,7 +301,12 @@
         <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
         {#if !problem}
           <span data-new>
-            <Button variant="primary" onclick={() => (form = {})}>
+            <Button
+              variant="primary"
+              onclick={() => {
+                openForm({});
+              }}
+            >
               New event
             </Button>
           </span>
