@@ -123,7 +123,10 @@
     {/each}
   </ul>
   <div class="card">
-    <p class="type-body">End all your sign-ins at once.</p>
+    <p class="type-body">
+      Sign out your other devices at once. You choose whether this one stays
+      signed in.
+    </p>
     <div>
       <Button onclick={ask}>Sign out everywhere</Button>
     </div>
