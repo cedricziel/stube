@@ -319,7 +319,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **WHEN** a run is uploading the 12th of 40 items
 - **THEN** a card at the top of the backup screen shows a ring with 30% and "28 left", "Backing up 40 items", where it sends ("to" the server's name) and over what (Wi-Fi or mobile data, and whether the phone charges), the bytes so far, and the last run's time
 - **AND** items that failed or that the server never takes are not counted as left, the ring never shows 100% while items are left, and when none is left but some failed it says how many failed
-- **AND** while the total is not known the ring turns without figures
+- **AND** the total is known as soon as the library was listed, before the photos are read; until then, and when there is nothing to do, the ring turns without figures
 
 #### Scenario: Everything is backed up
 
