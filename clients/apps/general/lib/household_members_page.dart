@@ -384,15 +384,15 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         ),
         ..._confirmation(
           question: self
-              ? 'You lose access to $house at once. Nothing is deleted: your '
-                    'own files and photos stay on the server, where other '
-                    'members cannot open them. What you shared with others '
-                    'stays shared. Stube Hub signs you out; sign in again to '
-                    'use another household.'
-              : '$name loses access to $house at once. Nothing is deleted: '
-                    'their own files and photos stay on the server, where '
-                    'other members cannot open them. What they shared with '
-                    'others stays shared.',
+              ? 'You lose access to $house at once, and your app passwords '
+                    'for it are deleted. Your own files and photos stay on '
+                    'the server, where other members cannot open them. '
+                    'What you shared with others stays shared. Stube Hub '
+                    'signs you out; sign in again to use another household.'
+              : '$name loses access to $house at once, and their app '
+                    'passwords for it are deleted. Their own files and photos '
+                    'stay on the server, where other members cannot open '
+                    'them. What they shared with others stays shared.',
           failure: _removeFailure,
           busy: _removeBusy,
           busyLabel: self ? 'Leaving household' : 'Removing member',

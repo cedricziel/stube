@@ -80,7 +80,10 @@ void main() {
     await open(tester);
     await tap(tester, remove('Sam Reed'));
     expect(find.text('Remove Sam Reed from Flat?'), findsOneWidget);
-    expect(find.textContaining('Nothing is deleted'), findsOneWidget);
+    expect(
+      find.textContaining('app passwords for it are deleted'),
+      findsOneWidget,
+    );
     await tap(tester, find.text('Cancel'));
     expect(server.removals, isEmpty);
     await tap(tester, remove('Sam Reed'));
