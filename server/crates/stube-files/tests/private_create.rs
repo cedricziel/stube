@@ -156,14 +156,27 @@ async fn link_blocks_private_creation_but_ordinary_creation_still_works() {
     let owner = member(db.db(), h, "member").await;
     let ctx = context(db.db());
     let (_, root) = home(&ctx, &owner).await;
+    let link = Uuid::now_v7();
     let mut tx = begin(db.db(), h).await;
+    sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+           token_hash, expires_at, created_by) \
+         VALUES ($1, core.current_household(), 'files/folder', $2, 'viewer', $3, \
+                 now() + interval '1 day', $1)",
+    )
+    .bind(link)
+    .bind(root)
+    .bind(link.as_bytes().as_slice())
+    .execute(tx.conn())
+    .await
+    .unwrap();
     grant(
         &mut tx,
         &owner,
         vec![(
             ObjectRef::new("files/folder", root),
             "viewer",
-            SubjectRef::new("core/link", Uuid::now_v7()),
+            SubjectRef::new("core/link", link),
         )],
     )
     .await;
