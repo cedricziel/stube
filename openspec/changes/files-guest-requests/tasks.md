@@ -38,3 +38,7 @@
 
 - [x] 6.1 Start with `parallel_submissions_cannot_pass_the_budget`, `a_links_bytes_and_uploads_per_minute_are_bounded`, `a_refused_submission_stores_no_blob` and `each_link_has_its_own_budget_and_a_closed_one_stays_closed`. Add the per-link budget and the guest page's full and busy messages.
 - [x] 6.2 Start with `a_locked_folder_refusal_is_not_replayed` and `a_submission_is_named_when_the_numbered_names_are_taken`.
+
+## 7. A guest page anyone can use
+
+- [x] 7.1 Start with `a guest sends several files and can add more`, `says there is no space without saying whose or how much` and `public_share_page_has_no_referrer` (which now asks for `noindex`). Give the upload page the Stube mark, one choose button, progress, a thank-you and failures that say what to do.

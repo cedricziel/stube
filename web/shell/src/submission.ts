@@ -26,6 +26,7 @@ async function credential(
   });
   if (response.status === 401) throw new PasswordRequired();
   if (response.status === 404) throw new ClosedRequest();
+  if (response.status === 429) throw new BusyRequest();
   if (!response.ok) throw new Error();
   const { access_token, submission_url } = (await response.json()) as {
     access_token: string;

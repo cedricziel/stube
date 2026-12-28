@@ -131,3 +131,12 @@ numbered names are taken.
 
 - **WHEN** form.pdf and form (1).pdf to form (1000).pdf exist and a guest submits form.pdf
 - **THEN** return 204 and keep the file under another name
+
+### Requirement: The guest page says what to do
+
+The upload page SHALL say what a guest can do, send several chosen files one after another, and confirm what arrived. Each failure SHALL say what to do next. A full link SHALL name no account, administrator or figure. Expired, withdrawn and wrong links SHALL read the same. `GET /s/` SHALL send `X-Robots-Tag: noindex`.
+
+#### Scenario: No space
+
+- **WHEN** a submission is refused for space
+- **THEN** the page says there is no space left and to tell the person who sent the link
