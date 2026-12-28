@@ -30,6 +30,9 @@ class _Tasks extends StatefulWidget {
 
 typedef _ListInfo = ({String id, String name, int revision, bool? deletable});
 
+/// A change that was removed and can be brought back.
+typedef _Undo = ({String text, String label, String deletion, String? list});
+
 enum _Edit { create, rename }
 
 class _TasksState extends State<_Tasks> {
@@ -45,6 +48,7 @@ class _TasksState extends State<_Tasks> {
   final taskName = TextEditingController();
   DateTime? taskDue;
   String? taskAssignee;
+  _Undo? undo;
 
   /// Servers with corrections say which lists can be deleted.
   bool get corrections => lists.any((list) => list.deletable != null);
@@ -125,10 +129,20 @@ class _TasksState extends State<_Tasks> {
       return;
     }
     if (!mounted) return;
-    final id = selected ?? available.first.id;
-    final current = available.singleWhere((row) => row.id == id);
+    var current = available
+        .where((row) => row.id == (selected ?? available.first.id))
+        .firstOrNull;
+    if (current == null) {
+      // Someone else deleted it.
+      current = available.first;
+      clearDraft();
+      endEdit();
+      endTask();
+      retry = null;
+      notice = 'That list was removed.';
+    }
     lists = available;
-    selected = id;
+    selected = current.id;
     if (original != null && current.revision != original!.revision) {
       endEdit();
       retry = null;
@@ -254,6 +268,7 @@ class _TasksState extends State<_Tasks> {
     selected = null;
     endEdit();
     endTask();
+    undo = null;
     shopping = null;
     loaded = null;
     stale = false;
@@ -268,6 +283,7 @@ class _TasksState extends State<_Tasks> {
     String path,
     Map<String, Object>? body, {
     String method = 'post',
+    Map<String, String>? query,
     bool add = false,
     _Edit? edit,
     ShoppingItem? item,
@@ -286,6 +302,7 @@ class _TasksState extends State<_Tasks> {
     final started = DateTime.now();
     final send = switch (method) {
       'put' => widget.api.put<Object?>,
+      'delete' => widget.api.delete<Object?>,
       _ => widget.api.post<Object?>,
     };
     Future<void> save() async {
@@ -294,6 +311,7 @@ class _TasksState extends State<_Tasks> {
         busy = true;
         retry = null;
         notice = null;
+        undo = null;
       });
       if (DateTime.now().difference(started) >= const Duration(hours: 24)) {
         busy = false;
@@ -311,6 +329,7 @@ class _TasksState extends State<_Tasks> {
         final result = await send(
           '/api/tasks/v1/$path',
           body: body,
+          query: query,
           idempotencyKey: key,
         );
         if (!mounted) return;
@@ -330,6 +349,10 @@ class _TasksState extends State<_Tasks> {
         if (e is StubeProblem && e.status == 404) {
           message = gone ?? 'That task was already removed.';
           endTask();
+          endEdit();
+        } else if (e is StubeProblem &&
+            e.type == 'urn:stube:problem:tasks:list-not-empty') {
+          message = 'This list still has tasks. Delete or clear them, then try again.';
           endEdit();
         } else if (e is StubeProblem && e.status == 400) {
           message = 'Check the details and try again.';
@@ -427,6 +450,59 @@ class _TasksState extends State<_Tasks> {
       done: (_) {
         endTask();
         return null;
+      },
+    );
+  }
+
+  String? Function(Object?) removed(String text, String label) => (result) {
+    endTask();
+    undo = (
+      text: text,
+      label: label,
+      deletion: (result! as Map<String, dynamic>)['deletion_id'] as String,
+      list: selected,
+    );
+    return null;
+  };
+
+  void deleteTask() {
+    final row = task!;
+    final name = row is ShoppingItem ? row.label : (row as WeeklyChore).title;
+    write(
+      taskPath(row),
+      null,
+      method: 'delete',
+      query: {'revision': '${revisionOf(row)}'},
+      item: row is ShoppingItem ? row : null,
+      chore: row is WeeklyChore ? row : null,
+      done: removed('Deleted “$name”.', 'Undo delete'),
+    );
+  }
+
+  void clearCompleted(int count) {
+    write(
+      'shopping/clear-completed',
+      {'list_id': ?selected},
+      gone: 'That list was removed.',
+      done: removed(
+        'Cleared $count completed ${count == 1 ? 'task' : 'tasks'}.',
+        'Undo clear',
+      ),
+    );
+  }
+
+  void deleteList(_ListInfo list) {
+    write(
+      'lists/${list.id}',
+      null,
+      method: 'delete',
+      query: {'revision': '${list.revision}'},
+      gone: 'That list was already removed.',
+      done: (_) {
+        endEdit();
+        clearDraft();
+        selected = null;
+        return 'Deleted the list “${list.name}”.';
       },
     );
   }
@@ -579,6 +655,10 @@ class _TasksState extends State<_Tasks> {
         alignment: WrapAlignment.end,
         children: [
           TextButton(
+            onPressed: enabled ? deleteTask : null,
+            child: const Text('Delete'),
+          ),
+          TextButton(
             onPressed: busy
                 ? null
                 : () => setState(() {
@@ -611,6 +691,8 @@ class _TasksState extends State<_Tasks> {
     final enabled = !busy && retry == null;
     // One form at a time: nothing else changes while a task is open.
     final idle = enabled && task == null;
+    final undoable = undo?.list == selected ? undo : null;
+    final chosen = lists.where((row) => row.id == selected).firstOrNull;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     Widget more(Object row, String name) => IconButton(
       icon: const StubeIcon('more'),
@@ -673,7 +755,7 @@ class _TasksState extends State<_Tasks> {
               ),
               TextButton(
                 onPressed: idle ? () => beginEdit(_Edit.rename) : null,
-                child: const Text('Rename'),
+                child: Text(corrections ? 'Edit list' : 'Rename'),
               ),
             ],
             TextButton(
@@ -692,6 +774,11 @@ class _TasksState extends State<_Tasks> {
           ),
           Wrap(
             children: [
+              if (editing == _Edit.rename && chosen?.deletable == true)
+                TextButton(
+                  onPressed: enabled ? () => deleteList(chosen!) : null,
+                  child: const Text('Delete list'),
+                ),
               TextButton(
                 onPressed: enabled
                     ? () => setState(() {
@@ -778,12 +865,27 @@ class _TasksState extends State<_Tasks> {
                 tokens.space4,
                 tokens.space2,
               ),
-              child: Semantics(
-                header: true,
-                child: Text(
-                  'Completed',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Completed',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  if (corrections)
+                    TextButton(
+                      onPressed: idle
+                          ? () => clearCompleted(
+                              items.where((item) => item.checked).length,
+                            )
+                          : null,
+                      child: const Text('Clear completed'),
+                    ),
+                ],
               ),
             ),
             for (final item in items)
@@ -802,7 +904,7 @@ class _TasksState extends State<_Tasks> {
               ? const LinearProgressIndicator(semanticsLabel: 'Updating tasks')
               : null,
         ),
-        if (stale || notice != null || retry != null)
+        if (stale || notice != null || retry != null || undoable != null)
           Padding(
             padding: EdgeInsets.symmetric(horizontal: tokens.space4),
             child: Column(
@@ -818,6 +920,24 @@ class _TasksState extends State<_Tasks> {
                   ),
                 if (notice != null)
                   Semantics(liveRegion: true, child: Text(notice!)),
+                if (undoable != null)
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: tokens.space2,
+                    children: [
+                      Semantics(liveRegion: true, child: Text(undoable.text)),
+                      TextButton(
+                        onPressed: idle
+                            ? () => write(
+                                'deletions/${undoable.deletion}/restore',
+                                null,
+                                gone: 'Undo is no longer possible.',
+                              )
+                            : null,
+                        child: Text(undoable.label),
+                      ),
+                    ],
+                  ),
                 if (stale || retry != null)
                   FilledButton(
                     onPressed: retry ?? (busy ? null : refresh),

@@ -40,11 +40,14 @@ Named lists require a server build with [the Tasks list API (#1921)](https://git
 
 On a server with named lists, choose a list at the top. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
 
-- Tap **New list**, enter up to 80 characters and tap **Create**. Use **Rename** and **Save** to change the selected list’s name.
+- Tap **New list**, enter up to 80 characters and tap **Create**. Use **Edit list** and **Save** to change the selected list’s name.
 - Enter a task and tap **Add**. Tap **Done** to move it to **Completed** below the open and weekly tasks. Tap **Undo** to return it to its original position.
 - For a weekly task, enter the task, select **Repeat weekly**, tap **Choose first due date**, pick a day and choose **Assigned to**. The date is shown in your device’s language. Tap **Add**. The next task starts without a repeat schedule. Tap **Complete** beside a weekly task to see its next date.
 - To fix a mistake, tap **…** beside a task, change it and tap **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
-- A server without corrections shows no **…** buttons.
+- To remove a task, tap **…** and then **Delete**. **Undo delete** puts it back where it was.
+- **Clear completed** removes a list’s completed one-time tasks, and **Undo clear** puts them back.
+- To remove a list, tap **Edit list**, then **Delete list**. A list must hold no open or completed tasks first. The original two lists stay.
+- A server without these corrections shows no **…** buttons, and the button for a list is **Rename**.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
 - If Hub cannot refresh, for example without a connection, the last tasks stay on screen with **Could not refresh. These tasks may be out of date.** Tap **Retry** when you are back online. If your access ends, the tasks are removed.
 

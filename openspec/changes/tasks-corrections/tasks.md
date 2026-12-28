@@ -37,7 +37,7 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 ## 7. Stube Hub
 
 - [x] 7.1 `correct an item and a chore` and `older server hides corrections` in `test/tasks_corrections_test.dart` cover lost replies, conflicts, removed tasks, denial and the hidden actions. Update `docs/household-tasks.md`.
-- [ ] 7.2 `delete, undo and clear`, `delete a list` and `a list removed elsewhere gives way to another` cover removals. Update the guide.
+- [x] 7.2 `delete, undo and clear`, `delete a list` and `a list removed elsewhere gives way to another` cover removals. Update the guide.
 
 ## 8. Search
 
