@@ -50,6 +50,7 @@ export type {
   ShareLink,
 } from "./sharing.ts";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
+export { tooOldToRepeat, unanswered } from "./retry.ts";
 export type {
   BreadcrumbItem,
   ButtonProps,

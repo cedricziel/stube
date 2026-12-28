@@ -1,6 +1,14 @@
 <script lang="ts">
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, Checkbox, Dialog, Select, TextField } from "@stube/ui";
+  import {
+    Button,
+    Checkbox,
+    Dialog,
+    Select,
+    TextField,
+    tooOldToRepeat,
+    unanswered,
+  } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import {
     base,
@@ -63,7 +71,11 @@
   let sending = $state(false);
   let failed = $state(false);
   /** A request that may have arrived. It is only sent again as it was. */
-  let unconfirmed = $state.raw<{ path: string; init: RequestInit }>();
+  let unconfirmed = $state.raw<{
+    path: string;
+    init: RequestInit;
+    started: number;
+  }>();
   /** So many days that were changed one by one would be lost. */
   let losing = $state(0);
   let deleting = $state(false);
@@ -209,6 +221,7 @@
 
   const send = (path: string, method: string, body: object, etag?: string) => ({
     path,
+    started: Date.now(),
     init: {
       method,
       headers: {
@@ -267,6 +280,13 @@
     failed = false;
     refused = undefined;
     out = false;
+    if (!opened && unconfirmed && tooOldToRepeat(unconfirmed.started)) {
+      // It would make a second event when the first save had worked.
+      unconfirmed = undefined;
+      refused =
+        "This save is too old to repeat, and may have worked. Look for the event in the calendar before you save again.";
+      return void showProblem();
+    }
     if (!unconfirmed) {
       problems = check(draft, opened && before);
       if (Object.keys(problems).length) return void showProblem();
@@ -338,11 +358,7 @@
       } finally {
         sending = false;
       }
-    } else if (
-      problem &&
-      // A full calendar is an answer too. 409: the first request still runs.
-      ((status < 500 && status !== 409) || status === 507)
-    ) {
+    } else if (problem && !unanswered(problem)) {
       unconfirmed = undefined;
       refusal(problem);
       void showProblem();
