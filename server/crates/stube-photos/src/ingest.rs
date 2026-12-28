@@ -41,7 +41,6 @@ const FOLDER_UPDATED: &str = "dev.stube.files.folder.updated";
 const FOLDER_MOVED: &str = "dev.stube.files.folder.moved";
 const FOLDER_TRASHED: &str = "dev.stube.files.folder.trashed";
 const FOLDER_RESTORED: &str = "dev.stube.files.folder.restored";
-const FOLDER_DELETED: &str = "dev.stube.files.folder.deleted";
 
 /// Contributes the Files event subscriber and the asset creation event type.
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
@@ -69,6 +68,8 @@ fn file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
     .backfill()
 }
 
+/// Without `folder.deleted`: every file below a deleted folder has its own event, by ID,
+/// while a stored path may belong to another folder by then.
 fn live_file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
     EventSubscriber::new(
         LIVE_FILE_SUBSCRIBER,
@@ -83,7 +84,6 @@ fn live_file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
             FOLDER_MOVED,
             FOLDER_TRASHED,
             FOLDER_RESTORED,
-            FOLDER_DELETED,
         ],
         Arc::new(FilesEvents(context)),
     )
@@ -754,6 +754,24 @@ async fn toggle_folder(
     Ok(())
 }
 
+/// Takes the mark of a folder's trash from the photo of a file that was trashed in another
+/// place: that folder only had the path Photos still stored, so its restore says nothing here.
+async fn forget_folder_trash(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), ErrorCode> {
+    if !place_changed(tx, event).await? {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE m_photos.assets SET trashed_by_folder = NULL \
+         WHERE household_id = $1 AND file_id = $2 AND trashed_by_folder IS NOT NULL",
+    )
+    .bind(tx.household())
+    .bind(event.subject.uuid())
+    .execute(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    Ok(())
+}
+
 async fn handle_lifecycle(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -779,6 +797,7 @@ async fn handle_lifecycle(
             .map_err(|error| storage_error(&error))?;
             let seeds: Vec<Uuid> = changed.iter().map(|(asset, _, _)| *asset).collect();
             if trashed {
+                forget_folder_trash(tx, event).await?;
                 hand_over(ctx, tx, &seeds).await?;
             }
             crate::search::settle_toggled(ctx, tx, event.subject.uuid(), trashed, &seeds).await?;
@@ -786,58 +805,41 @@ async fn handle_lifecycle(
             if !seeds.is_empty() {
                 crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
             }
-            Ok(())
-        }
-        FILE_DELETED => delete_file(ctx, tx, scope, event, false).await,
-        FOLDER_UPDATED | FOLDER_MOVED => move_folder(tx, event).await,
-        FOLDER_TRASHED | FOLDER_RESTORED => toggle_folder(ctx, tx, event).await,
-        FOLDER_DELETED => {
-            let path = event
-                .data
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| error_code("invalid-event"))?;
-            let space = event_space(event)?;
-            // Before the albums `hand_over` locks, as every file of the folder takes it, and as
-            // an album check does: an album is never locked while this lock is still to come.
-            sidecar::lock_pairing(tx)
-                .await
-                .map_err(|error| storage_error(&error))?;
-            let files: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT file_id FROM m_photos.assets WHERE household_id = $1 AND space_id = $3 \
-                 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') ORDER BY id",
-            )
-            .bind(tx.household())
-            .bind(path)
-            .bind(space)
-            .fetch_all(tx.conn())
-            .await
-            .map_err(|error| storage_error(&error))?;
-            // Everything that stays is handed to at once, not file by file.
-            let leaving: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = ANY($2) \
-                   AND trashed_at IS NULL",
-            )
-            .bind(tx.household())
-            .bind(&files)
-            .fetch_all(tx.conn())
-            .await
-            .map_err(|error| storage_error(&error))?;
-            hand_over(ctx, tx, &leaving).await?;
-            // Before the photos, so that none of these looks for a new owner in between.
-            sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND space_id = $3 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')")
-                .bind(tx.household()).bind(path).bind(space).execute(tx.conn()).await.map_err(|error| storage_error(&error))?;
-            for file in files {
-                let subject = GlobalId::from_parts("files", "file", file)
-                    .map_err(|_| error_code("invalid-id"))?;
-                let mut child = event.clone();
-                child.subject = subject;
-                delete_file(ctx, tx, scope, &child, true).await?;
+            // It may come back with another name or in another folder.
+            if !trashed && place_changed(tx, event).await? {
+                update_file(ctx, tx, event).await?;
             }
             Ok(())
         }
+        FILE_DELETED => delete_file(ctx, tx, scope, event).await,
+        FOLDER_UPDATED | FOLDER_MOVED => move_folder(tx, event).await,
+        FOLDER_TRASHED | FOLDER_RESTORED => toggle_folder(ctx, tx, event).await,
         _ => Ok(()),
     }
+}
+
+/// Whether Photos knows the file under another name, folder or space than `event` gives it. A
+/// row without a space is left to the space hydration, which also reads its photo again.
+async fn place_changed(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<bool, ErrorCode> {
+    let data: FileData =
+        serde_json::from_value(event.data.clone()).map_err(|_| error_code("invalid-event"))?;
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ( \
+             SELECT folder_path, file_name AS name, space_id FROM m_photos.assets \
+              WHERE household_id = $1 AND file_id = $2 \
+             UNION ALL \
+             SELECT folder_path, full_name, space_id FROM m_photos.sidecar_files \
+              WHERE household_id = $1 AND file_id = $2) known \
+           WHERE (folder_path, name) <> ($3, $4) OR space_id <> $5)",
+    )
+    .bind(tx.household())
+    .bind(event.subject.uuid())
+    .bind(split_stem(&data.path).0)
+    .bind(&data.name)
+    .bind(data.space)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))
 }
 
 #[expect(
@@ -857,7 +859,7 @@ async fn update_file(
         .and_then(serde_json::Value::as_array);
     let content_changed = event.type_ == FILE_UPDATED
         && changed.is_some_and(|fields| fields.iter().any(|field| field == "content"));
-    let name_changed = event.type_ == FILE_MOVED
+    let name_changed = matches!(event.type_.as_str(), FILE_MOVED | FILE_RESTORED)
         || (event.type_ == FILE_UPDATED
             && changed.is_some_and(|fields| fields.iter().any(|field| field == "name")));
     if !content_changed && !name_changed {
@@ -1128,17 +1130,21 @@ async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
     {
         return Ok(());
     }
-    let old = event
-        .data
-        .get("old_path")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| error_code("invalid-event"))?;
     let path = event
         .data
         .get("path")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| error_code("invalid-event"))?;
     let space = event_space(event)?;
+    let Some(old) = event
+        .data
+        .get("old_path")
+        .and_then(serde_json::Value::as_str)
+    else {
+        // Files sent no old path at first. Failing would hold up every later event.
+        tracing::warn!(event.id = %event.id, "a Files folder event names no old path");
+        return Ok(());
+    };
     sqlx::query(
         "UPDATE m_photos.assets SET folder_path = $3 || substring(folder_path from length($2) + 1) \
          WHERE household_id = $1 AND space_id = $4 \
@@ -1171,7 +1177,6 @@ async fn delete_file(
     tx: &mut HouseholdTx,
     scope: &stube_sdk::TxScope,
     event: &EventEnvelope,
-    handed_over: bool,
 ) -> Result<(), ErrorCode> {
     sidecar::lock_pairing(tx)
         .await
@@ -1197,7 +1202,7 @@ async fn delete_file(
     };
     // A trashed copy handed over when it was trashed; doing it again would undo what the
     // person has changed on the remaining copies since.
-    if !trashed && !handed_over {
+    if !trashed {
         hand_over(ctx, tx, &[asset]).await?;
     }
     sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2")
@@ -1599,11 +1604,10 @@ pub(crate) mod tests {
     use uuid::Uuid;
 
     use super::{
-        FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_DELETED,
-        FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, etag_recovery_subscriber,
-        file_subscriber, heif_size_recovery_subscriber, identify_recovery_subscriber,
-        pairing_recovery_subscriber, space_hydration_restore_subscriber,
-        space_hydration_subscriber,
+        FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_MOVED,
+        FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, etag_recovery_subscriber, file_subscriber,
+        heif_size_recovery_subscriber, identify_recovery_subscriber, pairing_recovery_subscriber,
+        space_hydration_restore_subscriber, space_hydration_subscriber,
     };
     use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
 
@@ -3912,7 +3916,6 @@ pub(crate) mod tests {
                 FOLDER_MOVED,
                 FOLDER_TRASHED,
                 FOLDER_RESTORED,
-                FOLDER_DELETED,
             ]
         );
     }
@@ -4383,6 +4386,8 @@ pub(crate) mod tests {
         let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
         let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
         restore_ev.data["space"] = json!(space_a);
+        restore_ev.data["name"] = json!("IMG_S.JPG");
+        restore_ev.data["path"] = json!("Camera/IMG_S.JPG");
 
         // Step 1: live handler restores; asset was 'ready' so enqueue_restored does NOT enqueue.
         let live_jobs = Arc::new(JobsRecorder::default());
@@ -5742,49 +5747,6 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn folder_delete_enqueues_pairing_for_the_surviving_partner() {
-        let test_db = migrated().await;
-        let db = test_db.db();
-        let home = household(db, "Photos").await;
-        let (still_file, clip_file) = (new_file(), new_file());
-        let mut tx = begin(db, home).await;
-        let still = seed_asset(
-            &mut tx,
-            home,
-            still_file.uuid(),
-            ("Camera", "IMG_1.HEIC"),
-            None,
-        )
-        .await;
-        let clip = seed_asset(
-            &mut tx,
-            home,
-            clip_file.uuid(),
-            ("Clips", "IMG_1.MOV"),
-            None,
-        )
-        .await;
-        sqlx::query("UPDATE m_photos.assets SET motion_of = $2 WHERE id = $1")
-            .bind(clip)
-            .bind(still)
-            .execute(tx.conn())
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        let jobs = Arc::new(JobsRecorder::default());
-        let handler = gated_handler(true, jobs.clone());
-
-        let event = folder_event(
-            home,
-            FOLDER_DELETED,
-            json!({"path": "Camera", "space": Uuid::nil()}),
-        );
-        deliver(db, handler.as_ref(), &event).await;
-
-        assert_eq!(pair_seeds(&jobs), vec![vec![clip]]);
-    }
-
-    #[tokio::test]
     async fn folder_events_enqueue_no_pairing_while_the_gate_is_off() {
         let test_db = migrated().await;
         let db = test_db.db();
@@ -5802,11 +5764,6 @@ pub(crate) mod tests {
             folder_event(
                 home,
                 FOLDER_RESTORED,
-                json!({"path": "Camera", "space": Uuid::nil()}),
-            ),
-            folder_event(
-                home,
-                FOLDER_DELETED,
                 json!({"path": "Camera", "space": Uuid::nil()}),
             ),
         ] {
@@ -6079,33 +6036,22 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn folder_delete_removes_only_the_events_space() {
+    async fn a_folder_rename_without_its_old_path_is_passed_over() {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
         let two = seed_two_spaces(db, home).await;
-        let blobs = Arc::new(ReferenceSet::default());
-        let owner = |asset| GlobalId::from_parts("photos", "asset", asset).unwrap();
-        blobs
-            .0
-            .lock()
-            .unwrap()
-            .extend([owner(two.asset_a), owner(two.asset_b)]);
-        let handler = folder_handler(blobs.clone());
+        let handler = folder_handler(Arc::default());
 
-        let event = space_folder_event(
-            home,
-            FOLDER_DELETED,
-            json!({"path": "Trips/2024", "space": two.space_a}),
+        for (kind, changed) in [(FOLDER_UPDATED, "name"), (FOLDER_MOVED, "parent")] {
+            let data = json!({"path": "Archive", "space": two.space_a, "changed": [changed]});
+            deliver(db, handler.as_ref(), &space_folder_event(home, kind, data)).await;
+        }
+
+        assert_eq!(
+            asset_state(db, home, two.asset_a).await,
+            Some((false, "Trips/2024".to_owned()))
         );
-        deliver(db, handler.as_ref(), &event).await;
-
-        assert_eq!(asset_state(db, home, two.asset_a).await, None);
-        assert!(!sidecar_exists(db, home, two.sidecar_a).await);
-        assert!(!blobs.contains(&owner(two.asset_a)));
-        assert!(asset_state(db, home, two.asset_b).await.is_some());
-        assert!(sidecar_exists(db, home, two.sidecar_b).await);
-        assert!(blobs.contains(&owner(two.asset_b)));
     }
 
     #[tokio::test]
@@ -6119,7 +6065,6 @@ pub(crate) mod tests {
         for (kind, data) in [
             (FOLDER_TRASHED, json!({"path": "Trips/2024"})),
             (FOLDER_RESTORED, json!({"path": "Trips/2024"})),
-            (FOLDER_DELETED, json!({"path": "Trips/2024"})),
             (
                 FOLDER_MOVED,
                 json!({"old_path": "Trips/2024", "path": "Archive/2024"}),
@@ -6187,15 +6132,14 @@ pub(crate) mod tests {
                 FOLDER_MOVED,
                 json!({"old_path": "Trips/2024", "path": "Archive/2024", "space": two.space_a}),
             ),
-            (
-                FOLDER_DELETED,
-                json!({"path": "Archive/2024", "space": two.space_a}),
-            ),
         ] {
             deliver(db, handler.as_ref(), &space_folder_event(home, kind, data)).await;
         }
 
-        assert_eq!(asset_state(db, home, two.asset_a).await, None);
+        assert_eq!(
+            asset_state(db, home, two.asset_a).await,
+            Some((true, "Archive/2024".to_owned()))
+        );
         assert_eq!(
             asset_state(db, home, legacy).await,
             Some((false, "Trips/2024".to_owned()))
