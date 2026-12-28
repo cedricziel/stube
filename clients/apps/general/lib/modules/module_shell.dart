@@ -195,6 +195,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// Moves on with each switch or sign-out, begun or finished, so work started before it stops.
   int _accountWork = 0;
+
+  /// Moves on when another tab is chosen. A module's route that shows itself does not count.
+  int _tabChoices = 0;
   int _generation = 0;
   int _linkRun = 0;
   int _intakeRun = 0;
@@ -770,6 +773,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   void _selectDestination(String next) {
     _refreshOnEntry(next);
+    if (next != _open) _tabChoices++;
     setState(() => _open = next);
     if (next == _homeId) unawaited(_loadRecent());
   }
@@ -808,10 +812,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   Future<void> _openRecent(RecentFile file) async {
     final household = widget.session.tokens.household;
     final work = _accountWork;
-    // A switch that fails keeps the household, but the person has moved on from this file.
+    final choices = _tabChoices;
+    // Another tab, or a switch even if it fails: the person has moved on from this file.
     bool current() =>
         mounted &&
         work == _accountWork &&
+        choices == _tabChoices &&
         widget.session.tokens.household == household;
     final origin = widget.session.server.origin;
     final error =

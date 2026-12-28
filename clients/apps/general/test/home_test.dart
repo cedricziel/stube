@@ -440,6 +440,37 @@ void main() {
     expect(find.text('Lease.pdf'), findsOneWidget);
   });
 
+  testWidgets('choosing_another_tab_drops_the_file_being_opened', (
+    tester,
+  ) async {
+    hostFiles();
+    households.objects[homeId] = {
+      file: objectSummary(file, deepLink: '/files/file/$file'),
+    };
+    server.tripHits = [hit(file, 'Lease.pdf', changed: now)];
+    await open(tester);
+    await waitFor(tester, find.text('Lease.pdf'));
+    final manifests = server.count('/api/v1/ui/manifest');
+    final held = server.holdNextManifest = Completer<void>();
+    await tester.tap(find.text('Lease.pdf'));
+    await settle(
+      tester,
+      done: () => server.count('/api/v1/ui/manifest') > manifests,
+    );
+    final bar = find.byType(NavigationBar);
+    await tester.tap(find.descendant(of: bar, matching: find.text('Notes')));
+    await settle(tester);
+    held.complete();
+    await settle(tester);
+    await settle(tester);
+    final shown = tester.widget<NavigationBar>(bar);
+    expect(
+      (shown.destinations[shown.selectedIndex] as NavigationDestination).label,
+      'Notes',
+    );
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
   testWidgets('the_greeting_is_right_after_hours_away', (tester) async {
     await open(tester);
     expect(find.textContaining('Good morning'), findsOneWidget);
