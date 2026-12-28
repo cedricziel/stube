@@ -7244,6 +7244,76 @@
         ]
       }
     },
+    "/api/calendar/v1/calendars/{id}/export": {
+      "get": {
+        "description": "Saves a calendar as one file that other calendar programs import",
+        "operationId": "exportCalendar",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/calendar": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "An iCalendar file (RFC 5545) with every event of the calendar"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
     "/api/calendar/v1/calendars/{id}/import": {
       "post": {
         "description": "Imports every event of a calendar file in one step, or nothing. A repeated request adds nothing twice, because an event that is already there is known by its UID and its text. The route therefore ignores an Idempotency-Key",

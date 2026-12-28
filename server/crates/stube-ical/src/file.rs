@@ -275,7 +275,7 @@ impl CalendarFile {
 }
 
 /// Copies whole lines, each with the line end that RFC 5545 asks for.
-fn push_lines(text: &mut String, source: &str) {
+pub(crate) fn push_lines(text: &mut String, source: &str) {
     for line in source.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
         if !line.is_empty() {
@@ -286,7 +286,7 @@ fn push_lines(text: &mut String, source: &str) {
 }
 
 /// The names of the time zones that these lines use.
-fn zones_of<'a>(lines: impl Iterator<Item = Line<'a>>) -> Vec<String> {
+pub(crate) fn zones_of<'a>(lines: impl Iterator<Item = Line<'a>>) -> Vec<String> {
     lines
         .filter_map(|line| {
             line.params()
@@ -341,6 +341,15 @@ pub fn digest(source: &str) -> [u8; 32] {
     zones.sort_unstable();
     for (_, zone) in zones {
         said.update(&zone);
+    }
+    *said.finalize().as_bytes()
+}
+
+/// What the definition of a time zone says.
+pub(crate) fn zone_digest(zone: &str) -> [u8; 32] {
+    let mut said = blake3::Hasher::new();
+    for line in lines(zone) {
+        hash_line(&mut said, &line);
     }
     *said.finalize().as_bytes()
 }

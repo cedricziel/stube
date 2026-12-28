@@ -28,6 +28,7 @@ stube-ical.workspace = true
 stube-sdk.workspace = true
 sqlx = { workspace = true, features = ["postgres", "uuid"] }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]

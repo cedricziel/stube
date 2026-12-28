@@ -8,6 +8,7 @@ mod fields;
 mod import;
 mod index;
 mod occurrences;
+mod save;
 mod target;
 mod transfer;
 use calendars::{COLLECTIONS, Place};
@@ -56,6 +57,8 @@ impl Module for Calendar {
             c.add(r);
         }
         c.add(import::route(&self.1));
+        c.add(save::route());
+        c.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(save::Resolver));
         c.add(COLLECTIONS.authz_type());
         COLLECTIONS.contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());

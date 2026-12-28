@@ -320,6 +320,13 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X DELETE -H 'If-Match: "verify"' \
   "http://127.0.0.1:$port/api/calendar/v1/events/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# So do importing a calendar file, which is not read before, and saving a calendar.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: text/calendar' -d 'BEGIN:VCALENDAR' \
+  "http://127.0.0.1:$port/api/calendar/v1/calendars/0190aa00-0000-7000-8000-000000000001/import?dry_run=true" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/calendar/v1/calendars/0190aa00-0000-7000-8000-000000000001/export" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Search and its household settings need a signed-in person.
 for path in search search/settings; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'

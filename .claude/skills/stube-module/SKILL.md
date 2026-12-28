@@ -197,6 +197,8 @@ A file import (`import.rs`) checks the collection, takes a slot, reads the body 
 limit, parses off the request threads, then locks the collection and compares inside the
 storing transaction. Matching by content makes a repeat safe, so the route uses
 `IdempotencyMode::None`: with a key the gateway buffers the body before the handler's check.
+A whole collection as one file (`save.rs`) is a streaming route that reads in steps with an
+access check and a transaction each, and an `ObjectResolver` names it so that Hub can save it.
 A move (`transfer.rs`) makes a new object in the other collection and deletes the old one
 in one transaction, so no object changes its audience in place. Give a tool that changes
 who sees something `always_confirm`, and let `call_target` say where it goes before the title.

@@ -3,6 +3,8 @@
 
 // ignore_for_file: type=lint
 
+import 'dart:async';
+
 import '../runtime/stube_client.dart';
 import 'models.dart';
 
@@ -21,6 +23,10 @@ class CalendarApi {
     ifMatch: ifMatch,
     decode: (json) => CalendarSavedEvent.fromJson(json as Map<String, dynamic>),
   );
+
+  /// exportCalendar
+  Future<Stream<List<int>>> exportCalendar({required String id}) =>
+      _client.getStream('/api/calendar/v1/calendars/${id}/export');
 
   /// getCalendarEvent
   Future<CalendarEvent> getCalendarEvent({
