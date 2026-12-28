@@ -38,6 +38,9 @@ async function leave(user: ReturnType<typeof userEvent.setup>) {
     await screen.findByRole("button", { name: "Leave Lovelace" }),
   );
   const dialog = within(screen.getByRole("dialog"));
+  expect(
+    dialog.getByText(/private calendar is deleted after 30 days/),
+  ).toBeTruthy();
   await user.click(dialog.getByRole("button", { name: "Leave household" }));
   return dialog;
 }

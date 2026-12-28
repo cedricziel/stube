@@ -61,7 +61,10 @@ can read the authorization audit, when each person first used Calendar.
 Connected phones keep `/dav/calendar/household/` with the same names and ETags. The
 private calendar appears beside it as `/dav/calendar/private/` when the phone next
 looks for calendars. Some phones look only when the account is added again; the
-guide says so.
+guide says so. Everyone uses the same two addresses with their own password, so an
+address names nobody. An account without a private calendar gets 403 there, as it does for
+the shared one. The dialogs for leaving and removing say that the private calendar is
+deleted after 30 days.
 
 ### 3. Nothing says that a private item exists
 

@@ -154,7 +154,8 @@ first.
    **Set up this device**, or scan the code from **Set up another device**.
 2. Check that the account on the next page is yours, and choose **Continue with DAVx5**.
 3. Choose **Open DAVx5**. The server, username and password are filled in. Finish adding
-   the account there, then select **Household** under CalDAV and CardDAV.
+   the account there. Then select **Household** under CardDAV, and **Private** and
+   **Household** under CalDAV.
 4. Close the page. Its button holds a password for the apps you chose.
 
 The button opens only DAVx5, so no other app gets the password. If DAVx5 is not installed,

@@ -330,7 +330,8 @@ first.
    **Set up this device**, or scan the code from **Set up another device**.
 2. Check that the account on the next page is yours, and choose **Continue with DAVx5**.
 3. Choose **Open DAVx5**. The server, username and password are filled in. Finish adding
-   the account there, then select **Household** under CalDAV and CardDAV.
+   the account there. Then select **Private** and **Household** under CalDAV, and
+   **Household** under CardDAV.
 4. Close the page. Its button holds a password for the apps you chose.
 
 The button opens only DAVx5, so no other app gets the password. If DAVx5 is not installed,
@@ -364,9 +365,23 @@ downloaded stays until the profile is removed.
      choose **Manual**.
    - **Android:** Android has no CalDAV account of its own. Install an app
      that syncs CalDAV and add the account there.
-4. Enter the server address, username and app password. Select **Household**.
-   Leave the personal calendar as the default and decline any prompt to merge
+4. Enter the server address, username and app password. Select **Private** and
+   **Household**. Leave the personal calendar as the default and decline any prompt to merge
    or upload existing calendars.
+
+### Which calendar to use
+
+Your device shows two calendars. Events in **Private** are only for you. Everyone in the
+household except guests sees and changes the events in **Household**. If you are a guest, your
+device shows no **Household**, and **Private** only if you were a member before.
+
+Check which calendar the app uses for new events, because it may choose **Household**.
+
+If you connected the device before Stube had private calendars, **Household** keeps working and
+**Private** may appear by itself. If it does not, remove the account from the device and set
+it up again. Events that are saved in Stube come back.
+
+### See and disconnect phones
 
 **Connected phones** on the same page lists each password with its last use.
 **Disconnect** asks first and then revokes one, for example after a lost phone.
@@ -379,13 +394,15 @@ cannot open the page, use **Settings → App passwords and tokens** on the web.
 
 Discovery and collection refresh use CalDAV protocol requests. Their
 `ParityExemption` covers client negotiation only. Event content has the
-REST and MCP counterparts above. Guests cannot browse the collection.
+REST and MCP counterparts above. `/dav/calendar/household/` is the shared calendar and
+`/dav/calendar/private/` the caller's own, so everyone uses the same address for their
+own calendar. Guests cannot browse the shared one.
 
 Refresh uses full ETag listings and whole-event calendar-multiget or
 calendar-query with a VCALENDAR filter and optional VEVENT child, which may hold a
 `time-range`. The answer then holds the events with a day in that range, and any that
 Stube could not check. Another filter answers 403 with `supported-filter`. Clients
-requiring partial components or incremental sync are unsupported. Requests use absolute paths inside the household collection.
+requiring partial components or incremental sync are unsupported. Requests use absolute paths inside the collection that they are sent to.
 Each XML request is limited to 64 KiB, multiget to 200 paths and reports to
 2,000 entries and 8 MiB of calendar content. Fetch larger sets in batches.
 

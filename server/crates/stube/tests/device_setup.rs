@@ -130,9 +130,13 @@ impl File {
     }
 }
 
-const ACCOUNTS: [(&str, &str); 2] = [
-    ("CalDAV", "/dav/calendar/household/"),
-    ("CardDAV", "/dav/contacts/household/"),
+const ACCOUNTS: [(&str, &str, &[&str]); 2] = [
+    (
+        "CalDAV",
+        "/dav/calendar/",
+        &["/dav/calendar/household/", "/dav/calendar/private/"],
+    ),
+    ("CardDAV", "/dav/contacts/", &["/dav/contacts/household/"]),
 ];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -140,13 +144,16 @@ async fn the_file_signs_in_to_calendar_and_contacts() {
     let f = home().await;
     let file = File::new(&f, &["calendar", "contacts"]);
 
-    for (kind, collection) in ACCOUNTS {
+    for (kind, home, collections) in ACCOUNTS {
         let principal = file.ask(&f, kind, None);
         assert_eq!(principal.status, 207, "{}", principal.text);
         assert!(principal.text.contains("home-set"), "{}", principal.text);
-        let found = file.ask(&f, kind, Some(collection));
-        assert_eq!(found.status, 207, "{}", found.text);
-        assert!(found.text.contains(collection), "{}", found.text);
+        let listed = file.ask(&f, kind, Some(home));
+        for collection in collections {
+            assert!(listed.text.contains(collection), "{}", listed.text);
+            let found = file.ask(&f, kind, Some(collection));
+            assert_eq!(found.status, 207, "{}", found.text);
+        }
     }
     f.stop().await;
 }
@@ -215,17 +222,20 @@ async fn one_link_finds_both_apps() {
     let android = Android::new(&f, &["calendar", "contacts"]);
 
     assert!(android.page.contains("DAVx5"));
-    for (service, principal, collection) in [
-        ("caldav", "/dav/calendar/me/", "/dav/calendar/household/"),
-        ("carddav", "/dav/contacts/me/", "/dav/contacts/household/"),
+    for (service, principal, (_, _, collections)) in [
+        ("caldav", "/dav/calendar/me/", ACCOUNTS[0]),
+        ("carddav", "/dav/contacts/me/", ACCOUNTS[1]),
     ] {
         let root = android.discover(&f, service);
         assert_eq!(root.status, 207, "{}", root.text);
         assert!(root.text.contains(principal), "{}", root.text);
         let own = android.ask(&f, principal);
         assert!(own.text.contains("home-set"), "{}", own.text);
-        let found = android.ask(&f, collection);
-        assert_eq!(found.status, 207, "{}", found.text);
+        for collection in collections {
+            assert!(root.text.contains(collection), "{}", root.text);
+            let found = android.ask(&f, collection);
+            assert_eq!(found.status, 207, "{}", found.text);
+        }
     }
     f.stop().await;
 }
@@ -247,10 +257,12 @@ async fn leaving_the_household_ends_both() {
 
     f.leave_home(f.account).await;
 
-    for (kind, collection) in ACCOUNTS {
-        let refused = file.ask(&f, kind, Some(collection));
-        assert_eq!(refused.status, 401);
-        assert!(!refused.text.contains(collection));
+    for (kind, _, collections) in ACCOUNTS {
+        for collection in collections {
+            let refused = file.ask(&f, kind, Some(collection));
+            assert_eq!(refused.status, 401);
+            assert!(!refused.text.contains(collection));
+        }
     }
     f.stop().await;
 }

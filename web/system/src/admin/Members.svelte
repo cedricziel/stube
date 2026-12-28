@@ -178,7 +178,7 @@
     }
   }
   title="Remove {removing?.display_name ?? ''}?"
-  description="They lose access to this household at once."
+  description="They lose access to this household at once. Unless they join again, their private calendar is deleted after 30 days."
 >
   {#snippet actions()}
     <Button

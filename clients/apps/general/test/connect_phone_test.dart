@@ -214,6 +214,9 @@ void main() {
     expect(find.textContaining('Add CalDAV Account'), findsOneWidget);
     await tap(tester, find.text('Android'));
     expect(find.textContaining('needs an extra app'), findsOneWidget);
+    expect(find.textContaining('Select Private and Household'), findsOneWidget);
+    await tap(tester, find.text('Mac'));
+    expect(find.textContaining('Private for your own events'), findsOneWidget);
   });
 
   testWidgets('names_the_other_apps_a_disconnect_cuts_off', (tester) async {
@@ -280,6 +283,8 @@ void main() {
       find.textContaining('then Other, then Add CardDAV Account'),
       findsOneWidget,
     );
+    expect(find.textContaining('In Contacts, use Household.'), findsOneWidget);
+    expect(find.textContaining('Private'), findsNothing);
   });
 
   testWidgets('says_whether_a_phone_can_reach_the_address', (tester) async {

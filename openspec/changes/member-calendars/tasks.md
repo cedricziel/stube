@@ -94,8 +94,8 @@ About 380 lines. Ships in the same release as group 10.
 
 About 320 lines. A private appointment made on the phone stays private.
 
-- [ ] 12.1 Start with `phone_finds_both_calendars`, `same_address_shows_each_member_their_own` and `household_calendar_keeps_its_address`. Add `/dav/calendar/private/`.
-- [ ] 12.2 Update the setup steps, including phones that need the account added again.
+- [x] 12.1 Start with `phone_finds_both_calendars`, `same_address_shows_each_member_their_own` and `household_calendar_keeps_its_address`. Add `/dav/calendar/private/`.
+- [x] 12.2 Update the setup steps, including phones that need the account added again.
 
 ## 13. Choose and change the calendar of an event
 

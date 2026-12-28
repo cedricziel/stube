@@ -32,6 +32,20 @@
       ? { accounts: "Contact Accounts", other: "Other" }
       : { accounts: "Calendar Accounts", other: "Add Other Account" },
   );
+  /** Calendar has two collections, Contacts one. */
+  const use = $derived(
+    phone.account === "CardDAV"
+      ? {
+          apple: `In ${app}, use Household.`,
+          android:
+            "Select Household and let the app sync. It then appears in your",
+        }
+      : {
+          apple: `In ${app}, use Private for your own events and Household for shared ones.`,
+          android:
+            "Select Private and Household and let the app sync. They then appear in your",
+        },
+  );
   const first = thisDevice();
   const devices: { id: Device; label: string }[] = [
     { id: "iphone", label: "iPhone" },
@@ -77,7 +91,7 @@
           Tap Add Account, then {words.other}, then Add {phone.account} Account.
         </li>
         <li>Enter the server address, username and app password, then save.</li>
-        <li>In {app}, use Household. Decline any offer to merge or upload.</li>
+        <li>{use.apple} Decline any offer to merge or upload.</li>
       </ol>
     {:else if system === "mac"}
       <ol>
@@ -89,7 +103,7 @@
           Enter the username, app password and server address. If the Mac asks
           for an account type, choose Manual.
         </li>
-        <li>In {app}, use Household. Decline any offer to merge or upload.</li>
+        <li>{use.apple} Decline any offer to merge or upload.</li>
       </ol>
     {:else}
       <p>
@@ -101,10 +115,7 @@
           In that app, add an account with the server address, username and app
           password.
         </li>
-        <li>
-          Select Household and let the app sync. It then appears in your phone’s
-          {app.toLowerCase()} app.
-        </li>
+        <li>{use.android} phone’s {app.toLowerCase()} app.</li>
       </ol>
     {/if}
   {/snippet}
