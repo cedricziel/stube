@@ -18,9 +18,13 @@ mod photos_tools;
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
+use stube_db::ModuleTxSource;
+use stube_sdk::db::sqlx;
+use stube_sdk::scope::{TxScope, TxSource as _};
 
 /// An id that names nothing.
 const NOWHERE: &str = "0190aa00-0000-7000-8000-000000000001";
@@ -81,6 +85,8 @@ struct Link {
     folder: String,
     file: String,
     outside: String,
+    /// The link's own secret, as it stands in the shared URL.
+    secret: Value,
     /// What no answer to the link may contain.
     private: Vec<String>,
 }
@@ -127,6 +133,7 @@ fn link(f: &Fixture) -> Link {
         folder: uuid(&shared).to_owned(),
         file: uuid(&inside).to_owned(),
         outside: uuid(&outside).to_owned(),
+        secret: made["token"].clone(),
         private,
     }
 }
@@ -285,5 +292,40 @@ async fn a_view_link_reaches_only_the_classed_routes() {
         );
         tells_nothing(&link, at, &reply);
     }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_into_a_module_the_household_turned_off_is_not_available() {
+    let f = server().await;
+    let link = link(&f);
+    let at = format!("/api/files/v1/nodes/{}", link.folder);
+    assert_eq!(call(&f, &link.token, "GET", &at).status, 200);
+
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "links.test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+         VALUES ($1, 'files', false)",
+    )
+    .bind(f.home)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    // The server keeps the household's choices for five seconds.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+
+    let read = call(&f, &link.token, "GET", &at);
+    assert_eq!(read.status, 404, "{}", read.text);
+    let again = f.rest_anonymous(
+        "POST",
+        "/api/v1/share-links/redeem",
+        Some(json!({"token": link.secret})),
+    );
+    assert_eq!(again.status, 404, "{}", again.text);
+    assert_eq!(again.body["type"], "urn:stube:problem:not-found");
     f.stop().await;
 }

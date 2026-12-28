@@ -5,6 +5,8 @@
 pub mod common;
 #[path = "sharing/link_view.rs"]
 mod link_view;
+#[path = "sharing/streamed.rs"]
+mod streamed;
 
 use std::sync::{Arc, Mutex};
 
@@ -1012,8 +1014,15 @@ async fn parallel_submissions_cannot_pass_the_budget() {
     assert_eq!(accepted, 1, "{answers:?}");
     for (status, problem) in &answers {
         if *status != StatusCode::NO_CONTENT {
-            assert_eq!(*status, StatusCode::INSUFFICIENT_STORAGE, "{problem}");
-            assert_eq!(problem["detail"], FULL);
+            // Full, or full as long as the winner is still on the way.
+            assert!(
+                *status == StatusCode::INSUFFICIENT_STORAGE
+                    || *status == StatusCode::TOO_MANY_REQUESTS,
+                "{problem}"
+            );
+            if *status == StatusCode::INSUFFICIENT_STORAGE {
+                assert_eq!(problem["detail"], FULL);
+            }
         }
     }
     assert_eq!(f.stored().await.0, 1);
