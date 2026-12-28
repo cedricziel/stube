@@ -19,6 +19,11 @@ that were stored.
 - **WHEN** a phone saves a one-off event, an all-day event, a yearly birthday, a monthly "last Friday" event and a weekly event with two changed and one left-out day, each with an alarm and an unknown property
 - **THEN** each is accepted, and REST, MCP and CalDAV return the same bytes to a member
 
+#### Scenario: A zone that is named and not defined
+
+- **WHEN** a phone saves a weekly event whose `TZID` has no `VTIMEZONE` in the file
+- **THEN** the event is accepted, web and Hub do not offer to move its days, and no change writes another zone into it
+
 #### Scenario: Refused content
 
 - **WHEN** a client saves a resource with two UIDs, no event, a task, or a `METHOD`

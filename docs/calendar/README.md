@@ -177,7 +177,8 @@ the other client. If a newer revision wins, refresh and check it before
 editing again. The supported profile allows one exception per series. Once
 moved, only that occurrence can move again. Imported overnight events or
 times with seconds remain view-only in this editor, as do events with alarms or
-other details that the editor cannot keep. Change those on your phone.
+other details that the editor cannot keep, and events in a time zone that their
+file does not define. Change those on your phone.
 
 ### Check the same pickup in Hub
 

@@ -2,6 +2,7 @@
 import { createTestContext } from "@stube/sdk/testing";
 import { cleanup, render, fireEvent } from "@testing-library/svelte";
 import { afterEach, test, expect, vi } from "vitest";
+import pickup from "../../../../../docs/calendar/pickup.ics?raw";
 import moved from "../../../../../docs/calendar/pickup-moved.ics?raw";
 import birthday from "../../../../../docs/calendar/samples/birthday.ics?raw";
 import changed from "../../../../../docs/calendar/samples/weekly-changed.ics?raw";
@@ -202,4 +203,20 @@ test("connect_a_phone_needs_access", async () => {
   await fireEvent.click(await view.findByText("Refresh"));
   await view.findByText("Access revoked");
   expect(view.queryByText("Connect a phone")).toBeNull();
+});
+
+test("offers no move in a zone that the file does not define", async () => {
+  const { expand } = await import("../src/agenda.ts");
+  const movable = (ical: string) =>
+    expand({ ical, etag: '"rev"' }, "/events/id").some((day) => day.edit);
+  expect(movable(pickup)).toBe(true);
+  // ical.js calls such a zone "floating", which must never be written back.
+  const without = pickup.replace(/BEGIN:VTIMEZONE[^]*END:VTIMEZONE\r\n/, "");
+  expect(without).toContain("DTSTART;TZID=Europe/Berlin");
+  for (const ical of [
+    without.replaceAll("Europe/Berlin", "Europe/London"),
+    without,
+    pickup.replace("DTEND;TZID=Europe/Berlin", "DTEND;TZID=Europe/London"),
+  ])
+    expect(movable(ical)).toBe(false);
 });

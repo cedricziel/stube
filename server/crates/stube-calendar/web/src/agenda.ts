@@ -113,7 +113,11 @@ export function expand(series: Series, path: string) {
         : ICAL.Time.fromJSDate(finish, true).convertToZone(startDate.zone);
     const start = startDate.toString(),
       end = endDate.toString();
+    // ical.js reads a zone that the file does not define as "floating".
+    const zone = item.component.getFirstProperty("dtstart")?.getParameter("tzid");
     const editable =
+      startDate.zone.tzid === zone &&
+      item.endDate.zone.tzid === zone &&
       (!hasMove || moved) &&
       instant(endDate) * 1000 === finish.getTime() &&
       start.slice(0, 10) === end.slice(0, 10) &&
@@ -130,7 +134,7 @@ export function expand(series: Series, path: string) {
               path,
               series,
               original: original.toString(),
-              zone: startDate.zone.tzid,
+              zone,
               date: start.slice(0, 10),
               start: start.slice(11, 16),
               end: end.slice(11, 16),
