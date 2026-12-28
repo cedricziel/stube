@@ -33,6 +33,7 @@ class TokenManager {
     void Function()? onSignedOut,
     Duration leeway = const Duration(seconds: 60),
     Duration lockTimeout = const Duration(seconds: 40),
+    Duration requestTimeout = _defaultRequestTimeout,
   }) => TokenManager._(
     secrets,
     accountKey,
@@ -44,6 +45,7 @@ class TokenManager {
     onSignedOut,
     leeway,
     lockTimeout,
+    requestTimeout: requestTimeout,
   );
 
   /// Creates a manager bound to [accountId] on [server].
@@ -99,12 +101,12 @@ class TokenManager {
     this._onSignedOut,
     this._leeway,
     this._lockTimeout, {
+    this._requestTimeout = _defaultRequestTimeout,
     this._boundServer,
     this._boundAccountId,
   });
 
-  /// How long a refresh request may take before it is treated as lost.
-  static const _timeout = Duration(seconds: 30);
+  static const _defaultRequestTimeout = Duration(seconds: 30);
 
   static const _exchangeGrant =
       'urn:ietf:params:oauth:grant-type:token-exchange';
@@ -121,6 +123,9 @@ class TokenManager {
   final void Function()? _onSignedOut;
   final Duration _leeway;
   final Duration _lockTimeout;
+
+  /// How long a token request may take before it is cancelled and treated as lost.
+  final Duration _requestTimeout;
   final Uri? _boundServer;
   final String? _boundAccountId;
 
@@ -439,20 +444,11 @@ class TokenManager {
       }
       final http.Response response;
       try {
-        response = await _http
-            .post(
-              _tokenEndpoint,
-              headers: const {
-                'accept': 'application/json',
-                'content-type': 'application/x-www-form-urlencoded',
-              },
-              body: {
-                'grant_type': 'refresh_token',
-                'refresh_token': stored,
-                'client_id': _clientId,
-              },
-            )
-            .timeout(_timeout);
+        response = await _post({
+          'grant_type': 'refresh_token',
+          'refresh_token': stored,
+          'client_id': _clientId,
+        });
       } on http.ClientException {
         _serverUnreachable = true;
         _lastFailure = RefreshFailure.unreachable;
@@ -511,6 +507,34 @@ class TokenManager {
     }
   }
 
+  /// Posts [body] to the token endpoint, and cancels the request when it takes
+  /// longer than [_requestTimeout]: left running, it could reach the server
+  /// after the next attempt and spend the token that one stored.
+  ///
+  /// Throws a [TimeoutException] then, and an [http.ClientException] without an
+  /// answer.
+  Future<http.Response> _post(Map<String, String> body) {
+    final cancel = Completer<void>();
+    final request =
+        http.AbortableRequest(
+            'POST',
+            _tokenEndpoint,
+            abortTrigger: cancel.future,
+          )
+          ..headers['accept'] = 'application/json'
+          ..bodyFields = body;
+    return _http
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(
+          _requestTimeout,
+          onTimeout: () {
+            cancel.complete();
+            throw TimeoutException('no answer', _requestTimeout);
+          },
+        );
+  }
+
   /// Exchanges the stored refresh token for one bound to [household].
   ///
   /// Runs under the same account lock as [refresh]. A household the account is
@@ -533,22 +557,13 @@ class TokenManager {
       }
       final http.Response response;
       try {
-        response = await _http
-            .post(
-              _tokenEndpoint,
-              headers: const {
-                'accept': 'application/json',
-                'content-type': 'application/x-www-form-urlencoded',
-              },
-              body: {
-                'grant_type': _exchangeGrant,
-                'subject_token': stored,
-                'subject_token_type': _refreshTokenType,
-                'household': household,
-                'client_id': _clientId,
-              },
-            )
-            .timeout(_timeout);
+        response = await _post({
+          'grant_type': _exchangeGrant,
+          'subject_token': stored,
+          'subject_token_type': _refreshTokenType,
+          'household': household,
+          'client_id': _clientId,
+        });
       } on http.ClientException {
         return HouseholdSwitch.failed;
       } on TimeoutException {

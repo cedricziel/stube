@@ -456,41 +456,48 @@ void main() {
     expect(manager.serverUnreachable, isTrue);
   });
 
-  test('a_lost_answer_is_asked_again_with_the_stored_token', () async {
+  test('a_refresh_that_timed_out_is_cancelled_and_asked_again', () async {
     final store = _RecordingStore()
       ..values['stube.refresh.account-1'] = 'refresh-0';
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final cancelled = Completer<void>();
     final presented = <String?>[];
-    final storedAtAnswer = <String?>[];
+    server.listen((request) async {
+      final body = await utf8.decoder.bind(request).join();
+      presented.add(Uri.splitQueryString(body)['refresh_token']);
+      if (presented.length == 1) {
+        // Never answered: only the client can end the connection.
+        final socket = await request.response.detachSocket(writeHeaders: false);
+        await socket.drain<void>();
+        socket.destroy();
+        cancelled.complete();
+        return;
+      }
+      request.response.write(
+        jsonEncode({
+          'access_token': 'access-1',
+          'refresh_token': 'refresh-1',
+          'expires_in': 3600,
+        }),
+      );
+      await request.response.close();
+    });
     final manager = TokenManager(
       secrets: store,
       accountKey: 'account-1',
-      tokenEndpoint: Uri.https('example.org', '/token'),
+      tokenEndpoint: Uri.http('127.0.0.1:${server.port}', '/token'),
       clientId: 'stube-app',
       lockDirectory: temp,
-      httpClient: MockClient((request) async {
-        presented.add(request.bodyFields['refresh_token']);
-        storedAtAnswer.add(store.values['stube.refresh.account-1']);
-        if (presented.length == 1) {
-          // The server answered; the connection was gone.
-          throw http.ClientException('Connection closed');
-        }
-        return http.Response(
-          jsonEncode({
-            'access_token': 'access-${presented.length}',
-            'refresh_token': 'refresh-${presented.length}',
-            'expires_in': 3600,
-          }),
-          200,
-        );
-      }),
+      requestTimeout: const Duration(milliseconds: 300),
     );
 
-    expect(await manager.accessTokenFor(), isNull);
-    expect(await manager.accessTokenFor(), 'access-2');
-    expect(store.values['stube.refresh.account-1'], 'refresh-2');
-    expect(await manager.refresh(), 'access-3');
-    expect(presented, ['refresh-0', 'refresh-0', 'refresh-2']);
-    expect(storedAtAnswer, presented);
+    expect(await manager.refresh(), isNull);
+    expect(manager.lastRefreshFailure, RefreshFailure.timedOut);
+    await cancelled.future.timeout(const Duration(seconds: 5));
+    expect(await manager.refresh(), 'access-1');
+    expect(presented, ['refresh-0', 'refresh-0']);
+    expect(store.values['stube.refresh.account-1'], 'refresh-1');
   });
 
   test('an_error_answer_to_a_refresh_is_not_an_unreachable_server', () async {
