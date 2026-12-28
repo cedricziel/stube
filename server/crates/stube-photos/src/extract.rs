@@ -21,7 +21,7 @@ pub(crate) const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
 /// The sidecar an asset imports, as `(file_id, content_version)`: the one named
 /// `<file name>.xmp` first, then the lowest file id. Beside one that only fills gaps, those
 /// without that mark that an account wrote come before all others; what came through an
-/// upload link never gets ahead that way. `$1` is the household and `$2` the asset. A macro
+/// upload link never gets ahead that way, and counts only for a photo from the same link. `$1` is the household and `$2` the asset. A macro
 /// so the read and the write guards, also those of the derive job, splice in the same text.
 macro_rules! effective_sidecar {
     () => {
@@ -32,6 +32,7 @@ macro_rules! effective_sidecar {
          WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
            AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
            AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
+           AND (sidecar.link_id IS NULL OR sidecar.link_id = asset.link_id) \
          ORDER BY (sidecar.by_account \
                    AND sidecar.supplement_version IS DISTINCT FROM sidecar.content_version \
                    AND bool_or(sidecar.supplement_version = sidecar.content_version) OVER ()) \

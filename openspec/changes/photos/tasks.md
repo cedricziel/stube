@@ -247,3 +247,11 @@ Requires: client-architecture group 38 ("Public share page")
 
 - [x] Stop turning the stored display-oriented width and height a second time for orientations 5–8 in bucket contents; prove with `http::tests::rotated_photo_keeps_display_dimensions_in_bucket`.
 - [x] Version the bucket etag so clients holding an etag from before the fix read the bucket again; prove with `timeline::tests::bucket_etags_change_with_the_item_format`.
+
+## Files from an upload link (SA-9)
+
+A person who asks guests for files keeps the caption, time and place of their own photos.
+
+- [x] Let such a file change only what the same link brought; prove with `photos_sidecar_writers::a_file_from_an_upload_link_changes_no_photo_it_did_not_bring`, `a_guests_picture_keeps_the_details_that_came_with_it` and `pairing_plan::tests::plan_pairs_only_halves_that_came_the_same_way`.
+- [x] Compute the owner of an XMP file again when its content or its photo changes or its photo is deleted; prove with `ingest::tests::new_content_gives_a_sidecar_to_the_photo_that_came_the_same_way`, `a_guests_sidecar_beside_another_photo_belongs_to_none` and `a_sidecar_outlives_the_photo_it_belonged_to`.
+- [x] Count only files of one origin towards the Live Photo limits; prove with `pairing_plan::tests::a_crowd_from_a_link_changes_no_pair_it_did_not_bring` and `pairing_sweep::tests::pair_sweep_leaves_a_guests_clip_beside_another_photo_alone`.
