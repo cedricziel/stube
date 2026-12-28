@@ -271,6 +271,34 @@ impl World {
         }
     }
 
+    /// Moves the XMP file `id` to `album` and waits until Photos knows it there: `caption` waits
+    /// for a new name or content, not for a new folder.
+    async fn move_sidecar(&self, id: &str, album: &Album) {
+        let path = format!("/api/files/v1/nodes/{}", local(id));
+        let moved = self.call(&self.owner, "PATCH", &path, json!({ "parent": album.id }));
+        assert_eq!(moved.status, 200, "{}", moved.text);
+        let started = Instant::now();
+        let mut admin = sqlx::PgConnection::connect(self.f.admin_url())
+            .await
+            .unwrap();
+        loop {
+            let arrived: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM m_photos.sidecar_files \
+                 WHERE file_id = $1 AND folder_path = $2)",
+            )
+            .bind(Uuid::parse_str(local(id)).unwrap())
+            .bind(&album.name)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+            if arrived {
+                return;
+            }
+            assert!(started.elapsed() < DEADLINE, "not in {}", album.name);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// The caption once Photos knows every XMP file as Files has it and has read them.
     async fn caption(&self, asset: Uuid) -> Option<String> {
         let started = Instant::now();
@@ -377,10 +405,8 @@ async fn an_upload_link_never_gets_ahead_of_the_owners_details() {
         );
     }
     let elsewhere = w.album().await;
-    let moved = w.call(&w.owner, "PATCH", &path, json!({ "parent": elsewhere.id }));
-    assert_eq!(moved.status, 200, "{}", moved.text);
-    let back = w.call(&w.owner, "PATCH", &path, json!({ "parent": after.id }));
-    assert_eq!(back.status, 200, "{}", back.text);
+    w.move_sidecar(sent.as_str().unwrap(), &elsewhere).await;
+    w.move_sidecar(sent.as_str().unwrap(), &after).await;
     assert_eq!(w.caption(after.asset).await.as_deref(), Some(OURS), "moved");
     let copy = w.call(
         &w.owner,
@@ -471,13 +497,9 @@ async fn a_file_from_an_upload_link_changes_no_photo_it_did_not_bring() {
 
     let other = w.album().await;
     let untouched = w.details(other.asset).await;
-    for (parent, asset, expected) in [
-        (&other.id, other.asset, &untouched),
-        (&album.id, album.asset, &before),
-    ] {
-        let moved = w.call(&w.owner, "PATCH", &node, json!({ "parent": parent }));
-        assert_eq!(moved.status, 200, "{}", moved.text);
-        assert_eq!(&w.details(asset).await, expected, "moved");
+    for (to, expected) in [(&other, &untouched), (&album, &before)] {
+        w.move_sidecar(&sent, to).await;
+        assert_eq!(&w.details(to.asset).await, expected, "moved");
     }
 
     let copy = json!({"parent": other.id, "name": "IMG_1.HEIC.xmp"});
