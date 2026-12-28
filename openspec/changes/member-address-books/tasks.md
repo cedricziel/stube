@@ -85,7 +85,7 @@ About 480 lines. A person decides who sees a contact, and can change their mind.
 
 About 490 lines. Unblocks the import screen; an assistant can already import small files.
 
-- [ ] 11.1 Start with `converts_other_versions_and_keeps_every_property` with `calcard-next`, `fills_a_missing_name_and_says_so`, `card_without_uid_is_imported_once` and `bounds_cards_lines_and_time`.
+- [x] 11.1 Start with `converts_other_versions_and_keeps_every_property`, line by line in `stube-vcard`, `fills_a_missing_name_and_says_so`, `card_without_uid_is_imported_once` and `bounds_cards_lines_and_time`.
 - [ ] 11.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_book_is_refused_before_reading` and `standing_approval_cannot_import`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
 
 ## 12. Move an address book in and out
