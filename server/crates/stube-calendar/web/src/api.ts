@@ -10,22 +10,15 @@ export async function request(
   path: string,
   init?: RequestInit,
 ) {
-  // A change locks the page until it is answered, so that wait has an end.
+  // The page may be locked until the whole answer is there, so that wait has an end.
   const late = new AbortController();
-  const timer =
-    init &&
-    setTimeout(() => {
-      late.abort();
-    }, 30_000);
-  let response: Response;
-  try {
-    response = await ctx.api.fetch(path, {
-      ...init,
-      signal: init ? AbortSignal.any([ctx.signal, late.signal]) : ctx.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+  setTimeout(() => {
+    late.abort();
+  }, 30_000);
+  const response = await ctx.api.fetch(path, {
+    ...init,
+    signal: AbortSignal.any([ctx.signal, late.signal]),
+  });
   if (!response.ok)
     throw (
       (await ProblemError.fromResponse(response)) ??

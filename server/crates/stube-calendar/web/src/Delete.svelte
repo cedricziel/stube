@@ -9,6 +9,7 @@
     ctx,
     opened,
     day,
+    busy = $bindable(),
     done,
   }: {
     ctx: ModuleContext;
@@ -16,10 +17,11 @@
     opened: Opened;
     /** That day in words. */
     day: string;
+    /** The deletion was sent and is not answered yet. */
+    busy: boolean;
     /** `denied` carries the problem when the person may no longer see the calendar. */
     done: (result: Result, denied?: ProblemError) => Promise<void>;
   } = $props();
-  let busy = $state(false);
   let failed = $state<string>();
   const one = $derived(opened.repeats && opened.recurrence !== null);
   // One key for every attempt, so that a retry after a lost answer deletes once.

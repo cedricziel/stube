@@ -347,8 +347,13 @@ function clocks(at: number, timeZone: string) {
 export function dayAt(draft: Draft, device: string) {
   const start = Date.parse(`${draft.startDay}T${draft.startTime}Z`);
   if (draft.allDay || !draft.zone || Number.isNaN(start)) return draft.startDay;
-  let at = start;
-  // Twice, for a start next to a change of the clocks.
-  for (let n = 0; n < 2; n++) at += start - clocks(at, draft.zone);
-  return new Date(clocks(at, device)).toISOString().slice(0, 10);
+  try {
+    let at = start;
+    // Twice, for a start next to a change of the clocks.
+    for (let n = 0; n < 2; n++) at += start - clocks(at, draft.zone);
+    return new Date(clocks(at, device)).toISOString().slice(0, 10);
+  } catch {
+    // Another app may have named a zone that only it or the file knows.
+    return draft.startDay;
+  }
 }

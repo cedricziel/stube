@@ -249,7 +249,7 @@ and shows its day. If the connection drops, **Try again** sends the same event, 
 added only once.
 
 **Back** returns to the month. If you entered something that is not saved, the page asks
-before it discards it.
+before it discards it. While a question is open, **Back** closes the question only.
 
 ### Change an event
 

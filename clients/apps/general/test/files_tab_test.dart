@@ -1261,6 +1261,19 @@ void main() {
     expect(leftHub, 1, reason: 'with no earlier folder Back leaves Hub');
   });
 
+  testWidgets('replacing_with_the_view_before_is_a_step_back', (tester) async {
+    await open(tester);
+    await mountFiles(tester);
+    for (var id = 3; id < 7; id += 2) {
+      post('navigate', {'path': '/form', 'replace': false}, id: id);
+      await tester.pump();
+      expect(find.byTooltip('Back'), findsOneWidget);
+      post('navigate', {'path': '/', 'replace': true}, id: id + 1);
+      await tester.pump();
+      expect(find.byTooltip('Back'), findsNothing);
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('files_offers_back_in_the_bar_while_there_is_an_earlier_view', (
     tester,
   ) async {

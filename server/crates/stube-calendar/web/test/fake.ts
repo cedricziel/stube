@@ -51,6 +51,8 @@ export class Fake {
   pageSize = 200;
   /** Holds every answer back until it is settled. */
   hold: Promise<void> | undefined;
+  /** The same, for reads only. */
+  holdReads: Promise<void> | undefined;
   readonly asked: URLSearchParams[] = [];
   readonly sent: { path: string; init: RequestInit }[] = [];
   /** Answers an event itself, and every change. `undefined` answers 404. */
@@ -110,7 +112,8 @@ export class Fake {
             // A lost connection throws, like the real one.
             fetch: async (path: string, init?: RequestInit) => {
               await Promise.resolve();
-              const held = this.hold;
+              const held =
+                this.hold ?? (init?.method ? undefined : this.holdReads);
               if (held)
                 await new Promise<void>((resolve, reject) => {
                   void held.then(resolve);

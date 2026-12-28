@@ -332,16 +332,120 @@ test("Back closes the form, and asks when something was typed", async () => {
   expect(fake.ctx.route.path).toBe("/");
 });
 
-test("opening forms leaves at most one step for Back", async () => {
+test("closing a form replaces its route with the one behind it", async () => {
   const { fake, view, press } = await open("new");
-  for (let n = 0; n < 3; n++) {
-    await press("Cancel");
-    await view.findByRole("grid");
-    await press("New event");
-  }
-  const added = routes(fake).filter(({ replace }) => !replace);
-  expect(added).toHaveLength(1);
+  await press("Cancel");
+  await view.findByRole("grid");
+  await waitFor(() => {
+    // The host takes that as a step back, so nothing is left over.
+    expect(routes(fake)).toEqual([
+      { path: "/form", replace: false },
+      { path: "/", replace: true },
+    ]);
+  });
+  // Forward leads to a form that is gone.
+  fake.ctx.navigate("/form");
+  await waitFor(() => {
+    expect(fake.ctx.route.path).toBe("/");
+  });
 });
+
+test("Back closes a question before the form", async () => {
+  const { fake, view, press, type } = await open("day");
+  await type("Title", "Big choir");
+  await press("Delete this day");
+  await view.findByRole("dialog");
+  back(fake);
+  await waitFor(() => {
+    expect(view.queryByRole("dialog")).toBeNull();
+  });
+  expect(view.getByRole("form")).toBeTruthy();
+  expect(fake.ctx.route.path).toBe("/form");
+
+  // While the deletion runs, its answer is waited for.
+  await press("Delete this day");
+  fake.hold = new Promise(() => undefined);
+  await fireEvent.click(
+    within(view.getByRole("dialog")).getByRole("button", {
+      name: "Delete this day",
+    }),
+  );
+  back(fake);
+  await settled();
+  expect(view.getByRole("dialog")).toBeTruthy();
+});
+
+test("a draft that was given up is not asked about again", async () => {
+  const { fake, view, press, type } = await open("new");
+  const guarded = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await type("Title", "Dentist");
+  // As on a household switch: every window is asked, then the page loads anew.
+  fake.ctx.window.close();
+  await view.findByRole("dialog", { name: "Discard what you entered?" });
+  let during = true;
+  fake.ctx.signal.addEventListener("abort", () => (during = guarded()));
+  await press("Discard");
+  await waitFor(() => {
+    expect(fake.ctx.signal.aborted).toBe(true);
+  });
+  expect(during).toBe(false);
+});
+
+test.each(["W. Europe Standard Time", "Mein Berlin"])(
+  "a change is saved once in the zone %s",
+  async (time_zone) => {
+    const { fake, view, stored, press, type } = await open("new");
+    await press("Cancel");
+    const at = (time: string) => ({
+      date_time: `2027-03-17T${time}:00`,
+      time_zone,
+    });
+    fake.days = [
+      occurrence("Call", "2027-03-17T19:30:00", "2027-03-17T21:00:00"),
+    ];
+    stored.event = {
+      ...day,
+      title: "Call",
+      start: at("19:30"),
+      end: at("21:00"),
+    };
+    await press("Refresh");
+    await fireEvent.click(await view.findByRole("button", { name: "Call" }));
+    await view.findByRole("form");
+    await type("Starts on", "2027-03-18");
+    await press("Save");
+    await view.findByRole("grid");
+    expect(fake.bodies).toHaveLength(1);
+    expect(
+      view.getByRole("gridcell", { selected: true }).textContent,
+    ).toContain("18");
+  },
+);
+
+test.each(["new", "day"] as const)(
+  "a read that never ends does not lock the form: %s",
+  async (what) => {
+    const { fake, view, press, type } = await open(what, 412);
+    await type("Title", "Call");
+    // A new event asks for its calendar first, a stale one for the newer version.
+    if (what === "new") fake.hold = new Promise(() => undefined);
+    else fake.holdReads = new Promise(() => undefined);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await press("Save");
+    // In steps, as the second request starts after the first one is answered.
+    for (let n = 0; n < 40; n++) await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    await view.findByText(/Could not save/);
+    expect(
+      (view.getByRole("button", { name: "Save" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  },
+);
 
 test("closing the window or the page asks about a draft", async () => {
   const { fake, view, press, type } = await open("new");

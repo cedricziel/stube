@@ -45,8 +45,6 @@
   let out = $state(false);
   /** The route behind the form. */
   let home = "/";
-  /** The history holds a step to the month that nobody needs. The next form takes it. */
-  let spare = false;
   let root = $state<HTMLElement>();
   let notice = $state<string>();
   let generation = 0;
@@ -189,17 +187,18 @@
     home = path + (query.size ? "?" + query.toString() : "");
     out = false;
     form = what;
-    ctx.navigate(FORM, { replace: spare });
-    spare = false;
+    ctx.navigate(FORM);
   }
 
-  /** The form listens for Back until it is gone from the page. */
+  /**
+   * The form listens for Back until it is gone from the page. The host takes the route behind it
+   * as a step back.
+   */
   async function leaveForm() {
     form = undefined;
     await tick();
     if (ctx.signal.aborted || isOpen() || ctx.route.path !== FORM) return;
     ctx.navigate(home, { replace: true });
-    spare = true;
   }
 
   const show = (denied: ProblemError) => (problem = denied);
@@ -260,8 +259,9 @@
     ctx.signal.addEventListener("abort", end);
     // A form that was open before a reload is empty now.
     if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
-    const offRoute = ctx.onRouteChange(() => {
-      if (!form) spare = false;
+    const offRoute = ctx.onRouteChange(({ path }) => {
+      // Forward leads to a form that is closed.
+      if (path === FORM && !form) void leaveForm();
     });
     void refresh();
     return () => {

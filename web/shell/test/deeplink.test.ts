@@ -51,6 +51,7 @@ function setup(
         page.history.state = state;
       }),
       pushState: vi.fn(),
+      back: vi.fn(),
     },
     document: { title: "" },
     addEventListener: vi.fn(),

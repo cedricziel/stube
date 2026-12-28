@@ -67,6 +67,8 @@
   /** So many days that were changed one by one would be lost. */
   let losing = $state(0);
   let deleting = $state(false);
+  /** The deletion was sent and is not answered yet. */
+  let removing = $state(false);
   /** Someone else was faster. What this person had typed, in words. */
   let newer = $state.raw<{
     typed: [string, string][];
@@ -102,8 +104,12 @@
   );
   const clockName = (zone: string | undefined) =>
     zoneName(zone) + (zone ? " time" : "");
+  /** The draft that the person gave up. Only what is typed after that counts. */
+  let discarded = $state<string>();
   const typed = $derived(
-    JSON.stringify(draft) !== JSON.stringify(before) || !!newer?.typed.length,
+    JSON.stringify(draft) !== discarded &&
+      (JSON.stringify(draft) !== JSON.stringify(before) ||
+        !!newer?.typed.length),
   );
   $effect(() => {
     if (lost) out = true;
@@ -115,22 +121,11 @@
     return new Promise<boolean>((resolve) => {
       leaving = (discard) => {
         leaving = undefined;
+        if (discard) discarded = JSON.stringify(draft);
         resolve(discard);
       };
     });
   }
-
-  $effect(() => {
-    if (!typed) return;
-    // Back in a desktop browser leaves the whole page.
-    const warn = (event: Event) => {
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => {
-      window.removeEventListener("beforeunload", warn);
-    };
-  });
 
   onMount(() => {
     // An event is read first. The keyboard of a phone would cover it.
@@ -141,12 +136,19 @@
       // On a phone, and in Hub, Back goes to the route before the form.
       ctx.onRouteChange(({ path }) => {
         if (path === FORM) return;
-        if (!typed && !sending && !deleting) {
+        const asking = deleting || losing > 0 || leaving !== undefined;
+        if (!typed && !sending && !asking) {
           done("closed");
           return;
         }
         ctx.navigate(FORM);
-        if (!sending && !deleting)
+        if (sending || removing) return;
+        if (asking) {
+          // Back closes the question first, as Escape does.
+          deleting = false;
+          losing = 0;
+          leaving?.(false);
+        } else
           void mayLeave().then((discard) => {
             if (discard) done("closed");
           });
@@ -284,10 +286,6 @@
       const sent = unconfirmed ?? (await prepare(discard));
       unconfirmed = sent;
       await request(ctx, sent.path, sent.init);
-      // A series is shown where the person was. Its first day may be long ago.
-      const stays =
-        opened && ((opened.repeats && !one) || !changesOf(before, draft).start);
-      done("saved", stays ? undefined : dayAt(draft, zone));
     } catch (error) {
       sending = false;
       if (ctx.signal.aborted) return;
@@ -296,7 +294,12 @@
         out = true;
         await focusAlert();
       } else await answer(error);
+      return;
     }
+    // A series is shown where the person was. Its first day may be long ago.
+    const stays =
+      opened && ((opened.repeats && !one) || !changesOf(before, draft).start);
+    done("saved", stays ? undefined : dayAt(draft, zone));
   }
 
   async function answer(error: unknown) {
@@ -366,6 +369,12 @@
   }
 </script>
 
+<!-- Back in a desktop browser leaves the whole page. -->
+<svelte:window
+  onbeforeunload={(event: BeforeUnloadEvent) => {
+    if (typed) event.preventDefault();
+  }}
+/>
 <form
   bind:this={form}
   novalidate
@@ -658,7 +667,13 @@
   </Dialog>
 {/if}
 {#if deleting && opened}
-  <Delete {ctx} {opened} day={inFull(opened.day)} done={deleted} />
+  <Delete
+    {ctx}
+    {opened}
+    day={inFull(opened.day)}
+    bind:busy={removing}
+    done={deleted}
+  />
 {/if}
 
 <style>
