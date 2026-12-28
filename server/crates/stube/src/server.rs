@@ -1072,7 +1072,7 @@ pub async fn serve(
     let metrics = Metrics::new();
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
-    let (identity_pages, identity_routes) = page_routes(&web, bundles);
+    let (identity_pages, identity_routes) = page_routes(&web, bundles, manifest_build.id());
     let modules: Vec<&'static str> = order.ids().filter(|id| *id != stube_sdk::CORE_ID).collect();
     let mcp_late = stube_mcp::auth::LateRouter::default();
     let routes = with_mcp(
@@ -1759,9 +1759,14 @@ fn discovery(
 /// desktop's backend-for-frontend, mounted before startup (they need the database)
 /// and filled in by [`start_identity`], and the web
 /// shell and the modules' web bundles, which serve code, not data, and need nothing.
-fn page_routes(web: &stube_web::Web, bundles: stube_web::Bundles) -> (LateRouter, axum::Router) {
+fn page_routes(
+    web: &stube_web::Web,
+    bundles: stube_web::Bundles,
+    build: &str,
+) -> (LateRouter, axum::Router) {
     let pages = LateRouter::default();
-    let mut routes = web.router(bundles);
+    let link_entry = stube_web::Web::link_entry_router(bundles.clone(), build);
+    let mut routes = web.router(bundles).merge(link_entry);
     for path in stube_identity::PAGE_PATHS
         .iter()
         .chain(&stube_web::BFF_PATHS)

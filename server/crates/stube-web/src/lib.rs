@@ -14,6 +14,7 @@ pub mod manifest;
 mod migrations;
 mod pwa;
 mod serve;
+mod share_page;
 pub mod shell;
 pub mod validator;
 
@@ -57,6 +58,11 @@ impl Web {
     #[must_use]
     pub fn shell(&self) -> &Shell {
         &self.state.shell
+    }
+
+    /// `GET /ui/link-entry/{id}` for the share page; `build` is the manifest's build id.
+    pub fn link_entry_router(bundles: Bundles, build: &str) -> axum::Router {
+        share_page::router(bundles, build)
     }
 
     /// `GET /`, `GET /app/{*path}`, `GET /assets/{*file}`, `GET /manifest.webmanifest`,

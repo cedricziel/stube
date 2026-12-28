@@ -265,6 +265,9 @@ for file in assetlinks.json apple-app-site-association; do
 done
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/.well-known/assetlinks.json" | grep -q '^405$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# The share page's module lookup needs no sign-in and knows only modules with a built bundle.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/ui/link-entry/nothing" | grep -q '^404$'
+grep -qi '^x-content-type-options: nosniff' "$work/h"
 # The web desktop's API, and the token lists, need a signed-in person: a problem,
 # never a page.
 for path in ui/manifest ui/desktop me/tokens me/app-passwords me/recovery-codes household/former-members notifications notifications/preferences; do
