@@ -2,7 +2,7 @@
 //! as [`Resource`] stores them. The lines of an event stay as they are in the file.
 use crate::{Budget, MAX_BYTES, MAX_CHANGED_DAYS, MAX_LINES, Resource, Span, zones::Clock};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Range,
 };
 use stube_content_lines::{Line, lines, unescape};
@@ -211,27 +211,42 @@ impl CalendarFile {
         damaged: bool,
         budget: &mut Budget,
     ) -> Result<Result<FileEvent, Reason>, BadFile> {
-        let mut zones: BTreeMap<String, Range<usize>> = BTreeMap::new();
-        for (calendar, part) in &group.parts {
-            for name in zones_of(lines(&self.text[part.clone()])) {
-                let Some(zone) = calendars[*calendar].zones.get(&name) else {
-                    continue;
-                };
-                let first = zones.entry(name.clone()).or_insert_with(|| zone.clone());
-                // Another calendar of the file gives the same name to other clocks.
-                if self.text[first.clone()] != self.text[zone.clone()]
-                    && Clock::named(&name).is_none()
-                {
-                    return Ok(Err(Reason::Unreadable));
-                }
-            }
-        }
-        let zones: Vec<_> = zones.into_values().collect();
+        let program = calendars[group.parts[0].0].program.clone();
         let parts: Vec<_> = group.parts.iter().map(|(_, part)| part.clone()).collect();
-        let bytes: usize = parts.iter().chain(&zones).map(Range::len).sum();
+        let mut bytes: usize = parts.iter().chain(&program).map(Range::len).sum();
+        // The lines of a larger event are not looked at.
         if bytes > MAX_BYTES || group.lines > MAX_LINES || parts.len() > MAX_CHANGED_DAYS {
             return Ok(Err(Reason::TooLarge));
         }
+        let mut zones: BTreeMap<String, Range<usize>> = BTreeMap::new();
+        for (calendar, part) in &group.parts {
+            if budget.is_late() {
+                return Err(BadFile::TooMuchWork);
+            }
+            let used: BTreeSet<_> = zones_of(lines(&self.text[part.clone()]))
+                .into_iter()
+                .collect();
+            for name in used {
+                let Some(zone) = calendars[*calendar].zones.get(&name) else {
+                    continue;
+                };
+                match zones.get(&name) {
+                    None => {
+                        bytes += zone.len();
+                        zones.insert(name, zone.clone());
+                    }
+                    // Another calendar of the file gives the same name to other clocks.
+                    Some(first) if first != zone && Clock::named(&name).is_none() => {
+                        return Ok(Err(Reason::Unreadable));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        if bytes > MAX_BYTES {
+            return Ok(Err(Reason::TooLarge));
+        }
+        let zones = zones.into_values().collect();
         let mut event = FileEvent {
             uid: group.uid.clone(),
             digest: [0; 32],
@@ -239,7 +254,7 @@ impl CalendarFile {
             private: group.private,
             line: group.line,
             title: group.title.clone(),
-            program: calendars[group.parts[0].0].program.clone(),
+            program,
             parts,
             zones,
             unnamed: group.unnamed,
@@ -339,6 +354,7 @@ fn hash_line(hasher: &mut blake3::Hasher, line: &Line<'_>) {
 #[derive(Default)]
 struct Calendar {
     program: Option<Range<usize>>,
+    /// Two with the same text have the same range.
     zones: HashMap<String, Range<usize>>,
 }
 
@@ -413,6 +429,8 @@ struct Outline {
     /// Which days of which group are there.
     days: HashSet<(usize, Option<String>)>,
     left_out: Vec<LeftOut>,
+    /// Where each text of a time zone first is, so that nothing compares a long one again.
+    zones: HashMap<blake3::Hash, Range<usize>>,
     components: usize,
 }
 
@@ -435,6 +453,9 @@ impl Outline {
             let value = line.value().unwrap_or_default().trim().to_ascii_uppercase();
             match (name.as_str(), value.as_str()) {
                 ("BEGIN", "VCALENDAR") if !inside => {
+                    if outline.calendars.len() == MAX_COMPONENTS {
+                        return Err(BadFile::TooLarge);
+                    }
                     outline.calendars.push(Calendar::default());
                     inside = true;
                 }
@@ -517,7 +538,9 @@ impl Outline {
             }
             "VTIMEZONE" => {
                 if let (Some(name), Some(calendar)) = (part.id, self.calendars.last_mut()) {
-                    calendar.zones.entry(name).or_insert(range);
+                    let same = blake3::hash(&text.as_bytes()[range.clone()]);
+                    let first = self.zones.entry(same).or_insert(range);
+                    calendar.zones.entry(name).or_insert_with(|| first.clone());
                 }
                 return;
             }

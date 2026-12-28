@@ -1,5 +1,5 @@
 use super::{file::MAX_COMPONENTS, *};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ONE_OFF: &str = include_str!("../../../../docs/calendar/samples/one-off.ics");
 const OWN_ZONE: &str = include_str!("../../../../docs/calendar/samples/own-zone.ics");
@@ -244,6 +244,7 @@ fn refuses_other_files_and_says_why() {
             wrap(&"BEGIN:VTODO\r\nEND:VTODO\r\n".repeat(MAX_COMPONENTS + 1)),
             BadFile::TooLarge,
         ),
+        (wrap("").repeat(MAX_COMPONENTS + 1), BadFile::TooLarge),
         (" ".repeat(MAX_FILE_BYTES + 1), BadFile::TooLarge),
     ] {
         assert_eq!(open(&source).unwrap_err(), reason);
@@ -282,6 +283,52 @@ fn bounds_what_the_events_take_together() {
     let source = wrap(&(zone + &events));
     assert!(source.len() < 1 << 20);
     assert_eq!(open(&source).unwrap_err(), BadFile::TooMuchWork);
+}
+
+/// Work that grows with the lines times the length of a zone would hold a thread for minutes.
+#[test]
+fn a_long_zone_is_not_read_again_for_every_line() {
+    let zone = |bytes| {
+        part(OWN_ZONE, "VTIMEZONE").replace(
+            "END:VTIMEZONE",
+            &format!("X-A:{}\r\nEND:VTIMEZONE", "a".repeat(bytes)),
+        )
+    };
+    let day = |uid: usize, more: &str| {
+        event(&format!(
+            "UID:{uid}\r\n{more}DTSTART;TZID=Customized Time Zone:20270301T090000\r\n"
+        ))
+    };
+    let named = "A;TZID=Customized Time Zone:\r\n";
+    let days = |more| (0..20_000).map(|n| day(n, more)).collect::<String>();
+    let again = "RECURRENCE-ID:20270301T080000Z\r\n";
+    let program = format!("PRODID:{}", "a".repeat(15 << 20));
+    for (shape, source, left_out) in [
+        (
+            "one event with many lines",
+            wrap(&(zone(8 << 20) + &day(1, &named.repeat(700_000)))),
+            1,
+        ),
+        (
+            "many events in two calendars that define the zone alike",
+            wrap(&(zone(9 << 20) + &days(""))) + &wrap(&(zone(9 << 20) + &days(again))),
+            20_000,
+        ),
+        (
+            "many events by a program with a long name",
+            wrap(&(zone(1) + &days(""))).replace("PRODID:-//Example//Export//EN", &program),
+            20_000,
+        ),
+    ] {
+        assert!(source.len() < MAX_FILE_BYTES, "{shape}: {}", source.len());
+        let started = Instant::now();
+        let file = open(&source).unwrap();
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(10), "{shape}: {took:?}");
+        assert_eq!(file.left_out().len(), left_out, "{shape}");
+        let reasons = reasons(&file);
+        assert!(reasons.iter().all(|part| part.2 == Reason::TooLarge));
+    }
 }
 
 #[test]
