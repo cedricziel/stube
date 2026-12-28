@@ -119,6 +119,12 @@ host does not inspect arguments, and an import into the shared calendar can incl
 events marked private. The prompt shows the target calendar and whether private
 events are included. A UID that the target already holds is a `409`.
 
+A move needs `calendar:read` too, because a `409` says what the other calendar holds. The
+answer names the new ID, the new ETag and the calendar, and no content. A repeated request
+gets the first answer only while the caller still has that calendar, else 404. A move into
+the calendar that the event is already in is a `400`. In the prompt, a calendar or an event
+that the caller cannot read looks like one that does not exist.
+
 ### 5. Leaving, guests and deletion
 
 | What happens | Private collection | Shared collection |

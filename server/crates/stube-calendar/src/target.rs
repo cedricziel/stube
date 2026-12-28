@@ -1,19 +1,22 @@
-//! What a person is asked before an assistant changes or deletes an event.
+//! What a person is asked before an assistant changes, moves or deletes an event.
 use crate::{Store, api::named};
 use serde_json::Value;
 use stube_ical::{Repeat, details, first_day};
 use stube_sdk::{ModuleCtx, Principal};
 
-/// How much of which event the call changes. It starts with the days, so that a title can
-/// neither imitate them nor push them out. A caller who may not read the event, or names
-/// none, gets back only what their arguments say.
+/// How much of which event the call changes, and where it moves. The title comes last, so
+/// that it can neither imitate the rest nor push it out. A caller who may not read the
+/// event, or names none, gets back only what their arguments say.
 pub(crate) async fn target(
     ctx: &ModuleCtx,
     principal: &Principal,
     action: &str,
     args: &Value,
 ) -> Option<String> {
-    if !matches!(action, "update_event" | "delete_event" | "put_event") {
+    if !matches!(
+        action,
+        "update_event" | "delete_event" | "put_event" | "move_event"
+    ) {
         return None;
     }
     let day = args["recurrence_id"].as_str();
@@ -22,7 +25,20 @@ pub(crate) async fn target(
         None => "The whole event",
     };
     let known = known(ctx, principal, args, day.map(str::to_owned)).await;
-    Some(known.unwrap_or_else(|| said.to_owned()))
+    let event = known.unwrap_or_else(|| said.to_owned());
+    if action != "move_event" {
+        return Some(event);
+    }
+    let to = calendar(ctx, principal, args).await;
+    Some(format!("To {}: {event}", to.unwrap_or("another calendar")))
+}
+
+/// The calendar that a move names, if the caller has it.
+async fn calendar(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option<&'static str> {
+    let store = Store::open(ctx, principal, false).await.ok()?;
+    let place = store.named(args["calendar"].as_str()?).ok()?;
+    store.commit().await.ok()?;
+    Some(place.words())
 }
 
 async fn known(

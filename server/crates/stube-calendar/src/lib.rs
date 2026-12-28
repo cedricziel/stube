@@ -9,6 +9,7 @@ mod fields;
 mod index;
 mod occurrences;
 mod target;
+mod transfer;
 use calendars::{COLLECTIONS, Place};
 use std::sync::{Arc, OnceLock};
 use stube_ical::{Resource, Span};

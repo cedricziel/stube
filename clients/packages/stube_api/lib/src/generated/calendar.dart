@@ -89,6 +89,18 @@ class CalendarApi {
             CalendarCollections.fromJson(json as Map<String, dynamic>),
       );
 
+  /// moveCalendarEvent
+  Future<CalendarMovedEvent> moveCalendarEvent({
+    required String id,
+    String? ifMatch,
+    required CalendarMove body,
+  }) => _client.post<CalendarMovedEvent>(
+    '/api/calendar/v1/events/${id}/move',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => CalendarMovedEvent.fromJson(json as Map<String, dynamic>),
+  );
+
   /// putCalendarEvent
   Future<CalendarRevision> putCalendarEvent({
     required String id,

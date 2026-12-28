@@ -317,6 +317,7 @@ pub(super) fn routes() -> Vec<RouteSpec> {
         ),
         crate::occurrences::route(),
         crate::calendars::route(),
+        crate::transfer::route(),
     ];
     routes.extend(crate::edit::routes());
     routes
@@ -348,6 +349,7 @@ pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         list,
         crate::occurrences::tool()?,
         crate::calendars::tool()?,
+        crate::transfer::tool()?,
     ];
     tools.extend(crate::edit::tools()?);
     Ok(tools)
@@ -383,6 +385,7 @@ impl Calendar {
                 "get_event" => crate::edit::call_read(ctx, principal, &args).await,
                 "create_event" => crate::edit::call_create(ctx, call, args).await,
                 "update_event" => crate::edit::call_update(ctx, call, args).await,
+                "move_event" => crate::transfer::call(ctx, call, &args).await,
                 "delete_event" => crate::edit::call_delete(ctx, call, &args).await,
                 "put_event" => {
                     let mut store = Store::open(ctx, principal, true).await?;

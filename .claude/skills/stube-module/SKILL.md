@@ -188,6 +188,9 @@ calendar from the caller through `Store::named`, which answers 404 for one that 
 cannot use, also before a stored answer is replayed. `PATCH` and `calendar_update_event`
 edit the stored text with `stube_ical::change`, line by line: never write an event again
 from parsed values, or a phone loses what we do not know. `recurrence_id` names one day.
+A move (`transfer.rs`) makes a new object in the other collection and deletes the old one
+in one transaction, so no object changes its audience in place. Give a tool that changes
+who sees something `always_confirm`, and let `call_target` say where it goes before the title.
 
 ### Connecting a phone
 

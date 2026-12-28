@@ -245,6 +245,14 @@ already gone answers 404. There is no undo. A caller with calendar:write and wit
 calendar:read gets 412 for every deletion that finds nothing to delete, so the answer
 does not tell whether the event exists.
 
+To move an event with all its days to another calendar, send `{"calendar": "<id>"}` with
+POST to `/api/calendar/v1/events/{id}/move`, with the current `etag` as If-Match, or call
+`calendar_move_event`. The iCalendar text and its UID stay the same. The answer names the
+new ID and `etag`, and the old ID answers 404 for everyone. A 409 means that the other
+calendar already has an event with this UID. An assistant asks you before every move, also
+when you allowed it to change things unattended. Moving needs calendar:read and
+calendar:write.
+
 To ask what happens in a time range, send GET to `/api/calendar/v1/occurrences` or call
 `calendar_list_occurrences`. Both need calendar:read. `from` and `to` are dates at most
 400 days apart, and `to` itself is left out. `time_zone` is an IANA name such as
@@ -261,8 +269,8 @@ and events are missing: ask for a shorter range. `too_often: true` marks an even
 repeats too often to work out, answered once.
 
 The corresponding MCP tools are `calendar_get_event`, `calendar_put_event`,
-`calendar_update_event` and `calendar_delete_event`. Pass `stube:calendar:event:{id}` as `id` and the quoted
-revision as `if_match` when replacing, changing or deleting. Both interfaces require calendar:read for export and
+`calendar_update_event`, `calendar_move_event` and `calendar_delete_event`. Pass `stube:calendar:event:{id}` as `id` and the quoted
+revision as `if_match` when replacing, changing, moving or deleting. Both interfaces require calendar:read for export and
 calendar:write for import and deletion. Every member can see an event in the shared calendar.
 
 <!-- /contributors -->
