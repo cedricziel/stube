@@ -228,12 +228,13 @@ second screen needs a month. Take week start and names from the session's locale
 `EventForm.svelte` sends fields to the server and never writes iCalendar text; `form.ts` holds its rules without a page. An all-day end
 is the last day in the form and the day after it for the server. While a save is unconfirmed the form is locked and sends the same request again.
 A new event starts in the first of `calendars()`, the private one, and `audience` in `api.ts` says beside Save who sees it.
+`Import.svelte` holds the bytes of a chosen file and sends the same ones with `dry_run` and without, so the import is what the preview showed. It shares the form's route and state in `Root.svelte`. An import has no key: a repeat adds nothing twice, so after a lost answer the page offers the same request again. Its file input accepts `.ics` by ending only, because Hub on Android can filter by type only and phones disagree on it. `clients/packages/stube_module/web/e2e/calendar-import.test.ts` walks through it in Hub's page.
 Moving is a question of its own (`Move.svelte`, on `Confirm.svelte` as `Delete.svelte` is) that says who gains or loses sight. Never move with a save.
 The same form changes an event: it sends only the fields that differ from what it loaded, with the `etag` it loaded. Keep every
 byte question on the server. A 409 with `changed_days` asks before days are lost, and a 412 loads the newer event.
 What a person typed outlives a conflict, a lost connection and a 401; only 403, 404 and the end of the session close the form. The form has its
 own route (`/form`), so Back in Hub and on a phone returns to the month, and `mayLeave` asks before anything typed is dropped.
-To close such a view, call `ctx.navigate` with the route behind it and `replace: true`: the compact shell and Hub take that as a step back, so nothing is left for Back to stop at. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
+To close such a view, call `ctx.navigate` with the route behind it and `replace: true`: the compact shell and Hub take that as a step back, so nothing is left for Back to stop at. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar`.
 
 ## Household contacts
 
