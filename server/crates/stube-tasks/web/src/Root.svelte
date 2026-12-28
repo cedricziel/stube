@@ -41,6 +41,10 @@
     done?: ((reply: unknown) => boolean | undefined) | undefined;
     /** What to say when the thing to change is gone. */
     gone?: string | undefined;
+    /** An edit: a conflict keeps its form and what was typed. */
+    keep?: boolean | undefined;
+    /** Selects what to focus once the change is confirmed and read back. */
+    focus?: string | undefined;
   }
   interface Draft {
     name: string;
@@ -75,6 +79,10 @@
   const selected = $derived(resolveList(route));
   let editing = $state<List | "new">();
   let edited = $state.raw<Row>();
+  /** The group the open task was in: it stays there, so its form isn't rebuilt. */
+  let editedDone = false;
+  let changed = $state("");
+  let focusNext = $state<string>();
   let notice = $state.raw<Notice>();
   let message = $state("");
   let root: HTMLElement | undefined = $state();
@@ -105,6 +113,8 @@
     rows = undefined;
     editing = undefined;
     edited = undefined;
+    changed = "";
+    focusNext = undefined;
     message = "";
     title = "";
     weekly = false;
@@ -130,6 +140,17 @@
   );
   let generation = 0;
   const blocked = $derived(!rows || reading || saving || !!retry || stale);
+  // The target stays disabled until the read that follows a change ends.
+  $effect(() => {
+    if (!focusNext || blocked) return;
+    root?.querySelector<HTMLElement>(focusNext)?.focus();
+    focusNext = undefined;
+  });
+  const isDone = (row: Row) => "checked" in row && row.checked;
+  const described = (row: Row) =>
+    "title" in row
+      ? "“" + row.title + "”, " + name(row.assignee) + ", " + row.due_on
+      : "“" + row.label + "”" + (row.checked ? ", completed" : "");
 
   function clear() {
     generation++;
@@ -285,8 +306,10 @@
     send(taskPath(row), "PUT", body, {
       item: row,
       gone,
+      keep: true,
+      focus: '[data-edit="' + row.id + '"]',
       done: () => {
-        void closeEditor();
+        edited = undefined;
         return false;
       },
     });
@@ -311,6 +334,7 @@
     send(path, "DELETE", undefined, {
       item: row,
       gone,
+      focus: "[data-undo]",
       done: removed(
         "Deleted “" + taskName(row) + "”.",
         "Undo delete",
@@ -319,24 +343,34 @@
       ),
     });
   }
-  function clearCompleted(count: number) {
+  function clearCompleted() {
     if (!selected) return;
-    const text =
-      "Cleared " +
-      String(count) +
-      (count === 1 ? " completed task." : " completed tasks.");
+    const list = selected.id;
     send(
       api + "shopping/clear-completed",
       "POST",
-      { list_id: selected.id },
+      { list_id: list },
       {
         gone: "That list was removed.",
-        done: removed(
-          text,
-          "Undo clear",
-          selected.id,
-          (row) => "checked" in row && row.checked,
-        ),
+        focus: "[data-undo]",
+        done: (reply) => {
+          // Others may have changed the list since this screen read it.
+          const { count } = reply as { count: number };
+          if (!count) {
+            notice = { text: "There was nothing left to clear.", list };
+            return false;
+          }
+          const text =
+            "Cleared " +
+            String(count) +
+            (count === 1 ? " completed task." : " completed tasks.");
+          return removed(
+            text,
+            "Undo clear",
+            list,
+            (row) => "checked" in row && row.checked,
+          )(reply);
+        },
       },
     );
   }
@@ -381,6 +415,7 @@
         { name, revision: editing.revision },
         {
           gone: "That list was already removed.",
+          keep: true,
           done: () => {
             editing = undefined;
             return false;
@@ -394,9 +429,8 @@
     body: unknown,
     write: Omit<Write, "path" | "init">,
   ) {
-    invalid = false;
-    message = "";
     notice = undefined;
+    focusNext = undefined;
     void save({
       ...write,
       path,
@@ -414,6 +448,10 @@
     saving = true;
     retry = undefined;
     conflict = false;
+    // Nothing said about an earlier attempt holds for this one.
+    invalid = false;
+    message = "";
+    changed = "";
     let reply: unknown;
     try {
       const response = await request(write.path, write.init);
@@ -461,12 +499,37 @@
         selected &&
         selected.revision !== editing.revision
       ) {
-        editing = undefined;
         retry = undefined;
-        conflict = true;
+        if (write.keep) {
+          editing = selected;
+          changed =
+            "Someone else changed this list. It is now “" +
+            selected.name +
+            "”.";
+          focusNext = "[data-editor] input";
+        } else {
+          editing = undefined;
+          conflict = true;
+        }
         return;
       }
       const original = write.item;
+      const latest = rows?.find((row) => row.id === original?.id);
+      if (
+        !stale &&
+        !reading &&
+        write.keep &&
+        original &&
+        latest &&
+        latest.revision !== original.revision
+      ) {
+        edited = latest;
+        retry = undefined;
+        changed =
+          "Someone else changed this task. It is now " + described(latest) + ".";
+        focusNext = "[data-editor] input";
+        return;
+      }
       if (
         !stale &&
         !reading &&
@@ -484,7 +547,9 @@
     } finally {
       saving = false;
     }
-    if (denied || write.done?.(reply)) return;
+    if (denied) return;
+    focusNext = write.focus;
+    if (write.done?.(reply)) return;
     await refresh();
   }
   onMount(() => {
@@ -563,6 +628,7 @@
           onclick={() => {
             editing = "new";
             title = "";
+            changed = "";
           }}
         >
           New list
@@ -578,6 +644,7 @@
               onclick={() => {
                 editing = selected;
                 title = selected.name;
+                changed = "";
               }}
             >
               Edit list
@@ -596,7 +663,9 @@
           can see and edit these lists.
         </p>
         {#if editing}
+          {#if changed}<p role="alert">{changed}</p>{/if}
           <form
+            data-editor
             onsubmit={(e) => {
               e.preventDefault();
               saveName();
@@ -690,6 +759,7 @@
                 <Button
                   variant="quiet"
                   size="sm"
+                  data-undo
                   disabled={blocked}
                   onclick={() => {
                     undo(offer.deletion);
@@ -719,8 +789,10 @@
           </p>{/if}
         {#each [false, true] as done (done)}
           {@const group =
-            rows?.filter((row) => ("checked" in row && row.checked) === done) ??
-            []}
+            rows?.filter(
+              (row) =>
+                (row.id === edited?.id ? editedDone : isDone(row)) === done,
+            ) ?? []}
           {#if group.length}
             {#if done}
               <div class="completed">
@@ -730,9 +802,7 @@
                     variant="quiet"
                     size="sm"
                     disabled={blocked || !!editing || !!edited}
-                    onclick={() => {
-                      clearCompleted(group.length);
-                    }}
+                    onclick={clearCompleted}
                   >
                     Clear completed
                   </Button>
@@ -760,6 +830,7 @@
                       }}
                       weekly={"title" in edited}
                       {options}
+                      note={changed}
                       disabled={locked}
                       saveDisabled={blocked}
                       onsave={(draft: Draft) => {
@@ -794,6 +865,8 @@
                       disabled={blocked || !!editing || !!edited}
                       onclick={() => {
                         edited = item;
+                        editedDone = done;
+                        changed = "";
                       }}
                     />
                   {/if}

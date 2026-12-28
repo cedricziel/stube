@@ -11,6 +11,7 @@
     initial,
     weekly,
     options,
+    note,
     disabled,
     saveDisabled,
     onsave,
@@ -20,6 +21,8 @@
     initial: Draft;
     weekly: boolean;
     options: { value: string; label: string }[];
+    /** Why the typed values were not saved. */
+    note: string;
     disabled: boolean;
     saveDisabled: boolean;
     onsave: (draft: Draft) => void;
@@ -37,12 +40,14 @@
 </script>
 
 <form
+  data-editor
   bind:this={form}
   onsubmit={(e) => {
     e.preventDefault();
     if (!saveDisabled && !incomplete) onsave({ name, due, assignee });
   }}
 >
+  {#if note}<p role="alert">{note}</p>{/if}
   <div class="fields">
     <TextField label="Name" maxlength={200} {disabled} bind:value={name} />
     {#if weekly}
@@ -86,6 +91,9 @@
     gap: var(--space-3);
     flex: 1;
     min-width: 0;
+  }
+  p {
+    margin: 0;
   }
   .fields {
     display: grid;
