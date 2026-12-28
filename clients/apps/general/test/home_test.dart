@@ -149,13 +149,17 @@ void main() {
     await settle(tester);
   }
 
+  String itemId(int i) =>
+      '${photosAsset.substring(0, photosAsset.length - 3)}${'$i'.padLeft(3, '0')}';
+
   /// Seven new photos from Sam in an album shared with the person.
-  void newPhotos({int fresh = 7}) {
+  void newPhotos({int fresh = 7, List<bool>? listed}) {
     server
       ..preview = onePixel
       ..newShared = [
         for (final (id, title, news, changed) in [
-          (winterAlbumUuid, 'Winter', 2, DateTime(2026, 3, 1)),
+          // More new ones than in Summer, so that the newest wins and not the fullest.
+          (winterAlbumUuid, 'Winter', 12, DateTime(2026, 3, 1)),
           (albumUuid, 'Summer', fresh, DateTime(2026, 3, 20, 7)),
         ])
           {
@@ -172,16 +176,17 @@ void main() {
           },
       ]
       ..newItems = [
-        for (var i = 0; i < 8; i++)
+        for (final (i, isNew)
+            in (listed ?? [for (var n = 0; n < 8; n++) n < 7]).indexed)
           {
-            'id': '${photosAsset.substring(0, photosAsset.length - 1)}$i',
+            'id': itemId(i),
             'archived': false,
             'favourite': false,
             'has_motion': false,
             'kind': 'photo',
             'taken_local': '2026-03-19T10:00:00',
             'thumb_v': 'v1',
-            'new': i < 7,
+            'new': isNew,
             'added_by': 'stube:identity:account:sam',
           },
       ];
@@ -564,6 +569,109 @@ void main() {
     await settle(tester);
     expect(find.byKey(const ValueKey('home-new-photos')), findsNothing);
     expect(server.count('/api/photos/v1/albums/$albumUuid/assets'), 0);
+  });
+
+  // Made anew each time: a finder kept across tests holds on to elements that are gone.
+  Finder card() => find.byKey(const ValueKey('home-new-photos'));
+  Finder drawn() => find.descendant(of: card(), matching: find.byType(Image));
+
+  Future<void> openCard(WidgetTester tester) async {
+    await open(tester);
+    await waitFor(tester, card());
+    await settle(tester);
+  }
+
+  testWidgets('new_photos_past_the_first_page_are_found', (tester) async {
+    newPhotos(fresh: 2, listed: [false, false, false, false, true, true]);
+    server.newPageSize = 3;
+    await openCard(tester);
+    expect(drawn(), findsNWidgets(2));
+    expect(server.newReads, 2);
+    expect(find.text('New photos from Sam Reed'), findsOneWidget);
+  });
+
+  for (final (name, cursor, reads) in <(String, String? Function(int), int)>[
+    ('a repeated cursor', (_) => '0', 2),
+    ('ten pages', (read) => '0' * (read + 1), 10),
+  ]) {
+    testWidgets('the_search_for_new_photos_stops_at $name', (tester) async {
+      newPhotos(listed: [false, false]);
+      server.newCursor = cursor;
+      await open(tester);
+      await settle(tester, done: () => server.newReads >= reads);
+      await settle(tester);
+      expect(server.newReads, reads);
+      expect(card(), findsNothing);
+    });
+  }
+
+  testWidgets('a_name_is_given_only_when_all_new_photos_were_read', (
+    tester,
+  ) async {
+    newPhotos(fresh: 150, listed: List.filled(150, true));
+    await openCard(tester);
+    expect(find.text('New photos'), findsOneWidget);
+    expect(find.textContaining('Sam'), findsNothing);
+    expect(find.text('+145'), findsOneWidget);
+    expect(server.newReads, 1);
+  });
+
+  for (var count = 1; count <= 5; count++) {
+    testWidgets('new_photos_fill_the_card ($count)', (tester) async {
+      newPhotos(fresh: count, listed: List.filled(count, true));
+      await openCard(tester);
+      expect(drawn(), findsNWidgets(count));
+      final box = tester.getRect(
+        find.descendant(of: card(), matching: find.byType(AspectRatio)),
+      );
+      final rects = [
+        for (var i = 0; i < count; i++) tester.getRect(drawn().at(i)),
+      ];
+      final area = rects.fold(0.0, (sum, r) => sum + r.width * r.height);
+      // Only the thin gaps between the pictures stay empty.
+      expect(area / (box.width * box.height), greaterThan(0.95));
+      for (final r in rects) {
+        expect(box.expandToInclude(r), box);
+      }
+    });
+  }
+
+  testWidgets('one_picture_with_more_new_ones_says_how_many', (tester) async {
+    newPhotos();
+    server.unreadable = {for (var i = 1; i < 8; i++) itemId(i).split(':').last};
+    await openCard(tester);
+    expect(drawn(), findsOneWidget);
+    expect(find.text('+6'), findsOneWidget);
+  });
+
+  testWidgets('a_picture_that_cannot_be_decoded_leaves_no_error', (
+    tester,
+  ) async {
+    newPhotos(fresh: 1, listed: [true]);
+    server.preview = utf8.encode('not a picture');
+    await openCard(tester);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ErrorWidget), findsNothing);
+  });
+
+  testWidgets('a_late_count_does_not_bring_photos_back_once_turned_off', (
+    tester,
+  ) async {
+    newPhotos();
+    final held = server.holdCount = Completer<void>();
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    households.modules[homeId] = [navModule('files', 'Files', icon: 'folder')];
+    await resume(tester);
+    await settle(tester, done: () => tile('photos').evaluate().isEmpty);
+    held.complete();
+    await settle(tester);
+    await settle(tester);
+    expect(find.byKey(const ValueKey('home-new-photos')), findsNothing);
   });
 
   testWidgets('a_return_drops_photos_that_cannot_be_confirmed', (tester) async {

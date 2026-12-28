@@ -154,6 +154,13 @@ class NativeServer extends http.BaseClient {
   List<Map<String, Object?>>? newShared;
   List<Map<String, Object?>>? newItems;
 
+  /// How many of [newItems] a page holds, what cursor a page gives instead of its own, and the
+  /// pictures whose thumbnail cannot be read.
+  int newPageSize = 100;
+  String? Function(int read)? newCursor;
+  Set<String> unreadable = const {};
+  int newReads = 0;
+
   /// Answers the next read of [newItems] only once this completes.
   Completer<void>? holdNewItems;
 
@@ -162,6 +169,9 @@ class NativeServer extends http.BaseClient {
 
   /// Whether that count cannot be read.
   bool countFails = false;
+
+  /// Answers the next read of that count only once this completes.
+  Completer<void>? holdCount;
 
   /// How often it was read.
   int countReads = 0;
@@ -185,7 +195,11 @@ class NativeServer extends http.BaseClient {
       }
       countReads++;
       if (countFails) return _problem(503, request);
-      if (newShared case final albums?) {
+      final answer = newShared;
+      final held = holdCount;
+      holdCount = null;
+      if (held != null) await held.future;
+      if (answer case final albums?) {
         return _json({'items': albums}, request);
       }
       return _json({
@@ -209,6 +223,9 @@ class NativeServer extends http.BaseClient {
     if (newItems != null &&
         path.startsWith('/api/photos/v1/assets/') &&
         path.endsWith('/thumbnail/thumb')) {
+      if (unreadable.contains(path.split('/')[5])) {
+        return _problem(404, request);
+      }
       return http.StreamedResponse(
         Stream.value(preview!),
         200,
@@ -221,7 +238,19 @@ class NativeServer extends http.BaseClient {
       final held = holdNewItems;
       holdNewItems = null;
       if (held != null) await held.future;
-      return _json({'items': items}, request);
+      final from = int.tryParse(request.url.queryParameters['cursor'] ?? '');
+      final start = from ?? 0;
+      final end = start + newPageSize;
+      final next = newCursor != null
+          ? newCursor!(newReads)
+          : end < items.length
+          ? '$end'
+          : null;
+      newReads++;
+      return _json({
+        'items': items.skip(start).take(newPageSize).toList(),
+        'next_cursor': ?next,
+      }, request);
     }
     const downloads = '/api/photos/v1/downloads';
     final address = '$downloads/${'a' * 43}';

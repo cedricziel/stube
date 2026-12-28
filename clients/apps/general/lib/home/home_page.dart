@@ -258,7 +258,7 @@ class _PickUp extends StatelessWidget {
   }
 }
 
-/// One large picture and up to four small ones, what they are, and the way to the album.
+/// Up to five pictures, the first one large, what they are, and the way to the album.
 class _NewPhotosCard extends StatelessWidget {
   const _NewPhotosCard(this.photos, {required this.now, required this.open});
 
@@ -273,44 +273,62 @@ class _NewPhotosCard extends StatelessWidget {
     final pictures = photos.news.pictures;
     final more = photos.count - pictures.length;
     final from = photos.news.from;
-    Widget picture(int index) => Image.memory(
-      pictures[index],
-      fit: BoxFit.cover,
-      gaplessPlayback: true,
-      excludeFromSemantics: true,
-    );
-    Widget small(int index) => Expanded(
-      child: index >= pictures.length
-          ? const SizedBox.shrink()
-          : Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                picture(index),
-                if (index == pictures.length - 1 && more > 0)
-                  ColoredBox(
-                    color: theme.colorScheme.scrim,
-                    child: Center(
-                      child: Text(
-                        '+$more',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: Color(tokens.colors.onMedia),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-    );
-    Widget row(int first) => Expanded(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    Widget cell(int index) => Expanded(
+      child: Stack(
+        fit: StackFit.expand,
         children: <Widget>[
-          small(first),
-          SizedBox(width: tokens.space1),
-          small(first + 1),
+          Image.memory(
+            pictures[index],
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            excludeFromSemantics: true,
+            errorBuilder: (_, _, _) =>
+                ColoredBox(color: theme.colorScheme.surfaceContainerHighest),
+          ),
+          if (index == pictures.length - 1 && more > 0)
+            ColoredBox(
+              color: theme.colorScheme.scrim,
+              child: Center(
+                child: Text(
+                  '+$more',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: Color(tokens.colors.onMedia),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
+    Widget line(Axis axis, List<Widget> parts) => Flex(
+      direction: axis,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (final (i, part) in parts.indexed) ...<Widget>[
+          if (i > 0) SizedBox.square(dimension: tokens.space1),
+          part,
+        ],
+      ],
+    );
+    // The rows beside the large picture, chosen so that no place stays empty.
+    final beside = switch (pictures.length) {
+      1 => const <List<int>>[],
+      2 => const <List<int>>[
+        [1],
+      ],
+      3 => const <List<int>>[
+        [1],
+        [2],
+      ],
+      4 => const <List<int>>[
+        [1],
+        [2, 3],
+      ],
+      _ => const <List<int>>[
+        [1, 2],
+        [3, 4],
+      ],
+    };
     return Padding(
       key: const ValueKey('home-new-photos'),
       padding: EdgeInsets.only(top: tokens.space6),
@@ -332,23 +350,20 @@ class _NewPhotosCard extends StatelessWidget {
               SizedBox(height: tokens.space2),
               AspectRatio(
                 aspectRatio: 2,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Expanded(child: picture(0)),
-                    SizedBox(width: tokens.space1),
+                child: line(Axis.horizontal, <Widget>[
+                  cell(0),
+                  if (beside.isNotEmpty)
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          row(1),
-                          SizedBox(height: tokens.space1),
-                          row(3),
-                        ],
-                      ),
+                      child: line(Axis.vertical, <Widget>[
+                        for (final row in beside)
+                          Expanded(
+                            child: line(Axis.horizontal, <Widget>[
+                              for (final index in row) cell(index),
+                            ]),
+                          ),
+                      ]),
                     ),
-                  ],
-                ),
+                ]),
               ),
               SizedBox(height: tokens.space2),
               Text(

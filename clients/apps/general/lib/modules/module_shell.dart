@@ -204,6 +204,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   final _newPhotos = ValueNotifier<HomePhotos?>(null);
   NewestNewAlbum? _newestAlbum;
   int _newPhotosRun = 0;
+
+  /// Moves on with each count read and each drop, so only the latest read reaches the card.
+  int _countTurn = 0;
   int _generation = 0;
   int _linkRun = 0;
   int _intakeRun = 0;
@@ -631,6 +634,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final household = session.tokens.household;
     unawaited(
       _photosCount.refresh(() async {
+        final turn = ++_countTurn;
         // One read of its own, which only says it succeeded by notifying.
         final albums = PhotosNewAlbums(
           session: session,
@@ -643,18 +647,24 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               _switching == null,
         );
         int? count;
+        NewestNewAlbum? newest;
         albums.addListener(() {
           count = albums.value;
-          _newestAlbum = albums.newest;
+          newest = albums.newest;
         });
         await albums.refresh();
         albums.dispose();
-        if (mounted && session.tokens.household == household) {
+        // Photos may be off by now, or a newer read under way.
+        if (mounted &&
+            turn == _countTurn &&
+            session.tokens.household == household) {
           if (count == null) {
             // Unconfirmed: the card goes rather than show what may no longer be shared.
             _newPhotosRun++;
             _newPhotos.value = null;
-          } else if (_open == _homeId) {
+          } else {
+            _newestAlbum = newest;
+            if (_open != _homeId) return count;
             unawaited(_loadNewPhotos());
           }
         }
@@ -837,6 +847,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _dropNewPhotos() {
+    _countTurn++;
     _newPhotosRun++;
     _newestAlbum = null;
     _newPhotos.value = null;
@@ -864,6 +875,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         onAuthenticationFailure: _endSession,
         albumId: album.id,
         neverOpened: album.neverOpened,
+        count: album.count,
       );
     } on Object {
       // The greeting and the apps do not depend on the card.
