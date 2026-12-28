@@ -168,6 +168,7 @@ fn record(row: SnapshotRow) -> Result<SnapshotRecord, Problem> {
         version,
         live: true,
         written_by,
+        old: None,
     };
     let subject: GlobalId = GlobalId::from_parts(crate::MODULE_ID, Kind::File.segment(), id)
         .map_err(|_| Problem::core(CoreProblem::Internal))?;

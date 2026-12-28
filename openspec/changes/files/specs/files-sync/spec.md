@@ -67,6 +67,11 @@ The space changes SHALL report a trashed node, or a node moved to another space,
 
 Files SHALL publish, in the transaction of each change, `dev.stube.files.file.{created,updated,moved,trashed,restored,deleted}` and the same verbs for `folder`, with the node's global ID as `subject`, the row version as `subjectversion` and the space collection with its new state. Events SHALL NOT be client-visible: clients learn of changes through `StateChange` and `/changes`, never from event data, which holds full paths for server-side subscribers.
 
+#### Scenario: File deleted during a subtree sync
+
+- **WHEN** a trashed file is deleted permanently while the sync of its folder has already read it
+- **THEN** the sync publishes no event for the file, so `deleted` stays its last event
+
 #### Scenario: Upload emits created
 
 - **WHEN** a member creates a file from an upload
@@ -84,12 +89,26 @@ Files SHALL publish, in the transaction of each change, `dev.stube.files.file.{c
 
 ### Requirement: File event data
 
-File event data SHALL contain at least `id`, `space`, `parent`, `name`, `path`, `media_type`, `size`, `modified_at`, `origin`, `blake3` (null for external files), `mount`, `content_version` and `live`.
+File event data SHALL contain at least `id`, `space`, `parent`, `name`, `path`, `media_type`, `size`, `modified_at`, `origin`, `blake3` (null for external files), `mount`, `content_version` and `live`. A rename and a move SHALL also carry `old_path`, and a move `old_parent`.
 
 #### Scenario: External file event
 
 - **WHEN** a scan finds a new file on an external mount
 - **THEN** its `dev.stube.files.file.created` data has `origin: "external"`, `blake3: null` and the mount's global ID in `mount`
+
+#### Scenario: File renamed or moved
+
+- **WHEN** `Trips/a.jpg` is renamed to `b.jpg` and then moved to the folder `Kept`
+- **THEN** the `updated` event carries `old_path: "Trips/a.jpg"`, and the `moved` event `old_path: "Trips/b.jpg"` and the former folder in `old_parent`
+
+### Requirement: Deletion events for every file
+
+When a folder is deleted permanently, its mount is detached or a scan finds it gone, Files SHALL publish `deleted` for every file below it before `deleted` for the folder, so that a subscriber removes what it derived by file ID and not by path.
+
+#### Scenario: Trashed folder deleted for good
+
+- **WHEN** a trashed folder with two files is deleted permanently
+- **THEN** each file gets a `dev.stube.files.file.deleted` event before the folder's `dev.stube.files.folder.deleted`
 
 ### Requirement: Subtree events after trash and restore
 
@@ -123,6 +142,15 @@ Files SHALL contribute a `SnapshotSource` for `dev.stube.files.file` that pages 
 
 - **WHEN** backfill runs for household H1
 - **THEN** no record of household H2 is delivered
+
+### Requirement: The old place stays on the server
+
+`old_path` and `old_parent` SHALL reach server-side subscribers only. Anything that later sends event data to a client SHALL leave them out unless that client may view the old place.
+
+#### Scenario: Move from a private home to a shared space
+
+- **WHEN** member A moves a file from a folder of A's private home to a space member B can view
+- **THEN** nothing B's client receives names the old folder or path
 
 ### Requirement: Folder event data
 

@@ -129,7 +129,10 @@ pub async fn step(
     // Every node below a folder is in the folder's space.
     let account = events::home_account(&mut tx, rows[0].space).await?;
     for row in &rows {
-        let version = versions.get(&row.id).copied().unwrap_or(row.version);
+        // Deleted for good since the batch was read; its `deleted` event is out.
+        let Some(version) = versions.get(&row.id).copied() else {
+            continue;
+        };
         if row.kind == Kind::Folder {
             enqueue_index(ctx, &mut tx, row.id, version).await?;
             continue;
@@ -199,7 +202,6 @@ struct SubtreeRow {
     blob_hash: Option<Vec<u8>>,
     mount: Option<Uuid>,
     content_version: i64,
-    version: i64,
     trashed: bool,
     rel: String,
     written_by: Option<String>,
@@ -232,6 +234,7 @@ impl SubtreeRow {
             version,
             live,
             written_by: self.written_by.clone(),
+            old: None,
         }
     }
 }
@@ -249,7 +252,6 @@ type Row = (
     String,
     Option<Vec<u8>>,
     Option<Uuid>,
-    i64,
     i64,
     bool,
     String,
@@ -278,7 +280,7 @@ async fn batch(
             WHERE s.depth < $2) \
          SELECT n.id, n.kind, n.space_id, n.parent_id, n.name, n.size, n.media_type, \
                 n.modified_at, n.origin, n.blob_hash, n.mount_id, n.content_version, \
-                n.version, s.trashed, s.rel, \
+                s.trashed, s.rel, \
                 n.written_by \
            FROM sub s JOIN m_files.nodes n ON n.id = s.id \
           WHERE n.id > $3 \
@@ -306,7 +308,6 @@ async fn batch(
                 blob_hash,
                 mount,
                 content_version,
-                version,
                 trashed,
                 rel,
                 written_by,
@@ -324,7 +325,6 @@ async fn batch(
                     blob_hash,
                     mount,
                     content_version,
-                    version,
                     trashed,
                     rel,
                     written_by,
