@@ -319,3 +319,12 @@ Settings SHALL list its sections with icons under You, This home and Stube. Belo
 
 - **WHEN** a person opens `/app/system/settings/sessions` in a 390 px window
 - **THEN** Sessions and devices shows with a way back to the list
+
+### Requirement: Settings sections read alike
+
+Each Settings section SHALL have one title and one sentence, group its rows in cards, and put actions that sign out everywhere, leave a household or delete the account last, apart from the rest. Sign-in, step-up, passkey, password and token behaviour SHALL NOT change.
+
+#### Scenario: Leaving a household
+
+- **WHEN** a member opens Settings → Households
+- **THEN** leaving is in its own card after the list and the other actions

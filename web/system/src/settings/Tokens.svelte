@@ -129,7 +129,7 @@
     });
 </script>
 
-<section aria-labelledby="tokens-heading">
+<section class="card" aria-labelledby="tokens-heading">
   <h3 id="tokens-heading" class="type-heading">Access tokens</h3>
   <p class="type-meta muted">
     Scripts and tools use a token to call the Stube API as you, in this

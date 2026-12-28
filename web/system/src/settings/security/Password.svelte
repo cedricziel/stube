@@ -53,7 +53,7 @@
   }
 </script>
 
-<section aria-labelledby="password-heading">
+<section class="card" aria-labelledby="password-heading">
   <h3 id="password-heading" class="type-heading">Password and authenticator</h3>
   <p class="muted">
     A password always comes with a code from an authenticator app. Setting one
