@@ -367,3 +367,25 @@ async fn whoever_may_edit_the_folder_gets_ahead_and_a_viewer_does_not() {
     assert_eq!(w.caption(shared.asset).await.as_deref(), Some("An editor"));
     w.f.stop().await;
 }
+
+/// After a restore, new files start at the version floor, far above 1.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raised_version_floor_does_not_put_an_upload_link_ahead() {
+    let w = World::new().await;
+    let mut admin = sqlx::PgConnection::connect(w.f.admin_url()).await.unwrap();
+    sqlx::query("SELECT setval('core.version_floor', 1700000000000000)")
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    let album = w.album().await;
+    w.dav(&album, "IMG_1.HEIC.xmp", xmp(OURS, true).as_bytes());
+    w.submit(&album, "IMG_1.xmp", &xmp(THEIRS, false));
+    assert_eq!(w.caption(album.asset).await.as_deref(), Some(OURS));
+    let version: i64 =
+        sqlx::query_scalar("SELECT content_version FROM m_files.nodes WHERE name = 'IMG_1.xmp'")
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+    assert!(version > 1, "the floor did not apply: {version}");
+    w.f.stop().await;
+}

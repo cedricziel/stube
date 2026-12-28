@@ -40,10 +40,10 @@ use uuid::Uuid;
 macro_rules! shown {
     () => {
         "(SELECT id, file_id, space_id, owner_account, content_version, saved_at, saved_by, \
-            replaced_at, size, media_type, blob_hash FROM m_files.note_versions \
+            replaced_at, size, media_type, blob_hash, written_by FROM m_files.note_versions \
           UNION ALL \
           SELECT file_id, file_id, NULL::uuid, account_id, content_version, NULL::timestamptz, \
-            NULL::uuid, replaced_at, size, media_type, blob_hash FROM m_files.previous_versions) v \
+            NULL::uuid, replaced_at, size, media_type, blob_hash, written_by FROM m_files.previous_versions) v \
          WHERE v.file_id = $1 AND (v.owner_account = $2 \
            OR (v.owner_account IS NULL AND v.space_id = $3))"
     };
@@ -435,20 +435,25 @@ async fn swap(
         return Err(stale());
     }
     crate::dav::locks::check_rest_lock(tx, p, id).await?;
-    let (source, bytes, size, media_type): (Uuid, Vec<u8>, i64, Option<String>) =
-        sqlx::query_as(concat!(
-            "SELECT v.id, v.blob_hash, v.size, v.media_type FROM ",
-            shown!(),
-            " AND v.content_version = $4"
-        ))
-        .bind(id)
-        .bind(access.account)
-        .bind(access.space)
-        .bind(selection.version)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?
-        .ok_or_else(stale)?;
+    let (source, bytes, size, media_type, writer): (
+        Uuid,
+        Vec<u8>,
+        i64,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(concat!(
+        "SELECT v.id, v.blob_hash, v.size, v.media_type, v.written_by FROM ",
+        shown!(),
+        " AND v.content_version = $4"
+    ))
+    .bind(id)
+    .bind(access.account)
+    .bind(access.space)
+    .bind(selection.version)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?
+    .ok_or_else(stale)?;
     let hash = crate::uploads::blake3_of(&bytes).ok_or_else(missing)?;
     let file = crate::uploads::writable_file(ctx, tx, p, id).await?;
     let previous = file.previous.as_ref().ok_or_else(missing)?;
@@ -485,10 +490,11 @@ async fn swap(
     )
     .await?;
     authz.write(tx, p, &[], &[key]).await?;
-    sqlx::query("UPDATE m_files.nodes SET size=$2,media_type=$3 WHERE id=$1")
+    sqlx::query("UPDATE m_files.nodes SET size=$2,media_type=$3,written_by=$4 WHERE id=$1")
         .bind(id)
         .bind(size)
         .bind(media_type)
+        .bind(writer)
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;

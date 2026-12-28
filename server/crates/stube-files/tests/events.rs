@@ -801,17 +801,22 @@ async fn home_file_event_names_its_account() {
     );
 }
 
-/// A creator or replaced content proves that an account wrote it; an upload link leaves
-/// neither. The snapshot and the events of a restored folder say the same.
+/// The writer is the stored one. Neither the version, which starts above 1 after a restore,
+/// nor the creator says who wrote the content.
 #[tokio::test]
-async fn file_data_says_whether_an_account_wrote_the_content() {
+async fn file_data_says_who_wrote_the_content() {
     let world = World::new().await;
     let folder = world.folder(world.root, "Photos").await;
+    let link = format!("stube:core:link:{}", Uuid::now_v7());
+    let account = format!(
+        "stube:core:account:{}",
+        world.alice.account_id().unwrap().uuid()
+    );
     let mut expected = std::collections::BTreeMap::new();
-    for (name, creator, content_version, by_account) in [
-        ("account.xmp", true, 1_i64, true),
-        ("link.xmp", false, 1, false),
-        ("rewritten.xmp", false, 2, true),
+    for (name, writer) in [
+        ("account.xmp", Some(&account)),
+        ("link.xmp", Some(&link)),
+        ("unknown.xmp", None),
     ] {
         let hash = world
             .storage
@@ -820,28 +825,34 @@ async fn file_data_says_whether_an_account_wrote_the_content() {
         let id = world.upload_with(name, &hash, folder).await;
         let mut tx = begin(world.db.db(), world.household).await;
         sqlx::query(
-            "UPDATE m_files.nodes SET content_version = $2, \
-                    created_by = CASE WHEN $3 THEN created_by END WHERE id = $1",
+            "UPDATE m_files.nodes SET written_by = $2, content_version = 1700000000000001 \
+              WHERE id = $1",
         )
         .bind(id)
-        .bind(content_version)
-        .bind(creator)
+        .bind(writer)
         .execute(tx.conn())
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        expected.insert(name.to_owned(), by_account);
+        expected.insert(name.to_owned(), writer.cloned());
     }
     let said = |data: Vec<Value>| {
         data.iter()
             .map(|data| {
                 (
                     data["name"].as_str().unwrap().to_owned(),
-                    data["by_account"].as_bool().unwrap(),
+                    data["written_by"].as_str().map(str::to_owned),
                 )
             })
             .collect::<std::collections::BTreeMap<_, _>>()
     };
+    let created = said(world.data(FILE_CREATED));
+    assert!(
+        created
+            .values()
+            .all(|writer| writer.as_ref() == Some(&account)),
+        "{created:?}"
+    );
 
     let snapshot = world.snapshot().await;
     assert_eq!(

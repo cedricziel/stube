@@ -59,7 +59,7 @@ Accepted files (by `data.media_type`, falling back to the extension when the typ
 | video    | `video/mp4`, `video/quicktime`, `video/x-matroska`, `video/webm`, `video/3gpp`, `video/x-msvideo`                                                 |
 | sidecar  | `application/rdf+xml` or extension `.xmp`                                                                                                        |
 
-Event data is Files' (`id, space, parent, name, path, media_type, size, modified_at, origin, blake3, mount, content_version, live, changed, by_account`; folder events `id, space, parent, name, path, old_path, old_parent`). Handling is idempotent by `(file_id, content_version)`; the subscriber is at-least-once:
+Event data is Files' (`id, space, parent, name, path, media_type, size, modified_at, origin, blake3, mount, content_version, live, changed, written_by`; folder events `id, space, parent, name, path, old_path, old_parent`). Handling is idempotent by `(file_id, content_version)`; the subscriber is at-least-once:
 
 | event                                   | effect                                                                                                                                                                                                                                                                   |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
