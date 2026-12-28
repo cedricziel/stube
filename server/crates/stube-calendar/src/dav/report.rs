@@ -1,7 +1,5 @@
 //! Whole-event multiget, and collection queries for all events or a time range.
-use super::{
-    CAL, COLLECTION, Response, Status, Store, calendar_error, entry, properties, resource, xml,
-};
+use super::{CAL, Folder, Response, Status, Store, calendar_error, entry, properties, xml};
 use crate::occurrences::budget;
 use futures_util::TryStreamExt as _;
 use quick_xml::{
@@ -42,7 +40,7 @@ struct Request {
 
 const MAX_PATHS: usize = 200;
 
-fn parse(body: &[u8]) -> Result<Request, Refused> {
+fn parse(folder: Folder, body: &[u8]) -> Result<Request, Refused> {
     use Refused::{Filter, Unreadable};
     let mut reader = NsReader::from_reader(body);
     reader.config_mut().expand_empty_elements = true;
@@ -122,7 +120,7 @@ fn parse(body: &[u8]) -> Result<Request, Refused> {
             }
             Event::End(_) => {
                 if stack.pop().ok_or(Unreadable)? == Node::Href {
-                    paths.push(resource(&href).ok_or(Unreadable)?.to_owned());
+                    paths.push(folder.name(&href).ok_or(Unreadable)?.to_owned());
                     href.clear();
                 }
             }
@@ -148,29 +146,43 @@ fn parse(body: &[u8]) -> Result<Request, Refused> {
 
 /// The names of the events with a day in the window. An event that cannot be read, or that
 /// the budget does not reach, is included: a phone must not lose it.
-async fn in_range(store: &mut Store, window: &Window) -> Result<Vec<String>, Status> {
-    let place = store.shared().map_err(|e| e.status())?;
+async fn in_range(
+    store: &mut Store,
+    folder: Folder,
+    window: &Window,
+) -> Result<Vec<String>, Status> {
     let scan = store
-        .scan(&[place], window, budget(), |event, window, budget| {
-            let on =
-                occurrences(&event.payload, window, budget).is_none_or(|days| !days.is_empty());
-            on.then_some(event.id).into_iter().collect()
-        })
+        .scan(
+            &[folder.place],
+            window,
+            budget(),
+            |event, window, budget| {
+                let on =
+                    occurrences(&event.payload, window, budget).is_none_or(|days| !days.is_empty());
+                on.then_some(event.id).into_iter().collect()
+            },
+        )
         .await
         .map_err(|e| e.status())?;
     sqlx::query_scalar(
-        "SELECT href FROM events WHERE household_id=$1 AND calendar_id IS NULL AND (id = ANY($2) OR id > $3)",
+        "SELECT href FROM events WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $4
+           AND (id = ANY($2) OR id > $3)",
     )
     .bind(store.tx.household().uuid())
     .bind(scan.found)
     .bind(scan.stopped_after)
+    .bind(folder.place.column())
     .fetch_all(store.tx.conn())
     .await
     .map_err(|_| Status::INTERNAL_SERVER_ERROR)
 }
 
-pub(super) async fn report(store: &mut Store, body: &[u8]) -> Result<Response, Status> {
-    let request = match parse(body) {
+pub(super) async fn report(
+    store: &mut Store,
+    folder: Folder,
+    body: &[u8],
+) -> Result<Response, Status> {
+    let request = match parse(folder, body) {
         Ok(request) => request,
         Err(Refused::Filter) => return Ok(calendar_error("<C:supported-filter/>")),
         Err(Refused::Unreadable) => return Err(Status::BAD_REQUEST),
@@ -179,7 +191,7 @@ pub(super) async fn report(store: &mut Store, body: &[u8]) -> Result<Response, S
     // A name that a multiget asks for gets an answer, also when nothing is there.
     let answer_missing = request.names.is_some();
     let requested = match (request.names, request.range) {
-        (None, Some(window)) => Some(in_range(store, &window).await?),
+        (None, Some(window)) => Some(in_range(store, folder, &window).await?),
         (names, _) => names,
     };
     let data = PropName::new(CAL, "calendar-data");
@@ -187,16 +199,19 @@ pub(super) async fn report(store: &mut Store, body: &[u8]) -> Result<Response, S
     // One snapshot for the whole report. Omit payloads on ETag-only refreshes.
     let mut rows = sqlx::query_as::<_, (String, Option<uuid::Uuid>, Option<String>)>(
         "WITH selected AS (
-          SELECT href FROM events WHERE household_id=$1 AND calendar_id IS NULL AND $2::text[] IS NULL
+          SELECT href FROM events
+          WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $4 AND $2::text[] IS NULL
           UNION ALL SELECT unnest($2::text[])
         )
         SELECT s.href,e.etag,CASE WHEN $3 THEN e.payload END FROM selected s
-        LEFT JOIN events e ON e.household_id=$1 AND e.calendar_id IS NULL AND e.href=s.href
+        LEFT JOIN events e ON e.household_id=$1 AND e.calendar_id IS NOT DISTINCT FROM $4
+          AND e.href=s.href
         ORDER BY s.href LIMIT 2001",
     )
     .bind(store.tx.household().uuid())
     .bind(requested)
     .bind(include)
+    .bind(folder.place.column())
     .fetch(store.tx.conn());
     let mut result = Multistatus::new();
     let mut remaining = 8_usize << 20;
@@ -208,7 +223,7 @@ pub(super) async fn report(store: &mut Store, body: &[u8]) -> Result<Response, S
         if result.responses().len() >= 2000 {
             return Err(Status::INSUFFICIENT_STORAGE);
         }
-        let path = format!("{COLLECTION}{href}");
+        let path = format!("{}{href}", folder.path);
         if let Some(tag) = tag {
             let mut props = properties(tag);
             if let Some(source) = source {

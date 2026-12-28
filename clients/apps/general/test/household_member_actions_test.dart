@@ -84,6 +84,10 @@ void main() {
       find.textContaining('app passwords and access tokens for it are deleted'),
       findsOneWidget,
     );
+    expect(
+      find.textContaining('private calendar is deleted after 30 days'),
+      findsOneWidget,
+    );
     await tap(tester, find.text('Cancel'));
     expect(server.removals, isEmpty);
     await tap(tester, remove('Sam Reed'));
@@ -181,6 +185,10 @@ void main() {
     await tap(tester, leave());
     expect(find.text('Leave Flat?'), findsOneWidget);
     expect(find.textContaining('signs you out'), findsOneWidget);
+    expect(
+      find.textContaining('private calendar is deleted after 30 days'),
+      findsOneWidget,
+    );
     await tap(tester, find.text('Cancel'));
     expect(server.removals, isEmpty);
     await tap(tester, leave());
@@ -231,7 +239,9 @@ void main() {
     await open(tester);
     await tap(tester, leave());
     // The retried request finds the sign-in ended; the token refresh needs real time.
-    await tester.tap(find.widgetWithText(FilledButton, 'Leave household'));
+    final confirm = find.widgetWithText(FilledButton, 'Leave household');
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
     await settle(tester, done: () => sessionEnded > 0);
     expect(sessionEnded, 1);
     expect(left, 0);

@@ -19,6 +19,8 @@ use household::{MARCH, callers, demote, enable, enabled, occurrences, shared_id}
 use parity::{Fixture, Reply};
 use phone::Phone;
 use serde_json::{Value, json};
+use std::sync::Arc;
+use stube_identity::{clock::SystemClock, tokens::app_passwords::AppPasswords};
 use stube_sdk::{AccountId, GlobalId, db::sqlx, events::NewEvent};
 use uuid::Uuid;
 
@@ -667,5 +669,197 @@ async fn guest_keeps_their_private_calendar_only() {
     publish(&f, "membership.updated", anna.account).await;
     assert_eq!(anna.calendars(&f), [shared, private]);
     assert_eq!(anna.text(&f, &mine).status, 200);
+    f.stop().await;
+}
+
+const HOME: &str = "/dav/calendar/";
+const PRIVATE: &str = "/dav/calendar/private/";
+const ICAL: (&str, &str) = ("Content-Type", "text/calendar");
+const NEW: [(&str, &str); 2] = [("If-None-Match", "*"), ICAL];
+const PROPS: &str = r#"xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop>"#;
+
+/// A phone's three ways to ask for events: by name, all, and by time.
+fn reports(path: &str) -> [String; 3] {
+    let query = |range: &str| {
+        format!(
+            r#"<C:calendar-query {PROPS}<C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">{range}</C:comp-filter></C:comp-filter></C:filter></C:calendar-query>"#
+        )
+    };
+    [
+        format!("<C:calendar-multiget {PROPS}<D:href>{path}</D:href></C:calendar-multiget>"),
+        query(""),
+        query(r#"<C:time-range start="20270301T000000Z" end="20270401T000000Z"/>"#),
+    ]
+}
+
+/// The addresses of the calendars that a phone finds under the account's home.
+fn found(phone: &Phone) -> Vec<&'static str> {
+    let home = phone.send("PROPFIND", HOME, &[("Depth", "1")], "");
+    assert_eq!(home.status, 207, "{}", home.text);
+    [(COLLECTION, "Household"), (PRIVATE, "Private")]
+        .into_iter()
+        .filter(|(path, name)| {
+            let listed = home.text.contains(&format!("<D:href>{path}</D:href>"));
+            let named = home
+                .text
+                .contains(&format!("<D:displayname>{name}</D:displayname>"));
+            assert_eq!(listed, named, "{}", home.text);
+            listed
+        })
+        .map(|(path, _)| path)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_finds_both_calendars() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let phone = &anna.phone;
+    assert_eq!(found(phone), [COLLECTION, PRIVATE]);
+
+    let source = PICKUP.replace("Practice pickup", SECRET);
+    let mine = format!("{PRIVATE}pickup.ics");
+    let ours = format!("{COLLECTION}pickup.ics");
+    let made = phone.send("PUT", &mine, &NEW, &source);
+    assert_eq!(made.status, 201, "{}", made.text);
+    // The same name and UID are free in the other calendar.
+    assert_eq!(phone.send("PUT", &ours, &NEW, PICKUP).status, 201);
+
+    let [_, private] = anna.calendars(&f);
+    let days = occurrences(&f, &anna.callers, &MARCH);
+    let items = days.body["items"].as_array().unwrap();
+    let own = items.iter().find(|item| item["title"] == SECRET).unwrap();
+    assert_eq!(own["calendar"], private);
+
+    for (collection, path, stored, other) in [
+        (PRIVATE, &mine, &source, "Practice pickup"),
+        (COLLECTION, &ours, &PICKUP.to_owned(), SECRET),
+    ] {
+        assert_eq!(phone.send("GET", path, &[], "").text, *stored);
+        let listing = phone.send("PROPFIND", collection, &[("Depth", "1")], "");
+        assert_eq!(listing.text.matches("pickup.ics").count(), 1);
+        assert!(listing.text.contains(path), "{}", listing.text);
+        for body in reports(path) {
+            let report = phone.send("REPORT", collection, &[("Depth", "1")], &body);
+            assert_eq!(report.status, 207, "{}", report.text);
+            assert_eq!(report.text.matches("pickup.ics").count(), 1);
+            assert!(report.text.contains(path), "{}", report.text);
+            assert!(!report.text.contains(other), "{}", report.text);
+        }
+        let [named, ..] = reports(if collection == PRIVATE { &ours } else { &mine });
+        assert_eq!(phone.send("REPORT", collection, &[], &named).status, 400);
+        // Names the event with this UID in the same calendar.
+        let twice = phone.send("PUT", &format!("{collection}twice.ics"), &NEW, stored);
+        assert_eq!(twice.status, 403);
+        assert!(twice.text.contains(&format!("<D:href>{path}</D:href>")));
+        assert_eq!(phone.send("DELETE", collection, &[], "").status, 403);
+    }
+    let edit = [("If-Match", made.headers["etag"].as_str()), ICAL];
+    let moved = source.replace("Clinic", "Late clinic");
+    let saved = phone.send("PUT", &mine, &edit, &moved);
+    assert_eq!(saved.status, 204, "{}", saved.text);
+    assert_eq!(phone.send("GET", &ours, &[], "").text, PICKUP);
+    let tag = [("If-Match", saved.headers["etag"].as_str())];
+    assert_eq!(phone.send("DELETE", &mine, &tag, "").status, 204);
+    assert_eq!(phone.send("GET", &mine, &[], "").status, 404);
+    assert_eq!(phone.send("GET", &ours, &[], "").status, 200);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_address_shows_each_member_their_own() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let owner = Person::new(&f, f.account).await;
+    let admin = Person::new(&f, f.new_member().await).await;
+    let guest = Person::new(&f, f.new_member().await).await;
+    let source = PICKUP.replace("Practice pickup", SECRET);
+    let path = format!("{PRIVATE}pickup.ics");
+    let made = anna.phone.send("PUT", &path, &NEW, &source);
+    assert_eq!(made.status, 201);
+    let tag = made.headers["etag"].as_str();
+    role(&f, owner.account, "owner").await;
+    role(&f, admin.account, "admin").await;
+    set_role(&f, guest.account, "guest").await;
+
+    let unknown = format!("{PRIVATE}unknown.ics");
+    for other in [&owner, &admin, &guest] {
+        let phone = &other.phone;
+        for (method, headers, status) in [
+            ("GET", vec![], 404),
+            ("HEAD", vec![], 404),
+            ("PROPFIND", vec![("Depth", "0")], 404),
+            ("PUT", vec![("If-Match", tag), ICAL], 412),
+            ("DELETE", vec![("If-Match", tag)], 404),
+        ] {
+            let body = if method == "PUT" { PICKUP } else { "" };
+            let taken = phone.send(method, &path, &headers, body);
+            let free = phone.send(method, &unknown, &headers, body);
+            assert_eq!(shape(&taken, "-"), shape(&free, "-"), "{method}");
+            assert_eq!(taken.status, status, "{method}");
+        }
+        let listing = phone.send("PROPFIND", PRIVATE, &[("Depth", "1")], "");
+        assert!(!listing.text.contains(".ics"), "{}", listing.text);
+        for body in reports(&path) {
+            let report = phone.send("REPORT", PRIVATE, &[("Depth", "1")], &body);
+            assert_eq!(report.status, 207, "{}", report.text);
+            assert!(!report.text.contains("getetag"), "{}", report.text);
+            assert!(!report.text.contains(SECRET), "{}", report.text);
+        }
+        // Nothing says that somebody else has this name and UID.
+        assert_eq!(phone.send("PUT", &path, &NEW, PICKUP).status, 201);
+        assert_eq!(phone.send("GET", &path, &[], "").text, PICKUP);
+    }
+    assert_eq!(found(&guest.phone), [PRIVATE]);
+    assert_eq!(anna.phone.send("GET", &path, &[], "").text, source);
+
+    demote(&f, guest.account).await;
+    for path in [HOME, PRIVATE, &path, &unknown, COLLECTION] {
+        let denied = guest.phone.send("PROPFIND", path, &[("Depth", "1")], "");
+        assert_eq!(denied.status, 403, "{}", denied.text);
+        assert_eq!(denied.text, "");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoked_password_opens_neither_calendar() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let path = format!("{PRIVATE}pickup.ics");
+    assert_eq!(anna.phone.send("PUT", &path, &NEW, PICKUP).status, 201);
+    let passwords = AppPasswords::new(f.db().clone(), Arc::new(SystemClock));
+    for password in passwords.list(anna.account).await.unwrap() {
+        passwords.revoke(anna.account, password.id).await.unwrap();
+    }
+    for path in [HOME, COLLECTION, PRIVATE, &path] {
+        let denied = anna.phone.send("PROPFIND", path, &[("Depth", "1")], "");
+        assert_eq!(denied.status, 401);
+        assert!(!denied.text.contains(PRIVATE));
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn household_calendar_keeps_its_address() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let path = format!("{COLLECTION}pickup.ics");
+    let made = phone.send("PUT", &path, &NEW, PICKUP);
+    let before = phone.send("PROPFIND", COLLECTION, &[("Depth", "1")], "");
+    let [_, private] = anna.calendars(&f);
+    anna.create(&f, &private, SECRET);
+
+    let after = phone.send("PROPFIND", COLLECTION, &[("Depth", "1")], "");
+    assert_eq!(after.text, before.text);
+    assert!(
+        after
+            .text
+            .contains("<D:displayname>Household</D:displayname>")
+    );
+    assert!(after.text.contains(made.headers["etag"].trim_matches('"')));
+    let tag = [("If-None-Match", made.headers["etag"].as_str())];
+    assert_eq!(phone.send("GET", &path, &tag, "").status, 304);
     f.stop().await;
 }

@@ -1,6 +1,6 @@
-//! `CalDAV` discovery and household collection properties.
+//! `CalDAV` discovery, and the calendars as collections of files.
 mod report;
-use crate::Store;
+use crate::{Store, calendars::Place};
 use stube_sdk::{ETag, IfMatch, IfNoneMatch, db::sqlx};
 use uuid::Uuid;
 const ICAL: &str = "text/calendar; charset=utf-8";
@@ -20,8 +20,46 @@ use stube_sdk::{CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem, Proto
 
 const HOME: &str = "/dav/calendar/";
 const ME: &str = "/dav/calendar/me/";
-const COLLECTION: &str = "/dav/calendar/household/";
+const HOUSEHOLD: &str = "/dav/calendar/household/";
+/// Everyone's own calendar has this address. Whose it is depends on who asks.
+const PRIVATE: &str = "/dav/calendar/private/";
 const CAL: &str = "urn:ietf:params:xml:ns:caldav";
+
+/// A calendar that the caller may use, at its address.
+#[derive(Clone, Copy)]
+struct Folder {
+    place: Place,
+    path: &'static str,
+}
+
+impl Folder {
+    /// The calendar that `path` is in. `None` for the pages above the calendars.
+    fn of(store: &Store, path: &str) -> Result<Option<Self>, Status> {
+        let (path, place) = if path.starts_with(HOUSEHOLD) {
+            (HOUSEHOLD, store.shared)
+        } else if path.starts_with(PRIVATE) {
+            (PRIVATE, store.private)
+        } else {
+            return Ok(None);
+        };
+        let place = place.ok_or(Status::FORBIDDEN)?;
+        Ok(Some(Self { place, path }))
+    }
+
+    /// The name of an event in this calendar.
+    fn name(self, path: &str) -> Option<&str> {
+        let name = path.strip_prefix(self.path)?;
+        (name.len() <= 255
+            && name.len() > 4
+            && std::path::Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("ics"))
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b)))
+        .then_some(name)
+    }
+}
 
 pub(super) fn routes() -> [ProtocolSpec; 2] {
     [
@@ -55,9 +93,10 @@ async fn handle(
         Ok(s) => s,
         Err(e) => return e.status().into_response(),
     };
-    if uri.path().starts_with(COLLECTION) && store.shared.is_none() {
-        return Status::FORBIDDEN.into_response();
-    }
+    let folder = match Folder::of(&store, uri.path()) {
+        Ok(folder) => folder,
+        Err(status) => return status.into_response(),
+    };
     let result = match method.as_str() {
         "OPTIONS" => Ok((
             Status::NO_CONTENT,
@@ -67,13 +106,17 @@ async fn handle(
             ],
         )
             .into_response()),
-        "PROPFIND" => find(&mut store, uri.path(), &headers, &bytes).await,
-        "REPORT" if uri.path() == COLLECTION => report::report(&mut store, &bytes).await,
-        "PUT" => upload(&mut store, uri.path(), &headers, matching, &bytes).await,
-        "DELETE" => remove(&mut store, uri.path(), &headers, matching).await,
+        "PROPFIND" => find(&mut store, folder, uri.path(), &headers, &bytes).await,
+        "REPORT" => match folder.filter(|folder| folder.path == uri.path()) {
+            Some(folder) => report::report(&mut store, folder, &bytes).await,
+            None => Err(Status::METHOD_NOT_ALLOWED),
+        },
+        "PUT" => upload(&mut store, folder, uri.path(), &headers, matching, &bytes).await,
+        "DELETE" => remove(&mut store, folder, uri.path(), &headers, matching).await,
         "GET" | "HEAD" => {
             download(
                 &mut store,
+                folder,
                 uri.path(),
                 method == Method::HEAD,
                 matching,
@@ -102,11 +145,10 @@ fn xml(result: &Multistatus) -> Response {
 }
 
 fn collection(path: &str) -> Vec<Property> {
+    let calendar = r#"<D:collection/><C:calendar xmlns:C="urn:ietf:params:xml:ns:caldav"/>"#;
     let (label, kind) = match path {
-        COLLECTION => (
-            "Household",
-            r#"<D:collection/><C:calendar xmlns:C="urn:ietf:params:xml:ns:caldav"/>"#,
-        ),
+        HOUSEHOLD => ("Household", calendar),
+        PRIVATE => ("Private", calendar),
         ME => ("Me", "<D:principal/>"),
         _ => ("Calendar", "<D:collection/>"),
     };
@@ -126,7 +168,7 @@ fn collection(path: &str) -> Vec<Property> {
             format!("<D:href>{HOME}</D:href>"),
         ),
     ];
-    if path == COLLECTION {
+    if matches!(path, HOUSEHOLD | PRIVATE) {
         props.push(Property::xml(PropName::dav("supported-report-set"),
         ["calendar-query","calendar-multiget"].map(|name|format!(r#"<D:supported-report><D:report><C:{name} xmlns:C="{CAL}"/></D:report></D:supported-report>"#)).join("")));
 
@@ -172,6 +214,7 @@ fn entry(path: &str, mut props: Vec<Property>, mode: &PropFindMode) -> Entry {
 
 async fn find(
     store: &mut Store,
+    folder: Option<Folder>,
     path: &str,
     headers: &HeaderMap,
     body: &[u8],
@@ -187,39 +230,33 @@ async fn find(
         return Err(Status::PAYLOAD_TOO_LARGE);
     }
     let mut result = Multistatus::new();
-    if matches!(path, HOME | ME | COLLECTION) {
+    if matches!(path, HOME | ME | HOUSEHOLD | PRIVATE) {
         result.push(entry(path, collection(path), &mode));
     } else {
-        let name = resource(path).ok_or(Status::NOT_FOUND)?;
-        let (_, tag, _) = store.lookup(name).await?.ok_or(Status::NOT_FOUND)?;
+        let (folder, name) = resource(folder, path)?;
+        let (_, tag, _) = store.lookup(folder, name).await?.ok_or(Status::NOT_FOUND)?;
         result.push(entry(path, properties(tag), &mode));
     }
-    if depth == Depth::One && path == COLLECTION {
-        for (href, tag) in store.listing().await? {
-            result.push(entry(
-                &format!("{COLLECTION}{href}"),
-                properties(tag),
-                &mode,
-            ));
+    if let Some(folder) = folder.filter(|folder| depth == Depth::One && folder.path == path) {
+        for (href, tag) in store.listing(folder).await? {
+            let path = format!("{path}{href}");
+            result.push(entry(&path, properties(tag), &mode));
         }
     }
-    if depth == Depth::One && path == HOME && store.shared.is_some() {
-        result.push(entry(COLLECTION, collection(COLLECTION), &mode));
+    if depth == Depth::One && path == HOME {
+        for (path, place) in [(HOUSEHOLD, store.shared), (PRIVATE, store.private)] {
+            if place.is_some() {
+                result.push(entry(path, collection(path), &mode));
+            }
+        }
     }
     Ok(xml(&result))
 }
 
-fn resource(path: &str) -> Option<&str> {
-    let name = path.strip_prefix(COLLECTION)?;
-    (name.len() <= 255
-        && name.len() > 4
-        && std::path::Path::new(name)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("ics"))
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b)))
-    .then_some(name)
+fn resource(folder: Option<Folder>, path: &str) -> Result<(Folder, &str), Status> {
+    folder
+        .and_then(|folder| Some((folder, folder.name(path)?)))
+        .ok_or(Status::NOT_FOUND)
 }
 
 fn properties(tag: Uuid) -> Vec<Property> {
@@ -231,22 +268,30 @@ fn properties(tag: Uuid) -> Vec<Property> {
 }
 
 impl Store {
-    async fn lookup(&mut self, href: &str) -> Result<Option<(Uuid, Uuid, String)>, Status> {
+    async fn lookup(
+        &mut self,
+        folder: Folder,
+        href: &str,
+    ) -> Result<Option<(Uuid, Uuid, String)>, Status> {
         sqlx::query_as(
             "SELECT id,etag,payload FROM events
-             WHERE household_id=$1 AND calendar_id IS NULL AND href=$2",
+             WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2 AND href=$3",
         )
         .bind(self.tx.household().uuid())
+        .bind(folder.place.column())
         .bind(href)
         .fetch_optional(self.tx.conn())
         .await
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)
     }
-    async fn listing(&mut self) -> Result<Vec<(String, Uuid)>, Status> {
+    async fn listing(&mut self, folder: Folder) -> Result<Vec<(String, Uuid)>, Status> {
         let rows = sqlx::query_as(
-            "SELECT href,etag FROM events WHERE household_id=$1 AND calendar_id IS NULL ORDER BY href LIMIT 2001",
+            "SELECT href,etag FROM events
+             WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2
+             ORDER BY href LIMIT 2001",
         )
         .bind(self.tx.household().uuid())
+        .bind(folder.place.column())
         .fetch_all(self.tx.conn())
         .await
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
@@ -259,13 +304,14 @@ impl Store {
 
 async fn download(
     store: &mut Store,
+    folder: Option<Folder>,
     path: &str,
     head: bool,
     matching: IfMatch,
     none: IfNoneMatch,
 ) -> Result<Response, Status> {
-    let href = resource(path).ok_or(Status::NOT_FOUND)?;
-    let (_, tag, source) = store.lookup(href).await?.ok_or(Status::NOT_FOUND)?;
+    let (folder, href) = resource(folder, path)?;
+    let (_, tag, source) = store.lookup(folder, href).await?.ok_or(Status::NOT_FOUND)?;
     let tag = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
     matching.check(&tag).map_err(|e| e.status())?;
     if let Err(unchanged) = none.check(&tag) {
@@ -282,13 +328,14 @@ async fn download(
 
 async fn upload(
     store: &mut Store,
+    folder: Option<Folder>,
     path: &str,
     headers: &HeaderMap,
     matching: IfMatch,
     bytes: &[u8],
 ) -> Result<Response, Status> {
     use http::header::{IF_MATCH, IF_NONE_MATCH};
-    let href = resource(path).ok_or(Status::NOT_FOUND)?;
+    let (folder, href) = resource(folder, path)?;
     let media = headers
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -311,7 +358,7 @@ async fn upload(
         }
         (Some(v), None) if ETag::parse(v).is_some() && edits.next().is_none() => {
             let (id, tag, _) = store
-                .lookup(href)
+                .lookup(folder, href)
                 .await?
                 .ok_or(Status::PRECONDITION_FAILED)?;
             let current = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
@@ -321,7 +368,7 @@ async fn upload(
         _ => return Err(Status::PRECONDITION_REQUIRED),
     };
     let source = std::str::from_utf8(bytes).map_err(|_| Status::BAD_REQUEST)?;
-    let place = store.shared().map_err(|e| e.status())?;
+    let place = folder.place;
     match store.put_named(place, id, href, expected, source).await {
         Ok(tag) => {
             let tag = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
@@ -341,15 +388,20 @@ async fn upload(
             } else {
                 let event =
                     stube_ical::Resource::parse(source).ok_or(Status::INTERNAL_SERVER_ERROR)?;
-                sqlx::query_scalar("SELECT href FROM events WHERE household_id=$1 AND calendar_id IS NULL AND uid=$2")
-                    .bind(store.tx.household().uuid())
-                    .bind(event.uid())
-                    .fetch_one(store.tx.conn())
-                    .await
-                    .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
+                sqlx::query_scalar(
+                    "SELECT href FROM events
+                     WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2 AND uid=$3",
+                )
+                .bind(store.tx.household().uuid())
+                .bind(place.column())
+                .bind(event.uid())
+                .fetch_one(store.tx.conn())
+                .await
+                .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
             };
             Ok(calendar_error(&format!(
-                "<C:no-uid-conflict><D:href>{COLLECTION}{name}</D:href></C:no-uid-conflict>"
+                "<C:no-uid-conflict><D:href>{}{name}</D:href></C:no-uid-conflict>",
+                folder.path
             )))
         }
         Err(e) => Err(e.status()),
@@ -358,21 +410,22 @@ async fn upload(
 
 async fn remove(
     store: &mut Store,
+    folder: Option<Folder>,
     path: &str,
     headers: &HeaderMap,
     matching: IfMatch,
 ) -> Result<Response, Status> {
-    if matches!(path, HOME | ME | COLLECTION) {
+    if matches!(path, HOME | ME | HOUSEHOLD | PRIVATE) {
         return Err(Status::FORBIDDEN);
     }
-    let href = resource(path).ok_or(Status::NOT_FOUND)?;
+    let (folder, href) = resource(folder, path)?;
     let mut tags = headers.get_all(http::header::IF_MATCH).iter();
     if tags.next().and_then(ETag::parse).is_none() || tags.next().is_some() {
         return Err(Status::PRECONDITION_REQUIRED);
     }
     // A phone that repeats a deletion after a lost answer learns that nothing is left.
     let missing = store.refusal(Problem::core(CoreProblem::NotFound)).status();
-    let (id, tag, _) = store.lookup(href).await?.ok_or(missing)?;
+    let (id, tag, _) = store.lookup(folder, href).await?.ok_or(missing)?;
     let current = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
     matching.check(&current).map_err(|e| e.status())?;
     store.delete(id, tag).await.map_err(|e| e.status())?;

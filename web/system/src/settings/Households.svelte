@@ -221,6 +221,10 @@
     ? "You lose access to its content at once, and Stube switches you to another household."
     : "You lose access to its content at once. It is your only household, so you are signed out."}
 >
+  <p>
+    Unless you join again, your private calendar is deleted after 30 days.
+    Nobody can read it until then.
+  </p>
   {#if refusal}
     <p class="error" role="alert">{refusal}</p>
   {/if}
