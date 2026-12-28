@@ -2,6 +2,56 @@ import { mount, unmount } from "svelte";
 import { expect, it, vi } from "vitest";
 import GuestPage from "../../src/GuestPage.svelte";
 
+type Send = (
+  path: string,
+  init: RequestInit,
+  progress: (loaded: number) => void,
+) => Response | Promise<Response>;
+
+/** Stands in for the network: the page redeems with `fetch` and uploads with XHR. */
+function network(send: Send) {
+  vi.stubGlobal("fetch", (path: string, init: RequestInit) =>
+    Promise.resolve(send(path, init, () => undefined)),
+  );
+  vi.stubGlobal(
+    "XMLHttpRequest",
+    class {
+      upload: { onprogress?: (event: { loaded: number }) => void } = {};
+      status = 0;
+      onload?: () => void;
+      onerror?: () => void;
+      #url = "";
+      #headers: Record<string, string> = {};
+      #answer?: Response;
+      open(_method: string, url: string) {
+        this.#url = url;
+      }
+      setRequestHeader(name: string, value: string) {
+        this.#headers[name] = value;
+      }
+      getResponseHeader(name: string) {
+        return this.#answer?.headers.get(name) ?? null;
+      }
+      send(body: File) {
+        void Promise.resolve(
+          send(
+            this.#url,
+            { method: "POST", headers: this.#headers, body },
+            (loaded) => this.upload.onprogress?.({ loaded }),
+          ),
+        ).then(
+          (answer) => {
+            this.#answer = answer;
+            this.status = answer.status;
+            this.onload?.();
+          },
+          () => this.onerror?.(),
+        );
+      }
+    },
+  );
+}
+
 it("switching requests discards the previous file and credential", async () => {
   const calls: string[] = [];
   const send = async (path: string, init: RequestInit) => {
@@ -25,7 +75,7 @@ it("switching requests discards the previous file and credential", async () => {
     );
     return new Response(null, { status: 204 });
   };
-  vi.stubGlobal("fetch", send);
+  network(send);
   const target = document.createElement("div");
   document.body.append(target);
   const view = mount(GuestPage, { target, props: { initial: "first" } });
@@ -83,10 +133,10 @@ const redeemed = {
 
 /** The page over `send`, taken down after `check`. */
 async function withPage(
-  send: (path: string) => Response,
+  send: Send,
   check: (target: HTMLElement) => Promise<void>,
 ) {
-  vi.stubGlobal("fetch", (path: string) => Promise.resolve(send(path)));
+  network(send);
   const target = document.createElement("div");
   document.body.append(target);
   const view = mount(GuestPage, { target, props: { initial: "secret" } });
@@ -139,10 +189,10 @@ it("a guest sends several files and can add more", async () => {
       await pick(
         target,
         new File(["a"], "cake.jpg"),
-        new File([new Uint8Array(1048577)], "film.mp4"),
+        new File([new Uint8Array(100 * 1048576 + 1)], "film.mp4"),
         new File(["b"], "hats.jpg"),
       );
-      await says(target, "film.mp4 is larger than 1 MB");
+      await says(target, "film.mp4 is larger than 100 MB");
       await press(target, "Send 2 files");
       await says(target, "Done, thank you. 2 files arrived.");
       expect(uploads).toEqual(["?name=cake.jpg", "?name=hats.jpg"]);
@@ -177,6 +227,81 @@ it.each([
     () => new Response(null, { status }),
     async (target) => {
       await says(target, words);
+    },
+  );
+});
+
+const busy = (seconds: string) =>
+  new Response(null, { status: 429, headers: { "retry-after": seconds } });
+const stored = () => new Response(null, { status: 204 });
+
+it("waits out a busy link and carries on by itself", async () => {
+  let uploads = 0;
+  await withPage(
+    (path) => {
+      if (path.endsWith("/redeem")) return Response.json(redeemed);
+      uploads += 1;
+      return uploads === 1 ? busy("1") : stored();
+    },
+    async (target) => {
+      await pick(target, new File(["a"], "cake.jpg"));
+      await press(target, "Send 1 file");
+      await says(target, "Continuing in a moment…");
+      await says(target, "Done, thank you. 1 file arrived.");
+      expect(uploads).toBe(2);
+    },
+  );
+});
+
+it("asks the guest only after several waits", async () => {
+  let uploads = 0;
+  await withPage(
+    (path) => {
+      if (path.endsWith("/redeem")) return Response.json(redeemed);
+      uploads += 1;
+      return busy("0");
+    },
+    async (target) => {
+      await pick(target, new File(["a"], "cake.jpg"));
+      await press(target, "Send 1 file");
+      await says(target, "Wait a minute, then press Send again.");
+      expect(uploads).toBe(6);
+    },
+  );
+});
+
+it("moves progress within a file, guards leaving and keeps focus", async () => {
+  let halfway: (() => void) | undefined;
+  let finish: ((answer: Response) => void) | undefined;
+  await withPage(
+    (path, _init, progress) => {
+      if (path.endsWith("/redeem")) return Response.json(redeemed);
+      halfway = () => {
+        progress(2);
+      };
+      return new Promise<Response>((resolve) => (finish = resolve));
+    },
+    async (target) => {
+      const leaving = () => {
+        const event = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      await pick(target, new File(["abcd"], "cake.jpg"));
+      expect(leaving()).toBe(false);
+      await press(target, "Send 1 file");
+      await says(target, "Sending 1 of 1…");
+      expect(document.activeElement?.textContent).toContain("Sending 1 of 1");
+      expect(leaving()).toBe(true);
+      halfway?.();
+      await vi.waitFor(() => {
+        const bar = target.querySelector("[role=progressbar]");
+        expect(bar?.getAttribute("aria-valuenow")).toBe("50");
+      });
+      finish?.(stored());
+      await says(target, "Done, thank you.");
+      expect(document.activeElement?.textContent).toContain("Done, thank you");
+      expect(leaving()).toBe(false);
     },
   );
 });

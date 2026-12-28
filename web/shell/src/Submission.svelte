@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, ProgressBar, TextField } from "@stube/ui";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import Mark from "./apps/Mark.svelte";
   import {
     BusyRequest,
@@ -10,8 +10,11 @@
     PasswordRequired,
     redeemSubmission,
   } from "./submission.ts";
+  import { uploadWithProgress } from "./upload.ts";
   /** The most one file may hold, as the server takes it. */
-  const LIMIT = 1048576;
+  const LIMIT = 100 * 1048576;
+  /** How often one file waits for a busy link before the guest is asked. */
+  const RETRIES = 5;
   let { secret }: { secret: string } = $props();
   let submit = $state<Awaited<ReturnType<typeof redeemSubmission>>>();
   let phase = $state<
@@ -32,6 +35,25 @@
   /** Files that will not be sent, each with what to do about it. */
   let refused = $state.raw<readonly string[]>([]);
   let sent = $state(0);
+  /** Of this send: bytes chosen, delivered, and of the file on the way. */
+  let total = $state(0);
+  let delivered = $state(0);
+  let loaded = $state(0);
+  let waiting = $state(false);
+  let gone = false;
+  let resume: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => {
+    gone = true;
+    clearTimeout(resume);
+  });
+  /** The pressed button is gone: focus lands on what took its place. */
+  const land = (node: HTMLElement) => {
+    node.focus();
+  };
+  const pause = (seconds: number) =>
+    new Promise<void>((done) => {
+      resume = setTimeout(done, seconds * 1000);
+    });
   let message = $state("");
 
   const titles = {
@@ -52,7 +74,12 @@
     phase = "checking";
     message = "";
     try {
-      submit = await redeemSubmission(secret, fetch, password || undefined);
+      submit = await redeemSubmission(
+        secret,
+        fetch,
+        password || undefined,
+        uploadWithProgress,
+      );
       phase = "ready";
     } catch (error) {
       if (error instanceof PasswordRequired) {
@@ -74,7 +101,7 @@
       .filter((file) => file.size > LIMIT)
       .map(
         (file) =>
-          `${file.name} is larger than 1 MB. Choose a smaller copy of it.`,
+          `${file.name} is larger than 100 MB. Choose a smaller copy of it.`,
       );
     message = "";
   }
@@ -83,12 +110,26 @@
     if (!submit || phase !== "ready") return;
     phase = "sending";
     message = "";
+    total = queue.reduce((bytes, file) => bytes + file.size, 0);
+    delivered = 0;
+    let waits = 0;
     let file: File | undefined;
     while ((file = queue[0])) {
+      loaded = 0;
       try {
-        await submit(file);
+        await submit(file, (bytes) => (loaded = bytes));
         sent += 1;
+        delivered += file.size;
+        waits = 0;
       } catch (error) {
+        if (error instanceof BusyRequest && waits < RETRIES) {
+          waits += 1;
+          waiting = true;
+          await pause(Math.min(error.retryAfter ?? 10, 60));
+          waiting = false;
+          if (gone) return;
+          continue;
+        }
         if (error instanceof ClosedRequest) phase = "closed";
         else if (error instanceof FullRequest) phase = "full";
         else if (error instanceof RejectedFile)
@@ -99,12 +140,14 @@
         else {
           message =
             error instanceof BusyRequest
-              ? "Too many files at once. Wait a minute, then press Send again."
+              ? "It is busy right now. Wait a minute, then press Send again."
               : "The connection was lost. Check it, then press Send again.";
           phase = "ready";
         }
         if (!(error instanceof RejectedFile)) return;
+        total -= file.size;
       }
+      if (gone) return;
       queue = queue.slice(1);
     }
     phase = sent > 0 ? "sent" : "ready";
@@ -117,6 +160,12 @@
     phase = "ready";
   }
 </script>
+
+<svelte:window
+  onbeforeunload={(event: BeforeUnloadEvent) => {
+    if (phase === "sending") event.preventDefault();
+  }}
+/>
 
 <main>
   <section aria-labelledby="heading">
@@ -133,7 +182,7 @@
         the person who sent it for a new one.
       </p>
     {:else if phase === "full"}
-      <p role="status">
+      <p role="status" tabindex="-1" use:land>
         There is no space left for this upload. Tell the person who sent you the
         link.
       </p>
@@ -165,15 +214,21 @@
         <Button variant="primary" type="submit">Continue</Button>
       </form>
     {:else if phase === "sent"}
-      <p role="status">
+      <p role="status" tabindex="-1" use:land>
         Done, thank you. {count(sent)} arrived.
       </p>
       <Button variant="primary" onclick={addMore}>Add more</Button>
     {:else if phase === "sending"}
-      <p role="status">
-        Sending {sent + 1} of {sent + queue.length}…
-      </p>
-      <ProgressBar label="Sending files" value={sent / (sent + queue.length)} />
+      <div class="progress" tabindex="-1" use:land>
+        <p role="status">
+          Sending {sent + 1} of {sent + queue.length}…
+          {#if waiting}Continuing in a moment…{/if}
+        </p>
+        <ProgressBar
+          label="Sending files"
+          value={total ? (delivered + loaded) / total : 0}
+        />
+      </div>
     {:else}
       <input
         bind:this={input}
@@ -200,8 +255,8 @@
         {queue.length > 0 ? "Choose others" : "Choose photos or files"}
       </Button>
       <p class="note">
-        Each file can be up to 1 MB. Only people with access to the destination
-        folder can see what you send.
+        Each file can be up to 100 MB. Only people with access to the
+        destination folder can see what you send.
       </p>
     {/if}
     {#if refused.length > 0 && phase !== "closed"}
@@ -211,7 +266,8 @@
         </ul>
       </div>
     {/if}
-    {#if message}<p role="alert">{message}</p>{/if}
+    {#if message && phase === "password"}<p role="alert">{message}</p>
+    {:else if message}<p role="alert" tabindex="-1" use:land>{message}</p>{/if}
   </section>
 </main>
 
@@ -235,7 +291,13 @@
     overflow-wrap: anywhere;
     text-align: center;
   }
+  [tabindex]:focus-visible {
+    border-radius: var(--radius-sm);
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
   header,
+  .progress,
   form {
     display: grid;
     gap: var(--space-2);

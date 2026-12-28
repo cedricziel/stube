@@ -23,17 +23,27 @@ Future<GuestSelection?> _pick() async {
   if (path == null) return null;
   final file = File(path);
   try {
-    const limit = 1024 * 1024;
-    final bytes = <int>[];
-    await for (final chunk in file.openRead(0, limit + 1)) {
-      bytes.addAll(chunk);
-    }
-    if (bytes.length > limit) throw GuestFailure.refused;
-    return (name: file.uri.pathSegments.last, bytes: bytes);
+    return (name: file.uri.pathSegments.last, bytes: await readGuestFile(file));
   } finally {
     // The iOS dialog imports a disposable copy. The Mac panel returns the original.
     if (Platform.isIOS) await file.delete();
   }
+}
+
+/// The content of `file`, at most what the server takes from a guest.
+Future<Uint8List> readGuestFile(File file) async {
+  const limit = 100 * 1024 * 1024;
+  final length = await file.length();
+  if (length > limit) throw GuestFailure.refused;
+  // One buffer of the whole size, so that the file is never held twice.
+  final bytes = Uint8List(length);
+  var read = 0;
+  await for (final chunk in file.openRead(0, length + 1)) {
+    // It grew while it was read.
+    if (read + chunk.length > length) throw GuestFailure.refused;
+    bytes.setRange(read, read += chunk.length, chunk);
+  }
+  return Uint8List.sublistView(bytes, 0, read);
 }
 
 /// One guest visit, independent of Hub's registry, browser and member client.
@@ -69,6 +79,7 @@ class _GuestPageState extends State<GuestPage> {
   String? _error;
   bool _received = false;
   bool _busy = false;
+  double _progress = 0;
   int _actionId = 0;
 
   @override
@@ -95,7 +106,14 @@ class _GuestPageState extends State<GuestPage> {
         final file = await widget.pick();
         if (file != null && mounted) {
           _name = file.name;
-          _send = grant.prepare(file.name, file.bytes);
+          _progress = 0;
+          _send = grant.prepare(
+            file.name,
+            file.bytes,
+            onProgress: (sent) {
+              if (mounted) setState(() => _progress = sent);
+            },
+          );
         }
       } else if (_request case final request?) {
         _grant = await request.open(_client);
@@ -119,7 +137,7 @@ class _GuestPageState extends State<GuestPage> {
         case GuestFailure.refused:
           _send = null;
           _name = null;
-          _error = 'File not accepted. Choose a file up to 1 MiB.';
+          _error = 'File not accepted. Choose a file up to 100 MB.';
       }
     } catch (_) {
       _error = 'Could not read the link or file. Try again.';
@@ -172,12 +190,19 @@ class _GuestPageState extends State<GuestPage> {
                 Text('Folder ID\n${grant.folder}'),
                 if (_name == null) ...[
                   gap,
-                  const Text('Choose one file up to 1 MiB.'),
+                  const Text('Choose one file up to 100 MB.'),
                 ],
               ],
               if (_name case final name?) ...[
                 gap,
                 Text(name, style: theme.textTheme.titleMedium),
+              ],
+              if (_busy && _send != null) ...[
+                gap,
+                LinearProgressIndicator(
+                  value: _progress,
+                  semanticsLabel: 'Sending file',
+                ),
               ],
               if (_error case final error?) ...[
                 gap,
