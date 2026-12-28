@@ -5235,6 +5235,7 @@ dependencies = [
  "figment",
  "futures-util",
  "http-body-util",
+ "image",
  "ipnet",
  "opentelemetry",
  "opentelemetry-otlp",

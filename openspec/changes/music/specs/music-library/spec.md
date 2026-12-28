@@ -219,6 +219,54 @@ An album's artwork SHALL be the front-cover picture of its lowest-numbered track
 - **WHEN** no track of an album embeds a picture and its folder holds `Folder.PNG`
 - **THEN** the album's artwork is derived from `Folder.PNG`
 
+### Requirement: Pictures from an upload link
+
+A picture that came through an upload link SHALL count only for an album or artist whose tracks came through that link. One that also has tracks through no link SHALL take pictures only from those tracks and from images through no link; one with tracks from several links only SHALL take them from the oldest link. A file with an unknown writer SHALL count as one through no link. A move, rename, copy, trash, restore or repeated snapshot SHALL keep the link; new content SHALL set it.
+
+#### Scenario: Cover from an upload link beside the household's tracks
+
+- **WHEN** an album's folder holds the household's tracks and `folder.png`, and a guest who may only upload sends `cover.png` there through an upload link
+- **THEN** the album keeps the artwork from `folder.png`, and `cover.png` stays in Files
+
+#### Scenario: Tracks and cover through the same link
+
+- **WHEN** a guest sends the tracks of an album and `cover.png` through one upload link
+- **THEN** the album's artwork is derived from `cover.png`
+
+#### Scenario: Cover through another link
+
+- **WHEN** the tracks of an album came through one upload link and `cover.png` through another
+- **THEN** the album has no artwork
+
+#### Scenario: Newer album from a guest
+
+- **WHEN** the household has an album by an artist, and a guest sends a newer album by that artist with an `artist.jpg` in its parent folder
+- **THEN** the guest's album shows its own artwork, and the artist keeps the artwork of the household's album
+
+#### Scenario: Cover from an upload link gets new content
+
+- **WHEN** someone who may edit the folder replaces the content of a cover that came through an upload link
+- **THEN** the cover counts for the household's album, and restoring the guest's version takes it away again
+
+#### Scenario: Files from before the update
+
+- **WHEN** an album's tracks and cover were stored before Files recorded who wrote them
+- **THEN** the album keeps the artwork it shows
+
+### Requirement: Albums while a track waits to be read again
+
+A track with new content from the origin that wrote the old one SHALL keep its place in its album until Music has read it again. While a track that decides the album waits, the album and its artists SHALL keep their artwork. A track in the trash SHALL count again for its album once it is restored.
+
+#### Scenario: Household track gets new content
+
+- **WHEN** a household album also has a guest's track and cover, someone in the household replaces the household's track, and Music has not read it yet
+- **THEN** the album keeps its artwork and its number of tracks
+
+#### Scenario: Household track comes back from the trash
+
+- **WHEN** the only household track of an album that also has a guest's track goes to the trash and is restored, alone or with its folder
+- **THEN** the album shows the household's artwork again
+
 ### Requirement: Artwork storage and limits
 
 Embedded originals SHALL be stored once per content hash, and the sizes 128, 300, 600 and 1200 pixels SHALL be derived as blobs owned by Music; folder images SHALL be read in place. An image that fails to decode or declares more than 64 megapixels SHALL be skipped in favour of the next candidate.
