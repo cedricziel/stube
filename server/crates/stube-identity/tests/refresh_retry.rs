@@ -5,11 +5,11 @@
 
 pub mod common;
 
-use common::Fixture;
 use common::oauth::{
     Browser, TOOL, TokenAnswer, assert_invalid_grant, claims, code_for, dynamic_client, exchange,
     oauth_post, refresh, token_request, web_member,
 };
+use common::{Fixture, wait_for_lock};
 use http::StatusCode;
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT};
 use stube_identity::tokens::verify::Resource;
@@ -456,4 +456,81 @@ async fn web_sessions_from_the_discarded_reply_stop() {
         assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
     }
     assert!(s.accepted(earlier.access_token.expose()).await);
+}
+
+#[tokio::test]
+async fn a_retry_that_waits_past_60_seconds_revokes() {
+    let s = setup().await;
+    s.fx.clock.advance_secs(58);
+    // It arrives 59 s after the rotation and waits for the token's row.
+    let mut held = s.fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "SELECT 1 FROM core.refresh_tokens \
+         WHERE family_id = $1 AND successor_hash IS NOT NULL FOR UPDATE",
+    )
+    .bind(s.sid)
+    .execute(held.conn())
+    .await
+    .unwrap();
+    let (late, ()) = tokio::join!(s.refresh(&s.old), async {
+        wait_for_lock(&mut held).await;
+        s.fx.clock.advance_secs(2);
+        held.commit().await.unwrap();
+    });
+    s.assert_revoked_by(&late).await;
+}
+
+/// Asserts that `answer` asks to try again later, and spent and ended nothing.
+fn assert_try_later(answer: &TokenAnswer) {
+    assert_eq!(
+        answer.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{:?}",
+        answer.body
+    );
+    assert_eq!(answer.error(), Some("temporarily_unavailable"));
+}
+
+#[tokio::test]
+async fn a_clock_set_back_a_little_only_delays_a_refresh() {
+    let s = setup().await;
+    s.fx.clock.advance_secs(20);
+    let retried = s.retry().await.str("refresh_token");
+    s.fx.clock.advance_secs(-10);
+    assert_try_later(&s.refresh(&retried).await);
+    assert_try_later(&s.exchange_into(&retried, s.household).await);
+    assert_eq!(s.state().await, (1, false));
+    // Close enough again: the token expires no later than a retry's could.
+    s.fx.clock.advance_secs(7);
+    let next = s.refresh(&retried).await;
+    assert_eq!(next.status, StatusCode::OK, "{:?}", next.body);
+    let (claims, _) = claims(&next.str("access_token"), &s.fx.jwks().await);
+    let lifetime = claims["exp"].as_i64().unwrap() - s.now().unix_timestamp();
+    assert_eq!(lifetime, 603);
+    assert!(s.accepted(&next.str("access_token")).await);
+}
+
+#[tokio::test]
+async fn a_clock_set_back_a_little_only_delays_a_retry() {
+    let s = setup().await;
+    s.fx.clock.advance_secs(-10);
+    assert_try_later(&s.refresh(&s.old).await);
+    assert_eq!(s.state().await, (1, false));
+    s.fx.clock.advance_secs(10);
+    s.retry().await;
+}
+
+#[tokio::test]
+async fn a_clock_set_back_far_needs_a_new_sign_in() {
+    let s = setup().await;
+    s.fx.clock.advance_secs(3600);
+    let spent = s.lost.str("refresh_token");
+    s.refresh(&spent).await;
+    let retried = s.refresh(&spent).await.str("refresh_token");
+    s.fx.clock.advance_secs(-3600);
+    let refused = s.refresh(&retried).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.error(), Some("invalid_grant"));
+    // A spent token still counts as reuse.
+    s.assert_revoked_by(&s.refresh(&spent).await).await;
 }

@@ -206,6 +206,7 @@ impl TokenEndpoint {
         if family.rotated_at.is_none() && family.expires_at() <= now {
             return Err(invalid_grant("the subject token has expired"));
         }
+        family.check_clock(now)?;
         let held = Held {
             account: family.account_id,
             household: family.household_id,

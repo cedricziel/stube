@@ -398,6 +398,33 @@ impl FamilyRow {
         self.idle_expires_at.min(self.absolute_expires_at)
     }
 
+    /// Refuses a refresh or exchange at `now` when the server clock was set
+    /// back since the token was rotated or last retried: an access token dated
+    /// after those would outlive its ten minutes by as much. After a small
+    /// correction the app keeps its token and asks again once the clock has
+    /// caught up; after a larger one it signs in again.
+    fn check_clock(&self, now: OffsetDateTime) -> Result<(), Failure> {
+        let ahead = self
+            .retried_at
+            .max(self.rotated_at)
+            .map_or(Duration::ZERO, |at| at - now);
+        if ahead <= rotation::MAX_AHEAD {
+            Ok(())
+        } else if ahead <= TOKEN_LIFETIME {
+            tracing::warn!(sid = %self.id, ahead = %ahead, "refresh delayed: the clock was set back");
+            Err(Failure::OAuth {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                error: "temporarily_unavailable",
+                description: "the server clock was set back; try again later",
+            })
+        } else if self.rotated_at.is_none() {
+            Err(invalid_grant("the server clock was set back"))
+        } else {
+            // Too far for a retry, so the caller treats it as reuse.
+            Ok(())
+        }
+    }
+
     /// The answer time of an access token issued at `now`: never before the
     /// last retry's, which may be a moment ahead.
     fn answer_time(&self, now: OffsetDateTime) -> OffsetDateTime {
@@ -766,6 +793,7 @@ impl TokenEndpoint {
         if family.rotated_at.is_none() && family.expires_at() <= now {
             return Err(invalid_grant("the refresh token has expired"));
         }
+        family.check_clock(now)?;
         let narrowed: Option<Vec<String>> = match requested {
             Some(requested) => {
                 let scopes: Vec<String> = requested

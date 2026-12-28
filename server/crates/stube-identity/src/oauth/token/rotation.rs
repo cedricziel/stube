@@ -19,7 +19,7 @@ pub(super) const RETRIES: i16 = 3;
 /// How far ahead of the clock a retry may date its access token: the retries of
 /// one rotation, all in the second of that rotation. Bounds the lifetime that
 /// quick rotations and retries can add up to.
-const MAX_AHEAD: Duration = Duration::seconds(RETRIES as i64);
+pub(super) const MAX_AHEAD: Duration = Duration::seconds(RETRIES as i64);
 
 /// An accepted retry.
 pub(super) struct Retry {
