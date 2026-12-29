@@ -22,7 +22,7 @@ and **Continue as** in German.
 Two pull requests: the account and its API, then the web. A person chooses "du", "Sie" or
 English in Settings, and the desktop follows.
 
-- [ ] 2.1 Start with `language_parity`, `unknown_language_is_refused`, `stale_language_change_is_refused`, `retried_language_change_applies_once` and `a_service_account_sets_no_language`. Add the column, `GET` and `PATCH /me`, `/me/session` with `core_whoami`, `core_set_language` and the data export. Run `make api-client`.
+- [x] 2.1 Start with `language_parity`, `unknown_language_is_refused`, `stale_language_change_is_refused`, `retried_language_change_applies_once` and `a_service_account_sets_no_language`. Add the column, `GET` and `PATCH /me`, `/me/session` with `core_whoami`, `core_set_language` and the data export. Run `make api-client`.
 - [ ] 2.2 Start with `account_choice_beats_the_browser` for **Continue as**, which knows the account. Add the texts with "Sie".
 - [ ] 2.3 Start with "follows the browser without a choice", "uses the account's choice" and "keeps the page when a window refuses to close". Give the shell its language and pass it on as `session.locale`.
 - [ ] 2.4 Start with "offers four languages and saves the choice". Add **Settings → Language** with the shared `RadioGroup`, and the sentence about apps that are still in English.
