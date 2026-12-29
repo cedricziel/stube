@@ -57,8 +57,12 @@ interface Listeners {
   readonly guards: Set<Guard>;
 }
 
-const size = (value: readonly [number, number] | undefined) =>
-  value && { width: value[0], height: value[1] };
+/** A size of the manifest: width and height, or nothing when either is missing. */
+export function size([width, height]: readonly number[]) {
+  return width !== undefined && height !== undefined
+    ? { width, height }
+    : undefined;
+}
 
 const isLocalPath = (path: string): boolean =>
   path.startsWith("/") && !path.startsWith("//") && !path.includes("\\");
@@ -174,8 +178,8 @@ export class Windows {
       {
         app: module.id,
         multi,
-        defaultSize: size(module.bundle?.windows.default_size),
-        minSize: size(module.bundle?.windows.min_size),
+        defaultSize: size(module.bundle?.windows.default_size ?? []),
+        minSize: size(module.bundle?.windows.min_size ?? []),
         remembered: this.#options.places?.get(module.id),
       },
       this.#options.newId(),

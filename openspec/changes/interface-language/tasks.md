@@ -37,16 +37,23 @@ desktop has it. A person finds their way around the desktop in German.
 - [x] 3.1a Start with "speaks the language its window provides". Give the texts of `@stube/ui` a catalogue in English and German, used by a window that provides it. The sharing panel follows with Files (group 6), and the list and grid with the first app that shows them.
 - [x] 3.2 Start with "opens the launcher in German". Translate the shell, provide the texts of `@stube/ui` in it, and load German on demand. "Shows the translated name of a module" belongs here: the desktop picks a German name once its own texts are German.
 - [x] 3.3 Start with `translated_name_is_published`. Add the names to `NavEntry` and its TypeScript type, and German names to each module. The Dart type follows in 4.1, where the apps can use it. Update the `stube-module` skill.
+- [x] 3.3a Start with `admin_sees_disabled_without_surface`. Publish the names of an app that is switched off too, so that Admin can list it in German.
 - [x] 3.4a Give the general screens of Settings a catalogue in English, with `no-literal-text` turned on for them. Nothing a person sees changes.
-- [ ] 3.4b The same for app passwords, tokens and connecting a phone, then for Security.
-- [ ] 3.4 Start with "shows a known and an unknown problem in German". Translate Settings, Search and Admin.
+- [x] 3.4b The same for app passwords, tokens and connecting a phone.
+- [x] 3.4c The same for Security.
+- [x] 3.4d Start with "shows a known and an unknown problem in German". Translate Settings. The desktop tells it the names of the apps.
+- [x] 3.4e Give the household screens of Admin a catalogue of their own, in English, so that Admin stays in one language until all of it is translated.
+- [x] 3.4f The same for sign-in providers, search, storage and backups.
+- [x] 3.4 Start with "names an app that is off, and deletes its data by that name". Move the texts of the server folders too, then translate Admin.
 
 ## 4. Connect the apps in German
 
-Two pull requests. A person connects Hub or Photos, signs in and allows photo access in
+One pull request for each task. A person connects Hub or Photos, signs in and allows photo access in
 German.
 
-- [ ] 4.1 Start with `follows the phone's language`, `uses the account's choice after sign-in` and `starts offline in the chosen language`. Add the catalogue and the locale to `stube_ui`, Hub and Photos, and translate connecting, signing in and the account menu. Add the names of `NavEntry` to its Dart type and show them.
+- [x] 4.1a Start with `follows the phone's language`. Add the catalogue and the locale to `stube_ui` and Hub, and translate Hub's pages before signing in: the welcome, finding the server, an invitation and signing in.
+- [x] 4.1b Start with `follows the phone's language` in Photos. Translate the same pages there, the pages after signing out, and the sign-in a signed-in person renews.
+- [ ] 4.1c Start with `uses the account's choice after sign-in` and `starts offline in the chosen language`. Translate the account menu. Add the names of `NavEntry` to its Dart type and show them.
 - [ ] 4.2 Start with `offers four languages and saves the choice` in both apps. Add **Language** to the account menu, and pass the choice to the web pages in Hub.
 - [ ] 4.3 Start with `explains photo access in German`. Translate the setup of the backup, the texts for permissions on iPhone and Android, and Android's backup notification.
 

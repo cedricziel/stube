@@ -8,6 +8,13 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
+    "@lezer/common": "1.5.7",
+    "@lezer/markdown": "1.8.3",
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
     "@stube/upload": "workspace:*",

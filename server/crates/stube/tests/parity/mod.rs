@@ -14,6 +14,8 @@
     reason = "test helpers outside #[test] functions fail loudly on setup errors"
 )]
 
+pub mod answers;
+
 use std::io::{Read as _, Write as _};
 use std::sync::Arc;
 use std::time::Duration;
@@ -786,6 +788,9 @@ impl Fixture {
                     "files_create_notebook".to_owned(),
                     "files_remove_notebook".to_owned(),
                     "files_list_notes".to_owned(),
+                    "files_get_paperwork".to_owned(),
+                    "files_set_paperwork".to_owned(),
+                    "files_remove_paperwork".to_owned(),
                     "files_note_links".to_owned(),
                     "files_rename_note".to_owned(),
                     "files_list_note_tags".to_owned(),
@@ -1052,7 +1057,14 @@ impl Fixture {
             ("Mcp-Name".to_owned(), tool.to_owned()),
             ("Content-Length".to_owned(), body.len().to_string()),
         ];
-        request(&self.addr, "POST", "/mcp", &headers, Some(&body))
+        let reply = request(&self.addr, "POST", "/mcp", &headers, Some(&body));
+        let result = &reply.body["result"];
+        if result["isError"] != true
+            && let Some(answer) = result.get("structuredContent")
+        {
+            answers::assert_declared(tool, answer);
+        }
+        reply
     }
 
     /// Lists the tools visible to this MCP client with `token`.
@@ -1555,6 +1567,17 @@ fn request_within(
     let sent = stream.write_all(body);
     let mut raw = Vec::new();
     let received = stream.read_to_end(&mut raw);
+    let gave_up = received.as_ref().is_err_and(|error| {
+        matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        )
+    });
+    assert!(
+        !gave_up,
+        "no answer within {} s: {method} {path}",
+        patience.as_secs()
+    );
     // A server can reject an oversized upload and close while the client is
     // still writing. Only a complete 413 can explain that early disconnect.
     let reply = split_response(&raw);

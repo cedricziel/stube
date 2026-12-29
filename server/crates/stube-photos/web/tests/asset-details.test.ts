@@ -8,6 +8,7 @@ const details = (place: AssetDetails["place"]): AssetDetails =>
     file_name: "a.jpg",
     taken_local: "2026-07-12 10:00:00.0",
     tz_offset_min: null,
+    sources: { taken: "exif" },
     camera: { make: null, model: null, lens: null, f_number: null, exposure_s: null, iso: null, focal_mm: null },
     description: null,
     width: null,

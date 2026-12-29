@@ -1,6 +1,8 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
 import { names, request, type Book } from "./api.ts";
 
+/* eslint-disable stube/generated-client -- the address of a file for the browser to save */
+
 /** Lets the person keep an address book as one file. Tells how it ended, if anyone knows. */
 export async function saveBook(ctx: ModuleContext, { id, kind }: Book) {
   try {
@@ -34,3 +36,4 @@ export async function saveBook(ctx: ModuleContext, { id, kind }: Book) {
     ctx.toast(`${names[kind]} could not be saved. ${why}`, { kind: "error" });
   }
 }
+/* eslint-enable stube/generated-client -- the end of the file */

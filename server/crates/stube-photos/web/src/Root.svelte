@@ -182,10 +182,22 @@
     albumStep = step;
     if (openAlbum !== step.id) ctx.navigate(albumPath(step.id));
   }
+  /** Kept here, as the tabs move from one title line to the other. */
+  let albumNews = $state(0);
   function selectSection(section: "timeline" | "albums"): void {
+    // The tabs of the other title line take over, and the chosen one keeps the focus.
+    if (document.activeElement?.closest("nav[aria-label='Photos sections']")) {
+      void tick().then(() => {
+        focusSection(section);
+      });
+    }
     if (section === "albums") ctx.navigate(ALBUMS_PATH);
     else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
   }
+
+  const focusSection = (section: string): void => {
+    page?.querySelector<HTMLElement>(`nav[aria-label='Photos sections'] [data-section='${section}']`)?.focus();
+  };
 
   /** The timeline's own query, which the Timeline tab goes back to. */
   const timelineQuery = $derived(route.query.toString());
@@ -1106,11 +1118,28 @@
     if (load) void loadAround(index);
   }
 
+  /** Whether there is anywhere to jump to. */
+  const moreThanAScreen = $derived.by(() => {
+    const last = monthLayouts.at(-1);
+    // Nothing measured yet says nothing about what fits.
+    return viewportHeight === 0 || !last || last.top + last.height > viewportHeight * 1.25;
+  });
+
   /** A pointer is dragging the scrubber: the grid follows it, and only where it lands is read. */
   let scrubbing = $state(false);
-  /** The month bubble beside the dragged thumb, kept for a moment after the release. */
-  let bubble = $state(false);
-  let bubbleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A phone's month strip lies over the photos: it shows while they move, and for a moment after. */
+  let stripShown = $state(false);
+  let stripTimer: ReturnType<typeof setTimeout> | undefined;
+  function showStrip(): void {
+    // Where all of it fits on about one screen there is nowhere to jump to.
+    if (!moreThanAScreen) return;
+    clearTimeout(stripTimer);
+    stripShown = true;
+    if (scrubbing) return;
+    stripTimer = setTimeout(() => {
+      stripShown = false;
+    }, 1500);
+  }
   /** The pointer that drags: another pointer's release or cancel is not the end of the drag. */
   let scrubPointer: number | undefined;
   /**
@@ -1119,10 +1148,9 @@
    */
   function startScrub(event: PointerEvent): void {
     if (!event.isPrimary || event.button !== 0 || (event.pointerType === "mouse" && event.ctrlKey)) return;
-    clearTimeout(bubbleTimer);
     scrubPointer = event.pointerId;
     scrubbing = true;
-    bubble = true;
+    showStrip();
   }
   /** The end of the dragging pointer, by release, cancel or lost capture, ends the drag; no other pointer's. */
   function endScrubFor(event: PointerEvent): void {
@@ -1134,10 +1162,7 @@
     scrubbing = false;
     scrubPointer = undefined;
     scrollToMonth(activeIndex);
-    clearTimeout(bubbleTimer);
-    bubbleTimer = setTimeout(() => {
-      bubble = false;
-    }, 1000);
+    showStrip();
   }
 
   let scrubberInput: HTMLInputElement | undefined = $state();
@@ -1158,8 +1183,8 @@
     refocusScrubber = false;
     void tick().then(() => scrubberInput?.focus());
   });
-  // The navigation is a top bar or a bottom bar by width, which are two elements. A focused item
-  // keeps its focus: the same item of the other bar takes it.
+  // The navigation is a sidebar or two tabs by width, which are two elements. A focused item
+  // keeps its focus: the same item of the other takes it.
   let navCompact = false;
   let refocusSection: string | null = null;
   $effect.pre(() => {
@@ -1178,7 +1203,7 @@
     const section = refocusSection;
     refocusSection = null;
     void tick().then(() => {
-      page?.querySelector<HTMLElement>(`nav[aria-label='Photos sections'] [data-section='${section}']`)?.focus();
+      focusSection(section);
     });
   });
   $effect(() => {
@@ -1195,13 +1220,14 @@
     return () => {
       window.removeEventListener("resize", measure);
       observer?.disconnect();
-      clearTimeout(bubbleTimer);
+      clearTimeout(stripTimer);
     };
   });
 
   function onScroll(): void {
     if (!viewport) return;
     scrollTop = viewport.scrollTop;
+    showStrip();
     // The scrubber owns the month while it is dragged and where it jumped to, however short that month is.
     if (scrubbing || (jumpedTo !== null && Math.abs(scrollTop - jumpedTo) < 1)) return;
     jumpedTo = null;
@@ -1592,6 +1618,18 @@
   />
 {/snippet}
 
+{#snippet sections(current: "timeline" | "albums")}
+  <PhotosNav api={ctx.api} signal={ctx.signal} {changes} {current} onselect={selectSection} bind:news={albumNews} />
+{/snippet}
+
+{#snippet timelineTabs()}
+  {@render sections("timeline")}
+{/snippet}
+
+{#snippet albumTabs()}
+  {@render sections("albums")}
+{/snippet}
+
 {#snippet phoneLine()}
   <!-- Nobody asked for it, so a part that cannot be fetched only leaves the line out. -->
   {#await phoneBackups then { default: PhoneBackups }}
@@ -1673,6 +1711,7 @@
         albumStep = null;
       }}
       phones={compact ? foot : undefined}
+      tabs={compact && albumsAllowed ? albumTabs : undefined}
       phonesFirst={phoneStatus?.attention ?? false}
     />
     {/key}
@@ -1696,7 +1735,13 @@
   <header class="topbar" class:narrow={compact}>
     <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
     <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
-    <h1>{compact ? "Photos" : placeTitle}</h1>
+    {#if compact && albumsAllowed && !onAlbums}
+      {@render timelineTabs()}
+      <!-- The tabs stand where the title was; a screen reader still hears which view this is. -->
+      <h1 class="unseen">{placeTitle}</h1>
+    {:else}
+      <h1>{placeTitle}</h1>
+    {/if}
     {#if members && !compact}
       <div class="pills" bind:this={views}>
         <RadioGroup
@@ -1714,6 +1759,7 @@
       <!-- While selecting, the selection bar draws the month jump; this one holds its place. -->
       {@render monthJump(selecting)}
     {/if}
+    <div class="buttons">
     {#if members}
       <span class="normal" bind:this={selectToggle}>
         <Button
@@ -1739,6 +1785,7 @@
         }}
       />
     {/if}
+    </div>
     {#if members && compact}
       <div class="pills filters" bind:this={views}>
         <RadioGroup
@@ -1788,6 +1835,7 @@
     <div
       bind:this={viewport}
       class="timeline"
+      class:phone={compact}
       role="listbox"
       aria-label="Photo timeline"
       aria-multiselectable={selecting ? "true" : undefined}
@@ -1883,11 +1931,11 @@
       {/each}
     </div>
     {#if compact}
-      <div class="rail">
+      <div class="rail" class:shown={stripShown}>
         {@render scrubber()}
         <span
           class="bubble"
-          class:shown={bubble}
+          class:shown={stripShown}
           aria-hidden="true"
           style:top="calc(var(--touch-target) / 2 + (100% - var(--touch-target)) * {activeIndex / Math.max(1, buckets.length - 1)})"
         >{monthLabel(activeBucket?.key ?? "2000-01")}</span>
@@ -1929,9 +1977,6 @@
   {/if}
   </div>
   <Uploads />
-  {#if albumsAllowed && compact}
-    <PhotosNav api={ctx.api} signal={ctx.signal} {changes} current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
-  {/if}
   </div>
   {#if importLibrary}
     {#await importLibrary then { default: ImportLibrary }}
@@ -2018,7 +2063,21 @@
   .topbar.narrow {
     gap: var(--space-1) var(--space-2);
     min-block-size: 0;
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-1) var(--space-3);
+  }
+  /* Select and Upload move to a further line together. */
+  .buttons {
+    display: flex;
+    gap: var(--space-2);
+    margin-inline-start: auto;
+  }
+  h1.unseen {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .spacer {
     flex: 1;
@@ -2035,12 +2094,15 @@
     flex-basis: 100%;
     min-width: 0;
   }
+  /* All five stay whole on a phone: closer together, and on a second line where even that is not
+     enough. */
   .filters :global(.group) {
+    flex-wrap: wrap;
     min-width: 0;
-    overflow-x: auto;
-    /* Room for a pill's focus ring inside the scroller. */
-    padding: var(--space-1);
-    margin: calc(-1 * var(--space-1));
+    gap: var(--space-1);
+  }
+  .filters :global(label) {
+    padding-inline: var(--space-2);
   }
   h1 {
     margin: 0;
@@ -2069,15 +2131,38 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  /* On a phone the scrubber is a strip beside the grid, so the grid's own width leaves it out. */
-  /* The column is slim; the slider stays a touch wide, reaching into the grid's own padding. */
+  /* Over the photos, at the window's edge: it takes no column. Only the thumb takes touches, so a swipe
+     or a tap beside it reaches the photos, and out of sight nothing does. It stays in the page, so that
+     the keyboard and a screen reader reach it at any time. */
   .rail {
-    position: relative;
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 2;
     display: flex;
-    flex: none;
-    inline-size: var(--space-8);
+    inline-size: var(--touch-target);
     padding-block: var(--space-2);
     box-sizing: border-box;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--duration-fast);
+  }
+  .rail.shown,
+  .rail:focus-within {
+    opacity: 1;
+  }
+  /* One rule each: a browser drops a whole rule for a selector it does not know. */
+  .rail.shown input::-webkit-slider-thumb,
+  .rail:focus-within input::-webkit-slider-thumb {
+    pointer-events: auto;
+  }
+  .rail.shown input::-moz-range-thumb,
+  .rail:focus-within input::-moz-range-thumb {
+    pointer-events: auto;
+  }
+  :global([data-motion="reduce"]) .rail,
+  :global([data-motion="reduce"]) .bubble {
+    transition: none;
   }
   .rail input {
     position: relative;
@@ -2086,32 +2171,32 @@
     writing-mode: vertical-lr;
     width: var(--touch-target);
     height: 100%;
-    margin: 0 0 0 calc(var(--space-8) - var(--touch-target));
+    margin: 0;
     background: transparent;
     touch-action: none;
   }
   .rail input::-webkit-slider-runnable-track {
     width: var(--touch-target);
-    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-3)
+    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-1)
       center / var(--space-2) 100% no-repeat;
   }
   .rail input::-moz-range-track {
     width: var(--touch-target);
-    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-3)
+    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-1)
       center / var(--space-2) 100% no-repeat;
   }
   .rail input::-webkit-slider-thumb {
     appearance: none;
     width: var(--touch-target);
     height: var(--touch-target);
-    background: linear-gradient(var(--accent), var(--accent)) right var(--space-3) center /
+    background: linear-gradient(var(--accent), var(--accent)) right var(--space-1) center /
       var(--space-2) 100% no-repeat;
     border: 0;
   }
   .rail input::-moz-range-thumb {
     width: var(--touch-target);
     height: var(--touch-target);
-    background: linear-gradient(var(--accent), var(--accent)) right var(--space-3) center /
+    background: linear-gradient(var(--accent), var(--accent)) right var(--space-1) center /
       var(--space-2) 100% no-repeat;
     border: 0;
   }
@@ -2160,6 +2245,7 @@
     white-space: nowrap;
   }
   .body {
+    position: relative;
     display: flex;
     flex: 1;
     min-height: 0;
@@ -2174,6 +2260,12 @@
     scrollbar-gutter: stable;
     padding: var(--space-1) var(--space-6) var(--space-4);
     outline: none;
+  }
+  /* A phone scrolls by touch and by the month strip: a scrollbar would only widen one margin. */
+  .timeline.phone {
+    scrollbar-gutter: auto;
+    scrollbar-width: none;
+    padding-inline: var(--space-3);
   }
   .timeline:focus-visible {
     box-shadow: var(--focus-ring);

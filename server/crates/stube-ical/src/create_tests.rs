@@ -43,7 +43,7 @@ fn written(fields: &Fields) -> String {
     };
     let uid = format!("made-{zone}@example.invalid");
     let now = "2026-12-28T12:00:00Z".parse().unwrap();
-    let source = create(&uid, now, fields).unwrap();
+    let source = create(&uid, now, fields, &[]).unwrap();
     assert_eq!(Resource::parse(&source).unwrap().uid(), uid);
     source
 }
@@ -229,7 +229,7 @@ fn names_each_field_that_cannot_be_stored() {
     let change = |change: &dyn Fn(&mut Fields)| {
         let mut fields = good.clone();
         change(&mut fields);
-        match create("made@example.invalid", Timestamp::UNIX_EPOCH, &fields) {
+        match create("made@example.invalid", Timestamp::UNIX_EPOCH, &fields, &[]) {
             Ok(source) => panic!("{source}"),
             Err(faults) => faults.iter().map(|fault| fault.field).collect::<Vec<_>>(),
         }

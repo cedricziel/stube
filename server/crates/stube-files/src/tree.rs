@@ -1,5 +1,22 @@
 //! Tree primitives (files design D4, D5 and D27): the ancestor chain, liveness, depth, the
 //! visible path and sibling name conflicts.
+//!
+//! # Lock order
+//!
+//! Two transactions that lock the same rows in another order wait for each other until the
+//! database ends one of them, and a person sees an error. Every write to managed files takes
+//! its locks in this order:
+//!
+//! 1. folders, from the space's root down, by ID where they are equally deep,
+//! 2. the files in them that it changes, by ID when there are several,
+//! 3. stored contents, then the storage counters,
+//! 4. the space's list of changes, last.
+//!
+//! A write that starts with a file must not lock its folder afterwards. The foreign key does
+//! that unseen: a second update of a row in one transaction checks the key again and locks the
+//! folder. Such a write updates the row once.
+//!
+//! `lock_nodes` locks any set of files and folders like this.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -23,6 +40,43 @@ pub const MAX_DEPTH: usize = 32;
 
 /// The most ` (n)` suffixes `rename` tries.
 const MAX_RENAMES: u32 = 1000;
+
+/// `ids` in the lock order of this module: folders from the root down, then files.
+pub(crate) async fn lock_order(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<Vec<Uuid>, Problem> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE up AS ( \
+           SELECT id, parent_id, 0 AS depth FROM m_files.nodes \
+            WHERE household_id = core.current_household() AND id = ANY($1) \
+           UNION ALL \
+           SELECT u.id, n.parent_id, u.depth + 1 FROM up u JOIN m_files.nodes n \
+             ON n.household_id = core.current_household() AND n.id = u.parent_id \
+            WHERE u.depth < $2) \
+         SELECT n.id FROM m_files.nodes n \
+           JOIN (SELECT id, max(depth) AS depth FROM up GROUP BY id) d ON d.id = n.id \
+          WHERE n.household_id = core.current_household() \
+          ORDER BY n.kind = 'file', CASE WHEN n.kind = 'file' THEN 0 ELSE d.depth END, n.id",
+    )
+    .bind(ids)
+    .bind(i64::try_from(MAX_DEPTH + 1).unwrap_or(i64::MAX))
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+/// Locks the rows of `ids` in [`lock_order`] and answers how many are still there.
+pub(crate) async fn lock_nodes(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<usize, Problem> {
+    let ids = lock_order(tx, ids).await?;
+    sqlx::query(
+        "SELECT FROM unnest($1::uuid[]) WITH ORDINALITY o (id, place) \
+           JOIN m_files.nodes n ON n.household_id = core.current_household() AND n.id = o.id \
+          ORDER BY o.place FOR UPDATE OF n",
+    )
+    .bind(&ids)
+    .fetch_all(tx.conn())
+    .await
+    .map(|rows| rows.len())
+    .map_err(|error| Problem::internal(&error))
+}
 
 /// Whether a node is a folder or a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

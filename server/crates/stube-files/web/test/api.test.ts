@@ -7,13 +7,16 @@ import {
   getChanges,
   getNode,
   getPath,
+  childrenNamed,
   listChildren,
-  listTrash,
+  listFolders,
   moveNode,
   renameNode,
   scanMount,
   trashNode,
+  trashPage,
 } from "../src/api.ts";
+import { HOME, fileId, filesContext, folderId, longFolder, node } from "./fixtures.ts";
 
 const UUID = "0190aa00-0000-7000-8000-000000000001";
 const FOLDER = `stube:files:folder:${UUID}`;
@@ -36,6 +39,31 @@ function recorder(): { api: ApiAccess; paths: string[] } {
     },
   };
 }
+
+describe("Parts of a folder", () => {
+  const signal = new AbortController().signal;
+
+  it("folders_are_read_up_to_the_first_file", async () => {
+    const folders = Array.from({ length: 250 }, (_, i) =>
+      node(folderId(100 + i), `f-${String(i).padStart(3, "0")}`),
+    );
+    const files = Array.from({ length: 1000 }, (_, i) => node(fileId(1000 + i), `x-${String(i)}`));
+    const ctx = filesContext({ api: longFolder(node(HOME, ""), () => [...files, ...folders]) });
+
+    expect(await listFolders(ctx.api, HOME, signal)).toEqual(folders);
+    expect(ctx.calls.api).toHaveLength(2);
+  });
+
+  it("a_name_is_asked_for_and_not_searched_in_the_rows", async () => {
+    const { api, paths } = recorder();
+
+    await childrenNamed(api, FOLDER, "Käse & Brot.md", signal);
+
+    expect(paths).toEqual([
+      `/api/files/v1/folders/${UUID}/children?sort=name&order=asc&name=K%C3%A4se%20%26%20Brot.md&limit=200`,
+    ]);
+  });
+});
 
 describe("REST paths", () => {
   it("listing_a_global_folder_id_requests_the_bare_uuid_path", async () => {
@@ -77,8 +105,8 @@ describe("REST paths", () => {
         `/api/files/v1/nodes/${UUID}/path`,
       ],
       [
-        "listTrash",
-        (api) => listTrash(api, FOLDER, signal),
+        "trashPage",
+        (api) => trashPage(api, FOLDER, null, signal),
         `/api/files/v1/spaces/${UUID}/trash?limit=200`,
       ],
       [

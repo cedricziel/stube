@@ -1,6 +1,6 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import { axeViolations } from "../../../packages/ui/test/axe.ts";
 import { launcherApps } from "../../src/launcher/apps.ts";
 import LauncherHost from "./LauncherHost.svelte";
@@ -58,6 +58,60 @@ describe("launcher", () => {
       expect.objectContaining({ id: "system:settings" }),
     );
     expect(document.querySelector("dialog")?.open).toBe(false);
+  });
+
+  it("nothing_lies_over_the_field_on_a_phone_held_sideways", async () => {
+    const touch = (enabled: boolean) =>
+      (
+        cdp() as unknown as {
+          send: (method: string, params: object) => Promise<unknown>;
+        }
+      ).send("Emulation.setTouchEmulationEnabled", { enabled });
+    await touch(true);
+    await page.viewport(750, 338);
+    try {
+      showLauncher();
+      const keys = document.querySelector<HTMLElement>(".keys");
+      expect(keys).not.toBeNull();
+      expect(keys?.checkVisibility()).toBe(false);
+      await page.viewport(750, 800);
+      expect(keys?.checkVisibility()).toBe(true);
+    } finally {
+      await touch(false);
+      await page.viewport(1280, 800);
+    }
+  });
+
+  it.each([
+    ["a phone held sideways", 750, 338],
+    ["a tablet", 1024, 768],
+  ])("a_finger_or_escape_closes_it_on %s", async (_, width, height) => {
+    const touch = (enabled: boolean) =>
+      (
+        cdp() as unknown as {
+          send: (method: string, params: object) => Promise<unknown>;
+        }
+      ).send("Emulation.setTouchEmulationEnabled", { enabled });
+    await touch(true);
+    await page.viewport(width, height);
+    try {
+      showLauncher();
+      const close = page.getByRole("button", { name: "Close" });
+      await expect.element(close).toBeVisible();
+      expect(await axeViolations(document.body)).toEqual([]);
+      expect(close.elements()).toHaveLength(1);
+      await userEvent.click(close);
+      expect(document.querySelector("dialog")?.open).toBe(false);
+
+      // A keyboard may be attached.
+      for (const view of views.splice(0)) await unmount(view);
+      showLauncher();
+      await userEvent.keyboard("{Escape}");
+      expect(document.querySelector("dialog")?.open).toBe(false);
+    } finally {
+      await touch(false);
+      await page.viewport(1280, 800);
+    }
   });
 
   it("click_opens_an_app", async () => {

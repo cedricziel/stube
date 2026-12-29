@@ -17,12 +17,15 @@
     api,
     objects,
     locale,
+    captioned = false,
   }: {
     /** `features.notifications` of the manifest. */
     enabled: boolean;
     api: Pick<ApiAccess, "fetch">;
     objects: ModuleContext["objects"];
     locale?: string | undefined;
+    /** Names the button under its icon, as on a phone's bar. */
+    captioned?: boolean;
   } = $props();
 
   const client = untrack(() => notificationClient(api));
@@ -127,6 +130,7 @@
             ? t.notifications.unread(countText(unread))
             : t.notifications.title}
           size="lg"
+          caption={captioned ? t.notifications.title : undefined}
           onclick={() => {
             looked = true;
             void load();

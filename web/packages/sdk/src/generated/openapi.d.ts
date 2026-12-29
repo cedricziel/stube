@@ -424,7 +424,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise only the note is renamed and `links_checked` is false. `dry_run` only counts. */
+        /** @description Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise, or with `change_links` false, only the note is renamed and `links_checked` is false. When more than 75 notes would change, nothing is renamed and the answer is `files:too-many-links` with their number in `notes`. `dry_run` only counts, and says so in `too_many_links`. */
         post: operations["renameNote"];
         delete?: never;
         options?: never;
@@ -537,8 +537,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; `hidden` is left out when `shown` is 1000. Add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`. A PDF without a text layer carries `scan_text`, which says whether its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or `off`. */
+        /** @description The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; `hidden` is left out when `shown` is 1000. Add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`. A PDF without a text layer carries `scan_text`, which says whether its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or `off`. `name` finds only the child with that name, whatever its case. */
         get: operations["listFolderChildren"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/folders/{id}/children/placed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Where up to 100 children stand in the folder's listing, for a client that has read it in part and learns of changes. Each item carries `previous`, the ID of the child before it, or null for the first; without `previous` its place is not known, and the client lists again. An ID that is not in this folder is left out. */
+        get: operations["placeFolderChildren"];
         put?: never;
         post?: never;
         delete?: never;
@@ -744,6 +761,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/files/v1/nodes/{id}/paperwork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Supplier, date and amount that a person wrote for a file, for whoever may view it. The ETag is the one of the file. */
+        get: operations["getPaperwork"];
+        /** @description Marks a file as paperwork and replaces its supplier, date and amount; a value left out is cleared. The amount is a whole number of the smallest unit of the currency, and needs one. The file, its content version and its checksum stay. */
+        put: operations["setPaperwork"];
+        post?: never;
+        /** @description Forgets supplier, date and amount of a file. The file stays. */
+        delete: operations["removePaperwork"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/files/v1/nodes/{id}/path": {
         parameters: {
             query?: never;
@@ -786,7 +822,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Up to 100 files and folders by ID. A PDF without a text layer carries `scan_text`, as in a folder listing. An ID the caller may not view is in `not_found`, like one that does not exist. */
+        /** @description Up to 100 files and folders by ID. A PDF without a text layer carries `scan_text`, and a file with supplier, date or amount `paperwork`, as in a folder listing. An ID the caller may not view is in `not_found`, like one that does not exist. */
         post: operations["batchStatNodes"];
         delete?: never;
         options?: never;
@@ -998,7 +1034,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["listAlbums"];
+        get: operations["listMusicAlbums"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1014,7 +1050,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["getAlbum"];
+        get: operations["getMusicAlbum"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3909,6 +3945,11 @@ export interface components {
         ClientSurface: {
             /** @description Further apps of the module, each with an icon of its own. */
             apps?: components["schemas"]["AppEntry"][];
+            /**
+             * @description Whether this module offers session-specific launcher entries through its
+             *     authenticated apps endpoint. The manifest contains no private entries.
+             */
+            dynamic_apps?: boolean;
             nav?: components["schemas"]["NavEntry"] | null;
             /** @description Routes that open content of a MIME type. */
             open_with: components["schemas"]["MimeRoute"][];
@@ -4303,6 +4344,13 @@ export interface components {
             /** @description 1 to 80 characters after trimming whitespace. */
             name: string;
         };
+        CurrentSave: {
+            saved_at: string;
+            /** @description The account that saved them, when known. */
+            saved_by?: string | null;
+            /** Format: int64 */
+            size: number;
+        };
         DeletedTaskList: {
             /** Format: uuid */
             id: string;
@@ -4341,6 +4389,8 @@ export interface components {
             name: string;
             public_url?: string | null;
             search?: {
+                /** @description The languages a household can choose for its search. */
+                languages?: string[];
                 /** @description The `<module>/<type>` kinds registered by instance-enabled modules as search sources; the same for every caller, so per-household enablement stays on the household modules route. Absent means unsupported. */
                 source_types?: string[];
             } & {
@@ -4391,6 +4441,20 @@ export interface components {
              * @description The tracks that failed with it.
              */
             count: number;
+        };
+        /** @description The values of a file, and what is needed to change them. */
+        FilePaperwork: {
+            /** @description The caller may change the values. */
+            can_edit: boolean;
+            /** @description The file's quoted version, for `If-Match`. */
+            etag: string;
+            paperwork?: components["schemas"]["Paperwork"] | null;
+        };
+        FilesChildCount: {
+            /** Format: int32 */
+            hidden?: number;
+            /** Format: int32 */
+            shown: number;
         };
         FilesCopyAccepted: {
             folder: components["schemas"]["FilesNode"];
@@ -4451,6 +4515,7 @@ export interface components {
             modified_by?: string;
             name: string;
             origin: string;
+            paperwork?: components["schemas"]["Paperwork"];
             parent?: string;
             /** Format: int64 */
             size?: number;
@@ -4466,11 +4531,25 @@ export interface components {
             exists: string[];
             gone: string[];
         };
+        FilesNodesFound: {
+            items: components["schemas"]["FilesNode"][];
+            not_found: string[];
+        };
         FilesPatchNode: {
             name?: string;
             on_conflict?: string;
             parent?: string;
         };
+        FilesPlacedChild: components["schemas"]["FilesNode"] & {
+            child_count?: components["schemas"]["FilesChildCount"];
+            previous?: string | null;
+            scan_text?: components["schemas"]["FilesScanReading"];
+        };
+        FilesPlacedChildren: {
+            items: components["schemas"]["FilesPlacedChild"][];
+        };
+        /** @enum {string} */
+        FilesScanReading: "waiting" | "read" | "partial" | "no-words" | "failed" | "off";
         /** @description One visible file or folder that matched. */
         FilesSearchItem: {
             deep_link: string;
@@ -4498,6 +4577,8 @@ export interface components {
         };
         FileVersions: {
             content_etag: string;
+            /** @description The present contents, which are no earlier save yet. */
+            current: components["schemas"]["CurrentSave"];
             items: components["schemas"]["SavedVersion"][];
             /** @description Every save of this file is kept, not just the newest. */
             keeps_all: boolean;
@@ -4853,6 +4934,11 @@ export interface components {
         };
         /** @description One item of `GET /household/modules` (design D14). */
         ModuleItem: {
+            /**
+             * @description The object types whose content it may read from other modules, such as `files/file`;
+             *     absent when it reads none.
+             */
+            content_reads?: string[];
             /** @description Whether the module is on for the caller's household. */
             enabled: boolean;
             /** @description The module id. */
@@ -4862,6 +4948,10 @@ export interface components {
              *     is off too; absent for a module without a navigation entry.
              */
             name?: string | null;
+            /** @description The name in other languages, by BCP 47 tag such as `de`; absent when it has none. */
+            names?: {
+                [key: string]: string;
+            };
             /** @description The client protocols it serves. */
             protocols: string[];
             /** @description The client surface; absent while the module is off. */
@@ -5189,6 +5279,24 @@ export interface components {
             updated_at: string;
             /** @description The absolute web URL, when one exists. */
             web_url?: string | null;
+        };
+        /** @description What a person wrote about a letter. Each value may be missing. */
+        Paperwork: {
+            /**
+             * Format: int64
+             * @description The amount in the smallest unit of the currency: 8420 is 84.20 EUR, and 8420 JPY.
+             *     Below zero for a credit note.
+             */
+            amount_minor?: number | null;
+            /** @description The ISO 4217 code of the currency, with an amount only. */
+            currency?: string | null;
+            /**
+             * Format: date
+             * @description The date on it, `YYYY-MM-DD`.
+             */
+            document_date?: string | null;
+            /** @description Who sent it, up to 200 characters. */
+            supplier?: string | null;
         };
         PasskeyRegistration: {
             ceremony: string;
@@ -5811,8 +5919,9 @@ export interface components {
             /** @description The note's global ID. */
             id: string;
             /**
-             * @description Whether links to the note were looked for. `false` when the caller may not view the
-             *     whole notebook, or the note is in none; the two are not told apart.
+             * @description Whether links to the note were looked for. `false` when the caller did not want them
+             *     changed or may not view the whole notebook, or the note is in none; the last two are
+             *     not told apart.
              */
             links_checked: boolean;
             /** @description The new name of its file. */
@@ -5822,9 +5931,21 @@ export interface components {
              *     saved them meanwhile, or there were too many for one request.
              */
             not_changed: number;
+            /**
+             * @description Whether more notes link here than one rename can change. Only `dry_run` says so, with
+             *     their number in `not_changed`: the rename itself is refused unless `change_links` is
+             *     `false`.
+             */
+            too_many_links: boolean;
         };
         /** @description The body of `POST /files/{id}/note-rename`. */
         RenameNote: {
+            /**
+             * @description Whether the links to the note get the new name too. With `false` only the note is
+             *     renamed, however many notes link to it.
+             * @default true
+             */
+            change_links?: boolean;
             /** @description Only answer how many notes would change. */
             dry_run?: boolean;
             /** @description The new name. The ending of the file stays, unless the name has one. */
@@ -8571,7 +8692,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The name is taken */
+            /** @description The name is taken, or too many notes link to this one (`files:too-many-links`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8963,6 +9084,72 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    placeFolderChildren: {
+        parameters: {
+            query: {
+                /** @description Bare node IDs, separated by commas */
+                ids: string;
+                /** @description The order of the listing; `asc` without it */
+                order?: "asc" | "desc";
+                /** @description The sort of the listing; `name` without it */
+                sort?: "name" | "modified" | "size";
+            };
+            header?: never;
+            path: {
+                /** @description The folder's UUID, not its full ID `stube:files:folder:<uuid>` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The children among `ids` that the caller may view, in list order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesPlacedChildren"];
+                };
+            };
+            /** @description `validation`: more than 100 IDs, or one that is none */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -10074,6 +10261,231 @@ export interface operations {
             };
         };
     };
+    getPaperwork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The UUID of the folder or file, not its full ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The values, null when the file is no paperwork */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilePaperwork"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such file */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setPaperwork: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+                /** @description The file's current ETag */
+                "If-Match": string;
+            };
+            path: {
+                /** @description The UUID of the folder or file, not its full ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Paperwork"];
+            };
+        };
+        responses: {
+            /** @description The values as saved */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilePaperwork"];
+                };
+            };
+            /** @description `validation`: names the field that is wrong */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller may only view the file, or it is on a mounted disk */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such file */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The file changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removePaperwork: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The UUID of the folder or file, not its full ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file is no paperwork */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller may only view the file, or it is on a mounted disk */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such file */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     nodePath: {
         parameters: {
             query?: never;
@@ -10197,8 +10609,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilesNodeIds"];
+            };
+        };
         responses: {
+            /** @description The visible ones, and the IDs of the others */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesNodesFound"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -11169,7 +11594,7 @@ export interface operations {
             };
         };
     };
-    listAlbums: {
+    listMusicAlbums: {
         parameters: {
             query?: {
                 cursor?: string;
@@ -11229,7 +11654,7 @@ export interface operations {
             };
         };
     };
-    getAlbum: {
+    getMusicAlbum: {
         parameters: {
             query?: never;
             header?: never;

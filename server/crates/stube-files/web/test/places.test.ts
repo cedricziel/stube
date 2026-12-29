@@ -1,5 +1,5 @@
 import type { ObjectRef } from "@stube/sdk";
-import { fireEvent, waitFor } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
 import {
@@ -12,6 +12,7 @@ import {
   mountItem,
   node,
   objectDto,
+  problem,
   shareItem,
 } from "./fixtures.ts";
 
@@ -139,6 +140,108 @@ describe("Files places", () => {
     expect(link(el, "Trash").getAttribute("aria-current")).toBe("page");
   });
 
+  describe("a long trash", () => {
+    const TRASH = "GET /api/files/v1/spaces/sp_family/trash?limit=200";
+    const page = (from: number, count: number, next: string | null) => ({
+      items: Array.from({ length: count }, (_, i) => ({
+        ...node(fileId(1000 + from + i), `old-${String(from + i)}.pdf`),
+        original_path: `Projects/old-${String(from + i)}.pdf`,
+        trashed_at: "2026-12-01T09:00:00Z",
+        trashed_by: GRACE,
+        purge_at: "2026-12-31T09:00:00Z",
+      })),
+      next_cursor: next,
+    });
+    const asked = (ctx: ReturnType<typeof open>["ctx"]) =>
+      ctx.calls.api.filter((call) => call.includes("/trash?"));
+    /** Rows are 56 px high. */
+    const scrollTo = (el: HTMLElement, index: number) => {
+      const list = el.querySelector<HTMLElement>("[role=listbox]");
+      if (!list) throw new Error("no list");
+      list.scrollTop = index * 56;
+      fireEvent.scroll(list);
+    };
+    /** How many rows a screen reader is told of; -1 while more are to come. */
+    const rowSet = (el: HTMLElement) =>
+      el.querySelector("[role=option]")?.getAttribute("aria-setsize");
+    /** Long enough for any request that would have been made to be made. */
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+    it("shows_its_first_page_and_reads_the_next_near_the_end", async () => {
+      const { el, ctx } = open("/trash/sp_family", {
+        [TRASH]: page(0, 200, "c1"),
+        [`${TRASH}&cursor=c1`]: page(200, 5, null),
+      });
+      await waitFor(() => rowWith(el, "old-0.pdf"));
+      await settle();
+      expect(asked(ctx)).toEqual([TRASH]);
+
+      scrollTo(el, 190);
+      await waitFor(() => {
+        expect(asked(ctx)).toEqual([TRASH, `${TRASH}&cursor=c1`]);
+      });
+      scrollTo(el, 204);
+      await waitFor(() => rowWith(el, "old-204.pdf"));
+      await settle();
+      expect(asked(ctx)).toHaveLength(2);
+    });
+
+    it("a_page_that_failed_keeps_the_rows_and_offers_to_try_again", async () => {
+      let fails = true;
+      const { el } = open("/trash/sp_family", {
+        [TRASH]: page(0, 200, "c1"),
+        [`${TRASH}&cursor=c1`]: () =>
+          fails
+            ? problem(503, "about:blank")
+            : Response.json(page(200, 5, null)),
+      });
+      await waitFor(() => rowWith(el, "old-0.pdf"));
+      scrollTo(el, 190);
+      const again = await waitFor(() => within(el).getByText("Try again"));
+      rowWith(el, "old-190.pdf");
+
+      fails = false;
+      fireEvent.click(again);
+      await waitFor(() => {
+        expect(within(el).queryByText("Try again")).toBeNull();
+        expect(rowSet(el)).toBe("205");
+      });
+      scrollTo(el, 204);
+      await waitFor(() => rowWith(el, "old-204.pdf"));
+    });
+
+    it("a_page_of_hidden_rows_does_not_end_the_list", async () => {
+      const { el } = open("/trash/sp_family", {
+        [TRASH]: page(0, 0, "c1"),
+        [`${TRASH}&cursor=c1`]: page(0, 1, null),
+      });
+      await waitFor(() => rowWith(el, "old-0.pdf"));
+      expect(el.textContent).not.toContain("The trash is empty");
+    });
+
+    it("leaving_it_drops_a_page_that_is_on_its_way", async () => {
+      let answer: (page: unknown) => void = () => undefined;
+      const { el, ctx } = open("/trash/sp_family", {
+        [SHARED]: { items: [], next_cursor: null },
+        [TRASH]: page(0, 200, "c1"),
+        [`${TRASH}&cursor=c1`]: () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      });
+      await waitFor(() => rowWith(el, "old-0.pdf"));
+      scrollTo(el, 190);
+      await waitFor(() => {
+        expect(asked(ctx)).toHaveLength(2);
+      });
+      ctx.navigate("/shared");
+      await waitFor(() => within(el).getByText("Nothing is shared with you"));
+      answer(Response.json(page(200, 5, null)));
+      await settle();
+      expect(el.querySelector("[data-entry]")).toBeNull();
+    });
+  });
+
   it("sidebar_offers_mounts_to_admins_only", async () => {
     const member = open("/shared", {
       [SHARED]: { items: [], next_cursor: null },
@@ -150,14 +253,18 @@ describe("Files places", () => {
       "/mounts",
       {
         [SHARED]: { items: [], next_cursor: null },
-        "GET /api/files/v1/mounts": { items: [mountItem({ folder: TRIPS.id })] },
+        "GET /api/files/v1/mounts": {
+          items: [mountItem({ folder: TRIPS.id })],
+        },
         "GET /api/files/v1/mounts/available": { items: [] },
         ...folder(TRIPS, [], [node(HOME, "")]),
       },
       "admin",
     );
     await waitFor(() => {
-      expect(admin.el.querySelector("[data-mount]")?.textContent).toContain("Trips");
+      expect(admin.el.querySelector("[data-mount]")?.textContent).toContain(
+        "Trips",
+      );
     });
     fireEvent.click(link(admin.el, "Shared with me"));
     expect(admin.ctx.calls.navigate.at(-1)?.path).toBe("/shared");

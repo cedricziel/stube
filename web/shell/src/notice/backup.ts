@@ -2,12 +2,16 @@
  * What the shell says about backups unasked. The server decides whether there is something
  * to tell (`alert`); this only words it and remembers that the person closed it.
  */
-import type { ApiAccess } from "@stube/sdk";
+import { ProblemError, type ApiAccess } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
+import type { components, paths } from "@stube/sdk/openapi";
 import { texts } from "../texts/index.ts";
 
-export interface BackupReport {
-  readonly backup: { readonly last_success_at: string | null } | null;
-  readonly alert: "full" | "failing" | "stopped" | null;
+type Schemas = components["schemas"];
+
+/** What the notice reads of the server's report. */
+export interface BackupReport extends Pick<Schemas["BackupReport"], "alert"> {
+  readonly backup?: Pick<Schemas["BackupStatus"], "last_success_at"> | null;
 }
 
 export type NoticeStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -60,6 +64,7 @@ export function backupNotices(
   key: string,
 ): BackupNotices {
   const closedKey = (alert: string) => `${key}.${alert}`;
+  const client = createApiClient<paths>(api);
   // A household manager who does not administer the instance: asked once, not for ever.
   let refused = false;
 
@@ -82,15 +87,14 @@ export function backupNotices(
   return {
     async read(now) {
       if (refused) return null;
-      const response = await api.fetch("/api/v1/system/backup", {
-        headers: { accept: "application/json" },
-      });
-      if (response.status === 403) {
-        refused = true;
-        return null;
+      let report: BackupReport;
+      try {
+        ({ data: report } = await client.GET("/api/v1/system/backup"));
+      } catch (error) {
+        if (!(error instanceof ProblemError)) throw error;
+        refused = error.status === 403;
+        return refused ? null : undefined;
       }
-      if (!response.ok) return undefined;
-      const report = (await response.json()) as BackupReport;
       const text = noticeText(report, now);
       if (!report.alert || text === null) {
         // The next problem is told at once, however recently one was closed.

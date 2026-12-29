@@ -2,9 +2,10 @@
   import { ProblemError } from "@stube/sdk";
   import { ICON_NAMES } from "@stube/tokens/icons";
   import { tick, untrack } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
+  import { MediaQuery, SvelteMap } from "svelte/reactivity";
   import type { Shell } from "../context/shell.ts";
-  import { expectOk } from "../context/http.ts";
+  import { createApiClient } from "@stube/sdk/client";
+  import type { components, paths } from "@stube/sdk/openapi";
   import {
     Button,
     Dialog,
@@ -35,6 +36,9 @@
     /** A full page with touch-sized rows, in compact mode. */
     fullscreen?: boolean;
   } = $props();
+
+  /** Wide enough for a panel, but without a key to close it: a phone held sideways, a tablet. */
+  const finger = new MediaQuery("(pointer: coarse)");
 
   const ALBUM = "photos/album";
   /** Results and albums asked for at first, and how many "More results" adds to each. */
@@ -126,6 +130,7 @@
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const selected = $derived(options[active]);
 
+  const client = $derived(createApiClient<paths>(shell.api));
   const fresh = () => new Details(shell.api, shell.locale, new SvelteMap());
   let details = $state.raw(fresh());
   /** The pictures that did not load; their rows show the app's icon instead. */
@@ -148,27 +153,28 @@
 
   /** The first `want` hits, following the search's cursor past its largest page. */
   async function hits(
-    params: Record<string, string>,
+    params: { query: string; type?: string },
     want: number,
     signal: AbortSignal,
   ): Promise<{ items: Hit[]; more: boolean }> {
     const items: Hit[] = [];
     let cursor: string | null = null;
     do {
-      const query = new URLSearchParams({
-        ...params,
-        limit: String(Math.min(want - items.length, 100)),
-        ...(cursor !== null && { cursor }),
+      const {
+        data: page,
+      }: {
+        data: components["schemas"]["SearchResponse"];
+      } = await client.GET("/api/v1/search", {
+        params: {
+          query: {
+            ...params,
+            limit: String(Math.min(want - items.length, 100)),
+            ...(cursor ? { cursor } : {}),
+          },
+        },
+        signal,
+        failure: t.launcher.unavailable,
       });
-      const response = await shell.api.fetch(
-        `/api/v1/search?${query.toString()}`,
-        { signal },
-      );
-      await expectOk(response, "Search");
-      const page = (await response.json()) as {
-        items: Hit[];
-        next_cursor?: string | null;
-      };
       items.push(...page.items);
       cursor = page.items.length ? (page.next_cursor ?? null) : null;
     } while (cursor !== null && items.length < want);
@@ -369,7 +375,7 @@
         }}
       />
     {/if}
-    {#if fullscreen}
+    {#if fullscreen || finger.current}
       <Button variant="quiet" onclick={() => (open = false)}>
         {t.common.close}
       </Button>
@@ -572,6 +578,13 @@
     color: var(--ink-muted);
     font: var(--type-meta);
     letter-spacing: var(--type-meta-tracking);
+  }
+
+  /* On a phone held sideways they would lie over the field, with the keyboard below it. */
+  @media (pointer: coarse) and (max-height: 400px) {
+    .keys {
+      display: none;
+    }
   }
 
   .section {

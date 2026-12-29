@@ -12,10 +12,13 @@ import {
 import type { IconName } from "@stube/ui";
 import {
   type Share,
+  type TrashedNode,
   listSharedWithMe,
-  listTrash,
+  trashPage,
 } from "./api.ts";
 import { type Formats, iconOf } from "./format.ts";
+import type { More } from "./listing.ts";
+import { Pages, type Rows } from "./pages.ts";
 
 /** Only household admins see mounts (spec `external-mounts`). */
 export const isAdmin = (session: SessionInfo): boolean =>
@@ -24,6 +27,7 @@ export const isAdmin = (session: SessionInfo): boolean =>
 /** A place a route names; Trash belongs to one space. */
 export type PlaceTarget =
   | { readonly key: "shared" }
+  | { readonly key: "paperwork" }
   | { readonly key: "mounts" }
   | { readonly key: "trash"; readonly space: string };
 export type PlaceKey = PlaceTarget["key"];
@@ -32,6 +36,7 @@ const PLACES: Readonly<
   Record<PlaceKey, { route: string; label: string; icon: IconName }>
 > = {
   shared: { route: "/shared", label: "Shared with me", icon: "share" },
+  paperwork: { route: "/paperwork", label: "Paperwork", icon: "file-text" },
   trash: { route: "/trash/{space}", label: "Trash", icon: "trash" },
   mounts: { route: "/mounts", label: "Mounts", icon: "admin" },
 };
@@ -89,6 +94,10 @@ export interface PlaceView {
   readonly key: PlaceKey;
   readonly title: string;
   readonly entries: readonly Entry[];
+  /** Whether rows are left to read; undefined once `entries` has all of them. */
+  readonly more?: More | undefined;
+  /** Reads the next rows. */
+  readonly onmore?: () => void;
   readonly empty: { readonly title: string; readonly description: string };
 }
 
@@ -111,7 +120,7 @@ async function resolve(
 
 const ACCOUNT_PREFIX = "stube:core:account:";
 
-type Listing = Pick<PlaceView, "entries" | "empty">;
+type Listing = Pick<PlaceView, "entries" | "more" | "onmore" | "empty">;
 
 async function shared(ctx: ModuleContext, signal: AbortSignal): Promise<Listing> {
   // One entry per object, with the strongest role; other modules' objects, such as albums, are
@@ -126,7 +135,7 @@ async function shared(ctx: ModuleContext, signal: AbortSignal): Promise<Listing>
   }
   const shares = [...byObject.values()];
   const sharerOf = (share: Share): string | null =>
-    share.created_by === null
+    !share.created_by
       ? null
       : share.created_by.startsWith("stube:")
         ? share.created_by
@@ -172,10 +181,17 @@ async function trash(
   space: string,
   formats: Formats,
   signal: AbortSignal,
+  onChange: (listing: Listing) => void,
 ): Promise<Listing> {
-  const nodes = await listTrash(ctx.api, space, signal);
-  return {
-    entries: nodes.map((node) => ({
+  const pages = new Pages<TrashedNode>(
+    (cursor) => trashPage(ctx.api, space, cursor, signal),
+    signal,
+    (rows) => {
+      onChange(shown(rows));
+    },
+  );
+  const shown = ({ items, more }: Rows<TrashedNode>): Listing => ({
+    entries: items.map((node) => ({
       id: node.id,
       name: node.name,
       icon: iconOf(node),
@@ -183,27 +199,40 @@ async function trash(
       meta: `Trashed ${formats.date(node.trashed_at)}`,
       opens: null,
     })),
+    more,
+    onmore: () => void pages.more(),
     empty: {
       title: "The trash is empty",
       description: "Deleted files stay here until the household's retention ends.",
     },
-  };
+  });
+  return shown(await pages.first());
 }
 
-/** Mounts is a page of its own (`Mounts.svelte`), which reads what it shows. */
+/** A page of its own (`Mounts.svelte`, `PaperworkList.svelte`), which reads what it shows. */
 const MANAGED: Listing = { entries: [], empty: { title: "", description: "" } };
 
+/** Reads a place; `onChange` hears of it again when more rows were read. */
 export async function loadPlace(
   ctx: ModuleContext,
   target: PlaceTarget,
   formats: Formats,
   signal: AbortSignal,
+  onChange: (view: PlaceView) => void,
 ): Promise<PlaceView> {
-  const listing =
+  const view = (listing: Listing): PlaceView => ({
+    kind: "place",
+    key: target.key,
+    title: PLACES[target.key].label,
+    ...listing,
+  });
+  return view(
     target.key === "shared"
       ? await shared(ctx, signal)
-      : target.key === "mounts"
+      : target.key !== "trash"
         ? MANAGED
-        : await trash(ctx, target.space, formats, signal);
-  return { kind: "place", key: target.key, title: PLACES[target.key].label, ...listing };
+        : await trash(ctx, target.space, formats, signal, (listing) => {
+            onChange(view(listing));
+          }),
+  );
 }

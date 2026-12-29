@@ -2,20 +2,29 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Select, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, explain, formMessage, RetryKey } from "../api.ts";
+  import {
+    apiClient,
+    asProblem,
+    explain,
+    formMessage,
+    RetryKey,
+  } from "../api.ts";
   import Loaded from "../Loaded.svelte";
-  import type { JoinRule, JoinRules, TrustedProvider } from "./api.ts";
-  import { ROLE_LABELS } from "./roles.ts";
+  import type { JoinRule, TrustedProvider } from "./api.ts";
+  import { roleName } from "./roles.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
   const MATCHES = [
-    { value: "email_domain", label: "Email domain" },
-    { value: "claim", label: "Claim" },
+    { value: "email_domain", label: t.joinRules.emailDomain },
+    { value: "claim", label: t.joinRules.claim },
   ] as const;
   const ROLES = (["member", "guest"] as const).map((value) => ({
     value,
-    label: ROLE_LABELS[value],
+    label: t.roles[value],
   }));
 
   let rules: JoinRule[] = $state([]);
@@ -46,14 +55,12 @@
     providers.find((p) => p.id === id)?.display_name ?? id;
   const describeMatch = (rule: JoinRule) =>
     rule.match_kind === "email_domain"
-      ? `Verified email at ${rule.value}`
-      : `Claim ${rule.claim ?? "(unnamed)"} is ${rule.value}`;
+      ? t.joinRules.emailAt(rule.value)
+      : t.joinRules.claimIs(rule.claim, rule.value);
 
   async function load(): Promise<void> {
-    const { data } = await call<JoinRules>(
-      ctx.api,
-      "GET",
-      "/household/join-rules",
+    const { data } = await apiClient(ctx.api).GET(
+      "/api/v1/household/join-rules",
       { signal: ctx.signal },
     );
     rules = [...data.items];
@@ -75,19 +82,19 @@
       role,
     };
     try {
-      const { data } = await call<JoinRule>(
-        ctx.api,
-        "POST",
-        "/household/join-rules",
-        { body, idempotencyKey: retry.for(body), signal: ctx.signal },
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/household/join-rules",
+        {
+          params: { header: { "Idempotency-Key": retry.for(body) } },
+          body,
+          signal: ctx.signal,
+        },
       );
       retry.settle();
       rules = [...rules, data];
       claim = "";
       value = "";
-      ctx.toast(
-        "Rule added. It admits nobody until an instance admin approves it.",
-      );
+      ctx.toast(t.joinRules.added);
     } catch (error) {
       problem = asProblem(error);
       retry.settle(problem);
@@ -100,14 +107,12 @@
     removing.add(rule.id);
     failure = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/household/join-rules/${encodeURIComponent(rule.id)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/household/join-rules/{id}", {
+        params: { path: { id: rule.id } },
+        signal: ctx.signal,
+      });
       rules = rules.filter((r) => r.id !== rule.id);
-      ctx.toast("Rule removed.");
+      ctx.toast(t.joinRules.removed);
     } catch (error) {
       failure = explain(error);
     } finally {
@@ -116,59 +121,62 @@
   }
 </script>
 
-<h3 class="type-heading">Join rules</h3>
+<h3 class="type-heading">{t.joinRules.title}</h3>
 <p class="type-meta muted">
-  People who sign in through a trusted provider and match a rule are asked
-  whether to join. Without rules, people join only by invitation.
+  {t.joinRules.intro}
 </p>
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
-  <ul class="list" aria-label="Join rules">
+  <ul class="list" aria-label={t.joinRules.title}>
     {#each rules as rule (rule.id)}
       <li class="row">
         <div class="text">
           <span class="type-body-strong">{describeMatch(rule)}</span>
           <span class="type-meta muted">
-            {providerName(rule.provider_id)} · joins as {ROLE_LABELS[rule.role]}
+            {t.joinRules.from(
+              providerName(rule.provider_id),
+              roleName(rule.role, t.roles),
+            )}
           </span>
         </div>
         <span class="type-meta">
-          {rule.status === "active"
-            ? "Active"
-            : "Waiting for an instance admin"}
+          {rule.status === "active" ? t.joinRules.active : t.joinRules.waiting}
         </span>
         <Button
-          aria-label="Remove rule {describeMatch(rule)}"
+          aria-label={t.joinRules.removeOne(describeMatch(rule))}
           disabled={removing.has(rule.id)}
           onclick={() => void remove(rule)}
         >
-          Remove
+          {t.joinRules.remove}
         </Button>
       </li>
     {/each}
   </ul>
   {#if rules.length === 0}
-    <p class="type-meta">No rules yet: the household is invite-only.</p>
+    <p class="type-meta">{t.joinRules.none}</p>
   {/if}
 
   {#if providers.length === 0}
     <p class="type-meta">
-      No sign-in provider is trusted for joining households. An instance admin
-      can trust one.
+      {t.joinRules.noProvider}
     </p>
   {:else}
     <form class="form" onsubmit={add}>
       <Select
-        label="Provider"
+        label={t.joinRules.provider}
         options={providerOptions}
         bind:value={providerId}
       />
-      <Select label="Match" options={MATCHES} bind:value={matchKind} />
+      <Select
+        label={t.joinRules.match}
+        options={MATCHES}
+        bind:value={matchKind}
+      />
       {#if matchKind === "claim"}
         <TextField
-          label="Claim"
+          label={t.joinRules.claim}
           bind:value={claim}
           pointer="/claim"
           {problem}
@@ -176,19 +184,21 @@
         />
       {/if}
       <TextField
-        label={matchKind === "claim" ? "Value" : "Email domain"}
+        label={matchKind === "claim"
+          ? t.joinRules.value
+          : t.joinRules.emailDomain}
         bind:value
         pointer="/value"
         {problem}
         required
       />
-      <Select label="Joins as" options={ROLES} bind:value={role} />
+      <Select label={t.joinRules.joinsAs} options={ROLES} bind:value={role} />
       {#if general}
         <p class="error" role="alert">{general}</p>
       {/if}
       <div>
         <Button type="submit" variant="primary" loading={adding}>
-          Add rule
+          {t.joinRules.add}
         </Button>
       </div>
     </form>

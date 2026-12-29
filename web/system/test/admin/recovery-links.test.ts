@@ -8,7 +8,7 @@ const ADA = "stube:core:account:00000000-0000-7000-8000-00000000000b";
 const BO = "stube:core:account:00000000-0000-7000-8000-00000000000c";
 const URL_ = "https://home.example/recover/s3cret-token";
 const EXPIRES = "2026-12-27T15:00:00Z";
-const LINK = `/api/v1/admin/accounts/${encodeURIComponent(ADA)}/recovery-link`;
+const LINK = `/api/v1/admin/accounts/${ADA}/recovery-link`;
 
 const person = (id: string, name: string, more: object = {}) => ({
   id,

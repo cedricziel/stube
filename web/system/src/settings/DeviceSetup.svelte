@@ -3,12 +3,16 @@
   import { Button, Dialog, TextField } from "@stube/ui";
   import { onDestroy } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, explain, listAll } from "../api.ts";
+  import { apiClient, asProblem, explain } from "../api.ts";
   import { dateTime, scopeApps } from "../format.ts";
+  import { appNames } from "./appearance.ts";
   import AppChoices from "./AppChoices.svelte";
   import type { AppPassword } from "./api.ts";
   import { leaveFor } from "./leave.ts";
   import { canSetUp, deviceName, phoneAccount, thisDevice } from "./phone.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     ctx,
@@ -52,7 +56,9 @@
   );
 
   const readPasswords = (): Promise<AppPassword[]> =>
-    listAll<AppPassword>(ctx.api, "/me/app-passwords", ctx.signal);
+    apiClient(ctx.api)
+      .GET("/api/v1/me/app-passwords", { signal: ctx.signal })
+      .then(({ data }) => data.items);
 
   async function start(forOther: boolean, kept?: string): Promise<void> {
     other = forOther;
@@ -61,16 +67,14 @@
     refusal = null;
     try {
       const [modules, own] = await Promise.all([
-        listAll<{
-          id: string;
-          enabled: boolean;
-          protocols?: readonly string[];
-        }>(ctx.api, "/household/modules", ctx.signal),
+        apiClient(ctx.api)
+          .GET("/api/v1/household/modules", { signal: ctx.signal })
+          .then(({ data }) => data.items),
         readPasswords(),
       ]);
       passwords = own;
       apps = modules
-        .filter((m) => m.enabled && phoneAccount(m.protocols ?? []))
+        .filter((m) => m.enabled && phoneAccount(m.protocols))
         .map((m) => m.id);
       chosen.clear();
       for (const app of apps) chosen.add(app);
@@ -88,20 +92,19 @@
     busy = true;
     refusal = null;
     try {
-      const { data } = await call<{
-        url: string;
-        qr_svg: string;
-        expires_at: string;
-      }>(ctx.api, "POST", "/me/device-setups", {
-        body: {
-          name: name.trim(),
-          apps: apps.filter((app) => chosen.has(app)),
-          ...(replaced.length > 0
-            ? { replaces: replaced.map((p) => p.id) }
-            : {}),
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/me/device-setups",
+        {
+          body: {
+            name: name.trim(),
+            apps: apps.filter((app) => chosen.has(app)),
+            ...(replaced.length > 0
+              ? { replaces: replaced.map((p) => p.id) }
+              : {}),
+          },
+          signal: ctx.signal,
         },
-        signal: ctx.signal,
-      });
+      );
       // Still busy: a second link would end the one that is opening.
       if (open && !other) {
         leaveFor(data.url);
@@ -160,13 +163,11 @@
 {/snippet}
 
 <p>
-  Adds your calendars and contacts to the apps that are already on a device. You
-  type no address and no password. Photos and Files have their own Stube apps.
+  {t.deviceSetup.intro}
 </p>
 {#if !here}
   <p>
-    Set up a phone or tablet from here with a code. On a Mac, open this page
-    there and choose <b>Set up this device</b>.
+    {t.deviceSetup.fromHere} <b>{t.deviceSetup.here}</b>.
   </p>
 {/if}
 <div class="starts">
@@ -177,7 +178,7 @@
       disabled={busy}
       onclick={() => start(false)}
     >
-      Set up this device
+      {t.deviceSetup.here}
     </Button>
   {/if}
   <Button
@@ -186,19 +187,19 @@
     disabled={busy}
     onclick={() => start(true)}
   >
-    Set up another device
+    {t.deviceSetup.other}
   </Button>
 </div>
 {#if !open}{@render refused()}{/if}
 
 <Dialog
   bind:open
-  title={other ? "Set up another device" : "Set up this device"}
+  title={other ? t.deviceSetup.other : t.deviceSetup.here}
   description={other
-    ? "The other device scans a code and shows the next steps."
+    ? t.deviceSetup.otherAdvice
     : android
-      ? "The next page opens the app DAVx5 with everything filled in."
-      : "The next page gives you a file for this device and shows how to install it."}
+      ? t.deviceSetup.androidAdvice
+      : t.deviceSetup.fileAdvice}
   locked={busy}
   onclose={closed}
 >
@@ -206,47 +207,40 @@
     {#if code}
       <img
         src={`data:image/svg+xml,${encodeURIComponent(code.svg)}`}
-        alt="QR code that sets up {name.trim()}"
+        alt={t.deviceSetup.codeOf(name.trim())}
       />
       <p>
-        Scan this code with the camera of {name.trim()}. It works once, until {dateTime(
-          ctx.session,
-          code.until,
-        )}. Do not show it to anyone else: it connects a device to your account.
+        {t.deviceSetup.scan(name.trim(), dateTime(ctx.session, code.until))}
       </p>
     {:else if expired}
-      <p role="status">This code has expired.</p>
+      <p role="status">{t.deviceSetup.expired}</p>
       {@render refused()}
     {:else}
       <p>
         {#if other}
-          An iPhone or iPad must open the code in Safari. An Android phone needs
-          the app DAVx5, so install that first.
+          {t.deviceSetup.beforeOther}
         {:else if android}
-          Android needs an extra app for this. Install the app DAVx5 first.
+          {t.deviceSetup.beforeAndroid}
         {:else}
-          Use Safari. Other browsers may not offer to install the file.
+          {t.deviceSetup.beforeFile}
         {/if}
-        If you added Calendar or Contacts to the device by hand before, remove those
-        accounts from it first. Otherwise you see everything twice.
+        {t.deviceSetup.removeOld}
       </p>
       <TextField
-        label="Device name"
-        description="You see it in the list of connected phones."
+        label={t.appPasswords.deviceName}
+        description={t.deviceSetup.nameAdvice}
         bind:value={name}
         required
       />
-      <AppChoices {apps} {chosen} />
+      <AppChoices named={appNames(ctx)} {apps} {chosen} />
       {#if replaced[0]}
         <p role="status">
-          {replaced[0].name} is already connected. This setup replaces that connection
-          once the device uses it. For another device, enter another name.
+          {t.deviceSetup.replaces(replaced[0].name)}
         </p>
       {/if}
       {#if connected.length > replaced.length}
         <p role="status">
-          A connection called {name.trim()} opens an app that you did not choose here,
-          so it stays. You can disconnect it in the list of connected phones.
+          {t.deviceSetup.keeps(name.trim())}
         </p>
       {/if}
       {@render refused()}
@@ -254,7 +248,9 @@
   </div>
   {#snippet actions()}
     {#if code}
-      <Button variant="primary" onclick={() => (open = false)}>Done</Button>
+      <Button variant="primary" onclick={() => (open = false)}>
+        {t.common.done}
+      </Button>
     {:else}
       <Button
         disabled={busy}
@@ -263,7 +259,7 @@
           refusal = null;
         }}
       >
-        Cancel
+        {t.common.cancel}
       </Button>
       {#if expired}
         <Button
@@ -271,7 +267,7 @@
           loading={busy}
           onclick={() => start(true, name)}
         >
-          Make a new code
+          {t.deviceSetup.newCode}
         </Button>
       {:else}
         <Button
@@ -281,9 +277,13 @@
           onclick={create}
         >
           {#if other}
-            {replaced.length > 0 ? "Replace and show code" : "Show code"}
+            {replaced.length > 0
+              ? t.deviceSetup.replaceAndShow
+              : t.deviceSetup.showCode}
           {:else}
-            {replaced.length > 0 ? "Replace and continue" : "Continue"}
+            {replaced.length > 0
+              ? t.deviceSetup.replaceAndContinue
+              : t.deviceSetup.continue}
           {/if}
         </Button>
       {/if}

@@ -2,6 +2,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 
+import '../texts/stube_texts.dart';
 import 'sign_in_step.dart';
 
 /// One browser sign-in, from the tap on Sign in to the account being kept or the attempt ending.
@@ -202,9 +203,6 @@ class SignInPanel extends StatefulWidget {
 }
 
 class _SignInPanelState extends State<SignInPanel> {
-  /// Anything that went wrong in a way no message covers, such as an exception.
-  static const _unknown = "Sign-in didn't finish. Try again.";
-
   /// What the last attempt said; the page's own notice shows until an attempt ends without an
   /// account.
   String? _outcome;
@@ -230,6 +228,7 @@ class _SignInPanelState extends State<SignInPanel> {
       return;
     }
     _attempt = attempt;
+    final says = StubeTexts.of(context);
     final server = widget.server;
     final sessions = widget.sessions;
     final onSignedIn = widget.onSignedIn;
@@ -266,9 +265,7 @@ class _SignInPanelState extends State<SignInPanel> {
       switch (result) {
         case final SignInSucceeded done:
           if (canAdopt != null && !canAdopt(server, done)) {
-            said =
-                mismatch ??
-                "That sign-in didn't match this account. Nothing was kept.";
+            said = mismatch ?? says.signInMismatch;
             break;
           }
           flow.keep(attempt);
@@ -284,22 +281,23 @@ class _SignInPanelState extends State<SignInPanel> {
             case SessionAdopted(:final session):
               signedIn = session;
             case AdoptFailed(:final failure):
-              said = _adoptCopy(failure);
+              said = says.adoptFailure(failure);
           }
         case SignInCancelled():
-          said = "Sign-in didn't complete. Try again if you still want to sign in.";
+          said = says.signInIncomplete;
         case SignInFailed(:final problem, :final message):
           said = switch (problem) {
             SignInProblem.browserLaunchFailed ||
             SignInProblem.authenticationSessionFailed ||
-            SignInProblem.authenticationSessionCancelled => message,
-            _ => _problemCopy(problem),
+            SignInProblem.authenticationSessionCancelled =>
+              says.signInNotStarted(message),
+            _ => says.signInProblem(problem),
           };
         case null:
-          said = _unknown;
+          said = says.signInUnfinished;
       }
     } on Object {
-      said = _unknown;
+      said = says.signInUnfinished;
     } finally {
       flow.end(attempt);
     }
@@ -336,41 +334,3 @@ class _SignInPanelState extends State<SignInPanel> {
     ),
   );
 }
-
-/// What the person reads when the server's sign-in ended without an account. Never the server's
-/// own words, which can name hosts and paths.
-String _problemCopy(SignInProblem problem) => switch (problem) {
-  SignInProblem.stateMismatch =>
-    "That sign-in didn't match this one, so nothing was kept. Try again.",
-  SignInProblem.issuerMismatch => 'That sign-in came from somewhere else, so nothing was kept. Try again, or use a different address.',
-  SignInProblem.accessDenied =>
-    "The server didn't let you in. Try again, or ask whoever runs it.",
-  SignInProblem.authorizationFailed =>
-    "The server couldn't start the sign-in. Try again.",
-  SignInProblem.tokenRequestFailed =>
-    "The server didn't finish the sign-in. Try again.",
-  SignInProblem.invalidIdToken => "The server's answer couldn't be trusted, so nothing was kept. Try again, or use a different address.",
-  SignInProblem.browserLaunchFailed ||
-  SignInProblem.authenticationSessionFailed ||
-  SignInProblem.authenticationSessionCancelled =>
-    "Sign-in couldn't start. Return to Stube and try again.",
-};
-
-/// What the person reads when a sign-in could not be kept on this phone. Nothing was kept.
-String _adoptCopy(AdoptFailure failure) => switch (failure) {
-  AdoptFailure.serverNotReady => "This server's sign-in setup isn't ready. Try again, or use a different address.",
-  AdoptFailure.issuerMismatch => "This server's sign-in doesn't match its address, so nothing was kept. Use a different address.",
-  AdoptFailure.noRefreshToken =>
-    "The server wouldn't keep you signed in, so nothing was kept. Try again.",
-  AdoptFailure.invalidAccount =>
-    "The server didn't say who signed in, so nothing was kept. Try again.",
-  AdoptFailure.accountLocked =>
-    'Another task is signing in to this account. Try again in a moment.',
-  AdoptFailure.storageUnavailable =>
-    "Couldn't use this phone's storage to keep your sign-in. Try again.",
-  AdoptFailure.accountNotSaved =>
-    "Couldn't save your sign-in on this phone. Try again.",
-  AdoptFailure.inconsistent =>
-    "Your sign-in couldn't be kept cleanly. Try again to finish it.",
-  AdoptFailure.abandoned => 'That sign-in ended before it could be kept.',
-};

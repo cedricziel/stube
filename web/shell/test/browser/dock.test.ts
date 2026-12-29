@@ -11,7 +11,7 @@ const notes: ManifestModule = {
   ...files,
   id: "notes",
   surface: { ...files.surface, nav: { name: "Notes", icon: "files" } },
-  bundle: files.bundle && {
+  bundle: {
     ...files.bundle,
     windows: { ...files.bundle.windows, multi: false },
   },

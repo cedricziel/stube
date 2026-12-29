@@ -1,15 +1,17 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
-  import { asProblem, call, formMessage } from "../api.ts";
+  import { apiClient, asProblem, formMessage } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import Backups from "./Backups.svelte";
-  import type { Household } from "./api.ts";
-  import { ROLE_LABELS, type Role } from "./roles.ts";
+  import { roleName } from "./roles.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
-  let etag: string | null = null;
+  let etag = "";
   let saved = "";
   let name = $state("");
   let problem: ProblemError | null = $state(null);
@@ -19,13 +21,13 @@
   const general = $derived(formMessage(problem, ["/name"]));
 
   async function load(): Promise<void> {
-    const reply = await call<Household>(ctx.api, "GET", "/household", {
+    const reply = await apiClient(ctx.api).GET("/api/v1/household", {
       signal: ctx.signal,
     });
     // After a conflicting change, an edited name stays for the next save.
     if (name === saved) name = reply.data.name;
     saved = reply.data.name;
-    etag = reply.etag;
+    etag = reply.response.headers.get("ETag") ?? "";
   }
 
   async function save(event: SubmitEvent): Promise<void> {
@@ -35,16 +37,16 @@
     problem = null;
     const sent = name;
     try {
-      const reply = await call<Household>(ctx.api, "PATCH", "/household", {
+      const reply = await apiClient(ctx.api).PATCH("/api/v1/household", {
+        params: { header: { "If-Match": etag } },
         body: { name: sent },
-        headers: etag ? { "If-Match": etag } : {},
         signal: ctx.signal,
       });
       // Typing went on while the request ran: keep it for the next save.
       if (name === sent) name = reply.data.name;
       saved = reply.data.name;
-      etag = reply.etag;
-      ctx.toast("Household renamed.");
+      etag = reply.response.headers.get("ETag") ?? "";
+      ctx.toast(t.overview.renamed);
     } catch (error) {
       problem = asProblem(error);
       if (problem.type === "urn:stube:problem:precondition-failed")
@@ -55,24 +57,26 @@
   }
 </script>
 
-<h2 class="type-title">Overview</h2>
+<h2 class="type-title">{t.admin.sections.overview}</h2>
 <Loaded {load}>
   <form class="form" onsubmit={save}>
     <TextField
-      label="Household name"
+      label={t.overview.name}
       bind:value={name}
       pointer="/name"
       {problem}
       required
     />
     <p class="type-meta muted">
-      Your role: {ROLE_LABELS[ctx.session.role as Role]}
+      {t.overview.yourRole(roleName(ctx.session.role, t.roles))}
     </p>
     {#if general}
       <p class="error" role="alert">{general}</p>
     {/if}
     <div>
-      <Button type="submit" variant="primary" loading={saving}>Save</Button>
+      <Button type="submit" variant="primary" loading={saving}>
+        {t.common.save}
+      </Button>
     </div>
   </form>
 </Loaded>

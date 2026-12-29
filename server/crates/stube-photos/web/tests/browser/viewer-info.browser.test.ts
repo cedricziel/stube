@@ -24,6 +24,7 @@ const details = {
   file_name: "IMG_1.jpg",
   taken_local: "2026-07-12 10:00:01.0",
   tz_offset_min: 120,
+  sources: { taken: "exif" },
   camera: { make: "Pixel", model: "8", lens: null, f_number: 1.8, exposure_s: 0.005, iso: 100, focal_mm: 6.9 },
   description: "A long description that wraps over several lines in a narrow panel",
   width: 4000,

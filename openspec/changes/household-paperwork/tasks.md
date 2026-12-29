@@ -16,17 +16,18 @@ About 450 lines. A member adds a letter of one or more pages on the web or in Hu
 
 About 490 lines. Requires: household-paperwork group 1 ("Photograph a letter and find it by a word"). A member writes and corrects supplier, date and amount, and finds the file by them.
 
-- [ ] 2.1 The migration and the service; prove with a new `server/crates/stube-files/tests/paperwork.rs`: `an_amount_is_kept_to_the_cent`, `an_amount_needs_a_currency`, `a_stale_version_changes_nothing`, `a_retry_changes_nothing_more`, `rename_move_edit_and_restore_keep_the_values`, `a_copy_starts_without_them`, `a_mounted_file_is_refused`, and `purge_modules`.
-- [ ] 2.2 REST and MCP from that service, and the values in listings; prove through the real server with a new `server/crates/stube/tests/paperwork.rs`: `paperwork_rest_mcp_parity`, `a_viewer_reads_and_cannot_change`, `another_member_gets_not_found`, `a_share_link_gets_no_values` and `the_log_and_events_hold_no_value`. Run `make api-client`.
-- [ ] 2.3 Search finds the values; prove with `supplier_date_and_amount_find_the_file`, `a_corrected_supplier_replaces_the_old_one`, `ending_the_share_ends_the_match` and `the_document_version_stays`.
-- [ ] 2.4 The form in **Add paperwork** and in Details, on the web and in Hub; prove with `web/test/paperwork-form.test.ts` `an_amount_is_read_as_people_write_it`, `a_viewer_sees_no_edit`, `someone_else_changed_it_first`, an axe check, and the compact Files host test `values_are_corrected_on_a_phone`. Update the guide.
+- [x] 2.1 The migration and the service; prove with a new `server/crates/stube-files/tests/paperwork.rs`: `an_amount_is_kept_to_the_cent`, `an_amount_needs_a_currency`, `a_stale_version_changes_nothing`, `a_retry_changes_nothing_more`, `rename_move_edit_and_restore_keep_the_values`, `a_copy_starts_without_them`, `a_mounted_file_is_refused`, and `purge_modules`.
+- [x] 2.2 REST and MCP from that service, and the values in listings; prove through the real server with a new `server/crates/stube/tests/paperwork.rs`: `paperwork_rest_mcp_parity`, `a_viewer_reads_and_cannot_change`, `another_member_gets_not_found`, `a_guest_with_the_file_is_a_viewer`, `a_share_link_gets_no_values`, `an_assistant_asks_before_it_changes_the_values` and `the_log_and_events_hold_no_value`. Run `make api-client`.
+- [x] 2.3 Search finds the values; prove with `supplier_date_and_amount_find_the_file`, `a_corrected_supplier_replaces_the_old_one`, `a_bill_with_the_longest_text_is_still_found`, `ending_the_share_ends_the_match` and `the_document_version_stays`.
+- [x] 2.4 The form in **Add paperwork** and in Details, on the web and in Hub; prove with `web/test/paperwork-form.test.ts` `an_amount_is_read_as_people_write_it`, `a_viewer_sees_no_edit`, `someone_else_changed_it_first`, an axe check, and the compact Files host test `values_are_corrected_on_a_phone`. Update the guide.
+- [x] 2.5 **Undo** after **Remove from paperwork**, and **Try again** when a letter was saved without its values or its mark; prove with `web/test/paperwork-form.test.ts` `undo_brings_the_values_back` and `undo_overwrites_nobody`, and `web/test/add-paperwork.test.ts` `a_letter_that_was_not_marked_says_so_and_can_be_tried_again` and `trying_again_overwrites_nobody`.
 
 ## 3. See all paperwork, and take the list out
 
 About 450 lines. Requires: household-paperwork group 2 ("Say who sent it, when and how much"). A member sees the bills of a year in one place, whatever folder they are in.
 
-- [ ] 3.1 The facets; prove with `server/crates/stube/tests/paperwork.rs` `paperwork_is_listed_by_year`, `another_members_paperwork_is_not_listed_or_counted` and `removed_paperwork_leaves_the_list_and_keeps_the_file`.
-- [ ] 3.2 The place **Paperwork** with the year, words, paging, empty and failed states; prove with `web/test/paperwork.test.ts` `lists_supplier_date_and_amount`, `the_year_and_the_words_narrow_it`, `a_letter_just_added_is_first_at_once`, `a_failed_list_can_be_retried`, an axe check, and the compact Files host test `paperwork_is_listed_on_a_phone`.
+- [x] 3.1 The facets; prove with `server/crates/stube/tests/paperwork.rs` `paperwork_is_listed_by_year`, `another_members_paperwork_is_not_listed_or_counted` and `removed_paperwork_leaves_the_list_and_keeps_the_file`.
+- [x] 3.2 The place **Paperwork** with the year, words, paging, empty and failed states; prove with `web/test/paperwork.test.ts` `lists_supplier_date_and_amount`, `the_year_and_the_words_narrow_it`, `a_letter_just_added_is_first_at_once`, `a_failed_list_can_be_retried`, an axe check, and the compact Files host test `paperwork_is_listed_on_a_phone`.
 - [ ] 3.3 **Download list**; prove with `the_table_holds_what_is_shown_on_every_page` and `a_cell_that_looks_like_a_formula_is_text`. Update the guide with a picture.
 
 ## 4. Suggested supplier, date and amount

@@ -62,24 +62,6 @@ describe("account menu", () => {
     );
   });
 
-  it("follows_next_cursor_through_every_page", async () => {
-    const { account: acc, fetch } = account((path) =>
-      path.includes("cursor=")
-        ? json({
-            items: [
-              { id: B, name: "Garden club", role: "member", current: false },
-            ],
-            next_cursor: null,
-          })
-        : json({
-            items: [{ id: A, name: "Ziel", role: "owner", current: true }],
-            next_cursor: "c 2",
-          }),
-    );
-    expect((await acc.households()).map((h) => h.id)).toEqual([A, B]);
-    expect(fetch.mock.calls[1]?.[0]).toBe("/api/v1/me/households?cursor=c%202");
-  });
-
   it("a_window_that_refuses_to_close_keeps_the_page", async () => {
     const {
       account: acc,

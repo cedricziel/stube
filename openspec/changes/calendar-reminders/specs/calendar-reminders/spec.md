@@ -124,3 +124,19 @@ own.
 
 - **WHEN** a member turns an event with a reminder 10 minutes before into a whole-day event
 - **THEN** the form shows that it now rings the day before at 23:50, and saves nothing else without being asked
+
+#### Scenario: Whole day switched off
+
+- **WHEN** a member turns a whole-day event with a reminder on the day at 9:00 into an event with a time
+- **THEN** the form says that it would ring 9 hours after the start, and asks for another time or its removal before it saves
+
+#### Scenario: An app changes the kind of event
+
+- **WHEN** a request through REST or MCP makes the same change and gives that reminder no other time, or does not name it at all
+- **THEN** the answer is 400 `urn:stube:problem:validation` at `reminders`, it names the reminder, and the event stays
+- **AND** a request whose list leaves the reminder out removes it and is stored
+
+#### Scenario: A phone changes the kind of event
+
+- **WHEN** a phone stores the same change
+- **THEN** the event is stored as sent, and the form and both APIs show a reminder 9 hours after the start

@@ -172,6 +172,22 @@ void main() {
       expect(phone.secrets.values[phone.secretKeyOf(subject)], refreshToken);
     });
 
+    testWidgets("follows the phone's language", (tester) async {
+      final device = tester.platformDispatcher;
+      addTearDown(device.clearLocalesTestValue);
+      device.localesTestValue = const [Locale('de', 'AT'), Locale('en', 'GB')];
+      await pumpApp(tester);
+      expect(button('Mit deinem Stube verbinden'), findsOneWidget);
+      expect(
+        text('Die Fotos deiner Familie, auf eurem eigenen Server zu Hause.'),
+        findsOneWidget,
+      );
+
+      device.localesTestValue = const [Locale('en', 'GB')];
+      await tester.pumpAndSettle();
+      expect(button('Connect to your Stube'), findsOneWidget);
+    });
+
     testWidgets('a_saved_server_without_an_account_sees_no_welcome', (
       tester,
     ) async {

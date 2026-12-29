@@ -1,5 +1,10 @@
 import { vi } from "vitest";
-import type { Manifest, ManifestModule, Session } from "../src/boot/types.ts";
+import type {
+  BundleInfo,
+  Manifest,
+  ManifestModule,
+  Session,
+} from "../src/boot/types.ts";
 import { shellTheme } from "../src/context/services.ts";
 import { createShell, type ShellEnv } from "../src/context/shell.ts";
 import { Toasts } from "../src/context/toasts.ts";
@@ -56,10 +61,10 @@ export const manifestFixture: Manifest = {
 };
 
 /** The fixture's Files module. */
-export function filesFixture(): ManifestModule {
+export function filesFixture(): ManifestModule & { bundle: BundleInfo } {
   const [files] = manifestFixture.modules;
-  if (!files) throw new Error("fixture has no module");
-  return files;
+  if (!files?.bundle) throw new Error("fixture has no bundled module");
+  return { ...files, bundle: files.bundle };
 }
 
 /** Windows on a 1280×800 desktop with ids `w_1`, `w_2`, … */

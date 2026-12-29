@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 
-ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill"}
+ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill", "swift"}
 SERVER = {"rust", "architecture", "api", "image"}
 WEB = {"web", "architecture", "image"}
 
@@ -95,6 +95,8 @@ def jobs_for(path: str) -> set[str]:
         return set()
     if path.startswith(("clients/packages/stube_module/assets/host/", "clients/packages/stube_module/web/")):
         return {"web", "dart", "architecture"}
+    if path.startswith("clients/swift/"):
+        return {"swift", "api"} if "/Generated/" in path else {"swift", "architecture"}
     if path.startswith("clients/"):
         if "/test/" in path or "/tests/" in path:
             return {"dart"}

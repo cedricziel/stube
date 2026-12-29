@@ -17,8 +17,8 @@ A member reads a recipe or a list as it is meant to look, on the web and in Hub.
 
 Requires: notes-daily-use group 1
 
-- [x] 2.1 Offer **Edit note** on the note's page to people who may edit; prove with `web/test/note-page.test.ts` `edit_starts_from_the_note_and_shows_the_saved_text` and `a_viewer_gets_no_edit`.
-- [x] 2.2 Edit a note whose folder is hidden; prove with `a_note_shared_alone_is_saved_in_place` and `a_conflict_without_a_folder_keeps_the_draft`.
+- [x] 2.1 Offer **Edit note** on the note's page to people who may edit; prove with `web/test/note-page.test.ts` `edit_starts_from_the_note_and_shows_the_saved_text` and `a_viewer_gets_no_edit`. Task 13.3 replaced the button and both tests.
+- [x] 2.2 Edit a note whose folder is hidden; prove with `a_note_shared_alone_is_saved_in_place` and `a_conflict_without_a_folder_keeps_the_draft`, since task 13.3 `a_conflict_without_a_folder_keeps_the_text`.
 - [x] 2.3 Offer **Share** with the shared panel; prove with `share_opens_the_sharing_panel_for_the_note` and `without_the_right_to_share_there_is_no_button`.
 
 ## 5. Tick a checkbox (scope `files`)
@@ -41,13 +41,51 @@ Built directly after group 2, because editing from the note's page made it easie
 - [x] 6.4 Amend `files-note-save-in-place` and the guides `docs/offline-directions.md` and `docs/files-previews.md`.
 - [ ] 6.5 Check it in Hub on the iPhone simulator and record the result.
 
-## 10. Help with writing (scope `files`)
+## 10. One page to read and write (scope `files`)
 
-Requires: notes-daily-use group 1
+Requires: notes-daily-use group 5, notes-daily-use group 6
 
-- [ ] 10.1 The buttons, lists on Enter and **Read**; prove with `web/test/note-write.test.ts` `each_button_changes_only_the_selected_lines`, `enter_continues_and_ends_a_list`, `undo_takes_back_one_step`, `reading_and_back_keeps_the_text_and_cursor` and an axe check.
+Groups 10 and 12 go live together, because tables, pictures and quotes look finished today.
+
+- [x] 10.1 Keep every byte; prove with `web/test/note-bytes.test.ts` `opening_and_moving_changes_nothing`, `typing_and_undoing_gives_the_same_bytes` and `a_change_leaves_every_other_byte` for a set of awkward notes.
+- [x] 10.2 Read links and tags as the server does, and stay quick with hostile text; prove with `web/test/note-grammar.test.ts` `links_and_tags_are_those_the_server_reads`, `a_hostile_paragraph_does_not_hold_the_page_up` and `a_link_poses_when_its_words_are_another_address`.
+- [x] 10.3 Write in the finished text in Notes; prove in Chromium with `web/tests/browser/note-write.test.ts` `a_note_is_a_page`, `signs_show_only_where_the_cursor_is`, `a_press_puts_the_cursor_where_it_was_made`, `looking_around_saves_nothing`, `a_box_is_ticked_with_the_mouse_and_the_keyboard`, `enter_goes_on_with_a_list_and_ends_it`, `a_link_opens_beside_the_cursor_or_with_a_key`, `words_that_name_another_address_show_the_real_one`, `nothing_in_a_note_runs_or_loads` and `typing_in_a_long_note_stays_quick`, and with the tests of the Notes window for denied access.
+- [x] 10.4 Use the same editor behind **Edit note** in Files; prove with `web/test/note-page.test.ts`, `web/test/note-save.test.ts`, `web/test/note-leave.test.ts`, `web/test/upload-window.test.ts` and, by touch and without a connection, with `files-link.test.ts` in the page of Hub.
 
 ## 11. Move in and out (scope `files`)
 
 - [ ] 11.1 Upload a synthetic export with folders, pictures, spaces and umlauts in names and old dates, list it, and take it out as a ZIP; prove with `server/crates/stube/tests/files_notes.rs` `an_export_comes_in_and_goes_out_unchanged` and `without_access_nothing_moves`. Fix what the test finds.
 - [ ] 11.2 Write a guide for moving notes in and out, with the offline table of design D8, and add it to `website/guides.mjs`. Prove it by following it on the web with the synthetic export.
+
+## 12. The rest of the page (scope `files`)
+
+Requires: notes-daily-use group 10
+
+- [x] 12.1 Tables, pictures and quotes look finished; prove with `note-write.test.ts` `a_table_is_a_table_while_one_writes_in_it`, `an_empty_cell_keeps_its_column`, `a_cell_keeps_its_edges`, `a_quote_has_no_signs` and `tables_pictures_and_quotes_belong_to_the_page`, which also finds no address from the internet.
+- [x] 12.2 A `/` menu and a bar on a selection, at the bottom on a touch screen; prove with `the_menu_inserts_what_is_chosen` and `a_bar_styles_the_selection_and_undo_takes_it_back`, both with an axe check, and with `a_finger_ticks_the_box_it_is_on` in the page of Hub.
+- [x] 12.3 One title; prove with `the_file_name_is_a_title_that_is_not_in_the_text`, `the_file_name_gives_way_without_moving_the_cursor`, `the_title_is_in_the_header_once_it_is_scrolled_away`, and `web/test/notes-rename.test.ts` `the_title_is_offered_as_the_name` and `a_reader_is_offered_no_name`.
+
+## 13. Saving while writing (scope `files`)
+
+Requires: notes-daily-use group 12
+
+Goes live together with groups 14 and 15.
+
+- [x] 13.1 Save after a pause and at least every 30 seconds, one save at a time, for the version that was read. Measure versions and storage for an hour of writing first and choose the pause with them. Amend D7.
+- [x] 13.2 Show "Saved", "Saving…" and "Not saved: no connection"; the text stays in the window and is tried again (`notes-saving.test.ts`). Keeping it on the device is #2659.
+- [x] 13.3 Write in the page of a Markdown file in Files, without a dialog; prove with `note-page.test.ts` `what_is_typed_is_saved_in_the_file`, `the_same_line_changed_twice_goes_on_in_a_file_of_its_own`, `access_that_ended_while_writing_keeps_the_text` and `the_save_dialog_of_the_app_comes_after_the_save`, with `note-no-editor.test.ts`, and in the page of Hub with `files-note.test.ts`. Amend D6, D7 and D10.
+- [x] 13.4 After a refusal for lack of space, try again as without an answer, and never after a lost right; prove with `notes-saving.test.ts` `without_space_writing_on_tries_again`, `space_that_is_free_later_is_found_without_writing`, `without_space_for_a_separate_file_there_is_one_in_the_end` and `a_refusal_is_said_once_and_not_repeated`.
+
+## 14. Versions as sittings (scope `files`)
+
+Requires: notes-daily-use group 13
+
+Decided by the user on 29 December 2026: every save stays a version for ever. Nothing is merged or deleted.
+
+- [x] 14.1 Show the saves of one person with less than about 30 minutes between them as one line that opens to the single saves, with right times and counts across pages.
+
+## 15. Two people in one note (scope `files`)
+
+Requires: notes-daily-use group 13
+
+- [x] 15.1 Join the changes of two people line by line, save the joined text for the newest version, and keep both texts where the same block changed: `note-join.test.ts`, `notes-together.test.ts`. After a conflict there is one copy, and typing goes on in it.

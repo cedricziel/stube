@@ -61,7 +61,7 @@ function panel(
         items: [],
         next_cursor: null,
       },
-      "GET /api/v1/household/members?limit=200": {
+      "GET /api/v1/household/members": {
         items: [
           { id: GRACE, display_name: "Grace", role: "member" },
           { id: HEIDI, display_name: "Heidi", role: "member" },
@@ -214,7 +214,7 @@ describe("SharePanel", () => {
           })),
           next_cursor: null,
         },
-        "GET /api/v1/household/members?limit=200": () => members,
+        "GET /api/v1/household/members": () => members,
       },
       {},
       asTheCoreResolves,
@@ -352,7 +352,7 @@ describe("SharePanel", () => {
           items: [],
           next_cursor: null,
         },
-        "GET /api/v1/household/members?limit=200": {
+        "GET /api/v1/household/members": {
           items: [],
           next_cursor: null,
         },
@@ -431,7 +431,7 @@ describe("SharePanel", () => {
           items: [],
           next_cursor: null,
         },
-        "GET /api/v1/household/members?limit=200": {
+        "GET /api/v1/household/members": {
           items: [
             { id: GRACE, display_name: "Grace", role: "member" },
             { id: HEIDI, display_name: "Heidi", role: "guest" },
@@ -1049,7 +1049,7 @@ describe("SharePanel", () => {
       }${gained.guest ? " guest" : ""}?`;
     const button = (name: string) => screen.getByRole("button", { name });
     const members = (role: string) => ({
-      "GET /api/v1/household/members?limit=200": {
+      "GET /api/v1/household/members": {
         items: [{ id: GRACE, display_name: "Grace", role }],
         next_cursor: null,
       },
@@ -1217,7 +1217,7 @@ describe("SharePanel", () => {
           { ...share, id: `${share.id}2`, subject: HEIDI, role: "viewer" },
           { ...forAll, role: "contributor" },
         ]),
-        "GET /api/v1/household/members?limit=200": {
+        "GET /api/v1/household/members": {
           items: [
             { id: GRACE, display_name: "Grace", role: "member" },
             { id: HEIDI, display_name: "Heidi", role: "guest" },

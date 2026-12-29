@@ -253,6 +253,7 @@ pub async fn batch_stat(
         }
     }
     crate::scan_text::describe(&mut tx, principal, &mut items).await?;
+    crate::paperwork::describe(&mut tx, principal, &mut items).await?;
     tx.commit().await?;
     crate::scan_text::apply_switch(ctx, &scope, &mut items).await?;
     Ok(StatBody { items, not_found })
@@ -655,7 +656,8 @@ struct LockedNode {
 #[derive(Debug)]
 pub(crate) struct MoveRows(BTreeMap<Uuid, LockedNode>);
 
-/// Lock both paths from root to leaf, breaking ties between branches by UUID.
+/// Locks both paths in the order of [`crate::tree`]: folders from the root down, breaking ties
+/// between branches by UUID, then a file.
 pub(crate) async fn lock_move(
     tx: &mut HouseholdTx,
     source: Uuid,
@@ -755,10 +757,10 @@ async fn move_lock_order(
                 .iter()
                 .rev()
                 .enumerate()
-                .map(|(depth, node)| (depth, node.id)),
+                .map(|(depth, node)| (node.kind == Kind::File, depth, node.id)),
         );
     }
-    Ok(Some(order.into_iter().map(|(_, id)| id).collect()))
+    Ok(Some(order.into_iter().map(|(.., id)| id).collect()))
 }
 
 /// Checks the destination `parent` of `source` and returns its space.
@@ -952,6 +954,7 @@ async fn patch_route(
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
     let op = |id: &str| OperationBuilder::new().operation_id(Some(id)).tag("files");
+    let schema = |name: &str| Content::new(Some(RefOr::Ref(Ref::from_schema_name(name))));
     vec![
         RouteSpec::new(
             1,
@@ -972,9 +975,23 @@ pub fn routes() -> Vec<RouteSpec> {
             op("batchStatNodes")
                 .description(Some(
                     "Up to 100 files and folders by ID. A PDF without a text layer carries \
-                     `scan_text`, as in a folder listing. An ID the caller may not view is in \
+                     `scan_text`, and a file with supplier, date or amount `paperwork`, as in \
+                     a folder listing. An ID the caller may not view is in \
                      `not_found`, like one that does not exist.",
                 ))
+                .request_body(Some(
+                    RequestBody::builder()
+                        .required(Some(Required::True))
+                        .content("application/json", schema("FilesNodeIds"))
+                        .build(),
+                ))
+                .response(
+                    "200",
+                    ApiResponse::builder()
+                        .description("The visible ones, and the IDs of the others")
+                        .content("application/json", schema("FilesNodesFound"))
+                        .build(),
+                )
                 .build(),
         ),
         RouteSpec::new(
@@ -1036,7 +1053,7 @@ fn exists_operation() -> Operation {
         .build()
 }
 
-/// The schemas [`exists_operation`] references.
+/// The schemas that `batchStatNodes` and [`exists_operation`] reference.
 fn exists_components() -> Components {
     let ids = serde_json::json!({ "type": "array", "items": { "type": "string" } });
     let value = serde_json::json!({
@@ -1046,6 +1063,15 @@ fn exists_components() -> Components {
                 "required": ["ids"],
                 "additionalProperties": false,
                 "properties": { "ids": ids }
+            },
+            "FilesNodesFound": {
+                "type": "object",
+                "required": ["items", "not_found"],
+                "properties": {
+                    "items": { "type": "array",
+                               "items": { "$ref": "#/components/schemas/FilesNode" } },
+                    "not_found": ids
+                }
             },
             "FilesNodesExist": {
                 "type": "object",
@@ -1125,7 +1151,8 @@ fn patch_components() -> Components {
                     "content_version": { "type": "integer", "format": "int64" },
                     "origin": { "type": "string" },
                     "blake3": { "type": "string" },
-                    "available": { "type": "boolean" }
+                    "available": { "type": "boolean" },
+                    "paperwork": { "$ref": "#/components/schemas/Paperwork" }
                 }
             },
             "FilesPatchNode": {

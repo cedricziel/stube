@@ -1,8 +1,9 @@
 import "@stube/tokens/tokens.css";
 import { render, screen } from "@testing-library/svelte";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../axe.ts";
+import { tabbable } from "../../src/focus.ts";
 import DialogHarness from "./DialogHarness.svelte";
 
 describe("Dialog", () => {
@@ -29,6 +30,18 @@ describe("Dialog", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("text_that_is_written_in_place_takes_the_focus", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<p contenteditable="true">Text</p><p contenteditable="true" tabindex="-1">Out</p><button>Save</button>';
+    document.body.append(root);
+    expect(tabbable(root).map((el) => el.textContent)).toEqual([
+      "Text",
+      "Save",
+    ]);
+    root.remove();
   });
 
   it("action_closes_and_restores_focus", async () => {
@@ -100,6 +113,107 @@ describe("Dialog", () => {
       Math.round(window.innerWidth / 2),
     );
     expect(getComputedStyle(dialog).borderBottomLeftRadius).toBe("0px");
+  });
+
+  for (const placement of ["center", "bottom", "fullscreen"] as const)
+    it(`the_keyboard_of_a_phone_covers_no_button: ${placement}`, async () => {
+      await page.viewport(390, 700);
+      // Safari lays its keyboard over the page, and may move what is seen of it.
+      const seen = Object.assign(new EventTarget(), {
+        height: 700,
+        offsetTop: 0,
+        scale: 1,
+      });
+      const real = window.visualViewport;
+      const show = (height: number, offsetTop: number): void => {
+        Object.assign(seen, { height, offsetTop });
+        seen.dispatchEvent(new Event("resize"));
+      };
+      Object.defineProperty(window, "visualViewport", {
+        value: seen,
+        configurable: true,
+      });
+      try {
+        render(DialogHarness, {
+          bottom: placement === "bottom",
+          filled: placement === "fullscreen",
+        });
+        const full = placement === "fullscreen";
+        await userEvent.click(
+          screen.getByRole("button", { name: full ? "Look" : "Rename" }),
+        );
+        const dialog = screen.getByRole("dialog");
+        await Promise.all(dialog.getAnimations().map((a) => a.finished));
+        const before = dialog.getBoundingClientRect();
+        const last = screen.getByRole("button", {
+          name: full ? "Next" : "Save",
+        });
+        for (const [height, top] of [
+          [300, 0],
+          [300, 120],
+        ] as const) {
+          show(height, top);
+          await expect
+            .poll(() => last.getBoundingClientRect().bottom)
+            .toBeLessThanOrEqual(top + height);
+          expect(dialog.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+            top,
+          );
+        }
+        // Somebody who looks closer moves the window on purpose.
+        Object.assign(seen, { scale: 2 });
+        show(200, 0);
+        expect(last.getBoundingClientRect().bottom).toBeGreaterThan(200);
+        Object.assign(seen, { scale: 1 });
+        show(700, 0);
+        await expect
+          .poll(() => dialog.getBoundingClientRect().top)
+          .toBe(before.top);
+      } finally {
+        Object.defineProperty(window, "visualViewport", {
+          value: real,
+          configurable: true,
+        });
+      }
+    });
+
+  it("a_field_and_then_the_buttons_can_be_seen_on_a_phone_held_sideways", async () => {
+    await page.viewport(750, 338);
+    const seen = Object.assign(new EventTarget(), {
+      height: 338,
+      offsetTop: 0,
+      scale: 1,
+    });
+    const real = window.visualViewport;
+    Object.defineProperty(window, "visualViewport", {
+      value: seen,
+      configurable: true,
+    });
+    try {
+      render(DialogHarness);
+      await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+      const dialog = screen.getByRole("dialog");
+      await Promise.all(dialog.getAnimations().map((a) => a.finished));
+      const inView = (el: Element): void => {
+        const { top, bottom } = el.getBoundingClientRect();
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(bottom).toBeLessThanOrEqual(47);
+      };
+      seen.height = 47;
+      seen.dispatchEvent(new Event("resize"));
+      const field = screen.getByLabelText("Name");
+      expect(document.activeElement).toBe(field);
+      await vi.waitFor(() => {
+        inView(field);
+      });
+      dialog.scrollTop = dialog.scrollHeight;
+      inView(screen.getByRole("button", { name: "Save" }));
+    } finally {
+      Object.defineProperty(window, "visualViewport", {
+        value: real,
+        configurable: true,
+      });
+    }
   });
 
   it("keeps_to_a_phones_width", async () => {

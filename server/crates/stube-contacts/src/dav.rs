@@ -153,7 +153,10 @@ async fn handle(
             Some(folder) => report::multiget(&mut books, folder, &bytes).await,
             None => Err(Status::METHOD_NOT_ALLOWED.into_response()),
         },
-        "PROPFIND" => discovery::find(&mut books, folder, &request, &bytes).await,
+        "PROPFIND" => {
+            let account = principal.account_id();
+            discovery::find(&mut books, folder, account, &request, &bytes).await
+        }
         _ => transfer(&mut books, folder, &request, &bytes).await,
     };
     match result {

@@ -3,24 +3,27 @@
   import { Button, Dialog, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
   import {
+    apiClient,
     asProblem,
-    call,
     copyText,
     discover,
-    explain,
     type Discovery,
+    explain,
     isStoredRefusal,
-    listAll,
     readDiscovery,
     RetryKey,
   } from "../api.ts";
-  import { appName, dateTime, scopeApps } from "../format.ts";
+  import { dateTime, scopeApps } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import AppChoices from "./AppChoices.svelte";
-  import type { AppPassword, CreatedAppPassword, Me } from "./api.ts";
+  import type { AppPassword, CreatedAppPassword } from "./api.ts";
   import DeviceSetup from "./DeviceSetup.svelte";
   import { type PhoneApp, serverUrl, unusable } from "./phone.ts";
   import PhoneSetup from "./PhoneSetup.svelte";
+  import { appNames } from "./appearance.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   /** How long a creation without an answer keeps its dialog open. */
   const ANSWER_MS = 30_000;
@@ -33,29 +36,32 @@
     /** Connects a phone to this one app instead of managing every app password. */
     phone?: PhoneApp;
   } = $props();
+  const named = $derived(appNames(ctx));
 
   const words = $derived(
     phone
       ? {
-          list: "Connected phones",
-          empty: "No phone connected yet.",
-          revoke: "Disconnect",
-          once: "Shown only now. Enter it on the phone with the other values.",
-          describe: "Name the phone, so you can disconnect it alone.",
+          list: t.phone.list,
+          empty: t.phone.none,
+          revoke: t.phone.disconnect,
+          revokeOne: t.phone.disconnectOne,
+          once: t.phone.once,
+          describe: t.phone.describe,
         }
       : {
-          list: "App passwords",
-          empty: "No app passwords yet.",
-          revoke: "Revoke",
-          once: "Shown only now. Enter it in the app together with your user name.",
-          describe: "Name the device and choose the apps it may use.",
+          list: t.appPasswords.title,
+          empty: t.appPasswords.none,
+          revoke: t.access.revoke,
+          revokeOne: t.access.revokeOne,
+          once: t.appPasswords.once,
+          describe: t.appPasswords.describe,
         },
   );
 
   let passwords: AppPassword[] = $state([]);
   /** Apps that serve a client protocol under `/dav/`, the only place app passwords work. */
   let apps: readonly string[] = $state([]);
-  let discovery: Discovery = $state({});
+  let discovery: Partial<Discovery> = $state({});
   let username = $state("");
   let failure: string | null = $state(null);
   const revoking = new SvelteSet<string>();
@@ -88,7 +94,7 @@
 
   /** `music:read music:write` → "Music". */
   const appsOf = (scopes: readonly string[]) =>
-    scopeApps(scopes).map(appName).join(", ");
+    scopeApps(scopes).map(named).join(", ");
   /** A password of another household opens another household's data. */
   const shown = $derived(
     phone
@@ -106,14 +112,16 @@
 
   async function load(): Promise<void> {
     const [items, found, me] = await Promise.all([
-      listAll<AppPassword>(ctx.api, "/me/app-passwords", ctx.signal),
+      apiClient(ctx.api)
+        .GET("/api/v1/me/app-passwords", { signal: ctx.signal })
+        .then(({ data }) => data.items),
       (phone ? readDiscovery : discover)(ctx.api, ctx.signal),
-      call<Me>(ctx.api, "GET", "/me", { signal: ctx.signal }),
+      apiClient(ctx.api).GET("/api/v1/me", { signal: ctx.signal }),
     ]);
     passwords = items;
     discovery = found;
     apps = (found.modules ?? [])
-      .filter((m) => m.protocols.length > 0)
+      .filter((m) => (m.protocols ?? []).length > 0)
       .map((m) => m.id);
     username = me.data.username;
   }
@@ -123,11 +131,11 @@
     unseen = name;
     const now = ++version;
     try {
-      const items = await listAll<AppPassword>(
-        ctx.api,
-        "/me/app-passwords",
-        ctx.signal,
-      );
+      const items = (
+        await apiClient(ctx.api).GET("/api/v1/me/app-passwords", {
+          signal: ctx.signal,
+        })
+      ).data.items;
       if (now === version) passwords = items;
     } catch {
       // The notice stays; the list is as old as before.
@@ -168,13 +176,11 @@
         .flatMap((app) => [`${app}:read`, `${app}:write`]),
     };
     try {
-      const { data } = await call<CreatedAppPassword>(
-        ctx.api,
-        "POST",
-        "/me/app-passwords",
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/me/app-passwords",
         {
+          params: { header: { "Idempotency-Key": retry.for(body) } },
           body,
-          idempotencyKey: retry.for(body),
           signal: AbortSignal.any([ctx.signal, sent.signal]),
         },
       );
@@ -209,18 +215,16 @@
     revoking.add(password.id);
     failure = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/me/app-passwords/${encodeURIComponent(password.id)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/me/app-passwords/{id}", {
+        params: { path: { id: password.id } },
+        signal: ctx.signal,
+      });
       version++;
       passwords = passwords.filter((p) => p.id !== password.id);
       // A repeated creation would show the value of the password that is gone.
       retry.settle();
       if (unseen === password.name) unseen = null;
-      ctx.toast(`${password.name} can no longer sign in.`);
+      ctx.toast(t.appPasswords.revoked(password.name));
     } catch (error) {
       failure = explain(error);
     } finally {
@@ -230,17 +234,17 @@
 
   const copy = (text: string) =>
     copyText(ctx, text, {
-      copied: "Password copied.",
-      failed: "The password could not be copied. Select it and copy it.",
+      copied: t.appPasswords.copied,
+      failed: t.appPasswords.copyFailed,
     });
 </script>
 
 {#snippet creation()}
   <div>
     {#if apps.length > 0}
-      <Button onclick={startCreate}>Create app password</Button>
+      <Button onclick={startCreate}>{t.appPasswords.create}</Button>
     {:else}
-      <p class="type-meta">No app here needs an app password.</p>
+      <p class="type-meta">{t.appPasswords.notNeeded}</p>
     {/if}
   </div>
 {/snippet}
@@ -248,13 +252,14 @@
 <section class:card={!phone} aria-labelledby="app-passwords-heading">
   {#if phone}
     <h2 id="app-passwords-heading" class="type-title">
-      Connect a phone to {appName(phone.id)}
+      {t.phone.title(named(phone.id))}
     </h2>
   {:else}
-    <h3 id="app-passwords-heading" class="type-heading">App passwords</h3>
+    <h3 id="app-passwords-heading" class="type-heading">
+      {t.appPasswords.title}
+    </h3>
     <p class="type-meta muted">
-      Apps that cannot sign in with a passkey, such as a music or calendar app,
-      use an app password. Create one per device, so you can revoke it alone.
+      {t.appPasswords.intro}
     </p>
   {/if}
   <Loaded {load}>
@@ -262,10 +267,9 @@
       {#if !unusable(serverUrl(discovery, phone.id))}
         <DeviceSetup {ctx} bind:passwords />
       {/if}
-      <h3 class="type-heading">Connect by hand</h3>
+      <h3 class="type-heading">{t.phone.byHand}</h3>
       <p>
-        Create an app password for the phone. Then enter it there with these
-        values.
+        {t.phone.byHandAdvice}
       </p>
       {@render creation()}
       <PhoneSetup
@@ -274,15 +278,14 @@
         {username}
         server={serverUrl(discovery, phone.id)}
       />
-      <h3 class="type-heading">Connected phones</h3>
+      <h3 class="type-heading">{t.phone.list}</h3>
     {/if}
     {#if failure}
       <p class="error" role="alert">{failure}</p>
     {/if}
     {#if unseen !== null}
       <p role="alert">
-        The server did not confirm the app password for {unseen}. An unused one
-        may exist. If it is in this list, choose {words.revoke} and create a new one.
+        {t.appPasswords.unconfirmed(unseen, words.revoke)}
       </p>
     {/if}
     <ul class="list" aria-label={words.list}>
@@ -296,19 +299,23 @@
                   ? []
                   : [
                       appsOf(password.scopes),
-                      `created ${dateTime(ctx.session, password.created_at)}`,
+                      t.appPasswords.createdAt(
+                        dateTime(ctx.session, password.created_at),
+                      ),
                     ]),
                 ...(phone && others(password)
-                  ? [`Also opens ${others(password)}`]
+                  ? [t.phone.alsoOpens(others(password))]
                   : []),
                 password.last_used_at
-                  ? `${phone ? "Last" : "last"} used ${dateTime(ctx.session, password.last_used_at)}`
-                  : "Never used",
+                  ? (phone ? t.phone : t.access).lastUsed(
+                      dateTime(ctx.session, password.last_used_at),
+                    )
+                  : t.access.neverUsed,
               ].join(" · ")}
             </span>
           </div>
           <Button
-            aria-label="{words.revoke} {password.name}"
+            aria-label={words.revokeOne(password.name)}
             disabled={revoking.has(password.id)}
             onclick={() => {
               if (phone) confirming = password;
@@ -329,7 +336,7 @@
 
 <Dialog
   bind:open
-  title={created ? `App password for ${created.name}` : "Create app password"}
+  title={created ? t.appPasswords.created(created.name) : t.appPasswords.create}
   description={created ? words.once : words.describe}
   locked={busy && !slow}
   onclose={closed}
@@ -344,26 +351,25 @@
     />
   {:else if created}
     <dl class="secret">
-      <dt class="type-meta muted">User name</dt>
+      <dt class="type-meta muted">{t.appPasswords.username}</dt>
       <dd class="type-code">{username}</dd>
-      <dt class="type-meta muted">Password</dt>
+      <dt class="type-meta muted">{t.appPasswords.password}</dt>
       <dd class="type-code">{created.password}</dd>
       {#each granted as app (app)}
-        <dt class="type-meta muted">{appName(app)} server</dt>
+        <dt class="type-meta muted">{t.appPasswords.server(named(app))}</dt>
         <dd class="type-code">{serverUrl(discovery, app)}</dd>
       {/each}
     </dl>
   {:else}
     <div class="form">
-      <TextField label="Device name" bind:value={name} required />
-      {#if !phone}<AppChoices {apps} {chosen} />{/if}
+      <TextField label={t.appPasswords.deviceName} bind:value={name} required />
+      {#if !phone}<AppChoices {named} {apps} {chosen} />{/if}
       {#if refusal}
         <p class="error" role="alert">{refusal}</p>
       {/if}
       {#if busy && slow}
         <p role="status">
-          There is no answer yet. You can wait or cancel. If you cancel, an
-          unused app password may exist.
+          {t.appPasswords.slow}
         </p>
       {/if}
     </div>
@@ -371,14 +377,14 @@
   {#snippet actions()}
     {#if created}
       {@const password = created.password}
-      <Button onclick={() => void copy(password)}>Copy password</Button>
+      <Button onclick={() => void copy(password)}>{t.appPasswords.copy}</Button>
       <Button
         variant="primary"
         onclick={() => {
           open = false;
         }}
       >
-        Done
+        {t.common.done}
       </Button>
     {:else}
       <Button
@@ -387,7 +393,7 @@
           open = false;
         }}
       >
-        Cancel
+        {t.common.cancel}
       </Button>
       <Button
         variant="primary"
@@ -395,7 +401,7 @@
         disabled={name.trim() === "" || chosen.size === 0}
         onclick={() => void create()}
       >
-        Create
+        {t.common.create}
       </Button>
     {/if}
   {/snippet}
@@ -408,11 +414,11 @@
       if (!open) confirming = null;
     }
   }
-  title="Disconnect {confirming?.name ?? ''}?"
+  title={t.phone.disconnectQuestion(confirming?.name ?? "")}
   description={[
-    "It stops syncing. What it already downloaded can stay on it.",
+    t.phone.disconnectEffect,
     ...(confirming && others(confirming)
-      ? [`It also stops opening ${others(confirming)}.`]
+      ? [t.phone.disconnectAlso(others(confirming))]
       : []),
   ].join(" ")}
 >
@@ -422,7 +428,7 @@
         confirming = null;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button
       variant="danger"
@@ -432,7 +438,7 @@
         if (password) void revoke(password);
       }}
     >
-      Disconnect
+      {t.phone.disconnect}
     </Button>
   {/snippet}
 </Dialog>

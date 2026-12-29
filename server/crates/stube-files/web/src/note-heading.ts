@@ -8,7 +8,7 @@ import { keyOf } from "./notes/tree.ts";
 export function goToHeading(note: HTMLElement | undefined, wanted: string | undefined): void {
   if (!note || !wanted) return;
   const go = (): boolean => {
-    const found = [...note.querySelectorAll<HTMLElement>(":is(h2, h3, h4, h5, h6)")].find(
+    const found = [...note.querySelectorAll<HTMLElement>(":is(h1, h2, h3, h4, h5, h6)")].find(
       (heading) => keyOf(heading.textContent.trim()) === keyOf(wanted),
     );
     if (!found) return false;

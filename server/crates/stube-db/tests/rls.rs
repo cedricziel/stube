@@ -439,3 +439,39 @@ async fn module_tx_source_refuses_invalid_module_ids() {
     }
     assert!(ModuleTxSource::new(db, "photo-tags").is_ok());
 }
+
+#[tokio::test]
+async fn collections_isolate_same_id_across_households() {
+    let Fixture {
+        files,
+        a,
+        b,
+        test_db: _db,
+    } = fixture().await.unwrap();
+    let id = uuid::Uuid::now_v7();
+    for (household, title) in [(a, "Fridge"), (b, "Oven")] {
+        let mut tx = files.begin(&scope(household)).await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.record_collections (household_id, module, id, title, owner_id)
+                     VALUES ($1, 'inventory', $2, $3, gen_random_uuid())",
+        )
+        .bind(household)
+        .bind(id)
+        .bind(title)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let mut tx = files.begin(&scope(a)).await.unwrap();
+    let titles: Vec<String> =
+        sqlx::query_scalar("SELECT title FROM core.record_collections WHERE id = $1")
+            .bind(id)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+    assert_eq!(titles, ["Fridge"]);
+    assert!(sqlx::query("INSERT INTO core.record_fields (household_id, module, collection_id, id, name, kind, ordinal)
+                        VALUES ($1, 'inventory', $2, gen_random_uuid(), 'Price', 'decimal', 0)")
+        .bind(b).bind(id).execute(tx.conn()).await.is_err());
+}

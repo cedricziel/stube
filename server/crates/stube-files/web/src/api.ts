@@ -3,8 +3,11 @@
  * Hand-typed from the specs until the generated client covers `/api/files/v1`.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
+import type { paths } from "@stube/sdk/openapi";
 import type { Share } from "@stube/ui";
 import { send } from "@stube/upload";
+import type { SortKey } from "./format.ts";
 
 export { allowed } from "@stube/ui";
 export type { Share };
@@ -143,6 +146,40 @@ export function listPage(
   return readPage(api, childrenOf(folder, sort, descending), cursor, signal);
 }
 
+/** A child and the one before it, null for the first; undefined when that is not known. */
+export interface PlacedNode extends FileNode {
+  readonly previous?: string | null;
+}
+
+/** The most ids one request to place children takes. */
+export const MAX_PLACED = 100;
+
+/** Those of `ids` that are in the folder, each with the child it stands after. */
+export async function placeChildren(
+  api: ApiAccess,
+  folder: string,
+  ids: readonly string[],
+  { sort, descending }: { readonly sort: SortKey; readonly descending: boolean },
+  signal: AbortSignal,
+): Promise<readonly PlacedNode[]> {
+  const { data } = await createApiClient<paths>(api).GET(
+    "/api/files/v1/folders/{id}/children/placed",
+    {
+      params: {
+        path: { id: pathId(folder) },
+        query: {
+          ids: ids.map(pathId).join(","),
+          sort,
+          order: descending ? "desc" : "asc",
+        },
+      },
+      signal,
+    },
+  );
+  // The document names no values for `kind` and `origin`, and leaves out what can be null.
+  return data.items as readonly PlacedNode[];
+}
+
 /**
  * Every child of a folder, folders first, by name, following the cursor to the last page, with
  * the space's change state when the first page was read. A screen shows a `Listing` instead.
@@ -158,6 +195,43 @@ export async function listChildren(
     signal,
   );
   return { items, state: first.state };
+}
+
+/**
+ * The folders in a folder, by name. Folders come first, so this stops at the first page that
+ * holds a file.
+ */
+export async function listFolders(
+  api: ApiAccess,
+  folder: string,
+  signal: AbortSignal,
+): Promise<readonly FileNode[]> {
+  const folders: FileNode[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await listPage(
+      api,
+      folder,
+      { sort: "name", descending: false },
+      cursor,
+      signal,
+    );
+    const found = page.items.filter(({ kind }) => kind === "folder");
+    folders.push(...found);
+    cursor = found.length < page.items.length ? null : page.next_cursor;
+  } while (cursor !== null);
+  return folders;
+}
+
+/** The children of a folder that the server takes for `name`, whatever its case. */
+export async function childrenNamed(
+  api: ApiAccess,
+  folder: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<readonly FileNode[]> {
+  const path = `${childrenOf(folder, "name", false)}&name=${encodeURIComponent(name)}`;
+  return (await readPage<Page<FileNode>>(api, path, null, signal)).items;
 }
 
 /** What changed in a space since a state (spec `files-sync`), as global ids. */
@@ -402,16 +476,14 @@ export interface TrashedNode extends FileNode {
   readonly purge_at: string;
 }
 
-export function listTrash(
+/** One page of a space's trash, what was trashed last first. */
+export function trashPage(
   api: ApiAccess,
   space: string,
+  cursor: string | null,
   signal: AbortSignal,
-): Promise<TrashedNode[]> {
-  return listAll<Paged<TrashedNode>>(
-    api,
-    `${BASE}/spaces/${pathId(space)}/trash`,
-    signal,
-  ).then(({ items }) => items);
+): Promise<Paged<TrashedNode>> {
+  return readPage(api, `${BASE}/spaces/${pathId(space)}/trash`, cursor, signal);
 }
 
 /** An ActivityStreams activity as the core's feed renders it. */
@@ -677,6 +749,8 @@ export interface SavedVersion {
 
 export interface FileVersions {
   readonly content_etag: string;
+  /** The present contents. Absent from a server that does not say who saved them. */
+  readonly current?: Pick<SavedVersion, "size" | "saved_at" | "saved_by">;
   readonly previous: SavedVersion | null;
   /** Newest first. Absent from a server that keeps one previous save only. */
   readonly items?: readonly SavedVersion[];
@@ -691,8 +765,8 @@ export function versions(
   signal: AbortSignal,
   cursor?: string,
 ): Promise<FileVersions> {
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-  return get(api, `${BASE}/files/${pathId(id)}/versions${query}`, signal);
+  const query = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+  return get(api, `${BASE}/files/${pathId(id)}/versions?limit=200${query}`, signal);
 }
 
 export async function restoreVersion(

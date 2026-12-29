@@ -23,6 +23,26 @@ function onPhone(route: string) {
 const listShown = () =>
   screen.queryByRole("navigation", { name: "Settings" }) !== null;
 
+describe("Settings on a desktop", () => {
+  it("household_storage_tiles_line_up", async () => {
+    const level = { used_bytes: 60e9, reserved_bytes: 1e9, limit_bytes: null };
+    const { el } = openSettings({
+      route: "/storage",
+      api: {
+        "GET /api/v1/storage/usage": json({ account: level, household: level }),
+      },
+    });
+    el.style.cssText = "width: 1100px; height: 720px";
+    const tops = (
+      await screen.findAllByText(
+        /^(Household used|Reserved for uploads|Household quota)$/,
+      )
+    ).map((label) => label.getBoundingClientRect().top);
+    expect(tops).toHaveLength(3);
+    expect(new Set(tops).size).toBe(1);
+  });
+});
+
 describe("Settings on a phone", () => {
   it("phone_shows_the_list_then_one_section", async () => {
     const { el, ctx } = onPhone("/");

@@ -28,11 +28,7 @@ const TAG = /(?<!\S)#([\p{Alphabetic}\p{N}\-_][\p{Alphabetic}\p{N}\-_/]*)/gu;
  * `before` the sign in front: a `\` there takes the meaning from a bracket or a `#`, and the
  * parser leaves it out of `value`.
  */
-export function marks(
-  value: string,
-  typed: string,
-  before: string,
-): readonly Piece[] {
+export function marks(value: string, typed: string, before: string): readonly Piece[] {
   const pieces: Piece[] = [];
   const signs = signsBefore(value, typed, before);
   let from = 0;
@@ -53,9 +49,7 @@ export function marks(
     add(done, end);
   };
   if (value.includes("[[")) {
-    const escaped = [...typed.matchAll(TYPED)].map(([whole]) =>
-      /\\[[\]]/.test(whole),
-    );
+    const escaped = [...typed.matchAll(TYPED)].map(([whole]) => /\\[[\]]/.test(whole));
     for (const [at, match] of [...value.matchAll(LINK)].entries()) {
       const link = escaped[at] === false ? read(match) : undefined;
       if (!link) continue;
@@ -69,24 +63,20 @@ export function marks(
 }
 
 /** What stands in the note before each `#` of `value`; nothing when they cannot be told apart. */
-function signsBefore(
-  value: string,
-  typed: string,
-  before: string,
-): readonly string[] | undefined {
+function signsBefore(value: string, typed: string, before: string): readonly string[] | undefined {
   if (!value.includes("#")) return undefined;
-  const signs = [...typed.matchAll(/#/g)].map(
-    ({ index }) => typed[index - 1] ?? before,
-  );
+  const signs = [...typed.matchAll(/#/g)].map(({ index }) => typed[index - 1] ?? before);
   return signs.length === value.split("#").length - 1 ? signs : undefined;
 }
 
-function tagOf(typed: string): string | undefined {
+/** The tag in what follows a `#`, unless it is a number or has an empty part. */
+export function tagOf(typed: string): string | undefined {
   const tag = typed.replace(/\/+$/, "");
   return /^[\p{N}/]*$/u.test(tag) || tag.includes("//") ? undefined : tag;
 }
 
-function read(match: RegExpExecArray): NoteLink | undefined {
+/** The link that `match` of `LINK` names. */
+export function read(match: RegExpExecArray): NoteLink | undefined {
   const name = match[2]?.trim() ?? "";
   const heading = match[3]?.trim();
   const text = match[4]?.trim();

@@ -64,7 +64,7 @@ const inBar = () =>
 
 const names = () =>
   inBar().flatMap((each) => {
-    if (each.matches(".count")) return [(each.querySelector(".spoken") ?? each).textContent.trim()];
+    if (each.matches(".count")) return [each.textContent.trim()];
     const control = each.matches("button") ? each : each.querySelector("button");
     return control ? [control.getAttribute("aria-label") ?? control.textContent.trim()] : [];
   });
@@ -129,8 +129,9 @@ describe("The selection bar", () => {
     await waitFor(() => {
       expect(names()).toEqual(["Leave selection", "2 selected", "Add to album", "Download", "More"]);
     });
-    // Only the number is drawn; the words are spoken.
-    expect(document.querySelector(".count [aria-hidden]")?.textContent).toBe("2");
+    // The number alone does not say what it counts.
+    expect(document.querySelector(".count")?.textContent.trim()).toBe("2 selected");
+    expect(document.querySelector<HTMLElement>(".count")?.getBoundingClientRect().width).toBeGreaterThan(40);
     const download = screen.getByRole("button", { name: "Download" });
     expect(download.getAttribute("aria-label")).toBe("Download");
     expect(download.textContent.trim()).toBe("");

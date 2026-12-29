@@ -253,7 +253,7 @@ describe("Settings: security", () => {
     expect(keyInPage(first.el)).toBe(true);
     expect(document.activeElement).toBe(screen.getByLabelText("New password"));
 
-    await first.handle.unmount();
+    await (await first.handle).unmount();
     const again = openSecurity();
     await screen.findByRole("button", { name: "Set up a password" });
     expect(keyInPage(again.el)).toBe(false);

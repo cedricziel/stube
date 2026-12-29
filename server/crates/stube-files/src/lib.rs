@@ -30,6 +30,7 @@ pub mod note_tags;
 pub mod notebooks;
 mod notices;
 pub mod page_reader;
+pub mod paperwork;
 mod path_ids;
 pub mod pdf_text;
 pub mod place_recovery;
@@ -171,6 +172,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "note_marks",
         sql: include_str!("../migrations/0020_note_marks.sql"),
     },
+    Migration {
+        version: 21,
+        name: "natural_names",
+        sql: include_str!("../migrations/0021_natural_names.sql"),
+    },
+    Migration {
+        version: 22,
+        name: "paperwork",
+        sql: include_str!("../migrations/0022_paperwork.sql"),
+    },
 ];
 
 /// The Files module.
@@ -246,6 +257,7 @@ impl Module for Files {
         add_history(contributions)?;
         add_sync_report(contributions)?;
         add_notebooks(contributions, &self.context)?;
+        add_paperwork(contributions)?;
         for route in uploads::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -327,6 +339,21 @@ impl Module for Files {
         })
     }
 
+    fn call_target<'a>(
+        &'a self,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let module = self.context.get()?;
+            match action {
+                "rename_note" => Some(note_rename::target(module, ctx.principal(), args).await),
+                _ => None,
+            }
+        })
+    }
+
     fn call_tool<'a>(
         &'a self,
         ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
@@ -347,6 +374,9 @@ impl Module for Files {
                 "sync_report" => sync_report::call(module, ctx.principal(), args).await,
                 "list_notebooks" | "create_notebook" | "remove_notebook" | "list_notes" => {
                     notebooks::call(module, ctx, action, args).await
+                }
+                "get_paperwork" | "set_paperwork" | "remove_paperwork" => {
+                    paperwork::call(module, ctx, action, args).await
                 }
                 "note_links" => note_links::call(module, ctx, &args).await,
                 "rename_note" => note_rename::call(module, ctx, args).await,
@@ -439,6 +469,16 @@ fn add_notebooks(
         contributions.add(path_ids::describe(route));
     }
     for tool in notebooks::tools().map_err(|error| ModuleError(error.to_string()))? {
+        contributions.add(tool);
+    }
+    Ok(())
+}
+
+fn add_paperwork(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    for route in paperwork::routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    for tool in paperwork::tools().map_err(|error| ModuleError(error.to_string()))? {
         contributions.add(tool);
     }
     Ok(())

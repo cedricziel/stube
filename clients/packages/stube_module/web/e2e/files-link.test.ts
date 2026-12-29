@@ -158,14 +158,14 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await openReports(size);
     const sheet = await actions(NOTE.name);
     await sheet.getByRole("button", {name: "Edit note"}).tap();
-    const editor = page.getByRole("textbox", {name: "Markdown"});
+    const editor = page.getByRole("textbox", { name: /^Text of/ });
     await editor.waitFor();
-    expect(await editor.inputValue()).toBe("# Route");
+    expect(await editor.innerText()).toContain("Route");
     await page.context().setOffline(true);
     await editor.fill("# Detour");
     await page.getByRole("button", {name:"Close", exact:true}).tap();
     await toolbar(page, "Resume note");
-    expect(await editor.inputValue()).toBe("# Detour");
+    expect(await editor.innerText()).toContain("Detour");
     const box = (await editor.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(size.width);
     expect(errors).toEqual([]);
@@ -200,7 +200,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     const server = await serveNote();
     server.reachable = true;
     await (await actions(NOTE.name)).getByRole("button", { name: "Edit note" }).tap();
-    const editor = page.getByRole("textbox", { name: "Markdown" });
+    const editor = page.getByRole("textbox", { name: /^Text of/ });
     await editor.fill("# Kept detour");
     await page.getByRole("button", { name: "Keep on device" }).tap({ timeout: 3000 });
     await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
@@ -221,7 +221,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await openReports(COMPACT);
     const server = await serveNote();
     await (await actions(NOTE.name)).getByRole("button", { name: "Edit note" }).tap();
-    await page.getByRole("textbox", { name: "Markdown" }).fill("# Detour");
+    await page.getByRole("textbox", { name: /^Text of/ }).fill("# Detour");
     const save = page.getByRole("button", { name: "Save note" });
     await save.tap();
     await page.getByText("Stube didn't confirm the save.", { exact: false }).waitFor();
@@ -241,7 +241,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await page.getByText("Reports").first().dblclick();
     await option(NOTE.name).waitFor();
     await (await actions(NOTE.name)).getByRole("button", { name: "Edit note" }).tap();
-    const editor = page.getByRole("textbox", { name: "Markdown" });
+    const editor = page.getByRole("textbox", { name: /^Text of/ });
     await editor.fill("# Detour");
     await page.getByRole("button", { name: "Retry device storage" }).tap({ timeout: 3000 });
     await page.getByRole("button", { name: "Keep on device" }).tap({ timeout: 3000 });
@@ -279,14 +279,14 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await peer.close();
     await page.getByText("Device copy changed. Close and reopen the editor.").waitFor();
     expect(await saved.isVisible()).toBe(false);
-    expect(await editor.inputValue()).toBe("# Detour");
+    expect(await editor.innerText()).toContain("Detour");
   }, 30000);
 
   it("recovers_encrypted_draft", async () => {
     await openReports(COMPACT);
     const sheet = await actions(NOTE.name);
     await sheet.getByRole("button", { name: "Edit note" }).tap();
-    const editor = page.getByRole("textbox", { name: "Markdown" });
+    const editor = page.getByRole("textbox", { name: /^Text of/ });
     await editor.fill("# Private detour");
     await page.context().setOffline(true);
     await page.getByRole("button", { name: "Keep on device" }).tap({ timeout: 3000 });
@@ -313,12 +313,12 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
     await page.getByRole("button", { name: "Unlock draft" }).tap();
     await editor.waitFor();
-    expect(await editor.inputValue()).toBe("# Private detour updated");
+    expect(await editor.innerText()).toContain("Private detour updated");
     await page.getByRole("button", { name: "Remove locked copy" }).tap();
     await page.getByRole("button", { name: "Confirm removal" }).tap();
     await page.getByText("Locked copy removed.").waitFor();
     expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("AGE ENCRYPTED FILE");
-    expect(await editor.inputValue()).toBe("# Private detour updated");
+    expect(await editor.innerText()).toContain("Private detour updated");
     expect(errors).toEqual([]);
   }, 60000);
 
@@ -341,7 +341,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
       role: "editor",
       etag: '"1"',
     };
-    await page.route("**/api/v1/household/members?*", (route) =>
+    await page.route("**/api/v1/household/members", (route) =>
       route.fulfill({ json: { items: [{ id: subject, display_name: "Grace", role: "member" }], next_cursor: null } }),
     );
     await page.route("**/api/v1/shares?object=*", (route) =>

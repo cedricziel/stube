@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/pr_jobs.py"
-ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill"}
+ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill", "swift"}
 
 
 class PullRequestJobs(unittest.TestCase):
@@ -37,6 +37,8 @@ class PullRequestJobs(unittest.TestCase):
             "server/crates/stube-sdk/src/web_contract.rs": "rust architecture api machete image semver dart",
             "web/packages/sdk/shared-specifiers.json": "rust architecture api image web",
             "openspec/changes/example/tasks.md": "specs",
+            "clients/swift/StubeAPI/Sources/StubeAPI/StubeClient.swift": "swift architecture",
+            "clients/swift/StubeAPI/Sources/StubeAPI/Generated/Models.swift": "swift api",
             "clients/apps/photos/lib/main.dart": "dart architecture",
             "clients/tools/stube_api_gen/lib/main.dart": "dart architecture api",
             "clients/packages/stube_tokens/lib/src/icons.g.dart": "dart architecture web",

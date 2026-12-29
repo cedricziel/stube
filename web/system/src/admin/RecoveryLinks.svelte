@@ -1,10 +1,13 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
-  import { call, copyText, explain, listAll } from "../api.ts";
+  import { apiClient, copyText, explain } from "../api.ts";
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { AdminAccount, CreatedRecoveryLink } from "./api.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx, onmade }: { ctx: ModuleContext; onmade?: () => void } = $props();
 
@@ -26,16 +29,14 @@
     if (created) shown?.querySelector("input")?.focus();
   });
 
-  const pathOf = (account: AdminAccount) =>
-    `/admin/accounts/${encodeURIComponent(account.id)}/recovery-link`;
   const when = (iso: string) => dateTime(ctx.session, iso);
 
   async function load(): Promise<void> {
-    const accounts = await listAll<AdminAccount>(
-      ctx.api,
-      "/admin/accounts",
-      ctx.signal,
-    );
+    const accounts = (
+      await apiClient(ctx.api).GET("/api/v1/admin/accounts", {
+        signal: ctx.signal,
+      })
+    ).data.items;
     people = accounts.filter((a) => a.status === "active");
   }
 
@@ -55,11 +56,9 @@
     busy = true;
     refusal = null;
     try {
-      const { data } = await call<CreatedRecoveryLink>(
-        ctx.api,
-        "POST",
-        pathOf(account),
-        { signal: ctx.signal },
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/admin/accounts/{id}/recovery-link",
+        { params: { path: { id: account.id } }, signal: ctx.signal },
       );
       waiting(account, data.expires_at);
       onmade?.();
@@ -77,9 +76,12 @@
     busy = true;
     failure = null;
     try {
-      await call(ctx.api, "DELETE", pathOf(account), { signal: ctx.signal });
+      await apiClient(ctx.api).DELETE(
+        "/api/v1/admin/accounts/{id}/recovery-link",
+        { params: { path: { id: account.id } }, signal: ctx.signal },
+      );
       waiting(account, null);
-      ctx.toast(`${account.display_name}'s recovery link no longer works.`);
+      ctx.toast(t.recoveryLinks.revoked(account.display_name));
     } catch (error) {
       failure = `${account.display_name}: ${explain(error)}`;
       // It may have been used already.
@@ -90,53 +92,52 @@
   }
 </script>
 
-<h3 class="type-heading">Let someone back in</h3>
+<h3 class="type-heading">{t.recoveryLinks.title}</h3>
 <p class="type-meta muted">
-  When someone cannot sign in any more, make a recovery link and hand it to them
-  privately.
+  {t.recoveryLinks.intro}
 </p>
 {#if !managing}
   <div>
-    <Button onclick={() => (managing = true)}>Choose a person</Button>
+    <Button onclick={() => (managing = true)}>{t.recoveryLinks.choose}</Button>
   </div>
 {:else}
   <Loaded {load}>
     {#if failure}
       <p class="error" role="alert">{failure}</p>
     {/if}
-    <ul class="list" aria-label="People">
+    <ul class="list" aria-label={t.recoveryLinks.people}>
       {#each people as account (account.id)}
         <li class="row">
           <div class="text">
             <span class="type-body-strong">{account.display_name}</span>
             <span class="type-meta muted">
               {account.username}{account.recovery_link_expires_at
-                ? ` · A link works until ${when(account.recovery_link_expires_at)}`
+                ? ` · ${t.recoveryLinks.worksUntil(when(account.recovery_link_expires_at))}`
                 : ""}
             </span>
           </div>
           {#if account.recovery_link_expires_at && !account.instance_admin}
             <Button
-              aria-label="Revoke the link for {account.display_name}"
+              aria-label={t.recoveryLinks.revokeOne(account.display_name)}
               disabled={busy}
               onclick={() => void revoke(account)}
             >
-              Revoke link
+              {t.recoveryLinks.revoke}
             </Button>
           {/if}
           {#if account.instance_admin}
             <span class="type-meta muted">
-              Runs this server. Make their link on the server itself.
+              {t.recoveryLinks.runsServer}
             </span>
           {:else}
             <Button
-              aria-label="Make a recovery link for {account.display_name}"
+              aria-label={t.recoveryLinks.makeOne(account.display_name)}
               onclick={() => {
                 refusal = null;
                 person = account;
               }}
             >
-              Make link
+              {t.recoveryLinks.make}
             </Button>
           {/if}
         </li>
@@ -153,36 +154,36 @@
     }
   }
   title={created
-    ? `Recovery link for ${person?.display_name ?? ""}`
-    : `Make a recovery link for ${person?.display_name ?? ""}?`}
+    ? t.recoveryLinks.made(person?.display_name ?? "")
+    : t.recoveryLinks.makeQuestion(person?.display_name ?? "")}
   description={created
-    ? `Works once, until ${when(created.expires_at)}. Whoever opens it can take over the account, so give it only to ${person?.display_name ?? ""}.`
-    : `Whoever opens the link can take over the account ${person?.username ?? ""}, with everything it can see in Stube.`}
+    ? t.recoveryLinks.madeAdvice(
+        when(created.expires_at),
+        person?.display_name ?? "",
+      )
+    : t.recoveryLinks.makeEffect(person?.username ?? "")}
 >
   {#if created}
     <div bind:this={shown}>
       <TextField
-        label="Recovery link"
+        label={t.recoveryLinks.link}
         value={created.url}
         readonly
         autocomplete="off"
-        description="Shown only now. Stube cannot show it again."
+        description={t.recoveryLinks.linkAdvice}
       />
     </div>
   {:else}
     <ul class="effects type-body">
-      <li>The link works once, for one hour.</li>
+      <li>{t.recoveryLinks.effects.once}</li>
       <li>
-        Using it ends {person?.display_name ?? ""}'s sign-ins in browsers and
-        Stube apps, then lets them add a new way to sign in.
+        {t.recoveryLinks.effects.ends(person?.display_name ?? "")}
       </li>
       <li>
-        Their passkeys, password, recovery codes, app passwords, access tokens
-        and linked sign-ins keep working. So does any app that uses an app
-        password or access token.
+        {t.recoveryLinks.effects.keeps}
       </li>
       {#if person?.recovery_link_expires_at}
-        <li>It replaces the link that still works now.</li>
+        <li>{t.recoveryLinks.effects.replaces}</li>
       {/if}
     </ul>
     {#if refusal}
@@ -192,19 +193,19 @@
   {#snippet actions()}
     {#if created}
       {@const url = created.url}
-      <Button onclick={close}>Done</Button>
+      <Button onclick={close}>{t.common.done}</Button>
       <Button
         variant="primary"
         onclick={() =>
           void copyText(ctx, url, {
-            copied: "Link copied.",
-            failed: "The link could not be copied. Select it and copy it.",
+            copied: t.recoveryLinks.copied,
+            failed: t.recoveryLinks.copyFailed,
           })}
       >
-        Copy link
+        {t.recoveryLinks.copy}
       </Button>
     {:else}
-      <Button onclick={close}>Cancel</Button>
+      <Button onclick={close}>{t.common.cancel}</Button>
       <Button
         variant="danger"
         loading={busy}
@@ -212,7 +213,7 @@
           if (person) void make(person);
         }}
       >
-        Make link
+        {t.recoveryLinks.make}
       </Button>
     {/if}
   {/snippet}

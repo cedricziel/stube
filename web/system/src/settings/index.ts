@@ -1,10 +1,13 @@
 /** The Settings app (design D21), `system:settings`. */
 import type { ModuleContext, MountHandle } from "@stube/sdk";
-import { mountApp } from "../mount.ts";
+import { mountTranslated } from "../mount.ts";
 import Settings from "./Settings.svelte";
 
-export function mount(el: HTMLElement, ctx: ModuleContext): MountHandle {
-  return mountApp(Settings, el, ctx);
+export function mount(
+  el: HTMLElement,
+  ctx: ModuleContext,
+): MountHandle | Promise<MountHandle> {
+  return mountTranslated(Settings, el, ctx);
 }
 export type {
   AccountAccess,

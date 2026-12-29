@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, Dialog } from "@stube/ui";
+  import { Button, Dialog, Spinner } from "@stube/ui";
   import { albumLabels } from "./album-actions.ts";
   import { countAdded, leave, question, reach, type Reach } from "./leave.ts";
   import { callerId } from "./members.ts";
@@ -14,6 +14,7 @@
     title,
     notShown = 0,
     behind = false,
+    button = true,
     onleft,
   }: {
     api: ApiAccess;
@@ -25,6 +26,8 @@
     notShown?: number | null | undefined;
     /** The album's owner left the household, so nobody can share it again. */
     behind?: boolean;
+    /** Off where the page's menu asks for it instead. */
+    button?: boolean;
     /** No share gives the member the album any more. */
     onleft: () => void;
   } = $props();
@@ -44,19 +47,24 @@
     error instanceof ProblemError ? error.title : "Could not leave the album. Try again.";
 
   export async function ask(): Promise<void> {
+    // With no button to spin, the dialog is what says that an answer is on its way.
+    if (!button) open = true;
     if (checking) return;
     checking = true;
     notice = null;
+    asked = null;
+    const cancelled = () => !button && !open;
     try {
       const found = await reach(api, id, signal);
-      if (left()) return;
+      if (left() || cancelled()) return;
       if (found.own.length === 0 && found.household.length === 0) {
         // Nothing reaches the member any more: there is nothing left to leave.
+        open = false;
         onleft();
         return;
       }
       const added = await countAdded(api, id, me, signal);
-      if (left()) return;
+      if (left() || cancelled()) return;
       lost = added === "some" ? added : added - (notShown ?? 0);
       asked = found;
       open = true;
@@ -86,10 +94,11 @@
   }
 </script>
 
-<Button loading={checking} onclick={ask}>{albumLabels.leave}</Button>
+{#if button}<Button loading={checking} onclick={ask}>{albumLabels.leave}</Button>{/if}
 {#if notice && !open}<p class="notice" role="alert">{notice}</p>{/if}
 
 <Dialog bind:open title="Leave album" description={asked ? question(title, lost, behind) : undefined}>
+  {#if checking}<Spinner label="Loading" />{/if}
   <div role="alert">{#if notice}<p class="notice">{notice}</p>{/if}</div>
   {#snippet actions()}
     <Button
@@ -98,7 +107,7 @@
         open = false;
       }}>Cancel</Button
     >
-    <Button variant="danger" loading={leaving} onclick={confirm}>Leave</Button>
+    <Button variant="danger" disabled={asked === null} loading={leaving} onclick={confirm}>Leave</Button>
   {/snippet}
 </Dialog>
 

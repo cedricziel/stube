@@ -18,7 +18,14 @@ afterEach(async () => {
 
 function open(text: string) {
   const server = filled();
-  server.files.set(MAP, { name: "Map of 2026.png", parent: TRIPS, text: "", version: 1 });
+  // A person who may only read sees the formatted note.
+  server.books.splice(0, 1, ...server.books.map((one) => ({ ...one, can_edit: false })));
+  server.files.set(MAP, {
+    name: "Map of 2026.png",
+    parent: TRIPS,
+    text: "",
+    version: 1,
+  });
   const garden = server.files.get(GARDEN);
   if (garden) garden.text = text;
   const app = openNotes(server, notePath(GARDEN));

@@ -2,8 +2,11 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Tabs } from "@stube/ui";
   import { copyText } from "../api.ts";
-  import { appName } from "../format.ts";
   import { type Device, type PhoneApp, reach, thisDevice } from "./phone.ts";
+  import { appNames } from "./appearance.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     ctx,
@@ -20,33 +23,19 @@
     password?: string;
   } = $props();
 
-  const app = $derived(appName(phone.id));
+  const app = $derived(appNames(ctx)(phone.id));
   const values = $derived([
-    ["Server address", server],
-    ["Username", username],
-    ...(password === undefined ? [] : [["App password", password] as const]),
+    [t.phone.server, server],
+    [t.phone.username, username],
+    ...(password === undefined ? [] : [[t.phone.password, password] as const]),
   ] as const);
-  /** Apple names these steps differently in its two apps. */
-  const words = $derived(
-    phone.account === "CardDAV"
-      ? { accounts: "Contact Accounts", other: "Other" }
-      : { accounts: "Calendar Accounts", other: "Add Other Account" },
-  );
-  const kinds = $derived(app === "Calendar" ? "events" : "contacts");
-  const use = $derived(
-    `In ${app}, use Private for your own ${kinds} and Household for shared ones. Decline any offer to merge or upload.`,
-  );
   /** A phone saves a new contact where it likes. Only a look in Stube shows where. */
-  const check = $derived(
-    phone.account === "CardDAV"
-      ? "Save a test contact on the device, then look in Stube whether it is in Private or in Household."
-      : undefined,
-  );
+  const contacts = $derived(phone.account === "CardDAV");
   const first = thisDevice();
   const devices: { id: Device; label: string }[] = [
-    { id: "iphone", label: "iPhone" },
-    { id: "android", label: "Android" },
-    { id: "mac", label: "Mac" },
+    { id: "iphone", label: t.phone.systems.iphone },
+    { id: "android", label: t.phone.systems.android },
+    { id: "mac", label: t.phone.systems.mac },
   ];
   devices.sort((a, b) => Number(b.id === first) - Number(a.id === first));
 </script>
@@ -61,14 +50,14 @@
         {#if value !== password}
           <Button
             size="sm"
-            aria-label="Copy {label.toLowerCase()}"
+            aria-label={t.phone.copyOne(label)}
             onclick={() =>
               void copyText(ctx, value, {
-                copied: `${label} copied.`,
-                failed: `The ${label.toLowerCase()} could not be copied. Select it and copy it.`,
+                copied: t.phone.copied(label),
+                failed: t.phone.copyFailed(label),
               })}
           >
-            Copy
+            {t.phone.copy}
           </Button>
         {/if}
       </dd>
@@ -76,60 +65,27 @@
   {/each}
 </dl>
 <p class="type-meta">{reach(server)}</p>
-<Tabs label="Device" tabs={devices}>
+<Tabs label={t.phone.device} tabs={devices}>
   {#snippet panel(system)}
-    {#if system === "iphone"}
-      <ol>
-        <li>
-          Open the iPhone’s Settings, then Apps, {app} and {words.accounts}.
-        </li>
-        <li>
-          Tap Add Account, then {words.other}, then Add {phone.account} Account.
-        </li>
-        <li>Enter the server address, username and app password, then save.</li>
-        <li>{use}</li>
-        {#if check}
-          <li>
-            {check} To change it, choose another Default Account in the settings of
-            {app}.
-          </li>
-        {/if}
-      </ol>
-    {:else if system === "mac"}
-      <ol>
-        <li>Open System Settings on the Mac, then Internet Accounts.</li>
-        <li>
-          Click Add Account, then Add Other Account, then {phone.account} account.
-        </li>
-        <li>
-          Enter the username, app password and server address. If the Mac asks
-          for an account type, choose Manual.
-        </li>
-        <li>{use}</li>
-        {#if check}
-          <li>
-            {check} To change it, choose another Default Account in the settings of
-            {app}.
-          </li>
-        {/if}
-      </ol>
-    {:else}
-      <p>
-        Android has no {phone.account} account of its own, so it needs an extra app.
-      </p>
-      <ol>
-        <li>Install an app that syncs {phone.account} from your app store.</li>
-        <li>
-          In that app, add an account with the server address, username and app
-          password.
-        </li>
-        <li>
-          Select Private and Household and let the app sync. They then appear in
-          your phone’s {app.toLowerCase()} app.
-        </li>
-        {#if check}<li>{check}</li>{/if}
-      </ol>
+    {@const steps =
+      system === "iphone"
+        ? t.phone.iphone(app, phone.account)
+        : system === "mac"
+          ? t.phone.mac(phone.account)
+          : t.phone.android(app, phone.account)}
+    {#if system === "android"}
+      <p>{t.phone.androidNeeds(phone.account)}</p>
     {/if}
+    <ol>
+      {#each steps as step (step)}<li>{step}</li>{/each}
+      {#if system !== "android"}<li>{t.phone.use(app, phone.account)}</li>{/if}
+      {#if contacts}
+        <li>
+          {t.phone.check}
+          {#if system !== "android"}{t.phone.changeDefault(app)}{/if}
+        </li>
+      {/if}
+    </ol>
   {/snippet}
 </Tabs>
 

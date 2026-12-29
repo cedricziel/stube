@@ -11,6 +11,7 @@ use calcard_next::{
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use stube_content_lines::{Line, lines};
 
+mod alarms;
 mod budget;
 mod days;
 mod edit;
@@ -24,6 +25,7 @@ mod values;
 mod zone_text;
 mod zones;
 
+pub use alarms::{Reminder, WantedReminder};
 pub use budget::Budget;
 pub use days::{Moment, Occurrence, Window, occurrences};
 pub use edit::{Change, Details, Refusal, change, delete_day, details, first_day};
@@ -37,6 +39,8 @@ pub use jiff::{
 pub use join::JoinedFile;
 pub use span::Span;
 
+#[cfg(test)]
+mod alarm_tests;
 #[cfg(test)]
 mod create_tests;
 #[cfg(test)]

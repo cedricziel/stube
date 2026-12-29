@@ -665,8 +665,8 @@ void main() {
             .whereType<ui.Image>();
         expect(
           thumbnails,
-          hasLength(3),
-          reason: 'synthetic thumbnails are decoded',
+          hasLength(greaterThanOrEqualTo(3)),
+          reason: 'synthetic thumbnails are decoded, one also on the cover',
         );
         if (screen == 'album-share') {
           tester

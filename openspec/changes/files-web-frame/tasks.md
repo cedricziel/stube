@@ -20,7 +20,7 @@
 
 Requires: files-web-frame group 1, files-web-frame group 3
 
-- [x] 4.1 The Shared column, the line above the list and their refresh after changes in Details; prove with `shared-column.test.ts`.
+- [x] 4.1 The Shared column, the line below the list and their refresh after changes in Details; prove with `shared-column.test.ts` and `tests/browser/rows-stay.test.ts`.
 
 ## 5. Who a shared space is for (scope `files`)
 

@@ -3,6 +3,8 @@
  * to another one, and signing out. Both changes leave the page, so the shell starts afresh.
  */
 import type { ApiAccess } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
+import type { paths } from "@stube/sdk/openapi";
 import {
   clearWindowLayouts,
   type WindowLayoutStorage,
@@ -48,27 +50,15 @@ export function createAccount({
 }: AccountEnv): Account {
   return {
     async households() {
-      const all: Household[] = [];
-      let cursor: string | null = null;
-      do {
-        const query: string =
-          cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`;
-        const response = await expectOk(
-          await api.fetch(`/api/v1/me/households${query}`, {
-            method: "GET",
-            headers: { accept: "application/json" },
-          }),
-          "listing households",
-        );
-        const page = (await response.json()) as {
-          items: Household[];
-          next_cursor: string | null;
-        };
-        for (const { id, name, role, current } of page.items)
-          all.push({ id, name, role, current });
-        cursor = page.next_cursor;
-      } while (cursor !== null);
-      return all;
+      const { data } = await createApiClient<paths>(api).GET(
+        "/api/v1/me/households",
+      );
+      return data.items.map(({ id, name, role, current }) => ({
+        id,
+        name,
+        role,
+        current,
+      }));
     },
     async switchTo(id) {
       if (!(await mayLeave())) return;

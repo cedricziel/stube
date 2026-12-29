@@ -325,7 +325,11 @@ changed `VEVENT`, a deletion adds an `EXDATE` and removes a changed day. Without
 they act on the series. Changing the start or the repeat of a series that has changed,
 left-out or added days would leave them pointing at nothing. The server refuses with
 `409 urn:stube:problem:calendar:changed-days` and the count, until the request
-says `discard_changed_days: true`. Changing only text or the end keeps them.
+says `discard_changed_days: true`. Changing only text or the end keeps them. Another end of
+the repeat alone keeps every day that the series still has, by its original date, and counts
+only changed days after it. Left-out days keep their `EXDATE`, also after the end, so they do
+not come back when the end moves again. If a series has more than 2,000 days up to its last
+changed one, a new number of times counts all of them as before.
 
 `GET /events/{id}` returns the same fields beside the stored text, for the event or
 for one day, so a form needs no iCalendar reader. `PATCH` does not take `calendar`:
@@ -421,6 +425,13 @@ collection, which carries the ACL epoch, so an old one answers the standard
 `valid-sync-token` error and the phone lists again. Deleted names are kept for 30
 days, as long as the change log. The module's change filter lets every ID of a
 collection through, because the caller has just been checked on that collection.
+
+Before that comes `getctag` (group 16a), a vendor extension from
+`http://calendarserver.org/ns/` that many clients read. It costs no migration: it is a hash
+over the names and ETags that the caller can list, in the order of the names, with their
+account. A phone lists again only when it differs. It is no WebDAV standard, so it stays in
+Calendar and Contacts, and the shared DAV code does not know it. `sync-collection` follows
+after the trial on real devices (#1829).
 
 ## Data
 

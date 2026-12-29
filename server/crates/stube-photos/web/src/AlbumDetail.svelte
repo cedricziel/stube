@@ -3,7 +3,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
-  import { Button, ProblemView, Spinner } from "@stube/ui";
+  import { Button, IconButton, MenuButton, ProblemView, Spinner, type MenuItem } from "@stube/ui";
   import Download from "./Download.svelte";
   import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
@@ -248,6 +248,45 @@
       : [],
   );
 
+  /** Below the compact breakpoint there is room for Add photos and Share; the rest goes into a menu. */
+  let width = $state(0);
+  const narrow = $derived(width > 0 && width < 496);
+  function measured(node: HTMLElement): { destroy: () => void } | undefined {
+    if (typeof ResizeObserver === "undefined") return;
+    const measure = (): void => {
+      width = node.clientWidth;
+    };
+    // Read now as well: until the first report the page would show the wide row, and replace it
+    // under whoever has just reached for one of its buttons.
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return {
+      destroy: () => {
+        observer.disconnect();
+      },
+    };
+  }
+  let download: { start: () => void } | undefined = $state();
+  const menuButton = (): HTMLElement | null | undefined =>
+    section?.querySelector<HTMLElement>("[data-album-actions] [aria-haspopup=menu]");
+  const more = $derived(
+    offered
+      .filter((action) => action === "edit" || action === "download" || action === "leave")
+      .map(
+        (action): MenuItem => ({
+          id: action,
+          label: albumLabels[action],
+          danger: action === "leave",
+          onselect: () => {
+            if (action === "download") download?.start();
+            else if (action === "edit") editing = true;
+            else void leaving?.ask();
+          },
+        }),
+      ),
+  );
+
   $effect(() => {
     if (step?.id !== id || status === "loading") return;
     const { action } = step;
@@ -380,9 +419,14 @@
   aria-busy={status === "loading" || undefined}
   data-album-detail
   ondrop={drop}
+  use:measured
 >
-  <div class="head">
-    <Button variant="quiet" onclick={onback}>Back to Albums</Button>
+  <div class="head" class:narrow data-album-actions>
+    {#if narrow}
+      <span><IconButton label="Back to Albums" icon="chevron-left" onclick={onback} /></span>
+    {:else}
+      <Button variant="quiet" onclick={onback}>Back to Albums</Button>
+    {/if}
     {#if album && offered.includes("add") && offersAdding(album)}
       <Button
         onclick={() => {
@@ -391,13 +435,15 @@
       >
     {/if}
     {#if album && offered.includes("edit")}
-      <Button
-        onclick={() => {
-          editing = true;
-        }}
-      >
-        {albumLabels.edit}
-      </Button>
+      {#if !narrow}
+        <Button
+          onclick={() => {
+            editing = true;
+          }}
+        >
+          {albumLabels.edit}
+        </Button>
+      {/if}
       {#if offered.includes("share")}
         <ShareAlbum
           bind:this={sharing}
@@ -423,6 +469,7 @@
         id={album.id}
         title={album.title}
         notShown={album.not_shown_to_others}
+        button={!narrow}
         behind={!!album.owner && !!names?.size && !names.has(album.owner)}
         onleft={() => {
           onannounce(`You left “${album?.title ?? "the album"}”`);
@@ -430,14 +477,20 @@
         }}
       />
     {/if}
-    <!-- Last, so that it moves none of the buttons when the photos arrive. -->
+    {#if narrow && album && more.length > 0}
+      <span><MenuButton label="More album actions" icon="more" items={more} /></span>
+    {/if}
+    <!-- Last, so that it moves none of the buttons when the photos arrive. On a phone the menu starts
+         it, and only what comes of it shows here. -->
     {#if album && offered.includes("download")}
       <Download
+        bind:this={download}
         {api}
         {signal}
         target={{ album: album.id }}
         label={albumLabels.download}
         locale={ctx.session.locale}
+        opener={narrow ? menuButton : undefined}
       />
     {/if}
   </div>
@@ -447,7 +500,7 @@
     <AlbumCover
       {api}
       title={album.title}
-      cover={album.cover}
+      cover={album.cover ?? null}
       contents={withNews(
         whole ? contentsLine(listed, ctx.session.locale) : totalsLine(totals, ctx.session.locale),
         totals,
@@ -586,6 +639,16 @@
     gap: var(--space-2);
     align-items: center;
     justify-content: flex-end;
+  }
+  /* The row reaches into the side margins, so that it is one row at 320 px too; what is said below
+     it stays in line with the page. */
+  .head.narrow {
+    margin-inline: calc(-1 * var(--space-3));
+    gap: var(--space-1);
+  }
+  .head.narrow :global(:is([data-download-note], .notice)) {
+    box-sizing: border-box;
+    padding-inline: var(--space-3);
   }
   /* The way back on one side, what one can do with the album on the other. */
   .head > :global(:first-child) {

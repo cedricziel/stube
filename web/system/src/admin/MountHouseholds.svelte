@@ -1,9 +1,12 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Checkbox, Dialog } from "@stube/ui";
-  import { call, explain, listAll } from "../api.ts";
+  import { apiClient, explain } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { AdminHousehold, AdminMount } from "./api.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -26,8 +29,12 @@
 
   async function load(): Promise<void> {
     const [folders, homes] = await Promise.all([
-      listAll<AdminMount>(ctx.api, "/admin/files/mounts", ctx.signal),
-      listAll<AdminHousehold>(ctx.api, "/admin/households", ctx.signal),
+      apiClient(ctx.api)
+        .GET("/api/v1/admin/files/mounts", { signal: ctx.signal })
+        .then(({ data }) => data.items),
+      apiClient(ctx.api)
+        .GET("/api/v1/admin/households", { signal: ctx.signal })
+        .then(({ data }) => data.items),
     ]);
     mounts = folders;
     const { compare } = new Intl.Collator(locale);
@@ -38,12 +45,12 @@
 
   function audienceOf(mount: AdminMount): string {
     const allowed = [...mount.configured_households, ...mount.admin_households];
-    if (allowed.includes(EVERYONE)) return "Every household";
+    if (allowed.includes(EVERYONE)) return t.serverFolders.everyone;
     const names = households
       .filter((home) => allowed.includes(home.id))
       .map((home) => home.name);
     return names.length === 0
-      ? "No household yet"
+      ? t.serverFolders.nobody
       : new Intl.ListFormat(locale).format(names);
   }
 
@@ -59,22 +66,21 @@
     busy = true;
     refusal = null;
     try {
-      const { data } = await call<AdminMount>(
-        ctx.api,
-        "PUT",
-        `/admin/files/mounts/${encodeURIComponent(mount.id)}/households`,
+      const { data } = await apiClient(ctx.api).PUT(
+        "/api/v1/admin/files/mounts/{id}/households",
         {
-          body: { households: everyone ? [EVERYONE] : chosen },
+          params: { path: { id: mount.id } },
+          body: { households: everyone ? [EVERYONE] : [...chosen] },
           signal: ctx.signal,
         },
       );
       mounts = mounts.map((each) => (each.id === data.id ? data : each));
-      ctx.toast(`${data.id}: ${audienceOf(data)}.`);
+      ctx.toast(t.serverFolders.changed(data.id, audienceOf(data)));
       if (editing === mount) editing = null;
     } catch (error) {
       if (editing === mount) refusal = explain(error);
       else
-        ctx.toast(`${mount.id} was not changed: ${explain(error)}`, {
+        ctx.toast(t.serverFolders.notChanged(mount.id, explain(error)), {
           kind: "error",
         });
     } finally {
@@ -84,24 +90,22 @@
 </script>
 
 <section>
-  <h3 class="type-heading">Folders on the server's disks</h3>
+  <h3 class="type-heading">{t.serverFolders.title}</h3>
   <p class="type-meta muted">
-    Choose which households may show a folder in Files. Their owners and admins
-    then attach it under Mounts. Stube never changes the files in it.
+    {t.serverFolders.intro}
   </p>
   {#if !managing}
     <div>
-      <Button onclick={() => (managing = true)}>Show folders</Button>
+      <Button onclick={() => (managing = true)}>{t.serverFolders.show}</Button>
     </div>
   {:else}
     <Loaded {load}>
       {#if mounts.length === 0}
         <p class="type-meta">
-          The server's settings file names no folders yet. The guide "Mounted
-          folders" describes how to add one.
+          {t.serverFolders.none}
         </p>
       {:else}
-        <ul aria-label="Folders">
+        <ul aria-label={t.serverFolders.list}>
           {#each mounts as mount (mount.id)}
             <li class="row">
               <div class="text">
@@ -110,21 +114,20 @@
                 <span class="type-meta">{audienceOf(mount)}</span>
                 {#if mount.state_at_startup === "missing"}
                   <span class="type-meta">
-                    This folder was not there when Stube started. Check its
-                    disk.
+                    {t.serverFolders.missing}
                   </span>
                 {/if}
               </div>
               {#if mount.configured_households.includes(EVERYONE)}
-                <span class="type-meta muted"> Set in the settings file </span>
+                <span class="type-meta muted">{t.serverFolders.fixed}</span>
               {:else}
                 <Button
-                  aria-label="Choose households for {mount.id}"
+                  aria-label={t.serverFolders.chooseFor(mount.id)}
                   onclick={() => {
                     edit(mount);
                   }}
                 >
-                  Choose households
+                  {t.serverFolders.choose}
                 </Button>
               {/if}
             </li>
@@ -142,22 +145,22 @@
       if (!open) editing = null;
     }
   }
-  title="Who may use {editing?.id ?? ''}?"
-  description="A household you take away can no longer use the folder. The files on the disk stay."
+  title={t.serverFolders.question(editing?.id ?? "")}
+  description={t.serverFolders.effect}
 >
   {#if editing}
     {@const mount = editing}
-    <div class="choices" role="group" aria-label="Households">
+    <div class="choices" role="group" aria-label={t.serverFolders.households}>
       <Checkbox
-        label="Every household"
-        description="Those added later too."
+        label={t.serverFolders.everyone}
+        description={t.serverFolders.everyoneAdvice}
         bind:checked={everyone}
       />
       {#each households as home (home.id)}
         {@const fixed = mount.configured_households.includes(home.id)}
         <Checkbox
           label={home.name}
-          {...fixed ? { description: "Set in the settings file." } : {}}
+          {...fixed ? { description: t.serverFolders.fixedHousehold } : {}}
           checked={everyone || fixed || chosen.includes(home.id)}
           disabled={everyone || fixed}
           onchange={(checked) => {
@@ -173,7 +176,7 @@
     <p class="error" role="alert">{refusal}</p>
   {/if}
   {#snippet actions()}
-    <Button onclick={() => (editing = null)}>Cancel</Button>
+    <Button onclick={() => (editing = null)}>{t.common.cancel}</Button>
     <Button
       variant="primary"
       loading={busy}
@@ -181,7 +184,7 @@
         if (editing) void save(editing);
       }}
     >
-      Save
+      {t.common.save}
     </Button>
   {/snippet}
 </Dialog>

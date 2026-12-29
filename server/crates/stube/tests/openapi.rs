@@ -152,3 +152,23 @@ fn every_core_operation_describes_its_success() {
     }
     assert!(missing.is_empty(), "{missing:#?}");
 }
+
+/// A generator names a method after the operation, so two of one name become one.
+#[test]
+fn every_operation_has_a_name_of_its_own() {
+    let document =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../openapi.json"))
+            .unwrap();
+    let document: serde_json::Value = serde_json::from_str(&document).unwrap();
+
+    let mut names = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for (path, item) in document["paths"].as_object().unwrap() {
+        for operation in item.as_object().unwrap().values() {
+            if let Some(name) = operation["operationId"].as_str() {
+                names.entry(name).or_default().push(path);
+            }
+        }
+    }
+    names.retain(|_, paths| paths.len() > 1);
+    assert!(names.is_empty(), "used more than once: {names:#?}");
+}

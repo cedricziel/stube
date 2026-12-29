@@ -1,132 +1,76 @@
-/**
- * REST calls of the system apps, through the window's `ctx.api.fetch` (design D21). Hand-typed
- * per section until the generated client (group 5) covers these endpoints.
- */
+/** REST calls of the system apps, through the window's `ctx.api.fetch` (design D21). */
 import { type ApiAccess, type ModuleContext, ProblemError } from "@stube/sdk";
+import { type ApiClient, createApiClient } from "@stube/sdk/client";
+import type { components, paths } from "@stube/sdk/openapi";
 import { onDestroy } from "svelte";
 import { texts } from "./texts/index.ts";
 
-export interface CallOptions {
-  /** Sent as JSON. */
-  readonly body?: unknown;
-  readonly headers?: Readonly<Record<string, string>>;
-  /** Reused on a retry the person asks for, so the server answers it once. */
-  readonly idempotencyKey?: string;
-  /** Usually `ctx.signal`, so a closed window stops its requests. */
-  readonly signal?: AbortSignal;
-}
+export type Schemas = components["schemas"];
 
-export interface Reply<T> {
-  /** Undefined for an empty body (204). */
-  readonly data: T;
-  readonly etag: string | null;
+const CORE = "urn:stube:problem:";
+
+/** A problem from the server in the language of the page. */
+function inPageLanguage(problem: ProblemError): ProblemError {
+  const { server } = texts().problems;
+  if (!server) return problem;
+  const { type, title, detail, status, instance, errors, extensions } = problem;
+  const known = type.startsWith(CORE)
+    ? server.known[type.slice(CORE.length)]
+    : undefined;
+  return new ProblemError(
+    {
+      ...extensions,
+      type,
+      status,
+      instance,
+      title: known?.title ?? server.failed(title),
+      detail: known?.detail ?? (detail && server.says(detail)),
+      errors: errors.map((e) => ({
+        ...e,
+        detail: e.detail && server.says(e.detail),
+      })),
+    },
+    Response.error(),
+  );
 }
 
 const problem = (title: string, response: Response): ProblemError =>
   new ProblemError({ type: "about:blank", title }, response);
 
-/** `value` as a Structured Field string (RFC 9651 §3.3.3), the form `Idempotency-Key` takes. */
-const sfString = (value: string): string =>
-  `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+/** The typed client; a failure is thrown as a `ProblemError` in the language of the page. */
+export const apiClient = (api: Pick<ApiAccess, "fetch">): ApiClient<paths> =>
+  createApiClient<paths>({
+    async fetch(path, init) {
+      const response = await api.fetch(path, init);
+      if (response.ok) return response;
+      const refused = await ProblemError.fromResponse(response);
+      throw refused
+        ? inPageLanguage(refused)
+        : problem(texts().problems.answered(response.status), response);
+    },
+  });
 
-/** Sends `method` to `/api/v1<path>`; throws a `ProblemError` for every failure answer. */
-export async function call<T = undefined>(
-  api: ApiAccess,
-  method: string,
-  path: string,
-  options: CallOptions = {},
-): Promise<Reply<T>> {
-  const headers = new Headers(options.headers);
-  if (options.idempotencyKey !== undefined)
-    headers.set("Idempotency-Key", sfString(options.idempotencyKey));
-  const init: RequestInit = { method, headers };
-  if (options.signal) init.signal = options.signal;
-  if (options.body !== undefined) {
-    headers.set("Content-Type", "application/json");
-    init.body = JSON.stringify(options.body);
-  }
-  const response = await api.fetch(`/api/v1${path}`, init);
-  if (!response.ok)
-    throw (
-      (await ProblemError.fromResponse(response)) ??
-      problem(texts().problems.answered(response.status), response)
-    );
-  const text = await response.text();
-  return {
-    data: (text ? JSON.parse(text) : undefined) as T,
-    etag: response.headers.get("ETag"),
-  };
-}
-
-/** The parts of `/.well-known/stube` the system apps read. */
-export interface Discovery {
-  readonly public_url?: string;
-  readonly modules?: readonly {
-    readonly id: string;
-    readonly protocols: readonly string[];
-  }[];
-  /** Not served yet (search group); an older server offers no languages. */
-  readonly search?: { readonly languages?: readonly string[] };
-}
+export type Discovery = Schemas["Discovery"];
 
 /** The server's discovery document; throws when it cannot be read. */
 export async function readDiscovery(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<Discovery> {
-  const response = await api.fetch("/.well-known/stube", { signal });
-  if (!response.ok)
-    throw problem(texts().problems.answered(response.status), response);
-  return (await response.json()) as Discovery;
+  const { data } = await apiClient(api).GET("/.well-known/stube", { signal });
+  return data;
 }
 
 /** The server's discovery document, or an empty one when it cannot be read. */
 export async function discover(
   api: ApiAccess,
   signal: AbortSignal,
-): Promise<Discovery> {
+): Promise<Partial<Discovery>> {
   try {
     return await readDiscovery(api, signal);
   } catch {
     return {};
   }
-}
-
-interface Page<T> {
-  readonly items: readonly T[];
-  /** Absent on lists the server does not page. */
-  readonly next_cursor?: string | null;
-}
-
-/** Every item of a list (`{items, next_cursor}`), following cursors when it is paged. */
-export async function listAll<T>(
-  api: ApiAccess,
-  path: string,
-  signal?: AbortSignal,
-): Promise<T[]> {
-  const items: T[] = [];
-  const seen = new Set<string>();
-  let cursor: string | null = null;
-  do {
-    if (cursor !== null) {
-      if (seen.has(cursor)) throw new Error(`${path}: repeated cursor`);
-      seen.add(cursor);
-    }
-    const sep = path.includes("?") ? "&" : "?";
-    const url: string =
-      cursor === null
-        ? path
-        : `${path}${sep}cursor=${encodeURIComponent(cursor)}`;
-    const { data }: Reply<Page<T>> = await call<Page<T>>(
-      api,
-      "GET",
-      url,
-      signal ? { signal } : {},
-    );
-    items.push(...data.items);
-    cursor = data.next_cursor ?? null;
-  } while (cursor !== null);
-  return items;
 }
 
 /** Any thrown value as a problem `ProblemView` can show. */
@@ -218,6 +162,9 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
 export const isStoredRefusal = (problem: ProblemError): boolean =>
   problem.status > 0 && problem.status < 500 && problem.status !== 409;
 
+/** A new `Idempotency-Key`, quoted as the Structured Field string it is (RFC 9651 §3.3.3). */
+export const newKey = (): string => `"${crypto.randomUUID()}"`;
+
 /**
  * The `Idempotency-Key` of a create form: retrying the same body reuses it, so the server
  * answers once; a different body, or a final answer, starts a new request.
@@ -226,11 +173,11 @@ export class RetryKey {
   #key = "";
   #body: string | null = null;
 
-  /** The key to send with `body`. */
+  /** The header's value to send with `body`. */
   for(body: unknown): string {
     const sent = JSON.stringify(body);
     if (sent !== this.#body) {
-      this.#key = crypto.randomUUID();
+      this.#key = newKey();
       this.#body = sent;
     }
     return this.#key;
@@ -240,14 +187,4 @@ export class RetryKey {
   settle(problem?: ProblemError): void {
     if (!problem || isStoredRefusal(problem)) this.#body = null;
   }
-}
-
-/**
- * `POST /api/v1/exports` and `GET /api/v1/exports/{id}`: the statuses of core-foundation's
- * `core.exports`. `download` is the archive's URL, present once the export is complete.
- */
-export interface Export {
-  readonly id: string;
-  readonly status: "pending" | "running" | "complete" | "failed";
-  readonly download?: string;
 }

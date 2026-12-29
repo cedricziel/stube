@@ -80,24 +80,26 @@ Nothing in a table runs, and a web address in it is plain text.
 
 Open a Markdown file of up to 1 MiB to read it in Files, with its headings, lists, checkboxes and tables. **Source** shows the text as typed. A larger note offers **Download** only.
 
-![The note Moving house open in Files: a heading, a list with two ticked boxes, a small table and a link that names vans.example](images/files/read-note.png)
+![The note Moving house open in Files: a heading, a list with two ticked boxes, a small table and a link](images/files/read-note.png)
 
 Another person may have written the note, so Files keeps it to text:
 
-- A link opens outside the note. Files shows where it leads behind its words, such as "booking (vans.example)".
+- A link opens outside the note. When you only read, Files shows where it leads behind its words, such as "booking (vans.example)". Where you can write, the address shows when the mouse rests on the link or the cursor is in it, and **Open** beside it follows the link. If the words name another address than the real one, the real one always shows.
 - A picture from the internet is not loaded, because loading it would tell its owner when you read the note. It shows as a link.
 - HTML in a note shows as typed, and nothing in it runs.
 - A block of properties at the top shows as plain text.
 
-![The note on a phone: Source, Edit note, Share and Download sit in one row under its name](images/files/note-phone.png)
+If you may edit the note, its page is where you write. Click or tap anywhere in the text and type; the signs of the Markdown show only where the cursor is. Tick or clear a box with a click or a tap. Files saves by itself a few seconds after you stop typing, and when you leave the note or switch to another app. The line with the name says **Saving…**, **Saved** or **Not saved**. Every save stays under the versions of the file. People who may only view the note read it and see which boxes are ticked.
 
-If you may edit the note, tick or clear its boxes right where you read. Files saves that in the note a moment later and changes nothing else in it. If someone else changed the note meanwhile, their text stays and your tick goes to the same line. If that line is gone, or the save does not go through, the box goes back and Files says why. People who may only view the note see which boxes are ticked.
+![The note on a phone while someone writes in it: the line with the name says Saved, and Source, Share and Download sit below it](images/files/note-phone.png)
 
-**Edit note** opens it to write in. **Save note** saves it in place, and the page then shows the new text. Closing the editor, leaving the note or switching to another app saves your changes too. If a save does not go through, **Resume note** brings your text back, and Files asks before you leave the note without it. If you may share the note, **Share** lets you choose who can view or edit it.
+If someone else changes other lines of the note while you write, Files puts both changes together. If you both changed the same place, their text stays, and yours goes on in a separate file beside it. If you can add no file there, as with a note shared with you on its own, your text stays on the page and **Save a copy in my Home** puts it in the folder **Notes** in your Home.
+
+If a save does not go through, your text stays on the page and Files says why. Without a connection, or without enough storage space, it tries again by itself. **Save note** tries again at once. Files asks before you leave the note without your text.
 
 ![The question Leave without saving? on a phone: there is not enough storage space, with the buttons Keep editing and Leave without saving](images/files/note-leave.png)
 
-You can also edit a note that someone shared with you without its folder. If someone else saved it meanwhile, **Save note** overwrites nothing and your text stays. **Save a copy in Notes** then puts it in the folder **Notes** in your Home, which Files creates if it is missing.
+If you may share the note, **Share** lets you choose who can view or edit it. To write without a connection for longer, open the note with **Edit note** in the list of files, as in [Take directions offline](offline-directions.md).
 
 A note that is nested very deeply or has very many parts shows as its source. People who open a share link always see the source.
 

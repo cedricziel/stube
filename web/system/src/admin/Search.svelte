@@ -2,9 +2,12 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Select } from "@stube/ui";
   import { onDestroy, untrack } from "svelte";
-  import { call, discover, explain, sectionSignal } from "../api.ts";
+  import { apiClient, discover, explain, sectionSignal } from "../api.ts";
   import Loaded from "../Loaded.svelte";
-  import type { ReindexRun, SearchSettings } from "./api.ts";
+  import type { ReindexRun } from "./api.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -31,9 +34,7 @@
   const rebuilding = $derived(starting || active(run));
   /** `german` → "German"; the names are PostgreSQL text search configurations. */
   const labelOf = (name: string) =>
-    name === SIMPLE
-      ? "Automatic (German, English)"
-      : name.charAt(0).toUpperCase() + name.slice(1);
+    name === SIMPLE ? t.search.automatic : t.search.nameOf(name);
   const options = $derived(
     [SIMPLE, ...languages.filter((l) => l !== SIMPLE)].map((value) => ({
       value,
@@ -43,9 +44,7 @@
 
   async function load(): Promise<void> {
     const [{ data }, discovery] = await Promise.all([
-      call<SearchSettings>(ctx.api, "GET", "/search/settings", {
-        signal,
-      }),
+      apiClient(ctx.api).GET("/api/v1/search/settings", { signal }),
       discover(ctx.api, signal),
     ]);
     language = confirmed = data.language;
@@ -58,7 +57,7 @@
     saving = true;
     failure = null;
     try {
-      await call(ctx.api, "PUT", "/search/settings", {
+      await apiClient(ctx.api).PUT("/api/v1/search/settings", {
         body: { language: value },
         signal,
       });
@@ -67,9 +66,7 @@
       clearTimeout(timer);
       run = null;
       relanguaged = true;
-      ctx.toast(
-        `Search uses ${labelOf(value)} now. The search index is being rebuilt.`,
-      );
+      ctx.toast(t.search.changed(labelOf(value)));
     } catch (error) {
       language = confirmed;
       failure = explain(error);
@@ -83,7 +80,7 @@
     failure = null;
     relanguaged = false;
     try {
-      const reply = await call<ReindexRun>(ctx.api, "POST", "/search/reindex", {
+      const reply = await apiClient(ctx.api).POST("/api/v1/search/reindex", {
         signal,
       });
       track(reply.data);
@@ -106,11 +103,9 @@
     // A later run replaced this one while the request was on its way.
     const current = () => !signal.aborted && run?.id === id;
     try {
-      const reply = await call<ReindexRun>(
-        ctx.api,
-        "GET",
-        `/search/reindex/${encodeURIComponent(id)}`,
-        { signal },
+      const reply = await apiClient(ctx.api).GET(
+        "/api/v1/search/reindex/{id}",
+        { params: { path: { id } }, signal },
       );
       if (current()) track(reply.data);
     } catch (error) {
@@ -126,21 +121,19 @@
   });
 </script>
 
-<h2 class="type-title">Search</h2>
+<h2 class="type-title">{t.admin.sections.search}</h2>
 <Loaded {load}>
   <div class="form">
     <div class="field">
       <Select
-        label="Search language"
+        label={t.search.language}
         {options}
         bind:value={language}
         disabled={saving || rebuilding}
         onchange={(value: string) => void changeLanguage(value)}
       />
       <p class="type-meta muted">
-        Automatic matches German and English word forms and umlauts in any
-        spelling. A language matches only its own forms. Changing it rebuilds
-        the search index.
+        {t.search.languageAdvice}
       </p>
     </div>
     {#if failure}
@@ -152,17 +145,17 @@
         loading={starting}
         onclick={() => void reindex()}
       >
-        Rebuild search index
+        {t.search.rebuild}
       </Button>
       <p class="type-meta" role="status">
         {#if rebuilding}
-          Rebuilding the search index…
+          {t.search.rebuilding}
         {:else if run?.state === "completed"}
-          The search index was rebuilt.
+          {t.search.rebuilt}
         {:else if relanguaged}
-          The search index is being rebuilt for the new language.
+          {t.search.rebuildingFor}
         {:else if run?.state === "failed"}
-          Rebuilding the search index failed. Try again later.
+          {t.search.failed}
         {/if}
       </p>
     </div>

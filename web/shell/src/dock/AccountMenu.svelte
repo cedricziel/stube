@@ -15,6 +15,7 @@
     toasts,
     onsettings,
     onshortcuts,
+    captioned = false,
   }: {
     account: Account;
     /** The person's display name. */
@@ -26,6 +27,8 @@
     onsettings?: (() => void) | undefined;
     /** Shows the keyboard shortcuts overview. */
     onshortcuts?: (() => void) | undefined;
+    /** Names the button under its icon, as on a phone's bar. */
+    captioned?: boolean;
   } = $props();
 
   let households: readonly Household[] | null = $state(null);
@@ -120,6 +123,7 @@
   icon="user"
   face={name.trim() ? initial : undefined}
   size="lg"
+  caption={captioned ? t.account.short : undefined}
   {items}
 />
 

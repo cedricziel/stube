@@ -287,6 +287,7 @@ describe("shell services", () => {
     ) as SettingsContext;
     const appearance = ctx.appearance;
     if (!appearance) throw new Error("Settings got no appearance");
+    expect(ctx.appNames).toMatchObject({ files: "Files" });
     expect(appearance.saved).toBe(true);
     expect(appearance.current()).toEqual({
       theme: "system",

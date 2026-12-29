@@ -2,14 +2,17 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, describe, explain } from "../../api.ts";
+  import { apiClient, asProblem, describe, explain } from "../../api.ts";
   import { dateTime } from "../../format.ts";
   import Loaded from "../../Loaded.svelte";
   import {
     createPasskey,
     passkeysSupported,
-    type RegistrationStart,
+    type CreationOptionsJson,
   } from "./webauthn.ts";
+  import { texts } from "../../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -35,7 +38,7 @@
   /** What the alert says about a refused registration, beyond the name field. */
   function refused(error: unknown): string | null {
     if (error instanceof DOMException && error.name === "InvalidStateError")
-      return "This device already has a passkey for your account.";
+      return t.passkeys.exists;
     const p = asProblem(error);
     problem = p;
     if (p.errors.length === 0) return describe(p);
@@ -44,12 +47,9 @@
   }
 
   async function load(): Promise<void> {
-    const { data } = await call<{ items: Passkey[] }>(
-      ctx.api,
-      "GET",
-      "/me/passkeys",
-      { signal: ctx.signal },
-    );
+    const { data } = await apiClient(ctx.api).GET("/api/v1/me/passkeys", {
+      signal: ctx.signal,
+    });
     passkeys = data.items;
   }
 
@@ -59,28 +59,28 @@
     adding = true;
     failure = null;
     problem = null;
-    const label = name.trim() || "Passkey";
+    const label = name.trim() || t.passkeys.unnamed;
     try {
-      const { data: start } = await call<RegistrationStart>(
-        ctx.api,
-        "POST",
-        "/me/passkeys/registration",
+      const { data: start } = await apiClient(ctx.api).POST(
+        "/api/v1/me/passkeys/registration",
         { signal: ctx.signal },
       );
       const credential = await createPasskey(
-        start.options.publicKey,
+        start.options["publicKey"] as CreationOptionsJson,
         ctx.signal,
       );
       if (!credential) {
-        failure = "No passkey was added.";
+        failure = t.passkeys.notAdded;
         return;
       }
-      const { data } = await call<{ id: string; name: string }>(
-        ctx.api,
-        "POST",
-        "/me/passkeys/registration/finish",
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/me/passkeys/registration/finish",
         {
-          body: { ceremony: start.ceremony, name: label, credential },
+          body: {
+            ceremony: start.ceremony,
+            name: label,
+            credential: { ...credential },
+          },
           signal: ctx.signal,
         },
       );
@@ -95,7 +95,7 @@
         },
       ];
       name = "";
-      ctx.toast("Passkey added.");
+      ctx.toast(t.passkeys.added);
     } catch (error) {
       failure = refused(error);
     } finally {
@@ -108,14 +108,12 @@
     removing.add(passkey.id);
     failure = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/me/passkeys/${encodeURIComponent(passkey.id)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/me/passkeys/{id}", {
+        params: { path: { id: passkey.id } },
+        signal: ctx.signal,
+      });
       passkeys = passkeys.filter((p) => p.id !== passkey.id);
-      ctx.toast(`${passkey.name} was removed.`);
+      ctx.toast(t.passkeys.removed(passkey.name));
     } catch (error) {
       failure = explain(error);
     } finally {
@@ -125,10 +123,10 @@
 </script>
 
 <section class="card" aria-labelledby="passkeys-heading">
-  <h3 id="passkeys-heading" class="type-heading">Passkeys</h3>
+  <h3 id="passkeys-heading" class="type-heading">{t.passkeys.title}</h3>
   <Loaded {load}>
     {#if passkeys.length === 0}
-      <p class="muted">No passkeys yet.</p>
+      <p class="muted">{t.passkeys.none}</p>
     {:else}
       <ul class="list">
         {#each passkeys as passkey (passkey.id)}
@@ -137,28 +135,29 @@
               <span class="type-body-strong">{passkey.name}</span>
               <span class="type-meta muted">
                 {[
-                  `added ${dateTime(ctx.session, passkey.created_at)}`,
+                  t.passkeys.addedAt(dateTime(ctx.session, passkey.created_at)),
                   passkey.last_used_at &&
-                    `last used ${dateTime(ctx.session, passkey.last_used_at)}`,
+                    t.access.lastUsed(
+                      dateTime(ctx.session, passkey.last_used_at),
+                    ),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
               {#if passkey.possibly_cloned}
                 <span class="type-meta warning">
-                  This passkey may have been copied. Remove it unless you copied
-                  it yourself.
+                  {t.passkeys.maybeCopied}
                 </span>
               {/if}
             </div>
             <Button
               loading={removing.has(passkey.id)}
-              aria-label="Remove passkey {passkey.name}"
+              aria-label={t.passkeys.removeOne(passkey.name)}
               onclick={() => {
                 confirming = passkey;
               }}
             >
-              Remove
+              {t.passkeys.remove}
             </Button>
           </li>
         {/each}
@@ -168,19 +167,19 @@
   {#if supported}
     <form class="add" onsubmit={add}>
       <TextField
-        label="Passkey name"
+        label={t.passkeys.name}
         bind:value={name}
         pointer="/name"
         {problem}
-        placeholder="Passkey"
-        description="Helps you tell your passkeys apart, such as “Phone”."
+        placeholder={t.passkeys.unnamed}
+        description={t.passkeys.nameAdvice}
       />
       <div>
-        <Button type="submit" loading={adding}>Add passkey</Button>
+        <Button type="submit" loading={adding}>{t.passkeys.add}</Button>
       </div>
     </form>
   {:else}
-    <p class="muted">This browser cannot create passkeys.</p>
+    <p class="muted">{t.passkeys.unsupported}</p>
   {/if}
   {#if failure}
     <p class="error" role="alert">{failure}</p>
@@ -194,8 +193,8 @@
       if (!open) confirming = null;
     }
   }
-  title="Remove passkey {confirming?.name ?? ''}?"
-  description="It no longer signs you in."
+  title={t.passkeys.removeQuestion(confirming?.name ?? "")}
+  description={t.passkeys.removeEffect}
 >
   {#snippet actions()}
     <Button
@@ -203,7 +202,7 @@
         confirming = null;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button
       variant="danger"
@@ -213,7 +212,7 @@
         if (passkey) void remove(passkey);
       }}
     >
-      Remove
+      {t.passkeys.remove}
     </Button>
   {/snippet}
 </Dialog>

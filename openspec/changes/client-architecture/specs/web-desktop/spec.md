@@ -371,12 +371,17 @@ Admin and Settings navigation SHALL use the width of the app window, not the bro
 
 ### Requirement: Phones get one full-screen app at a time
 
-Below the compact breakpoint (720 CSS px) the shell SHALL show one app full screen, offer an app switcher, tray and launcher in a bottom bar, map back navigation to browser history, and neither save nor apply desktop window geometry.
+Below the compact breakpoint (720 CSS px) the shell SHALL show one app full screen, offer an app switcher, tray and launcher in a bottom bar, map back navigation to browser history, and neither save nor apply desktop window geometry. Each bottom-bar control SHALL show its name under its icon, and SHALL be marked as current where it stands for what is in front: the open apps for a window, else the launcher.
 
 #### Scenario: Phone width
 
 - **WHEN** a member opens the shell in a 390×844 viewport and opens Files and then Photos
 - **THEN** only Photos is visible, the switcher lists both, and the browser back action returns to the previous screen
+
+#### Scenario: Named bottom bar
+
+- **WHEN** a member opens Files in a 390 px wide viewport
+- **THEN** every bottom-bar control shows its name, and the one for the open apps is marked as current
 
 #### Scenario: Back closes what lies over the app
 

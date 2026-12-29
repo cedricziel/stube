@@ -22,7 +22,7 @@ use stube_sdk::contributions::collect;
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::db::sqlx;
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::surface::ClientSurface;
+use stube_sdk::surface::{ClientSurface, NavEntry};
 use stube_sdk::{
     AccountId, AppPasswordVerifier, Authz, BoxFuture, CORE_ID, Contributions, CoreProblem,
     HouseholdId, Jti, Manifest, Module, ModuleCtx, ModuleError, ModulesConfig, Principal,
@@ -54,11 +54,14 @@ impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", "0.4.0")
             .contract("^1")
+            .content_reads(&["files/file"])
             .default_enabled(false)
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
-        contributions.add(ClientSurface::new().nav("Tasks", "check"));
+        contributions.add(
+            ClientSurface::new().nav_entry(NavEntry::new("Tasks", "check").named("de", "Aufgaben")),
+        );
         Ok(())
     }
 }
@@ -533,7 +536,41 @@ async fn admin_sees_disabled_without_surface() {
     assert_eq!(by_id("tasks")["enabled"], false);
     // A disabled module carries no surface, but whoever manages it still reads its name.
     assert_eq!(by_id("tasks")["name"], "Tasks");
+    assert_eq!(
+        by_id("tasks")["names"],
+        serde_json::json!({ "de": "Aufgaben" })
+    );
+    assert!(by_id("notes").get("names").is_none(), "{}", answer.body);
     assert!(by_id("tasks").get("surface").is_none(), "{}", answer.body);
+}
+
+/// Whoever manages the household sees whose content a module may read, also while it is off.
+#[tokio::test]
+async fn household_modules_item_lists_content_reads() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        "/api/v1/household/modules",
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+
+    let listed = answer.json();
+    let reads = |id: &str| {
+        let mut items = listed["items"].as_array().unwrap().iter();
+        items.find(|m| m["id"] == id).unwrap().get("content_reads")
+    };
+    assert_eq!(
+        reads("tasks"),
+        Some(&serde_json::json!(["files/file"])),
+        "{}",
+        answer.body
+    );
+    assert_eq!(reads("notes"), None, "{}", answer.body);
 }
 
 #[tokio::test]

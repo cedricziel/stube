@@ -5,16 +5,17 @@
  */
 import { texts } from "../texts/index.ts";
 import type { ModuleContext } from "@stube/sdk";
+import {
+  createApiClient,
+  type ApiAnswer,
+  type ApiClient,
+} from "@stube/sdk/client";
+import type { components, paths } from "@stube/sdk/openapi";
 
-export interface Hit {
-  id: string;
-  type: string;
-  title: string;
-  icon: string;
-  deep_link: string;
-  snippet: string;
-  subtitle?: string;
-}
+export type Hit = Pick<
+  components["schemas"]["SearchItem"],
+  "id" | "type" | "title" | "icon" | "deep_link" | "snippet" | "subtitle"
+>;
 
 export interface Detail {
   readonly line?: string | undefined;
@@ -24,11 +25,16 @@ export interface Detail {
 type Api = Pick<ModuleContext["api"], "fetch" | "mediaUrl">;
 type Locale = string | readonly string[];
 
+type Send<Data> = (
+  client: ApiClient<paths>,
+  signal: AbortSignal,
+) => Promise<ApiAnswer<Data>>;
+
 interface Ask {
   readonly api: Api;
   readonly locale: Locale;
-  /** A JSON answer, asked once per path. */
-  get(path: string): Promise<unknown>;
+  /** An answer, asked once per `key`. */
+  get<Data>(key: string, send: Send<Data>): Promise<Data>;
 }
 
 interface Kind {
@@ -42,19 +48,24 @@ interface Kind {
 /** Requests for details running at once. */
 const AT_ONCE = 4;
 
-const uuid = (id: string): string =>
-  encodeURIComponent(id.slice(id.lastIndexOf(":") + 1));
+const uuid = (id: string): string => id.slice(id.lastIndexOf(":") + 1);
 
 const thumbnail = (api: Api, asset: string): string =>
-  api.mediaUrl(`/api/photos/v1/assets/${uuid(asset)}/thumbnail/thumb`);
+  api.mediaUrl(
+    // eslint-disable-next-line stube/generated-client -- the browser loads the picture itself
+    `/api/photos/v1/assets/${encodeURIComponent(uuid(asset))}/thumbnail/thumb`,
+  );
 
 const photo: Kind = {
   shape: "tile",
   picture: (hit, api) => thumbnail(api, hit.id),
   async detail(hit, ask) {
-    const { taken_local } = (await ask.get(
-      `/api/photos/v1/assets/${uuid(hit.id)}`,
-    )) as { taken_local?: string };
+    const { taken_local } = await ask.get(hit.id, (client, signal) =>
+      client.GET("/api/photos/v1/assets/{id}", {
+        params: { path: { id: uuid(hit.id) } },
+        signal,
+      }),
+    );
     if (!taken_local) return {};
     // The camera's wall clock: read and written as UTC, so no time zone moves it.
     const taken = new Date(`${taken_local.slice(0, 19)}Z`);
@@ -68,29 +79,24 @@ const photo: Kind = {
   },
 };
 
-interface Album {
-  id: string;
-  count?: number;
-  cover: string | null;
-  role: string;
-  owner?: string | null;
-}
-
 const album: Kind = {
   shape: "card",
   async detail(hit, ask) {
     // One list answers for every album shown; an album's own answer has no count.
-    const { items } = (await ask.get(
-      "/api/photos/v1/albums?filter=all&limit=200",
-    )) as { items: Album[] };
+    const { items } = await ask.get("albums", (client, signal) =>
+      client.GET("/api/photos/v1/albums", {
+        params: { query: { filter: "all", limit: 200 } },
+        signal,
+      }),
+    );
     const found = items.find((item) => item.id === hit.id);
-    if (found?.count === undefined) return {};
+    if (!found) return {};
     const t = texts().launcher;
     const parts = [t.items(found.count)];
     if (found.role !== "owner" && found.owner) {
-      const members = (await ask.get("/api/v1/household/members")) as {
-        items: { id: string; display_name: string }[];
-      };
+      const members = await ask.get("members", (client, signal) =>
+        client.GET("/api/v1/household/members", { signal }),
+      );
       const name = members.items.find((m) => m.id === found.owner);
       if (name) parts.push(t.sharedBy(name.display_name));
     }
@@ -127,6 +133,7 @@ export function splitPath(
  */
 export class Details {
   readonly #api: Api;
+  readonly #client: ApiClient<paths>;
   readonly #locale: Locale;
   readonly #found: Map<string, Detail>;
   readonly #asked = new Map<string, Promise<unknown>>();
@@ -139,6 +146,7 @@ export class Details {
   /** `found` may be a reactive map, so that rows are drawn again as answers arrive. */
   constructor(api: Api, locale: Locale, found = new Map<string, Detail>()) {
     this.#api = api;
+    this.#client = createApiClient<paths>(api);
     this.#locale = locale;
     this.#found = found;
   }
@@ -187,7 +195,7 @@ export class Details {
       const detail = await kind.detail(hit, {
         api: this.#api,
         locale: this.#locale,
-        get: (path) => this.#get(path, signal),
+        get: (key, send) => this.#get(key, send, signal),
       });
       if (!stale()) this.#keep(hit.id, detail);
     } catch {
@@ -200,30 +208,31 @@ export class Details {
     this.#found.set(id, detail);
   }
 
-  #get(path: string, signal: AbortSignal): Promise<unknown> {
-    let answer = this.#asked.get(path);
+  #get<Data>(
+    key: string,
+    send: Send<Data>,
+    signal: AbortSignal,
+  ): Promise<Data> {
+    let answer = this.#asked.get(key) as Promise<Data> | undefined;
     if (!answer) {
-      answer = this.#fetch(path, signal);
-      this.#asked.set(path, answer);
+      answer = this.#send(send, signal);
+      this.#asked.set(key, answer);
       // An abandoned question may be asked again; a refused one stays refused.
       answer.catch(() => {
-        if (signal.aborted) this.#asked.delete(path);
+        if (signal.aborted) this.#asked.delete(key);
       });
     }
     return answer;
   }
 
-  async #fetch(path: string, signal: AbortSignal): Promise<unknown> {
+  async #send<Data>(send: Send<Data>, signal: AbortSignal): Promise<Data> {
     while (this.#running >= AT_ONCE) {
       await new Promise<void>((resolve) => this.#waiting.push(resolve));
       signal.throwIfAborted();
     }
     this.#running += 1;
     try {
-      const response = await this.#api.fetch(path, { signal });
-      if (!response.ok)
-        throw new Error(`no details: ${String(response.status)}`);
-      return await response.json();
+      return (await send(this.#client, signal)).data as Data;
     } finally {
       this.#running -= 1;
       this.#waiting.shift()?.();

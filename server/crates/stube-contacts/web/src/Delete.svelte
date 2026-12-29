@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { path, type Card, type Outcome } from "./api.ts";
+  import { at, clientOf, within, type Card, type Once, type Outcome } from "./api.ts";
   import Confirm from "./Confirm.svelte";
 
   let {
@@ -22,8 +22,13 @@
 <Confirm
   {ctx}
   {card}
-  path={path(card)}
-  method="DELETE"
+  request={async (header: Once) => {
+    await clientOf(ctx).DELETE("/api/contacts/v1/cards/{name}", {
+      params: { ...at(card), header },
+      signal: within(ctx),
+    });
+    return undefined;
+  }}
   title={`Delete “${card.contact.name}”?`}
   description={own
     ? "This deletes your private contact in Stube and on your phones."

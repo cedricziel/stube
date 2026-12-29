@@ -27,7 +27,7 @@ A module installed and enabled on the instance SHALL be on for a household when 
 
 ### Requirement: Members can list the household's modules
 
-`GET /api/v1/household/modules` SHALL list installed modules with `id`, `version`, `enabled`, `protocols`, `name` (the label of the navigation entry, for a module that has one, whether it is on or off) and, for enabled modules, their client surface. Principals that may manage the household SHALL also see disabled modules; other members SHALL see only enabled ones. MCP `core_list_modules` SHALL return the same list.
+`GET /api/v1/household/modules` SHALL list installed modules with `id`, `version`, `enabled`, `protocols`, `name` (the label of the navigation entry, for a module that has one, whether it is on or off), `names` (that label in other languages, by language tag, when it has any) and, for enabled modules, their client surface. Principals that may manage the household SHALL also see disabled modules; other members SHALL see only enabled ones. MCP `core_list_modules` SHALL return the same list.
 
 #### Scenario: Member lists modules
 
@@ -37,7 +37,7 @@ A module installed and enabled on the instance SHALL be on for a household when 
 #### Scenario: Admin lists modules
 
 - **WHEN** an `admin` of household A lists modules
-- **THEN** the response contains `files` with `enabled: true` and its surface, and `notes` with `enabled: false`, its name and no surface
+- **THEN** the response contains `files` with `enabled: true` and its surface, and `notes` with `enabled: false`, its name, its German name and no surface
 
 #### Scenario: REST and MCP agree
 

@@ -424,14 +424,31 @@ fn files_with_app() -> Vec<ManifestModule> {
     vec![ManifestModule::new(
         "files",
         "0.1.0",
-        ClientSurface::new().nav("Files", "files").app(
-            AppEntry::new("notebook", "Notebook", "file-text")
-                .named("de", "Notizbuch")
-                .route("/notebook")
-                .route("/notebook/note/{id}"),
-        ),
+        ClientSurface::new()
+            .nav("Files", "files")
+            .dynamic_apps()
+            .app(
+                AppEntry::new("notebook", "Notebook", "file-text")
+                    .named("de", "Notizbuch")
+                    .route("/notebook")
+                    .route("/notebook/note/{id}"),
+            ),
         Some(WebBundle::new("files", meta, &FILES_ENTRY)),
     )]
+}
+
+#[tokio::test]
+async fn dynamic_apps_are_opt_in_and_never_inherited() {
+    let fx = fixture_with(files_with_app()).await;
+    let answer = get(
+        &fx,
+        Some(user(fx.household, Role::Member, &["files:read"])),
+        &[],
+    )
+    .await;
+    let modules = &answer.json()["modules"];
+    assert_eq!(modules[0]["surface"]["dynamic_apps"], true);
+    assert_eq!(modules[1]["surface"].get("dynamic_apps"), None);
 }
 
 #[tokio::test]

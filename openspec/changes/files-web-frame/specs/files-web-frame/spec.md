@@ -137,7 +137,7 @@ Where the caller holds `share` on the root of the space, and the folder's path r
 
 ### Requirement: Access from above is said once
 
-The folder and its ancestors SHALL be asked together. When any of them is shared or has such a link, one line above the list SHALL say so, naming the first of those shared with and counting the others, and rows SHALL show only what an item adds.
+The folder and its ancestors SHALL be asked together. When any of them is shared or has such a link, one line below the list SHALL say so, naming the first of those shared with and counting the others, and rows SHALL show only what an item adds. The answer comes after the rows, so the line SHALL NOT move them.
 
 #### Scenario: A shared parent
 
@@ -148,6 +148,11 @@ The folder and its ancestors SHALL be asked together. When any of them is shared
 
 - **WHEN** an ancestor has a view link
 - **THEN** the line says that anyone with the link can see what is in the folder
+
+#### Scenario: The answer comes late
+
+- **WHEN** the line comes while a person presses a row
+- **THEN** every row stays where it is, and the press selects that row
 
 ### Requirement: A shared space says who it is for
 

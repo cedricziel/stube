@@ -10,17 +10,15 @@
     type TableColumn,
     type TableSort,
   } from "@stube/ui";
-  import { call, explain, listAll } from "../api.ts";
+  import { apiClient, explain } from "../api.ts";
   import { bytes, GB } from "../format.ts";
   import Loaded from "../Loaded.svelte";
-  import {
-    householdStats,
-    type StorageLevel,
-    type StorageUsage,
-  } from "../storage.ts";
-  import type { AccountQuota, Member } from "./api.ts";
+  import { householdStats, type StorageLevel } from "../storage.ts";
   import { isInstanceAdmin } from "./instance.ts";
   import MountHouseholds from "./MountHouseholds.svelte";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -63,29 +61,31 @@
   const columns: TableColumn<Account>[] = [
     {
       id: "name",
-      header: "Account",
+      header: t.storage.account,
       render: (account) => account.name,
       priority: 1,
     },
     {
       id: "used",
-      header: "Used",
+      header: t.storage.used,
       align: "end",
       render: (account) =>
         account.used_bytes === null ? "—" : size(account.used_bytes),
     },
     {
       id: "reserved",
-      header: "Reserved",
+      header: t.storage.reserved,
       align: "end",
       render: (account) => size(account.reserved_bytes),
     },
     {
       id: "limit",
-      header: "Quota",
+      header: t.storage.quota,
       align: "end",
       render: (account) =>
-        account.limit_bytes === null ? "No limit" : size(account.limit_bytes),
+        account.limit_bytes === null
+          ? t.storage.noLimit
+          : size(account.limit_bytes),
     },
   ];
 
@@ -127,7 +127,7 @@
     accounts.reduce((sum, account) => sum + account.reserved_bytes, 0),
   );
   const summary = $derived({
-    scope: `Total of ${String(accounts.length)} loaded account${accounts.length === 1 ? "" : "s"}`,
+    scope: t.storage.total(accounts.length),
     cells: {
       name: "",
       used: size(totalUsed),
@@ -141,13 +141,15 @@
 
   async function load(): Promise<void> {
     const [quotas, members, usage] = await Promise.all([
-      listAll<AccountQuota>(ctx.api, "/storage/quotas", ctx.signal),
-      listAll<Member>(ctx.api, "/household/members", ctx.signal),
-      call<StorageUsage>(ctx.api, "GET", "/storage/usage", {
-        signal: ctx.signal,
-      }),
+      apiClient(ctx.api)
+        .GET("/api/v1/storage/quotas", { signal: ctx.signal })
+        .then(({ data }) => data.items),
+      apiClient(ctx.api)
+        .GET("/api/v1/household/members", { signal: ctx.signal })
+        .then(({ data }) => data.items),
+      apiClient(ctx.api).GET("/api/v1/storage/usage", { signal: ctx.signal }),
     ]);
-    household = usage.data.household;
+    household = usage.data.household ?? null;
     // Rows come from the members, so someone without a quota entry can still get one.
     const byAccount = new Map(quotas.map((q) => [q.account_id, q]));
     accounts = members.map((m) => {
@@ -180,19 +182,26 @@
     refusal = null;
     failure = null;
     try {
-      await call(
-        ctx.api,
-        limit === null ? "DELETE" : "PUT",
-        `/storage/quotas/accounts/${encodeURIComponent(account.account_id)}`,
-        limit === null
-          ? { signal: ctx.signal }
-          : { body: { limit_bytes: limit }, signal: ctx.signal },
-      );
+      const { signal } = ctx;
+      const path = { account_id: account.account_id };
+      await (limit === null
+        ? apiClient(ctx.api).DELETE(
+            "/api/v1/storage/quotas/accounts/{account_id}",
+            { params: { path }, signal },
+          )
+        : apiClient(ctx.api).PUT(
+            "/api/v1/storage/quotas/accounts/{account_id}",
+            {
+              params: { path },
+              body: { limit_bytes: limit },
+              signal,
+            },
+          ));
       account.limit_bytes = limit;
       ctx.toast(
         limit === null
-          ? `${account.name} has no storage limit now.`
-          : `${account.name}'s quota is now ${size(limit)}.`,
+          ? t.storage.limitRemoved(account.name)
+          : t.storage.changed(account.name, size(limit)),
       );
       if (editing === account) editing = null;
     } catch (error) {
@@ -211,7 +220,7 @@
       ? Math.round(Number(text.replace(decimal, ".")) * GB)
       : NaN;
     if (!Number.isSafeInteger(limit) || limit < 1) {
-      invalid = `Enter a number of gigabytes, such as 50 or ${number.format(2.5)}.`;
+      invalid = t.storage.invalid(number.format(2.5));
       return;
     }
     invalid = undefined;
@@ -219,7 +228,7 @@
   }
 </script>
 
-<h2 class="type-title">Storage</h2>
+<h2 class="type-title">{t.admin.sections.storage}</h2>
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
@@ -236,7 +245,7 @@
           </span>
           {#if account.limit_bytes !== null && account.used_bytes !== null}
             <ProgressBar
-              label="Storage of {account.name}"
+              label={t.storage.storageOf(account.name)}
               value={account.used_bytes / account.limit_bytes}
             />
           {/if}
@@ -247,16 +256,16 @@
     {/snippet}
     {#snippet quotaAction(account: Account)}
       <Button
-        aria-label="Change quota of {account.name}"
+        aria-label={t.storage.changeOf(account.name)}
         onclick={() => {
           edit(account);
         }}
       >
-        Change quota
+        {t.storage.change}
       </Button>
     {/snippet}
     <Table
-      label="Storage quotas"
+      label={t.storage.quotas}
       {columns}
       rows={sorted}
       {sort}
@@ -265,7 +274,7 @@
       rowKey={(account: Account) => account.account_id}
       cell={cellContent}
       actions={quotaAction}
-      actionHeader="Manage"
+      actionHeader={t.storage.manage}
     />
   </div>
 </Loaded>
@@ -284,12 +293,12 @@
       if (!open) editing = null;
     }
   }
-  title="Quota of {editing?.name ?? ''}"
-  description="A quota below the current use only stops new uploads."
+  title={t.storage.quotaOf(editing?.name ?? "")}
+  description={t.storage.quotaAdvice}
 >
   <form id="quota" onsubmit={submit}>
     <TextField
-      label="Quota in GB"
+      label={t.storage.inGigabytes}
       inputmode="decimal"
       bind:value={gigabytes}
       error={invalid}
@@ -304,15 +313,15 @@
         editing = null;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     {#if editing && editing.limit_bytes !== null}
       <Button disabled={busy} onclick={() => void save(null)}>
-        Remove limit
+        {t.storage.removeLimit}
       </Button>
     {/if}
     <Button type="submit" form="quota" variant="primary" loading={busy}>
-      Save
+      {t.common.save}
     </Button>
   {/snippet}
 </Dialog>

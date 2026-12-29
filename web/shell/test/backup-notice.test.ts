@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  type Alert,
   type BackupReport,
   backupNotices,
   noticeText,
@@ -8,10 +9,10 @@ import {
 const NOW = Date.parse("2026-06-15T12:00:00Z");
 const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
 
-const report = (
-  alert: BackupReport["alert"],
-  last: string | null,
-): BackupReport => ({ alert, backup: { last_success_at: last } });
+const report = (alert: Alert | null, last: string | null): BackupReport => ({
+  alert,
+  backup: { last_success_at: last },
+});
 
 const storage = () => {
   const values = new Map<string, string>();
@@ -55,7 +56,7 @@ describe("backup notice", () => {
 
   const day = 24 * 3_600_000;
   const told = async (
-    alert: BackupReport["alert"],
+    alert: Alert | null,
     kept: ReturnType<typeof storage>,
     now = NOW,
   ) =>

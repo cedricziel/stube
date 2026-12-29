@@ -11,7 +11,7 @@ const ADA = {
   email: null,
   role: "member",
 };
-const PATH = `/api/v1/household/members/${encodeURIComponent(ADA.id)}`;
+const PATH = `/api/v1/household/members/${ADA.id}`;
 
 const openMembers = (answer: () => boolean) =>
   openAdminWithStepUp({
@@ -39,7 +39,7 @@ it("a_promotion_asks_for_a_sign_in_and_then_changes_the_role", async () => {
     await expect.element(role()).toHaveTextContent("Owner");
     expect(asked).toEqual(["step_up"]);
   } finally {
-    await handle.unmount();
+    await (await handle).unmount();
   }
 });
 
@@ -58,7 +58,7 @@ it("a_cancelled_sign_in_keeps_the_role_and_can_be_tried_again", async () => {
     await expect.element(role()).toHaveTextContent("Admin");
     await expect.poll(() => sent).toEqual([[PATH, { role: "admin" }]]);
   } finally {
-    await handle.unmount();
+    await (await handle).unmount();
   }
 });
 
@@ -69,6 +69,6 @@ it("a_change_to_guest_asks_for_nothing", async () => {
     await expect.poll(() => sent).toEqual([[PATH, { role: "guest" }]]);
     expect(asked).toEqual([]);
   } finally {
-    await handle.unmount();
+    await (await handle).unmount();
   }
 });

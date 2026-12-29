@@ -201,7 +201,7 @@ describe("A new note from the keyboard", () => {
     });
     await userEvent.keyboard("Shopping{Enter}");
     await waitFor(() => {
-      expect(document.activeElement?.getAttribute("aria-label")).toBe("Markdown");
+      expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Text of/);
     });
     await userEvent.keyboard("Milk, eggs");
     await userEvent.keyboard("{Escape}");

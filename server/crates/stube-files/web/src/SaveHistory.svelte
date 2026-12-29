@@ -1,19 +1,26 @@
 <script lang="ts">
-  import { Button, Dialog, listMembers } from "@stube/ui";
+  import { Button, Dialog, Icon, listMembers } from "@stube/ui";
   import type { ModuleContext } from "@stube/sdk";
   import { onMount, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import {
     type FileVersions,
-    type SavedVersion,
     versions,
     restoreVersion,
     newKey,
     toProblem,
   } from "./api.ts";
   import type { Formats } from "./format.ts";
+  import { type Save, type Sitting, sittings } from "./sittings.ts";
+
+  /** Pages read at once for a sitting that has not ended: about ten hours of writing. */
+  const PAGES = 6;
+  /** A sitting with more saves is shown before its beginning is known. */
+  const ENDLESS = 1000;
 
   /**
-   * A file's earlier saves in Details: every one of a Markdown note, one for any other file.
+   * A file's earlier saves in Details: every one of a Markdown note, one for any other file. Those
+   * of a note are shown as sittings, which open to the single saves.
    * Shows nothing to a person the server does not let see them.
    */
   let {
@@ -30,7 +37,9 @@
     refresh: () => void;
   } = $props();
   let history = $state<FileVersions>();
-  let chosen = $state<SavedVersion>();
+  let chosen = $state<Save>();
+  /** The sittings that are open, by the number of their newest save. */
+  const opened = new SvelteSet<string>();
   let names = $state.raw<ReadonlyMap<string, string>>();
   let open = $state(false);
   let busy = $state(false);
@@ -70,16 +79,54 @@
     }
   }
 
+  const who = ({ saved_by }: Save): string | undefined =>
+    saved_by && names
+      ? (names.get(account(saved_by)) ?? "someone who left")
+      : undefined;
+
   /** "Saved <when> by <who>", or what is known of a save from before all were kept. */
-  function saved(version: SavedVersion): string {
+  function saved(version: Save): string {
     if (!version.saved_at)
-      return `Replaced ${formats.date(version.replaced_at)}`;
-    const who =
-      version.saved_by && names
-        ? ` by ${names.get(account(version.saved_by)) ?? "someone who left"}`
-        : "";
-    return `Saved ${formats.date(version.saved_at)}${who}`;
+      return version.replaced_at
+        ? `Replaced ${formats.date(version.replaced_at)}`
+        : "Saved";
+    const by = who(version);
+    return `Saved ${formats.date(version.saved_at)}${by ? ` by ${by}` : ""}`;
   }
+
+  function groupsOf(read: FileVersions): Sitting[] {
+    const now: Save[] = read.current ? [read.current] : [];
+    return sittings(
+      [...now, ...(read.items ?? [])],
+      Boolean(read.next_cursor),
+    );
+  }
+  const wholeOf = (groups: readonly Sitting[]): readonly Sitting[] =>
+    groups.filter((group) => group.whole);
+  /** A sitting that goes on in the next page waits for it, unless it would never end. */
+  const groups = $derived.by((): readonly Sitting[] => {
+    if (!history || !all) return [];
+    const found = groupsOf(history);
+    const whole = wholeOf(found);
+    const last = found.at(-1);
+    return !whole.length || (last && last.saves.length > ENDLESS)
+      ? found
+      : whole;
+  });
+
+  /** "Today, 10:40 – 11:05, Anna", and only its end while its beginning is not here. */
+  function titled({ saves, whole }: Sitting): string {
+    const [last] = saves;
+    const first = saves.at(-1);
+    if (!last?.saved_at || !first?.saved_at) return last ? saved(last) : "";
+    const when = whole
+      ? formats.span(first.saved_at, last.saved_at)
+      : `Until ${formats.date(last.saved_at)}`;
+    const by = who(last);
+    return by ? `${when}, ${by}` : when;
+  }
+  const keyOf = ({ saves: [last] }: Sitting): string =>
+    String(last?.version ?? "now");
 
   function gone(): void {
     history = undefined;
@@ -93,7 +140,7 @@
     undo = false;
     attempt = undefined;
     try {
-      history = await versions(ctx.api, id, signal);
+      history = await onward(await versions(ctx.api, id, signal), 0);
       if (history.keeps_all && !names) void loadNames();
     } catch (error) {
       if (
@@ -106,18 +153,38 @@
     }
   }
 
+  /** `from` with further pages, until one more sitting is whole. */
+  async function onward(from: FileVersions, had: number): Promise<FileVersions> {
+    let read = from;
+    for (let page = 1; page < PAGES && read.next_cursor; page++) {
+      if (!read.keeps_all || wholeOf(groupsOf(read)).length > had) break;
+      read = await joined(read);
+    }
+    return read;
+  }
+
+  async function joined(read: FileVersions): Promise<FileVersions> {
+    const next = await versions(
+      ctx.api,
+      id,
+      signal,
+      read.next_cursor ?? undefined,
+    );
+    // The first page's tag stays: a restore must fail if the note changed since it was shown.
+    return {
+      ...read,
+      items: [...(read.items ?? []), ...(next.items ?? [])],
+      next_cursor: next.next_cursor ?? null,
+    };
+  }
+
   async function more(): Promise<void> {
     if (!history?.next_cursor || busy) return;
     busy = true;
     message = "";
     try {
-      const next = await versions(ctx.api, id, signal, history.next_cursor);
-      // The first page's tag stays: a restore must fail if the note changed since it was shown.
-      history = {
-        ...history,
-        items: [...(history.items ?? []), ...(next.items ?? [])],
-        next_cursor: next.next_cursor ?? null,
-      };
+      const had = wholeOf(groupsOf(history)).length;
+      history = await onward(await joined(history), had);
     } catch (error) {
       if (toProblem(error).type === "urn:stube:problem:not-found") gone();
       else message = "Could not load more versions.";
@@ -126,7 +193,7 @@
     }
   }
 
-  function ask(version?: SavedVersion): void {
+  function ask(version?: Save): void {
     chosen = version;
     open = true;
   }
@@ -147,7 +214,10 @@
         signal,
       );
       attempt = undefined;
-      if (history.keeps_all) message = "Version restored.";
+      if (history.keeps_all) {
+        await load();
+        message = "Version restored.";
+      }
       else {
         message = undo ? "Restore undone." : "Previous save restored.";
         undo = !undo;
@@ -173,6 +243,29 @@
   }
 </script>
 
+{#snippet back(save: Save, words: string)}
+  {#if save.version === undefined}
+    <span class="now">Current</span>
+  {:else}
+    <Button
+      variant="quiet"
+      aria-label="Restore: {words}"
+      disabled={busy}
+      onclick={() => {
+        ask(save);
+      }}
+    >
+      Restore
+    </Button>
+  {/if}
+{/snippet}
+{#snippet line(save: Save, words: string)}
+  <div class="line">
+    <span>{words} · {formats.size(save.size)}</span>
+    {@render back(save, words)}
+  </div>
+{/snippet}
+
 {#if history ?? message}
   <section aria-label={heading}>
     <h3>{heading}</h3>
@@ -181,20 +274,51 @@
       <p>All versions are kept and use storage.</p>
       {#if history.items?.length}
         <ul aria-label="Versions">
-          {#each history.items as version (version.version)}
-            <li>
-              <span>{saved(version)} · {formats.size(version.size)}</span>
-              <Button
-                variant="quiet"
-                aria-label="Restore: {saved(version)}"
-                disabled={busy}
-                onclick={() => {
-                  ask(version);
-                }}
-              >
-                Restore
-              </Button>
-            </li>
+          {#each groups as group (keyOf(group))}
+            {@const [last] = group.saves}
+            {@const key = keyOf(group)}
+            {#if last && group.whole && group.saves.length === 1}
+              <li>{@render line(last, saved(last))}</li>
+            {:else if last}
+              <li>
+                <div class="line">
+                  <button
+                    type="button"
+                    class="sitting"
+                    aria-expanded={opened.has(key)}
+                    onclick={() => {
+                      if (!opened.delete(key)) opened.add(key);
+                    }}
+                  >
+                    <Icon
+                      name={opened.has(key) ? "chevron-down" : "chevron-right"}
+                      size="sm"
+                    />
+                    <span>
+                      {titled(group)}{group.whole
+                        ? ` · ${String(group.saves.length)} saves`
+                        : ""}
+                    </span>
+                  </button>
+                  {@render back(last, titled(group))}
+                </div>
+                {#if opened.has(key)}
+                  <ul aria-label="Saves: {titled(group)}">
+                    {#each group.saves as save (save.version ?? "now")}
+                      <li>{@render line(save, saved(save))}</li>
+                    {/each}
+                    {#if group.before}
+                      <li>
+                        {@render line(
+                          group.before,
+                          `Before this: ${saved(group.before)}`,
+                        )}
+                      </li>
+                    {/if}
+                  </ul>
+                {/if}
+              </li>
+            {/if}
           {/each}
         </ul>
         {#if history.next_cursor}
@@ -278,16 +402,45 @@
     justify-self: stretch;
   }
   li {
+    border-block-end: 1px solid var(--line);
+  }
+  li li:last-child {
+    border-block-end: none;
+  }
+  li ul {
+    padding-inline-start: var(--space-6);
+    border-block-start: 1px solid var(--line);
+  }
+  .line {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
+    min-block-size: var(--control-lg);
     padding-block: var(--space-1);
-    border-block-end: 1px solid var(--line);
     font: var(--type-meta);
   }
-  li span {
+  .sitting {
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+    gap: var(--space-2);
+    min-inline-size: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .line span {
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .line .now {
+    flex: none;
+    color: var(--ink-muted);
+    padding-inline: var(--space-3);
   }
 </style>

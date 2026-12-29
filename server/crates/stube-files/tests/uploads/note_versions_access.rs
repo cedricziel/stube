@@ -149,13 +149,25 @@ async fn hidden_versions_leave_no_trace_on_a_renamed_note() {
     let (a, _) = world.listed(&world.bob, plain, "").await;
     let (b, body) = world.listed(&world.bob, renamed, "").await;
     assert_eq!((a, b), (StatusCode::NOT_FOUND, a), "{body}");
+    // The present text is no hidden version: Bob reads it, and his next save lists it.
     let page = |mut body: serde_json::Value| {
         body["content_etag"] = serde_json::Value::Null;
+        body["current"] = serde_json::Value::Null;
         body
     };
     let (_, a) = world.listed(&world.bob, fresh, "").await;
     let (_, b) = world.listed(&world.bob, note, "").await;
+    let present = b["current"].clone();
     assert_eq!(page(a), page(b));
+    assert_eq!(
+        world.overwrite(&world.bob, note, b"minutes").await,
+        StatusCode::OK
+    );
+    let (_, after) = world.listed(&world.bob, note, "").await;
+    for told in ["size", "saved_at", "saved_by"] {
+        assert_eq!(after["items"][0][told], present[told], "{after}");
+    }
+    assert_eq!(after["items"].as_array().unwrap().len(), 1);
     // It is saved like any other file of a shared folder, too: nothing is kept.
     assert_eq!(
         world.overwrite(&world.bob, renamed, b"minutes").await,

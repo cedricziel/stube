@@ -2,12 +2,11 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
   import { untrack } from "svelte";
-  import { asProblem, call, explain, listAll, RetryKey } from "../api.ts";
-  import type { Household } from "../admin/api.ts";
-  import { ROLE_LABELS, type Role } from "../admin/roles.ts";
+  import { apiClient, asProblem, explain, RetryKey } from "../api.ts";
+  import { roleName } from "../admin/roles.ts";
   import Members from "../admin/Members.svelte";
   import Loaded from "../Loaded.svelte";
-  import type { Me, MyHousehold } from "./api.ts";
+  import type { MyHousehold } from "./api.ts";
   import type { SettingsContext } from "./appearance.ts";
   import { texts } from "../texts/index.ts";
 
@@ -34,13 +33,14 @@
   const retry = new RetryKey();
 
   const current = $derived(households.find((h) => h.current) ?? null);
-  const roleLabel = (role: string) =>
-    role in ROLE_LABELS ? ROLE_LABELS[role as Role] : role;
+  const roleLabel = (role: string) => roleName(role, t.roles);
 
   async function load(): Promise<void> {
     const [items, me] = await Promise.all([
-      listAll<MyHousehold>(ctx.api, "/me/households", ctx.signal),
-      call<Me>(ctx.api, "GET", "/me", { signal: ctx.signal }),
+      apiClient(ctx.api)
+        .GET("/api/v1/me/households", { signal: ctx.signal })
+        .then(({ data }) => data.items),
+      apiClient(ctx.api).GET("/api/v1/me", { signal: ctx.signal }),
     ]);
     households = items;
     mayCreate = me.data.instance_admin;
@@ -64,12 +64,10 @@
     busy = true;
     refusal = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/household/members/${encodeURIComponent(ctx.session.accountId)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/household/members/{id}", {
+        params: { path: { id: ctx.session.accountId } },
+        signal: ctx.signal,
+      });
     } catch (error) {
       refusal = explain(error);
       return;
@@ -96,9 +94,9 @@
     createFailure = null;
     const body = { name: name.trim() };
     try {
-      const { data } = await call<Household>(ctx.api, "POST", "/households", {
+      const { data } = await apiClient(ctx.api).POST("/api/v1/households", {
+        params: { header: { "Idempotency-Key": retry.for(body) } },
         body,
-        idempotencyKey: retry.for(body),
         signal: ctx.signal,
       });
       retry.settle();

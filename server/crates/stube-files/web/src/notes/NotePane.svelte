@@ -9,27 +9,38 @@
     Button,
     EmptyState,
     IconButton,
+    type MenuItem,
+    MenuButton,
     ProblemView,
     Spinner,
   } from "@stube/ui";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { fileContentUrl, toProblem } from "../api.ts";
+  import { Asking } from "../asking.svelte.ts";
+  import { type MayLeave, inTime } from "../leave.ts";
+  import LeaveQuestion from "../LeaveQuestion.svelte";
   import { goToHeading } from "../note-heading.ts";
+  import { aboveKeyboard } from "../write/keyboard.ts";
   import { readNote as parse } from "../note-read.ts";
-  import { type Base, readNote, saveCopy } from "../note-save.ts";
-  import { Ticks, exact } from "../note-tick.ts";
+  import { type Base, exact, readNote, saveCopy } from "../note-save.ts";
+  import { type Read, Ticks } from "../note-tick.ts";
   import { type NotePart, holdsPicture } from "../note-parts.ts";
   import NoteView from "../NoteView.svelte";
   import { type Entry, listNotes } from "./api.ts";
   import type { NoteLink } from "../note-marks.ts";
-  import type { Desk } from "./desk.ts";
-  import Editor from "./Editor.svelte";
+  import { type Desk, join } from "./desk.ts";
   import LinkedFrom from "./LinkedFrom.svelte";
-  import { nameOf } from "./names.ts";
+  import { firstLine, nameOf } from "./names.ts";
+  import { Pace } from "./pace.ts";
   import Rename from "./Rename.svelte";
-  import { Tree, titleOf } from "./tree.ts";
+  import { Tree, keyOf, titleOf } from "./tree.ts";
 
-  /** One note, read or edited in its place. The window gives each note a pane of its own. */
+  type Writer = typeof import("../write/Writer.svelte").default;
+
+  /**
+   * One note, to write in for those who may, and to read for the others. The window gives each note
+   * a pane of its own. Files shows it without a notebook, under a bar of its own.
+   */
   let {
     ctx,
     desk,
@@ -37,10 +48,11 @@
     entry,
     book,
     folder,
-    who,
-    shared,
+    who = "",
+    shared = false,
+    read,
     canEdit,
-    lost,
+    lost = false,
     tree,
     start = "",
     name,
@@ -49,28 +61,31 @@
     onfollow,
     ontag,
     onback,
-    onopen,
+    onopen = () => undefined,
     onsaved,
-    onclose,
+    onclose = () => undefined,
+    source = $bindable(false),
   }: {
     ctx: ModuleContext;
     desk: Desk;
     /** Names the text in the desk. */
     id: string;
     /** Unset for a new note until its first save. */
-    entry: Entry | undefined;
+    entry: (Omit<Entry, "parent"> & { readonly parent: string | null }) | undefined;
     /** Where a new note goes, and who can see it there. */
-    folder: string;
-    /** The notebook it was opened or started in. */
-    book: string;
-    who: string;
+    folder: string | null;
+    /** The notebook it was opened or started in; unset in Files. */
+    book?: string | undefined;
+    who?: string;
+    /** The note, where it was read before. */
+    read?: Read | undefined;
     /** Others can open the notebook too. */
-    shared: boolean;
+    shared?: boolean;
     canEdit: boolean;
     /** The person may no longer open the notebook. */
-    lost: boolean;
+    lost?: boolean;
     /** The notebook, for the links of the note and the names offered while typing. */
-    tree: Tree | undefined;
+    tree?: Tree | undefined;
     /** What a new note begins with; it is not saved until something is added. */
     start?: string | undefined;
     /** The name of a new note; its first line gives it without one. */
@@ -83,16 +98,18 @@
     onfollow: (link: NoteLink, from: string) => void;
     /** Set where the note takes the place of the folders. */
     onback?: (() => void) | undefined;
-    onopen: (id: string) => void;
+    onopen?: (id: string) => void;
     /** Lists the notes with a tag. */
-    ontag: (tag: string) => void;
+    ontag?: ((tag: string) => void) | undefined;
     /**
      * A save reached the server. `note` is another note that has the text now: a separate file,
      * or the file of a new note, whose pane stays.
      */
     onsaved: (note?: Entry) => void;
     /** The person gave a new note up. */
-    onclose: () => void;
+    onclose?: () => void;
+    /** Shows the Markdown of the whole note. */
+    source?: boolean;
   } = $props();
 
   let phase = $state<"loading" | "ready" | "large" | "binary" | "failed">(
@@ -101,56 +118,117 @@
   let problem = $state.raw<ProblemError>();
   let base = $state.raw<Base>();
   let text = $state("");
-  // A textarea hands back LF only; a note written with CRLF keeps it.
-  let crlf = $state(false);
   let parts = $state.raw<readonly NotePart[] | null>();
   /** The checkboxes of the text shown. */
   let ticks = $state.raw<Ticks>();
-  let editing = $state(false);
+  /** The editor, once it is here; null when it could not be loaded. */
+  let Writer = $state.raw<Writer | null>();
+  /** The person changed more than checkboxes since the last save. */
+  let own = $state(false);
   let saving = $state(false);
   let failure = $state("");
+  /** What was refused may go through later, so it is tried again like a save without an answer. */
+  let later = false;
   /** The person can add no file beside this note, so their text can only go to their Home. */
   let alone = $state(false);
   let said = $state("");
-  let area: { focus: (caret: number) => void } | undefined = $state();
+  /** The last save got no answer. It is tried again without being asked. */
+  let offline = $state(false);
+  let loud = $state(false);
+  let area:
+    | { goTo: (heading: string) => void; onFirstLine: () => boolean }
+    | undefined = $state();
   let page: HTMLElement | undefined = $state();
   let gone = false;
+  /** Files shows the name and what can be done with it above. */
+  const bare = untrack(() => book === undefined);
   // The window may show another notebook by the time a text is saved. It must not go there.
-  let origin = untrack(() => ({ book, folder, within }));
+  let origin = untrack(() => ({ book: book ?? "", folder, within }));
   /** The file name of a new note, or of a text whose note is not open here any more. */
   let named = $state(untrack(() => name));
   let renaming = $state(false);
+  /** The name the person was offered for the file. */
+  let suggest = $state<string>();
 
-  const typed = $derived(crlf ? text.replace(/\r?\n/g, "\r\n") : text);
   /** No file has the text yet. */
   const fresh = $derived(entry === undefined && base === undefined);
   const changed = $derived(
     fresh
-      ? typed.trim() !== start.trim()
-      : base !== undefined && typed !== base.text,
+      ? text.trim() !== start.trim()
+      : own && base !== undefined && text !== (ticks?.text ?? base.text),
+  );
+  /** The note is a page to write in. Without its version nothing could be saved. */
+  const writing = $derived(
+    Writer != null && canEdit && !lost && (fresh || base !== undefined),
+  );
+  const status = $derived(
+    offline && changed
+      ? "Not saved: no connection"
+      : failure && changed
+        ? "Not saved"
+        : saving || (changed && !fresh)
+          ? "Saving…"
+          : changed
+            ? "Not saved yet"
+            : said,
   );
   const title = $derived(
     entry ? titleOf(entry.name) : named ? titleOf(named) : "New note",
   );
 
+  const first = $derived(firstLine(text));
+  /** The text begins with its title: a heading, or the line that gave the file its name. */
+  const begins = $derived(
+    first !== undefined &&
+      (first.heading ||
+        ((canEdit || first.alone) && keyOf(nameOf(first.says)) === keyOf(`${title}.md`))),
+  );
+  /** The words the page is called by, once they are scrolled away. */
+  const heading = $derived(begins && first ? first.says : title);
+  /**
+   * The file name has a line above the text. It keeps its room while the person writes, so that
+   * nothing moves under the cursor when the text gets a title of its own.
+   */
+  let above = $state(untrack(() => name !== undefined && !begins));
+  let inside = $state(false);
+  $effect(() => {
+    if (phase !== "ready" || inside) return;
+    const next = !bare && !begins && !(fresh && !named);
+    if (next || !page?.scrollTop) above = next;
+  });
+  let scrolled = $state(false);
+  function onscroll(): void {
+    if (!page) return;
+    const line = page.querySelector(".name, .cm-line.title, h1");
+    scrolled =
+      page.scrollTop > 0 &&
+      (!line ||
+        line.getBoundingClientRect().bottom <=
+          page.getBoundingClientRect().top);
+  }
+
   /** The folder the note is in, which its links start from. */
-  const place = $derived(entry?.parent ?? folder);
+  const place = $derived(entry?.parent ?? folder ?? "");
+  const where = $derived(entry ? (tree?.where(entry.id) ?? "") : "");
 
   // Once for each link: a later change of the text leaves the person where they are.
   $effect(() => {
     if (phase !== "ready" || arrived.has(spot)) return;
-    if (!editing && parts === undefined) return;
+    if (!writing && parts === undefined) return;
     arrived.add(spot);
-    if (editing) return;
     void tick().then(() => {
-      goToHeading(page, spot.heading);
+      if (!writing) goToHeading(page, spot.heading);
+      else if (spot.heading) area?.goTo(spot.heading);
     });
   });
 
   /** The pictures of the notebook, read when the note shows one. */
   let pictures = $state.raw<Tree>();
+  const pictured = $derived(
+    writing ? text.includes("![") : parts != null && holdsPicture(parts),
+  );
   $effect(() => {
-    if (!tree || !parts || !holdsPicture(parts)) return;
+    if (!tree || !book || !pictured) return;
     void listNotes(ctx.api, book, ctx.signal, { show: "pictures" }).then(
       ({ entries }) => {
         pictures = new Tree(book, entries);
@@ -159,6 +237,7 @@
       () => undefined,
     );
   });
+  const known = $derived({ tree, pictures });
   function pictureAt(
     what: { readonly name: string } | { readonly path: string },
   ): string | undefined {
@@ -170,6 +249,7 @@
   }
 
   onMount(() => {
+    if (canEdit) void prepare();
     void open();
     const hidden = (): void => {
       if (!document.hidden) return;
@@ -182,16 +262,54 @@
       if (changed) event.preventDefault();
     };
     window.addEventListener("beforeunload", unload);
+    const online = (): void => {
+      if (offline) void autosave();
+    };
+    window.addEventListener("online", online);
+    const closing = bare
+      ? ctx.window.onBeforeClose(() => {
+          const may = mayLeave();
+          return may === true || inTime(ctx, may);
+        })
+      : undefined;
     return () => {
+      closing?.();
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("beforeunload", unload);
+      window.removeEventListener("online", online);
     };
   });
   onDestroy(() => {
     gone = true;
+    pace.stop();
     void ticks?.flush();
-    void keep();
+    if (!given) void keep();
   });
+
+  const asking = new Asking();
+  /** The person left without the text that could not be saved. */
+  let given = false;
+  /** Saves everything typed or ticked so far. False when something is still not saved. */
+  export async function flush(): Promise<boolean> {
+    await ticks?.flush();
+    return keep();
+  }
+  /** For a page that goes with its text: saves it, and asks when that fails. */
+  export function mayLeave(): MayLeave {
+    if (given || (!changed && !saving && !ticks?.waiting)) return true;
+    return asking
+      .leave({
+        name: title,
+        unsaved: () => changed,
+        save: flush,
+        why: () => (offline ? "There is no connection." : failure),
+      })
+      .then((yes) => (given = yes));
+  }
+  /** What to say about the save, and whether to read it out. */
+  export function saying(): { readonly words: string; readonly loud: boolean } {
+    return { words: status, loud };
+  }
 
   // Somebody else's change shows by itself, unless there is text of one's own to keep.
   let seen: string | undefined;
@@ -203,27 +321,43 @@
     seen = now;
   });
 
+  async function prepare(): Promise<void> {
+    Writer = await import("../write/Writer.svelte").then(
+      (found) => found.default,
+      () => null,
+    );
+    if (Writer || gone) return;
+    failure = "The editor could not be loaded. Reload the page to write.";
+    if (phase === "ready") await format(text);
+  }
+
   async function open(): Promise<void> {
     const left = await desk.left(id);
     if (gone) return;
     if (!left) {
+      if (read) {
+        text = read.text;
+        base = read;
+        await format(text);
+        phase = "ready";
+        return;
+      }
       if (entry) {
         await load();
         return;
       }
       phase = "ready";
       text = start;
-      await edit();
       return;
     }
-    crlf = left.text.includes("\r\n");
+    own = true;
     text = left.text;
     base = left.base;
     origin = { book: left.book, folder: left.parent, within: left.within };
     if (base || left.name !== nameOf(left.text)) named = left.name;
     phase = "ready";
-    editing = true;
-    failure = "This text is not saved yet.";
+    offline = true;
+    pace.typed();
   }
 
   async function load(): Promise<void> {
@@ -243,7 +377,7 @@
         phase = "binary";
         return;
       }
-      crlf = read.includes("\r\n");
+      own = false;
       text = read;
       base = found.etag
         ? { file: entry.id, etag: found.etag, text: read }
@@ -257,46 +391,91 @@
     }
   }
 
-  async function format(source: string): Promise<void> {
-    const next = await parse(source, ctx.signal);
-    if (source !== typed) return;
-    parts = next;
+  async function format(read: string): Promise<void> {
+    follow(read);
+    // Written in place: the editor shows the text itself.
+    if (canEdit && Writer !== null) return;
+    const next = await parse(read, ctx.signal);
+    if (read === text) parts = next;
+  }
+
+  /** Saves the ticks made in this version of the note. */
+  function follow(read: string): void {
     ticks = undefined;
-    if (!entry || !next || base?.text !== source) return;
-    ticks = new Ticks(ctx.api, title, { ...base, text: source }, next, {
-      show: (now, other) => {
-        base = now;
-        text = now.text;
-        crlf = now.text.includes("\r\n");
-        if (other !== undefined) parts = other;
-        if (!gone) onsaved();
+    if (!entry || !canEdit || base?.text !== read) return;
+    const now: Ticks = new Ticks(
+      ctx.api,
+      title,
+      { ...base, text: read },
+      undefined,
+      {
+        show: (next, other) => {
+          // Text of one's own is not put over what somebody else wrote: its save finds that out.
+          if (other !== undefined && own) return;
+          base = next;
+          if (other !== undefined) text = now.text;
+          if (!gone) onsaved();
+        },
+        back: (before) => {
+          if (!own) text = before;
+        },
+        say: (words) => {
+          ctx.toast(words, { kind: "error" });
+        },
       },
-      say: (words) => {
-        ctx.toast(words, { kind: "error" });
-      },
-    });
-    desk.follow(id, ticks);
+    );
+    ticks = now;
+    desk.follow(id, now);
+  }
+
+  const pace = new Pace(() => void autosave());
+  async function autosave(): Promise<void> {
+    // The save that runs starts the pace again. After a refusal the person decides,
+    // unless it had nothing to do with them.
+    if (gone || lost || !changed || saving || (failure && !later)) return;
+    // The first line names the file, so the first save waits until it is written.
+    if (fresh && !named && !offline && area?.onFirstLine()) return;
+    await keep(true);
   }
 
   /** Puts what was typed into the file. True when nothing is left to save. */
-  async function keep(always = false): Promise<boolean> {
-    if (!changed && !always) return true;
-    const sent = typed;
+  async function keep(quiet = false): Promise<boolean> {
+    if (!changed) return true;
+    pace.saving();
+    loud = !quiet || offline || failure !== "";
+    const sent = text;
     const from = entry;
     const away = lost;
     saving = true;
-    failure = said = "";
-    const report = await desk.save(id, {
-      base,
+    said = "";
+    // Tried again by itself, what was said about it stands until there is an answer.
+    if (!quiet) failure = "";
+    const draft = {
       book: origin.book,
       parent: from?.parent ?? origin.folder,
       ...(!from && { within: origin.within }),
       name: from?.name ?? named ?? nameOf(sent),
       text: sent,
-    });
+    };
+    if (ticks?.waiting) {
+      // Two saves of one version would make the second a conflict.
+      desk.hold(id, { ...draft, base });
+      await ticks.flush();
+    }
+    const report = await desk.save(id, { ...draft, base });
     saving = false;
+    offline = report.unsure === true;
+    later = report.later === true;
     const { written } = report;
     alone = report.alone === true;
+    if (offline && !gone) {
+      loud = true;
+      pace.again();
+      failure = "";
+      return false;
+    }
+    if (later && !gone) pace.again();
+    else pace.answered();
     if (!written) {
       failure = alone
         ? from
@@ -314,10 +493,11 @@
         );
       return false;
     }
+    failure = "";
     const other: Entry | undefined = written.copy
       ? {
           id: written.copy,
-          parent: written.parent ?? origin.folder,
+          parent: written.parent ?? origin.folder ?? "",
           kind: "file",
           name: written.name,
           modified_at: "",
@@ -328,68 +508,78 @@
         `Someone else changed ${title} meanwhile. Their text is kept, and yours is in ${titleOf(written.name)}.`,
       );
     }
-    if (from && other && !written.base && typed !== sent) {
+    if (from && other && !written.base && text !== sent) {
       // Nothing can go into the other note without its version. The next save keeps this apart too.
       failure = "What you typed last is not saved yet.";
       onsaved();
       return false;
     }
+    const next = written.base;
+    if (from && !other && next?.text !== undefined && next.text !== sent) {
+      await receive(next, next.text, sent);
+      if (!quiet || gone) onsaved();
+      return !changed;
+    }
     // After somebody else's change, this pane goes on with the separate note.
     base =
       written.base ?? (other ? undefined : base && { ...base, text: sent });
+    if (text === sent) own = false;
+    else if (!gone) pace.typed();
+    if (base && entry) follow(sent);
     said = "Saved";
     if (other && !written.base) {
       // The file is there, but not its version. Reading it finds that, unless more was typed.
-      if (typed !== sent) {
+      if (text !== sent) {
         onsaved();
         return false;
       }
       phase = "loading";
-      editing = false;
       onsaved(other);
       await tick();
       await load();
       return true;
     }
-    // Somebody who left does not want to be taken back.
-    onsaved(gone ? undefined : other);
+    // Somebody who left does not want to be taken back. The list finds a quiet save by itself.
+    if (!quiet || gone || other) onsaved(gone ? undefined : other);
     return true;
   }
 
-  async function edit(): Promise<void> {
-    if (ticks?.waiting) {
-      saving = true;
-      await ticks.flush();
-      saving = false;
-      if (gone) return;
+  /** The person knows that somebody else writes here too. */
+  let told = false;
+  /** The file has `both` now: what was sent, and what somebody else changed. */
+  async function receive(next: NonNullable<typeof base>, both: string, sent: string): Promise<void> {
+    if (gone) return;
+    let mine = text;
+    let shown = mine === sent ? both : await join(sent, mine, both);
+    // More may have been typed while the texts were joined.
+    while (mine !== text) {
+      mine = text;
+      shown = await join(sent, mine, both);
     }
-    editing = true;
-    await tick();
-    area?.focus(fresh ? text.length : 0);
-  }
-
-  async function done(): Promise<void> {
-    // Done is a wish for the note a link named, also when only its name is there yet.
-    if (!(await keep(fresh && typed.trim() !== ""))) return;
-    // More may be typed while a save is on its way.
-    while (changed) if (!(await keep())) return;
-    if (fresh) {
-      onclose();
+    if (shown === undefined) {
+      // Typed next to their change. The next save finds that out, and keeps both.
+      if (base) base = { ...base, text: sent };
+      follow(sent);
+      pace.typed();
       return;
     }
-    parts = undefined;
-    editing = false;
-    await format(typed);
-    parts ??= null;
-    page?.focus();
+    base = next;
+    text = shown;
+    own = shown !== both;
+    follow(both);
+    if (own) pace.typed();
+    said = "Saved";
+    // Two people who write at the same time add something to each other all the time.
+    if (!told) ctx.toast(`Changes somebody else made in ${title} were added.`);
+    told = true;
   }
 
   async function keepCopy(): Promise<void> {
     saving = true;
     const { written, message } = await saveCopy(ctx.api, {
       parent: null,
-      name: entry?.name ?? named ?? nameOf(typed),
-      text: typed,
+      name: entry?.name ?? named ?? nameOf(text),
+      text,
     });
     saving = false;
     if (!written) {
@@ -402,6 +592,8 @@
 
   function discard(): void {
     desk.drop(id);
+    pace.stop();
+    offline = false;
     if (!entry) {
       base = undefined;
       text = start;
@@ -411,7 +603,6 @@
     failure = "";
     alone = false;
     base = undefined;
-    editing = false;
     phase = "loading";
     void load();
   }
@@ -420,17 +611,63 @@
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey)
       return;
     const key = event.key.toLowerCase();
-    if (key === "s" && editing) void keep();
-    else if (key === "e" && canEdit && !lost && phase === "ready")
-      void (editing ? done() : edit());
+    if (key === "s" && writing) void keep();
+    else if (key === "e" && writing && phase === "ready") source = !source;
     else return;
     event.preventDefault();
   }
+
+  /** Asks for a name, once the file has all that was typed: a rename changes the links in it. */
+  async function rename(to?: string): Promise<void> {
+    const note = entry?.id;
+    await ticks?.flush();
+    if (!(await keep()) || gone || entry?.id !== note) return;
+    suggest = to;
+    renaming = true;
+  }
+  /** The file name the title would give, when it has another one. */
+  const wanted = $derived.by(() => {
+    if (!first?.heading) return undefined;
+    const next = titleOf(nameOf(first.says));
+    return next === title ? undefined : next;
+  });
+
+  const items = $derived<readonly MenuItem[]>([
+    ...(entry
+      ? [
+          {
+            id: "rename",
+            label: "Rename",
+            onselect: () => {
+              void rename();
+            },
+          },
+          ...(wanted
+            ? [
+                {
+                  id: "name",
+                  label: `Name the file “${wanted}”`,
+                  onselect: () => {
+                    void rename(wanted);
+                  },
+                },
+              ]
+            : []),
+        ]
+      : []),
+    {
+      id: "source",
+      label: source ? "Show finished text" : "Show Markdown",
+      onselect: () => {
+        source = !source;
+      },
+    },
+  ]);
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="pane" {onkeydown}>
-  {#if !lost || changed}
+  {#if !bare && (!lost || changed)}
     <header>
       {#if onback}
         <IconButton
@@ -439,32 +676,19 @@
           onclick={onback}
         />
       {/if}
-      <h1>{title}</h1>
-      <p class="said" role="status">
-        {saving ? "Saving…" : editing && changed ? "Not saved yet" : said}
+      <!-- The page says its title itself: here it is for the eye only. -->
+      <p class="path" class:scrolled>
+        {#if where}<span class="where">{where}</span><span aria-hidden="true"
+            >›</span
+          >{/if}<span class="file">{title}</span>
       </p>
-      {#if phase === "ready" && (fresh || base !== undefined) && !lost}
-        {#if editing}
-          <Button
-            variant="primary"
-            loading={saving}
-            onclick={() => void done()}
-          >
-            Done
-          </Button>
-        {:else if canEdit}
-          {#if entry}
-            <Button
-              variant="quiet"
-              onclick={() => {
-                renaming = true;
-              }}
-            >
-              Rename
-            </Button>
-          {/if}
-          <Button onclick={() => void edit()}>Edit</Button>
-        {/if}
+      {#if scrolled}<p class="heading" aria-hidden="true">{heading}</p>{/if}
+      <!-- Saves come and go all the time. Read out is that one was asked for, failed, or works again. -->
+      <p class="said" role="status" aria-live={loud ? "polite" : "off"}>
+        {status}
+      </p>
+      {#if phase === "ready" && writing}
+        <MenuButton label="More" icon="more" variant="quiet" {items} />
       {/if}
     </header>
   {/if}
@@ -478,31 +702,63 @@
   {:else if failure}
     <div class="alert" role="alert">
       <p>{failure}</p>
-      {#if alone}
-        <Button size="sm" loading={saving} onclick={() => void keepCopy()}>
-          Save a copy in my Home
-        </Button>
-      {:else}
-        <Button size="sm" loading={saving} onclick={() => void keep()}>
-          Save note
+      {#if changed}
+        {#if alone}
+          <Button size="sm" loading={saving} onclick={() => void keepCopy()}>
+            Save a copy in my Home
+          </Button>
+        {:else}
+          <Button size="sm" loading={saving} onclick={() => void keep()}>
+            Save note
+          </Button>
+        {/if}
+        <Button size="sm" variant="quiet" onclick={discard}>
+          Discard my changes
         </Button>
       {/if}
-      <Button size="sm" variant="quiet" onclick={discard}>
-        Discard my changes
-      </Button>
     </div>
   {/if}
+  {#if offline && changed}
+    <!-- For a low window, where the line that says it has given up its room. -->
+    <p class="low" role="status">{status}</p>
+  {/if}
   {#if fresh && !lost}<p class="who">{who}</p>{/if}
-  <!-- Focusable, so the keyboard can scroll a long note and focus has a place after Done. -->
+  <!-- Focusable where nothing in it is, so the keyboard can scroll a long note. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="body"
-    class:text={phase === "ready" && !editing && text.trim() !== ""}
+    class:text={phase === "ready" && !writing && text.trim() !== ""}
+    class:page={phase === "ready" && writing}
+    class:named={phase === "ready" && above}
     bind:this={page}
-    tabindex={editing ? undefined : 0}
+    {@attach aboveKeyboard}
+    {onscroll}
+    onfocusin={() => {
+      inside = true;
+    }}
+    onfocusout={() => {
+      inside = false;
+      if (fresh && changed) pace.typed();
+    }}
+    tabindex={writing ? undefined : 0}
     role="region"
     aria-label={lost && !changed ? "Note" : title}
   >
+    {#if phase === "ready" && above && !(lost && !changed)}
+      <h1 class="name" class:gone={begins}>
+        {#if begins}
+          {title}
+        {:else if entry && canEdit}
+          <button
+            type="button"
+            title="Rename"
+            onclick={() => {
+              void rename();
+            }}>{title}</button
+          >
+        {:else}{title}{/if}
+      </h1>
+    {/if}
     {#if lost && !changed}
       <EmptyState
         icon="lock"
@@ -530,20 +786,46 @@
           </Button>
         {/snippet}
       </EmptyState>
-    {:else if editing}
-      <Editor
+    {:else if Writer && writing}
+      <Writer
         bind:this={area}
         bind:text
+        {source}
+        titled={begins || !(bare || above)}
         label={entry ? `Text of ${title}` : "Text of the new note"}
-        placeholder={fresh && !named ? "The first line is the name" : undefined}
-        find={(words: string) => tree?.offers(words, place) ?? []}
+        placeholder={fresh && !named
+          ? "The first line is the name"
+          : "Write, or type / for more"}
+        focused={fresh}
+        {...bare ? {} : { find: (words: string) => tree?.offers(words, place) ?? [] }}
+        known={({ name }: NoteLink) =>
+          bare || !name || tree?.resolve(name, place) !== undefined}
+        {...bare ? {} : { findPicture: (words: string) => pictures?.offers(words, place) ?? [] }}
+        picture={pictureAt}
+        notes={known}
+        onfollow={(link: NoteLink) => {
+          if (link.name) onfollow(link, place);
+          else if (link.heading) area?.goTo(link.heading);
+        }}
+        {...ontag && { ontag }}
+        ontick={(at: number, done: boolean) => {
+          if (changed || !ticks) return false;
+          own = false;
+          ticks.set(at, done);
+          return true;
+        }}
         oninput={() => {
-          said = "";
+          own = true;
+          given = false;
+          pace.typed();
         }}
       />
+    {:else if canEdit && !lost && Writer === undefined}
+      <div class="center"><Spinner label="Opening note" /></div>
     {:else if parts?.length}
       <NoteView
         tree={parts}
+        titled={begins}
         known={({ name }: NoteLink) =>
           !name || tree?.resolve(name, place) !== undefined}
         onfollow={(link: NoteLink) => {
@@ -552,24 +834,25 @@
         }}
         {ontag}
         picture={pictureAt}
-        ticks={canEdit && !lost ? ticks : undefined}
       />
     {:else if text.trim()}
       <pre>{text}</pre>
     {:else}
       <EmptyState icon="file-text" title="This note is empty" />
     {/if}
-    {#if entry && !lost && phase === "ready" && !editing}
+    {#if entry && !bare && !lost && phase === "ready"}
       <LinkedFrom api={ctx.api} id={entry.id} {tree} {onopen} />
     {/if}
   </div>
 </div>
 
-{#if entry && canEdit && !lost}
+<LeaveQuestion {asking} />
+{#if entry && !bare && canEdit && !lost}
   <Rename
     {ctx}
-    note={entry}
+    note={{ ...entry, parent: place }}
     {shared}
+    {suggest}
     bind:open={renaming}
     onrenamed={() => {
       onsaved();
@@ -591,15 +874,76 @@
     min-block-size: var(--control-lg);
     padding: var(--space-2) var(--space-4);
   }
-  h1 {
+  .pane:global([data-low]) > header,
+  .pane:not(:global([data-low])) > .low {
+    display: none;
+  }
+  .low {
+    margin: 0;
+    padding-inline: var(--space-4);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    text-align: end;
+  }
+  .path,
+  .heading {
     flex: 1;
     min-inline-size: 0;
     margin: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .path {
+    display: flex;
+    gap: var(--space-1);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+  }
+  .path span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .path .where {
+    flex: 0 1 auto;
+  }
+  .path .file {
+    flex: 0 10 auto;
+    min-inline-size: 30%;
+  }
+  .path.scrolled {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+  }
+  .heading {
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
+  }
+  .name {
+    box-sizing: border-box;
+    justify-self: center;
+    inline-size: min(100%, 45rem);
+    margin: 0;
+    padding: var(--space-4) var(--space-4) 0;
+    font: var(--type-display);
+    letter-spacing: var(--type-display-tracking);
+    overflow-wrap: anywhere;
+  }
+  .name.gone {
+    visibility: hidden;
+  }
+  .name button {
+    all: unset;
+    display: block;
+    inline-size: 100%;
+    cursor: pointer;
+  }
+  .name button:focus-visible {
+    border-radius: var(--radius-sm);
+    box-shadow: var(--focus-ring);
   }
   .said {
     margin: 0;
@@ -634,6 +978,13 @@
     display: grid;
     min-block-size: 0;
     overflow-y: auto;
+  }
+  /* The note takes the room there is, so a press below its text writes at its end. */
+  .body.page {
+    grid-template-rows: 1fr auto;
+  }
+  .body.page.named {
+    grid-template-rows: auto 1fr auto;
   }
   .body.text {
     align-content: start;

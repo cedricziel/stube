@@ -1,4 +1,5 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
+import { clientOf } from "./client.ts";
 import { SELECTION_CAP } from "./selection.ts";
 import { knownValue, type StateFlag } from "./state.ts";
 import type { TimelineAsset } from "./timeline.ts";
@@ -95,15 +96,13 @@ export async function writeState(
 ): Promise<{ updated: number; missing: number } | { failed: string }> {
   const failed = (title = "") => ({ failed: title || bulkFailure(flag, value) });
   try {
-    const response = await api.fetch("/api/photos/v1/assets/state", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(bulkBody(ids, flag, value)),
+    const { data } = await clientOf(api).POST("/api/photos/v1/assets/state", {
+      body: bulkBody(ids, flag, value),
       signal,
+      failure: bulkFailure(flag, value),
     });
-    if (!response.ok) return failed(await problemTitle(response));
-    return parseResults(await response.json()) ?? failed();
-  } catch {
-    return failed();
+    return parseResults(data) ?? failed();
+  } catch (error) {
+    return failed(error instanceof ProblemError ? error.title.trim() : "");
   }
 }

@@ -5,6 +5,9 @@
   import Providers from "./Providers.svelte";
   import Recoveries from "./Recoveries.svelte";
   import RecoveryLinks from "./RecoveryLinks.svelte";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -12,7 +15,7 @@
   let made = $state(0);
 </script>
 
-<h2 class="type-title">Sign-in</h2>
+<h2 class="type-title">{t.admin.sections.signIn}</h2>
 <Providers {ctx} />
 <section class="part">
   <JoinRules {ctx} />

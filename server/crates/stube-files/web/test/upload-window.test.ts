@@ -16,6 +16,7 @@ import {
   problem,
 } from "./fixtures.ts";
 import { type FakeServer, fakeServer, fileOf } from "./upload-server.ts";
+import { textOf, write } from "./writing.ts";
 
 const DOCS = node(folderId(3), "Docs");
 const DISK = node(folderId(4), "Disk", { origin: "external" });
@@ -40,11 +41,11 @@ function open(shown = DOCS, server: FakeServer = fakeServer(), content?: Respons
       [`GET /api/files/v1/files/${pathId(fileId(8))}/content`]: () => content,
     },
   });
-  let listingReads = 0;
+  let checks = 0;
   const api: ApiAccess = {
     mediaUrl: (path) => `https://stube.test${path}`,
     fetch: (path, init) => {
-      if (path.includes(`/folders/${pathId(shown.id)}/children?`)) listingReads += 1;
+      if (path.includes("/changes?")) checks += 1;
       return path.startsWith("/api/v1/uploads") ||
       (init?.method === "POST" && path.startsWith("/api/files/v1/f"))
         ? server.api.fetch(path, init)
@@ -63,7 +64,7 @@ function open(shown = DOCS, server: FakeServer = fakeServer(), content?: Respons
     await handle.unmount();
   };
   cleanup.push(close);
-  return { el, ctx: base, server, close, loaded, listingReads: () => listingReads };
+  return { el, ctx: base, server, close, loaded, checks: () => checks };
 }
 
 /** Drops `files` from the operating system onto the loaded folder's contents. */
@@ -111,7 +112,7 @@ describe("Files uploads", () => {
     const window = open();
     const other = open(node(folderId(31), "Other"), window.server);
     await Promise.all([window.loaded(), other.loaded()]);
-    const before = window.listingReads();
+    await waitFor(() => { expect(window.checks()).toBe(1); });
     window.server.onRequest = (method, path) => {
       if (method !== "POST" || path !== "/api/files/v1/files") return undefined;
       if (closed) window.ctx.window.close();
@@ -119,7 +120,7 @@ describe("Files uploads", () => {
     };
     await drop(window, [fileOf("directions.md", 24)]);
     await waitFor(() => {
-      if (!closed) expect(window.listingReads()).toBeGreaterThan(before);
+      if (!closed) expect(window.checks()).toBeGreaterThan(1);
       expect((closed ? window : other).ctx.calls.toast).toEqual([]);
       expect((closed ? other : window).ctx.calls.toast).toContainEqual({
         message: "Saved a separate copy as directions (2).md.",
@@ -146,13 +147,13 @@ describe("Files uploads", () => {
     expect(ctx.calls.progress.at(-1)?.state).toBeNull();
   });
 
-  it("reloads_the_open_folder_after_upload_commits", async () => {
+  it("looks_for_changes_at_once_after_upload_commits", async () => {
     const window = open();
-    const initialReads = window.listingReads();
+    await waitFor(() => { expect(window.checks()).toBe(1); });
     await drop(window, [fileOf("fresh.bin", 3)]);
     await waitFor(() => {
       expect(window.server.files.map((file) => file.name)).toEqual(["fresh.bin"]);
-      expect(window.listingReads()).toBeGreaterThan(initialReads);
+      expect(window.checks()).toBeGreaterThan(1);
     });
   });
 
@@ -238,8 +239,8 @@ describe("Offline notes", () => {
     fireEvent.click(await ui.findByText("Edit offline note"));
     const note = new File(["# Bridge"], "directions.md");
     fireEvent.change(await ui.findByLabelText("Markdown file"), {target:{files:[note]}});
-    const editor = await ui.findByDisplayValue("# Bridge");
-    fireEvent.input(editor, {target:{value:"# Café"}});
+    const editor = await ui.findByRole("textbox", { name: /^Text of/ });
+    write(editor, "# Café");
     return {...win, ui, editor};
   }
 
@@ -291,7 +292,7 @@ describe("Offline notes", () => {
     expect(await ui.findByText("Not found")).toBeTruthy();
     fireEvent.click(button(el,"Upload"));
     fireEvent.click(await ui.findByText("Resume note"));
-    expect(await ui.findByDisplayValue("# Café")).toBeTruthy();
+    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Café");
   });
 });
 
@@ -316,13 +317,13 @@ describe("Managed notes", () => {
 
   it("opens_managed_note", async () => {
     const {ui, server} = await edit(new Response("# Start"));
-    const editor = await ui.findByDisplayValue("# Start");
-    fireEvent.input(editor, {target: {value: "# New route"}});
+    const editor = await ui.findByRole("textbox", { name: /^Text of/ });
+    write(editor, "# New route");
     fireEvent.click(ui.getByText("Close"));
     fireEvent.click(await ui.findByText("Other.md"));
     expect(ui.queryByRole("button", {name: "Edit note"})).toBeNull();
     fireEvent.click(await ui.findByRole("button", {name:"Resume note"}));
-    expect(await ui.findByDisplayValue("# New route")).toBeTruthy();
+    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# New route");
     fireEvent.click(ui.getByText("Upload copy"));
     await uploads.idle();
     expect(server.files).toMatchObject([{name:"Route.MD", parent:DOCS.id, on_conflict:"rename"}]);
@@ -336,7 +337,7 @@ describe("Managed notes", () => {
   ] as const)("opens_managed_note refuses %s", async (response, message) => {
     const {ui, server} = await edit(response());
     expect(await ui.findByText(message)).toBeTruthy();
-    expect(ui.queryByRole("textbox", {name:"Markdown"})).toBeNull();
+    expect(ui.queryByRole("textbox", { name: /^Text of/ })).toBeNull();
     expect(server.log).toEqual([]);
   });
 });
@@ -355,11 +356,11 @@ describe("New notes", () => {
 
   it("creates_a_new_note", async () => {
     const {ui, el, server} = await start("Shopping");
-    const editor = await ui.findByRole("textbox", {name: "Markdown"});
-    expect((editor as HTMLTextAreaElement).value).toBe("");
+    const editor = await ui.findByRole("textbox", { name: /^Text of/ });
+    expect(textOf(editor)).toBe("");
     const create = ui.getByRole("button", {name: "Create note"});
     expect(create.hasAttribute("disabled")).toBe(true);
-    fireEvent.input(editor, {target: {value: "Milk"}});
+    write(editor, "Milk");
     expect(server.log).toEqual([]);
     expect(await axeViolations(ui.getByRole("dialog"))).toEqual([]);
     fireEvent.click(create);
@@ -375,7 +376,7 @@ describe("New notes", () => {
   it.each(["a/b", "a\\b"])("refuses_the_note_name_%s", async (name) => {
     const {ui} = await start(name);
     expect(await ui.findByText("A name can't contain / or \\.")).toBeTruthy();
-    expect(ui.queryByRole("textbox", {name: "Markdown"})).toBeNull();
+    expect(ui.queryByRole("textbox", { name: /^Text of/ })).toBeNull();
   });
 
   it("keeps_a_markdown_extension", async () => {
@@ -385,9 +386,9 @@ describe("New notes", () => {
 
   it("drops_an_untouched_blank_note", async () => {
     const {ui, el} = await start("Shopping");
-    await ui.findByRole("textbox", {name: "Markdown"});
+    await ui.findByRole("textbox", { name: /^Text of/ });
     fireEvent.click(ui.getByRole("button", {name: "Close"}));
-    await waitFor(() => { expect(ui.queryByRole("textbox", {name: "Markdown"})).toBeNull(); });
+    await waitFor(() => { expect(ui.queryByRole("textbox", { name: /^Text of/ })).toBeNull(); });
     fireEvent.click(button(el, "Upload"));
     expect(await ui.findByText("Edit offline note")).toBeTruthy();
   });
@@ -395,26 +396,26 @@ describe("New notes", () => {
   it("keeps_a_denied_new_note", async () => {
     const {ui, el, server} = await start("Shopping");
     server.onRequest = (_, path) => path === "/api/files/v1/files" ? problem(404, "urn:stube:problem:not-found", "Not found") : undefined;
-    const editor = await ui.findByRole("textbox", {name: "Markdown"});
-    fireEvent.input(editor, {target: {value: "Milk"}});
+    const editor = await ui.findByRole("textbox", { name: /^Text of/ });
+    write(editor, "Milk");
     fireEvent.click(ui.getByRole("button", {name: "Create note"}));
     await uploads.idle();
     expect(server.files).toEqual([]);
     expect(await ui.findByText("Not found")).toBeTruthy();
     // New note opens the draft that is still here, and never replaces it.
     fireEvent.click(button(el, "New note"));
-    expect(await ui.findByDisplayValue("Milk")).toBeTruthy();
+    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("Milk");
   });
 
   /** A note whose upload is held while the person reopens its draft. */
   async function reopenedWhileQueued() {
     const win = await start("Shopping");
-    const editor = await win.ui.findByRole("textbox", {name: "Markdown"});
-    fireEvent.input(editor, {target: {value: "Milk"}});
+    const editor = await win.ui.findByRole("textbox", { name: /^Text of/ });
+    write(editor, "Milk");
     uploads.pause();
     fireEvent.click(win.ui.getByRole("button", {name: "Create note"}));
     fireEvent.click(button(win.el, "New note"));
-    return {...win, editor: await win.ui.findByRole("textbox", {name: "Markdown"})};
+    return {...win, editor: await win.ui.findByRole("textbox", { name: /^Text of/ })};
   }
 
   it("says_a_reopened_note_was_created_and_does_not_create_it_twice", async () => {
@@ -433,11 +434,11 @@ describe("New notes", () => {
 
   it("keeps_edits_made_while_a_note_was_being_created", async () => {
     const {ui, editor, server} = await reopenedWhileQueued();
-    fireEvent.input(editor, {target: {value: "Milk and eggs"}});
+    write(editor, "Milk and eggs");
     uploads.resume();
     await uploads.idle();
     expect(await ui.findByText(/The first version of Shopping\.md is already in Docs\./)).toBeTruthy();
-    expect((editor as HTMLTextAreaElement).value).toBe("Milk and eggs");
+    expect(textOf(editor)).toBe("Milk and eggs");
     expect(ui.getByRole("button", {name: "Create note"}).hasAttribute("disabled")).toBe(false);
     expect(server.files).toHaveLength(1);
   });

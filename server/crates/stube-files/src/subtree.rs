@@ -119,17 +119,18 @@ pub async fn step(
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     // The versions the pump committed, not `row.version + 1`: a concurrent writer may have
     // bumped the row between the batch's `SELECT` and this `UPDATE`.
-    // Locked in ID order, as a purge of the same rows locks them.
+    let order = crate::tree::lock_order(&mut tx, &ids).await?;
     let bumped: Vec<(Uuid, i64)> = sqlx::query_as(
         "WITH locked AS MATERIALIZED ( \
-           SELECT id FROM m_files.nodes \
-            WHERE household_id = core.current_household() AND id = ANY($1) \
-            ORDER BY id FOR NO KEY UPDATE) \
+           SELECT n.id FROM unnest($1::uuid[]) WITH ORDINALITY o (id, place) \
+             JOIN m_files.nodes n \
+               ON n.household_id = core.current_household() AND n.id = o.id \
+            ORDER BY o.place FOR NO KEY UPDATE OF n) \
          UPDATE m_files.nodes n SET version = core.next_version(n.version) FROM locked \
           WHERE n.household_id = core.current_household() AND n.id = locked.id \
           RETURNING n.id, n.version",
     )
-    .bind(&ids)
+    .bind(&order)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;

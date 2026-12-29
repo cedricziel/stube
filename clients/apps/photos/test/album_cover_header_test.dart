@@ -272,8 +272,8 @@ void main() {
     expect(tester.getSize(band).height, lessThanOrEqualTo(24 + 8));
   });
 
-  testWidgets('without_a_cover_the_buttons_have_no_disc', (tester) async {
-    await open(tester, cover: false);
+  testWidgets('without_a_picture_the_buttons_have_no_disc', (tester) async {
+    await open(tester, cover: false, days: const []);
     for (final tooltip in buttons) {
       expect(backing(tester, tooltip)?.a ?? 0, 0);
     }
@@ -388,23 +388,30 @@ void main() {
     });
   }
 
-  testWidgets('a_band_without_a_cover_has_readable_status_icons', (
+  testWidgets('a_band_without_a_picture_has_readable_status_icons', (
     tester,
   ) async {
-    await open(tester, cover: false);
+    await open(tester, cover: false, days: const []);
 
     expect(SystemChrome.latestStyle!.statusBarIconBrightness, Brightness.dark);
   });
 
-  testWidgets('an_album_without_a_cover_uses_the_accent_surface', (
-    tester,
-  ) async {
-    final variants = await open(tester, cover: false);
-    final scheme = StubeTheme.light().colorScheme;
-    expect(picture, findsNothing);
-    expect(variants, isNot(contains('preview')));
-    expect(colourOf(tester, 'Summer by the lake'), scheme.onPrimaryContainer);
+  testWidgets('an_album_without_a_cover_shows_its_first_photo', (tester) async {
+    await open(tester, cover: false);
+
+    expect(picture, findsOneWidget);
     expect(tester.getSize(header).height, 250);
+  });
+
+  testWidgets('an_empty_album_has_a_low_header', (tester) async {
+    await open(tester, cover: false, days: const []);
+
+    expect(picture, findsNothing);
+    expect(
+      colourOf(tester, 'Summer by the lake'),
+      StubeTheme.light().colorScheme.onSurface,
+    );
+    expect(tester.getSize(header).height, lessThan(180));
   });
 
   final row = find.byKey(const ValueKey('album-people-row'));
@@ -516,9 +523,9 @@ void main() {
     expect(add, findsOneWidget);
   });
 
-  for (final (name, shared, words) in [
-    ('shared', true, 'Shared'),
-    ('not_known_to_be_shared', false, null),
+  for (final (name, shared) in [
+    ('shared', true),
+    ('not_known_to_be_shared', false),
   ]) {
     testWidgets('an_audience_that_cannot_be_read_of_an_album_$name', (
       tester,
@@ -526,11 +533,18 @@ void main() {
       await open(tester, shared: shared, audienceFails: () => true);
       expect(notShared, findsNothing);
       expect(
-        find.text('Shared'),
-        words == null ? findsNothing : findsOneWidget,
+        find.textContaining('· Shared'),
+        shared ? findsOneWidget : findsNothing,
       );
     });
   }
+
+  testWidgets('the_line_under_the_title_says_that_an_own_album_is_shared', (
+    tester,
+  ) async {
+    await open(tester, accounts: ['kim']);
+    expect(find.text('12–19 July 2026 · 2 items · Shared'), findsOneWidget);
+  });
 
   testWidgets('a_wide_window_has_no_people_row', (tester) async {
     await open(tester, size: const Size(834, 1194), accounts: ['jonas']);

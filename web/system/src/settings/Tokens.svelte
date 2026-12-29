@@ -3,27 +3,31 @@
   import { Button, Dialog, Select, Switch, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
   import {
+    apiClient,
     asProblem,
-    call,
     copyText,
     discover,
     explain,
-    listAll,
     RetryKey,
   } from "../api.ts";
-  import { appName, dateTime, scopeApps } from "../format.ts";
+  import { dateTime, scopeApps } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import AppChoices from "./AppChoices.svelte";
   import type { AccessToken, CreatedAccessToken } from "./api.ts";
+  import { appNames } from "./appearance.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const named = $derived(appNames(ctx));
 
   /** The identity spec caps a token at 365 days and defaults to 90. */
   const EXPIRY = [
-    { value: "30", label: "30 days" },
-    { value: "90", label: "90 days" },
-    { value: "180", label: "180 days" },
-    { value: "365", label: "1 year" },
+    { value: "30", label: t.tokens.days(30) },
+    { value: "90", label: t.tokens.days(90) },
+    { value: "180", label: t.tokens.days(180) },
+    { value: "365", label: t.tokens.year },
   ] as const;
 
   let tokens: AccessToken[] = $state([]);
@@ -45,15 +49,18 @@
   /** `files:read files:write photos:read` → "Files (read and change), Photos (read only)". */
   const accessOf = (scopes: readonly string[]) =>
     scopeApps(scopes)
-      .map(
-        (app) =>
-          `${appName(app)} (${scopes.includes(`${app}:write`) ? "read and change" : "read only"})`,
+      .map((app) =>
+        (scopes.includes(`${app}:write`)
+          ? t.tokens.readAndChange
+          : t.tokens.readOnly)(named(app)),
       )
       .join(", ");
 
   async function load(): Promise<void> {
     const [items, discovery] = await Promise.all([
-      listAll<AccessToken>(ctx.api, "/me/tokens", ctx.signal),
+      apiClient(ctx.api)
+        .GET("/api/v1/me/tokens", { signal: ctx.signal })
+        .then(({ data }) => data.items),
       discover(ctx.api, ctx.signal),
     ]);
     tokens = items;
@@ -84,16 +91,15 @@
       expires_in_days: Number(days),
     };
     try {
-      const { data } = await call<CreatedAccessToken>(
-        ctx.api,
-        "POST",
-        "/me/tokens",
-        { body, idempotencyKey: retry.for(body), signal: ctx.signal },
-      );
+      const { data } = await apiClient(ctx.api).POST("/api/v1/me/tokens", {
+        params: { header: { "Idempotency-Key": retry.for(body) } },
+        body,
+        signal: ctx.signal,
+      });
       retry.settle();
       created = data;
       const { token: _secret, ...listed } = data;
-      tokens = [...tokens, listed];
+      tokens = [...tokens, { ...listed, last_used_at: null }];
     } catch (error) {
       const problem = asProblem(error);
       retry.settle(problem);
@@ -107,14 +113,12 @@
     revoking.add(token.id);
     failure = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/me/tokens/${encodeURIComponent(token.id)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/me/tokens/{id}", {
+        params: { path: { id: token.id } },
+        signal: ctx.signal,
+      });
       tokens = tokens.filter((t) => t.id !== token.id);
-      ctx.toast(`${token.name} no longer works.`);
+      ctx.toast(t.tokens.revoked(token.name));
     } catch (error) {
       failure = explain(error);
     } finally {
@@ -124,22 +128,21 @@
 
   const copy = (text: string) =>
     copyText(ctx, text, {
-      copied: "Token copied.",
-      failed: "The token could not be copied. Select it and copy it.",
+      copied: t.tokens.copied,
+      failed: t.tokens.copyFailed,
     });
 </script>
 
 <section class="card" aria-labelledby="tokens-heading">
-  <h3 id="tokens-heading" class="type-heading">Access tokens</h3>
+  <h3 id="tokens-heading" class="type-heading">{t.tokens.title}</h3>
   <p class="type-meta muted">
-    Scripts and tools use a token to call the Stube API as you, in this
-    household. A token expires; revoke it as soon as you no longer need it.
+    {t.tokens.intro}
   </p>
   <Loaded {load}>
     {#if failure}
       <p class="error" role="alert">{failure}</p>
     {/if}
-    <ul class="list" aria-label="Access tokens">
+    <ul class="list" aria-label={t.tokens.title}>
       {#each tokens as token (token.id)}
         <li class="row">
           <div class="text">
@@ -147,50 +150,52 @@
             <span class="type-meta muted">
               {[
                 accessOf(token.scopes),
-                `expires ${dateTime(ctx.session, token.expires_at)}`,
+                t.tokens.expires(dateTime(ctx.session, token.expires_at)),
                 token.last_used_at
-                  ? `last used ${dateTime(ctx.session, token.last_used_at)}`
-                  : "Never used",
+                  ? t.access.lastUsed(dateTime(ctx.session, token.last_used_at))
+                  : t.access.neverUsed,
               ].join(" · ")}
             </span>
           </div>
           <Button
-            aria-label="Revoke {token.name}"
+            aria-label={t.access.revokeOne(token.name)}
             disabled={revoking.has(token.id)}
             onclick={() => void revoke(token)}
           >
-            Revoke
+            {t.access.revoke}
           </Button>
         </li>
       {/each}
     </ul>
     {#if tokens.length === 0}
-      <p class="type-meta">No tokens yet.</p>
+      <p class="type-meta">{t.tokens.none}</p>
     {/if}
     <div>
-      <Button onclick={startCreate}>Create token</Button>
+      <Button onclick={startCreate}>{t.tokens.create}</Button>
     </div>
   </Loaded>
 </section>
 
 <Dialog
   bind:open
-  title={created ? `Token ${created.name}` : "Create token"}
-  description={created
-    ? "Shown only now. Store it where the script or tool reads it."
-    : "Name the token and choose what it may do."}
+  title={created ? t.tokens.created(created.name) : t.tokens.create}
+  description={created ? t.tokens.once : t.tokens.describe}
 >
   {#if created}
     <p class="type-code secret">{created.token}</p>
     <p class="type-meta muted">
-      Expires {dateTime(ctx.session, created.expires_at)}.
+      {t.tokens.expiresAt(dateTime(ctx.session, created.expires_at))}
     </p>
   {:else}
     <div class="form">
-      <TextField label="Name" bind:value={name} required />
-      <AppChoices {apps} {chosen} />
-      <Switch label="Allow changes" bind:checked={writes} />
-      <Select label="Expires after" options={EXPIRY} bind:value={days} />
+      <TextField label={t.tokens.name} bind:value={name} required />
+      <AppChoices {named} {apps} {chosen} />
+      <Switch label={t.tokens.allowChanges} bind:checked={writes} />
+      <Select
+        label={t.tokens.expiresAfter}
+        options={EXPIRY}
+        bind:value={days}
+      />
       {#if refusal}
         <p class="error" role="alert">{refusal}</p>
       {/if}
@@ -199,7 +204,7 @@
   {#snippet actions()}
     {#if created}
       {@const token = created.token}
-      <Button onclick={() => void copy(token)}>Copy token</Button>
+      <Button onclick={() => void copy(token)}>{t.tokens.copy}</Button>
       <Button
         variant="primary"
         onclick={() => {
@@ -207,7 +212,7 @@
           created = null;
         }}
       >
-        Done
+        {t.common.done}
       </Button>
     {:else}
       <Button
@@ -215,7 +220,7 @@
           open = false;
         }}
       >
-        Cancel
+        {t.common.cancel}
       </Button>
       <Button
         variant="primary"
@@ -223,7 +228,7 @@
         disabled={name.trim() === "" || chosen.size === 0}
         onclick={() => void create()}
       >
-        Create
+        {t.common.create}
       </Button>
     {/if}
   {/snippet}
