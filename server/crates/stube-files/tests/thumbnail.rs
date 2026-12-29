@@ -15,7 +15,7 @@ use http::header;
 use http::{Method, StatusCode};
 use stube_db::testing::TestDb;
 use stube_sdk::authz::{ObjectRef, SubjectRef};
-use stube_sdk::thumbnails::Thumbnail;
+use stube_sdk::thumbnails::{Thumbnail, ThumbnailSize};
 use stube_sdk::{BlobHash, Blobs, GlobalId, HouseholdId, Jti, Principal, Scopes};
 use uuid::Uuid;
 
@@ -106,7 +106,28 @@ impl World {
         id: Uuid,
         headers: &[(&str, &str)],
     ) -> (StatusCode, http::HeaderMap, bytes::Bytes) {
-        let path = format!("/api/files/v1/files/{id}/thumbnail?v=1");
+        self.ask_with(principal, id, "v=1", headers).await
+    }
+
+    /// Asks for the large preview of `id` as `principal` with `headers`.
+    async fn ask_large(
+        &self,
+        principal: &Principal,
+        id: Uuid,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, http::HeaderMap, bytes::Bytes) {
+        self.ask_with(principal, id, "size=large&v=1", headers)
+            .await
+    }
+
+    async fn ask_with(
+        &self,
+        principal: &Principal,
+        id: Uuid,
+        query: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, http::HeaderMap, bytes::Bytes) {
+        let path = format!("/api/files/v1/files/{id}/thumbnail?{query}");
         request(self.app_for(principal), Method::GET, &path, TOKEN, headers).await
     }
 
@@ -156,7 +177,12 @@ async fn a_viewer_gets_the_preview() {
     let owner = GlobalId::from_parts("files", "file", world.picture).unwrap();
     assert_eq!(
         world.thumbnails.asked()[0],
-        (owner, BlobHash::from_bytes(SOURCE), "image/jpeg".to_owned())
+        (
+            owner,
+            BlobHash::from_bytes(SOURCE),
+            "image/jpeg".to_owned(),
+            ThumbnailSize::Small
+        )
     );
 
     world.thumbnails.fill_the_disk();
@@ -238,10 +264,12 @@ async fn a_link_visitor_queues_nothing() {
         ["files:read"].into_iter().collect::<Scopes>(),
     );
 
-    let (status, _, body) = world.ask(&visitor, world.picture, &[]).await;
+    for query in ["v=1", "size=large", "size=huge"] {
+        let (status, _, body) = world.ask_with(&visitor, world.picture, query, &[]).await;
 
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(problem(&body), "urn:stube:problem:not-found");
+        assert_eq!(status, StatusCode::NOT_FOUND, "{query}");
+        assert_eq!(problem(&body), "urn:stube:problem:not-found", "{query}");
+    }
     assert_eq!(world.thumbnails.asked(), []);
 }
 
@@ -256,4 +284,95 @@ async fn a_video_has_no_preview() {
         assert_eq!(problem(&body), "urn:stube:problem:files:no-preview");
     }
     assert_eq!(world.thumbnails.asked().len(), 1);
+}
+
+#[tokio::test]
+async fn without_view_the_large_preview_is_not_found() {
+    let world = World::new().await;
+    world.ready();
+
+    // An unknown size tells these no more than a known one.
+    for query in ["size=large", "size=huge"] {
+        for (who, id) in [
+            (&world.bob, world.picture),
+            (&world.stranger, world.picture),
+            (&world.alice, Uuid::now_v7()),
+        ] {
+            let (status, _, body) = world.ask_with(who, id, query, &[]).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{query}");
+            assert_eq!(problem(&body), "urn:stube:problem:not-found", "{query}");
+        }
+    }
+    assert_eq!(world.thumbnails.asked(), []);
+}
+
+#[tokio::test]
+async fn an_ended_share_ends_the_large_preview() {
+    let world = World::new().await;
+    world.ready();
+    world.share_with_bob(true).await;
+    let (status, headers, _) = world.ask_large(&world.bob, world.picture, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(world.thumbnails.asked()[0].3, ThumbnailSize::Large);
+    let tag = headers[header::ETAG].to_str().unwrap().to_owned();
+
+    world.share_with_bob(false).await;
+
+    for headers in [&[][..], &[("if-none-match", tag.as_str())]] {
+        let (status, _, body) = world.ask_large(&world.bob, world.picture, headers).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(problem(&body), "urn:stube:problem:not-found");
+    }
+    assert_eq!(world.thumbnails.asked().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unknown_size_is_a_validation_problem() {
+    let world = World::new().await;
+    world.ready();
+
+    for query in [
+        "size=huge",
+        "size=small",
+        "size=",
+        "size=LARGE",
+        "size=2048",
+    ] {
+        let (status, _, body) = world
+            .ask_with(&world.alice, world.picture, query, &[])
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        assert_eq!(problem(&body), "urn:stube:problem:validation", "{query}");
+    }
+    assert_eq!(world.thumbnails.asked(), []);
+}
+
+#[tokio::test]
+async fn a_viewer_gets_the_large_preview() {
+    let world = World::new().await;
+    world.share_with_bob(true).await;
+    world.thumbnails.answer(Thumbnail::Pending);
+    let (status, headers, _) = world.ask_large(&world.bob, world.picture, &[]).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(headers[header::RETRY_AFTER], "3");
+
+    world.ready();
+    let (status, headers, body) = world.ask_large(&world.bob, world.picture, &[]).await;
+
+    assert_eq!((status, body.as_ref()), (StatusCode::OK, PREVIEW));
+    assert_eq!(headers[header::CONTENT_TYPE], "image/webp");
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-cache");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    let tag = headers[header::ETAG].to_str().unwrap().to_owned();
+    let (status, _, body) = world
+        .ask_large(&world.bob, world.picture, &[("if-none-match", &tag)])
+        .await;
+    assert_eq!((status, body.len()), (StatusCode::NOT_MODIFIED, 0));
+    let sizes: Vec<_> = world
+        .thumbnails
+        .asked()
+        .iter()
+        .map(|asked| asked.3)
+        .collect();
+    assert_eq!(sizes, [ThumbnailSize::Large; 3]);
 }
