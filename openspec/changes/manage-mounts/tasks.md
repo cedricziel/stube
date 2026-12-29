@@ -26,7 +26,9 @@ Requires: manage-mounts group 1 ("A household admin manages mounted folders in F
 
 ## 4. A server admin adds and removes folders in the app
 
-Requires: manage-mounts group 2 ("A server admin chooses households in Admin") and files group 24 ("External mounts: safe opener"). Each task is one PR, in this order. No folder can be picked in an app before 4.1 and 4.2 are merged.
+Requires: manage-mounts group 2 ("A server admin chooses households in Admin") and files group 24 ("External mounts: safe opener")
+
+Each task is one PR, in this order. No folder can be picked in an app before 4.1 and 4.2 are merged.
 
 - [x] 4.1 The core tells a module whether an opened folder overlaps the server's own; prove with `stube/src/server_folders.rs` (`the_folder_itself_one_above_and_one_inside_overlap`, `a_protected_folder_bound_to_a_second_place_overlaps`, `a_folder_swapped_after_it_was_opened_is_judged_as_what_was_opened`, `what_cannot_be_told_overlaps`) and `stube-sdk` `ctx::tests::a_folder_overlaps_while_nobody_can_tell`.
 - [ ] 4.2 The scan walks with the opener, and a mount that overlaps the server's own folders is unavailable with a warning, while the server starts; prove with a folder swapped for a link during a scan and between scan and opening, and with a configured folder that contains the data folder under another name.
