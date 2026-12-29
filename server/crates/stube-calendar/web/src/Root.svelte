@@ -286,13 +286,31 @@
       await tick();
     }
     const target = shown();
-    // In the hours the middle, or the start of an event that is longer than what fits.
-    const hours = target?.closest("[data-hours]") && target.closest(".hours");
-    if (target && hours) {
-      const long = target.offsetHeight > hours.clientHeight / 2;
-      target.scrollIntoView({ block: long ? "start" : "center" });
-    }
-    target?.focus({ preventScroll: Boolean(hours) });
+    target?.focus({ preventScroll: intoView(target) });
+  }
+
+  /** In the hours the middle, or the start of an event that is longer than what fits. */
+  function intoView(target: HTMLElement) {
+    const hours = target.closest("[data-hours]") && target.closest(".hours");
+    if (!hours) return false;
+    const long = target.offsetHeight > hours.clientHeight / 2;
+    target.scrollIntoView({ block: long ? "start" : "center" });
+    return true;
+  }
+
+  /** Brings what was just saved into view, or the button that counts it. The focus stays. */
+  function reveal(id: string, recurrence: string | null | undefined) {
+    const rows = [`[data-hours="${selected}"] `, "[data-hours] "].flatMap((day) => [
+      ...(root?.querySelectorAll<HTMLElement>(
+        `${day}[data-event], ${day}[data-held]`,
+      ) ?? []),
+    ]);
+    const keys = ({ dataset }: HTMLElement) =>
+      (dataset["event"] ?? dataset["held"] ?? "").split("\n");
+    const row =
+      rows.find((row) => keys(row).includes(`${id} ${recurrence ?? ""}`)) ??
+      rows.find((row) => keys(row).some((key) => key.startsWith(id + " ")));
+    if (row) intoView(row);
   }
 
   /** The link stands for the day no longer, so the address does not say it. */
@@ -688,6 +706,8 @@
     result: Result,
     about?: string | ProblemError,
     calendar?: string,
+    /** What the event is called now. */
+    id?: string,
   ) {
     const { opened, importing } = form ?? {};
     if (about instanceof ProblemError) {
@@ -709,6 +729,9 @@
     if (opened && !root?.contains(place?.activeElement ?? null))
       focusOn(opened);
     if (problem) return;
+    const now = id ?? opened?.id;
+    if (now && (result === "saved" || result === "moved"))
+      reveal(now, opened?.recurrence);
     if (result === "gone" && opened) notice = gone(opened);
     else if (result !== "closed" && result !== "imported")
       ctx.toast(`Event ${result}`);
@@ -864,8 +887,12 @@
       places={places ?? []}
       opened={form.opened}
       lost={out}
-      done={(result: Result, about?: string | ProblemError, calendar?: string) =>
-        void closed(result, about, calendar)}
+      done={(
+        result: Result,
+        about?: string | ProblemError,
+        calendar?: string,
+        id?: string,
+      ) => void closed(result, about, calendar, id)}
     />
   {:else}
     <header class:narrow>

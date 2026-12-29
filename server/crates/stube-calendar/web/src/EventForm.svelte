@@ -16,6 +16,7 @@
     audience,
     base,
     FORM,
+    idIn,
     lost as lostOne,
     path,
     read,
@@ -69,11 +70,12 @@
     /** The page behind the form found out that the sign-in ended. */
     lost: boolean;
     /** `saved` names the day to show, `denied` the problem that ended the access. */
-    /** `calendar` is the ID of the one that the event is in now. */
+    /** `calendar` is the ID of the one that the event is in now, and `id` its own there. */
     done: (
       result: Result,
       about?: string | ProblemError,
       calendar?: string,
+      id?: string,
     ) => void;
   } = $props();
 
@@ -327,11 +329,12 @@
     }
     // A first attempt that was lost may have been made, whatever the next one answers.
     const again = unconfirmed !== undefined;
+    let id: string | undefined;
     sending = true;
     try {
       const sent = unconfirmed ?? prepare(discard);
       unconfirmed = sent;
-      await request(ctx, sent.path, sent.init);
+      id = await idIn(await request(ctx, sent.path, sent.init));
     } catch (error) {
       sending = false;
       if (ctx.signal.aborted) return;
@@ -345,7 +348,7 @@
     // A series is shown where the person was. Its first day may be long ago.
     const stays =
       opened && ((opened.repeats && !one) || !changesOf(before, draft).start);
-    done("saved", stays ? undefined : dayAt(draft, zone), chosen);
+    done("saved", stays ? undefined : dayAt(draft, zone), chosen, id);
   }
 
   /** `target` is the calendar that the event would have moved to. */
@@ -408,13 +411,14 @@
     what: "moved" | "deleted",
     result: Outcome,
     denied?: ProblemError,
+    id?: string,
   ) {
     const target = moving;
     deleting = false;
     moving = undefined;
     if (ctx.signal.aborted || result === "cancelled") return;
     if (result === "done") {
-      done(what, undefined, target?.id);
+      done(what, undefined, target?.id, id);
       return;
     }
     try {
@@ -783,8 +787,8 @@
     from={place}
     to={moving}
     bind:busy={removing}
-    done={(result: Outcome, denied?: ProblemError) =>
-      confirmed("moved", result, denied)}
+    done={(result: Outcome, denied?: ProblemError, id?: string) =>
+      confirmed("moved", result, denied, id)}
   />
 {/if}
 

@@ -329,7 +329,7 @@
               </button>
             </div>
           {/each}
-          {#each hours.more as { top, height, lane, lanes, count } (top)}
+          {#each hours.more as { top, height, lane, lanes, held } (top)}
             <div
               role="listitem"
               class="block"
@@ -341,12 +341,13 @@
               <button
                 type="button"
                 class="more"
-                aria-label={`${String(count)} more on ${long(day)}`}
+                data-held={held.map(keyOf).join("\n")}
+                aria-label={`${String(held.length)} more on ${long(day)}`}
                 onclick={() => {
                   list(day);
                 }}
               >
-                +{count}
+                +{held.length}
               </button>
             </div>
           {/each}

@@ -152,6 +152,12 @@ export async function lost(ctx: ModuleContext, ...tried: (Calendar | undefined)[
   }
 }
 
+/** The ID in the answer to a change. The change is made, also when nobody can read the answer. */
+export async function idIn(answer: Response) {
+  const body = (await answer.json().catch(() => null)) as { id?: string } | null;
+  return body?.id;
+}
+
 export async function request(
   ctx: ModuleContext,
   path: string,

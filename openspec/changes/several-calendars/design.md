@@ -441,6 +441,11 @@ There is no dragging and no keyboard stop for each hour. With the keyboard **New
 starts on the chosen day, as it does today. The empty places have no role and no name, so a
 screen reader does not meet 24 silent targets for each day.
 
+**After a save.** The hours open where they always do. An event that was saved, or moved in
+its form, is then brought into view as one that a link leads to, without animation, or else
+the "+n" that counts it. The focus stays where it goes today. A move in a menu leaves the hours
+where they are, and a restored calendar has no one event to show.
+
 **Keyboard and screen reader.** The column heads are one tab stop. Left and Right move by
 a day and Page Up and Page Down by the length of the view, as arrow keys do in the month.
 Enter opens Day. Below each head is a list with the day's name, and events in it are
