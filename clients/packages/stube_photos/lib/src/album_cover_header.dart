@@ -17,6 +17,7 @@ class AlbumCoverHeader extends StatelessWidget {
     required this.onBack,
     required this.menu,
     this.share,
+    this.selection,
     super.key,
   });
 
@@ -43,6 +44,9 @@ class AlbumCoverHeader extends StatelessWidget {
 
   /// What lies behind "More actions".
   final List<StubeBarAction> menu;
+
+  /// While photos are chosen: how many, and the way out, in place of the header's buttons.
+  final ({String label, VoidCallback onClose, FocusNode? focus})? selection;
 
   /// The height with the cover in full view, at ordinary text sizes.
   static const height = 250.0;
@@ -241,31 +245,66 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
               height: kToolbarHeight,
               child: Row(
                 children: [
-                  IconButton(
-                    focusNode: header.backFocus,
-                    tooltip: header.backLabel,
-                    style: button,
-                    onPressed: header.onBack,
-                    icon: const Icon(Icons.arrow_back),
-                  ),
-                  Expanded(
-                    child: bar > 0
-                        ? Opacity(
-                            key: const ValueKey('album-cover-bar-title'),
-                            opacity: bar,
+                  if (header.selection case final selection?) ...[
+                    IconButton(
+                      focusNode: selection.focus,
+                      tooltip: 'Cancel',
+                      style: button,
+                      onPressed: selection.onClose,
+                      icon: const Icon(Icons.close),
+                    ),
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: backing,
+                            borderRadius: BorderRadius.circular(tokens.space4),
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: tokens.space3,
+                            ),
                             child: Semantics(
-                              header: true,
+                              liveRegion: true,
                               child: words(
-                                header.title,
+                                selection.label,
                                 theme.textTheme.titleLarge,
                                 1,
-                                theme.colorScheme.onSurface,
+                                colour,
                               ),
                             ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                  if (share != null)
+                          ),
+                        ),
+                      ),
+                    ),
+                  ] else ...[
+                    IconButton(
+                      focusNode: header.backFocus,
+                      tooltip: header.backLabel,
+                      style: button,
+                      onPressed: header.onBack,
+                      icon: const Icon(Icons.arrow_back),
+                    ),
+                    Expanded(
+                      child: bar > 0
+                          ? Opacity(
+                              key: const ValueKey('album-cover-bar-title'),
+                              opacity: bar,
+                              child: Semantics(
+                                header: true,
+                                child: words(
+                                  header.title,
+                                  theme.textTheme.titleLarge,
+                                  1,
+                                  theme.colorScheme.onSurface,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                  if (share != null && header.selection == null)
                     IconButton(
                       focusNode: share.focusNode,
                       tooltip: share.label,
@@ -273,7 +312,7 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                       onPressed: share.onPressed,
                       icon: share.icon,
                     ),
-                  if (header.menu.isNotEmpty)
+                  if (header.menu.isNotEmpty && header.selection == null)
                     PopupMenuButton<VoidCallback>(
                       tooltip: 'More actions',
                       iconColor: colour,

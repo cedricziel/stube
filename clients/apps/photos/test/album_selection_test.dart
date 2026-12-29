@@ -220,11 +220,16 @@ void main() {
     await settle(tester);
   }
 
+  /// The action of the selection row, by the name a screen reader says.
+  Finder action(String label) => find.ancestor(
+    of: find.byWidgetPredicate(
+      (w) => w is Text && (w.semanticsLabel ?? w.data) == label,
+    ),
+    matching: find.byType(TextButton),
+  );
+
   bool enabled(WidgetTester tester, String label) =>
-      tester
-          .widget<TextButton>(find.widgetWithText(TextButton, label))
-          .onPressed !=
-      null;
+      tester.widget<TextButton>(action(label)).onPressed != null;
 
   Future<void> select(WidgetTester tester, List<int> numbers) async {
     await tap(tester, find.byTooltip('More actions'));
@@ -234,7 +239,7 @@ void main() {
     }
   }
 
-  testWidgets('tapping selects instead of opening, and Cancel ends it', (
+  testWidgets('tapping selects instead of opening, and Close ends it', (
     tester,
   ) async {
     await open(tester);
@@ -245,11 +250,26 @@ void main() {
     await tap(tester, tile(2));
     expect(find.text('1 selected'), findsOneWidget);
 
-    await tap(tester, find.text('Cancel'));
+    await tap(tester, find.byTooltip('Cancel'));
     expect(find.textContaining('selected'), findsNothing);
     expect(
       tester.widget<StubeMediaGrid>(find.byType(StubeMediaGrid)).selectionMode,
       isFalse,
+    );
+  });
+
+  testWidgets('the actions are one row below the photos', (tester) async {
+    await open(tester, size: const Size(320, 640), textScale: 2);
+    await select(tester, [1, 2]);
+
+    expect(tester.getTopLeft(find.byTooltip('Cancel')).dy, lessThan(100));
+    final add = tester.getRect(action('Add to album'));
+    final remove = tester.getRect(action('Remove from album'));
+    expect(add.top, remove.top);
+    expect(add.bottom, lessThanOrEqualTo(640));
+    expect(
+      tester.getRect(find.byType(StubeMediaGrid)).bottom,
+      lessThanOrEqualTo(add.top),
     );
   });
 
@@ -443,7 +463,7 @@ void main() {
     final posts = await open(tester);
     await select(tester, [1, 2]);
 
-    await tap(tester, find.text('Remove from album'));
+    await tap(tester, action('Remove from album'));
     expect(
       find.text('Remove 2 photos from “Summer”? They stay in your library.'),
       findsOneWidget,
@@ -463,7 +483,7 @@ void main() {
   testWidgets('what the server left in the album stays chosen', (tester) async {
     await open(tester, skipped: ['${_asset}2']);
     await select(tester, [1, 2]);
-    await tap(tester, find.text('Remove from album'));
+    await tap(tester, action('Remove from album'));
     await tap(tester, find.widgetWithText(TextButton, 'Remove'));
 
     expect(
@@ -478,7 +498,7 @@ void main() {
   testWidgets('what could not be added stays chosen', (tester) async {
     await open(tester, skipped: ['${_asset}3']);
     await select(tester, [1, 3]);
-    await tap(tester, find.text('Add to album'));
+    await tap(tester, action('Add to album'));
     await tap(tester, find.text('Add'));
     await tap(tester, find.byType(BackButton));
 
@@ -489,7 +509,7 @@ void main() {
   testWidgets('a failed removal keeps the selection', (tester) async {
     await open(tester, removeStatus: 503);
     await select(tester, [1, 2]);
-    await tap(tester, find.text('Remove from album'));
+    await tap(tester, action('Remove from album'));
     await tap(tester, find.widgetWithText(TextButton, 'Remove'));
 
     expect(find.text('Try again in a moment'), findsOneWidget);
@@ -533,7 +553,7 @@ void main() {
       find.text('Only your own photos can be added to another album.'),
       findsOneWidget,
     );
-    await tap(tester, find.text('Remove from album'));
+    await tap(tester, action('Remove from album'));
     expect(
       find.text(
         'Remove 2 photos from “Summer”? They stay in the library of whoever '
@@ -547,7 +567,7 @@ void main() {
     final posts = await open(tester);
     await select(tester, [1, 3]);
 
-    await tap(tester, find.text('Add to album'));
+    await tap(tester, action('Add to album'));
     // The one destination's button.
     await tap(tester, find.text('Add'));
 
@@ -562,10 +582,10 @@ void main() {
   ) async {
     await open(tester, dialog: _Picker());
     await select(tester, [1]);
-    expect(find.text('Save ZIP to Files'), findsNothing);
+    expect(action('Save ZIP to Files'), findsNothing);
 
     await tap(tester, tile(2));
-    await tap(tester, find.text('Save ZIP to Files'));
+    await tap(tester, action('Save ZIP to Files'));
 
     expect(find.textContaining('the 2 selected items'), findsOneWidget);
   });
@@ -582,7 +602,16 @@ void main() {
     );
     await select(tester, [1, 2]);
     expect(tester.takeException(), isNull);
-    await tap(tester, find.text('Remove from album'));
+    // What has no room in the row is under More.
+    if (action('Remove from album').evaluate().isEmpty) {
+      await tap(tester, find.byTooltip('More'));
+    }
+    await tap(
+      tester,
+      action('Remove from album').evaluate().isEmpty
+          ? find.text('Remove from album')
+          : action('Remove from album'),
+    );
     expect(tester.takeException(), isNull);
   });
 }
