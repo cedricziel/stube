@@ -504,6 +504,7 @@ fn message_in(t: &Texts, status: StatusCode, (title, detail): (&str, &str)) -> R
             lang: t.lang,
             title: title.into(),
             detail: detail.into(),
+            home: None,
         },
         status,
     )
@@ -535,6 +536,12 @@ async fn security_headers(State(pages): State<Pages>, request: Request, next: Ne
         pages.language(&asked).await
     };
     let mut response = texts::answer_in(choice, &asked, next.run(request)).await;
+    secure(&mut response, is_static);
+    response
+}
+
+/// The headers every page and its assets carry.
+fn secure(response: &mut Response, is_static: bool) {
     let headers = response.headers_mut();
     if !is_static {
         headers.append(header::VARY, HeaderValue::from_static("accept-language"));
@@ -555,7 +562,37 @@ async fn security_headers(State(pages): State<Pages>, request: Request, next: Ne
     headers
         .entry(header::CACHE_CONTROL)
         .or_insert(HeaderValue::from_static("no-store"));
-    response
+}
+
+/// Shows a browser that asked for an address nothing answers a page, in place of the
+/// problem document, which API, `WebDAV`, MCP and discovery clients keep.
+pub async fn unknown_address(request: Request, next: Next) -> Response {
+    let page_wanted = matches!(*request.method(), Method::GET | Method::HEAD)
+        && !["/api/", "/dav/", "/mcp", "/.well-known/"]
+            .iter()
+            .any(|prefix| request.uri().path().starts_with(prefix))
+        && request
+            .headers()
+            .get(header::ACCEPT)
+            .and_then(|accept| accept.to_str().ok())
+            .is_some_and(|accept| accept.contains("text/html"));
+    if !page_wanted {
+        return next.run(request).await;
+    }
+    let asked = request.headers().clone();
+    let response = next.run(request).await;
+    let problem = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|kind| kind.as_bytes() == stube_sdk::problem::PROBLEM_JSON.as_bytes());
+    if response.status() != StatusCode::NOT_FOUND || !problem {
+        return response;
+    }
+    let mut page = texts::answer_in(Language::Device, &asked, page_not_found()).await;
+    secure(&mut page, false);
+    page.headers_mut()
+        .append(header::VARY, HeaderValue::from_static("accept-language"));
+    page
 }
 
 /// Refuses every non-`GET`/`HEAD` request whose `Origin` is not the origin
@@ -687,6 +724,8 @@ struct MessagePage {
     lang: &'static str,
     title: String,
     detail: String,
+    /// The words of a button to the start page, where the page offers one.
+    home: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -1763,7 +1802,7 @@ struct SetupPage {
 fn setup_not_found() -> Response {
     message(
         StatusCode::NOT_FOUND,
-        "Page not found",
+        "This page doesn’t exist.",
         "This setup link is not valid. Use the link from the server log or the setup-token file.",
     )
 }
@@ -1971,10 +2010,16 @@ async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response 
 }
 
 async fn page_not_found() -> Response {
-    message_in(
-        texts::current(),
+    let t = texts::current();
+    let (title, detail) = t.common.not_found;
+    render(
+        &MessagePage {
+            lang: t.lang,
+            title: title.into(),
+            detail: detail.into(),
+            home: Some(t.common.open_stube),
+        },
         StatusCode::NOT_FOUND,
-        texts::current().common.not_found,
     )
 }
 
