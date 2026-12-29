@@ -324,16 +324,17 @@ The upload path and `put` share one commit sequence. The bytes go to the backend
 
 **Batches.** `Blobs::put_all` (module contract 1.39) stores up to 50 contents and 16 MiB together. The cross-cutting reason: each commit above waits for the disk while it holds the household's usage row, three times for each content, so one large change held up every other write in the household. A batch waits twice for all of its contents.
 
-- The contents are in memory, so there is no staging file and no reservation. One transaction takes the advisory locks in the order of their keys, then the blob rows, checks both limits for all bytes sent and inserts the `pending` rows with their household bytes. The objects are written without a lock, 16 at a time. One transaction marks them `present`, claims and charges them, and checks the account's limit again.
+- The contents are in memory, so there is no staging file. One transaction takes the advisory locks in the order of their keys, then the blob rows, checks both limits for all bytes sent and inserts the `pending` rows with their household bytes. The bytes stay reserved for the account until they are charged to it, so nothing else can take their room and make a written batch fail. The objects are written without a lock, 16 at a time. One transaction marks them `present`, claims and charges them. A batch goes on when the request that asked for it ends, so what it writes is always charged or given up.
 - All or none: after an error nothing is claimed or charged. Contents whose object was written stay `present` and unused, and the collection (decision 6) finds them. The others lose their row.
 - The same content at the same time: a batch has no `committing` upload that keeps its `pending` rows. If another batch or a single `put` of the same content fails meanwhile, it removes the row, and the batch that still writes ends with an error. Nothing is claimed and no stored object is lost. The store does not try again by itself: the caller reports the error, and sending the contents again works.
 
 | The machine stops | What is on disk | What puts it right |
 | --- | --- | --- |
 | before the first commit | nothing | |
-| after it, while objects are written | `pending` rows, their household bytes, some objects | the clean-up below |
-| before the second commit is durable | the same, with all objects | the clean-up below |
+| after it, while objects are written | `pending` rows, their household bytes, some objects, and the bytes reserved for the account | the clean-up below; the reservation with task 12.3 |
+| before the second commit is durable | the same, with all objects | the same |
 | after it | all stored and claimed; no module object refers to them yet | the claim expires, then the collection |
+| the server runs on, but the answer to the second commit is lost | all stored and claimed; the reservation of the account is lowered twice, so for a short time another upload's room can look free | nothing to repair: the counter never goes below zero, and what is stored is counted |
 
 No step leaves a module object that refers to missing content: a module refers to a content only after `put_all` has answered, which is after the second commit.
 

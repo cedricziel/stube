@@ -5,8 +5,9 @@
 //! The steps are those of a single commit, for all contents at once: one transaction checks
 //! the limits and inserts the `pending` rows, the objects are written without a lock, and one
 //! transaction marks them `present` and claims them. The contents are in memory, so there is
-//! no staging file and no reservation to give back. What a stop in between leaves is `pending`
-//! rows, which [`BlobStore::abandon_stale`] gives up.
+//! no staging file. The bytes stay reserved for the account until they are charged to it. What
+//! a stop in between leaves is `pending` rows, which [`BlobStore::abandon_stale`] gives up, and
+//! that reservation.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +17,7 @@ use object_store::{ObjectStoreExt as _, PutPayload};
 use sha2::Digest as _;
 use sqlx::PgConnection;
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{AccountId, BlobError, BlobHash, BlobMeta, HouseholdId, QuotaScope};
+use stube_sdk::{AccountId, BlobError, BlobHash, BlobMeta, HouseholdId};
 
 use crate::layout::object_key;
 use crate::store::{BlobStore, add_used, lock_key, meta, problem};
@@ -45,6 +46,10 @@ impl Item {
     }
 }
 
+fn total(items: &[Item]) -> u64 {
+    items.iter().map(|item| item.bytes.len() as u64).sum()
+}
+
 fn hashes<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<Vec<u8>> {
     items
         .into_iter()
@@ -54,7 +59,29 @@ fn hashes<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<Vec<u8>> {
 
 impl BlobStore {
     /// Stores all of `contents` or claims none of them; what they are stored as, in order.
+    ///
+    /// Goes on when the caller stops waiting: contents that are written are charged to the
+    /// account, and nothing stays reserved.
     pub(crate) async fn put_batch(
+        &self,
+        household: HouseholdId,
+        account: Option<AccountId>,
+        contents: Vec<Bytes>,
+        media_type: Option<&str>,
+    ) -> Result<Vec<BlobMeta>, BlobError> {
+        let store = self.clone();
+        let media_type = media_type.map(str::to_owned);
+        let batch = async move {
+            store
+                .store_batch(household, account, contents, media_type.as_deref())
+                .await
+        };
+        tokio::spawn(batch)
+            .await
+            .map_err(|e| BlobError::Backend(format!("a batch ended early: {e}")))?
+    }
+
+    pub(crate) async fn store_batch(
         &self,
         household: HouseholdId,
         account: Option<AccountId>,
@@ -105,6 +132,10 @@ impl BlobStore {
         };
         if finished.is_err() {
             self.leave(&scope, household, &written).await;
+            let given_back = self.give_back(&scope, household, account, &items).await;
+            if let Err(error) = given_back {
+                tracing::warn!(%household, %error, "could not give back what a failed batch reserved");
+            }
         }
         finished
     }
@@ -119,7 +150,7 @@ impl BlobStore {
         items: &'a [Item],
         media_type: Option<&str>,
     ) -> Result<Vec<&'a Item>, BlobError> {
-        let total: u64 = items.iter().map(|item| item.bytes.len() as u64).sum();
+        let total = total(items);
         if total > self.backend().staging_available() {
             return Err(crate::space::full());
         }
@@ -162,10 +193,11 @@ impl BlobStore {
         .map_err(backend)?;
         insert_pending(tx.conn(), household, &new, media_type).await?;
         // The limits count everything that was sent, as for a single write: a refusal must
-        // not depend on what the household already holds. Nothing stays reserved.
+        // not depend on what the household already holds. The household's part becomes used
+        // bytes here, the account's stays reserved until they are charged to it.
         let quotas = self.settings().quotas;
         usage::reserve(tx.conn(), household, account, total, quotas).await?;
-        usage::unreserve(tx.conn(), household, account, total).await?;
+        usage::unreserve(tx.conn(), household, None, total).await?;
         let added = new.iter().map(|item| item.size).sum();
         add_used(tx.conn(), household, None, added).await?;
         tx.commit().await.map_err(problem)?;
@@ -198,7 +230,7 @@ impl BlobStore {
         }
     }
 
-    /// Marks every item `present`, claims and charges them to the account, within its limit.
+    /// Marks every item `present`, claims and charges them to the account.
     async fn finish_all(
         &self,
         scope: &TxScope,
@@ -260,7 +292,7 @@ impl BlobStore {
         items: &[Item],
     ) -> Result<(), BlobError> {
         // Locks the household's usage row, then the account's, as every commit does.
-        usage::unreserve(conn, household, Some(account), 0).await?;
+        usage::unreserve_account(conn, household, account, total(items)).await?;
         let ttl =
             time::Duration::try_from(self.settings().claim_ttl).unwrap_or(time::Duration::MAX);
         sqlx::query(
@@ -291,18 +323,23 @@ impl BlobStore {
         .fetch_one(&mut *conn)
         .await
         .map_err(backend)?;
-        if charged == 0 {
+        add_used(conn, household, Some(account), charged).await
+    }
+
+    /// Gives back what a failed batch still had reserved for its account.
+    async fn give_back(
+        &self,
+        scope: &TxScope,
+        household: HouseholdId,
+        account: Option<AccountId>,
+        items: &[Item],
+    ) -> Result<(), BlobError> {
+        let Some(account) = account else {
             return Ok(());
-        }
-        add_used(conn, household, Some(account), charged).await?;
-        // Others may have stored since the first check. The usage row is locked here.
-        if usage::within_quota(conn, household, account, self.settings().quotas).await? {
-            Ok(())
-        } else {
-            Err(BlobError::InsufficientStorage {
-                scope: QuotaScope::Account,
-            })
-        }
+        };
+        let mut tx = self.begin(scope).await?;
+        usage::unreserve_account(tx.conn(), household, account, total(items)).await?;
+        tx.commit().await.map_err(problem)
     }
 
     /// After a failed batch: gives up the rows whose object was not written, and leaves the

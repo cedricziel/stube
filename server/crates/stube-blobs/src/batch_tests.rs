@@ -29,13 +29,14 @@ async fn asking() -> (Fixture, Writes) {
 }
 
 impl Fixture {
+    /// Unlike `put_batch`, dropping this stops it, as a stop of the server does.
     async fn batch(&self, contents: &[&'static str]) -> Result<Vec<BlobMeta>, BlobError> {
         let contents = contents
             .iter()
             .map(|text| Bytes::from_static(text.as_bytes()))
             .collect();
         self.store
-            .put_batch(self.household, Some(self.account), contents, None)
+            .store_batch(self.household, Some(self.account), contents, None)
             .await
     }
 
