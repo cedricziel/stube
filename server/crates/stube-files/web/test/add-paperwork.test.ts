@@ -304,6 +304,7 @@ it("a_retry_after_a_lost_answer_makes_one_file", async () => {
   const { api } = server;
   const send: ApiAccess["fetch"] = (path, init) => api.fetch(path, init);
   const lost: ApiAccess["fetch"] = async (path, init) => {
+    if (path.endsWith("/paperwork")) return Response.json({ paperwork: null, etag: '"2"', can_edit: true });
     if (path !== "/api/files/v1/files") return send(path, init);
     const key = new Headers(init?.headers).get("idempotency-key");
     keys.push(key);
@@ -389,6 +390,94 @@ it("a_letter_without_values_is_paperwork_too", async () => {
   });
 });
 
+const saved = `Letter ${TODAY}.pdf is saved, but`;
+const typed = { supplier: "Stadtwerke", document_date: null, amount_minor: null, currency: null };
+
+/** The server refuses the values of a letter once; `now` is what it holds after that. */
+async function refusedOnce(sender: string, now: () => Response) {
+  const server = fakeServer();
+  const noted = noting(server, 503);
+  const { ctx } = files({}, { server });
+  await openDialog();
+  await addPages(1);
+  if (sender) fill("Sender", sender);
+  await click("Add letter");
+  const asked = () => ctx.calls.toast.filter(({ opts }) => opts?.action);
+  await waitFor(() => {
+    expect(asked()).toHaveLength(1);
+  });
+  const fetch = server.api.fetch.bind(server.api);
+  server.api.fetch = async (path, init) => {
+    if (!path.endsWith("/paperwork")) return fetch(path, init);
+    if ((init?.method ?? "GET") === "GET") return now();
+    noted.push({ etag: new Headers(init?.headers).get("if-match"), body: JSON.parse(init?.body as string) });
+    return Response.json({ paperwork: null, etag: '"10"', can_edit: true });
+  };
+  noted.length = 0;
+  const [first] = asked();
+  expect(first?.opts?.action?.label).toBe("Try again");
+  return { ctx, noted, message: first?.message, again: () => first?.opts?.action?.run() };
+}
+const holding = (paperwork: unknown) => () => Response.json({ paperwork, etag: '"9"', can_edit: true });
+
+it("a_letter_that_was_not_marked_says_so_and_can_be_tried_again", async () => {
+  const { ctx, noted, message, again } = await refusedOnce("", holding(null));
+  expect(message).toBe(`${saved} not marked as paperwork yet. Add a sender, date or amount in Details.`);
+  again();
+  await waitFor(() => {
+    expect(ctx.calls.toast).toContainEqual({
+      message: `Letter ${TODAY}.pdf is marked as paperwork.`,
+      opts: { kind: "success" },
+    });
+  });
+  // With the version that the letter has now: it may have been renamed meanwhile.
+  expect(noted).toEqual([{ etag: '"9"', body: { ...typed, supplier: null } }]);
+});
+
+it("the_values_can_be_tried_again", async () => {
+  const { ctx, noted, again } = await refusedOnce("Stadtwerke", holding(null));
+  again();
+  await waitFor(() => {
+    expect(ctx.calls.toast).toContainEqual({
+      message: `Sender, date and amount of Letter ${TODAY}.pdf are saved.`,
+      opts: { kind: "success" },
+    });
+  });
+  expect(noted).toEqual([{ etag: '"9"', body: typed }]);
+});
+
+it("trying_again_overwrites_nobody", async () => {
+  const { ctx, noted, again } = await refusedOnce("Stadtwerke", holding({ ...typed, supplier: "Waterworks" }));
+  again();
+  await waitFor(() => {
+    expect(ctx.calls.toast).toContainEqual({
+      message: `Letter ${TODAY}.pdf has other values already. They were kept.`,
+      opts: { kind: "info" },
+    });
+  });
+  expect(noted).toEqual([]);
+});
+
+it("trying again after a lost answer finds the values there", async () => {
+  const { ctx, noted, again } = await refusedOnce("Stadtwerke", holding(typed));
+  again();
+  await waitFor(() => {
+    expect(ctx.calls.toast).toContainEqual(expect.objectContaining({ opts: { kind: "success" } }));
+  });
+  expect(noted).toEqual([]);
+});
+
+it("a letter that is gone is not tried again", async () => {
+  const { ctx, again } = await refusedOnce("Stadtwerke", () => problem(404, "urn:stube:problem:not-found"));
+  again();
+  await waitFor(() => {
+    expect(ctx.calls.toast.at(-1)).toEqual({
+      message: `Letter ${TODAY}.pdf is no longer available.`,
+      opts: { kind: "error" },
+    });
+  });
+});
+
 it("a_letter_is_kept_when_its_values_are_not_saved", async () => {
   const server = fakeServer();
   noting(server, 403);
@@ -399,8 +488,8 @@ it("a_letter_is_kept_when_its_values_are_not_saved", async () => {
   await click("Add letter");
   await waitFor(() => {
     expect(ctx.calls.toast).toContainEqual({
-      message: `Letter ${TODAY}.pdf is saved, but not its sender, date and amount. Add them in Details.`,
-      opts: { kind: "error" },
+      message: `${saved} not its sender, date and amount. Add them in Details.`,
+      opts: { kind: "error", action: { label: "Try again", run: expect.any(Function) as () => void } },
     });
   });
   expect(server.files).toHaveLength(1);

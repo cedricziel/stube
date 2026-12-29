@@ -65,6 +65,7 @@ A row says that the file is paperwork. Each value may be empty, so a school lett
 - An amount is read as people write it: `84,20`, `84.20`, `1.234,50`, `84,-`. One point or comma before exactly three digits groups thousands, except in a currency with three digits, and the form shows how it read such an amount. An amount with more digits than its currency is refused. The page builds the whole number from the digits and never calculates with a fraction.
 - The page has the same table of currencies as the server, checked by a test, because browsers differ from ISO 4217 for some. The currency used last on this device is proposed, and the euro before that.
 - When somebody else changed the values meanwhile, the form keeps what was typed, says what is saved now, and replaces it only after another **Save**. A rename in between, or an answer that was lost, needs no decision.
+- No version of a file keeps the values, so **Remove from paperwork** asks nothing and offers **Undo** until the details close or another file is chosen. A letter that was saved without its values, or without the mark, says so and offers **Try again**; the apps show no button with a message, so it names Details as well. Both write only into a file that has no values then, so they overwrite nobody.
 
 The files themselves are never changed. Values inside a PDF would change the original and its checksum. See "Portability" for how the values leave Stube.
 

@@ -15,7 +15,15 @@
   import FolderPicker from "./FolderPicker.svelte";
   import { BYTE_LIMIT, PAGE_LIMIT, type Page, letterPdf, readPages } from "./letter-pdf.ts";
   import { cannotAdd, refusedToAdd } from "./moves.ts";
-  import { type Paperwork, draftOf, isEmpty, noteLetter, valuesOf } from "./paperwork.ts";
+  import {
+    type Paperwork,
+    draftOf,
+    fillPaperwork,
+    isEmpty,
+    noteLetter,
+    sameValues,
+    valuesOf,
+  } from "./paperwork.ts";
   import PaperworkFields from "./PaperworkFields.svelte";
   import { NOTHING_SHARED, SharedColumn, type SharedColumnState } from "./shared-column.ts";
   import { uploads } from "./upload.ts";
@@ -264,11 +272,41 @@
       await noteLetter(ctx.api, letter, noted);
       onfolder(parent);
     } catch (error) {
-      console.error(error);
-      if (!isEmpty(noted) && !ctx.signal.aborted)
-        ctx.toast(`${letter.name} is saved, but not its sender, date and amount. Add them in Details.`, {
-          kind: "error",
-        });
+      notNoted(error, letter, parent, noted);
+    }
+  }
+
+  function notNoted(error: unknown, letter: FileNode, parent: string, noted: Paperwork): void {
+    if (ctx.signal.aborted) return;
+    console.error(error);
+    // The apps show no action with a message, so it names the other way too.
+    const missing = isEmpty(noted)
+      ? "not marked as paperwork yet. Add a sender, date or amount in Details."
+      : "not its sender, date and amount. Add them in Details.";
+    ctx.toast(`${letter.name} is saved, but ${missing}`, {
+      kind: "error",
+      action: { label: "Try again", run: () => void noteAgain(letter, parent, noted) },
+    });
+  }
+
+  async function noteAgain(letter: FileNode, parent: string, noted: Paperwork): Promise<void> {
+    const { name } = letter;
+    try {
+      const now = await fillPaperwork(ctx.api, letter.id, noted, ctx.signal);
+      if (!now) {
+        ctx.toast(`${name} is no longer available.`, { kind: "error" });
+        return;
+      }
+      onfolder(parent);
+      if (now.paperwork && !sameValues(now.paperwork, noted))
+        ctx.toast(`${name} has other values already. They were kept.`, { kind: "info" });
+      else
+        ctx.toast(
+          isEmpty(noted) ? `${name} is marked as paperwork.` : `Sender, date and amount of ${name} are saved.`,
+          { kind: "success" },
+        );
+    } catch (error) {
+      notNoted(error, letter, parent, noted);
     }
   }
 

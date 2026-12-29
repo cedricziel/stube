@@ -190,3 +190,18 @@ export async function removePaperwork(api: ApiAccess, id: string): Promise<void>
 /** Writes `values` for a letter that was just uploaded. */
 export const noteLetter = (api: ApiAccess, letter: FileNode, values: Paperwork): Promise<FilePaperwork> =>
   savePaperwork(api, letter.id, `"${String(letter.version)}"`, values);
+
+/**
+ * Writes `values` for a file that has none, whatever else about it changed. Answers what the file
+ * holds then: the values of somebody who was faster stay. Null when the file is gone.
+ */
+export async function fillPaperwork(
+  api: ApiAccess,
+  id: string,
+  values: Paperwork,
+  signal: AbortSignal,
+): Promise<FilePaperwork | null> {
+  const now = await readPaperwork(api, id, signal);
+  if (!now || now.paperwork) return now;
+  return savePaperwork(api, id, now.etag, values);
+}

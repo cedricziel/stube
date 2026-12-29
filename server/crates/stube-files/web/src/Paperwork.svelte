@@ -8,6 +8,7 @@
     type FilePaperwork,
     type Paperwork,
     draftOf,
+    fillPaperwork,
     isEmpty,
     readPaperwork,
     removePaperwork,
@@ -46,6 +47,8 @@
   let busy = $state(false);
   let notice = $state("");
   let said = $state("");
+  /** What **Remove from paperwork** took away; no version of the file keeps it. */
+  let removed = $state.raw<Paperwork>();
   let section: HTMLElement | undefined = $state();
 
   async function load(): Promise<void> {
@@ -87,6 +90,7 @@
   function edit(): void {
     draft = draftOf(known, locale);
     said = "";
+    removed = undefined;
     void focus("input");
   }
 
@@ -134,12 +138,40 @@
     busy = true;
     notice = "";
     try {
+      // Someone may have changed them since they were read here.
+      // Not `signal`: closing the details must not keep them.
+      const last = (await readPaperwork(ctx.api, id, ctx.signal))?.paperwork ?? known;
       await removePaperwork(ctx.api, id);
+      if (file) file = { ...file, paperwork: null };
       close("Removed. The file is still here.");
       await load();
+      removed = last ?? undefined;
       onchange();
     } catch (error) {
       if (!signal.aborted) notice = refusal(error);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function undo(): Promise<void> {
+    if (!removed || busy) return;
+    busy = true;
+    try {
+      const now = await fillPaperwork(ctx.api, id, removed, signal);
+      const back = sameValues(now?.paperwork, removed);
+      if (now) file = now;
+      removed = undefined;
+      close(
+        !now
+          ? "This file is no longer available."
+          : back
+            ? "Undone."
+            : "Someone else added values meanwhile. They were kept.",
+      );
+      onchange();
+    } catch (error) {
+      if (!signal.aborted) said = refusal(error);
     } finally {
       busy = false;
     }
@@ -211,6 +243,9 @@
       {/if}
     {/if}
     <p class="said" role="status">{said}</p>
+    {#if removed && !known && !draft}
+      <Button variant="quiet" loading={busy} onclick={() => void undo()}>Undo</Button>
+    {/if}
   </section>
 {:else if failed}
   <p role="status">Could not load sender, date and amount.</p>
