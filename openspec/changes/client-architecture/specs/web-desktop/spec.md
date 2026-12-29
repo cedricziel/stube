@@ -20,6 +20,16 @@ The server SHALL serve the shell document for `GET /` and for every `GET /app/{p
 - **WHEN** a signed-in member opens `/app/files/folder/<id>`
 - **THEN** the desktop shows a Files window at route `/folder/<id>`
 
+#### Scenario: Short address of a system app
+
+- **WHEN** a member opens `/app/settings` or `/app/admin`
+- **THEN** the Settings or Admin window opens
+
+#### Scenario: Unknown address
+
+- **WHEN** a browser asks, accepting `text/html`, for an address nothing answers outside `/api`, `/dav`, `/mcp` and `/.well-known`
+- **THEN** the response is 404 with a page that says it does not exist and offers Stube, while other clients get the problem document
+
 #### Scenario: Deep link to an app turned off for the household
 
 - **WHEN** a signed-in member opens `/app/notes/note/<id>` while `notes` is off for the household
@@ -164,6 +174,11 @@ The launcher SHALL list the household's apps with navigation entries and the sys
 
 - **WHEN** a member opens the launcher and types "pho"
 - **THEN** Photos is listed under Apps and pressing Enter opens or focuses it
+
+#### Scenario: No app that is not there
+
+- **WHEN** a system app has no view yet, such as Search, whose job the launcher's field does
+- **THEN** the launcher does not list it
 
 #### Scenario: Admin app hidden from members
 
@@ -362,6 +377,16 @@ Below the compact breakpoint (720 CSS px) the shell SHALL show one app full scre
 
 - **WHEN** a member opens the shell in a 390×844 viewport and opens Files and then Photos
 - **THEN** only Photos is visible, the switcher lists both, and the browser back action returns to the previous screen
+
+#### Scenario: Back closes what lies over the app
+
+- **WHEN** the launcher, a search, a sheet or a photo viewer is open and the member uses the browser's back action
+- **THEN** it closes, the app stays as it was, at the same scroll position, and the browser does not leave Stube
+
+#### Scenario: Close button in the launcher
+
+- **WHEN** the launcher fills a phone's screen
+- **THEN** it shows a Close button
 
 #### Scenario: Layout untouched on the phone
 

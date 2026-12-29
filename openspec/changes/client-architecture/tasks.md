@@ -170,6 +170,8 @@ Requires: client-architecture group 11 ("Desktop state")
 - [x] 21.2 URL sync with `replaceState`, deep-link opening, notice for apps not in the household, and `/?open=<global id>` (resolve, open, replace the URL); prove with failing tests `deeplink.test.ts::opens_module_route_from_app_path`, `unavailable_app_shows_notice`, `open_query_resolves_and_opens_window`, `open_query_for_invisible_object_toasts_not_found`, `open_query_is_removed_from_url`.
 - [x] 21.3 Manifest refresh rules and the "Stube was updated" notice; "turned off" state for removed modules; prove with failing tests `updates.test.ts::changed_build_shows_reload_notice_without_reloading`, `removed_module_marks_windows_turned_off`.
 - [ ] 21.4 Prove desktop persistence in real browsers with e2e `e2e/desktop.spec.ts::layout_survives_reload`. Blocked on group 18 (the Playwright harness).
+- [x] 21.9 Back closes an open dialog first (launcher, search, sheets, viewers) and never leaves Stube while one is open; the full-page launcher has a Close button; prove with failing tests `dialog-back.test.ts::back_closes_the_dialog_and_stays_on_the_screen`, `back.test.ts::closing_the_launcher_is_not_a_step_home` and `back.test.ts::the_full_page_launcher_has_a_close_button`.
+- [x] 21.10 No launcher entry for a system app without a view; `/app/settings` and `/app/admin` open Settings and Admin; a browser on an unknown address gets a page; prove with failing tests `launcher.test.ts::offers_no_search_app`, `deeplink.test.ts::settings_and_admin_answer_to_their_short_addresses` and `lib.rs::a_browser_on_an_unknown_address_gets_a_page_and_a_client_the_problem`.
 
 ## 22. Shared event stream
 
@@ -345,7 +347,7 @@ Each task replaces hand-written response types and literal-path calls of one app
 - [ ] 43.1 Shell (notifications, objects, households, desktop state, manifest, backup notice, launcher).
 - [ ] 43.2 Music.
 - [ ] 43.3 Photos.
-- [ ] 43.4 Describe the success answers and request bodies that `server/openapi.json` leaves out (identity, storage, desktop state and manifest); prove with a failing test that every operation answers a 2xx in the document.
+- [x] 43.4 Describe the success answers and request bodies that `server/openapi.json` leaves out (identity, storage, desktop state and manifest); prove with a failing test that every core operation answers a 2xx in the document.
 - [ ] 43.5 System apps, after 43.4.
 - [ ] 43.6 Describe the Files operations the same way, then move Files.
 - [ ] 43.7 Contacts, Tasks and Calendar.

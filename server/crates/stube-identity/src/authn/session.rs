@@ -13,6 +13,7 @@ use stube_sdk::{AccountId, SessionId};
 use time::{Duration, OffsetDateTime};
 use zeroize::Zeroizing;
 
+use crate::accounts::Language;
 use crate::clock::Clock;
 use crate::crypto::{OpaqueKind, OpaqueToken, RandomError, fill_random};
 
@@ -293,6 +294,33 @@ impl Sessions {
             created_at,
             csrf_secret: Zeroizing::new(csrf_secret),
         }))
+    }
+
+    /// The language of the account that the cookie value `presented` signs in, without marking
+    /// the session used; [`Language::Device`] without a live session.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Db`].
+    pub(crate) async fn language(&self, presented: &str) -> Result<Language, SessionError> {
+        let Some(token) = OpaqueToken::parse(OpaqueKind::Bare, presented) else {
+            return Ok(Language::Device);
+        };
+        let now = self.clock.now();
+        let mut tx = self.db.instance_tx().await?;
+        let tag: Option<String> = sqlx::query_scalar(
+            "SELECT a.language FROM core.sessions s JOIN core.accounts a ON a.id = s.account_id \
+             WHERE s.token_hash = $1 AND a.status = 'active' \
+               AND s.last_seen_at > $2 AND s.created_at > $3",
+        )
+        .bind(token.hash().as_bytes().as_slice())
+        .bind(now - IDLE_TIMEOUT)
+        .bind(now - ABSOLUTE_TIMEOUT)
+        .fetch_optional(tx.conn())
+        .await?
+        .flatten();
+        tx.commit().await?;
+        Ok(Language::stored(tag.as_deref()))
     }
 
     /// Makes a restricted session full after it enrolled a first credential

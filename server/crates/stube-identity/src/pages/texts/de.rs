@@ -4,6 +4,15 @@ use stube_sdk::Role;
 
 use super::{Common, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
+pub(super) fn role(role: Role) -> &'static str {
+    match role {
+        Role::Owner => "Haushaltsleitung",
+        Role::Admin => "Admin",
+        Role::Member => "Mitglied",
+        Role::Guest => "Gast",
+    }
+}
+
 pub(super) const DE: Texts = Texts {
     lang: "de",
     common: Common {
@@ -11,8 +20,8 @@ pub(super) const DE: Texts = Texts {
         username: "Benutzername",
         code: "Code aus der Authenticator-App",
         not_found: (
-            "Seite nicht gefunden",
-            "Unter dieser Adresse gibt es nichts.",
+            "Diese Seite gibt es nicht.",
+            "Prüfe die Adresse oder geh zurück zu Stube.",
         ),
         not_allowed: (
             "Nicht erlaubt",
@@ -66,14 +75,11 @@ pub(super) const DE: Texts = Texts {
     },
     invite: Invite {
         join: |household| format!("{household} beitreten"),
-        intro: |household, role| {
-            let role = match role {
-                Role::Owner => "Haushaltsleitung",
-                Role::Admin => "Admin",
-                Role::Member => "Mitglied",
-                Role::Guest => "Gast",
-            };
-            format!("Du bist in den Haushalt {household} eingeladen. Deine Rolle: {role}.")
+        intro: |household, as_role| {
+            format!(
+                "Du bist in den Haushalt {household} eingeladen. Deine Rolle: {}.",
+                role(as_role)
+            )
         },
         have_account: "Hast du schon ein Konto?",
         what_next: "So geht es weiter",

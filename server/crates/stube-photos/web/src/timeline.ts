@@ -10,6 +10,8 @@ export interface TimelineBucket {
 export interface TimelineAsset {
   readonly id: string;
   readonly taken_local: string;
+  /** Set when no capture date is known: the instant of the file, which `taken_local` then shows in UTC. */
+  readonly file_date?: string;
   readonly w: number | null;
   readonly h: number | null;
   readonly kind: "photo" | "video";
@@ -155,7 +157,7 @@ export const motionUrl = (api: ApiAccess, asset: TimelineAsset): string =>
 export const PREVIEW_UNAVAILABLE = "Preview unavailable";
 export const PREVIEW_UNAVAILABLE_SUFFIX = `, ${PREVIEW_UNAVAILABLE.toLowerCase()}`;
 
-/** A capture time without a zone, in words; the text itself when it is no time. */
+/** A capture time without a zone, or an instant in the viewer's zone, in words; the text itself when it is no time. */
 export function takenText(
   taken: string,
   timeStyle: "short" | "medium",
@@ -168,8 +170,12 @@ export function takenText(
 }
 
 /** What an asset is called: its kind and when it was taken, to the minute, in the viewer's locale. */
-export const assetLabel = (asset: TimelineAsset, locale?: string): string =>
-  `${asset.kind === "video" ? "Video" : "Photo"} from ${takenText(asset.taken_local, "short", locale)}`;
+export const assetLabel = (asset: TimelineAsset, locale?: string): string => {
+  const kind = asset.kind === "video" ? "Video" : "Photo";
+  return asset.file_date === undefined
+    ? `${kind} from ${takenText(asset.taken_local, "short", locale)}`
+    : `${kind}, file from ${takenText(asset.file_date, "short", locale)}`;
+};
 
 /** The local part of a global asset id, as the timeline tile's DOM id uses it. */
 export const tileId = (asset: TimelineAsset): string => `asset-${localId(asset.id)}`;

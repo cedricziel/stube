@@ -1,7 +1,8 @@
-//! The request and response shapes of identity's household-admin routes and
-//! `GET /me/households`, as the `OpenAPI`
-//! document (and so every generated client) must see them: without them a generated
-//! client types a list or a one-time secret as `void`.
+//! The request and response shapes of identity's routes, as the `OpenAPI` document (and so
+//! every generated client) must see them: without them a generated client types a list or
+//! a one-time secret as `void`.
+
+mod account;
 
 use stube_sdk::openapi::openapi::content::Content;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
@@ -13,7 +14,7 @@ use stube_sdk::openapi::openapi::schema::{
 };
 use stube_sdk::openapi::openapi::{Components, Ref, RefOr, Required};
 
-/// Adds the documented bodies and responses of the routes `documents` lists.
+/// Adds the bodies and responses of the route.
 pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) -> OperationBuilder {
     let operation = match path_id(path) {
         Some(description) => operation.parameter(id_parameter(description)),
@@ -110,45 +111,15 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
                 "201",
                 json("The link, sent only this once", "CreatedDeviceSetup"),
             ),
-        _ => operation,
+        _ => account::describe(operation, method, path),
     }
-}
-
-/// Whether the route documents bodies or responses of its own.
-#[must_use]
-pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 22] = [
-        ("POST", "/me/device-setups"),
-        ("GET", "/accounts"),
-        ("POST", "/accounts/{id}/recovery-link"),
-        ("DELETE", "/accounts/{id}/recovery-link"),
-        ("POST", "/household/members/{id}/sign-out"),
-        ("POST", "/me/sign-out"),
-        ("GET", "/me/households"),
-        ("GET", "/me/recovery-codes"),
-        ("GET", "/household/members"),
-        ("GET", "/household/former-members"),
-        ("GET", "/household/join-rules"),
-        ("POST", "/household/join-rules"),
-        ("DELETE", "/household/join-rules/{id}"),
-        ("POST", "/household/service-accounts"),
-        ("POST", "/household/service-accounts/{id}/secret"),
-        ("DELETE", "/household/service-accounts/{id}"),
-        ("GET", "/household/audit/recoveries"),
-        ("GET", "/identity-providers"),
-        ("POST", "/identity-providers"),
-        ("GET", "/identity-providers/{id}"),
-        ("PUT", "/identity-providers/{id}"),
-        ("DELETE", "/identity-providers/{id}"),
-    ];
-    ROUTES.contains(&(method, path))
 }
 
 /// The component schemas the documented routes reference.
 #[must_use]
 pub(super) fn components() -> Components {
     let mut components = Components::new();
-    for (name, schema) in vec![
+    let own = vec![
         ("JoinRule", rule()),
         ("JoinRuleRequest", rule_request()),
         ("JoinRuleProvider", provider()),
@@ -180,7 +151,8 @@ pub(super) fn components() -> Components {
         ("IdentityProviders", identity_providers()),
         ("IdentityProviderRequest", identity_provider_request()),
         ("IdentityProviderChange", identity_provider_change()),
-    ] {
+    ];
+    for (name, schema) in own.into_iter().chain(account::components()) {
         components.schemas.insert(name.to_owned(), RefOr::T(schema));
     }
     components

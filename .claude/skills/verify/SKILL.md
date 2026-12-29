@@ -180,6 +180,12 @@ grep -qi '^referrer-policy: no-referrer' "$work/share-headers"
 if grep -qi '^set-cookie:' "$work/share-headers"; then echo "cookie set by the share page"; exit 1; fi
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/does-not-exist" | grep -q '^404$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# A browser gets a page there instead, with the pages' headers.
+curl -s -D "$work/h" -o "$work/page" -H 'accept: text/html' "http://127.0.0.1:$port/does-not-exist"
+head -n1 "$work/h" | grep -q ' 404'
+grep -qi '^content-type: text/html' "$work/h"
+grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$work/h"
+grep -q 'href="/">Open Stube</a>' "$work/page"
 # Metrics only on the admin listener, labelled by route template, never by raw path.
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/metrics" | grep -q '^404$'
 curl -sf "http://127.0.0.1:$admin_port/metrics" >"$work/metrics"
@@ -501,6 +507,14 @@ for method in PATCH DELETE; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "$method" -H 'If-Match: "verify"' "http://127.0.0.1:$port/api/contacts/v1/cards/nobody.vcf" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# Notebooks, the links and tags in notes, and a rename need a signed-in member.
+note=0190aa00-0000-7000-8000-000000000001
+for call in 'GET notebooks' 'POST notebooks' "DELETE notebooks/$note" "GET notebooks/$note/notes" \
+  "GET notebooks/$note/tags" "GET files/$note/note-links" "POST files/$note/note-rename"; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'content-type: application/json' \
+    "http://127.0.0.1:$port/api/files/v1/${call#* }" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 # So does saving an address book as a file.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/contacts/v1/books/0190aa00-0000-7000-8000-000000000001/export" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
@@ -583,6 +597,22 @@ This test creates an invitation as the owner, joins with a passkey on a phone-si
 cargo build -p stube
 STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e guide-pictures-live
+```
+
+## Apple TV client
+
+For signing changes, run `python3 scripts/tests/test_fastlane_config.py`. With Xcode 27, XcodeGen and signing access, run `bundle exec fastlane ios tv_archive version:1.0.0 build_number:1` from `clients`. Inspect the exported IPA for the tvOS platform, version, signed identifier and Top Shelf images. Only the separate tv_beta lane uploads.
+
+From `clients/apps/tv`, run `swift test` and `xcodegen generate`, then `xcodebuild -scheme StubeTV -destination "generic/platform=tvOS Simulator" CODE_SIGNING_ALLOWED=NO build`. With a disposable household and test token, check remote selection of an album, a still, a video and a track. Check Back, Disconnect and background re-entry. Never enter a household token from a real instance.
+
+## Verify notes on every surface
+
+This test makes a notebook with the API, writes into it with an assistant, and works on it on the desktop and in the page Hub loads. It renames a note and checks that all four see the same. A second member then sees only the notebook shared with them, also in search and in the notes that link to a note, and nothing after the access ends. The folder leaves Notes unchanged. CI skips it, like the ones above.
+
+```bash
+make web && cargo build -p stube
+STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-live.test.ts
 ```
 
 ## Keep this current

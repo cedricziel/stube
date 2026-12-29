@@ -43,7 +43,7 @@ const frameOf = (id: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(`[data-window="${CSS.escape(id)}"]`);
 
 const dock = (): HTMLElement | null =>
-  document.querySelector<HTMLElement>('nav[aria-label="Dock"]');
+  document.querySelector<HTMLElement>("nav[data-dock]");
 
 /** Focuses the dock's current item; false when focus did not land there. */
 export function focusDock(): boolean {

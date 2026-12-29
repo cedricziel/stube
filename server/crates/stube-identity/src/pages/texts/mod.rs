@@ -1,16 +1,20 @@
 //! The texts of the pages in each language (the `interface-language` change, D2 and D3).
 //!
 //! Every language fills the same [`Texts`], so a missing translation does not compile. The
-//! language comes from `Accept-Language`: these pages run before there is an account to ask.
+//! language is the choice of the signed-in account, or else comes from `Accept-Language`.
 
 mod de;
+mod de_formal;
 mod en;
 
 use axum::http::{HeaderMap, header};
 
 pub(super) use en::EN;
 
+use crate::accounts::Language;
+
 /// All texts of one language.
+#[derive(Debug)]
 pub(super) struct Texts {
     /// The BCP 47 tag of the language, for the `lang` attribute.
     pub(super) lang: &'static str,
@@ -26,6 +30,7 @@ pub(super) struct Texts {
 pub(super) type Message = (&'static str, &'static str);
 
 /// What several pages say.
+#[derive(Debug)]
 pub(super) struct Common {
     pub(super) sign_in: &'static str,
     pub(super) proceed: &'static str,
@@ -43,6 +48,7 @@ pub(super) struct Common {
 }
 
 /// Signing in, with every way there is, and getting back into an account.
+#[derive(Debug)]
 pub(super) struct SignIn {
     pub(super) with_provider: fn(provider: &str) -> String,
     pub(super) intro: &'static str,
@@ -73,6 +79,7 @@ pub(super) struct SignIn {
 }
 
 /// The invitation page and its answers.
+#[derive(Debug)]
 pub(super) struct Invite {
     pub(super) join: fn(household: &str) -> String,
     pub(super) intro: fn(household: &str, role: stube_sdk::Role) -> String,
@@ -111,6 +118,7 @@ pub(super) struct Invite {
 }
 
 /// The pages that offer and show recovery codes.
+#[derive(Debug)]
 pub(super) struct Recovery {
     pub(super) offer_title: &'static str,
     pub(super) offer_intro: &'static str,
@@ -128,6 +136,7 @@ pub(super) struct Recovery {
 }
 
 /// What can go wrong while a passkey is added, in the page's script and in its answers.
+#[derive(Debug)]
 pub(super) struct Passkey {
     pub(super) not_added: &'static str,
     pub(super) refused: &'static str,
@@ -137,6 +146,7 @@ pub(super) struct Passkey {
 
 /// The page on which a person confirms an app of Stube itself. The sentence around the
 /// names is in pieces, because the names are set in bold.
+#[derive(Debug)]
 pub(super) struct Proceed {
     pub(super) title: &'static str,
     pub(super) heading: fn(name: &str) -> String,
@@ -159,9 +169,20 @@ pub(super) fn current() -> &'static Texts {
     CURRENT.try_with(|texts| *texts).unwrap_or(&EN)
 }
 
-/// Runs `answer` with [`current`] in the language that `headers` ask for.
-pub(super) async fn answer_in<F: Future>(headers: &HeaderMap, answer: F) -> F::Output {
-    CURRENT.scope(asked_for(headers), answer).await
+/// Runs `answer` with [`current`] in the language of `choice`, or else the one that
+/// `headers` ask for.
+pub(super) async fn answer_in<F: Future>(
+    choice: Language,
+    headers: &HeaderMap,
+    answer: F,
+) -> F::Output {
+    let texts = match choice {
+        Language::Device => asked_for(headers),
+        Language::English => &EN,
+        Language::German => &de::DE,
+        Language::GermanFormal => &de_formal::DE_FORMAL,
+    };
+    CURRENT.scope(texts, answer).await
 }
 
 /// RFC 4647 lookup in `Accept-Language`: the most wanted range whose language there is.
@@ -196,6 +217,68 @@ fn asked_for(headers: &HeaderMap) -> &'static Texts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words of `texts`, without names of fields and marks.
+    fn words(texts: &Texts) -> Vec<String> {
+        let intro = (texts.invite.intro)("Zuhause", stube_sdk::Role::Member);
+        format!("{texts:?} {intro}")
+            .split(|c: char| !c.is_alphabetic() && c != '_')
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn formal_german_never_says_du() {
+        const INFORMAL: [&str; 37] = [
+            "du",
+            "dich",
+            "dir",
+            "dein",
+            "deine",
+            "deinen",
+            "deinem",
+            "deiner",
+            "bist",
+            "hast",
+            "kannst",
+            "siehst",
+            "meldest",
+            "verlierst",
+            "Bewahre",
+            "Bitte",
+            "Erstelle",
+            "Füge",
+            "Gib",
+            "gib",
+            "Lade",
+            "Lege",
+            "lege",
+            "Mach",
+            "mach",
+            "Markiere",
+            "melde",
+            "Melde",
+            "Nimm",
+            "Öffne",
+            "öffne",
+            "Prüfe",
+            "Richte",
+            "Sichere",
+            "Versuche",
+            "versuche",
+            "Wähle",
+        ];
+        let informal = |texts| {
+            words(texts)
+                .into_iter()
+                .filter(|word| INFORMAL.contains(&word.as_str()))
+                .collect::<Vec<_>>()
+        };
+        // The words are the ones that the texts with "du" use.
+        assert!(informal(&de::DE).len() > 60);
+        // "Zu viele Versuche" has the noun.
+        assert_eq!(informal(&de_formal::DE_FORMAL), ["Versuche"]);
+    }
 
     #[test]
     fn language_lookup_prefers_the_closest_match() {

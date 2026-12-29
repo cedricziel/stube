@@ -2,6 +2,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type Api, type Backend, SESSION, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, type Posted } from "./files-host.ts";
+import { noteStore } from "./note-store.ts";
 
 /**
  * A note is text another person may have written. These tests open it with the real bundle under
@@ -54,9 +55,9 @@ afterEach(async () => {
   await page?.context().close();
 });
 
-async function open(source: string): Promise<void> {
+async function open(source: string, size: Parameters<typeof openFilesHost>[2] = { width: 820, height: 560 }): Promise<void> {
   text = source;
-  ({ page, posted, errors } = await openFilesHost(browser, backend, { width: 820, height: 560 }));
+  ({ page, posted, errors } = await openFilesHost(browser, backend, size));
   await page.context().route(
     (url) => url.origin !== backend.origin,
     (route) => {
@@ -256,5 +257,43 @@ describe("Leaving a note in Hub", () => {
     await expect.poll(() => posted.find(({ method }) => method === "beforeClose.answer")?.args, { timeout: 20_000 })
       .toMatchObject({ token: "c1", allow: false });
     expect(errors).toEqual([]);
+  });
+});
+
+describe("Ticking in a real browser", () => {
+  const SHOP = "# Shop\r\n\r\n- [ ] Milk\r\n- [x] Eggs from [Sam](https://sam.example)\r\n  - [ ] Bread\r\n";
+
+  it("a_box_is_ticked_with_the_keyboard", async () => {
+    await open(SHOP);
+    const stored = await noteStore(page, uuid, SHOP);
+    await page.reload();
+    const milk = note().getByRole("checkbox", { name: "Milk", exact: true });
+    await milk.focus();
+    await page.keyboard.press("Space");
+    expect(await milk.isChecked()).toBe(true);
+    // The next stop is the next box, and it says its own words only.
+    await page.keyboard.press("Tab");
+    expect(await note().getByRole("checkbox", { name: "Eggs from Sam", exact: true }).evaluate((el) => el.matches(":focus-visible"))).toBe(true);
+    await page.keyboard.press("Space");
+    await expect.poll(() => stored.text, { timeout: 10_000 }).toBe(SHOP.replace("[ ] Milk", "[x] Milk").replace("[x] Eggs", "[ ] Eggs"));
+    expect(stored.saves).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  it("a_finger_hits_the_box_it_aims_at", async () => {
+    await open(SHOP, { width: 390, height: 700, hasTouch: true });
+    const stored = await noteStore(page, uuid, SHOP);
+    await page.reload();
+    const boxes = note().getByRole("checkbox");
+    await boxes.nth(2).waitFor();
+    // 20 px from the middle of a box still is that box, and not the one above or below it.
+    for (const [at, dy] of [[0, 20], [1, -20], [2, 20]] as const) {
+      const box = (await boxes.nth(at).boundingBox())!;
+      const before = await boxes.nth(at).isChecked();
+      await page.touchscreen.tap(box.x + box.width / 2 + 15, box.y + box.height / 2 + dy);
+      expect(await boxes.nth(at).isChecked(), String(at)).toBe(!before);
+    }
+    await expect.poll(() => stored.saves, { timeout: 10_000 }).toBe(1);
+    expect(stored.text).toBe(SHOP.replace("[ ] Milk", "[x] Milk").replace("[x] Eggs", "[ ] Eggs").replace("[ ] Bread", "[x] Bread"));
   });
 });

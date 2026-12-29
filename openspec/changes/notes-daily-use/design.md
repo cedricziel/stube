@@ -17,7 +17,7 @@ The text is parsed into a tree, and each kind of node becomes a fixed element of
 - A note is shown as source without parsing when a line opens more than 100 quotes and lists or the note has more than 40,000 characters that open or close a part. The parser needs seconds for such a note, and most end over a limit.
 - The page stays usable while a large note appears. Source is laid out only near the window, in pieces of 200 lines, and formatted lists, tables and paragraphs are drawn 200 at a time.
 - A link says where it leads behind its words, unless the words are that address. An address with a name or password in it is shown as typed. A mail link names one person and carries no text.
-- No part of a note is a control, a dialog or a layer above the page. The parts have no fill, shadow or position of their own, and the note is drawn inside its own box.
+- No part of a note is a dialog or a layer above the page, and none is a control except the checkboxes of a person who may edit the note (D5). The parts have no fill, shadow or position of their own, and the note is drawn inside its own box.
 
 **Source** switches to the text as typed. The parser is loaded only when a note is opened. It adds 114 KB to the bundle, in a file of its own. A library that produces HTML with a second one that cleans it was rejected: safety would then depend on the cleaner's list.
 
@@ -31,9 +31,11 @@ Moved to `notes-app` (designs D3 and D7). The list of a notebook replaces the li
 
 The parser knows where each checkbox stands in the source. A tick changes the one character between the brackets and saves in place with the version that was read. Line endings and every other byte stay.
 
-On `412` Files reads the note again. If the same line is still there exactly once, it ticks it there and saves; otherwise it shows the new text and says that the note changed. A tick never makes a separate file. A refusal takes the tick back and says why. Ticks made quickly are saved one after another, so the last state wins.
+The box is the shared `Checkbox`, named after the words of its item. Its place comes from the parser, so a sign in a code block is none. A guest and a member who may only view see whether it is done.
 
-Each save is a version of the note. Ticks within two seconds are saved together.
+On `412` Files reads the note again. If the same line stood there exactly once in the text that was read and still does, it ticks it there and saves; otherwise it shows the new text and says that the note changed. A tick never makes a separate file. A refusal takes the tick back and says why. Ticks made quickly are saved one after another, so the last state wins. When the answer to a save is lost, Files sends it once more with the same `Idempotency-Key`.
+
+Each save is a version of the note. Ticks within two seconds are saved together, and at once when the person leaves the note, starts to edit it, downloads it or switches to another app.
 
 ## D6. Help with writing, not a second format
 
@@ -89,4 +91,4 @@ No SDK or contract changes.
 
 ## Risks
 
-- A note open in the viewer can be out of date. The viewer follows changes of its folder where it can see it and reads again before a tick.
+- A note open in the viewer can be out of date. It does not follow changes of the note; a tick is saved for the version that was read only, so it finds out then and reads the note again (D5).

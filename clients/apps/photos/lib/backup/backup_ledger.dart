@@ -8,6 +8,7 @@ import 'asset_model.dart';
 import 'backup_problem.dart' show StorageScope;
 import 'ledger_database.dart';
 import 'ledger_errors.dart';
+import 'library_source.dart' show namesSharedAlbum;
 
 export 'account_scope.dart';
 export 'asset_model.dart';
@@ -23,8 +24,9 @@ typedef LostLink = ({AssetKey key, String fileId, bool sendable});
 bool fromUntickedAlbum(AssetRow row, Set<String>? ticked) {
   final albums = row.sharedAlbumIds;
   if (albums == null) return false;
-  return !(jsonDecode(albums) as List<Object?>).any(
-    (id) => ticked?.contains(id) ?? false,
+  if (ticked == null) return true;
+  return !(jsonDecode(albums) as List<Object?>).whereType<String>().any(
+    (id) => namesSharedAlbum(ticked, id),
   );
 }
 

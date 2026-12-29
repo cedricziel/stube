@@ -3,6 +3,7 @@
  * before module code, also from inside a module's shadow root, and ignores shortcuts while a text
  * field has focus, except `Mod+K` and `Escape`.
  */
+import type { Texts } from "../texts/index.ts";
 import type { ManifestModule } from "../boot/types.ts";
 import type { Windows } from "../context/windows.ts";
 import * as wm from "../wm/index.ts";
@@ -31,31 +32,32 @@ type Action =
 export interface Shortcut {
   /** Key names joined by `+`, with `Mod` for ⌘ or Ctrl. */
   readonly keys: readonly string[];
-  readonly action: string;
+  /** What it does, by its name in the catalogue. */
+  readonly action: keyof Texts["shortcuts"];
 }
 
 /** Every shell shortcut, as the overview lists them. */
 export const SHORTCUTS: readonly Shortcut[] = [
-  { keys: ["Mod+K"], action: "Open the launcher" },
+  { keys: ["Mod+K"], action: "launcher" },
   {
     keys: ["F6", "Shift+F6"],
-    action: "Move between the dock and the window",
+    action: "region",
   },
-  { keys: ["Alt+`", "Alt+Shift+`"], action: "Next or previous window" },
-  { keys: ["Alt+1 … Alt+9"], action: "Open or focus the n-th dock app" },
-  { keys: ["Alt+Shift+↑"], action: "Maximise the window" },
-  { keys: ["Alt+Shift+↓"], action: "Restore, then minimise the window" },
+  { keys: ["Alt+`", "Alt+Shift+`"], action: "cycle" },
+  { keys: ["Alt+1 … Alt+9"], action: "app" },
+  { keys: ["Alt+Shift+↑"], action: "maximise" },
+  { keys: ["Alt+Shift+↓"], action: "down" },
   {
     keys: ["Alt+Shift+←", "Alt+Shift+→"],
-    action: "Snap to the left or right half",
+    action: "snap",
   },
-  { keys: ["Alt+Shift+W"], action: "Close the window" },
+  { keys: ["Alt+Shift+W"], action: "close" },
   {
     keys: ["Alt+Shift+Space"],
-    action: "Window menu: move and resize with the arrow keys",
+    action: "menu",
   },
-  { keys: ["Mod+/"], action: "Show keyboard shortcuts" },
-  { keys: ["Escape"], action: "Close the menu or dialog" },
+  { keys: ["Mod+/"], action: "overview" },
+  { keys: ["Escape"], action: "escape" },
 ];
 
 /** A shortcut's keys with this platform's names, such as `⌘K` or `Ctrl+K`. */

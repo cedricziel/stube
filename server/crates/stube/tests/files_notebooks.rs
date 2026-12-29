@@ -456,3 +456,88 @@ async fn notebooks_rest_mcp_parity() {
     assert_eq!(n.books(&n.user).len(), 1);
     n.f.stop().await;
 }
+
+impl Notes {
+    /// Every item in the folder: its path, version and text.
+    fn copy_of(&self, folder: &str, at: &str) -> BTreeSet<(String, String, String)> {
+        let path = format!("/api/files/v1/folders/{}/children", local(&json!(folder)));
+        let reply = self.f.rest(&self.user, "GET", &path, None);
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        let mut all = BTreeSet::new();
+        for item in reply.body["items"].as_array().unwrap() {
+            let id = item["id"].as_str().unwrap();
+            let name = format!("{at}/{}", item["name"].as_str().unwrap());
+            if item["kind"] == "folder" {
+                all.extend(self.copy_of(id, &name));
+                all.insert((name, id.to_owned(), String::new()));
+                continue;
+            }
+            let content = format!("/api/files/v1/files/{}/content", local(&item["id"]));
+            let text = self.f.rest(&self.user, "GET", &content, None);
+            assert_eq!(text.status, 200, "{}", text.text);
+            all.insert((name, format!("{id} {}", item["version"]), text.text));
+        }
+        all
+    }
+
+    /// The names of the notes that link here, once there are any.
+    async fn linked_from(&self, token: &str, id: &str) -> Vec<Value> {
+        let path = format!("/api/files/v1/files/{}/note-links", local(&json!(id)));
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let reply = self.f.rest(token, "GET", &path, None);
+            assert_eq!(reply.status, 200, "{}", reply.text);
+            let items = reply.body["linked_from"].as_array().unwrap();
+            if !items.is_empty() {
+                return items.iter().map(|item| item["name"].clone()).collect();
+            }
+            assert!(tokio::time::Instant::now() < deadline, "no links were read");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notebook_comes_in_and_goes_out_unchanged() {
+    let n = Notes::new().await;
+    let (account, other, _) = n.other().await;
+    let garden = n.folder(&n.home, "Garden");
+    let beds = n.folder(&garden, "Beds");
+    let settings = n.folder(&garden, ".settings");
+    n.note(&settings, "app.json", "{\"theme\": \"dark\"}");
+    n.note(
+        &garden,
+        "Start.md",
+        "\u{feff}---\r\ntags: [plan]\r\n---\r\n\r\nSee [[Beans]] and [[Not yet]].  \r\n",
+    );
+    let beans = n.note(
+        &beds,
+        "Beans.md",
+        "Sow in May. #spring\n\n[Back](../Start.md)",
+    );
+    let diary = n.folder(&n.home, "Diary");
+    n.note(&diary, "Monday.md", "[[Beans]] #secret");
+    let before = n.copy_of(&garden, "");
+    assert_eq!(before.len(), 5, "{before:?}");
+
+    assert_eq!(n.mark(&n.user, &garden).status, 201);
+    assert_eq!(n.mark(&n.user, &diary).status, 201);
+    assert_eq!(
+        names(&n.notes(&n.user, &garden)),
+        set(&["Beds", "Beans.md", "Start.md"])
+    );
+    assert_eq!(n.linked_from(&n.user, &beans).await, [json!("Start.md")]);
+
+    n.share(&garden, account, "viewer");
+    let seen = n.books(&other);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0]["name"], "Garden");
+    assert_eq!(n.linked_from(&other, &beans).await, [json!("Start.md")]);
+    assert_eq!(n.notes(&other, &diary).status, 404);
+
+    let one = format!("{BOOKS}/{}", local(&json!(garden)));
+    assert_eq!(n.f.rest(&n.user, "DELETE", &one, None).status, 204);
+    assert_eq!(n.books(&other), Vec::<Value>::new());
+    assert_eq!(n.copy_of(&garden, ""), before);
+    n.f.stop().await;
+}

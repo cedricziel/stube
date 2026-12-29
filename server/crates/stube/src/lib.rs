@@ -86,8 +86,9 @@ pub fn app_with_readiness(
         .method_not_allowed_fallback(|| async { Problem::core(CoreProblem::MethodNotAllowed) });
     // The trace id step outside error rendering, so the `internal` problems it renders
     // carry one too.
-    let handled =
-        stube_gateway::with_error_rendering(core).layer(middleware::map_response(add_trace_id));
+    let handled = stube_gateway::with_error_rendering(core)
+        .layer(middleware::map_response(add_trace_id))
+        .layer(middleware::from_fn(stube_identity::pages::unknown_address));
     let gated = metrics.record_requests(startup::with_readiness_gate(handled, readiness));
     let encoded = stube_gateway::with_cors(stube_gateway::with_compression(gated), cors_policy);
     // Request spans around everything else, so panics, fallbacks, CORS answers and
@@ -211,6 +212,53 @@ mod tests {
         let status = response.status();
         let body = response.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn a_browser_on_an_unknown_address_gets_a_page_and_a_client_the_problem() {
+        let app = app_with_routes(
+            Vec::new(),
+            &stube_sdk::ModulesConfig::default(),
+            Router::new(),
+        );
+        let ask = |uri: &'static str, accept: &'static str| {
+            let app = app.clone();
+            async move {
+                let request = Request::get(uri).header("accept", accept);
+                let response = app
+                    .oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                let (parts, body) = response.into_parts();
+                let body = body.collect().await.unwrap().to_bytes();
+                (parts, String::from_utf8(body.to_vec()).unwrap())
+            }
+        };
+        let browser = "text/html,application/xhtml+xml,*/*;q=0.8";
+
+        let (page, body) = ask("/nothing-here", browser).await;
+        assert_eq!(page.status, StatusCode::NOT_FOUND);
+        assert_eq!(page.headers[CONTENT_TYPE], "text/html; charset=utf-8");
+        assert!(page.headers.contains_key("content-security-policy"));
+        assert!(body.contains("This page doesn’t exist."), "{body}");
+        assert!(body.contains(r#"href="/">Open Stube</a>"#), "{body}");
+
+        for (uri, accept) in [
+            ("/nothing-here", "*/*"),
+            ("/nothing-here", "application/json"),
+            ("/api/v1/nothing-here", browser),
+        ] {
+            let (answer, _) = ask(uri, accept).await;
+            assert_eq!(answer.status, StatusCode::NOT_FOUND, "{uri} {accept}");
+            assert_eq!(
+                answer.headers[CONTENT_TYPE], "application/problem+json",
+                "{uri} {accept}"
+            );
+        }
+        // WebDAV keeps its own empty answer.
+        let (dav, body) = ask("/dav/nothing-here", browser).await;
+        assert_eq!(dav.status, StatusCode::NOT_FOUND);
+        assert!(body.is_empty(), "{body}");
     }
 
     struct Calendar;

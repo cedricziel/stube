@@ -151,10 +151,18 @@ export class Fake {
     if (chosen && !this.older) {
       if (!this.display) throw new TypeError("Failed to fetch");
       if (this.display !== 200) return Fake.problem(this.display, "Refused");
-      const choice = JSON.parse(init?.body as string) as { hidden: boolean };
-      this.calendars = this.calendars.map((one) =>
-        one.id.endsWith(chosen) ? { ...one, ...choice } : one,
-      );
+      const { colour, ...choice } = JSON.parse(init?.body as string) as {
+        hidden?: boolean;
+        colour?: Swatch | null;
+      };
+      this.calendars = this.calendars.map((one) => {
+        if (!one.id.endsWith(chosen)) return one;
+        const { calendar_colour = one.colour, ...rest } = { ...one, ...choice };
+        if (colour === undefined) return { ...one, ...choice };
+        return colour === null
+          ? { ...rest, colour: calendar_colour }
+          : { ...rest, colour, calendar_colour };
+      });
       return Response.json(this.calendars.find(({ id }) => id.endsWith(chosen)));
     }
     if (url.pathname === "/api/v1/household/members")

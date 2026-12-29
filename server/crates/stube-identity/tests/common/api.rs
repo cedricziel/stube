@@ -23,6 +23,7 @@ use stube_sdk::{
     AccountId, BoxFuture, Capability, CoreProblem, Cursors, HouseholdId, Manifest, ModuleMetrics,
     Principal, Problem, Role, SharedMetrics,
 };
+use stube_testkit::documented::{Documented, Exchange};
 use time::OffsetDateTime;
 use tower::ServiceExt as _;
 
@@ -69,7 +70,8 @@ impl Response {
     }
 }
 
-/// Identity's REST routes mounted at `/api/v1`.
+/// Identity's REST routes mounted at `/api/v1`. Every answered request is held against the
+/// `OpenAPI` document, so a generated client can read what the server sends.
 ///
 /// The gateway's idempotency layer is not part of this harness, so `send` stands in for
 /// it: a `POST` with an `Idempotency-Key` replays the first successful response instead of
@@ -78,6 +80,7 @@ impl Response {
 #[derive(Debug, Clone)]
 pub struct Api {
     router: axum::Router,
+    documented: Arc<Documented>,
     replays: Arc<std::sync::Mutex<std::collections::HashMap<String, Response>>>,
 }
 
@@ -120,6 +123,7 @@ impl Api {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
+        let sent = body.clone().unwrap_or(Value::Null);
         let body = match body {
             Some(json) => {
                 request = request.header("content-type", "application/json");
@@ -145,6 +149,14 @@ impl Api {
             body,
             text,
         };
+        self.documented.check(Exchange {
+            method: &method,
+            path,
+            request: &sent,
+            status: response.status,
+            headers: &response.headers,
+            answer: &response.body,
+        });
         if method == Method::POST
             && let Some(key) = key
             && response.status.is_success()
@@ -210,7 +222,9 @@ impl Fixture {
         .build()
         .unwrap();
         let mut router = axum::Router::new();
-        for spec in stube_identity::api::routes(&handle) {
+        let specs = stube_identity::api::routes(&handle);
+        let documented = Documented::new(&specs);
+        for spec in specs {
             let admin = if spec.instance_admin { "/admin" } else { "" };
             router = router.route(
                 &format!("/api/v{}{admin}{}", spec.major, spec.path),
@@ -219,6 +233,7 @@ impl Fixture {
         }
         Api {
             router: router.with_state(ctx),
+            documented: Arc::new(documented),
             replays: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }

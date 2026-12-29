@@ -186,10 +186,19 @@
     const first = columns.flatMap(({ hours }) =>
       hours.blocks.map(({ top }) => top),
     );
-    const from = Math.min(OPENS_AT, ...first);
-    const height = scroller.querySelector(".day")?.clientHeight ?? 0;
-    scroller.scrollTop = (height * from) / DAY;
+    if (days.includes(today)) showNow();
+    else scrollTo(Math.min(OPENS_AT, ...first));
   });
+  function scrollTo(minute: number) {
+    const height = scroller.querySelector(".day")?.clientHeight ?? 0;
+    scroller.scrollTop = (height * minute) / DAY;
+  }
+  /** Today, from an hour before now. */
+  export function showNow() {
+    // A work week has no Sunday.
+    if (!days.includes(today)) return;
+    scrollTo(clockMinutes(Date.now(), zone) - 60);
+  }
 </script>
 
 {#snippet face(event: Occurrence, day: string, height: number)}

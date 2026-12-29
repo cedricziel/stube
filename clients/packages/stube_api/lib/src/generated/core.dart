@@ -3,6 +3,8 @@
 
 // ignore_for_file: type=lint
 
+import 'dart:async';
+
 import '../runtime/stube_client.dart';
 import 'models.dart';
 
@@ -12,8 +14,13 @@ class CoreApi {
   final StubeClient _client;
 
   /// acceptInvitation
-  Future<void> acceptInvitation() =>
-      _client.post<void>('/api/v1/invitations/accept');
+  Future<AcceptedInvitation> acceptInvitation({
+    required InvitationAcceptance body,
+  }) => _client.post<AcceptedInvitation>(
+    '/api/v1/invitations/accept',
+    body: body.toJson(),
+    decode: (json) => AcceptedInvitation.fromJson(json as Map<String, dynamic>),
+  );
 
   /// activity
   Future<ActivityPage> activity({String? object, int? limit, String? cursor}) =>
@@ -109,8 +116,13 @@ class CoreApi {
   );
 
   /// createAppPassword
-  Future<void> createAppPassword() =>
-      _client.post<void>('/api/v1/me/app-passwords');
+  Future<CreatedAppPassword> createAppPassword({
+    required AppPasswordRequest body,
+  }) => _client.post<CreatedAppPassword>(
+    '/api/v1/me/app-passwords',
+    body: body.toJson(),
+    decode: (json) => CreatedAppPassword.fromJson(json as Map<String, dynamic>),
+  );
 
   /// createDeviceSetup
   Future<CreatedDeviceSetup> createDeviceSetup({
@@ -130,11 +142,24 @@ class CoreApi {
       );
 
   /// createHousehold
-  Future<void> createHousehold() => _client.post<void>('/api/v1/households');
+  Future<Household> createHousehold({
+    String? ifMatch,
+    required HouseholdName body,
+  }) => _client.post<Household>(
+    '/api/v1/households',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => Household.fromJson(json as Map<String, dynamic>),
+  );
 
   /// createInvitation
-  Future<void> createInvitation() =>
-      _client.post<void>('/api/v1/household/invitations');
+  Future<CreatedInvitation> createInvitation({
+    required InvitationRequest body,
+  }) => _client.post<CreatedInvitation>(
+    '/api/v1/household/invitations',
+    body: body.toJson(),
+    decode: (json) => CreatedInvitation.fromJson(json as Map<String, dynamic>),
+  );
 
   /// createJoinRule
   Future<JoinRule> createJoinRule({required JoinRuleRequest body}) =>
@@ -145,8 +170,14 @@ class CoreApi {
       );
 
   /// createPersonalAccessToken
-  Future<void> createPersonalAccessToken() =>
-      _client.post<void>('/api/v1/me/tokens');
+  Future<CreatedPersonalAccessToken> createPersonalAccessToken({
+    required PersonalAccessTokenRequest body,
+  }) => _client.post<CreatedPersonalAccessToken>(
+    '/api/v1/me/tokens',
+    body: body.toJson(),
+    decode: (json) =>
+        CreatedPersonalAccessToken.fromJson(json as Map<String, dynamic>),
+  );
 
   /// createServiceAccount
   Future<CreatedServiceAccount> createServiceAccount({
@@ -212,15 +243,25 @@ class CoreApi {
       _client.delete<void>('/api/v1/me/sessions/${id}');
 
   /// exportMe
-  Future<void> exportMe() => _client.get<void>('/api/v1/me/export');
+  Future<MyExport> exportMe() => _client.get<MyExport>(
+    '/api/v1/me/export',
+    decode: (json) => MyExport.fromJson(json as Map<String, dynamic>),
+  );
 
   /// finishPasskeyRegistration
-  Future<void> finishPasskeyRegistration() =>
-      _client.post<void>('/api/v1/me/passkeys/registration/finish');
+  Future<AddedPasskey> finishPasskeyRegistration({
+    required PasskeyRegistrationFinish body,
+  }) => _client.post<AddedPasskey>(
+    '/api/v1/me/passkeys/registration/finish',
+    body: body.toJson(),
+    decode: (json) => AddedPasskey.fromJson(json as Map<String, dynamic>),
+  );
 
   /// generateRecoveryCodes
-  Future<void> generateRecoveryCodes() =>
-      _client.post<void>('/api/v1/me/recovery-codes');
+  Future<RecoveryCodes> generateRecoveryCodes() => _client.post<RecoveryCodes>(
+    '/api/v1/me/recovery-codes',
+    decode: (json) => RecoveryCodes.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getBackupStatus
   Future<BackupReport> getBackupStatus() => _client.get<BackupReport>(
@@ -229,8 +270,13 @@ class CoreApi {
   );
 
   /// getBlob
-  Future<void> getBlob({required String blake3}) =>
-      _client.get<void>('/api/v1/blobs/${blake3}');
+  Future<Stream<List<int>>> getBlob({
+    required String blake3,
+    required String via,
+  }) => _client.getStream(
+    '/api/v1/blobs/${blake3}',
+    query: {'via': via.toString()},
+  );
 
   /// getDiscovery
   Future<Discovery> getDiscovery() => _client.get<Discovery>(
@@ -246,13 +292,22 @@ class CoreApi {
       );
 
   /// getHousehold
-  Future<void> getHousehold() => _client.get<void>('/api/v1/household');
+  Future<Household> getHousehold() => _client.get<Household>(
+    '/api/v1/household',
+    decode: (json) => Household.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getMe
-  Future<void> getMe() => _client.get<void>('/api/v1/me');
+  Future<Me> getMe() => _client.get<Me>(
+    '/api/v1/me',
+    decode: (json) => Me.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getMySession
-  Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
+  Future<MySession> getMySession() => _client.get<MySession>(
+    '/api/v1/me/session',
+    decode: (json) => MySession.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getNotificationPreferences
   Future<Preferences> getNotificationPreferences() => _client.get<Preferences>(
@@ -290,21 +345,39 @@ class CoreApi {
       );
 
   /// getStorageUsage
-  Future<void> getStorageUsage() => _client.get<void>('/api/v1/storage/usage');
+  Future<StorageUsage> getStorageUsage() => _client.get<StorageUsage>(
+    '/api/v1/storage/usage',
+    decode: (json) => StorageUsage.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getUiDesktop
-  Future<void> getUiDesktop() => _client.get<void>('/api/v1/ui/desktop');
+  Future<UiDesktop> getUiDesktop() => _client.get<UiDesktop>(
+    '/api/v1/ui/desktop',
+    decode: (json) => UiDesktop.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getUiManifest
-  Future<void> getUiManifest() => _client.get<void>('/api/v1/ui/manifest');
+  Future<ShellManifest> getUiManifest() => _client.get<ShellManifest>(
+    '/api/v1/ui/manifest',
+    decode: (json) => ShellManifest.fromJson(json as Map<String, dynamic>),
+  );
 
   /// leaveShare
   Future<void> leaveShare({required String id}) =>
       _client.post<void>('/api/v1/shares/${id}/leave');
 
   /// listAppPasswords
-  Future<void> listAppPasswords() =>
-      _client.get<void>('/api/v1/me/app-passwords');
+  Future<AppPasswords> listAppPasswords() => _client.get<AppPasswords>(
+    '/api/v1/me/app-passwords',
+    decode: (json) => AppPasswords.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listAppPasswords, all pages.
+  Stream<AppPassword> listAppPasswordsAll() => _client.pages(
+    '/api/v1/me/app-passwords',
+
+    item: (json) => AppPassword.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listAuthzAudit
   Future<AuditPage> listAuthzAudit({
@@ -375,8 +448,17 @@ class CoreApi {
   );
 
   /// listInvitations
-  Future<void> listInvitations() =>
-      _client.get<void>('/api/v1/household/invitations');
+  Future<Invitations> listInvitations() => _client.get<Invitations>(
+    '/api/v1/household/invitations',
+    decode: (json) => Invitations.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listInvitations, all pages.
+  Stream<Invitation> listInvitationsAll() => _client.pages(
+    '/api/v1/household/invitations',
+
+    item: (json) => Invitation.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listJoinRules
   Future<JoinRules> listJoinRules() => _client.get<JoinRules>(
@@ -385,8 +467,12 @@ class CoreApi {
   );
 
   /// listMyFederatedIdentities
-  Future<void> listMyFederatedIdentities() =>
-      _client.get<void>('/api/v1/me/federated-identities');
+  Future<LinkedIdentities> listMyFederatedIdentities() =>
+      _client.get<LinkedIdentities>(
+        '/api/v1/me/federated-identities',
+        decode: (json) =>
+            LinkedIdentities.fromJson(json as Map<String, dynamic>),
+      );
 
   /// listMyHouseholds
   Future<MyHouseholds> listMyHouseholds() => _client.get<MyHouseholds>(
@@ -402,10 +488,23 @@ class CoreApi {
   );
 
   /// listMyPasskeys
-  Future<void> listMyPasskeys() => _client.get<void>('/api/v1/me/passkeys');
+  Future<MyPasskeys> listMyPasskeys() => _client.get<MyPasskeys>(
+    '/api/v1/me/passkeys',
+    decode: (json) => MyPasskeys.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listMySessions
-  Future<void> listMySessions() => _client.get<void>('/api/v1/me/sessions');
+  Future<MySignIns> listMySessions() => _client.get<MySignIns>(
+    '/api/v1/me/sessions',
+    decode: (json) => MySignIns.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listMySessions, all pages.
+  Stream<MySignIn> listMySessionsAll() => _client.pages(
+    '/api/v1/me/sessions',
+
+    item: (json) => MySignIn.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listNotifications
   Future<NotificationList> listNotifications({
@@ -442,8 +541,19 @@ class CoreApi {
   );
 
   /// listPersonalAccessTokens
-  Future<void> listPersonalAccessTokens() =>
-      _client.get<void>('/api/v1/me/tokens');
+  Future<PersonalAccessTokens> listPersonalAccessTokens() =>
+      _client.get<PersonalAccessTokens>(
+        '/api/v1/me/tokens',
+        decode: (json) =>
+            PersonalAccessTokens.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listPersonalAccessTokens, all pages.
+  Stream<PersonalAccessToken> listPersonalAccessTokensAll() => _client.pages(
+    '/api/v1/me/tokens',
+
+    item: (json) => PersonalAccessToken.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listRecoveryAudit
   Future<RecoveryAudit> listRecoveryAudit() => _client.get<RecoveryAudit>(
@@ -535,8 +645,17 @@ class CoreApi {
   );
 
   /// listStorageQuotas
-  Future<void> listStorageQuotas() =>
-      _client.get<void>('/api/v1/storage/quotas');
+  Future<AccountQuotas> listStorageQuotas() => _client.get<AccountQuotas>(
+    '/api/v1/storage/quotas',
+    decode: (json) => AccountQuotas.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listStorageQuotas, all pages.
+  Stream<AccountQuota> listStorageQuotasAll() => _client.pages(
+    '/api/v1/storage/quotas',
+
+    item: (json) => AccountQuota.fromJson(json as Map<String, dynamic>),
+  );
 
   /// markNotificationsRead
   Future<MarkedRead> markNotificationsRead({required MarkRead body}) =>
@@ -583,7 +702,12 @@ class CoreApi {
       );
 
   /// putUiDesktop
-  Future<void> putUiDesktop() => _client.put<void>('/api/v1/ui/desktop');
+  Future<void> putUiDesktop({String? ifMatch, required UiDesktop body}) =>
+      _client.put<void>(
+        '/api/v1/ui/desktop',
+        body: body.toJson(),
+        ifMatch: ifMatch,
+      );
 
   /// redeemShareLink
   Future<RedeemedToken> redeemShareLink({required RedeemRequest body}) =>
@@ -695,8 +819,14 @@ class CoreApi {
   );
 
   /// setAccountQuota
-  Future<void> setAccountQuota({required String accountId}) =>
-      _client.put<void>('/api/v1/storage/quotas/accounts/${accountId}');
+  Future<AccountQuota> setAccountQuota({
+    required String accountId,
+    required QuotaLimit body,
+  }) => _client.put<AccountQuota>(
+    '/api/v1/storage/quotas/accounts/${accountId}',
+    body: body.toJson(),
+    decode: (json) => AccountQuota.fromJson(json as Map<String, dynamic>),
+  );
 
   /// setHouseholdModule
   Future<ModuleItem> setHouseholdModule({
@@ -709,11 +839,18 @@ class CoreApi {
   );
 
   /// setHouseholdQuota
-  Future<void> setHouseholdQuota({required String householdId}) =>
-      _client.put<void>('/api/v1/admin/households/${householdId}/quota');
+  Future<HouseholdQuota> setHouseholdQuota({
+    required String householdId,
+    required QuotaLimit body,
+  }) => _client.put<HouseholdQuota>(
+    '/api/v1/admin/households/${householdId}/quota',
+    body: body.toJson(),
+    decode: (json) => HouseholdQuota.fromJson(json as Map<String, dynamic>),
+  );
 
   /// setMyPassword
-  Future<void> setMyPassword() => _client.put<void>('/api/v1/me/password');
+  Future<void> setMyPassword({required PasswordChange body}) =>
+      _client.put<void>('/api/v1/me/password', body: body.toJson());
 
   /// signOutEverywhere
   Future<void> signOutEverywhere({required SignOutRequest body}) =>
@@ -729,8 +866,12 @@ class CoreApi {
   );
 
   /// startPasskeyRegistration
-  Future<void> startPasskeyRegistration() =>
-      _client.post<void>('/api/v1/me/passkeys/registration');
+  Future<PasskeyRegistration> startPasskeyRegistration() =>
+      _client.post<PasskeyRegistration>(
+        '/api/v1/me/passkeys/registration',
+        decode: (json) =>
+            PasskeyRegistration.fromJson(json as Map<String, dynamic>),
+      );
 
   /// startSearchReindex
   Future<ReindexRun> startSearchReindex({SearchReindexRequest? body}) =>
@@ -745,14 +886,34 @@ class CoreApi {
       _client.delete<void>('/api/v1/me/federated-identities/${id}');
 
   /// updateHousehold
-  Future<void> updateHousehold() => _client.patch<void>('/api/v1/household');
+  Future<Household> updateHousehold({
+    String? ifMatch,
+    required HouseholdName body,
+  }) => _client.patch<Household>(
+    '/api/v1/household',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => Household.fromJson(json as Map<String, dynamic>),
+  );
 
   /// updateHouseholdMember
-  Future<void> updateHouseholdMember({required String id}) =>
-      _client.patch<void>('/api/v1/household/members/${id}');
+  Future<HouseholdMember> updateHouseholdMember({
+    required String id,
+    required HouseholdRoleChange body,
+  }) => _client.patch<HouseholdMember>(
+    '/api/v1/household/members/${id}',
+    body: body.toJson(),
+    decode: (json) => HouseholdMember.fromJson(json as Map<String, dynamic>),
+  );
 
   /// updateMe
-  Future<void> updateMe() => _client.patch<void>('/api/v1/me');
+  Future<Me> updateMe({String? ifMatch, required MeChange body}) =>
+      _client.patch<Me>(
+        '/api/v1/me',
+        body: body.toJson(),
+        ifMatch: ifMatch,
+        decode: (json) => Me.fromJson(json as Map<String, dynamic>),
+      );
 
   /// updateNotificationPreferences
   Future<Preferences> updateNotificationPreferences({

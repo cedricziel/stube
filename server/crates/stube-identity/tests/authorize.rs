@@ -669,3 +669,45 @@ async fn continue_as_is_german_for_a_german_browser() {
     let answer = browser.decide(&page, "allow", None).await;
     assert!(answer.param("code").is_some());
 }
+
+#[tokio::test]
+async fn account_choice_beats_the_browser() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (mut browser, _, account) = member(&fx, "member").await;
+    let request = params(APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, "openid");
+
+    for (choice, browser_asks, expected) in [
+        ("de", "en-US", "Weiter als alice"),
+        ("en", "de-DE", "Continue as alice"),
+        // From a newer server: the browser decides.
+        ("fr", "de-DE", "Weiter als alice"),
+        ("de-x-formal", "en-US", "Weiter als alice"),
+    ] {
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        sqlx::query("UPDATE core.accounts SET language = $2 WHERE id = $1")
+            .bind(account)
+            .bind(choice)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        browser.languages = Some(browser_asks);
+        let page = browser.authorize(&request).await;
+        assert!(page.body.contains(expected), "{choice}: {}", page.body);
+    }
+
+    // The last choice, on a page that speaks to the person.
+    let page = browser.get("/account/security/recovery-codes/offer").await;
+    assert!(page.body.contains("melden Sie sich an"), "{}", page.body);
+
+    // Signed out, the browser decides again.
+    browser.cookie = None;
+    browser.languages = Some("de-DE");
+    let page = browser.get("/login").await;
+    assert!(
+        page.body.contains("Verwende deinen Passkey"),
+        "{}",
+        page.body
+    );
+}

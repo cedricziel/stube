@@ -78,7 +78,7 @@ describe("The share screen of an album", () => {
     ]);
     const dialog = await openShare();
 
-    await fireEvent.click(await within(dialog).findByRole("button", { name: "Remove access" }));
+    await fireEvent.click(await within(dialog).findByRole("button", { name: "Remove access for Sam" }));
 
     expect(
       within(dialog).getByText(
@@ -100,7 +100,7 @@ describe("The share screen of an album", () => {
     const dialog = await openShare();
     const row = (await within(dialog).findByText(name, { selector: ".who" })).closest("li");
     if (!row) throw new Error("no row");
-    await fireEvent.click(within(row).getByRole("button", { name: "Remove access" }));
+    await fireEvent.click(within(row).getByRole("button", { name: `Remove access for ${name}` }));
     return dialog;
   };
 

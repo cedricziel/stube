@@ -11,7 +11,7 @@ use http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue, StatusCode};
 
 use crate::Bundles;
-use crate::manifest::bundle_json;
+use crate::manifest::bundle_info;
 use crate::serve::{NO_CACHE, base_headers};
 
 /// `bundles` are those of the modules enabled on this instance; `build` is the shell's
@@ -31,7 +31,7 @@ async fn entry(State(state): State<Arc<(Bundles, String)>>, Path(id): Path<Strin
     };
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers.insert(CACHE_CONTROL, NO_CACHE);
-    let body = serde_json::json!({ "build": build, "bundle": bundle_json(&id, bundle) });
+    let body = serde_json::json!({ "build": build, "bundle": bundle_info(&id, bundle) });
     (StatusCode::OK, headers, body.to_string()).into_response()
 }
 
@@ -74,7 +74,7 @@ mod tests {
             body,
             serde_json::json!({
                 "build": "sha256:build",
-                "bundle": bundle_json("files", &files()),
+                "bundle": bundle_info("files", &files()),
             })
         );
     }

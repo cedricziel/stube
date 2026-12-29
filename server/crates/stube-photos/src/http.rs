@@ -1550,7 +1550,7 @@ pub(crate) fn item_of(
         id: global_id.to_string(),
         added_by: None,
         is_new: None,
-        taken_local: row.taken_local.to_string(),
+        taken_local: crate::meta::wall_clock_text(row.taken_local),
         w: row.width,
         h: row.height,
         kind: row.kind,

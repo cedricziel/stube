@@ -215,6 +215,8 @@ export function calendarActions(
         rename(calendar);
       },
     },
+    // An owner has one of their own only from a phone or an assistant.
+    ...(calendar.calendar_colour ? colour : []),
     file,
     {
       id: "delete",

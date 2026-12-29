@@ -905,6 +905,18 @@ impl Fixture {
 
     /// A REST call with `token`.
     pub fn rest(&self, token: &str, method: &str, path: &str, body: Option<Value>) -> Reply {
+        self.rest_within(PATIENCE, token, method, path, body)
+    }
+
+    /// [`Self::rest`] for a request that takes a debug build longer than [`PATIENCE`].
+    pub fn rest_within(
+        &self,
+        patience: Duration,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Reply {
         let body = body.map(|body| body.to_string());
         let mut headers = vec![
             ("Authorization".to_owned(), format!("Bearer {token}")),
@@ -913,7 +925,15 @@ impl Fixture {
         if let Some(length) = body.as_ref().map(String::len) {
             headers.push(("Content-Length".to_owned(), length.to_string()));
         }
-        request(&self.addr, method, path, &headers, body.as_deref())
+        let body = body.unwrap_or_default();
+        request_within(
+            patience,
+            &self.addr,
+            method,
+            path,
+            &headers,
+            body.as_bytes(),
+        )
     }
 
     /// A REST call without credentials, as a share-link redemption makes.
@@ -1507,10 +1527,22 @@ pub fn request_bytes(
     headers: &[(String, String)],
     body: &[u8],
 ) -> Reply {
+    request_within(PATIENCE, addr, method, path, headers, body)
+}
+
+/// How long a request waits for the server's next bytes.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+fn request_within(
+    patience: Duration,
+    addr: &str,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+) -> Reply {
     let mut stream = std::net::TcpStream::connect(addr).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
+    stream.set_read_timeout(Some(patience)).unwrap();
     let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
     for (name, value) in headers {
         head.push_str(name);

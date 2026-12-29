@@ -41,6 +41,19 @@ const caught = (promise: Promise<unknown>) =>
   );
 
 describe("createApiClient", () => {
+  it.each([".", ".."])("refuses_%s_as_a_path_value", async (id) => {
+    const { client, sent } = clientOf(
+      () => new Response(null, { status: 204 }),
+    );
+    const error = await caught(
+      client.DELETE("/api/v1/household/join-rules/{id}", {
+        params: { path: { id } },
+      }),
+    );
+    expect(error).toBeInstanceOf(TypeError);
+    expect(sent).toEqual([]);
+  });
+
   it("validation_problem_becomes_problem_error_with_pointer", async () => {
     const { client } = clientOf(
       problem(422, {

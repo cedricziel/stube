@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { uiTexts } from "./texts/index.ts";
   import type { ProblemError } from "@stube/sdk";
   import Button from "./Button.svelte";
   import EmptyState from "./EmptyState.svelte";
   import { presentProblem } from "./problem.ts";
+
+  const t = uiTexts();
 
   let {
     problem,
@@ -16,7 +19,7 @@
     onsignin?: () => void;
   } = $props();
 
-  const presentation = $derived(presentProblem(problem.type));
+  const presentation = $derived(presentProblem(problem.type, t));
   const run = $derived(
     presentation.action?.kind === "signin" ? onsignin : onretry,
   );

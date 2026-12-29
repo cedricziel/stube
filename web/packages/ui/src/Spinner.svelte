@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { uiTexts } from "./texts/index.ts";
   import type { ControlSize } from "./types.ts";
 
+  const t = uiTexts();
+
   let {
-    label = "Loading",
+    label = t.loading,
     size = "md",
   }: {
     /** Its accessible name. Not a live region: announce what finished loading elsewhere. */

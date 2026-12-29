@@ -53,6 +53,7 @@ stube-blobs = { path = ".", features = ["testing"] }
 http-body-util = { workspace = true }
 stube-authz.workspace = true
 stube-identity.workspace = true
+stube-testkit.workspace = true
 tower = { workspace = true, features = ["util"] }
 async-trait = { workspace = true }
 http = { workspace = true }

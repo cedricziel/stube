@@ -1,5 +1,5 @@
 /** How the Files window shows sizes, dates and kinds. */
-import type { IconName } from "@stube/ui";
+import type { IconName, MenuItem } from "@stube/ui";
 import type { FileNode } from "./api.ts";
 
 const UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
@@ -145,6 +145,28 @@ export const nextSort = (
   key === current.sort
     ? { sort: key, descending: !current.descending }
     : { sort: key, descending: false };
+
+/** Each sort, and what the active one says of its direction: ascending, then descending. */
+const SORTS: readonly [SortKey, string, string, string][] = [
+  ["name", "Sort by name", "A to Z", "Z to A"],
+  ["modified", "Sort by date modified", "oldest first", "newest first"],
+  ["size", "Sort by size", "smallest first", "largest first"],
+];
+
+/** The sorts in a menu, for a list too narrow for the heading of each column. */
+export const sortItems = (
+  sort: SortKey,
+  descending: boolean,
+  onsort: (key: SortKey) => void,
+): MenuItem[] =>
+  SORTS.map(([key, label, up, down]) => ({
+    id: `sort-${key}`,
+    label: key === sort ? `${label} (${descending ? down : up})` : label,
+    ...(key === sort ? { icon: "check" as const } : {}),
+    onselect: () => {
+      onsort(key);
+    },
+  }));
 
 /** Breadcrumbs for a trail of folders; every one but the last links to `href`. */
 export const crumbsOf = (

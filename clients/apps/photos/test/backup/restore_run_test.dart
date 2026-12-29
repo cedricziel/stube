@@ -137,6 +137,26 @@ void main() {
     expect(contents.unreadShared, isEmpty);
   });
 
+  test('all_photos_checks_every_shared_album', () async {
+    Future<PhoneContents> read(LibraryAccess access, List<LibraryAlbum> has) =>
+        readPhoneContents(
+          _Sharing(access, albums: has),
+          sharedAlbums: everySharedAlbum,
+          includeVideos: true,
+        );
+
+    final all = await read(LibraryAccess.full, [trip]);
+    expect(all.covered, {'p1', 'p9', 's1'});
+    expect(all.unreadShared, isEmpty);
+
+    final none = await read(LibraryAccess.full, []);
+    expect(none.unreadShared, isEmpty, reason: 'nothing to wait for');
+
+    final limited = await read(LibraryAccess.limited, []);
+    expect(limited.covered, {'p1', 'p9'});
+    expect(limited.unreadShared, everySharedAlbum);
+  });
+
   test('without_access_nothing_is_said_to_be_missing', () async {
     await expectLater(
       readPhoneContents(_Library(LibraryAccess.denied), includeVideos: true),

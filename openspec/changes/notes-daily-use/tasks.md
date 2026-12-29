@@ -25,9 +25,9 @@ Requires: notes-daily-use group 1
 
 Requires: notes-daily-use group 2
 
-- [ ] 5.1 Change one sign in the source; prove with `web/test/note-tick.test.ts` `only_the_sign_changes`, `line_endings_stay` and `a_checkbox_in_a_code_block_is_none`.
-- [ ] 5.2 Save it for the version that was read; prove with `a_tick_is_saved_in_place`, `a_line_added_meanwhile_stays`, `a_line_that_is_gone_writes_nothing`, `quick_ticks_make_one_version`, `a_lost_answer_makes_no_second_version`, `a_viewer_cannot_tick` and `without_access_the_tick_goes_back`.
-- [ ] 5.3 Try it with two sessions and the assistant path on one household; prove with `server/crates/stube/tests/files_notes.rs` `a_tick_and_files_replace_keep_each_others_change`.
+- [x] 5.1 Change one sign in the source; prove with `web/test/note-tick.test.ts` `only_the_sign_changes`, `line_endings_stay` and `a_checkbox_in_a_code_block_is_none`.
+- [x] 5.2 Save it for the version that was read; prove with `a_tick_is_saved_in_place`, `a_line_added_meanwhile_stays`, `a_line_that_is_gone_writes_nothing`, `quick_ticks_make_one_version`, `a_lost_answer_makes_no_second_version`, `a_viewer_cannot_tick` and `without_access_the_tick_goes_back`.
+- [x] 5.3 Try it with two sessions and the assistant path on one household; prove with `server/crates/stube/tests/files_notes.rs` `a_tick_and_files_replace_keep_each_others_change`.
 
 ## 6. Leaving saves an existing note (scope `files`)
 

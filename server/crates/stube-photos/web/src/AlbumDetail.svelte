@@ -494,6 +494,7 @@
             bind:open={adding}
             bind:staged
             {api}
+            locale={ctx.session.locale}
             {signal}
             id={target}
             title={name}

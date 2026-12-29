@@ -210,6 +210,7 @@ test("says what is wrong at the field and keeps the draft", async () => {
     { status: 400, headers: { "Content-Type": "application/problem+json" } },
   );
   const { fake, view, type, save, value } = await open(refusal, 507);
+  await type("Starts at", "09:00");
   await type("Ends at", "08:00");
   await save();
   const title = view.getByLabelText("Title");

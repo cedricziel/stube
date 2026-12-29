@@ -16,6 +16,7 @@ axum = { workspace = true, default-features = false, features = ["json"] }
 bytes = { workspace = true }
 futures-util = { workspace = true, default-features = false, features = ["std"] }
 http = { workspace = true }
+jsonschema = { workspace = true, default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 stube-authz.workspace = true

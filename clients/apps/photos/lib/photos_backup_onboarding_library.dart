@@ -172,7 +172,11 @@ final class PhotosBackupOnboardingLibrary {
     final census = await _censusFor(scope);
     _requireCurrent(scope);
     final albums = request.albums;
-    final shared = request.sharedAlbums;
+    final shared = albums != null
+        ? request.sharedAlbums
+        : _source is SharedAlbumSource
+        ? everySharedAlbum
+        : null;
     final picked = albums == null
         ? null
         : await assetsOfAlbums(_source, albums);

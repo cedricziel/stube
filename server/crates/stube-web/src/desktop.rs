@@ -12,14 +12,20 @@ use http::{HeaderName, HeaderValue, Method, StatusCode};
 use serde_json::{Map, Value};
 use stube_db::ModuleTxSource;
 use stube_sdk::http::Json;
-use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
+use stube_sdk::openapi::openapi::request_body::RequestBodyBuilder;
+use stube_sdk::openapi::openapi::response::Response as ApiResponse;
+use stube_sdk::openapi::openapi::schema::{
+    ArrayBuilder, ObjectBuilder, OneOfBuilder, Schema, SchemaType, Type,
+};
+use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::{
     AccountId, CoreProblem, ETag, FieldError, HouseholdId, IfMatch, ModuleCtx, Principal, Problem,
     RouteMeta, RouteSpec, ScopeLevel,
 };
 
-use crate::manifest::{ManifestHandle, ManifestServices, household_user};
+use crate::manifest::{ManifestHandle, ManifestServices, household_user, versioned};
 
 /// The desktop's path under `/api/v1`.
 const PATH: &str = "/ui/desktop";
@@ -64,20 +70,40 @@ const MOTIONS: [&str; 2] = ["system", "reduced"];
 /// holds.
 #[must_use]
 pub fn routes(handle: &ManifestHandle) -> Vec<RouteSpec> {
-    let operation = |id: &str| {
-        OperationBuilder::new()
-            .operation_id(Some(id))
-            .tag("web")
+    let operation = |id: &str| OperationBuilder::new().operation_id(Some(id)).tag("web");
+    let content = || Content::new(Some(Ref::from_schema_name("UiDesktop")));
+    let mut if_match = Parameter::new("If-Match");
+    if_match.parameter_in = ParameterIn::Header;
+    if_match.required = Required::False;
+    if_match.description =
+        Some("The `ETag` of the desktop to replace; without it any version is replaced".to_owned());
+    if_match.schema = Some(
+        ObjectBuilder::new()
+            .schema_type(Type::String)
             .build()
-    };
+            .into(),
+    );
     vec![
         RouteSpec::new(
             1,
             Method::GET,
             PATH,
             get(read).layer(Extension(handle.clone())),
-            operation("getUiDesktop"),
+            operation("getUiDesktop")
+                .response(
+                    "200",
+                    versioned(
+                        ApiResponse::builder()
+                            .description(
+                                "The caller's desktop; the default one, not stored yet, has no `ETag`",
+                            )
+                            .content("application/json", content())
+                            .build(),
+                    ),
+                )
+                .build(),
         )
+        .with_components(components())
         .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::ExtraOnly)),
         // `Replay` idempotency is the default for `PUT`.
         RouteSpec::new(
@@ -85,14 +111,129 @@ pub fn routes(handle: &ManifestHandle) -> Vec<RouteSpec> {
             Method::PUT,
             PATH,
             put(replace).layer(Extension(handle.clone())),
-            operation("putUiDesktop"),
+            operation("putUiDesktop")
+                .parameter(if_match)
+                .request_body(Some(
+                    RequestBodyBuilder::new()
+                        .content("application/json", content())
+                        .required(Some(Required::True))
+                        .build(),
+                ))
+                .response("204", versioned(ApiResponse::new("The desktop is stored")))
+                .build(),
         )
+        .with_components(components())
         .with_meta(
             RouteMeta::rest(&Method::PUT)
                 .with_scope(ScopeLevel::ExtraOnly)
                 .with_body_limit(MAX_BYTES),
         ),
     ]
+}
+
+/// The `OpenAPI` components of the desktop: the shape [`validate`] accepts.
+fn components() -> Components {
+    let mut components = Components::new();
+    for (name, schema) in [
+        (
+            "UiDesktop",
+            object([
+                ("v", integer(1, 1)),
+                ("windows", array_of(reference("UiDesktopWindow"))),
+                ("order", array_of(text())),
+                ("focused", nullable_text()),
+                ("dock", reference("UiDesktopDock")),
+                ("preferences", reference("UiDesktopPreferences")),
+            ]),
+        ),
+        (
+            "UiDesktopWindow",
+            object([
+                ("id", text()),
+                ("app", text()),
+                ("route", text()),
+                ("x", integer(-MAX_PX, MAX_PX)),
+                ("y", integer(-MAX_PX, MAX_PX)),
+                ("w", integer(0, MAX_PX)),
+                ("h", integer(0, MAX_PX)),
+                ("state", reference("UiDesktopWindowState")),
+                (
+                    "snap",
+                    OneOfBuilder::new()
+                        .item(ObjectBuilder::new().schema_type(Type::Null))
+                        .item(reference("UiDesktopSnap"))
+                        .into(),
+                ),
+            ]),
+        ),
+        (
+            "UiDesktopDock",
+            object([
+                ("pinned", array_of(text())),
+                ("position", reference("UiDesktopDockPosition")),
+            ]),
+        ),
+        (
+            "UiDesktopPreferences",
+            object([
+                ("theme", reference("UiDesktopTheme")),
+                ("contrast", reference("UiDesktopContrast")),
+                ("motion", reference("UiDesktopMotion")),
+            ]),
+        ),
+        ("UiDesktopWindowState", one_of(&STATES)),
+        ("UiDesktopSnap", one_of(&SNAPS)),
+        ("UiDesktopDockPosition", one_of(&POSITIONS)),
+        ("UiDesktopTheme", one_of(&THEMES)),
+        ("UiDesktopContrast", one_of(&CONTRASTS)),
+        ("UiDesktopMotion", one_of(&MOTIONS)),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    components
+}
+
+/// An object that has each of `members`.
+fn object<const N: usize>(members: [(&str, RefOr<Schema>); N]) -> RefOr<Schema> {
+    members
+        .into_iter()
+        .fold(ObjectBuilder::new(), |object, (name, schema)| {
+            object.property(name, schema).required(name)
+        })
+        .into()
+}
+
+fn array_of(item: RefOr<Schema>) -> RefOr<Schema> {
+    ArrayBuilder::new().items(item).into()
+}
+
+fn text() -> RefOr<Schema> {
+    ObjectBuilder::new().schema_type(Type::String).into()
+}
+
+fn one_of(allowed: &[&str]) -> RefOr<Schema> {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(allowed.iter().copied()))
+        .into()
+}
+
+fn nullable_text() -> RefOr<Schema> {
+    ObjectBuilder::new()
+        .schema_type(SchemaType::from_iter([Type::String, Type::Null]))
+        .into()
+}
+
+fn reference(name: &str) -> RefOr<Schema> {
+    Ref::from_schema_name(name).into()
+}
+
+fn integer(min: i64, max: i64) -> RefOr<Schema> {
+    ObjectBuilder::new()
+        .schema_type(Type::Integer)
+        .minimum(Some(min))
+        .maximum(Some(max))
+        .into()
 }
 
 /// The stored desktop with its version as the `ETag`, or the default one

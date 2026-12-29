@@ -116,6 +116,91 @@ test("gives a calendar a colour for this person alone", async () => {
   expect(fake.bodies).toEqual([{ colour: "green" }]);
 });
 
+/** Opens the colour that one person has for a calendar. */
+async function ownColour(view: View, name: string) {
+  await fireEvent.click(await view.findByRole("button", { name: `More for ${name}` }));
+  await fireEvent.click(
+    await view.findByRole("menuitem", { name: "Change colour for you" }),
+  );
+  const dialog = within(await view.findByRole("dialog"));
+  return {
+    chosen: () =>
+      dialog
+        .getAllByRole("radio")
+        .filter((radio) => (radio as HTMLInputElement).checked)
+        .map((radio) => (radio as HTMLInputElement).labels?.[0]?.textContent.trim()),
+    choose: (name: string) => fireEvent.click(dialog.getByRole("radio", { name })),
+    save: async () => {
+      await fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+      await waitFor(() => {
+        expect(view.queryByRole("dialog")).toBeNull();
+      });
+    },
+  };
+}
+
+/** Waits until the list has a calendar in this colour. */
+const listedIn = (view: View, name: string, colour: string) =>
+  waitFor(() => {
+    const row = view.getByRole("checkbox", { name }).closest("[data-calendar]");
+    expect(row?.innerHTML).toContain(`var(--swatch-${colour})`);
+  });
+
+test("goes back to the calendar's own colour", async () => {
+  const fake = household();
+  const view = fake.open();
+  let dialog = await ownColour(view, "School");
+  expect(dialog.chosen()).toEqual(["Calendar’s own (Pink)"]);
+  await dialog.choose("Green");
+  await dialog.save();
+  await listedIn(view, "School", "green");
+  dialog = await ownColour(view, "School");
+  expect(dialog.chosen()).toEqual(["Green"]);
+  await dialog.choose("Calendar’s own (Pink)");
+  await dialog.save();
+  await listedIn(view, "School", "pink");
+  expect(fake.bodies).toEqual([{ colour: "green" }, { colour: null }]);
+
+  // From here on it follows its owner.
+  fake.calendars = fake.calendars.map((one) =>
+    one.id === school ? { ...one, colour: "orange" } : one,
+  );
+  await action(view, "Refresh");
+  await listedIn(view, "School", "orange");
+  dialog = await ownColour(view, "School");
+  expect(dialog.chosen()).toEqual(["Calendar’s own (Orange)"]);
+});
+
+test("Save without a change keeps the calendar's own colour", async () => {
+  const fake = household();
+  const view = fake.open();
+  await (await ownColour(view, "Household")).save();
+  expect(fake.bodies).toEqual([{ colour: null }]);
+});
+
+test("the owner undoes a colour that the phone chose", async () => {
+  const fake = household();
+  fake.calendars = fake.calendars.map((one) =>
+    one.id === club
+      ? { ...one, colour: "green", calendar_colour: "red" }
+      : one,
+  );
+  const view = fake.open();
+  await fireEvent.click(await view.findByRole("button", { name: "More for Club" }));
+  await fireEvent.click(
+    await view.findByRole("menuitem", { name: "Rename or change colour" }),
+  );
+  // This one is for everyone, so it starts with what everyone sees.
+  const everyone = within(await view.findByRole("dialog"));
+  expect(everyone.getByRole<HTMLInputElement>("radio", { name: "Red" }).checked).toBe(true);
+  await fireEvent.click(everyone.getByRole("button", { name: "Cancel" }));
+  const dialog = await ownColour(view, "Club");
+  expect(dialog.chosen()).toEqual(["Green"]);
+  await dialog.choose("Calendar’s own (Red)");
+  await dialog.save();
+  expect(fake.bodies).toEqual([{ colour: null }]);
+});
+
 test("an older server keeps no colour for one person", async () => {
   const fake = household();
   fake.older = true;

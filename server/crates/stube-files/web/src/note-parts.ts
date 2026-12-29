@@ -13,3 +13,16 @@ export function holdsPicture(parts: readonly NotePart[]): boolean {
     return "parts" in part && holdsPicture(part.parts);
   });
 }
+
+/** What a list item says, without the lists in it: the name of its checkbox. */
+export function itemWords(parts: readonly NotePart[]): string {
+  const words = (part: NotePart): string => {
+    if (part.is === "text" || part.is === "code") return part.text;
+    if (part.is === "tag") return `#${part.tag}`;
+    if (part.is === "note") return part.link.text ?? part.link.name;
+    if (part.is === "picture") return part.words;
+    if (part.is === "br") return " ";
+    return "parts" in part && !/^[ou]l$/.test(part.is) ? part.parts.map(words).join("") : "";
+  };
+  return parts.map(words).join(" ").replace(/\s+/g, " ").trim() || "Checkbox";
+}

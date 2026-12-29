@@ -12,4 +12,14 @@ describe("IconButton props", () => {
     const unknown: IconButtonProps = { label: "Close", icon: "x-mark" };
     expectTypeOf([props, unknown]).toBeArray();
   });
+
+  it("a_handler_that_the_tooltip_would_replace_is_refused", () => {
+    const props: IconButtonProps = {
+      label: "Close",
+      icon: "close",
+      // @ts-expect-error: the tooltip opens on focus itself
+      onfocus: () => undefined,
+    };
+    expectTypeOf(props).toBeObject();
+  });
 });

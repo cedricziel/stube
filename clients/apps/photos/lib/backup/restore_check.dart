@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'backup_ledger.dart';
+import 'library_source.dart' show namesSharedAlbum;
 
 /// How far before the backup a file is still checked: the backup takes time, and it costs
 /// only a few more questions.
@@ -326,7 +327,7 @@ final class RestoreCheck {
         heldUpBy.addAll(
           (jsonDecode(row.sharedAlbumIds!) as List<Object?>)
               .whereType<String>()
-              .where(contents.unreadShared.contains),
+              .where((id) => namesSharedAlbum(contents.unreadShared, id)),
         );
         continue;
       }

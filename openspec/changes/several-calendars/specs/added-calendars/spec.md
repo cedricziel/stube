@@ -78,6 +78,11 @@ on every device. Nobody else SHALL learn of it.
 - **WHEN** A picks red for B's shared calendar, and for Household
 - **THEN** A sees red on web, in Hub and on the phone, B sees the colours from before, and removing the choice brings the calendar's colour back
 
+#### Scenario: Back to the calendar's colour
+
+- **WHEN** A has a colour of their own for B's shared calendar, chooses **Calendar's own** on the page, and B gives the calendar another colour
+- **THEN** A sees B's new colour, and `calendar_colour` is in A's lists only while A had the choice, and never in B's
+
 #### Scenario: Hidden
 
 - **WHEN** a member hides a calendar through `PATCH /calendars/{id}/display` or `calendar_set_display`

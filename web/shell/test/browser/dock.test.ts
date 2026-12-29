@@ -134,9 +134,9 @@ describe("dock", () => {
     flushSync();
     const active = () =>
       [...document.querySelectorAll(".item.active button")].map((b) =>
-        b.getAttribute("title"),
+        b.getAttribute("aria-label"),
       );
-    expect(active()).toEqual(["Notes"]);
+    expect(active()).toEqual(["Notes, 1 window"]);
   });
 
   it("shows_badge_and_running_state_in_the_label", () => {

@@ -208,6 +208,26 @@ export function rangeFormat(locale: string) {
   return (from: string, to: string) => format.formatRange(utc(from), utc(to));
 }
 
+/** The days in view for a narrow window. The year is there when it is not the one of today. */
+export function shortRange(locale: string, today: string) {
+  const year = (day: string) => day.slice(0, 4);
+  return (from: string, to: string) => {
+    const near = [from, to].some((day) => year(day) === year(today));
+    const options: Intl.DateTimeFormatOptions = {
+      ...(from === to ? { weekday: "short" } : {}),
+      day: "numeric",
+      month: "short",
+      ...(near ? {} : { year: "numeric" }),
+      timeZone: "UTC",
+    };
+    const format = new Intl.DateTimeFormat(locale, options);
+    // A range over New Year would name both years.
+    return near && year(from) !== year(to)
+      ? `${format.format(utc(from))} – ${format.format(utc(to))}`
+      : format.formatRange(utc(from), utc(to));
+  };
+}
+
 /**
  * A day with today and the number of its events, for the name of a button. When events are
  * missing, neither a number nor an empty day is a fact.

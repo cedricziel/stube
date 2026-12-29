@@ -36,7 +36,7 @@ async function openMarch(page: Page) {
     name: months < 0 ? "Previous month" : "Next month",
   });
   for (let n = 0; n < Math.abs(months); n++) await button.click();
-  await page.getByRole("heading", { name: "March 2027" }).first().waitFor();
+  await page.getByRole("heading", { name: "Mar 2027" }).first().waitFor();
 }
 
 test.skipIf(
