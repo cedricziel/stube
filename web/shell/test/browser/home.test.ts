@@ -241,18 +241,6 @@ describe("Home", () => {
       const line = parseFloat(
         getComputedStyle(name ?? document.body).lineHeight,
       );
-      const range = document.createRange();
-      range.selectNodeContents(name ?? document.body);
-      console.log(
-        "NAME",
-        width,
-        range.getBoundingClientRect().width,
-        name?.getBoundingClientRect().width,
-        name?.closest("li")?.getBoundingClientRect().width,
-        getComputedStyle(name ?? document.body).fontSize,
-        line,
-        name?.getBoundingClientRect().height,
-      );
       expect(name?.getBoundingClientRect().height).toBeLessThanOrEqual(line);
     },
   );
