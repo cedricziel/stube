@@ -7,6 +7,10 @@ description: Route a new Stube capability to the right shape before writing code
 
 `openspec/config.yaml` is the constitution, `docs/implementation-playbook.md` is the PR loop, and `docs/mvp-reconciliation.md` is binding where changes overlap. This skill only routes you to the right path and says what that path must produce. The specialist skills hold the detail: `stube-module`, `stube-core-extension`, `stube-ui`, `ui-components`, `verify`.
 
+## Compatibility
+
+When protocol behavior changes, update [the matrix](../../../docs/compatibility.yaml). Run `cd website && npm ci && npm run compatibility && npm test && npm run build`. Never hand-edit the generated guide. Use U for unverified operations and Fixture only for a linked request replay. For Verified, Partial or Failed include an evidence mapping with Stube build, client version, os, date (YYYY-MM-DD) and public https url. Record synthetic steps, device or simulator, results, limitations and workarounds there.
+
 ## Core workflow coverage
 
 For a core household or administration task, identify the API operation, MCP tool or resource, web entry point and in-app entry point. Follow the [roadmap](../../../docs/roadmap.md) completion criteria. Split delivery across small PRs and keep missing paths visible in the owning issue. Test an authorized result across clients, denied access and safe retries. Preserve local permission prompts and privileged approvals.

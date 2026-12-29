@@ -1,0 +1,139 @@
+standards:
+  - name: WebDAV (RFC 4918)
+    scope: Read, write and lock files
+    status: Implemented
+    test: server/crates/stube-files/tests/locks.rs
+  - name: CalDAV (RFC 4791)
+    scope: Calendar events
+    status: Implemented
+    test: server/crates/stube/tests/calendar.rs
+  - name: CardDAV (RFC 6352)
+    scope: Address books with vCard 3.0
+    status: Implemented
+    test: server/crates/stube/tests/contacts.rs
+  - name: iCalendar (RFC 5545)
+    scope: Import events from ICS files
+    status: Implemented
+    test: server/crates/stube/tests/calendar_import.rs
+  - name: XMP
+    scope: Photo metadata sidecars
+    status: Implemented
+    test: server/crates/stube/tests/photos_sidecar_writers.rs
+  - name: CalDAV VTODO (RFC 5545)
+    scope: Task lists
+    status: Planned
+  - name: iCalendar subscriptions
+    scope: Refresh a remote ICS feed
+    status: Planned
+  - name: WebDAV Sync (RFC 6578)
+    scope: Fetch only changed entries
+    status: Planned
+  - name: iTIP and iMIP (RFC 5546 and 6047)
+    scope: Email invitations and replies
+    status: Planned
+  - name: CalDAV Scheduling (RFC 6638)
+    scope: Invitations and availability
+    status: Planned
+  - name: OpenSubsonic
+    scope: Music playback
+    status: Planned
+  - name: OAuth device grant (RFC 8628)
+    scope: Approve TV sign-in by phone
+    status: Planned
+  - name: SMB 3.x
+    scope: Mount a network folder
+    status: Planned
+  - name: WOPI
+    scope: Save edits from an office suite
+    status: Planned
+  - name: XMP, IPTC and EXIF
+    scope: Preserve metadata on photo export
+    status: Planned
+  - name: DNS-SD and mDNS (RFC 6763 and 6762)
+    scope: Find a server on the home network
+    status: Planned
+
+# Discover, sign in, read, write, delta sync, conflicts, revoke.
+clients:
+  - app: Apple Calendar
+    workflow: CalDAV events
+    results: [U, U, U, U, U, U, U]
+  - app: Apple Contacts
+    workflow: CardDAV, vCard 3.0
+    results: [U, U, U, U, U, U, U]
+  - app: Apple Reminders
+    workflow: CalDAV VTODO
+    results: [U, U, U, U, U, U, U]
+  - app: Thunderbird
+    workflow: CalDAV events
+    results: [U, U, U, U, U, U, U]
+  - app: Thunderbird
+    workflow: CardDAV contacts
+    results: [U, U, U, U, U, U, U]
+  - app: Thunderbird
+    workflow: CalDAV VTODO
+    results: [U, U, U, U, U, U, U]
+  - app: DAVx⁵ on Android
+    workflow: CalDAV events
+    results: [U, U, U, U, U, U, U]
+  - app: DAVx⁵ on Android
+    workflow: CardDAV contacts
+    results: [U, U, U, U, U, U, U]
+  - app: DAVx⁵ + Tasks.org
+    workflow: CalDAV VTODO
+    results: [U, U, U, U, U, U, U]
+  - app: Stube Calendar
+    workflow: Public HTTPS ICS feed
+    results: [—, —, U, —, —, —, —]
+  - app: Gmail / Google Calendar
+    workflow: iTIP over iMIP, invite and RSVP
+    results: [—, —, U, U, —, —, —]
+  - app: Outlook
+    workflow: iTIP over iMIP, invite and RSVP
+    results: [—, —, U, U, —, —, —]
+  - app: Finder
+    workflow: WebDAV files
+    results: [U, U, U, Fixture, U, U, U]
+    test: server/crates/stube-files/tests/locks.rs#finder_transcript_round_trip
+  - app: Windows Explorer
+    workflow: WebDAV files
+    results: [U, U, U, Fixture, U, U, U]
+    test: server/crates/stube-files/tests/locks.rs#windows_transcript_round_trip
+  - app: GNOME Files / GVfs
+    workflow: WebDAV files
+    results: [U, U, U, Fixture, U, U, U]
+    test: server/crates/stube-files/tests/locks.rs#gvfs_transcript_round_trip
+  - app: KDE Dolphin
+    workflow: WebDAV files
+    results: [U, U, U, U, U, U, U]
+  - app: rclone
+    workflow: WebDAV files
+    results: [—, U, U, Fixture, U, U, U]
+    test: server/crates/stube-files/tests/locks.rs#rclone_transcript_round_trip
+  - app: Cyberduck
+    workflow: WebDAV files
+    results: [U, U, U, U, U, U, U]
+  - app: Finder
+    workflow: SMB 3.x folder mount
+    results: [U, U, U, U, —, U, U]
+  - app: Windows Explorer
+    workflow: SMB 3.x folder mount
+    results: [U, U, U, U, —, U, U]
+  - app: Collabora Online
+    workflow: WOPI spreadsheet editing
+    results: [U, U, U, U, —, U, U]
+  - app: LibreOffice Calc
+    workflow: Local ODS round trip
+    results: [—, —, U, U, —, —, —]
+  - app: Amperfy
+    workflow: OpenSubsonic playback
+    results: [—, U, U, —, —, —, U]
+  - app: Stube TV on Apple TV
+    workflow: OAuth device grant
+    results: [—, U, —, —, —, —, U]
+  - app: digiKam
+    workflow: Read exported XMP, IPTC and EXIF
+    results: [—, —, U, —, —, —, —]
+  - app: Stube Hub on iPhone
+    workflow: DNS-SD and mDNS to HTTPS sign-in
+    results: [U, U, —, —, —, —, U]
