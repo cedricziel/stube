@@ -134,6 +134,7 @@ A screen never forks `Table` to change one behaviour; it passes a variant or a c
 | Empty, loading, offline, failed | `EmptyState`, `Spinner`, `ProblemView` (Flutter: the `Stube*` states) |
 | Destructive confirmation | `Dialog` with a typed name where the action is irreversible |
 | Module settings | `SchemaForm` from the module's `SettingsSchema` |
+| The actions of one item | `itemMenu` on the list and `Menu` with `at`; one function lists the actions for the toolbar and the menu, without what the person may not do, removing last (`item-menus`) |
 | Bulk actions over a selection | `Toolbar` + selection state from the collection |
 
 ## Anti-patterns

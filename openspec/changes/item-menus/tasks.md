@@ -1,0 +1,42 @@
+# Tasks
+
+Each group is one pull request or a short stack, each under about 500 changed lines. Each task names the test that fails first.
+
+## 1. The shared helper, and Photos on it (scope `photos`)
+
+A member does with a photo, or with all selected photos, what the bar offers.
+
+- [x] 1.1 `itemMenu` in `@stube/ui`; prove with `web/packages/ui/test/browser/item-menu.test.ts`, with mouse, keyboard and real touch input in a shadow root.
+- [x] 1.2 `Menu` walks its actions inside a shadow root; prove with `walks_its_actions_with_the_arrow_keys_inside_a_shadow_root`.
+- [x] 1.3 One list for the bar and the menu, **Select**, and the menu in a selection; prove with `server/crates/stube-photos/web/tests/browser/item-menu.browser.test.ts`.
+- [x] 1.4 Update the `stube-ui` and `ui-components` skills and amend `photos-web-grid`.
+
+## 2. Albums, Contacts, Tasks and Music (scopes `photos`, `server`, `music`)
+
+Requires: item-menus group 1
+
+- [ ] 2.1 The menu of an album in Photos; prove with a browser test for its owner and for a person it is shared with.
+- [ ] 2.2 The menus of a person and an address book; prove with browser tests for mouse, keyboard and touch, and for a person who may only look.
+- [ ] 2.3 The menus of a task and a list; prove as in 2.2.
+- [ ] 2.4 The menus of a track, an album and an artist; prove as in 2.2.
+
+## 3. Files and notes (scope `files`)
+
+Requires: item-menus group 1
+
+- [ ] 3.1 The menu of a file, folder and note, alone and in a selection, with press and hold still selecting; prove with browser tests.
+- [ ] 3.2 The menus of a shared folder, a version and an item in the trash; prove with browser tests, with a person who may only look.
+
+## 4. Calendar (scope `server`)
+
+Requires: item-menus group 1
+
+- [ ] 4.1 The menus of an event, an empty time and a calendar in the list; prove with browser tests, with a person who may only look.
+
+## 5. The Photos app and Hub (scope `app-photos`)
+
+Requires: item-menus group 2
+
+- [ ] 5.1 One menu in `stube_ui`, on photos and albums; prove with widget tests for right click, keyboard and named actions.
+- [ ] 5.2 Press and hold in Hub's web view on a phone opens the web menu and no system menu; record what was checked in the pull request.
+- [ ] 5.3 Update the user guides, run the focused checks and the `verify` skill, and pass every applicable required CI check.
