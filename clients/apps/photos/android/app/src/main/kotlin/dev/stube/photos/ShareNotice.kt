@@ -63,10 +63,10 @@ object ShareNotice {
             Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setContentTitle("A share needs you")
-                .setContentText("Some of it did not finish. Retry or discard it in Imports.")
+                .setContentText("Some of it did not finish. Retry or discard it in Shared photos.")
                 .setStyle(
                     Notification.BigTextStyle()
-                        .bigText("Some of it did not finish. Retry or discard it in Imports."),
+                        .bigText("Some of it did not finish. Retry or discard it in Shared photos."),
                 )
                 .setContentIntent(
                     PendingIntent.getActivity(context, ID, open, PendingIntent.FLAG_IMMUTABLE),

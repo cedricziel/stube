@@ -74,7 +74,7 @@ final class ImportTrayReading {
   String get detail => switch (kind) {
     ImportTrayKind.needsPerson =>
       '${reason == _cleanup ? "Couldn't remove temporary copies." : ImportRowWords.pause(reason, byItself: kind == ImportTrayKind.waiting)} '
-          'Tap to open Imports.',
+          'Tap to open Shared photos.',
     ImportTrayKind.running => [
       '$added of $total added',
       if (leftOut > 0) '$leftOut left out',
@@ -273,7 +273,7 @@ class ImportTrayRow extends StatelessWidget {
           if (reading != null)
             Semantics(
               button: true,
-              onTapHint: 'Opens Imports',
+              onTapHint: 'Opens Shared photos',
               child: InkWell(
                 key: const ValueKey('import-tray-row'),
                 onTap: onOpen,

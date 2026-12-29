@@ -59,7 +59,7 @@ abstract final class ImportReasons {
     'household_mismatch': _otherAccount,
     'cancelled': ImportReason('This share was cancelled.', byItself: false),
     'batch_unknown': ImportReason(
-      'This share is no longer in Imports.',
+      'This share is no longer in Shared photos.',
       byItself: false,
     ),
     // A wait an item was parked with after a failed request.

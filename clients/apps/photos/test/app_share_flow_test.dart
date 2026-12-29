@@ -3439,7 +3439,7 @@ void main() {
         shareFailureWords(confirmed: true),
         isNot(contains('Nothing was sent')),
       );
-      expect(shareFailureWords(confirmed: true), contains('Imports'));
+      expect(shareFailureWords(confirmed: true), contains('Shared photos'));
     });
 
     testWidgets(
