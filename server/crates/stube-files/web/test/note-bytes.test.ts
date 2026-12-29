@@ -1,7 +1,7 @@
 import { history, insertNewline, redo, undo } from "@codemirror/commands";
 import type { Transaction } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import { placeOf, sourceOf, stateOf } from "../src/write/bytes.ts";
+import { placeOf, sourceOf, stateOf, towards } from "../src/write/bytes.ts";
 
 /** Notes that an editor with a format of its own would change. */
 const AWKWARD: Record<string, string> = {
@@ -103,5 +103,33 @@ describe("The bytes of a note", () => {
   it("a_new_line_ends_like_the_others", () => {
     const state = stateOf("a\r\nb\r\nc\nd", []);
     expect(sourceOf(state.update({ changes: { from: 1, insert: "\n" } }).state)).toBe("a\r\n\r\nb\r\nc\nd");
+  });
+});
+
+describe("Text from elsewhere", () => {
+  it("leaves_the_cursor_in_its_words_and_undo_to_the_person", () => {
+    let state = stateOf("# List\r\n\r\nMilk\r\nBread\r\n", [history()]);
+    const dispatch = (one: Transaction): void => {
+      state = one.state;
+    };
+    const at = state.doc.toString().indexOf("Bread") + 5;
+    dispatch(state.update({ changes: { from: at, insert: "s" }, selection: { anchor: at + 1 }, userEvent: "input.type" }));
+    const change = towards(state, "# List for Friday\r\n\r\nMilk\r\nBreads\r\n");
+    expect(change).toBeDefined();
+    dispatch(state.update(change ?? {}));
+    expect(sourceOf(state)).toBe("# List for Friday\r\n\r\nMilk\r\nBreads\r\n");
+    expect(state.doc.sliceString(0, state.selection.main.head).endsWith("Breads")).toBe(true);
+    undo({ state, dispatch });
+    expect(sourceOf(state)).toBe("# List for Friday\r\n\r\nMilk\r\nBread\r\n");
+  });
+
+  it("is_exact_or_refused", () => {
+    const all = Object.values(AWKWARD);
+    for (const from of all)
+      for (const to of all) {
+        const state = stateOf(from, [history()]);
+        const change = towards(state, to);
+        if (change) expect(sourceOf(state.update(change).state)).toBe(to);
+      }
   });
 });

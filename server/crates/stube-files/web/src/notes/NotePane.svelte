@@ -19,13 +19,13 @@
   import { goToHeading } from "../note-heading.ts";
   import { aboveKeyboard } from "../write/keyboard.ts";
   import { readNote as parse } from "../note-read.ts";
-  import { type Base, readNote, saveCopy } from "../note-save.ts";
-  import { Ticks, exact } from "../note-tick.ts";
+  import { type Base, exact, readNote, saveCopy } from "../note-save.ts";
+  import { Ticks } from "../note-tick.ts";
   import { type NotePart, holdsPicture } from "../note-parts.ts";
   import NoteView from "../NoteView.svelte";
   import { type Entry, listNotes } from "./api.ts";
   import type { NoteLink } from "../note-marks.ts";
-  import type { Desk } from "./desk.ts";
+  import { type Desk, join } from "./desk.ts";
   import LinkedFrom from "./LinkedFrom.svelte";
   import { firstLine, nameOf } from "./names.ts";
   import { Pace } from "./pace.ts";
@@ -453,6 +453,12 @@
       onsaved();
       return false;
     }
+    const next = written.base;
+    if (from && !other && next?.text !== undefined && next.text !== sent) {
+      await receive(next, next.text, sent);
+      if (!quiet || gone) onsaved();
+      return !changed;
+    }
     // After somebody else's change, this pane goes on with the separate note.
     base =
       written.base ?? (other ? undefined : base && { ...base, text: sent });
@@ -475,6 +481,36 @@
     // Somebody who left does not want to be taken back. The list finds a quiet save by itself.
     if (!quiet || gone || other) onsaved(gone ? undefined : other);
     return true;
+  }
+
+  /** The person knows that somebody else writes here too. */
+  let told = false;
+  /** The file has `both` now: what was sent, and what somebody else changed. */
+  async function receive(next: NonNullable<typeof base>, both: string, sent: string): Promise<void> {
+    if (gone) return;
+    let mine = text;
+    let shown = mine === sent ? both : await join(sent, mine, both);
+    // More may have been typed while the texts were joined.
+    while (mine !== text) {
+      mine = text;
+      shown = await join(sent, mine, both);
+    }
+    if (shown === undefined) {
+      // Typed next to their change. The next save finds that out, and keeps both.
+      if (base) base = { ...base, text: sent };
+      follow(sent);
+      pace.typed();
+      return;
+    }
+    base = next;
+    text = shown;
+    own = shown !== both;
+    follow(both);
+    if (own) pace.typed();
+    said = "Saved";
+    // Two people who write at the same time add something to each other all the time.
+    if (!told) ctx.toast(`Changes somebody else made in ${title} were added.`);
+    told = true;
   }
 
   async function keepCopy(): Promise<void> {

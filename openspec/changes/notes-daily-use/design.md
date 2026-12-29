@@ -76,6 +76,7 @@ In Files it saves when leaving and not while typing. Versions count toward stora
 - A save without an answer is sent again after 5, 10, 20 and then every 30 seconds, with the next pause in typing, and when the browser is online again. It keeps its `Idempotency-Key`, so a lost answer makes no second file. A refusal is said once and is not repeated by itself.
 - A new note has no file while the cursor is in its first line, because that line gives the name. No "Untitled" file appears.
 - A save while writing does not read the notebook again. The look every 30 seconds does.
+- Text from another device replaces only what differs. The cursor stays in its words, and undo takes back only what was typed here.
 
 **The pause.** Measured on 29 December 2026. The typing is simulated: three people from fluent to halting, 20 hours each. The bytes, times and queries come from 1,100 real saves on a throwaway server on a busy host.
 
@@ -87,6 +88,8 @@ In Files it saves when leaving and not while typing. Versions count toward stora
 | Counted storage, note of 200 KB | 34 to 41 MB | 23 to 24 MB |
 
 Five seconds makes a third to almost a half fewer versions. Leaving a note, switching away and Ctrl or Cmd with S save at once, so nobody waits for the pause. Most saves then come from the limit of 30 seconds, so a longer pause gains little. One save took 0.23 seconds in the middle. A version of a small note takes about 34 KB on the disk of that host and 4 to 15 KB in the database, whatever its size. The first page of the history took 23 ms with 1,000 versions of a note, 42 ms with 11,000 and 60 ms with 51,000, so nothing changes there. Versions of large notes could be stored smaller later; none is dropped.
+
+**Two people in one note.** When a save finds a newer version, Notes compares both texts with the one they began as, line by line. Changes with at least one unchanged line between them are joined and saved over the newest version, up to three times when it moves again. A table, a code block, a block of HTML and the properties at the top count as one piece each, also one that a change begins. Everything else keeps both texts as before: one separate note, in which the person goes on. When the beginning is not known, or a text is over the limit, both are kept too. The editor takes only what differs, so the cursor, the selection and the undo of the person stay. The versions of both people stay as they saved them.
 
 **Sittings.** Every save stays a version for ever, by the decision of the user. The page groups them; the server sends the single saves as before, so nothing is counted twice and other clients see no change. Files reads pages of 200 until the newest sitting is whole. A later one that goes on in the next page is left out until **Show more versions** reads it. A sitting with more than 1,000 saves shows only when it ended. The list also answers `current`: the time, size and person of the present text. Without it the newest sitting would end one save early and restore another text than its last.
 

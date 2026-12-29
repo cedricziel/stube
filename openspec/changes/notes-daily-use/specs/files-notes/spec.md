@@ -150,8 +150,18 @@ Notes SHALL save a changed note by itself after a short pause in typing, at leas
 
 #### Scenario: Someone else wrote meanwhile
 
-- **WHEN** another person saved the note since it was read
+- **WHEN** another person saved the note since it was read, and both changed the same or neighbouring lines, or the same table, code block or properties
 - **THEN** their text stays, the member's text goes into one separate note beside it, and writing goes on there
+
+#### Scenario: Different lines
+
+- **WHEN** another person saved the note since it was read, and at least one unchanged line lies between what each of them changed
+- **THEN** the note holds the changes of both, the member's cursor and undo stay with what they typed, Notes says that changes were added, and no separate note is made
+
+#### Scenario: The note keeps moving
+
+- **WHEN** the note changes again each time before the joined text is saved
+- **THEN** Notes joins it again a few times, and then keeps the member's text in one separate note
 
 #### Scenario: Name a new note
 
