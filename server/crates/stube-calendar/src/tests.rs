@@ -53,7 +53,7 @@ impl Jobs for NoJobs {
     }
 }
 
-async fn setup() -> (TestDb, ModuleCtx) {
+pub(crate) async fn setup() -> (TestDb, ModuleCtx) {
     let db = TestDb::new().await.unwrap();
     migrate(
         db.db(),
@@ -587,7 +587,7 @@ impl stube_sdk::exports::ExportSink for Archive {
 }
 
 /// An account that belongs to the household in the database, which exports look up.
-async fn joined(db: &TestDb, home: HouseholdId, role: Role) -> Principal {
+pub(crate) async fn joined(db: &TestDb, home: HouseholdId, role: Role) -> Principal {
     let person = user(home, role);
     let mut tx = db.db().instance_tx().await.unwrap();
     sqlx::query(
