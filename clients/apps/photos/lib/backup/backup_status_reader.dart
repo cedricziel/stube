@@ -181,6 +181,27 @@ extension BackupLedgerStatus on BackupLedger {
     }),
   );
 
+  /// The parts of [deviceId] that have failed or are too large: what stands against their item
+  /// whether or not a run gives them a turn.
+  Future<List<AssetRow>> partsStandingAgainst(
+    String deviceId, {
+    required bool includeVideos,
+  }) => _guard((type) => LedgerReadFailed(causeType: type), () async {
+    final rows =
+        await (database.select(database.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.isIn(const ['failed', 'skipped']),
+            ))
+            .get();
+    return [
+      for (final row in rows)
+        if (partState(row, includeVideos: includeVideos).index >=
+            PartState.tooLarge.index)
+          row,
+    ];
+  });
+
   /// How many items only wait for the [delivered] parts to be confirmed.
   Future<int> sentItems(
     String deviceId,

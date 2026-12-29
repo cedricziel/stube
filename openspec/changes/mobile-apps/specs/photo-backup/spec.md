@@ -429,7 +429,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **THEN** the person receives one notification "Sign in to continue backup", and the backup screen shows the same message
 
 ### Requirement: Backup counts library items
-Every number backup shows or reports SHALL count one photo or video of the library once: a Live Photo and a RAW+JPEG pair are one item. An item SHALL stand as its worst part does: failed, else waiting or sent and not confirmed, else too large, else backed up. With videos off a Live Photo's unsent video SHALL NOT count against its photo, and a retry SHALL leave it as it is.
+Every number backup shows or reports SHALL count one photo or video of the library once: a Live Photo and a RAW+JPEG pair are one item. An item SHALL stand as its worst part does: failed, else waiting or sent and not confirmed, else too large, else backed up. With videos off a Live Photo's unsent video SHALL NOT count against its photo, and a retry SHALL leave it as it is. A run SHALL end an item's turn with its last part.
 
 #### Scenario: One half of a Live Photo failed
 - **WHEN** the video of a Live Photo failed and its photo is on Stube
@@ -439,6 +439,11 @@ Every number backup shows or reports SHALL count one photo or video of the libra
 #### Scenario: One half of a Live Photo is too large
 - **WHEN** the video of a Live Photo is too large and its photo is on Stube
 - **THEN** it is one item under "Too large for Stube", never backed up, saying "The photo is on Stube. The video part is too large." under the advice not to delete it
+
+#### Scenario: A run beside a failed half
+- **WHEN** a run sends the photo of a Live Photo whose video failed before
+- **THEN** the run counts that item as failed, not as done
+- **AND** until then the lock screen and the notification count it among the items left, as it still has a part to send
 
 #### Scenario: Videos off
 
@@ -450,6 +455,7 @@ Every number backup shows or reports SHALL count one photo or video of the libra
 #### Scenario: A mixed library
 - **WHEN** Live Photos, RAW+JPEG pairs and single files stand in different states
 - **THEN** the card, the list headings, the retry button, the Library's pill, the lock screen, the notification and the phone report agree on the number of items in each state
+- **AND** the setup count, the restore notice and the overdue notice count a Live Photo once
 
 ### Requirement: Only one backup run at a time
 
