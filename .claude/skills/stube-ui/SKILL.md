@@ -218,7 +218,7 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 
 ## The text of office documents in Files
 
-`LetterView.svelte` shows what `GET /files/{id}/text` gives, drawn by `NoteView.svelte` from the parts that `document-text.ts` makes. The words are another person's: every part is a text node, and an address in them never becomes a link or a request. Say above the text that layout is missing, and say above and below it when it was cut. Run `pnpm exec vitest run --project files document-text`, then `make web` and `pnpm exec vitest run --project module-host-page-e2e files-letter`.
+`LetterView.svelte` shows what `GET /files/{id}/text` gives, drawn by `NoteView.svelte` from the parts that `document-text.ts` makes. The words are another person's: every part is a text node, and an address in them never becomes a link or a request. Say above the text that layout is missing, and say above and below it when it was cut. Sheets and CSV files are the shared `Table`; `document-text.ts` splits them and stops at 20,000 cells. Run `pnpm exec vitest run --project files document-text`, then `make web` and `pnpm exec vitest run --project module-host-page-e2e files-letter`.
 
 ## Mac pairings in Files
 

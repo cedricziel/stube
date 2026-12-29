@@ -22,11 +22,13 @@ Open a file to look at it without saving it first. **Download** saves the origin
 | File | What you see |
 | --- | --- |
 | Photos and pictures, also HEIC from an iPhone | The picture. A HEIC photo opens in the size of its preview, up to 512 pixels; the first time it can take a moment. |
-| CSV, JSON, YAML, code, logs, settings, calendar (ICS) and contact (VCF) files up to 1 MiB | The text as it is stored. Nothing in it runs. |
+| CSV and TSV files up to 1 MiB | A table. **Source** shows the text as it is stored. |
+| JSON, YAML, code, logs, settings, calendar (ICS) and contact (VCF) files up to 1 MiB | The text as it is stored. Nothing in it runs. |
 | Audio and video | A player. If the browser can't play the format, Files says so and offers the download. |
 | PDF up to 64 MB | The pages, on the web and in Stube Hub. See [Read a PDF](#read-a-pdf). |
-| Letters in DOCX and ODT up to 50 MB | The text, without pictures and page layout. |
-| SVG, HTML, spreadsheets, presentations, archives and other files | **Download** only. |
+| Letters (DOCX, ODT) and presentations (PPTX, ODP) up to 50 MB | The text, without pictures and page layout. |
+| Spreadsheets (XLSX, ODS) up to 50 MB | Each sheet as a table of its values. |
+| SVG, HTML, older office files (DOC, XLS, PPT), archives and other files | **Download** only. |
 
 People who open a share link see common pictures, plain text, notes and recordings. They download everything else, HEIC photos included.
 
@@ -52,6 +54,27 @@ Open a DOCX or ODT file to read its words without another program: headings, par
 Pictures, page layout, headers, footers, footnotes and the numbers of numbered lists are missing. **Download** saves the original with all of it. If a letter is too long to show in full, Files says so at the top and where the text ends.
 
 Files loads nothing a letter names and runs nothing in it. A web address in a letter is plain text. A letter that needs a password, or that Files can't read, offers **Download** only.
+
+## Read a presentation
+
+Open a PPTX or ODP file to read the words on its slides, in their order. The title of a slide is a heading. Pictures, the notes to a slide and hidden slides are left out.
+
+## Check a number in a table
+
+Open an XLSX or ODS file to see each sheet under its name as a table.
+
+![The spreadsheet Household 2027 open in Files: a note that only values are shown, a table of monthly costs and a table of yearly costs](images/files/read-spreadsheet.png)
+
+- Files shows the values the file was saved with. It computes no formula and shows no chart.
+- In an XLSX file, a number shows as it is stored: `84.2` for a cell that shows `84,20 €`. A date shows as `2026-12-29`.
+- Hidden sheets are left out. Hidden rows and columns are shown.
+- If the first row names every column, it is the head of the table. Otherwise the columns are called A, B, C and so on. Empty rows are left out.
+- A long file shows its first rows, and Files says so at the top and at the end.
+- On a phone, each row is a list of its values.
+
+A CSV or TSV file opens as a table too. Files finds out whether commas, semicolons or tabs separate the values. If it can't read the file as a table, it shows the text as it is stored. Umlauts are right in files from older programs too, which often don't save in UTF-8.
+
+Nothing in a table runs, and a web address in it is plain text.
 
 ## Read a note
 

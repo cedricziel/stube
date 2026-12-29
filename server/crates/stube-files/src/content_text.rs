@@ -18,7 +18,7 @@ const _: () = assert!(
 
 /// The version of `stube-document-text` and of how its answer becomes words, counted from
 /// 256. It is raised like [`EXTRACTOR_VERSION`], and either leaves the other's rows alone.
-pub const OFFICE_VERSION: i16 = OFFICE + 1;
+pub const OFFICE_VERSION: i16 = OFFICE + 2;
 
 /// Rows from this version on were made by the reader of office documents, the others by the
 /// reader of PDFs.

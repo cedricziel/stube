@@ -1,4 +1,4 @@
-//! The text of a PPTX file: the slides in their order, without notes.
+//! The text of a PPTX file: the slides in their order, without notes and hidden slides.
 
 use std::io::{Read, Seek};
 
@@ -44,12 +44,18 @@ fn read_slide<R: Read + Seek>(parts: &mut Parts<R>, name: &str, out: &mut Out) -
     let mut level = 0_u8;
     let mut plain = false;
     let mut in_text = false;
-    // The second copy of a shape for older programs.
+    // A hidden slide, and the second copy of a shape for older programs.
     let mut skipped = 0_usize;
     parts.each(name, |node| {
         match node {
             Node::Open(element) => match element.local_name().as_ref() {
                 "Fallback" => skipped += 1,
+                "sld"
+                    if attribute(element, "show")
+                        .is_some_and(|show| show == "0" || show == "false") =>
+                {
+                    skipped += 1;
+                }
                 _ if skipped > 0 => {}
                 "sp" | "graphicFrame" => place = Place::Other,
                 "ph" => {

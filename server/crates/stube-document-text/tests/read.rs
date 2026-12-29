@@ -656,3 +656,31 @@ fn a_sheet_or_slide_elsewhere_is_not_loaded() {
         [heading(1, "B"), table(&[&["1"]])]
     );
 }
+
+#[test]
+fn a_hidden_slide_is_left_out() {
+    let slide = |show: &str, text: &str| {
+        format!(
+            "<p:sld{show}><p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp></p:sld>"
+        )
+    };
+    let document = package(
+        (
+            "ppt/presentation.xml",
+            r#"<p:presentation><p:sldId id="1" r:id="r1"/><p:sldId id="2" r:id="r2"/><p:sldId id="3" r:id="r3"/></p:presentation>"#,
+        ),
+        &[
+            ("slides/a.xml", &slide(r#" show="0""#, "Surprise party")),
+            ("slides/b.xml", &slide(r#" show="false""#, "Presents")),
+            ("slides/c.xml", &slide(r#" show="1""#, "Bring")),
+        ],
+        &[],
+    );
+    assert_eq!(document.unwrap().blocks, [paragraph("Bring")]);
+
+    let content = r#"<d><office:automatic-styles><style:style style:name="dp2" style:family="drawing-page"><style:drawing-page-properties presentation:visibility="hidden"/></style:style></office:automatic-styles><office:presentation>
+        <draw:page draw:style-name="dp2"><draw:frame><text:p>Surprise party</text:p><table:table><table:table-row><table:table-cell><text:p>12</text:p></table:table-cell></table:table-row></table:table></draw:frame></draw:page>
+        <draw:page draw:style-name="dp1"><draw:frame><text:p>Bring</text:p></draw:frame></draw:page></office:presentation></d>"#;
+    let document = read(pack(&[("content.xml", content.as_bytes())]));
+    assert_eq!(document.unwrap().blocks, [paragraph("Bring")]);
+}

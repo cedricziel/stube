@@ -24,6 +24,7 @@
   import type { NotePart } from "./note-tree.ts";
   import {
     NOT_FROM_LINK,
+    isCsv,
     type Preview,
     memberPreviewOf,
     mounted,
@@ -68,8 +69,8 @@
         readonly offer?: string | undefined;
         /** A note's parts; null when only its source is shown, unset for another file. */
         readonly note?: readonly NotePart[] | null | undefined;
-        /** The text of an office document, once it is there. */
-        readonly letter?: Letter;
+        /** The text of an office document, once it is there, or the table in a CSV file. */
+        readonly letter?: Letter | null;
         /** A PDF's bytes, which `PdfView.svelte` draws. */
         readonly paper?: ArrayBuffer;
       };
@@ -180,10 +181,12 @@
         } as const;
       const response = await fileContent(ctx.api, id, true, signal);
       if (preview === "text") {
-        const text = await response.text();
+        const csv = !signed && isCsv(node) ? await import("./document-text.ts") : null;
+        const text = csv ? csv.decoded(await response.arrayBuffer()) : await response.text();
         // A guest reads a note as typed.
         const note = !signed && isNote(node) ? await readNote(text, signal) : undefined;
-        return { kind: "file", node, preview, body: text, note } as const;
+        const letter = csv?.csvOf(text, node.name) ?? null;
+        return { kind: "file", node, preview, body: text, note, letter } as const;
       }
       if (preview === "pdf")
         return { kind: "file", node, preview, body: null, paper: await response.arrayBuffer() } as const;
@@ -304,14 +307,14 @@
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
       <span class="size">{formats.size(node.size)}</span>
-      {#if note}
+      {#if (note ?? letter) && preview === "text"}
         <Button
           variant="quiet"
           onclick={() => {
             source = !source;
           }}
         >
-          {source ? "Formatted" : "Source"}
+          {source ? (letter ? "Table" : "Formatted") : "Source"}
         </Button>
       {/if}
       {#if !signed && preview === "text" && isNote(node)}
@@ -360,14 +363,7 @@
         {:catch}
           <SourceText text={body ?? ""} />
         {/await}
-      {:else if preview === "text"}
-        <div class="text">
-          {#if note === null}
-            <p class="plain">This note is too long or too complex to format. This is its text as typed.</p>
-          {/if}
-          <SourceText text={body ?? ""} />
-        </div>
-      {:else if letter}
+      {:else if letter && !source}
         {#await import("./LetterView.svelte")}
           <Spinner />
         {:then { default: LetterView }}
@@ -375,6 +371,13 @@
         {:catch}
           <p>This preview could not be loaded. Download the file to open it.</p>
         {/await}
+      {:else if preview === "text"}
+        <div class="text">
+          {#if note === null}
+            <p class="plain">This note is too long or too complex to format. This is its text as typed.</p>
+          {/if}
+          <SourceText text={body ?? ""} />
+        </div>
       {:else if (preview === "picture" && !url) || preview === "letter"}
         <div class="center waiting">
           <Spinner />

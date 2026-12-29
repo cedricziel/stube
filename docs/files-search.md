@@ -27,7 +27,7 @@ The server reads letters (DOCX, ODT), spreadsheets (XLSX, ODS) and presentations
 
 - Only the first 256 KiB of the words in a document are kept. Anything past that is not found.
 - A document over 50 MiB is not read, and one document gets 10 seconds.
-- Words in a picture, header or footer, a comment, the notes to a slide or a hidden sheet are not found.
+- Words in a picture, header or footer, a comment, the notes to a slide, a hidden slide or a hidden sheet are not found. Words in hidden rows and columns are.
 - A number in an XLSX file is found as it is stored: type `84.2` for a cell that shows `84,20 €`. A date is found as `2026-12-29`. In an ODS file, both are found as the sheet shows them.
 - A document with a password is found by its name only.
 

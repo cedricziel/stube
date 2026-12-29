@@ -22,10 +22,12 @@ const LETTER = {
   available: true,
 };
 let text: unknown;
+let file = LETTER;
 const api: Api = ({ path }) => {
   const { pathname } = new URL(path, "http://stube.test");
-  if (pathname === `/api/files/v1/nodes/${uuid}`) return { body: LETTER };
+  if (pathname === `/api/files/v1/nodes/${uuid}`) return { body: file };
   if (pathname === `/api/files/v1/files/${uuid}/text`) return { body: text };
+  if (pathname === `/api/files/v1/files/${uuid}/content`) return { type: "text/csv", body: text as string };
   if (pathname === "/api/v1/settings/files") return { body: { account: {} } };
   return pathname.startsWith("/api/") ? { body: { items: [], next_cursor: null, state: "s1" } } : undefined;
 };
@@ -54,11 +56,17 @@ describe("A letter in a real browser under the host's policy", () => {
     await backend?.close();
   });
   afterEach(async () => {
+    file = LETTER;
     await page?.context().close();
   });
 
   async function open(blocks: unknown[], truncated: boolean, width = 820): Promise<void> {
     text = { blocks, truncated };
+    await show(width);
+    await page.getByRole("article").waitFor();
+  }
+
+  async function show(width: number): Promise<void> {
     outside = [];
     ({ page, errors } = await openFilesHost(browser, backend, { width, height: 560 }));
     await page.context().route(
@@ -68,7 +76,6 @@ describe("A letter in a real browser under the host's policy", () => {
         return route.fulfill({ body: "elsewhere" });
       },
     );
-    await page.getByRole("article").waitFor();
   }
 
   it("a_harmful_letter_runs_and_loads_nothing", async () => {
@@ -112,5 +119,41 @@ describe("A letter in a real browser under the host's policy", () => {
     expect(article!.width).toBeLessThanOrEqual(390);
     const outsideOfPage = await page.getByRole("article").evaluate((el) => [...el.querySelectorAll("td")].filter((cell) => cell.getBoundingClientRect().right > el.getBoundingClientRect().right).length);
     expect(outsideOfPage).toBe(0);
+  });
+
+  it("a_harmful_sheet_runs_and_loads_nothing", async () => {
+    file = { ...LETTER, name: "Budget.xlsx", media_type: "application/octet-stream" };
+    text = {
+      blocks: [
+        { kind: "heading", level: 1, text: HARMFUL[0] },
+        { kind: "table", rows: [HARMFUL, HARMFUL] },
+      ],
+      truncated: false,
+    };
+    await show(820);
+    await page.getByRole("table").waitFor();
+    await page.waitForTimeout(500);
+    expect(outside).toEqual([]);
+    expect(errors).toEqual([]);
+    expect(await page.evaluate(() => Reflect.get(window, "pwned"))).toBeUndefined();
+    expect(await page.locator("table :is(a, img, script, style, [href], [src])").count()).toBe(0);
+  });
+
+  it("a_table_file_fits_a_wide_page_and_a_phone", async () => {
+    file = { ...LETTER, name: "Budget.csv", media_type: "text/csv" };
+    const names = Array.from({ length: 12 }, (_, at) => `Month ${String(at + 1)}`);
+    const values = names.map((_, at) => `${String(at * 100)},50`);
+    text = [names, ...Array.from({ length: 1_000 }, () => values)].map((row) => row.join(";")).join("\n");
+    await show(820);
+    await page.getByRole("columnheader", { name: "Month 12" }).waitFor();
+    expect(await page.getByRole("cell", { name: "1100,50" }).first().isVisible()).toBe(true);
+    const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(await wide()).toBeLessThanOrEqual(0);
+
+    await page.setViewportSize({ width: 390, height: 560 });
+    // Each row is a list of names and values there.
+    await page.getByText("Month 12").nth(1).waitFor();
+    expect(await wide()).toBeLessThanOrEqual(0);
+    expect(errors).toEqual([]);
   });
 });

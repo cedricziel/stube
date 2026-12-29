@@ -60,7 +60,7 @@ Requires: files-open-known-types group 5
 Two pull requests: 7.1, which needs group 5 and `household-paperwork` group 5, and 7.2, which needs group 6. Requires: files-open-known-types group 6
 
 - [x] 7.1 Read XLSX, ODS, PPTX and ODP, for the text and for search; prove with `each_sheet_keeps_its_name_and_values`, `a_formula_shows_its_stored_value`, `a_date_is_a_date_and_not_its_number`, `a_sheet_or_slide_elsewhere_is_not_loaded`, `slides_are_read_in_order` and `a_huge_sheet_is_cut_and_says_so`.
-- [ ] 7.2 Show sheets and CSV files in the shared table, with the source text as the fallback for a CSV that cannot be read; prove with `web/test/document-text.test.ts` `a_spreadsheet_shows_its_sheets`, `a_csv_with_quotes_and_semicolons_is_a_table` and `a_cell_with_markup_is_text`.
+- [x] 7.2 Show sheets and CSV files in the shared table and slides as text, with the source text as the fallback for a CSV that cannot be read, and leave out hidden slides; prove with `a_hidden_slide_is_left_out` and `web/test/document-text.test.ts` `a_spreadsheet_shows_its_sheets`, `a_csv_with_quotes_and_semicolons_is_a_table`, `a_csv_that_cannot_be_read_shows_its_source`, `umlauts_are_right_in_a_csv_in_…`, `a_long_sheet_shows_its_first_rows_and_says_so` and `a_cell_with_markup_is_text`.
 
 ## 8. First pages of PDFs in lists (scope `core`)
 

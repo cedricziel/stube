@@ -42,12 +42,17 @@ Files SHALL show a signed-in member a HEIC or HEIF photo in its viewer as a pict
 
 ### Requirement: Read text files
 
-Files SHALL show a signed-in member CSV, TSV, code, JSON, YAML, log, settings, calendar and contact files of up to 1 MiB as their source text, and SHALL run and render nothing in them. SVG and HTML files SHALL stay downloads.
+Files SHALL show a signed-in member code, JSON, YAML, log, settings, calendar and contact files of up to 1 MiB as their source text, and CSV and TSV files of that size as a table with their source text one step away, and SHALL run and render nothing in them. A CSV or TSV file that cannot be read as a table SHALL be shown as its source text. SVG and HTML files SHALL stay downloads.
 
 #### Scenario: Look at an exported table
 
 - **WHEN** a member opens `budget.csv`, stored with a spreadsheet type by the computer that uploaded it
-- **THEN** its lines are shown as text
+- **THEN** its lines are shown as the rows of a table, and **Source** shows them as text
+
+#### Scenario: A file that only ends in .csv
+
+- **WHEN** a member opens `diary.csv`, whose lines hold no separated values
+- **THEN** its source text is shown
 
 #### Scenario: Markup in a text file
 
@@ -138,7 +143,7 @@ Files SHALL give a member who can view a DOCX, ODT, XLSX, ODS, PPTX or ODP file 
 #### Scenario: Check a number in a spreadsheet
 
 - **WHEN** a member opens `Budget.xlsx` with two sheets
-- **THEN** each sheet is shown under its name as a table of its stored values
+- **THEN** each sheet is shown under its name as a table of its stored values, and a hidden sheet is not shown
 
 #### Scenario: An assistant reads the same letter
 

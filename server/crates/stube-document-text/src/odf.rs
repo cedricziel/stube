@@ -24,7 +24,7 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
     let mut tables = 0_usize;
     let mut in_title = false;
     let mut styles = Styles::default();
-    // How many tables are open in a hidden sheet, with the sheet.
+    // How many tables and slides are open in a hidden one, with it.
     let mut hidden = 0_usize;
     let mut skipped = 0_usize;
     parts.each("content.xml", |node| {
@@ -42,6 +42,7 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
                     is_book = name == "spreadsheet";
                 }
                 _ if !in_body => styles.describe(element),
+                "page" if styles.hide(element) => hidden = 1,
                 "frame" => {
                     in_title = attribute(element, "class").is_some_and(|class| class == "title");
                 }
@@ -115,11 +116,13 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
     if in_body { Ok(()) } else { Err(Stop::Refused) }
 }
 
-/// How many of the `open` tables are open after `node`.
+/// How many of the `open` tables and slides are open after `node`.
 fn still_open(node: &Node<'_>, open: usize) -> usize {
     match node {
-        Node::Open(element) if element.local_name().as_ref() == "table" => open + 1,
-        Node::Close("table") => open - 1,
+        Node::Open(element) if matches!(element.local_name().as_ref(), "table" | "page") => {
+            open + 1
+        }
+        Node::Close("table" | "page") => open - 1,
         _ => open,
     }
 }
@@ -135,7 +138,7 @@ fn flow(out: &mut Out, text: &str) -> Result<(), Stop> {
     Ok(())
 }
 
-/// The styles that hide a sheet.
+/// The styles that hide a sheet or a slide.
 #[derive(Default)]
 struct Styles {
     open: Option<String>,
@@ -151,12 +154,17 @@ impl Styles {
             {
                 self.hiding.extend(self.open.take());
             }
+            "drawing-page-properties"
+                if attribute(element, "visibility").is_some_and(|shown| shown == "hidden") =>
+            {
+                self.hiding.extend(self.open.take());
+            }
             _ => {}
         }
     }
 
-    fn hide(&self, sheet: &BytesStart<'_>) -> bool {
-        attribute(sheet, "style-name").is_some_and(|name| self.hiding.contains(&name))
+    fn hide(&self, element: &BytesStart<'_>) -> bool {
+        attribute(element, "style-name").is_some_and(|name| self.hiding.contains(&name))
     }
 }
 

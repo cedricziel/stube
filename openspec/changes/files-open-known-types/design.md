@@ -48,9 +48,11 @@ A small program, `stube-document-text`, runs through the existing launcher like 
 
 A table in a letter is read row by row, because school and club letters put dates in tables. Headers, footers, notes and the numbers of a numbered list are left out. A heading is found through the name of its style, so a letter from a program in another language keeps its headings.
 
-A sheet is a heading with its name and a table, so the answer needs no new form and the viewer for letters can show it. The title of a slide is a heading as well. Empty cells keep the columns in place; empty rows, and what is empty at the end of a row, are left out. Hidden sheets and the notes to a slide are left out, because the person who shares a file often does not know that they are there.
+A sheet is a heading with its name and a table, so the answer needs no new form and the viewer for letters can show it. The title of a slide is a heading as well. Empty cells keep the columns in place; empty rows, and what is empty at the end of a row, are left out. Hidden sheets, hidden slides and the notes to a slide are left out, because the person who shares a file often does not know that they are there.
 
-An XLSX file stores a date as a count of days. The reader shows it as `2026-12-29`, a time as `14:30` and a share as `7%`, by the format of the cell. Other numbers are shown as stored, with up to 15 digits. ODS files hold the shown text, which is used.
+An XLSX file stores a date as a count of days. The reader shows it as `2026-12-29`, a time as `14:30` and a share as `7%`, by the format of the cell. Other numbers are shown as stored, with up to 15 digits. ODS files hold the shown text, which is used. Hidden rows and columns stay in, because a filter hides rows that belong to the table.
+
+On the web a sheet is the shared `Table` without sorting, because the order is the writer's. The first row is its head when it has a word for every column; otherwise the columns are named A, B, C. A page draws at most 20,000 cells and says when a file has more. A CSV file is read in the page, since it is only split into text: the separator is the one that gives most of the first rows the same width. A file that is not valid UTF-8 is read as Windows-1252, or as UTF-16 when it starts with that mark. A quote out of place, or fewer than two columns, means that the file is shown as its source.
 
 The program is found beside the launcher, where the image puts it, or at `[modules.files] document_text_path`.
 
