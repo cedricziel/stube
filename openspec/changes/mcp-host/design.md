@@ -265,6 +265,7 @@ When the tool's `rest_counterpart` route is `ReplaySealed`, the host passes `Ide
 | GET/DELETE without session                                                                                                                                                                                   | 405 `method-not-allowed`, `Allow: POST`                                   | —                        | —                                                   |
 | Tool problem (`validation` 400, `not-found` 404, `forbidden` 403, `conflict` 409, `precondition-failed` 412, `idempotency-key-reused` 422, `mcp:confirmation-required` 403, `mcp:confirmation-declined` 409) | `isError: true`; `detail` or `title` in a text block, problem in `_meta["dev.stube/problem"]` | same                     | `tool_error` / `confirmation_required` / `declined` |
 | A write refused as busy (`not-ready` 503, core-foundation D14)                                                                                                                                               | `isError: true`; the problem as above                                     | same                     | `tool_error`                                        |
+| A write refused for want of room (`insufficient-storage` 507)                                                                                                                                                | `isError: true`; the problem as above                                     | same                     | `tool_error`                                        |
 | Output fails `outputSchema`, panic, `internal`                                                                                                                                                               | `-32603`, generic message                                                 | same                     | `internal_error`                                    |
 
 The `—` in the Audit column of the unknown-tool row describes calls that reach the pipeline. Throttled and scope-denied calls are rejected earlier, in the peek layer, before the household's enablement is read, so the rejection path stays free of the enablement cache and the database. A tool outside the approval's snapshot is answered first and never counted; a tool of a module the household has disabled is counted by the aggregator under its own name, because only the global catalog is checked; a name the catalog does not have is counted under `*`. This is intentional.
@@ -339,7 +340,7 @@ account_tool_calls_per_minute = 300
 | `urn:stube:problem:mcp:confirmation-required` | 403    | Destructive tool needs confirmation; the client cannot elicit and has no unattended-write approval |
 | `urn:stube:problem:mcp:confirmation-declined` | 409    | User declined or cancelled the confirmation                                                        |
 
-Core types used: `unauthenticated`, `forbidden`, `not-found`, `method-not-allowed`, `validation`, `conflict`, `precondition-failed`, `payload-too-large`, `idempotency-key-reused`, `rate-limited`, `internal`, `not-ready`.
+Core types used: `unauthenticated`, `forbidden`, `not-found`, `method-not-allowed`, `validation`, `conflict`, `precondition-failed`, `payload-too-large`, `idempotency-key-reused`, `rate-limited`, `internal`, `not-ready`, `insufficient-storage`.
 
 ### D15. Group map for other changes
 
@@ -372,6 +373,10 @@ No user content is stored. Approvals and audit are operational metadata in Postg
 
 2. `mcp.enabled` defaults to `false` until group 15, so partial merges never expose an unaudited endpoint.
 3. Rollback: set `mcp.enabled = false`, or restore the pre-upgrade backup and run the previous binary (R23).
+
+## Spec amendments
+
+- **A full storage or a reached limit is a tool error (issue #2453).** D7 and "Protocol error codes" answered every server status except `not-ready` as `-32603`. The new requirement "Problems the caller can act on" says what stays a tool error. `insufficient-storage` (507) now ends the call as a tool error with its type and detail, because the caller can act on it and REST gives the same caller the same problem. The type decides, not the status, so any other server status stays a generic `-32603`. The refusal is not kept for its idempotency key: once there is room, the same key runs the call.
 
 ## Review findings not adopted
 

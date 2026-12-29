@@ -252,6 +252,15 @@ Legacy sessions SHALL receive `-32002` instead of `-32602` for unknown resources
 - **WHEN** a tool handler panics
 - **THEN** the server responds with JSON-RPC error `-32603` whose message contains no stack trace or SQL, and the audit outcome is `internal_error`
 
+### Requirement: Problems the caller can act on
+
+A problem that the caller can act on SHALL be a tool error with the problem's type and detail, not a protocol error. This includes `not-ready` and `insufficient-storage`. Every other problem with a server status SHALL be `-32603`.
+
+#### Scenario: No room for a write
+
+- **WHEN** a tool refuses a write with `insufficient-storage`, and the client repeats the call with the same idempotency key after room was made
+- **THEN** the first call is a tool error with the type `urn:stube:problem:insufficient-storage` and its detail, and the second call succeeds
+
 ### Requirement: Discovery document advertises MCP
 
 The discovery document at `/.well-known/stube` SHALL include a top-level `mcp` object with `endpoint` (`<public_url>/mcp`), `protocol_versions` and `resource_metadata` (the Protected Resource Metadata URL).
