@@ -1,9 +1,14 @@
+/** The account a phone syncs with. */
+type Account = "CalDAV" | "CardDAV";
+
 /** The texts of Settings in English, grouped by section. */
 export const en = {
   /** Said the same way in several places. */
   common: {
     cancel: "Cancel",
     close: "Close",
+    create: "Create",
+    done: "Done",
     save: "Save",
     tryAgain: "Try again",
   },
@@ -56,6 +61,157 @@ export const en = {
     revokeToo: "Also revoke app passwords and access tokens",
     revokeTooAdvice: "Otherwise they keep working.",
     othersSignedOut: "Your other devices were signed out.",
+  },
+  /** App passwords and access tokens. */
+  access: {
+    intro: "Sign-ins for the apps and scripts that act as you.",
+    all: "All app passwords and tokens",
+    apps: "Apps",
+    revoke: "Revoke",
+    revokeOne: (name: string) => `Revoke ${name}`,
+    neverUsed: "Never used",
+    lastUsed: (when: string) => `last used ${when}`,
+  },
+  appPasswords: {
+    title: "App passwords",
+    intro:
+      "Apps that cannot sign in with a passkey, such as a music or calendar app, use an app password. Create one per device, so you can revoke it alone.",
+    none: "No app passwords yet.",
+    create: "Create app password",
+    notNeeded: "No app here needs an app password.",
+    describe: "Name the device and choose the apps it may use.",
+    once: "Shown only now. Enter it in the app together with your user name.",
+    createdAt: (when: string) => `created ${when}`,
+    unconfirmed: (name: string, revoke: string) =>
+      `The server did not confirm the app password for ${name}. An unused one may exist. If it is in this list, choose ${revoke} and create a new one.`,
+    slow: "There is no answer yet. You can wait or cancel. If you cancel, an unused app password may exist.",
+    created: (name: string) => `App password for ${name}`,
+    username: "User name",
+    password: "Password",
+    server: (app: string) => `${app} server`,
+    deviceName: "Device name",
+    copy: "Copy password",
+    copied: "Password copied.",
+    copyFailed: "The password could not be copied. Select it and copy it.",
+    revoked: (name: string) => `${name} can no longer sign in.`,
+  },
+  tokens: {
+    title: "Access tokens",
+    intro:
+      "Scripts and tools use a token to call the Stube API as you, in this household. A token expires; revoke it as soon as you no longer need it.",
+    none: "No tokens yet.",
+    create: "Create token",
+    describe: "Name the token and choose what it may do.",
+    created: (name: string) => `Token ${name}`,
+    once: "Shown only now. Store it where the script or tool reads it.",
+    readOnly: (app: string) => `${app} (read only)`,
+    readAndChange: (app: string) => `${app} (read and change)`,
+    expires: (when: string) => `expires ${when}`,
+    expiresAt: (when: string) => `Expires ${when}.`,
+    name: "Name",
+    allowChanges: "Allow changes",
+    expiresAfter: "Expires after",
+    days: (count: number) => `${String(count)} days`,
+    year: "1 year",
+    copy: "Copy token",
+    copied: "Token copied.",
+    copyFailed: "The token could not be copied. Select it and copy it.",
+    revoked: (name: string) => `${name} no longer works.`,
+  },
+  /** Connecting a phone by hand. */
+  phone: {
+    title: (app: string) => `Connect a phone to ${app}`,
+    list: "Connected phones",
+    none: "No phone connected yet.",
+    byHand: "Connect by hand",
+    byHandAdvice:
+      "Create an app password for the phone. Then enter it there with these values.",
+    describe: "Name the phone, so you can disconnect it alone.",
+    once: "Shown only now. Enter it on the phone with the other values.",
+    alsoOpens: (apps: string) => `Also opens ${apps}`,
+    lastUsed: (when: string) => `Last used ${when}`,
+    disconnect: "Disconnect",
+    disconnectOne: (name: string) => `Disconnect ${name}`,
+    disconnectQuestion: (name: string) => `Disconnect ${name}?`,
+    disconnectEffect:
+      "It stops syncing. What it already downloaded can stay on it.",
+    disconnectAlso: (apps: string) => `It also stops opening ${apps}.`,
+    server: "Server address",
+    username: "Username",
+    password: "App password",
+    copy: "Copy",
+    copyOne: (label: string) => `Copy ${label.toLowerCase()}`,
+    copied: (label: string) => `${label} copied.`,
+    copyFailed: (label: string) =>
+      `The ${label.toLowerCase()} could not be copied. Select it and copy it.`,
+    reachable:
+      "The phone must be able to reach this address, also away from home.",
+    onlyHere:
+      "A phone cannot use this address, because it only works on the server itself. The person who runs this server can change it.",
+    notSecure:
+      "A phone cannot use this address, because it does not start with https. The person who runs this server can change it.",
+    device: "Device",
+    systems: { iphone: "iPhone", android: "Android", mac: "Mac" },
+    /** The steps on each system; menus are named as that system names them. */
+    iphone: (app: string, account: Account) => [
+      `Open the iPhone’s Settings, then Apps, ${app} and ${account === "CardDAV" ? "Contact Accounts" : "Calendar Accounts"}.`,
+      `Tap Add Account, then ${account === "CardDAV" ? "Other" : "Add Other Account"}, then Add ${account} Account.`,
+      "Enter the server address, username and app password, then save.",
+    ],
+    mac: (account: Account) => [
+      "Open System Settings on the Mac, then Internet Accounts.",
+      `Click Add Account, then Add Other Account, then ${account} account.`,
+      "Enter the username, app password and server address. If the Mac asks for an account type, choose Manual.",
+    ],
+    androidNeeds: (account: Account) =>
+      `Android has no ${account} account of its own, so it needs an extra app.`,
+    android: (app: string, account: Account) => [
+      `Install an app that syncs ${account} from your app store.`,
+      "In that app, add an account with the server address, username and app password.",
+      `Select Private and Household and let the app sync. They then appear in your phone’s ${app.toLowerCase()} app.`,
+    ],
+    use: (app: string, account: Account) =>
+      `In ${app}, use Private for your own ${account === "CardDAV" ? "contacts" : "events"} and Household for shared ones. Decline any offer to merge or upload.`,
+    check:
+      "Save a test contact on the device, then look in Stube whether it is in Private or in Household.",
+    changeDefault: (app: string) =>
+      `To change it, choose another Default Account in the settings of ${app}.`,
+  },
+  /** Setting a device up with a code or a file. */
+  deviceSetup: {
+    intro:
+      "Adds your calendars and contacts to the apps that are already on a device. You type no address and no password. Photos and Files have their own Stube apps.",
+    /** Before the name of the button `here`. */
+    fromHere:
+      "Set up a phone or tablet from here with a code. On a Mac, open this page there and choose",
+    here: "Set up this device",
+    other: "Set up another device",
+    otherAdvice: "The other device scans a code and shows the next steps.",
+    androidAdvice:
+      "The next page opens the app DAVx5 with everything filled in.",
+    fileAdvice:
+      "The next page gives you a file for this device and shows how to install it.",
+    codeOf: (name: string) => `QR code that sets up ${name}`,
+    scan: (name: string, until: string) =>
+      `Scan this code with the camera of ${name}. It works once, until ${until}. Do not show it to anyone else: it connects a device to your account.`,
+    expired: "This code has expired.",
+    beforeOther:
+      "An iPhone or iPad must open the code in Safari. An Android phone needs the app DAVx5, so install that first.",
+    beforeAndroid:
+      "Android needs an extra app for this. Install the app DAVx5 first.",
+    beforeFile: "Use Safari. Other browsers may not offer to install the file.",
+    removeOld:
+      "If you added Calendar or Contacts to the device by hand before, remove those accounts from it first. Otherwise you see everything twice.",
+    nameAdvice: "You see it in the list of connected phones.",
+    replaces: (name: string) =>
+      `${name} is already connected. This setup replaces that connection once the device uses it. For another device, enter another name.`,
+    keeps: (name: string) =>
+      `A connection called ${name} opens an app that you did not choose here, so it stays. You can disconnect it in the list of connected phones.`,
+    newCode: "Make a new code",
+    showCode: "Show code",
+    replaceAndShow: "Replace and show code",
+    continue: "Continue",
+    replaceAndContinue: "Replace and continue",
   },
   households: {
     intro: "The homes you belong to.",
