@@ -3767,6 +3767,22 @@
         ],
         "type": "object"
       },
+      "FilesChildCount": {
+        "properties": {
+          "hidden": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "shown": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "shown"
+        ],
+        "type": "object"
+      },
       "FilesCopyAccepted": {
         "additionalProperties": false,
         "properties": {
@@ -4047,6 +4063,55 @@
           }
         },
         "type": "object"
+      },
+      "FilesPlacedChild": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FilesNode"
+          },
+          {
+            "properties": {
+              "child_count": {
+                "$ref": "#/components/schemas/FilesChildCount"
+              },
+              "previous": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "scan_text": {
+                "$ref": "#/components/schemas/FilesScanReading"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "FilesPlacedChildren": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FilesPlacedChild"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "FilesScanReading": {
+        "enum": [
+          "waiting",
+          "read",
+          "partial",
+          "no-words",
+          "failed",
+          "off"
+        ],
+        "type": "string"
       },
       "FilesSearchItem": {
         "description": "One visible file or folder that matched.",
@@ -13618,7 +13683,7 @@
     },
     "/api/files/v1/folders/{id}/children": {
       "get": {
-        "description": "The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; `hidden` is left out when `shown` is 1000. Add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`. A PDF without a text layer carries `scan_text`, which says whether its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or `off`.",
+        "description": "The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; `hidden` is left out when `shown` is 1000. Add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`. A PDF without a text layer carries `scan_text`, which says whether its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or `off`. `name` finds only the child with that name, whatever its case.",
         "operationId": "listFolderChildren",
         "parameters": [
           {
@@ -13632,6 +13697,121 @@
           }
         ],
         "responses": {
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/folders/{id}/children/placed": {
+      "get": {
+        "description": "Where up to 100 children stand in the folder's listing, for a client that has read it in part and learns of changes. Each item carries `previous`, the ID of the child before it, or null for the first; without `previous` its place is not known, and the client lists again. An ID that is not in this folder is left out.",
+        "operationId": "placeFolderChildren",
+        "parameters": [
+          {
+            "description": "The folder's UUID, not its full ID `stube:files:folder:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bare node IDs, separated by commas",
+            "in": "query",
+            "name": "ids",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The sort of the listing; `name` without it",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "name",
+                "modified",
+                "size"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "The order of the listing; `asc` without it",
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesPlacedChildren"
+                }
+              }
+            },
+            "description": "The children among `ids` that the caller may view, in list order"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: more than 100 IDs, or one that is none"
+          },
           "401": {
             "content": {
               "application/problem+json": {

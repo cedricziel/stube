@@ -26,4 +26,6 @@ The folder, its path and its first page are read together. The folder's name can
 
 `GET /folders/{id}/children/placed` takes up to 100 IDs and answers, in list order, each child that is in the folder and that the caller may view, with the ID of the child after it. Every other ID is left out without a reason, so a caller cannot tell a file they may not see from one that does not exist. Rights are checked for each row and for each `next`.
 
+A view link is refused, because its page does not follow changes and so never asks where a row belongs.
+
 The route has a `ParityExemption`: it exists to update a list on a screen, and `files_list` answers the same question for an assistant. The `name` filter is on `files_list` too.

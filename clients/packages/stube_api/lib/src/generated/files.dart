@@ -248,6 +248,23 @@ class FilesApi {
     decode: (json) => NoteLinks.fromJson(json as Map<String, dynamic>),
   );
 
+  /// placeFolderChildren
+  Future<FilesPlacedChildren> placeFolderChildren({
+    required String id,
+    required String ids,
+    String? sort,
+    String? order,
+  }) => _client.get<FilesPlacedChildren>(
+    '/api/files/v1/folders/${id}/children/placed',
+    query: {
+      'ids': ids.toString(),
+      'sort': sort?.toString(),
+      'order': order?.toString(),
+    },
+    decode: (json) =>
+        FilesPlacedChildren.fromJson(json as Map<String, dynamic>),
+  );
+
   /// removeNotebook
   Future<void> removeNotebook({required String id}) =>
       _client.delete<void>('/api/files/v1/notebooks/${id}');

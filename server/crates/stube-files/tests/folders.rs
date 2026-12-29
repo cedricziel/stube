@@ -22,6 +22,7 @@ fn query(cursor: Option<String>, limit: u32) -> ChildrenQuery {
         },
         sort: Sort::Name,
         order: Order::Asc,
+        name: None,
     }
 }
 
@@ -73,6 +74,7 @@ async fn paging_120_children_returns_each_once() {
             },
             sort: Sort::Name,
             order: Order::Desc,
+            name: None,
         },
     )
     .await
@@ -623,4 +625,255 @@ async fn an_empty_mounted_folder_gives_no_number() {
 
     assert_eq!(said["unread"], None);
     assert_eq!(said["read"], Some((1, Some(0))));
+}
+
+#[tokio::test]
+async fn a_name_finds_the_one_child_that_has_it() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let mut tx = begin(db.db(), h).await;
+    let below = linked_folder(&mut tx, &alice, space, root, "Paperwork").await;
+    linked_file(&mut tx, &alice, space, root, "Paperwork 2.pdf").await;
+    linked_file(&mut tx, &alice, space, below, "Letter.pdf").await;
+    tx.commit().await.unwrap();
+    let named = async |name: &str| {
+        let query = ChildrenQuery {
+            name: Some(name.to_owned()),
+            ..query(None, 50)
+        };
+        let page = folders::children(&ctx, &alice, root, query).await.unwrap();
+        assert_eq!(page.next_cursor, None);
+        page.items
+            .into_iter()
+            .map(|item| item.name)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(named("Paperwork").await, ["Paperwork"]);
+    // As names are compared when one is taken: whatever the case.
+    assert_eq!(named("PAPERWORK").await, ["Paperwork"]);
+    assert_eq!(named("Paper").await, [""; 0]);
+    assert_eq!(named("Letter.pdf").await, [""; 0], "in another folder");
+}
+
+/// The answer of the placed route for `ids` in `folder`: each name with the ID before it, or
+/// "unknown" where the answer leaves it out.
+async fn placed(
+    app: &axum::Router,
+    token: &str,
+    folder: Uuid,
+    ids: &[Uuid],
+    order: &str,
+) -> (StatusCode, Vec<(String, Option<String>)>) {
+    let ids: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+    let path = format!(
+        "/api/files/v1/folders/{folder}/children/placed?ids={}&{order}",
+        ids.join(",")
+    );
+    let (status, body) = call(app.clone(), Method::GET, &path, token, None, None).await;
+    let rows = body["items"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| {
+                    (
+                        item["name"].as_str().unwrap_or_default().to_owned(),
+                        item.get("previous")
+                            .map_or(Some("unknown"), serde_json::Value::as_str)
+                            .map(str::to_owned),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (status, rows)
+}
+
+#[tokio::test]
+async fn a_changed_child_says_what_comes_before_it() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let (theirs, their_root) = home(&ctx, &bob).await;
+    let mut tx = begin(db.db(), h).await;
+    let folder = linked_folder(&mut tx, &alice, space, root, "z folder").await;
+    let a = linked_file(&mut tx, &alice, space, root, "a").await;
+    let b = linked_file(&mut tx, &alice, space, root, "b").await;
+    let c = linked_file(&mut tx, &alice, space, root, "c").await;
+    let below = linked_file(&mut tx, &alice, space, folder, "below").await;
+    let foreign = linked_file(&mut tx, &bob, theirs, their_root, "foreign").await;
+    tx.commit().await.unwrap();
+    let app = common::app_with_tokens(&db, ctx, &[("alice", alice), ("bob", bob)]);
+    let file = |id: Uuid| Some(format!("stube:files:file:{id}"));
+    let row = |name: &str, before: Option<String>| (name.to_owned(), before);
+
+    // In the order of the list, whatever order was asked in. What is elsewhere, what the
+    // caller may not see and what does not exist are all left out alike.
+    let asked = [c, b, folder, below, foreign, Uuid::now_v7()];
+    let (status, rows) = placed(&app, "alice", root, &asked, "sort=name&order=asc").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        rows,
+        [row("z folder", None), row("b", file(a)), row("c", file(b))]
+    );
+
+    let (_, rows) = placed(&app, "alice", root, &[c, a], "sort=name&order=desc").await;
+    assert_eq!(
+        rows,
+        [
+            row("c", Some(format!("stube:files:folder:{folder}"))),
+            row("a", file(b))
+        ]
+    );
+
+    // A folder the caller may not see answers like one that does not exist.
+    let (status, _) = placed(&app, "bob", root, &[a], "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = placed(&app, "alice", a, &[b], "").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn the_place_after_a_child_the_caller_may_not_view_is_not_told() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let mut tx = begin(db.db(), h).await;
+    let a = linked_file(&mut tx, &alice, space, root, "a").await;
+    // Without its link to the folder nobody may view it.
+    let hidden = common::file(&mut tx, space, root, "b").await;
+    let c = linked_file(&mut tx, &alice, space, root, "c").await;
+    tx.commit().await.unwrap();
+    let app = app(&db, ctx, alice, "alice");
+
+    let (status, rows) = placed(&app, "alice", root, &[a, hidden, c], "").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        rows,
+        [
+            ("a".to_owned(), None),
+            ("c".to_owned(), Some("unknown".to_owned()))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_placed_request_takes_at_most_a_hundred_ids() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (_, root) = home(&ctx, &alice).await;
+    let app = app(&db, ctx, alice, "alice");
+    let ids: Vec<Uuid> = (0..101).map(|_| Uuid::now_v7()).collect();
+
+    assert_eq!(
+        placed(&app, "alice", root, &ids[..100], "").await.0,
+        StatusCode::OK
+    );
+    for query in [
+        ids.iter()
+            .map(Uuid::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+        "not-an-id".to_owned(),
+        String::new(),
+    ] {
+        let path = format!("/api/files/v1/folders/{root}/children/placed?ids={query}");
+        let (status, _) = call(app.clone(), Method::GET, &path, "alice", None, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+}
+
+/// Prints how long the first and a late page of a long folder take for each sort. Run it with
+/// `LONG_FOLDER=20000 cargo test -p stube-files --test folders long_folder_timings -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore = "prints measurements, asserts nothing"]
+#[expect(clippy::print_stdout, reason = "the measurements are the result")]
+async fn long_folder_timings() {
+    let rows: i32 = std::env::var("LONG_FOLDER").map_or(20_000, |n| n.parse().unwrap());
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let mut tx = begin(db.db(), h).await;
+    linked_file(&mut tx, &alice, space, root, "first").await;
+    for sql in [
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+           origin, blob_hash, size, media_type, modified_at) \
+         SELECT core.current_household(), gen_random_uuid(), 'file', $1, $2, n, n, 'managed', \
+           decode(repeat('00', 32), 'hex'), (random() * 1e7)::bigint, 'image/jpeg', \
+           now() - random() * interval '3000 days' \
+         FROM (SELECT 'img_' || lpad(i::text, 6, '0') || '.jpg' AS n \
+               FROM generate_series(1, $3) i ORDER BY random()) s",
+        "INSERT INTO core.authz_tuples (id, household_id, object_type, object_id, relation, \
+           subject_type, subject_id) \
+         SELECT gen_random_uuid(), core.current_household(), 'files/file', id, 'parent', \
+           'files/folder', $2 FROM m_files.nodes \
+         WHERE parent_id = $2 AND name <> 'first' AND space_id = $1 AND $3 > 0",
+    ] {
+        sqlx::query(sql)
+            .bind(space)
+            .bind(root)
+            .bind(rows)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+    sqlx::query("ANALYZE m_files.nodes")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for sort in [Sort::Name, Sort::Modified, Sort::Size] {
+        let order = Order::Asc;
+        let read = |ctx: stube_sdk::ModuleCtx, cursor: Option<String>| {
+            let alice = &alice;
+            async move {
+                let page = PageRequest {
+                    cursor,
+                    limit: Some(200),
+                };
+                let started = std::time::Instant::now();
+                let page = folders::children(
+                    &ctx,
+                    alice,
+                    root,
+                    ChildrenQuery {
+                        page,
+                        sort,
+                        order,
+                        name: None,
+                    },
+                )
+                .await
+                .unwrap();
+                (started.elapsed().as_millis(), page.next_cursor)
+            }
+        };
+        let (cold, _) = read(context(db.db()), None).await;
+        let (warm, mut cursor) = read(ctx.clone(), None).await;
+        for _ in 0..rows / 200 - 2 {
+            cursor = read(ctx.clone(), cursor).await.1;
+        }
+        let (late_cold, _) = read(context(db.db()), cursor.clone()).await;
+        let mut late = Vec::new();
+        for _ in 0..5 {
+            late.push(read(ctx.clone(), cursor.clone()).await.0);
+        }
+        println!(
+            "{rows} {sort:?}: first {cold} ms ({warm} with rights known), late {late_cold} ms ({late:?} with rights known)"
+        );
+    }
 }

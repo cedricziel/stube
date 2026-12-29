@@ -35,7 +35,7 @@ fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
     let guard = json!({"type":"boolean","description":"Require a fresh name in your Home with no other reader."});
     let list = ToolSpec::builder("list","List folder","Lists visible children of a Files folder by global ID. Pass next_cursor as cursor to continue. scan_text says whether a scanned PDF was read.")
         .input_schema(json!({"type":"object","required":["folder"],"additionalProperties":false,
-          "properties":{"folder":string,"limit":{"type":"integer"},"cursor":string,
+          "properties":{"folder":string,"name":{"type":"string","description":"Only the child with this name, whatever its case."},"limit":{"type":"integer"},"cursor":string,
           "sort":{"enum":["name","modified","size"]},"order":{"enum":["asc","desc"]}}}))
         .output_schema(json!({"type":"object","required":["items","next_cursor"],
           "properties":{"items":{"type":"array","items":listed},"next_cursor":{"type":["string","null"]}}}))
