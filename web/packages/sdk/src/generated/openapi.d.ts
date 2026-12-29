@@ -10924,11 +10924,11 @@ export interface operations {
     updateNode: {
         parameters: {
             query?: never;
-            header: {
+            header?: {
                 /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
                 "Idempotency-Key"?: string;
-                /** @description The node's current ETag */
-                "If-Match": string;
+                /** @description The node's current ETag; without it any version changes */
+                "If-Match"?: string;
             };
             path: {
                 /** @description The UUID of the folder or file, not its full ID */

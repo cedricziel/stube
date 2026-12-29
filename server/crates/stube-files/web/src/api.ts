@@ -1,57 +1,39 @@
 /**
- * Files REST calls (files design D21, spec `files-tree`), through the window's `ctx.api.fetch`.
- * Hand-typed from the specs until the generated client covers `/api/files/v1`.
+ * Files REST calls (files design D21, spec `files-tree`), through the generated client. Its types
+ * come from the API document; a few are narrower here, where the document only says `string`.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
-import { createApiClient } from "@stube/sdk/client";
-import type { paths } from "@stube/sdk/openapi";
 import type { Share } from "@stube/ui";
 import { send } from "@stube/upload";
+import { clientOf, type Schemas } from "./client.ts";
 import type { SortKey } from "./format.ts";
 
 export { allowed } from "@stube/ui";
 export type { Share };
 
-export interface Space {
-  readonly id: string;
-  readonly kind: "home" | "shared" | "orphaned";
-  /** Null for a home space; clients show "Home". */
-  readonly name: string | null;
-  /** The space's root folder, a global id `stube:files:folder:<uuid>`. */
-  readonly root: string;
-  readonly state: string;
-  /** Who a shared space is for; an older server does not say. */
-  readonly audience?: "members" | "everyone";
-}
+/** A space. A home space has no name, and clients show "Home". */
+export type Space = Readonly<Schemas["FilesSpace"]>;
 
-export interface FileNode {
-  /** A global id, `stube:files:file:<uuid>` or `stube:files:folder:<uuid>`. */
-  readonly id: string;
-  readonly kind: "file" | "folder";
-  readonly name: string;
-  readonly size: number | null;
-  readonly media_type: string | null;
-  readonly modified_at: string;
-  readonly modified_by: string | null;
-  readonly version: number;
-  /** The folder's global id; null when it cannot be seen. */
-  readonly parent?: string | null;
-  readonly origin: "managed" | "external";
-  readonly blake3: string | null;
-  /** False for entries of an unavailable mount; absent on path ancestors. */
-  readonly available?: boolean;
-  /**
-   * What a folder holds, without and with a leading dot; only a listing says it. Each number
-   * stops at 1000, which means 1000 or more.
-   */
-  readonly child_count?: { readonly shown: number; readonly hidden?: number };
-  /** Whether the words on a scan were read; a listing says it, and only for a scan. */
-  readonly scan_text?: ScanReading;
-}
+type Node = Schemas["FilesNode"];
 
-export type ScanReading = "waiting" | "read" | "partial" | "no-words" | "failed" | "off";
+/** A file or a folder, by its global ID. */
+export type FileNode = Readonly<
+  Pick<Node, "id" | "name" | "size" | "media_type" | "modified_at" | "modified_by" | "version" | "blake3" | "child_count" | "scan_text"> &
+    // `parent` is null when it cannot be seen, and `available` false in an unavailable mount.
+    Partial<Pick<Node, "parent" | "available">> & {
+      kind: "file" | "folder";
+      origin: "managed" | "external";
+    }
+>;
 
-export interface Page<T> extends Paged<T> {
+/** The document names no values for `kind` and `origin`. */
+const asNode = (node: Node): FileNode => node as FileNode;
+
+export type ScanReading = Schemas["FilesScanReading"];
+
+export interface Page<T> {
+  readonly items: readonly T[];
+  readonly next_cursor: string | null;
   /** The space's change state when the page was read. */
   readonly state: string;
 }
@@ -95,7 +77,7 @@ async function get<T>(
   return (await (await send(api, path, { signal })).json()) as T;
 }
 
-export async function post(
+async function post(
   api: ApiAccess,
   path: string,
   body: unknown,
@@ -115,41 +97,47 @@ export async function listSpaces(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<readonly Space[]> {
-  const { items } = await get<{ items: readonly Space[] }>(
-    api,
-    `${BASE}/spaces`,
-    signal,
-  );
-  return items;
+  const { data } = await clientOf(api).GET("/api/files/v1/spaces", { signal });
+  return data.items;
 }
 
-export function getNode(
+export async function getNode(
   api: ApiAccess,
   id: string,
   signal: AbortSignal,
 ): Promise<FileNode> {
-  return get(api, `${BASE}/nodes/${pathId(id)}`, signal);
+  const params = { path: { id: pathId(id) } };
+  const { data } = await clientOf(api).GET("/api/files/v1/nodes/{id}", { params, signal });
+  return asNode(data);
 }
 
-/** How a listing is asked for: 200 rows a page, folders first. */
-const childrenOf = (folder: string, sort: string, descending: boolean): string =>
-  `${BASE}/folders/${pathId(folder)}/children?sort=${sort}&order=${descending ? "desc" : "asc"}`;
+interface Listed {
+  readonly sort: SortKey;
+  readonly descending: boolean;
+  /** Only what the server takes for this name, whatever its case. */
+  readonly name?: string;
+}
 
 /** One page of a folder in the server's order, from its start without a `cursor`. */
-export function listPage(
+export async function listPage(
   api: ApiAccess,
   folder: string,
-  { sort, descending }: { readonly sort: string; readonly descending: boolean },
+  { sort, descending, name }: Listed,
   cursor: string | null,
   signal: AbortSignal,
 ): Promise<Page<FileNode>> {
-  return readPage(api, childrenOf(folder, sort, descending), cursor, signal);
+  const { data } = await clientOf(api).GET("/api/files/v1/folders/{id}/children", {
+    params: {
+      path: { id: pathId(folder) },
+      query: { sort, order: descending ? "desc" : "asc", ...(name !== undefined && { name }), ...from(cursor) },
+    },
+    signal,
+  });
+  return { ...data, items: data.items.map(asNode) };
 }
 
 /** A child and the one before it, null for the first; undefined when that is not known. */
-export interface PlacedNode extends FileNode {
-  readonly previous?: string | null;
-}
+export type PlacedNode = FileNode & { readonly previous?: string | null };
 
 /** The most ids one request to place children takes. */
 export const MAX_PLACED = 100;
@@ -162,7 +150,7 @@ export async function placeChildren(
   { sort, descending }: { readonly sort: SortKey; readonly descending: boolean },
   signal: AbortSignal,
 ): Promise<readonly PlacedNode[]> {
-  const { data } = await createApiClient<paths>(api).GET(
+  const { data } = await clientOf(api).GET(
     "/api/files/v1/folders/{id}/children/placed",
     {
       params: {
@@ -176,7 +164,6 @@ export async function placeChildren(
       signal,
     },
   );
-  // The document names no values for `kind` and `origin`, and leaves out what can be null.
   return data.items as readonly PlacedNode[];
 }
 
@@ -189,12 +176,13 @@ export async function listChildren(
   folder: string,
   signal: AbortSignal,
 ): Promise<{ items: FileNode[]; state: string }> {
-  const { items, first } = await listAll<Page<FileNode>>(
-    api,
-    childrenOf(folder, "name", false),
-    signal,
-  );
-  return { items, state: first.state };
+  let state: string | undefined;
+  const items = await listAll(async (cursor) => {
+    const page = await listPage(api, folder, { sort: "name", descending: false }, cursor, signal);
+    state ??= page.state;
+    return page;
+  });
+  return { items, state: state ?? "" };
 }
 
 /**
@@ -230,30 +218,22 @@ export async function childrenNamed(
   name: string,
   signal: AbortSignal,
 ): Promise<readonly FileNode[]> {
-  const path = `${childrenOf(folder, "name", false)}&name=${encodeURIComponent(name)}`;
-  return (await readPage<Page<FileNode>>(api, path, null, signal)).items;
+  const page = await listPage(api, folder, { sort: "name", descending: false, name }, null, signal);
+  return page.items;
 }
 
 /** What changed in a space since a state (spec `files-sync`), as global ids. */
-export interface Changes {
-  readonly created: readonly string[];
-  readonly updated: readonly string[];
-  readonly destroyed: readonly string[];
-  readonly new_state: string;
-  readonly has_more: boolean;
-}
+export type Changes = Readonly<Schemas["FilesChanges"]>;
 
-export function getChanges(
+export async function getChanges(
   api: ApiAccess,
   space: string,
   since: string,
   signal: AbortSignal,
 ): Promise<Changes> {
-  return get(
-    api,
-    `${BASE}/spaces/${pathId(space)}/changes?since=${encodeURIComponent(since)}&max_changes=500`,
-    signal,
-  );
+  const params = { path: { id: pathId(space) }, query: { since, max_changes: 500 } };
+  const { data } = await clientOf(api).GET("/api/files/v1/spaces/{id}/changes", { params, signal });
+  return data;
 }
 
 /** An external mount's attachment, as household admins see it (spec `external-mounts`). */
@@ -373,12 +353,10 @@ export async function getPath(
   id: string,
   signal: AbortSignal,
 ): Promise<readonly FileNode[]> {
-  const { items } = await get<{ items: readonly FileNode[] }>(
-    api,
-    `${BASE}/nodes/${pathId(id)}/path`,
-    signal,
-  );
-  return items.filter((node) => node.id !== id);
+  const params = { path: { id: pathId(id) } };
+  const { data } = await clientOf(api).GET("/api/files/v1/nodes/{id}/path", { params, signal });
+  // It holds only `id`, `kind` and `name`. Callers list it with the node itself and read no more.
+  return data.items.filter((node) => node.id !== id) as readonly Pick<FileNode, "id" | "kind" | "name">[] as readonly FileNode[];
 }
 
 /** The account's Files settings (files design D17). */
@@ -394,17 +372,21 @@ export const DEFAULT_SETTINGS: FilesSettings = {
   sort: "name",
 };
 
+async function settings(api: ApiAccess, signal: AbortSignal): Promise<Schemas["SettingsDocument"]> {
+  const { data } = await clientOf(api).GET("/api/v1/settings/{module}", {
+    params: { path: { module: "files" } },
+    signal,
+  });
+  return data;
+}
+
 /** The account's settings, or the defaults when they cannot be read. */
 export async function getSettings(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<FilesSettings> {
   try {
-    const { account } = await get<{ account: Partial<FilesSettings> }>(
-      api,
-      "/api/v1/settings/files",
-      signal,
-    );
+    const { account } = await settings(api, signal);
     return { ...DEFAULT_SETTINGS, ...account };
   } catch (error) {
     if (signal.aborted) throw error;
@@ -414,12 +396,8 @@ export async function getSettings(
 
 /** Whether the household's scanned PDFs are read for their printed words. */
 export async function getReadScans(api: ApiAccess, signal: AbortSignal): Promise<boolean> {
-  const { household } = await get<{ household: { read_scans?: boolean } }>(
-    api,
-    "/api/v1/settings/files",
-    signal,
-  );
-  return household.read_scans !== false;
+  const { household } = await settings(api, signal);
+  return household["read_scans"] !== false;
 }
 
 export async function setReadScans(
@@ -427,66 +405,60 @@ export async function setReadScans(
   on: boolean,
   signal: AbortSignal,
 ): Promise<void> {
-  await post(api, "/api/v1/settings/files/household", { read_scans: on }, signal, "PATCH");
+  await clientOf(api).PATCH("/api/v1/settings/{module}/household", {
+    params: { path: { module: "files" } },
+    body: { read_scans: on },
+    signal,
+  });
 }
 
 interface Paged<T> {
   readonly items: readonly T[];
-  readonly next_cursor: string | null;
+  readonly next_cursor?: string | null;
 }
 
-function readPage<P>(
-  api: ApiAccess,
-  path: string,
-  cursor: string | null,
-  signal: AbortSignal,
-): Promise<P> {
-  const from = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
-  return get(api, `${path}${path.includes("?") ? "&" : "?"}limit=200${from}`, signal);
-}
+/** The part of a query that asks for 200 items after `cursor`. */
+const from = (cursor: string | null): { limit: number; cursor?: string } => ({
+  limit: 200,
+  ...(cursor !== null && { cursor }),
+});
 
-/** Every page of a listing that pages by `next_cursor`, 200 at a time, and its first page. */
-async function listAll<P extends Paged<unknown>>(
-  api: ApiAccess,
-  path: string,
-  signal: AbortSignal,
-): Promise<{ items: P["items"][number][]; first: P }> {
-  const first = await readPage<P>(api, path, null, signal);
-  const items = [...first.items];
-  for (let cursor = first.next_cursor; cursor !== null; ) {
-    const page = await readPage<P>(api, path, cursor, signal);
+/** Every page of a listing that pages by `next_cursor`. */
+async function listAll<T>(read: (cursor: string | null) => Promise<Paged<T>>): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await read(cursor);
     items.push(...page.items);
-    cursor = page.next_cursor;
-  }
-  return { items, first };
+    cursor = page.next_cursor ?? null;
+  } while (cursor !== null);
+  return items;
 }
 
 export function listSharedWithMe(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<Share[]> {
-  return listAll<Paged<Share>>(api, "/api/v1/shares?subject=me", signal).then(
-    ({ items }) => items,
-  );
+  return listAll(async (cursor) => {
+    const params = { query: { subject: "me", ...from(cursor) } };
+    return (await clientOf(api).GET("/api/v1/shares", { params, signal })).data;
+  });
 }
 
 /** A trashed node of a space (spec `files-trash`). */
-export interface TrashedNode extends FileNode {
-  /** Space-relative, as far as the caller can view it. */
-  readonly original_path: string;
-  readonly trashed_at: string;
-  readonly trashed_by: string | null;
-  readonly purge_at: string;
-}
+export type TrashedNode = FileNode &
+  Readonly<Pick<Schemas["FilesTrashItem"], "original_path" | "trashed_at" | "trashed_by" | "purge_at">>;
 
 /** One page of a space's trash, what was trashed last first. */
-export function trashPage(
+export async function trashPage(
   api: ApiAccess,
   space: string,
   cursor: string | null,
   signal: AbortSignal,
-): Promise<Paged<TrashedNode>> {
-  return readPage(api, `${BASE}/spaces/${pathId(space)}/trash`, cursor, signal);
+): Promise<{ items: readonly TrashedNode[]; next_cursor: string | null }> {
+  const params = { path: { id: pathId(space) }, query: from(cursor) };
+  const { data } = await clientOf(api).GET("/api/files/v1/spaces/{id}/trash", { params, signal });
+  return { ...data, items: data.items as readonly TrashedNode[] };
 }
 
 /** An ActivityStreams activity as the core's feed renders it. */
@@ -504,38 +476,21 @@ export async function recentActivity(
   object: string,
   signal: AbortSignal,
 ): Promise<readonly Activity[]> {
-  const { orderedItems } = await get<{ orderedItems: readonly Activity[] }>(
-    api,
-    `/api/v1/activity?object=${encodeURIComponent(object)}&limit=5`,
-    signal,
-  );
-  return orderedItems;
+  const params = { query: { object, limit: 5 } };
+  const { data } = await clientOf(api).GET("/api/v1/activity", { params, signal });
+  return data.orderedItems as readonly Activity[];
 }
 
 /** Creates a file from a completed upload's blob (spec `files-content`). */
 export async function createFile(
   api: ApiAccess,
-  body: {
-    readonly parent: string;
-    readonly name: string;
-    readonly blob: string;
-    readonly media_type?: string;
-    readonly on_conflict: "fail" | "rename" | "replace";
-    readonly private_home_only?: true;
-    readonly modified_at?: string;
-  },
+  body: Schemas["FilesNewFile"],
   signal: AbortSignal,
   key?: string,
 ): Promise<FileNode> {
-  const response = await post(
-    api,
-    `${BASE}/files`,
-    body,
-    signal,
-    "POST",
-    key ? { "Idempotency-Key": key } : {},
-  );
-  return (await response.json()) as FileNode;
+  const params = { header: keyed(key) };
+  const { data } = await clientOf(api).POST("/api/files/v1/files", { params, body, signal });
+  return asNode(data);
 }
 
 const NAME_CONFLICT = "urn:stube:problem:files:name-conflict";
@@ -548,15 +503,12 @@ export async function createFolder(
   signal: AbortSignal,
   guard?: { key: string },
 ): Promise<string> {
-  const response = await post(
-    api,
-    `${BASE}/folders`,
-    { parent, name, ...(guard && { private_home_only: true }) },
+  const { data } = await clientOf(api).POST("/api/files/v1/folders", {
+    params: { header: keyed(guard?.key) },
+    body: { parent, name, ...(guard && { private_home_only: true }) },
     signal,
-    "POST",
-    guard ? { "Idempotency-Key": guard.key } : {},
-  );
-  return ((await response.json()) as { id: string }).id;
+  });
+  return data.id;
 }
 
 /** The id of the folder `name` in `parent`, created unless it exists. */
@@ -590,6 +542,10 @@ export function existingFolder(error: unknown): string | undefined {
 /** A fresh `Idempotency-Key` value, quoted as the shell and the hosts make theirs. */
 export const newKey = (): string => `"${crypto.randomUUID()}"`;
 
+/** The header of a request that a repeat with the same `key` does not do twice. */
+const keyed = (key: string | undefined): { "Idempotency-Key"?: string } =>
+  key === undefined ? {} : { "Idempotency-Key": key };
+
 /**
  * Moves a node into `parent` (spec `files-tree`, "Rename and move"); a taken name fails. A `key`
  * repeats an earlier attempt: the server answers it again instead of moving twice.
@@ -601,14 +557,8 @@ export async function moveNode(
   signal: AbortSignal,
   key?: string,
 ): Promise<void> {
-  await post(
-    api,
-    `${BASE}/nodes/${pathId(id)}`,
-    { parent },
-    signal,
-    "PATCH",
-    key === undefined ? {} : { "Idempotency-Key": key },
-  );
+  const params = { path: { id: pathId(id) }, header: keyed(key) };
+  await clientOf(api).PATCH("/api/files/v1/nodes/{id}", { params, body: { parent }, signal });
 }
 
 /** Renames a node in place. */
@@ -618,13 +568,8 @@ export async function renameNode(
   name: string,
   signal: AbortSignal,
 ): Promise<void> {
-  await post(
-    api,
-    `${BASE}/nodes/${pathId(id)}`,
-    { name },
-    signal,
-    "PATCH",
-  );
+  const params = { path: { id: pathId(id) } };
+  await clientOf(api).PATCH("/api/files/v1/nodes/{id}", { params, body: { name }, signal });
 }
 
 /** Moves a node to its space's trash. */
@@ -633,10 +578,7 @@ export async function trashNode(
   id: string,
   signal: AbortSignal,
 ): Promise<void> {
-  await send(api, `${BASE}/nodes/${pathId(id)}`, {
-    method: "DELETE",
-    signal,
-  });
+  await clientOf(api).DELETE("/api/files/v1/nodes/{id}", { params: { path: { id: pathId(id) } }, signal });
 }
 
 /** Copies a node into `parent`; a taken name gets a free ` (n)` suffix. */
@@ -646,12 +588,11 @@ export async function copyNode(
   parent: string,
   signal: AbortSignal,
 ): Promise<void> {
-  await post(
-    api,
-    `${BASE}/nodes/${pathId(id)}/copy`,
-    { parent, on_conflict: "rename" },
+  await clientOf(api).POST("/api/files/v1/nodes/{id}/copy", {
+    params: { path: { id: pathId(id) } },
+    body: { parent, on_conflict: "rename" },
     signal,
-  );
+  });
 }
 
 /** A file's bytes; `inline` asks for a type the browser may show in place (files design D7). */
@@ -661,17 +602,14 @@ export async function fileContent(
   inline: boolean,
   signal: AbortSignal,
 ): Promise<Response> {
-  const query = inline ? "?disposition=inline" : "";
-  return send(api, `${BASE}/files/${pathId(id)}/content${query}`, {
-    headers: { accept: "*/*" },
-    signal,
-  });
+  return send(api, fileContentPath(id, inline), { headers: { accept: "*/*" }, signal });
 }
 
 /** The content route of a file, as `ctx.api` takes it. */
 export function fileContentPath(id: string, inline: boolean): string {
   const query = inline ? "?disposition=inline" : "";
-  return `${BASE}/files/${pathId(id)}/content${query}`;
+  // eslint-disable-next-line stube/generated-client -- the answer is the file itself
+  return `/api/files/v1/files/${pathId(id)}/content${query}`;
 }
 
 /** Same-origin URL for a native image, audio or video element. */
@@ -691,28 +629,14 @@ export interface Opener {
   readonly route: string;
 }
 
-interface UiModule {
-  readonly id: string;
-  readonly authorized: boolean;
-  readonly bundle: object | null;
-  readonly surface?: {
-    readonly nav?: { readonly name: string } | null;
-    readonly open_with: readonly { mime: string; route: string }[];
-  };
-}
-
 /** What this session can open in its built web modules, in dock order. */
 export async function listOpeners(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<Opener[]> {
-  const { modules } = await get<{ modules: readonly UiModule[] }>(
-    api,
-    "/api/v1/ui/manifest",
-    signal,
-  );
-  return modules.flatMap(({ id, authorized, bundle, surface }) =>
-    authorized && bundle && surface
+  const { data } = await clientOf(api).GET("/api/v1/ui/manifest", { signal });
+  return data.modules.flatMap(({ id, authorized, bundle, surface }) =>
+    authorized && bundle
       ? surface.open_with.map((entry) => ({
           module: id,
           name: surface.nav?.name ?? id,
@@ -723,7 +647,8 @@ export async function listOpeners(
 }
 
 const archivePath = (id: string): string =>
-  `${BASE}/folders/${pathId(id)}/archive`;
+  // eslint-disable-next-line stube/generated-client -- the answer is a ZIP
+  `/api/files/v1/folders/${pathId(id)}/archive`;
 
 /** Same-origin URL the browser downloads a folder's ZIP from. */
 export function folderArchiveUrl(api: ApiAccess, id: string): string {
@@ -742,34 +667,22 @@ export function folderArchive(
   });
 }
 
-export interface SavedVersion {
-  readonly version: number;
-  readonly replaced_at: string;
-  readonly size: number;
-  readonly saved_at?: string | null;
-  readonly saved_by?: string | null;
-}
+export type SavedVersion = Readonly<Schemas["SavedVersion"]>;
 
-export interface FileVersions {
-  readonly content_etag: string;
-  /** The present contents. Absent from a server that does not say who saved them. */
-  readonly current?: Pick<SavedVersion, "size" | "saved_at" | "saved_by">;
-  readonly previous: SavedVersion | null;
-  /** Newest first. Absent from a server that keeps one previous save only. */
-  readonly items?: readonly SavedVersion[];
-  readonly next_cursor?: string | null;
-  /** Every earlier save of this file is kept. */
-  readonly keeps_all?: boolean;
-}
+type Versions = Schemas["FileVersions"];
 
-export function versions(
+/** `items` starts with the newest. An older server leaves out all but the first two. */
+export type FileVersions = Readonly<Pick<Versions, "content_etag" | "previous"> & Partial<Versions>>;
+
+export async function versions(
   api: ApiAccess,
   id: string,
   signal: AbortSignal,
   cursor?: string,
 ): Promise<FileVersions> {
-  const query = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
-  return get(api, `${BASE}/files/${pathId(id)}/versions?limit=200${query}`, signal);
+  const params = { path: { id: pathId(id) }, query: from(cursor ?? null) };
+  const { data } = await clientOf(api).GET("/api/files/v1/files/{id}/versions", { params, signal });
+  return data;
 }
 
 export async function restoreVersion(
@@ -780,15 +693,11 @@ export async function restoreVersion(
   key: string,
   signal: AbortSignal,
 ): Promise<FileVersions> {
-  const response = await post(
-    api,
-    `${BASE}/files/${pathId(id)}/versions/${String(version)}/restore`,
-    {},
+  const { data } = await clientOf(api).POST("/api/files/v1/files/{id}/versions/{version}/restore", {
+    params: { path: { id: pathId(id), version: String(version) }, header: { "If-Match": tag, "Idempotency-Key": key } },
     signal,
-    "POST",
-    { "If-Match": tag, "Idempotency-Key": key },
-  );
-  return (await response.json()) as FileVersions;
+  });
+  return data;
 }
 
 export interface FolderSyncReport {
@@ -804,8 +713,9 @@ export async function syncReport(
   signal: AbortSignal,
 ): Promise<FolderSyncReport & {remaining:number}> {
   const started = performance.now();
-  const response = await send(api, `${BASE}/folders/${pathId(id)}/sync-report`, {signal});
-  const report = (await response.json()) as FolderSyncReport;
+  const params = { path: { id: pathId(id) } };
+  const { data, response } = await clientOf(api).GET("/api/files/v1/folders/{id}/sync-report", { params, signal });
+  const report = data as FolderSyncReport;
   // HTTP Date has second precision. Charge the full trip and round conservatively.
   const serverTime = Date.parse(response.headers.get("Date") ?? "");
   const remaining = Date.parse(report.received_at ?? "") + 120000 - serverTime - 1000 - (performance.now()-started);
@@ -829,8 +739,9 @@ export async function syncPairings(
   folder: string,
   signal: AbortSignal,
 ): Promise<readonly SyncPairing[]> {
-  const response = await send(api, `${BASE}/folders/${pathId(folder)}/sync-pairings`, {signal});
-  const { items } = (await response.json()) as { items: readonly SyncPairing[] };
+  const params = { path: { id: pathId(folder) } };
+  const { data, response } = await clientOf(api).GET("/api/files/v1/folders/{id}/sync-pairings", { params, signal });
+  const items = data.items as readonly Omit<SyncPairing, "age">[];
   const now = Date.parse(response.headers.get("Date") ?? "") || Date.now();
   return items.map((item) => ({ ...item, age: Math.max(0, now - Date.parse(item.received_at)) }));
 }
@@ -843,10 +754,9 @@ export async function stopSyncPairing(
   key: string,
   signal: AbortSignal,
 ): Promise<SyncPairing["state"]> {
-  const response = await send(
-    api,
-    `${BASE}/folders/${pathId(folder)}/sync-pairings/${pairing}/stop`,
-    { method: "POST", headers: { "Idempotency-Key": key }, signal },
-  );
-  return ((await response.json()) as { state: SyncPairing["state"] }).state;
+  const { data } = await clientOf(api).POST("/api/files/v1/folders/{id}/sync-pairings/{pairing}/stop", {
+    params: { path: { id: pathId(folder), pairing }, header: { "Idempotency-Key": key } },
+    signal,
+  });
+  return data.state as SyncPairing["state"];
 }

@@ -16833,10 +16833,10 @@
             }
           },
           {
-            "description": "The node's current ETag",
+            "description": "The node's current ETag; without it any version changes",
             "in": "header",
             "name": "If-Match",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }

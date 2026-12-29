@@ -1106,8 +1106,10 @@ fn patch_operation() -> Operation {
             Parameter::builder()
                 .name("If-Match")
                 .parameter_in(ParameterIn::Header)
-                .required(Required::True)
-                .description(Some("The node's current ETag"))
+                .required(Required::False)
+                .description(Some(
+                    "The node's current ETag; without it any version changes",
+                ))
                 .schema(Some(text()))
                 .build(),
         )
@@ -1184,9 +1186,10 @@ mod tests {
                 .as_ref()
                 .is_some_and(|parameters| parameters.iter().any(|p| matches!(
                     p,
-                    RefOr::T(parameter) if parameter.name == "If-Match"
+                    RefOr::T(parameter)
+                        if parameter.name == "If-Match" && parameter.required == Required::False
                 ))),
-            "If-Match is documented"
+            "If-Match is documented, and a request may leave it out"
         );
         let components = patch_components();
         assert!(components.schemas.contains_key("FilesNode"));
