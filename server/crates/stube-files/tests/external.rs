@@ -573,7 +573,7 @@ async fn a_share_link_does_not_read_a_mounted_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_module_reads_a_mounted_file_for_a_person_and_never_in_the_background() {
+async fn no_module_reads_a_mounted_file() {
     let world = World::new().await;
     let song = file_id(world.node("album/song.txt").await);
     let service = stube_blobs::ContentService::new(
@@ -586,35 +586,27 @@ async fn a_module_reads_a_mounted_file_for_a_person_and_never_in_the_background(
     );
     service.register(&world.ctx);
     let reader = service.bind("reader");
-    let some = ByteRange::Bounded { first: 1, last: 9 };
-
-    let scope = TxScope::from_principal(&world.owner).unwrap();
-    let read = reader.read(&scope, &song, some).await.unwrap();
-    assert_eq!((read.range, read.meta.size), (1..4, 4));
-    assert!(read.meta.hash.is_none() && read.grant.is_none());
-    let bytes = axum::body::to_bytes(axum::body::Body::from_stream(read.body), 9)
-        .await
-        .unwrap();
-    assert_eq!(&bytes[..], b"ong");
-
-    std::fs::write(world.path.join("album/song.txt"), b"longer song").unwrap();
-    let changed = reader.read(&scope, &song, some).await.unwrap();
-    assert_ne!(changed.meta.etag, read.meta.etag);
-
     // Whoever opens a changed file asks for a scan, so a refusal must ask for none.
     let before = world.jobs.of_kind(SCAN).len();
+    std::fs::write(world.path.join("album/song.txt"), b"longer song").unwrap();
+
+    let [member, other] = world.strangers().await;
     let link = world.link(song.uuid()).await;
-    let mut refused = vec![
-        TxScope::for_job(world.household, "photos.derive"),
-        TxScope::from_principal(&link).unwrap(),
-    ];
-    for stranger in world.strangers().await {
-        refused.push(TxScope::from_principal(&stranger).unwrap());
+    for person in [&world.owner, &member, &other, &link] {
+        let scope = TxScope::from_principal(person).unwrap();
+        let problem = reader.read(&scope, &song, ByteRange::Full).await;
+        assert_eq!(problem.unwrap_err().type_uri(), NOT_FOUND);
     }
-    for scope in refused {
-        let problem = reader.read(&scope, &song, some).await.unwrap_err();
-        assert_eq!(problem.type_uri(), NOT_FOUND);
-    }
+    // What the core hands to Files for a job of a module that follows its files.
+    let source = common::contributions();
+    let (_, source) = source
+        .get::<Box<dyn stube_sdk::ContentSource>>()
+        .find(|(_, source)| source.object_type() == "files/file")
+        .unwrap();
+    let problem = source
+        .open(&world.ctx, &world.scope(), &song, ByteRange::Full)
+        .await;
+    assert_eq!(problem.unwrap_err().type_uri(), NOT_FOUND);
     assert_eq!(world.scans(before), Vec::<String>::new());
 }
 

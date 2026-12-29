@@ -20,7 +20,7 @@ use stube_sdk::conditional::{ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed};
 use stube_sdk::db::sqlx;
 use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
 use stube_sdk::openapi::openapi::{Response as ApiResponse, Schema};
-use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
+use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
     BlobHash, ByteRange, ByteStream, CoreProblem, FieldError, GlobalId, IdError, ModuleCtx,
     Principal, PrincipalKind, Problem, RouteMeta, RouteSpec,
@@ -348,13 +348,9 @@ pub(crate) async fn bounded_content(
     Ok((media_type, bytes, tag))
 }
 
-/// Whether someone signed in waits for the bytes. A job or an event handler does not read a
-/// mounted disk: a scan announces every file on it, and previews of them all would read the
-/// whole disk (files design D14).
-fn asked_by_a_person(scope: &TxScope) -> bool {
-    matches!(scope.actor(), Actor::Principal(person) if person.kind() != PrincipalKind::Link)
-}
-
+/// Managed files for other modules. A mounted file is `not-found`: the core asks in the same
+/// way for a person and for a job, and jobs would read a whole disk after its scan (files
+/// design D14).
 pub(crate) struct FileContent;
 
 impl stube_sdk::ContentSource for FileContent {
@@ -373,28 +369,26 @@ impl stube_sdk::ContentSource for FileContent {
             let mut tx = ctx.begin(scope).await?;
             let node = live_node(&mut tx, id.uuid()).await?;
             tx.rollback().await?;
-            if node.origin == "external" && !asked_by_a_person(scope) {
-                return Err(not_found());
-            }
+            let hash = node
+                .hash()
+                .filter(|_| node.kind == Kind::File && node.origin == "managed")
+                .ok_or_else(not_found)?;
 
-            let file = Readable::of(ctx, scope, id.uuid(), node).await?;
-            let media_type = file.node.media_type.clone();
-            let (etag, changed_at, hash) = match &file.source {
-                Source::Blob(hash) => (
-                    format!("\"c{}-{hash:.16}\"", file.node.content_version),
-                    file.node.content_modified_at,
-                    Some(*hash),
-                ),
-                Source::Mounted(opened) => (
-                    format!("\"c{}\"", opened.tag().opaque()),
-                    opened.modified_at(),
-                    None,
-                ),
-            };
-            let (size, range, body) = file.read(ctx, scope, id, range).await?;
-            let mut meta = stube_sdk::ContentMeta::new(size, media_type, etag, changed_at);
-            meta.hash = hash;
-            Ok(stube_sdk::ContentRead::new(meta, range, body))
+            let read = ctx
+                .blobs()
+                .map_err(|error| Problem::internal(&error))?
+                .read(scope, id, &hash, range)
+                .await
+                .map_err(Problem::from)?;
+            let etag = format!("\"c{}-{hash:.16}\"", node.content_version);
+            let meta = stube_sdk::ContentMeta::new(
+                read.meta.size,
+                node.media_type,
+                etag,
+                node.content_modified_at,
+            )
+            .with_hash(hash);
+            Ok(stube_sdk::ContentRead::new(meta, read.range, read.body))
         })
     }
 }
