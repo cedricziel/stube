@@ -10,6 +10,9 @@
     notAdded: "No passkey was added.",
     refused: "That passkey could not be added.",
     unavailable: "A passkey cannot be added right now.",
+    signInUnavailable: "Passkey sign-in is unavailable.",
+    notUsed: "No passkey was used.",
+    notSignedIn: "That passkey did not sign you in.",
     ...document.currentScript.dataset,
   };
   const b64urlToBytes = (value) => {
@@ -55,7 +58,7 @@
     const start = await postJson("/login/passkey/start", {});
     if (!start.ok || !start.body.options || !start.body.options.publicKey) {
       if (mediation !== "conditional") {
-        showError(start.body.message || "Passkey sign-in is not available right now.");
+        showError(start.body.message || texts.signInUnavailable);
       }
       return;
     }
@@ -76,7 +79,7 @@
         signal: controller.signal,
       });
     } catch {
-      if (mediation !== "conditional") showError("No passkey was used.");
+      if (mediation !== "conditional") showError(texts.notUsed);
       return;
     } finally {
       if (renew) clearTimeout(renew);
@@ -105,7 +108,7 @@
     if (finish.ok) {
       window.location.assign(finish.body.redirect || "/");
     } else {
-      showError(finish.body.message || "That passkey did not sign you in.");
+      showError(finish.body.message || texts.notSignedIn);
     }
   };
 

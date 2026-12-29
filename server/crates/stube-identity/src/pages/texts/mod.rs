@@ -15,6 +15,7 @@ pub(super) struct Texts {
     /// The BCP 47 tag of the language, for the `lang` attribute.
     pub(super) lang: &'static str,
     pub(super) common: Common,
+    pub(super) sign_in: SignIn,
     pub(super) invite: Invite,
     pub(super) recovery: Recovery,
     pub(super) passkey: Passkey,
@@ -27,13 +28,48 @@ pub(super) type Message = (&'static str, &'static str);
 /// What several pages say.
 pub(super) struct Common {
     pub(super) sign_in: &'static str,
+    pub(super) proceed: &'static str,
+    pub(super) username: &'static str,
+    pub(super) code: &'static str,
     pub(super) open_stube: &'static str,
+    pub(super) not_found: Message,
+    pub(super) not_allowed: Message,
     pub(super) unavailable: Message,
     pub(super) too_many_attempts: Message,
     pub(super) refused: &'static str,
     pub(super) foreign_form: &'static str,
     pub(super) unreadable_form: &'static str,
     pub(super) expired_form: &'static str,
+}
+
+/// Signing in, with every way there is, and getting back into an account.
+pub(super) struct SignIn {
+    pub(super) with_provider: fn(provider: &str) -> String,
+    pub(super) intro: &'static str,
+    pub(super) intro_passkey: &'static str,
+    pub(super) with_passkey: &'static str,
+    pub(super) to_password: &'static str,
+    pub(super) to_recovery: &'static str,
+    pub(super) other_ways: &'static str,
+    pub(super) failed: &'static str,
+    pub(super) password_title: &'static str,
+    pub(super) password_intro: &'static str,
+    pub(super) password: &'static str,
+    pub(super) recovery_intro: &'static str,
+    pub(super) recovery_code: &'static str,
+    pub(super) no_code: &'static str,
+    pub(super) link_title: &'static str,
+    pub(super) link_intro: &'static str,
+    pub(super) link_effect: &'static str,
+    pub(super) passkey_unavailable: &'static str,
+    pub(super) passkey_off: &'static str,
+    pub(super) passkey_not_used: &'static str,
+    pub(super) passkey_failed: &'static str,
+    pub(super) provider_not_opened: &'static str,
+    pub(super) provider_failed: &'static str,
+    pub(super) provider_not_fresh: &'static str,
+    pub(super) provider_unreachable: &'static str,
+    pub(super) link_gone: Message,
 }
 
 /// The invitation page and its answers.
@@ -49,7 +85,6 @@ pub(super) struct Invite {
     pub(super) create_account: &'static str,
     pub(super) once_passkey: &'static str,
     pub(super) once_password: &'static str,
-    pub(super) username: &'static str,
     pub(super) your_name: &'static str,
     pub(super) with_passkey: &'static str,
     pub(super) or_password: &'static str,
@@ -57,7 +92,6 @@ pub(super) struct Invite {
     pub(super) key: &'static str,
     pub(super) open_authenticator: &'static str,
     pub(super) password: &'static str,
-    pub(super) code: &'static str,
     pub(super) with_password: &'static str,
     pub(super) joined: Message,
     pub(super) invalid: Message,
