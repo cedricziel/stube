@@ -79,13 +79,16 @@ fn module_toggle_documents_its_refusals() {
 
 /// Path parameters that name something other than an object: a module, a month, a
 /// configuration key, a content hash, a download address.
-const NOT_AN_ID: [(&str, &str); 13] = [
+const NOT_AN_ID: [(&str, &str); 16] = [
     ("/api/contacts/v1/cards/{name}", "name"),
     ("/api/contacts/v1/cards/{name}/photo", "name"),
     ("/api/contacts/v1/cards/{name}/move", "name"),
     ("/api/photos/v1/downloads/{token}", "token"),
     ("/api/photos/v1/assets/{id}/thumbnail/{variant}", "variant"),
     ("/api/photos/v1/timeline/buckets/{key}", "key"),
+    ("/api/v1/admin/files/mount-roots/{root}/folders", "root"),
+    ("/api/v1/admin/files/mounts/{id}", "id"),
+    ("/api/v1/admin/files/mounts/{id}/confirm", "id"),
     ("/api/v1/admin/files/mounts/{id}/households", "id"),
     ("/api/v1/blobs/{blake3}", "blake3"),
     ("/api/v1/household/modules/{id}", "id"),
@@ -135,8 +138,8 @@ fn every_path_id_states_its_form() {
 /// A generated client types an operation without a success answer as one that returns
 /// nothing, so its caller cannot read what the server sent.
 #[test]
-fn every_core_operation_describes_its_success() {
-    let modules: Vec<Box<dyn stube_sdk::Module>> = Vec::new();
+fn every_core_and_files_operation_describes_its_success() {
+    let modules: Vec<Box<dyn stube_sdk::Module>> = vec![Box::new(stube_files::Files::default())];
     let document: serde_json::Value =
         serde_json::from_str(&stube::server::openapi_document(modules, "0.0.0").unwrap()).unwrap();
     let mut missing = Vec::new();

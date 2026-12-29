@@ -7,7 +7,7 @@ import { adminTexts, loadAdminTexts } from "../../src/texts/admin/index.ts";
 import { loadTexts } from "../../src/texts/index.ts";
 import { axeViolations } from "../axe.ts";
 import { sayingDu } from "../german.ts";
-import { json, members, openAdmin, problem } from "./fixtures.ts";
+import { json, members, openAdmin, problem, storage } from "./fixtures.ts";
 
 let handle: MountHandle | undefined;
 afterEach(async () => {
@@ -115,6 +115,40 @@ describe("Admin in German", () => {
       },
     });
     expect(await screen.findByText(/Warte einen Moment/)).toBeTruthy();
+  });
+
+  it("shows_a_refusal_of_the_generated_client_in_german_once", async () => {
+    const user = userEvent.setup();
+    await openGerman({
+      route: "/storage",
+      api: {
+        ...storage,
+        "GET /api/v1/me": { instance_admin: true },
+        "GET /api/v1/system/backup": { backup: null, alert: null },
+        "GET /api/v1/admin/households": { items: [], next_cursor: null },
+        "GET /api/v1/admin/files/mounts": { items: [] },
+        "GET /api/v1/admin/files/mount-roots": {
+          items: [{ id: "disk", path: "/srv/example/disk" }],
+        },
+        "GET /api/v1/admin/files/mount-roots/disk/folders?path=": problem(
+          503,
+          "urn:stube:problem:files:mount-unavailable",
+          "The folder is not available",
+        ),
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Ordner anzeigen" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Ordner hinzufügen…" }),
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Ordner hinzufügen" });
+    const said = await within(dialog).findByRole("alert");
+    expect(said.textContent).toBe(
+      "Das ging nicht: „The folder is not available“",
+    );
   });
 });
 

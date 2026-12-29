@@ -133,8 +133,8 @@
     const module = app.module ?? systemModule(app);
     if (module) shell.windows.open(module);
   }
-  /** Resolved afresh, so that a file whose access ended does not open from an old answer. */
-  function openFile(id: string): void {
+  /** Resolved afresh, so that nothing whose access ended opens from an old answer. */
+  function openObject(id: string): void {
     void shell.objects.open(id).catch((error: unknown) => {
       console.error(error);
       shell.toasts.show(t.opening.noItem, { kind: "error" });
@@ -186,16 +186,16 @@
             onopen={openApp}
           >
             {#snippet parts()}
-              {#if apps.some((app) => app.id === "files")}
-                {#await import("./desktop/RecentFiles.svelte") then { default: RecentFiles }}
-                  <RecentFiles
-                    api={shell.api}
-                    household={booted.session.household_id}
-                    locale={shell.locale}
-                    onopen={openFile}
-                  />
-                {/await}
-              {/if}
+              {#await import("./desktop/Parts.svelte") then { default: Parts }}
+                <Parts
+                  api={shell.api}
+                  household={booted.session.household_id}
+                  locale={shell.locale}
+                  photos={apps.some((app) => app.id === "photos")}
+                  files={apps.some((app) => app.id === "files")}
+                  onopen={openObject}
+                />
+              {/await}
             {/snippet}
           </Home>
         {/snippet}

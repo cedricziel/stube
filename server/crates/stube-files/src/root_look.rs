@@ -16,6 +16,8 @@ use stube_sdk::ModuleCtx;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::config::MountConfig;
+use crate::external::ExternalFs;
 use crate::file_id::{self, FileId};
 use crate::mounts::MountProblem;
 
@@ -32,14 +34,26 @@ pub(crate) struct Root {
 
 type Answer = Result<Root, MountProblem>;
 
-/// Looks at the directory `path`, off the async threads. A folder that overlaps the
+/// Looks at the root of `spec`, off the async threads. A folder that overlaps the
 /// server's own is [`MountProblem::ServerFolder`], whatever else is true of it.
-pub(crate) async fn read_root(ctx: &ModuleCtx, path: &Path) -> Answer {
-    static LOOKS: Looks = Looks::new(PATIENCE);
+pub(crate) async fn read_root(ctx: &ModuleCtx, spec: &MountConfig) -> Answer {
+    static CONFIGURED: Looks = Looks::new(PATIENCE);
+    // Apart, because the same path is opened in another way.
+    static ADDED: Looks = Looks::new(PATIENCE);
     let ctx = ctx.clone();
-    LOOKS
-        .look(path, move |path| {
-            on_disk(path, |folder| ctx.overlaps_server_folders(folder))
+    let overlaps = move |folder: &File| ctx.overlaps_server_folders(folder);
+    if spec.inside.is_none() {
+        return CONFIGURED
+            .look(&spec.path, move |path| on_disk(path, overlaps))
+            .await;
+    }
+    let added = spec.clone();
+    ADDED
+        .look(&spec.path, move |_| {
+            let folder = ExternalFs::of_spec(&added, None)
+                .and_then(|root| root.folder(""))
+                .map_err(|_| MountProblem::Missing)?;
+            look_at(&File::from(folder.ok_or(MountProblem::Missing)?), overlaps)
         })
         .await
 }
@@ -52,12 +66,15 @@ fn on_disk(path: &Path, overlaps: impl FnOnce(&File) -> bool) -> Answer {
         Errno::NOENT | Errno::NOTDIR => MountProblem::Missing,
         _ => MountProblem::Unreadable,
     })?;
-    let folder = File::from(folder);
-    if overlaps(&folder) {
+    look_at(&File::from(folder), overlaps)
+}
+
+fn look_at(folder: &File, overlaps: impl FnOnce(&File) -> bool) -> Answer {
+    if overlaps(folder) {
         return Err(MountProblem::ServerFolder);
     }
     let metadata = folder.metadata().map_err(|_| MountProblem::Unreadable)?;
-    let entries = Dir::read_from(&folder).map_err(|_| MountProblem::Unreadable)?;
+    let entries = Dir::read_from(folder).map_err(|_| MountProblem::Unreadable)?;
     let mut entries = entries.filter(|entry| {
         entry.as_ref().map_or(true, |entry| {
             !matches!(entry.file_name().to_bytes(), b"." | b"..")

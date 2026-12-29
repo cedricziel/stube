@@ -58,6 +58,11 @@ Requests to `/v1/info`, `/v1/models`, `/v1/image-embeddings`, `/v1/text-embeddin
 - **WHEN** an image part declares 30000 × 30000 pixels
 - **THEN** its result has `error: "image-too-large"` and the worker does not allocate the decoded image
 
+#### Scenario: Very narrow picture
+
+- **WHEN** one image's longer side is more than 100 times its shorter side
+- **THEN** its result has `error: "image-too-large"` and the worker does not decode or scale it, while a panorama of 20 to 1 gets an embedding
+
 #### Scenario: Unknown or unloaded model
 
 - **WHEN** the request names `model=clip-foo@1`, which is not in the catalog or not installed

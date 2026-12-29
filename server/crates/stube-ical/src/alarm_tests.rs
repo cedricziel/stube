@@ -1,5 +1,6 @@
 use crate::{
     Change, Fields, Point, Refusal, Reminder, Repeat, WantedReminder, change, create, details,
+    new_reminders, reminder_words,
 };
 use jiff::Timestamp;
 
@@ -92,7 +93,7 @@ fn reads_the_reminders_of_common_apps() {
         (rings(";VALUE=DATE-TIME:20270105T170000Z"), None),
         (rings(";RELATED=END:-PT5M"), None),
         (rings(":-PT90S"), None),
-        (rings(":PT5M"), None),
+        (rings(":PT5M"), Some(-5)),
         (rings(":soon"), None),
         (rings(":-PT5M\nREPEAT:2\nDURATION:PT5M"), None),
         (
@@ -302,4 +303,125 @@ fn creates_an_event_with_reminders() {
     assert_eq!(minutes(&source), [(0, Some(10)), (1, Some(1_440))]);
     let wrong = create("one", now(), &fields, &[new(10), new(10)]).unwrap_err();
     assert_eq!(wrong[0].field, "reminders/1");
+}
+
+/// Switches an event of whole days to a time, with these reminders or without a word on them.
+fn timed(source: &str, wanted: Option<&[WantedReminder]>) -> Result<String, Refusal> {
+    let edit = Change {
+        start: Point::time("2027-01-05T18:00:00", Some("Europe/Berlin")),
+        end: Point::time("2027-01-05T19:00:00", Some("Europe/Berlin")),
+        reminders: wanted.map(<[_]>::to_vec),
+        ..Change::default()
+    };
+    change(source, None, now(), &edit)
+}
+
+#[test]
+fn an_event_with_a_time_refuses_a_reminder_after_its_start() {
+    let source = event(WHOLE_DAY, &[&rings(":-PT15H"), &rings(":PT9H")]);
+    let wrong = |wanted: Option<&[WantedReminder]>| -> Vec<&str> {
+        match timed(&source, wanted) {
+            Err(Refusal::Fields(faults)) => faults.iter().map(|fault| fault.field).collect(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(wrong(None), ["reminders/1"]);
+    assert_eq!(wrong(Some(&[keep(1), keep(0)])), ["reminders/0"]);
+    assert_eq!(wrong(Some(&[keep(0), at(1, -540)])), ["reminders/1"]);
+    assert_eq!(wrong(Some(&[at(1, -5)])), ["reminders/0"]);
+    // Another time, or none at all.
+    let moved = timed(&source, Some(&[keep(0), at(1, 10)])).unwrap();
+    assert_eq!(minutes(&moved), [(0, Some(900)), (1, Some(10))]);
+    let left_out = timed(&source, Some(&[keep(0)])).unwrap();
+    assert_eq!(minutes(&left_out), [(0, Some(900))]);
+    // What fits stays without a word.
+    let fits = event(WHOLE_DAY, &[&rings(":-PT15H")]);
+    assert_eq!(minutes(&timed(&fits, None).unwrap()), [(0, Some(900))]);
+}
+
+#[test]
+fn reads_a_reminder_after_the_start_that_a_phone_left() {
+    let source = event(TIMED, &[&rings(":PT9H")]);
+    assert_eq!(minutes(&source), [(0, Some(-540))]);
+    assert_eq!(
+        minutes(&event(TIMED, &[&rings(":PT23H59M")])),
+        [(0, Some(-1_439))]
+    );
+    assert_eq!(minutes(&event(TIMED, &[&rings(":PT24H")])), [(0, None)]);
+    // It stays with every other change, and nobody can set one.
+    let edit = Change {
+        title: Some("Two".into()),
+        ..Change::default()
+    };
+    assert_eq!(
+        minutes(&change(&source, None, now(), &edit).unwrap()),
+        [(0, Some(-540))]
+    );
+    assert_eq!(set(&source, None, &[at(0, -540)]).unwrap(), source);
+    assert_eq!(faults(&source, &[at(0, -60)]), ["reminders/0"]);
+}
+
+#[test]
+fn an_alarm_rings_unless_all_its_actions_are_none() {
+    let source = event(TIMED, &["ACTION:NONE\nACTION:DISPLAY\nTRIGGER:-PT5M"]);
+    assert_eq!(new_reminders(&source, None).unwrap().len(), 1);
+    assert_eq!(
+        new_reminders(&event(TIMED, &["ACTION:NONE\nTRIGGER:-PT5M"]), None).unwrap(),
+        []
+    );
+}
+
+#[test]
+fn finds_the_reminders_that_a_text_adds() {
+    let (ten, five) = (rings(":-PT10M"), rings(":-PT5M"));
+    let found = |source: &str, stored: Option<&str>| -> Vec<Option<i32>> {
+        let found = new_reminders(source, stored).unwrap();
+        found.iter().map(|one| one.minutes_before_start).collect()
+    };
+    let stored = event(TIMED, &[&ten]);
+    let more = event(TIMED, &[&five, &ten]);
+    assert_eq!(found(&more, None), [Some(5), Some(10)]);
+    assert_eq!(found(&more, Some(&stored)), [Some(5)]);
+    assert_eq!(found(&stored, Some(&more)), []);
+    let renamed = more.replace("SUMMARY:One", "SUMMARY:Two");
+    assert_eq!(found(&renamed, Some(&more)), []);
+
+    // The same alarm on one day is not that of the series, nor that of another day.
+    let one_day = |day: &str, alarm: &str| {
+        let part = format!(
+            "BEGIN:VEVENT\r\nUID:one\r\nRECURRENCE-ID:202701{day}T180000Z\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:202701{day}T180000Z\r\n{}END:VEVENT\r\nEND:VCALENDAR",
+            format!("BEGIN:VALARM\n{alarm}\nEND:VALARM\n").replace('\n', "\r\n")
+        );
+        event(&format!("{TIMED}\nRRULE:FREQ=DAILY;COUNT=5"), &[&ten])
+            .replace("END:VCALENDAR", &part)
+    };
+    let series = event(&format!("{TIMED}\nRRULE:FREQ=DAILY;COUNT=5"), &[&ten]);
+    assert_eq!(found(&one_day("06", &ten), Some(&series)), [Some(10)]);
+    let changed = one_day("06", &five);
+    assert_eq!(found(&changed, Some(&changed)), []);
+    assert_eq!(found(&one_day("07", &five), Some(&changed)), [Some(5)]);
+    assert_eq!(new_reminders("", None), Err(Refusal::Unreadable));
+}
+
+#[test]
+fn says_when_a_reminder_rings() {
+    let time = Point::time("2027-01-05T18:00:00", Some("UTC")).unwrap();
+    let day = Point::day("2027-01-05").unwrap();
+    for (start, minutes, words) in [
+        (&time, 0, "at the start"),
+        (&time, 1, "1 minute before"),
+        (&time, 25, "25 minutes before"),
+        (&time, 60, "1 hour before"),
+        (&time, 1_440, "1 day before"),
+        (&time, -540, "9 hours after the start"),
+        (&day, -540, "on the day at 09:00"),
+        (&day, 0, "on the day at 00:00"),
+        (&day, 10, "1 day before at 23:50"),
+        (&day, 900, "1 day before at 09:00"),
+        (&day, 1_440, "1 day before at 00:00"),
+        (&day, 9_540, "7 days before at 09:00"),
+    ] {
+        assert_eq!(reminder_words(Some(minutes), start).unwrap(), words);
+    }
+    assert_eq!(reminder_words(None, &time), None);
 }

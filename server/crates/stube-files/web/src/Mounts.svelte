@@ -18,7 +18,7 @@
     toProblem,
   } from "./api.ts";
   import type { Formats } from "./format.ts";
-  import { adviceOf, leftOut, nameOf, refusalOf, stateOf } from "./mounts.ts";
+  import { adviceOf, leftOut, nameOf, offerName, refusalOf, stateOf } from "./mounts.ts";
 
   let {
     ctx,
@@ -55,7 +55,7 @@
     Readonly<Record<string, { readonly at: number; readonly before: string | null }>>
   >({});
   let busy = $state<string | null>(null);
-  let attaching = $state<string | null>(null);
+  let attaching = $state.raw<AvailableMount | null>(null);
   /** The question on screen, about one mount. */
   let asking = $state.raw<{ readonly kind: "detach" | "empty"; readonly mount: Mount } | null>(null);
   let answering = $state(false);
@@ -291,16 +291,16 @@
     {#if offered.length > 0}
       <h2>Ready to attach</h2>
       <ul aria-label="Ready to attach">
-        {#each offered as { config_id } (config_id)}
-          <li class="offer" data-offer={config_id}>
+        {#each offered as offer (offer.config_id)}
+          <li class="offer" data-offer={offer.config_id}>
             <Icon name="folder" />
-            <span class="name">{nameOf(config_id)}</span>
+            <span class="name">{offerName(offer)}</span>
             <Button
               size="sm"
               variant={offered.length === 1 && mounts.length === 0 ? "primary" : "secondary"}
-              aria-label="Attach: {nameOf(config_id)}"
+              aria-label="Attach: {offerName(offer)}"
               onclick={() => {
-                attaching = config_id;
+                attaching = offer;
               }}>Attach…</Button
             >
           </li>
@@ -313,7 +313,7 @@
 {#if attaching}
   <AttachMount
     {ctx}
-    configId={attaching}
+    offer={attaching}
     {spaces}
     {labelOf}
     {showHidden}

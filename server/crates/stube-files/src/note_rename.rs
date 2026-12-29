@@ -8,10 +8,12 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Extension, Json};
+use bytes::Bytes;
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stube_sdk::authz::ObjectRef;
+use stube_sdk::blobs::{BATCH_BYTES, BATCH_COUNT};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::mcp::{
@@ -41,9 +43,10 @@ use crate::tree::{Chain, Kind, OnConflict, global_id};
 
 const PATH: &str = "/files/{id}/note-rename";
 
-/// The most notes whose links one rename changes. With more it is refused, as it could not
-/// finish in the time a request has on a slow disk: 75 took about 15 of its 30 seconds.
-const LIMIT: usize = 75;
+/// The most notes whose links one rename changes. With more it is refused: whoever saves one of
+/// these notes meanwhile waits for the rename. On a slow disk that is about 5 seconds for 200
+/// notes and 10 for 500, as long as an app waits for an answer.
+const LIMIT: usize = 200;
 /// The most bytes of text one rename reads and writes.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// The notes read first, so that a link saved a moment ago is known.
@@ -121,7 +124,7 @@ fn too_many(notes: usize) -> Problem {
 struct Change {
     id: Uuid,
     version: i64,
-    text: String,
+    text: Bytes,
 }
 
 /// What a rename has to do.
@@ -346,7 +349,7 @@ async fn plan(
                 plan.changes.push(Change {
                     id: stored.id,
                     version: stored.content_version,
-                    text,
+                    text: text.into(),
                 });
             }
             None => plan.not_changed += 1,
@@ -413,23 +416,46 @@ async fn rename(
         return Ok(answer);
     }
     let mut stored = Vec::with_capacity(plan.changes.len());
-    for change in plan.changes {
-        let body = futures_util::stream::iter([Ok(change.text.into())]);
-        let blob = ctx
-            .blobs()
-            .map_err(|e| Problem::internal(&e))?
-            .put(&scope, Box::pin(body), None, None)
-            .await
-            .map_err(Problem::from)?;
-        stored.push((change.id, change.version, blob));
+    for group in groups(plan.changes) {
+        let texts = group.iter().map(|change| change.text.clone()).collect();
+        let blobs = ctx.blobs().map_err(|e| Problem::internal(&e))?;
+        // One refused, as when the storage is full, ends the rename before it changed anything.
+        // What was stored by then has no owner, and the clean-up of blobs removes it.
+        let kept = blobs.put_all(&scope, texts, None).await?;
+        stored.extend(
+            group
+                .iter()
+                .zip(kept)
+                .map(|(change, blob)| (change.id, change.version, blob)),
+        );
     }
     write(ctx, &scope, principal, id, answer, &stored, keep).await
+}
+
+/// `changes` in their order, in parts that [`stube_sdk::Blobs::put_all`] takes at once.
+fn groups(changes: Vec<Change>) -> Vec<Vec<Change>> {
+    let mut groups: Vec<Vec<Change>> = Vec::new();
+    let mut bytes = 0;
+    for change in changes {
+        let size = change.text.len() as u64;
+        match groups.last_mut() {
+            Some(group) if group.len() < BATCH_COUNT && bytes + size <= BATCH_BYTES => {
+                group.push(change);
+                bytes += size;
+            }
+            _ => {
+                groups.push(vec![change]);
+                bytes = size;
+            }
+        }
+    }
+    groups
 }
 
 /// Renames the file and saves the notes. One that has another version by now stays as it is.
 ///
 /// The locks are taken in the order of every other write, or two of them wait for each other:
-/// the folders, the notes, the storage counters, and the list of changes last.
+/// the folders, the notes, their contents, the storage counters, and the list of changes last.
 async fn write(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -450,6 +476,8 @@ async fn write(
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
+    let texts = notes.iter().map(|(.., (meta, _))| meta.hash);
+    crate::history::lock_for_save(ctx, &mut tx, &ids, texts).await?;
     let mut saved_notes = Vec::with_capacity(notes.len());
     for (note, version, (meta, receipt)) in notes {
         let saved =
@@ -498,7 +526,7 @@ async fn route(
     Path(id): Path<Uuid>,
     completion: Option<Extension<IdempotencyCompletion>>,
     replay: Option<Extension<StoredResponse>>,
-    body: axum::body::Bytes,
+    body: Bytes,
 ) -> Result<Response, Problem> {
     let request: RenameNote = serde_json::from_slice(&body)
         .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
@@ -527,7 +555,7 @@ pub(crate) fn spec() -> RouteSpec {
              into the `[[links]]` that lead to it, in every note there the caller may edit. Each \
              of those notes keeps its earlier version. Notes with a link that stay as they are \
              are counted. Otherwise, or with `change_links` false, only the note is renamed and \
-             `links_checked` is false. When more than 75 notes would change, nothing is renamed \
+             `links_checked` is false. When more than 200 notes would change, nothing is renamed \
              and the answer is `files:too-many-links` with their number in `notes`. `dry_run` \
              only counts, and says so in `too_many_links`.",
         ))
@@ -641,6 +669,27 @@ mod tests {
         let new = |most| replace(text, most, |_| Some("Shoes".into()));
         assert_eq!(new(23).as_deref(), Some("[[Shoes]] [[Shoes]] end"));
         assert_eq!(new(22), None);
+    }
+
+    #[test]
+    fn the_texts_are_stored_in_parts_that_fit() {
+        let parts = |sizes: &[usize]| -> Vec<Vec<usize>> {
+            let changes = sizes.iter().map(|size| Change {
+                id: Uuid::nil(),
+                version: 1,
+                text: vec![b'a'; *size].into(),
+            });
+            let size = |change: &Change| change.text.len();
+            let groups = groups(changes.collect());
+            groups
+                .iter()
+                .map(|group| group.iter().map(size).collect())
+                .collect()
+        };
+        assert_eq!(parts(&[]), Vec::<Vec<usize>>::new());
+        assert_eq!(parts(&[1; 51]), [vec![1; 50], vec![1]]);
+        let most = usize::try_from(BATCH_BYTES).unwrap();
+        assert_eq!(parts(&[most - 1, 1, 1]), [vec![most - 1, 1], vec![1]]);
     }
 
     #[test]

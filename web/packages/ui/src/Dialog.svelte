@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { tick } from "svelte";
-  import { tabbable, trapTab } from "./focus.ts";
+  import { moveFocus, tabbable, trapTab } from "./focus.ts";
   import { layerHook } from "./layer-hook.ts";
+  import { zoomedIn } from "./zoom.ts";
 
   let {
     open = $bindable(false),
@@ -53,21 +54,26 @@
   let release: (() => void) | undefined;
 
   $effect(() => {
-    if (!dialog) return;
-    if (open && !dialog.open) {
+    const node = dialog;
+    if (!node) return;
+    if (open && !node.open) {
       opener = document.activeElement;
-      dialog.showModal();
+      moveFocus(() => {
+        node.showModal();
+      });
       release = layerHook.open?.(() => {
         if (locked) return false;
         dialog?.close();
         return true;
       });
-      const all = tabbable(dialog);
+      const all = tabbable(node);
       // Not a corner control: Enter pressed once too often would close what was just opened.
       const first = all.find((el) => !cornerBox?.contains(el)) ?? all[0];
-      (first ?? dialog).focus();
-    } else if (!open && dialog.open) {
-      dialog.close();
+      moveFocus(() => {
+        (first ?? node).focus();
+      });
+    } else if (!open && node.open) {
+      node.close();
     }
   });
 
@@ -87,9 +93,7 @@
     if (!open || !dialog || !seen) return;
     const { style } = dialog;
     const fit = (): void => {
-      // Somebody who zooms in with two fingers moves the window on purpose. Less than the whole
-      // width is seen then; Safari's page zoom also raises `scale`, but shows all of it.
-      if (seen.width * 1.01 < document.documentElement.clientWidth) return;
+      if (zoomedIn(seen)) return;
       const all = document.documentElement.clientHeight;
       const covered = Math.max(0, Math.round(all - seen.height));
       const above = Math.min(covered, Math.max(0, Math.round(seen.offsetTop)));

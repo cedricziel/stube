@@ -38,6 +38,11 @@ class GermanHubTexts extends HubTexts {
   @override
   String get webDataLeft =>
       'Die Anmeldedaten der Webseiten konnten noch nicht von diesem Gerät entfernt werden. Stube Hub versucht es wieder.';
+  @override
+  String signOutOf(String address) => 'Von $address abmelden?';
+  @override
+  String get signOutMeaning =>
+      'Stube Hub vergisst deine Anmeldung auf diesem Gerät. Deine Daten bleiben auf dem Server.';
 }
 
 /// Hub in German with "Sie": only the texts that differ.
@@ -72,4 +77,7 @@ class FormalGermanHubTexts extends GermanHubTexts {
   @override
   String get signedOutDataLeft =>
       'Sie sind abgemeldet, aber einige gespeicherte Daten konnten nicht von diesem Gerät entfernt werden.';
+  @override
+  String get signOutMeaning =>
+      'Stube Hub vergisst Ihre Anmeldung auf diesem Gerät. Ihre Daten bleiben auf dem Server.';
 }

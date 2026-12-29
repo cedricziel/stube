@@ -59,6 +59,7 @@ fn tool(name: &str) -> ConsentTool {
         access: ToolAccess::See,
         outside: false,
         always_confirm: false,
+        may_always_confirm: None,
     }
 }
 

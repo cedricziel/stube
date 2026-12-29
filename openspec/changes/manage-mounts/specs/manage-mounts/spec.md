@@ -156,12 +156,12 @@ A server admin SHALL add, rename and remove folders inside the top folders that 
 #### Scenario: Path that leaves the top folder
 
 - **WHEN** the path is absolute, contains `..`, or leads over a link
-- **THEN** the response is 422 with problem type `urn:stube:problem:validation` and nothing is stored
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` and nothing is stored
 
 #### Scenario: The server's own folders are not offered
 
 - **WHEN** a server admin lists a top folder that also holds the server's data folder, or adds a folder that overlaps it
-- **THEN** the list leaves that folder out and is not cached, and adding answers 422 without saying which folder of the server it overlaps
+- **THEN** the list leaves that folder out and is not cached, and adding answers 400 without saying which folder of the server it overlaps
 
 #### Scenario: Swapped after adding
 
@@ -175,13 +175,18 @@ A server admin SHALL add, rename and remove folders inside the top folders that 
 
 #### Scenario: Removed folder
 
-- **WHEN** a server admin removes a folder that two households attached
+- **WHEN** a server admin removes a folder that is offered to two households
 - **THEN** the question names the two, the folder becomes unavailable for them, and every file on the disk is unchanged
 
 #### Scenario: Two admins at once
 
 - **WHEN** a rename carries the version from before another admin's change
 - **THEN** the response is 412 and the other change stays
+
+#### Scenario: Two admins on the page
+
+- **WHEN** an admin saves the households of a folder that another admin changed or removed meanwhile
+- **THEN** the page saves nothing, says so and shows the folder as it is now
 
 #### Scenario: Restored on another computer
 

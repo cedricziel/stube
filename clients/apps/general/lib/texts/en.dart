@@ -38,4 +38,9 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get webDataLeft =>
       "Web sign-in data couldn't be removed from this phone yet. Stube Hub will try again.";
+  @override
+  String signOutOf(String address) => 'Sign out of $address?';
+  @override
+  String get signOutMeaning =>
+      'Stube Hub forgets your sign-in on this phone. Your data stays on the server.';
 }

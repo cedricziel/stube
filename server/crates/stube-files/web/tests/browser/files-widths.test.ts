@@ -307,4 +307,47 @@ describe("A new note in large text", () => {
       expect(one.contains(at(one)[0] ?? null)).toBe(true);
     }
   });
+
+  // The shell's own bars leave Files less than the page.
+  it.each([
+    ["upright", 268, 476],
+    ["sideways", 500, 150],
+  ])("the_menu_stays_in_the_window %s", async (_, width, height) => {
+    const el = await open(width, height);
+    await userEvent.click(button(el, "Add") as HTMLElement);
+    const menu = el.querySelector(":popover-open")?.getBoundingClientRect();
+    expect(menu?.left).toBeGreaterThanOrEqual(0);
+    expect(menu?.top).toBeGreaterThanOrEqual(0);
+    expect(menu?.right).toBeLessThanOrEqual(width);
+    expect(menu?.bottom).toBeLessThanOrEqual(height);
+    await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
+  });
+
+  it("the_count_covers_no_row_in_a_low_window", async () => {
+    const el = await open(500, 110);
+    const count = el.querySelector("[data-summary]")?.getBoundingClientRect();
+    const row = el.querySelector(`[data-node="${NOTE.id}"]`)?.getBoundingClientRect();
+    expect(count?.top).toBeGreaterThanOrEqual(row?.bottom ?? Infinity);
+  });
+
+  it.each([
+    ["upright", 268, 476],
+    ["sideways", 500, 225],
+  ])("the_question_before_a_draft_goes_is_seen %s", async (_, width, height) => {
+    const el = await open(width, height);
+    await userEvent.click(button(el, "Add") as HTMLElement);
+    await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe("INPUT");
+    });
+    await userEvent.keyboard("Shopping{Enter}");
+    await userEvent.click(page.getByRole("button", { name: "Discard draft" }));
+    const keep = page.getByRole("button", { name: "Keep editing" }).element();
+    const go = page.getByRole("button", { name: "Discard", exact: true }).element();
+    expect(document.activeElement).toBe(keep);
+    for (const one of [keep, go]) {
+      const { left, top, width, height } = one.getBoundingClientRect();
+      expect(one.contains(document.elementFromPoint(left + width / 2, top + height / 2))).toBe(true);
+    }
+  });
 });

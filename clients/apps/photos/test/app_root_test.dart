@@ -188,6 +188,66 @@ void main() {
       expect(button('Connect to your Stube'), findsOneWidget);
     });
 
+    testWidgets("uses the account's choice after sign-in", (tester) async {
+      platform(TargetPlatform.android);
+      final semantics = tester.ensureSemantics();
+      await real(tester, phone.seed);
+      String segment(Map<String, Object?> claims) =>
+          base64Url.encode(utf8.encode(jsonEncode(claims))).replaceAll('=', '');
+      final asked = <String>[];
+      final client = MockClient((request) async {
+        final path = request.url.path;
+        final Map<String, Object?> body;
+        switch (path) {
+          case '/oauth/token':
+            asked.add(path);
+            body = {
+              'access_token':
+                  'e30.${segment({'sub': subject, 'sid': 'session-1', 'hh': 'stube:identity:household:h1'})}.sig',
+              'refresh_token': refreshToken,
+              'expires_in': 3600,
+            };
+          case '/api/v1/me/session':
+            asked.add(path);
+            body = {
+              'kind': 'user',
+              'account_id': subject,
+              'client_id': 'stube-app-photos',
+              'household_id': 'stube:identity:household:h1',
+              'language': 'de-x-formal',
+              'role': 'member',
+              'scopes': ['core:read'],
+            };
+          default:
+            return http.Response('', 404);
+        }
+        return http.Response(
+          jsonEncode(body),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      await pumpApp(tester, client: client);
+      await settle(
+        tester,
+        done: () =>
+            tester
+                .widget<StubeLanguageScope>(find.byType(StubeLanguageScope))
+                .language ==
+            StubeLanguage.germanFormal,
+      );
+      expect(asked.first, '/oauth/token', reason: 'not without a sign-in');
+      expect(asked.where((path) => path.endsWith('/session')), hasLength(1));
+
+      await tester.tap(find.bySemanticsLabel('Account, Alex'));
+      await tester.pumpAndSettle();
+      await tester.tap(text('Abmelden'));
+      await tester.pumpAndSettle();
+      expect(text('Von Stube Photos abmelden?'), findsOneWidget);
+      expect(find.textContaining('Verlauf Ihres Backups'), findsOneWidget);
+      semantics.dispose();
+    });
+
     testWidgets('a_saved_server_without_an_account_sees_no_welcome', (
       tester,
     ) async {

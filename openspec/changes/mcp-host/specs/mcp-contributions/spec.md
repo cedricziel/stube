@@ -198,7 +198,7 @@ Every contributed tool SHALL have a parity case or an explicit exemption with a 
 
 ### Requirement: Confirmation of destructive tools
 
-Tools with `destructiveHint` true SHALL require confirmation. Unattended approval with the module’s `:write` scope exempts only tools that neither expose household data externally nor revoke share links. On `2026-07-28` the server SHALL ask with an `InputRequiredResult` (form `elicitation/create`, protected `requestState`); in legacy sessions with `elicitation/create`. This protects honest clients from model mistakes, not against a malicious client.
+Tools with `destructiveHint` true SHALL require confirmation. Unattended approval with the module’s `:write` scope exempts only tools that neither expose household data externally nor revoke share links, and no call that its module wants confirmed. On `2026-07-28` the server SHALL ask with an `InputRequiredResult` (form `elicitation/create`, protected `requestState`); in legacy sessions with `elicitation/create`. This protects honest clients from model mistakes, not against a malicious client.
 
 #### Scenario: Destructive call asks first
 
@@ -240,6 +240,11 @@ Tools with `destructiveHint` true SHALL require confirmation. Unattended approva
 - **WHEN** a client with `demo:write` and an unattended-write approval calls `demo_publish`, which declares exposure outside the household
 - **THEN** the server returns `resultType` `input_required` with an `elicitation/create` request (or `mcp:confirmation-required` if the client cannot elicit), and nothing is published
 
+#### Scenario: Module requires a yes for one call
+
+- **WHEN** a client with an unattended-write approval calls a tool built with `may_always_confirm`, and `Module::call_confirmation` answers `Always` for these arguments
+- **THEN** the server asks, also when the tool is not destructive, or refuses with `mcp:confirmation-required` if the client cannot elicit or the call has no way to ask, and other calls of the tool run or ask as before
+
 ### Requirement: A late yes is checked again
 
 When a call waited for its confirmation in a legacy session, the server SHALL check again before it runs the tool that the token, the account and the membership are valid, that the role is the one the call came in with, and that the token and the stored approval still cover the tool and its scopes. Otherwise the tool SHALL NOT run.
@@ -258,6 +263,20 @@ When a call waited for its confirmation in a legacy session, the server SHALL ch
 
 - **WHEN** a member becomes a `guest`, and the question is then answered with yes
 - **THEN** the call returns problem type `urn:stube:problem:forbidden` and nothing runs
+
+### Requirement: A yes covers only what its question said
+
+A yes SHALL NOT count for a call that its module wants confirmed by now, if the module did not want that when the question was asked.
+
+#### Scenario: Call reaches others by the time of the yes
+
+- **WHEN** the person was asked about a destructive call, `Module::call_confirmation` then answers `Always` for it, and the client sends the yes with the older `requestState`
+- **THEN** the server asks again with the present question, and nothing runs
+
+#### Scenario: The same while a call waits
+
+- **WHEN** this happens while the call waits for its answer in a legacy session
+- **THEN** the call returns problem type `urn:stube:problem:conflict` with a text that says to try again, and nothing runs
 
 ### Requirement: Few calls wait at once
 

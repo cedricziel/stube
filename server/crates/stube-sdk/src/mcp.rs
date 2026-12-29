@@ -106,6 +106,17 @@ pub enum OutputTrust {
     UserControlled,
 }
 
+/// Whether one call of a tool needs the person's approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum CallConfirmation {
+    /// As for every call of the tool.
+    #[default]
+    AsTool,
+    /// Always, even with unattended writes enabled.
+    Always,
+}
+
 /// The REST operation a tool mirrors, for the parity check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouteRef {
@@ -132,6 +143,9 @@ impl RouteRef {
 pub struct ToolSpec {
     /// Require confirmation for each call even when unattended writes are approved.
     pub always_confirm: bool,
+    /// When single calls always need confirmation, as [`ToolSpecBuilder::may_always_confirm`]
+    /// says it.
+    pub may_always_confirm: Option<String>,
     /// Whether this write saves results atomically and reauthorizes retries.
     pub transactional_replay: bool,
     /// The action, without the module prefix (`<module>_<action>`).
@@ -166,6 +180,7 @@ impl ToolSpec {
     ) -> ToolSpecBuilder {
         ToolSpecBuilder {
             always_confirm: false,
+            may_always_confirm: None,
             transactional_replay: false,
             action: action.into(),
             title: title.into(),
@@ -198,6 +213,7 @@ impl ToolSpec {
 #[derive(Debug, Clone)]
 pub struct ToolSpecBuilder {
     always_confirm: bool,
+    may_always_confirm: Option<String>,
     transactional_replay: bool,
     action: String,
     title: String,
@@ -217,6 +233,16 @@ impl ToolSpecBuilder {
     #[must_use]
     pub const fn always_confirm(mut self) -> Self {
         self.always_confirm = true;
+        self
+    }
+
+    /// Let [`crate::Module::call_confirmation`] require the person's approval for single calls,
+    /// even with unattended writes enabled. The host asks the module only about tools that say
+    /// this, and the consent page shows `when` after "Stube always asks", such as "when it sets
+    /// a reminder that rings for other people". Use fixed words, never text a person wrote.
+    #[must_use]
+    pub fn may_always_confirm(mut self, when: impl Into<String>) -> Self {
+        self.may_always_confirm = Some(when.into());
         self
     }
 
@@ -300,6 +326,7 @@ impl ToolSpecBuilder {
         };
         Ok(ToolSpec {
             always_confirm: self.always_confirm,
+            may_always_confirm: self.may_always_confirm,
             transactional_replay: self.transactional_replay,
             action: self.action,
             title: self.title,
@@ -832,6 +859,9 @@ mod tests {
             "interface mcp-types {",
             "record tool-spec {",
             "always-confirm: bool,",
+            "may-always-confirm: option<string>,",
+            "enum call-confirmation { as-tool, always }",
+            "call-confirmation: func(ctx: borrow<call-ctx>, action: string, arguments: string)",
             "annotations: tool-annotations,",
             "enum exposure { internal, deletes-data, exposes-outside-household }",
             "interface call-context {",

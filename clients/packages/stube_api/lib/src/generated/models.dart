@@ -344,6 +344,26 @@ class AddChore {
   };
 }
 
+/// The body of `POST /api/v1/admin/files/mounts`.
+class AddFolder {
+  const AddFolder({
+    required this.label,
+    required this.path,
+    required this.root,
+  });
+
+  factory AddFolder.fromJson(Map<String, dynamic> json) => AddFolder(
+    label: json['label'] as String,
+    path: json['path'] as String,
+    root: json['root'] as String,
+  );
+
+  final String label;
+  final String path;
+  final String root;
+  Map<String, dynamic> toJson() => {'label': label, 'path': path, 'root': root};
+}
+
 class AddShoppingItem {
   const AddShoppingItem({required this.label, this.listId});
 
@@ -427,6 +447,28 @@ class AdminAccounts {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// What only a folder added in the app has.
+class AdminAdded {
+  const AdminAdded({required this.path, required this.root, this.withheld});
+
+  factory AdminAdded.fromJson(Map<String, dynamic> json) => AdminAdded(
+    path: json['path'] as String,
+    root: json['root'] as String,
+    withheld: json['withheld'] == null
+        ? null
+        : Withheld.fromJson(json['withheld'] as String),
+  );
+
+  final String path;
+  final String root;
+  final Withheld? withheld;
+  Map<String, dynamic> toJson() => {
+    'path': path,
+    'root': root,
+    if (withheld != null) 'withheld': withheld!.toJson(),
   };
 }
 
@@ -556,17 +598,23 @@ class AdminJobPage {
 /// A configured mount as an instance admin sees it.
 class AdminMount {
   const AdminMount({
+    this.added,
     required this.adminHouseholds,
     required this.configuredHouseholds,
     required this.effectiveHouseholds,
     required this.id,
+    required this.label,
     required this.overlapsServerFolders,
     required this.path,
     required this.readOnly,
     required this.stateAtStartup,
+    this.etag,
   });
 
   factory AdminMount.fromJson(Map<String, dynamic> json) => AdminMount(
+    added: json['added'] == null
+        ? null
+        : AdminAdded.fromJson(json['added'] as Map<String, dynamic>),
     adminHouseholds: (json['admin_households'] as List<dynamic>)
         .map((item) => item as String)
         .toList(),
@@ -577,25 +625,32 @@ class AdminMount {
         .map((item) => item as String)
         .toList(),
     id: json['id'] as String,
+    label: json['label'] as String,
     overlapsServerFolders: json['overlaps_server_folders'] as bool,
     path: json['path'] as String,
     readOnly: json['read_only'] as bool,
     stateAtStartup: json['state_at_startup'] as String,
+    etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
+  final AdminAdded? added;
   final List<String> adminHouseholds;
   final List<String> configuredHouseholds;
   final List<String> effectiveHouseholds;
   final String id;
+  final String label;
   final bool overlapsServerFolders;
   final String path;
   final bool readOnly;
   final String stateAtStartup;
+  final String? etag;
   Map<String, dynamic> toJson() => {
+    if (added != null) 'added': added!.toJson(),
     'admin_households': adminHouseholds.map((item) => item).toList(),
     'configured_households': configuredHouseholds.map((item) => item).toList(),
     'effective_households': effectiveHouseholds.map((item) => item).toList(),
     'id': id,
+    'label': label,
     'overlaps_server_folders': overlapsServerFolders,
     'path': path,
     'read_only': readOnly,
@@ -605,15 +660,17 @@ class AdminMount {
 
 /// The body of `GET /api/v1/admin/files/mounts`.
 class AdminMounts {
-  const AdminMounts({required this.items});
+  const AdminMounts({required this.items, this.etag});
 
   factory AdminMounts.fromJson(Map<String, dynamic> json) => AdminMounts(
     items: (json['items'] as List<dynamic>)
         .map((item) => AdminMount.fromJson(item as Map<String, dynamic>))
         .toList(),
+    etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
   final List<AdminMount> items;
+  final String? etag;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
   };
@@ -1623,6 +1680,7 @@ class CalendarEventChange {
     this.location,
     this.notes,
     this.recurrenceId,
+    this.reminders,
     this.repeat,
     this.start,
     this.title,
@@ -1649,6 +1707,14 @@ class CalendarEventChange {
         recurrenceId: json['recurrence_id'] == null
             ? null
             : json['recurrence_id'] as String,
+        reminders: json['reminders'] == null
+            ? null
+            : (json['reminders'] as List<dynamic>)
+                  .map(
+                    (item) =>
+                        CalendarReminder.fromJson(item as Map<String, dynamic>),
+                  )
+                  .toList(),
         repeat: json.containsKey('repeat')
             ? (json['repeat'] == null
                   ? const Patch.clear()
@@ -1669,6 +1735,7 @@ class CalendarEventChange {
   final Patch<String>? location;
   final Patch<String>? notes;
   final String? recurrenceId;
+  final List<CalendarReminder>? reminders;
   final Patch<CalendarRepeat>? repeat;
   final CalendarMoment? start;
   final String? title;
@@ -1686,6 +1753,8 @@ class CalendarEventChange {
         PatchClear<String>() => null,
       },
     if (recurrenceId != null) 'recurrence_id': recurrenceId!,
+    if (reminders != null)
+      'reminders': reminders!.map((item) => item.toJson()).toList(),
     if (repeat != null)
       'repeat': switch (repeat!) {
         PatchSet<CalendarRepeat>(:final value) => value.toJson(),
@@ -1703,6 +1772,7 @@ class CalendarEventFields {
     required this.end,
     required this.location,
     required this.notes,
+    this.reminders,
     required this.repeat,
     required this.start,
     required this.title,
@@ -1714,6 +1784,14 @@ class CalendarEventFields {
         end: CalendarMoment.fromJson(json['end'] as Map<String, dynamic>),
         location: json['location'] == null ? null : json['location'] as String,
         notes: json['notes'] == null ? null : json['notes'] as String,
+        reminders: json['reminders'] == null
+            ? null
+            : (json['reminders'] as List<dynamic>)
+                  .map(
+                    (item) =>
+                        CalendarReminder.fromJson(item as Map<String, dynamic>),
+                  )
+                  .toList(),
         repeat: json['repeat'] == null
             ? null
             : CalendarRepeat.fromJson(json['repeat'] as Map<String, dynamic>),
@@ -1725,6 +1803,7 @@ class CalendarEventFields {
   final CalendarMoment end;
   final String? location;
   final String? notes;
+  final List<CalendarReminder>? reminders;
   final CalendarRepeat? repeat;
   final CalendarMoment start;
   final String title;
@@ -1733,6 +1812,8 @@ class CalendarEventFields {
     'end': end.toJson(),
     'location': location,
     'notes': notes,
+    if (reminders != null)
+      'reminders': reminders!.map((item) => item.toJson()).toList(),
     'repeat': repeat?.toJson(),
     'start': start.toJson(),
     'title': title,
@@ -2156,6 +2237,26 @@ class CalendarOccurrences {
     'incomplete': incomplete,
     'items': items.map((item) => item.toJson()).toList(),
     'next_cursor': nextCursor,
+  };
+}
+
+/// When phones and computers that have the calendar ring for an event. Stube itself does not.
+class CalendarReminder {
+  const CalendarReminder({this.id, this.minutesBeforeStart});
+
+  factory CalendarReminder.fromJson(Map<String, dynamic> json) =>
+      CalendarReminder(
+        id: json['id'] == null ? null : json['id'] as int,
+        minutesBeforeStart: json['minutes_before_start'] == null
+            ? null
+            : json['minutes_before_start'] as int,
+      );
+
+  final int? id;
+  final int? minutesBeforeStart;
+  Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id!,
+    if (minutesBeforeStart != null) 'minutes_before_start': minutesBeforeStart!,
   };
 }
 
@@ -3838,6 +3939,45 @@ class FileVersions {
   };
 }
 
+/// What changed in a space since a state: a `ChangeSet` for the API document.
+class FilesChanges {
+  const FilesChanges({
+    required this.created,
+    required this.destroyed,
+    required this.hasMore,
+    required this.newState,
+    required this.updated,
+  });
+
+  factory FilesChanges.fromJson(Map<String, dynamic> json) => FilesChanges(
+    created: (json['created'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    destroyed: (json['destroyed'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    hasMore: json['has_more'] as bool,
+    newState: json['new_state'] as String,
+    updated: (json['updated'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+  );
+
+  final List<String> created;
+  final List<String> destroyed;
+  final bool hasMore;
+  final String newState;
+  final List<String> updated;
+  Map<String, dynamic> toJson() => {
+    'created': created.map((item) => item).toList(),
+    'destroyed': destroyed.map((item) => item).toList(),
+    'has_more': hasMore,
+    'new_state': newState,
+    'updated': updated.map((item) => item).toList(),
+  };
+}
+
+/// The live entries of a folder, each number stopping at 1000.
 class FilesChildCount {
   const FilesChildCount({this.hidden, required this.shown});
 
@@ -3852,6 +3992,34 @@ class FilesChildCount {
   Map<String, dynamic> toJson() => {
     if (hidden != null) 'hidden': hidden!,
     'shown': shown,
+  };
+}
+
+/// A folder's page and the space's change state at the time of the listing.
+class FilesChildren {
+  const FilesChildren({
+    required this.items,
+    required this.nextCursor,
+    required this.state,
+  });
+
+  factory FilesChildren.fromJson(Map<String, dynamic> json) => FilesChildren(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => FilesNode.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+    state: json['state'] as String,
+  );
+
+  final List<FilesNode> items;
+  final String? nextCursor;
+  final String state;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
+    'state': state,
   };
 }
 
@@ -4045,22 +4213,134 @@ class FilesDocumentText {
   };
 }
 
+/// The body of `POST /files`: a file from a completed upload.
+class FilesNewFile {
+  const FilesNewFile({
+    required this.blob,
+    this.mediaType,
+    this.modifiedAt,
+    required this.name,
+    this.onConflict,
+    required this.parent,
+    this.privateHomeOnly,
+  });
+
+  factory FilesNewFile.fromJson(Map<String, dynamic> json) => FilesNewFile(
+    blob: json['blob'] as String,
+    mediaType: json['media_type'] == null ? null : json['media_type'] as String,
+    modifiedAt: json['modified_at'] == null
+        ? null
+        : DateTime.parse(json['modified_at'] as String),
+    name: json['name'] as String,
+    onConflict: json['on_conflict'] == null
+        ? null
+        : FilesOnConflict.fromJson(json['on_conflict'] as String),
+    parent: json['parent'] as String,
+    privateHomeOnly: json['private_home_only'] == null
+        ? null
+        : json['private_home_only'] as bool,
+  );
+
+  final String blob;
+  final String? mediaType;
+  final DateTime? modifiedAt;
+  final String name;
+  final FilesOnConflict? onConflict;
+  final String parent;
+  final bool? privateHomeOnly;
+  Map<String, dynamic> toJson() => {
+    'blob': blob,
+    if (mediaType != null) 'media_type': mediaType!,
+    if (modifiedAt != null)
+      'modified_at': modifiedAt!.toUtc().toIso8601String(),
+    'name': name,
+    if (onConflict != null) 'on_conflict': onConflict!.toJson(),
+    'parent': parent,
+    if (privateHomeOnly != null) 'private_home_only': privateHomeOnly!,
+  };
+}
+
+/// The body of `POST /folders`: either `{parent, name}` or `{space, path, ensure}`.
+class FilesNewFolder {
+  const FilesNewFolder({
+    this.ensure,
+    this.name,
+    this.parent,
+    this.path,
+    this.privateHomeOnly,
+    this.space,
+  });
+
+  factory FilesNewFolder.fromJson(Map<String, dynamic> json) => FilesNewFolder(
+    ensure: json['ensure'] == null ? null : json['ensure'] as bool,
+    name: json['name'] == null ? null : json['name'] as String,
+    parent: json['parent'] == null ? null : json['parent'] as String,
+    path: json['path'] == null ? null : json['path'] as String,
+    privateHomeOnly: json['private_home_only'] == null
+        ? null
+        : json['private_home_only'] as bool,
+    space: json['space'] == null ? null : json['space'] as String,
+  );
+
+  final bool? ensure;
+  final String? name;
+  final String? parent;
+  final String? path;
+  final bool? privateHomeOnly;
+  final String? space;
+  Map<String, dynamic> toJson() => {
+    if (ensure != null) 'ensure': ensure!,
+    if (name != null) 'name': name!,
+    if (parent != null) 'parent': parent!,
+    if (path != null) 'path': path!,
+    if (privateHomeOnly != null) 'private_home_only': privateHomeOnly!,
+    if (space != null) 'space': space!,
+  };
+}
+
+/// The body of `POST /spaces`.
+class FilesNewSpace {
+  const FilesNewSpace({
+    required this.audience,
+    required this.name,
+    required this.role,
+  });
+
+  factory FilesNewSpace.fromJson(Map<String, dynamic> json) => FilesNewSpace(
+    audience: FilesSpaceAudience.fromJson(json['audience'] as String),
+    name: json['name'] as String,
+    role: FilesSpaceRole.fromJson(json['role'] as String),
+  );
+
+  final FilesSpaceAudience audience;
+  final String name;
+  final FilesSpaceRole role;
+  Map<String, dynamic> toJson() => {
+    'audience': audience.toJson(),
+    'name': name,
+    'role': role.toJson(),
+  };
+}
+
+/// One folder or file as `/api/files/v1` returns it.
 class FilesNode {
   const FilesNode({
     required this.available,
-    this.blake3,
+    required this.blake3,
+    this.childCount,
     required this.contentVersion,
     required this.createdAt,
     required this.id,
     required this.kind,
-    this.mediaType,
+    required this.mediaType,
     required this.modifiedAt,
-    this.modifiedBy,
+    required this.modifiedBy,
     required this.name,
     required this.origin,
     this.paperwork,
-    this.parent,
-    this.size,
+    required this.parent,
+    this.scanText,
+    required this.size,
     required this.space,
     required this.version,
     this.etag,
@@ -4069,6 +4349,9 @@ class FilesNode {
   factory FilesNode.fromJson(Map<String, dynamic> json) => FilesNode(
     available: json['available'] as bool,
     blake3: json['blake3'] == null ? null : json['blake3'] as String,
+    childCount: json['child_count'] == null
+        ? null
+        : FilesChildCount.fromJson(json['child_count'] as Map<String, dynamic>),
     contentVersion: json['content_version'] as int,
     createdAt: DateTime.parse(json['created_at'] as String),
     id: json['id'] as String,
@@ -4084,6 +4367,9 @@ class FilesNode {
         ? null
         : Paperwork.fromJson(json['paperwork'] as Map<String, dynamic>),
     parent: json['parent'] == null ? null : json['parent'] as String,
+    scanText: json['scan_text'] == null
+        ? null
+        : FilesScanReading.fromJson(json['scan_text'] as String),
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
     version: json['version'] as int,
@@ -4092,6 +4378,7 @@ class FilesNode {
 
   final bool available;
   final String? blake3;
+  final FilesChildCount? childCount;
   final int contentVersion;
   final DateTime createdAt;
   final String id;
@@ -4103,30 +4390,34 @@ class FilesNode {
   final String origin;
   final Paperwork? paperwork;
   final String? parent;
+  final FilesScanReading? scanText;
   final int? size;
   final String space;
   final int version;
   final String? etag;
   Map<String, dynamic> toJson() => {
     'available': available,
-    if (blake3 != null) 'blake3': blake3!,
+    'blake3': blake3,
+    if (childCount != null) 'child_count': childCount!.toJson(),
     'content_version': contentVersion,
     'created_at': createdAt.toUtc().toIso8601String(),
     'id': id,
     'kind': kind,
-    if (mediaType != null) 'media_type': mediaType!,
+    'media_type': mediaType,
     'modified_at': modifiedAt.toUtc().toIso8601String(),
-    if (modifiedBy != null) 'modified_by': modifiedBy!,
+    'modified_by': modifiedBy,
     'name': name,
     'origin': origin,
     if (paperwork != null) 'paperwork': paperwork!.toJson(),
-    if (parent != null) 'parent': parent!,
-    if (size != null) 'size': size!,
+    'parent': parent,
+    if (scanText != null) 'scan_text': scanText!.toJson(),
+    'size': size,
     'space': space,
     'version': version,
   };
 }
 
+/// The body of `POST /nodes/stat`.
 class FilesNodeIds {
   const FilesNodeIds({required this.ids});
 
@@ -4138,6 +4429,7 @@ class FilesNodeIds {
   Map<String, dynamic> toJson() => {'ids': ids.map((item) => item).toList()};
 }
 
+/// The answer of `POST /nodes/exists`: every id as it was sent, in one of two lists.
 class FilesNodesExist {
   const FilesNodesExist({required this.exists, required this.gone});
 
@@ -4159,6 +4451,7 @@ class FilesNodesExist {
   };
 }
 
+/// The answer of `POST /nodes/stat`: the visible items and every other id unchanged.
 class FilesNodesFound {
   const FilesNodesFound({required this.items, required this.notFound});
 
@@ -4178,6 +4471,27 @@ class FilesNodesFound {
     'items': items.map((item) => item.toJson()).toList(),
     'not_found': notFound.map((item) => item).toList(),
   };
+}
+
+/// What to do when a live sibling has the requested name.
+enum FilesOnConflict {
+  fail('fail'),
+  rename('rename'),
+  replace('replace');
+
+  const FilesOnConflict(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static FilesOnConflict fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown FilesOnConflict: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 class FilesPatchNode {
@@ -4201,27 +4515,63 @@ class FilesPatchNode {
   };
 }
 
+/// The answer of `GET /nodes/{id}/path`.
+class FilesPath {
+  const FilesPath({required this.items});
+
+  factory FilesPath.fromJson(Map<String, dynamic> json) => FilesPath(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => FilesPathItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<FilesPathItem> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// One node of a path.
+class FilesPathItem {
+  const FilesPathItem({
+    required this.id,
+    required this.kind,
+    required this.name,
+  });
+
+  factory FilesPathItem.fromJson(Map<String, dynamic> json) => FilesPathItem(
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    name: json['name'] as String,
+  );
+
+  final String id;
+  final String kind;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'kind': kind, 'name': name};
+}
+
 class FilesPlacedChild {
   const FilesPlacedChild({
     required this.available,
-    this.blake3,
+    required this.blake3,
+    this.childCount,
     required this.contentVersion,
     required this.createdAt,
     required this.id,
     required this.kind,
-    this.mediaType,
+    required this.mediaType,
     required this.modifiedAt,
-    this.modifiedBy,
+    required this.modifiedBy,
     required this.name,
     required this.origin,
     this.paperwork,
-    this.parent,
-    this.size,
+    required this.parent,
+    this.scanText,
+    required this.size,
     required this.space,
     required this.version,
-    this.childCount,
     this.previous,
-    this.scanText,
   });
 
   factory FilesPlacedChild.fromJson(
@@ -4229,6 +4579,9 @@ class FilesPlacedChild {
   ) => FilesPlacedChild(
     available: json['available'] as bool,
     blake3: json['blake3'] == null ? null : json['blake3'] as String,
+    childCount: json['child_count'] == null
+        ? null
+        : FilesChildCount.fromJson(json['child_count'] as Map<String, dynamic>),
     contentVersion: json['content_version'] as int,
     createdAt: DateTime.parse(json['created_at'] as String),
     id: json['id'] as String,
@@ -4244,20 +4597,18 @@ class FilesPlacedChild {
         ? null
         : Paperwork.fromJson(json['paperwork'] as Map<String, dynamic>),
     parent: json['parent'] == null ? null : json['parent'] as String,
-    size: json['size'] == null ? null : json['size'] as int,
-    space: json['space'] as String,
-    version: json['version'] as int,
-    childCount: json['child_count'] == null
-        ? null
-        : FilesChildCount.fromJson(json['child_count'] as Map<String, dynamic>),
-    previous: json['previous'] == null ? null : json['previous'] as String,
     scanText: json['scan_text'] == null
         ? null
         : FilesScanReading.fromJson(json['scan_text'] as String),
+    size: json['size'] == null ? null : json['size'] as int,
+    space: json['space'] as String,
+    version: json['version'] as int,
+    previous: json['previous'] == null ? null : json['previous'] as String,
   );
 
   final bool available;
   final String? blake3;
+  final FilesChildCount? childCount;
   final int contentVersion;
   final DateTime createdAt;
   final String id;
@@ -4269,32 +4620,31 @@ class FilesPlacedChild {
   final String origin;
   final Paperwork? paperwork;
   final String? parent;
+  final FilesScanReading? scanText;
   final int? size;
   final String space;
   final int version;
-  final FilesChildCount? childCount;
   final String? previous;
-  final FilesScanReading? scanText;
   Map<String, dynamic> toJson() => {
     'available': available,
-    if (blake3 != null) 'blake3': blake3!,
+    'blake3': blake3,
+    if (childCount != null) 'child_count': childCount!.toJson(),
     'content_version': contentVersion,
     'created_at': createdAt.toUtc().toIso8601String(),
     'id': id,
     'kind': kind,
-    if (mediaType != null) 'media_type': mediaType!,
+    'media_type': mediaType,
     'modified_at': modifiedAt.toUtc().toIso8601String(),
-    if (modifiedBy != null) 'modified_by': modifiedBy!,
+    'modified_by': modifiedBy,
     'name': name,
     'origin': origin,
     if (paperwork != null) 'paperwork': paperwork!.toJson(),
-    if (parent != null) 'parent': parent!,
-    if (size != null) 'size': size!,
+    'parent': parent,
+    if (scanText != null) 'scan_text': scanText!.toJson(),
+    'size': size,
     'space': space,
     'version': version,
-    if (childCount != null) 'child_count': childCount!.toJson(),
     if (previous != null) 'previous': previous!,
-    if (scanText != null) 'scan_text': scanText!.toJson(),
   };
 }
 
@@ -4316,6 +4666,58 @@ class FilesPlacedChildren {
   };
 }
 
+/// The body of `PATCH /spaces/{id}`.
+class FilesRenameSpace {
+  const FilesRenameSpace({required this.name});
+
+  factory FilesRenameSpace.fromJson(Map<String, dynamic> json) =>
+      FilesRenameSpace(name: json['name'] as String);
+
+  final String name;
+  Map<String, dynamic> toJson() => {'name': name};
+}
+
+/// The restore conflict policy.
+enum FilesRestoreConflict {
+  fail('fail'),
+  rename('rename');
+
+  const FilesRestoreConflict(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static FilesRestoreConflict fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown FilesRestoreConflict: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// The body of `POST /trash/{id}/restore`.
+class FilesRestoreNode {
+  const FilesRestoreNode({this.onConflict, this.parent});
+
+  factory FilesRestoreNode.fromJson(Map<String, dynamic> json) =>
+      FilesRestoreNode(
+        onConflict: json['on_conflict'] == null
+            ? null
+            : FilesRestoreConflict.fromJson(json['on_conflict'] as String),
+        parent: json['parent'] == null ? null : json['parent'] as String,
+      );
+
+  final FilesRestoreConflict? onConflict;
+  final String? parent;
+  Map<String, dynamic> toJson() => {
+    if (onConflict != null) 'on_conflict': onConflict!.toJson(),
+    if (parent != null) 'parent': parent!,
+  };
+}
+
+/// What a person is told about the reading of a scan.
 enum FilesScanReading {
   waiting('waiting'),
   read('read'),
@@ -4424,6 +4826,250 @@ class FilesSearchResponse {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
     'truncated': truncated,
+  };
+}
+
+/// One space of the listing.
+class FilesSpace {
+  const FilesSpace({
+    this.audience,
+    required this.id,
+    required this.kind,
+    required this.name,
+    required this.root,
+    required this.state,
+  });
+
+  factory FilesSpace.fromJson(Map<String, dynamic> json) => FilesSpace(
+    audience: json['audience'] == null
+        ? null
+        : FilesSpaceAudience.fromJson(json['audience'] as String),
+    id: json['id'] as String,
+    kind: FilesSpaceKind.fromJson(json['kind'] as String),
+    name: json['name'] == null ? null : json['name'] as String,
+    root: json['root'] as String,
+    state: json['state'] as String,
+  );
+
+  final FilesSpaceAudience? audience;
+  final String id;
+  final FilesSpaceKind kind;
+  final String? name;
+  final String root;
+  final String state;
+  Map<String, dynamic> toJson() => {
+    if (audience != null) 'audience': audience!.toJson(),
+    'id': id,
+    'kind': kind.toJson(),
+    'name': name,
+    'root': root,
+    'state': state,
+  };
+}
+
+/// Who a shared space gives access to.
+enum FilesSpaceAudience {
+  members('members'),
+  everyone('everyone');
+
+  const FilesSpaceAudience(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static FilesSpaceAudience fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown FilesSpaceAudience: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What a space is.
+enum FilesSpaceKind {
+  home('home'),
+  shared('shared'),
+  orphaned('orphaned');
+
+  const FilesSpaceKind(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static FilesSpaceKind fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown FilesSpaceKind: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What a new shared space grants.
+enum FilesSpaceRole {
+  editor('editor'),
+  viewer('viewer');
+
+  const FilesSpaceRole(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static FilesSpaceRole fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown FilesSpaceRole: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// The listing's body.
+class FilesSpaces {
+  const FilesSpaces({required this.items});
+
+  factory FilesSpaces.fromJson(Map<String, dynamic> json) => FilesSpaces(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => FilesSpace.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<FilesSpace> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// One trashed node as `GET /spaces/{id}/trash` returns it.
+class FilesTrashItem {
+  const FilesTrashItem({
+    required this.available,
+    required this.blake3,
+    this.childCount,
+    required this.contentVersion,
+    required this.createdAt,
+    required this.id,
+    required this.kind,
+    required this.mediaType,
+    required this.modifiedAt,
+    required this.modifiedBy,
+    required this.name,
+    required this.origin,
+    this.paperwork,
+    required this.parent,
+    this.scanText,
+    required this.size,
+    required this.space,
+    required this.version,
+    required this.originalPath,
+    required this.purgeAt,
+    required this.trashedAt,
+    required this.trashedBy,
+  });
+
+  factory FilesTrashItem.fromJson(Map<String, dynamic> json) => FilesTrashItem(
+    available: json['available'] as bool,
+    blake3: json['blake3'] == null ? null : json['blake3'] as String,
+    childCount: json['child_count'] == null
+        ? null
+        : FilesChildCount.fromJson(json['child_count'] as Map<String, dynamic>),
+    contentVersion: json['content_version'] as int,
+    createdAt: DateTime.parse(json['created_at'] as String),
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    mediaType: json['media_type'] == null ? null : json['media_type'] as String,
+    modifiedAt: DateTime.parse(json['modified_at'] as String),
+    modifiedBy: json['modified_by'] == null
+        ? null
+        : json['modified_by'] as String,
+    name: json['name'] as String,
+    origin: json['origin'] as String,
+    paperwork: json['paperwork'] == null
+        ? null
+        : Paperwork.fromJson(json['paperwork'] as Map<String, dynamic>),
+    parent: json['parent'] == null ? null : json['parent'] as String,
+    scanText: json['scan_text'] == null
+        ? null
+        : FilesScanReading.fromJson(json['scan_text'] as String),
+    size: json['size'] == null ? null : json['size'] as int,
+    space: json['space'] as String,
+    version: json['version'] as int,
+    originalPath: json['original_path'] as String,
+    purgeAt: DateTime.parse(json['purge_at'] as String),
+    trashedAt: DateTime.parse(json['trashed_at'] as String),
+    trashedBy: json['trashed_by'] == null ? null : json['trashed_by'] as String,
+  );
+
+  final bool available;
+  final String? blake3;
+  final FilesChildCount? childCount;
+  final int contentVersion;
+  final DateTime createdAt;
+  final String id;
+  final String kind;
+  final String? mediaType;
+  final DateTime modifiedAt;
+  final String? modifiedBy;
+  final String name;
+  final String origin;
+  final Paperwork? paperwork;
+  final String? parent;
+  final FilesScanReading? scanText;
+  final int? size;
+  final String space;
+  final int version;
+  final String originalPath;
+  final DateTime purgeAt;
+  final DateTime trashedAt;
+  final String? trashedBy;
+  Map<String, dynamic> toJson() => {
+    'available': available,
+    'blake3': blake3,
+    if (childCount != null) 'child_count': childCount!.toJson(),
+    'content_version': contentVersion,
+    'created_at': createdAt.toUtc().toIso8601String(),
+    'id': id,
+    'kind': kind,
+    'media_type': mediaType,
+    'modified_at': modifiedAt.toUtc().toIso8601String(),
+    'modified_by': modifiedBy,
+    'name': name,
+    'origin': origin,
+    if (paperwork != null) 'paperwork': paperwork!.toJson(),
+    'parent': parent,
+    if (scanText != null) 'scan_text': scanText!.toJson(),
+    'size': size,
+    'space': space,
+    'version': version,
+    'original_path': originalPath,
+    'purge_at': purgeAt.toUtc().toIso8601String(),
+    'trashed_at': trashedAt.toUtc().toIso8601String(),
+    'trashed_by': trashedBy,
+  };
+}
+
+/// One page of the trash: a `Page<TrashItem>` for the API document.
+class FilesTrashPage {
+  const FilesTrashPage({required this.items, required this.nextCursor});
+
+  factory FilesTrashPage.fromJson(Map<String, dynamic> json) => FilesTrashPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => FilesTrashItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<FilesTrashItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
   };
 }
 
@@ -4543,6 +5189,37 @@ class GenreSummary {
     'album_count': albumCount,
     'name': name,
     'track_count': trackCount,
+  };
+}
+
+/// A folder of the server's disks that can be added or looked into.
+class HostFolder {
+  const HostFolder({required this.name, required this.path});
+
+  factory HostFolder.fromJson(Map<String, dynamic> json) =>
+      HostFolder(name: json['name'] as String, path: json['path'] as String);
+
+  final String name;
+  final String path;
+  Map<String, dynamic> toJson() => {'name': name, 'path': path};
+}
+
+/// The body of `GET /api/v1/admin/files/mount-roots/{root}/folders`.
+class HostFolders {
+  const HostFolders({required this.items, required this.more});
+
+  factory HostFolders.fromJson(Map<String, dynamic> json) => HostFolders(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => HostFolder.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    more: json['more'] as bool,
+  );
+
+  final List<HostFolder> items;
+  final bool more;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'more': more,
   };
 }
 
@@ -5820,6 +6497,34 @@ enum MountProblem {
 
   /// Encodes the wire value.
   String toJson() => wire;
+}
+
+/// A top folder of the settings file.
+class MountRoot {
+  const MountRoot({required this.id, required this.path});
+
+  factory MountRoot.fromJson(Map<String, dynamic> json) =>
+      MountRoot(id: json['id'] as String, path: json['path'] as String);
+
+  final String id;
+  final String path;
+  Map<String, dynamic> toJson() => {'id': id, 'path': path};
+}
+
+/// The body of `GET /api/v1/admin/files/mount-roots`.
+class MountRoots {
+  const MountRoots({required this.items});
+
+  factory MountRoots.fromJson(Map<String, dynamic> json) => MountRoots(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => MountRoot.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<MountRoot> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
 }
 
 /// What one scan did, stored as the attachment's `last_scan`.
@@ -8286,6 +8991,17 @@ class ReindexRun {
   Map<String, dynamic> toJson() => {'id': id, 'state': state};
 }
 
+/// The body of `PUT /api/v1/admin/files/mounts/{id}`.
+class RenameFolder {
+  const RenameFolder({required this.label});
+
+  factory RenameFolder.fromJson(Map<String, dynamic> json) =>
+      RenameFolder(label: json['label'] as String);
+
+  final String label;
+  Map<String, dynamic> toJson() => {'label': label};
+}
+
 /// The body of `POST /files/{id}/note-rename`.
 class RenameNote {
   const RenameNote({this.changeLinks, this.dryRun, required this.name});
@@ -10058,4 +10774,24 @@ class WeeklyChore {
     if (revision != null) 'revision': revision!,
     'title': title,
   };
+}
+
+/// Why an added folder is not offered, although nobody removed it.
+enum Withheld {
+  topFolderGone('top_folder_gone'),
+  restored('restored');
+
+  const Withheld(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static Withheld fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown Withheld: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }

@@ -136,9 +136,12 @@ describe("the screens the server guides show", () => {
             admin_households: ["1"],
             state_at_startup: "present",
             overlaps_server_folders: false,
+            label: "media",
+            added: null,
           },
         ],
       },
+      "GET /api/v1/admin/files/mount-roots": { items: [] },
     });
     await press("Show folders");
     await press("Choose households for media");
@@ -146,5 +149,29 @@ describe("the screens the server guides show", () => {
       await screen.findByRole("dialog", { name: "Who may use media?" }),
     ).toBeTruthy();
     await save("mount-households.png");
+  });
+
+  it("files-mounts.md: adding a folder of a disk", async () => {
+    await page.viewport(1000, 720);
+    const disk = "GET /api/v1/admin/files/mount-roots/disk/folders?path=";
+    const folders = (names: string[], above = "") => ({
+      items: names.map((name) => ({ name, path: above + name })),
+      more: false,
+    });
+    open("/storage", {
+      ...storage,
+      "GET /api/v1/admin/households": { items: [] },
+      "GET /api/v1/admin/files/mounts": { items: [] },
+      "GET /api/v1/admin/files/mount-roots": {
+        items: [{ id: "disk", path: "/srv/disk" }],
+      },
+      [disk]: folders(["Films", "Music archive", "Scans"]),
+      [`${disk}Films`]: folders(["2018", "2019", "Family"], "Films/"),
+    }).style.height = "720px";
+    await press("Show folders");
+    await press("Add a folder…");
+    await press("Films");
+    expect(await screen.findByRole("button", { name: "2019" })).toBeTruthy();
+    await save("mount-add.png");
   });
 });

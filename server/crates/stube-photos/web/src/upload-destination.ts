@@ -3,7 +3,7 @@
  * else can see (change `photos-web-upload`, design D3 and D4).
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
-import { send } from "@stube/upload";
+import { clientOf } from "./client.ts";
 
 /** `media_kind` and `extension_kind` of the module's ingest. */
 const TYPES = new Set(
@@ -50,28 +50,24 @@ export type Destination =
   | "shared_home"
   | "no_home";
 
-interface Page {
-  readonly items: readonly unknown[];
-  readonly next_cursor?: string | null;
-}
-
 /** Whether a share or a link grants anything on `object` itself. */
 export async function granted(
   api: ApiAccess,
   object: string,
   signal: AbortSignal,
 ): Promise<boolean> {
-  for (const route of ["shares", "share-links"]) {
-    let cursor: string | null = null;
+  const client = clientOf(api);
+  for (const list of [
+    (cursor?: string) =>
+      client.GET("/api/v1/shares", { params: { query: { object, ...(cursor && { cursor }) } }, signal }),
+    (cursor?: string) =>
+      client.GET("/api/v1/share-links", { params: { query: { object, ...(cursor && { cursor }) } }, signal }),
+  ]) {
+    let cursor: string | undefined;
     do {
-      const query = new URLSearchParams({ object });
-      if (cursor) query.set("cursor", cursor);
-      const response = await send(api, `/api/v1/${route}?${query.toString()}`, {
-        signal,
-      });
-      const page = (await response.json()) as Page;
-      if (page.items.length > 0) return true;
-      cursor = page.next_cursor ?? null;
+      const { data } = await list(cursor);
+      if (data.items.length > 0) return true;
+      cursor = data.next_cursor ?? undefined;
     } while (cursor);
   }
   return false;
@@ -85,13 +81,8 @@ async function claim(
   signal: AbortSignal,
 ): Promise<{ id: string; fresh: boolean }> {
   try {
-    const response = await send(api, "/api/files/v1/folders", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ parent, name }),
-      signal,
-    });
-    return { ...((await response.json()) as { id: string }), fresh: true };
+    const { data } = await clientOf(api).POST("/api/files/v1/folders", { body: { parent, name }, signal });
+    return { id: data.id, fresh: true };
   } catch (error) {
     const existing: unknown =
       error instanceof ProblemError && error.type === NAME_CONFLICT
@@ -107,10 +98,8 @@ export async function homeRoot(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<string | undefined> {
-  const spaces = (await (
-    await send(api, "/api/files/v1/spaces", { signal })
-  ).json()) as { items: readonly { kind: string; root: string }[] };
-  return spaces.items.find((space) => space.kind === "home")?.root;
+  const { data } = await clientOf(api).GET("/api/files/v1/spaces", { signal });
+  return data.items.find((space) => space.kind === "home")?.root;
 }
 
 /**
@@ -122,20 +111,8 @@ export async function inSessionHousehold(
   household: string,
   signal: AbortSignal,
 ): Promise<boolean> {
-  let cursor: string | null = null;
-  do {
-    const query = cursor ? `?${new URLSearchParams({ cursor }).toString()}` : "";
-    const page = (await (
-      await send(api, `/api/v1/me/households${query}`, { signal })
-    ).json()) as {
-      items: readonly { id: string; current: boolean }[];
-      next_cursor?: string | null;
-    };
-    const current = page.items.find((item) => item.current);
-    if (current) return current.id === household;
-    cursor = page.next_cursor ?? null;
-  } while (cursor);
-  return false;
+  const { data } = await clientOf(api).GET("/api/v1/me/households", { signal });
+  return data.items.some((item) => item.current && item.id === household);
 }
 
 /**

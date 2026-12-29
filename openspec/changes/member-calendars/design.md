@@ -408,14 +408,12 @@ In Hub the file is saved with the system dialog. The page passes the calendar's
 global ID to `ctx.objects.save`, and Hub fetches the file. This needs an
 `ObjectResolver` for `calendar/calendar` and one more object type in Hub's saver.
 
-### 12. Reminders stay with the phone for now
+### 12. Reminders ring on the phone
 
-Alarms are stored, synced and exported, so a connected phone rings for them. An alarm
-in the shared calendar rings on every connected phone. Stube itself sends nothing,
-and the form does not offer a reminder; when an event has one, the form says so and
-keeps it. The first later step is a reminder field in the form, which needs no
-server job. Reminders sent by Stube need a job and the notification service and
-only help people without a connected phone.
+Alarms are stored, synced and exported, so a connected phone rings for them. Stube itself
+sends nothing. The form and both APIs set them: see
+[`calendar-reminders`](../calendar-reminders/design.md). Reminders sent by Stube need a job and
+the notification service and only help people without a connected phone.
 
 ### 13. Refreshing a large calendar
 

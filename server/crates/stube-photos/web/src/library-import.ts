@@ -4,7 +4,8 @@
  * and fills the person's own albums. It lives in module scope, so it goes on when Photos is closed.
  */
 import { type ApiAccess, type ProgressState, ProblemError } from "@stube/sdk";
-import { appendAll, blake3Hex, INSUFFICIENT_STORAGE, send, startUpload, transient, uploadOffset } from "@stube/upload";
+import { appendAll, blake3Hex, INSUFFICIENT_STORAGE, startUpload, transient, uploadOffset } from "@stube/upload";
+import { clientOf, idempotent, type Schemas } from "./client.ts";
 import { addToAlbum, ADD_LIMIT, createAlbum, listEvery, LIST_PAGE, retriesWithSameKey } from "./albums.ts";
 import {
   fileName,
@@ -743,8 +744,7 @@ export class LibraryImport {
     const quiet = (): void => undefined;
     const blob = await this.#upload(api, upload, () => Promise.resolve(xmp), quiet, signal);
     const file = { parent: folder.id, name: `${name}.xmp`, blob, media_type: "application/rdf+xml" };
-    const guard = { on_conflict: "fail", private_home_only: true };
-    await this.#create(api, "/api/files/v1/files", { ...file, ...guard }, signal);
+    await this.#createFile(api, { ...file, on_conflict: "fail", private_home_only: true }, signal);
     folder.names.set(nameKey(file.name), hash);
   }
 
@@ -767,17 +767,13 @@ export class LibraryImport {
       try {
         const blob = await this.#upload(api, group, () => this.#read(item, signal), report, signal);
         await this.#sameHome(api, signal);
-        const file = {
-          parent: place.id,
-          on_conflict: "fail",
-          private_home_only: true,
-        };
         if (notes && !place.names.has(nameKey(`${name}.xmp`))) await this.#writeXmp(api, place, name, notes, signal);
-        await this.#create(
+        await this.#createFile(
           api,
-          "/api/files/v1/files",
           {
-            ...file,
+            parent: place.id,
+            on_conflict: "fail",
+            private_home_only: true,
             name,
             blob,
             ...(item.mediaType ? { media_type: item.mediaType } : {}),
@@ -861,7 +857,7 @@ export class LibraryImport {
     let found = this.#folders.get(at);
     if (!found) {
       const make = (parent: string, called: string): Promise<Folder> =>
-        privateFolder(api, parent, called, (path, body, s) => this.#create(api, path, body, s), signal);
+        privateFolder(api, parent, called, (folder, s) => this.#createFolder(api, folder, s), signal);
       found =
         name === ""
           ? this.#sameHome(api, signal).then(() => make(this.#home ?? "", importFolder))
@@ -872,28 +868,28 @@ export class LibraryImport {
     return found;
   }
 
+  #createFile(api: ApiAccess, file: Schemas["FilesNewFile"], signal: AbortSignal): Promise<Schemas["FilesNode"]> {
+    const ask = async (key: string): Promise<Schemas["FilesNode"]> =>
+      (await clientOf(api).POST("/api/files/v1/files", { params: { header: idempotent(key) }, body: file, signal })).data;
+    return this.#once(`file ${JSON.stringify(file)}`, ask, signal);
+  }
+
+  #createFolder(api: ApiAccess, folder: Schemas["FilesNewFolder"], signal: AbortSignal): Promise<Schemas["FilesNode"]> {
+    const ask = async (key: string): Promise<Schemas["FilesNode"]> =>
+      (await clientOf(api).POST("/api/files/v1/folders", { params: { header: idempotent(key) }, body: folder, signal }))
+        .data;
+    return this.#once(`folder ${JSON.stringify(folder)}`, ask, signal);
+  }
+
   /** Creates something once: a lost answer is asked for again under the same key. */
-  async #create(api: ApiAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
-    const text = JSON.stringify(body);
-    const key = this.#keyFor(path + text);
+  async #once<T>(request: string, ask: (key: string) => Promise<T>, signal: AbortSignal): Promise<T> {
+    const key = this.#keyFor(request);
     try {
-      const response = await this.#persist(
-        () =>
-          send(api, path, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "idempotency-key": `"${key}"`,
-            },
-            body: text,
-            signal,
-          }),
-        signal,
-      );
-      this.#keys.delete(path + text);
-      return response;
+      const made = await this.#persist(() => ask(key), signal);
+      this.#keys.delete(request);
+      return made;
     } catch (error) {
-      if (!retriesWithSameKey(error)) this.#keys.delete(path + text);
+      if (!retriesWithSameKey(error)) this.#keys.delete(request);
       throw error;
     }
   }
@@ -920,20 +916,15 @@ export class LibraryImport {
 
   async #lookUp(api: ApiAccess, hashes: readonly string[], signal: AbortSignal): Promise<void> {
     for (let at = 0; at < hashes.length; at += LOOKUP_MAX) {
-      const response = await this.#persist(
+      const { data } = await this.#persist(
         () =>
-          send(api, "/api/photos/v1/assets/lookup", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ blake3: hashes.slice(at, at + LOOKUP_MAX) }),
+          clientOf(api).POST("/api/photos/v1/assets/lookup", {
+            body: { blake3: hashes.slice(at, at + LOOKUP_MAX) },
             signal,
           }),
         signal,
       );
-      const { found, own } = (await response.json()) as {
-        found: Record<string, string>;
-        own: Record<string, string>;
-      };
+      const { found, own } = data;
       for (const hash of Object.keys(found)) this.#theirs.add(hash);
       for (const [hash, asset] of Object.entries(own)) {
         this.#assets.set(hash, asset);

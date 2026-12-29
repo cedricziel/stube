@@ -526,6 +526,60 @@ void main() {
     expect(writes, 0);
   });
 
+  testWidgets('the account menu is in German and switches from there', (
+    tester,
+  ) async {
+    final device = tester.platformDispatcher;
+    addTearDown(device.clearLocalesTestValue);
+    device.localesTestValue = const [Locale('en')];
+    final [alex, bea] = await pair(tester);
+    final dana = account('dana', origin: _third, name: 'Dana').record;
+    final unnamed = account('nameless', origin: _third).record;
+    await start(
+      tester,
+      [alex, bea],
+      unavailable: [
+        for (final record in [dana, unnamed])
+          UnavailableAccount(record, UnavailableReason.keystoreUnavailable),
+      ],
+    );
+    // The language arrives after the page, as the server's answer does.
+    device.localesTestValue = const [Locale('de')];
+    await tester.pumpAndSettle();
+    await picker(tester);
+
+    final sheet = find.byKey(const ValueKey<String>('photos-account-picker'));
+    final said = [
+      for (final text in tester.widgetList<Text>(
+        find.descendant(of: sheet, matching: find.byType(Text)),
+      ))
+        text.data,
+    ];
+    expect(said, [
+      'Bea auf $_second',
+      'Dana auf $_third',
+      'Dieses Konto ist gerade nicht verfügbar.',
+      'Konto auf $_third',
+      'Dieses Konto ist gerade nicht verfügbar.',
+      'Backup',
+      'Abmelden',
+      'Abbrechen',
+    ]);
+    expect(
+      (ModalRoute.of(tester.element(sheet))! as ModalBottomSheetRoute)
+          .barrierLabel,
+      'Gitter',
+    );
+
+    await tester.tap(find.text('Bea auf $_second'));
+    await finishRestore(
+      tester,
+      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
+    );
+    expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
+    expect(stored()['account'], bea.record.accountKey);
+  });
+
   testWidgets('selection_write_failure_keeps_target_and_notice', (
     tester,
   ) async {

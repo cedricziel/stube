@@ -28,6 +28,15 @@ Home SHALL be shown at once, and what is read later SHALL NOT move the tiles. Ho
 - **WHEN** the member switches household while Home is reading
 - **THEN** nothing of the old household stays or appears
 
+### Requirement: Parts of Home do not move
+
+A part that arrives while another is showing SHALL go after it. The recent files SHALL wait at most one second for the photos, so that the photos come first. A click on the pictures of the photos part SHALL open the album, without a further stop for keyboard or screen reader.
+
+#### Scenario: Photos arrive late
+
+- **WHEN** the recent files are showing and the new photos arrive after them
+- **THEN** the photos go after the files and the file rows stay where they are
+
 ### Requirement: Home on a phone
 
 Below 720 px the first control of the bottom bar SHALL be Home, named under its icon and marked as current while no window is in front. It SHALL set aside the window in front without closing it, and back past the first app SHALL show Home.
