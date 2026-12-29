@@ -103,7 +103,7 @@ The server SHALL preregister the public client `stube-app` (Flutter apps) with o
 
 ### Requirement: Dynamic client registration
 
-`POST /oauth/register` SHALL accept RFC 7591 registrations without an initial access token for `authorization_code`, `refresh_token` and `device_code` grants. Registered clients are marked unverified. `client_credentials` and `token-exchange` grants, `jwks_uri` and unknown `token_endpoint_auth_method` values SHALL be rejected. Registration is limited to 10 per IP per hour.
+`POST /oauth/register` SHALL accept RFC 7591 registrations without an initial access token for `authorization_code` and `refresh_token` grants. Registered clients are marked unverified. `device_code`, `client_credentials` and `token-exchange` grants, `jwks_uri` and unknown `token_endpoint_auth_method` values SHALL be rejected. Registration is limited to 10 per IP per hour.
 
 #### Scenario: MCP client registers
 
@@ -517,17 +517,59 @@ The access token of a retry SHALL expire at least one second after every earlier
 
 ### Requirement: Device authorization grant
 
-`POST /oauth/device_authorization` SHALL issue a device code and a user code of 8 characters from `BCDFGHJKLMNPQRSTVWXZ` shown as `XXXX-XXXX`, valid 10 minutes, with polling interval 5 s. `/device` lets a signed-in person enter the code, choose the household and consent. Polling faster than the interval returns `slow_down`.
+`POST /oauth/device_authorization` (RFC 8628) SHALL issue a first-party client a device code and a user code of 8 characters from `BCDFGHJKLMNPQRSTVWXZ` shown as `XXXX-XXXX`, valid 10 minutes, with polling interval 5 s. The server SHALL preregister the public client `stube-tv` (the TV app) for it, with the `device_code` and `refresh_token` grants and no redirect. Other clients get `unauthorized_client`.
 
 #### Scenario: TV app signs in
 
 - **WHEN** a person enters the user code at `/device` and approves
 - **THEN** the next poll returns access and refresh tokens bound to the chosen household
 
+#### Scenario: Another app asks for a code
+
+- **WHEN** a client that is not first-party asks for a device code
+- **THEN** the response is 400 with OAuth error `unauthorized_client`
+
+### Requirement: Device request limits
+
+A device request SHALL ask only for `photos:read` and `music:read` at `<public_url>/api`; the scope of a module the instance lacks is left out, and any other scope is `invalid_scope`. Requests are limited to 20 per IP within 15 minutes, and expired ones are deleted. The server SHALL store the device code as a hash and the user code as a keyed hash, and SHALL log neither.
+
+#### Scenario: Device asks for more than it may have
+
+- **WHEN** `stube-tv` asks for `photos:write`, `core:admin` or `instance:admin`
+- **THEN** the response is 400 with OAuth error `invalid_scope`
+
+#### Scenario: Too many requests
+
+- **WHEN** an address asks for a 21st code within 15 minutes
+- **THEN** the response is 429 with problem type `urn:stube:problem:rate-limited`
+
+### Requirement: Device code polling
+
+A device code SHALL work once, also under two simultaneous polls, and only for its client. Polling SHALL answer `authorization_pending`, `slow_down` (each time the interval grows by 5 s), `access_denied` or `expired_token`, and `invalid_grant` for a code that is unknown, used or another client's. Redemption checks the account's standing as a refresh does.
+
 #### Scenario: Polling too fast
 
 - **WHEN** a device polls twice within 5 seconds
 - **THEN** the second poll returns `slow_down` and the interval increases by 5 seconds
+
+#### Scenario: Two polls at once
+
+- **WHEN** a device sends two polls at the same time for an approved code
+- **THEN** one gets tokens and the other `invalid_grant`
+
+#### Scenario: Access lost before the next poll
+
+- **WHEN** the person signs out on all devices, is signed out of or removed from the household, or their account is disabled after they approved and before the device polls
+- **THEN** the poll returns `invalid_grant` and no token is issued
+
+### Requirement: Device approval page
+
+`/device` SHALL let a signed-in person allow or refuse a device's request. A code from the link is only prefilled: the page asks whether it is the code on the TV and looks it up after a press. Before the decision it SHALL show the code, the app's name as untrusted text, what the app gets and the household. Loading a page SHALL change nothing, and posts carry the consent page's CSRF protection. Wrong codes are limited to 10 per session and per IP within 15 minutes.
+
+#### Scenario: Link with a code
+
+- **WHEN** a signed-in person opens `/device?user_code=BCDF-GHJK`
+- **THEN** the page shows the code and a button, and the request stays undecided
 
 #### Scenario: User code guessing
 
@@ -536,7 +578,7 @@ The access token of a retry SHALL expire at least one second after every earlier
 
 #### Scenario: Denied on device page
 
-- **WHEN** the person clicks "Deny" on `/device`
+- **WHEN** the person refuses the request on `/device`
 - **THEN** the next poll returns `access_denied`
 
 ### Requirement: Token exchange for household switching and narrowing
