@@ -17,7 +17,7 @@ About 400 lines. An assistant or an app sets a reminder that a phone rings for.
 
 - [ ] 2.1 Start with `reminders_through_rest_and_mcp_are_the_same`, `a_change_without_reminders_keeps_them` and `a_stale_revision_changes_no_reminder`.
 - [ ] 2.2 Start with the denied cases: `can_see_cannot_set_a_reminder`, `guest_and_outsider_cannot_set_a_reminder` and `reminders_reach_no_log_audit_or_activity`.
-- [ ] 2.3 Start with `the_question_names_a_reminder_for_others`. Run `make api-client`.
+- [ ] 2.3 Start with `the_question_names_a_reminder_for_others`, `a_new_event_with_a_reminder_for_others_asks`, `a_new_event_with_a_reminder_only_for_me_does_not_ask`, `a_new_event_without_a_reminder_does_not_ask` and `an_unknown_calendar_asks_like_a_foreign_one`. Run `make api-client`.
 
 ## 3. Reminder in the form
 

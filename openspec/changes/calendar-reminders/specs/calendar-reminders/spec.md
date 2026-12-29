@@ -74,6 +74,13 @@ and SHALL say when other people are reminded too.
 - **WHEN** an assistant adds a reminder to an event in a calendar that others have
 - **THEN** the question before the change names the reminder and that others are reminded
 
+#### Scenario: An assistant adds an event with a reminder for others
+
+- **WHEN** an assistant calls `calendar_create_event` with a reminder in Household or in a calendar that others have
+- **THEN** the person is asked first, and nothing is stored until they agree
+- **AND** without a reminder, or in a calendar that only the caller has, the event is added without a question
+- **AND** an unknown calendar and one that the caller may not see get the same answer, so it does not tell whether the calendar exists
+
 ### Requirement: Reminders of a repeating event
 
 The reminders of a series SHALL be for every day of it, and one day SHALL be able to have its

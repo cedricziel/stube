@@ -100,8 +100,12 @@ means, such as "the day before at 23:50". It is never changed or removed in sile
 `calendar_get_event`, `calendar_create_event` and `calendar_update_event`. One service and one
 check serve both, as for the other fields. Whoever can change the event can change its
 reminders. The question before an assistant's change of a shared event names a new reminder,
-because it makes the devices of other people ring. `calendar_create_event` runs without a
-question today, also in Household; see the open question.
+because it makes the devices of other people ring.
+
+`calendar_create_event` runs without a question today, also in Household. It asks when the new
+event has a reminder and others have the calendar too, for the same reason. The question names
+the calendar and who has it, then the reminder, and the title last. Without a reminder, and in
+a calendar that only the caller has, it stays without a question.
 
 Reminders appear in no log, event, audit entry or activity.
 
@@ -112,11 +116,6 @@ Reminders appear in no log, event, audit entry or activity.
 - A device rings only for what it has refreshed. An event that is entered ten minutes ahead can
   be too late. The guide says so, and the trial records how long a refresh takes.
 - The words that Apple's apps show for `PT9H` on a whole day. The trial checks them.
-
-## Open question
-
-Should `calendar_create_event` ask when it adds a reminder to a calendar that others have too?
-Recommended: yes. Without a reminder it stays without a question.
 
 ## Rollback
 
@@ -131,3 +130,5 @@ reminder.
 - The scenario "An event the form cannot say in full" no longer lists every reminder, only one
   that the form cannot show.
 - The scenario "Read the fields" also returns the reminders.
+- The scenario "Question before an assistant saves a new event" no longer says that
+  `calendar_create_event` always runs without a question.
