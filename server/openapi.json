@@ -7391,7 +7391,8 @@
         "security": [
           {
             "oidc": [
-              "calendar:write"
+              "calendar:write",
+              "calendar:read"
             ]
           }
         ],
@@ -7489,7 +7490,8 @@
         "security": [
           {
             "oidc": [
-              "calendar:write"
+              "calendar:write",
+              "calendar:read"
             ]
           }
         ],

@@ -291,9 +291,9 @@ pub(crate) async fn changed_calendar(
     let known = async {
         let store = Store::open(ctx, principal, false).await.ok()?;
         let place = store.named(args["calendar"].as_str()?).ok()?;
-        let name = short(store.name(place));
+        let words = store.words(place);
         store.commit().await.ok()?;
-        Some(name)
+        Some(words)
     };
     let mut said = Vec::new();
     if let Some(colour) = args["colour"].as_str() {
@@ -309,7 +309,10 @@ pub(crate) async fn changed_calendar(
 
 pub(crate) fn routes() -> [RouteSpec; 2] {
     let replayed = |method: &Method| {
-        RouteMeta::rest(method).with_idempotency(IdempotencyMode::ReplayAuthorized)
+        RouteMeta::rest(method)
+            .with_idempotency(IdempotencyMode::ReplayAuthorized)
+            // The answer counts the events.
+            .with_extra_scope("calendar:read")
     };
     let mut added = operation("createCalendar", "CalendarInfo", "The new calendar", false)
         .description(Some(

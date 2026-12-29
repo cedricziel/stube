@@ -151,7 +151,9 @@ async fn retried_creation_makes_one_calendar() {
         f.rest_with_headers(&anna.callers.0, "POST", &path, &headers, Some(&body))
     };
     let made = rest();
-    assert_eq!((made.status, rest().body), (201, made.body));
+    let again = rest();
+    assert_eq!((made.status, again.status), (201, 201));
+    assert_eq!(again.body, made.body);
     let input = json!({"name": NAME, "idempotency_key": "club by assistant"});
     let tool = || f.mcp_call(&anna.callers.1, "calendar_create_calendar", &input);
     let made = tool();
@@ -646,17 +648,26 @@ async fn assistant_says_who_sees_an_added_calendar() {
     let change = json!({"calendar": club, "name": "Work", "colour": "red",
                         "idempotency_key": fresh()});
     let asked = ask("calendar_update_calendar", &change);
-    assert!(asked.contains("new colour red, new name Work"), "{asked}");
+    // The name says something false, so it stands after what is true.
+    let words = "\"Added calendar, seen only by you (Household, seen by all but gue…): \
+                 new colour red, new name Work\"";
+    assert!(asked.contains(words), "{asked}");
+    let (event, tag) = anna.create(&f, &anna.calendar(&f, "Private"), "Pickup");
+    let event = format!("stube:calendar:event:{event}");
+    let step = json!({"id": event, "if_match": tag, "calendar": club,
+                      "idempotency_key": fresh()});
+    let asked = ask("calendar_move_event", &step);
+    assert!(asked.contains("gue…), not on phones yet: "), "{asked}");
     let import = json!({"calendar": club, "ical": PICKUP, "dry_run": false,
                         "idempotency_key": fresh()});
     let asked = ask("calendar_import_events", &import);
-    let words = "Added calendar, seen only by you, not on phones yet (Household, seen by all but gue…): 1 new";
+    let words = "Added calendar, seen only by you (Household, seen by all but gue…): 1 new";
     assert!(asked.contains(words), "{asked}");
     let id = format!("stube:calendar:event:{}", fresh());
     let save = json!({"id": id, "ical": PICKUP, "calendar": club, "idempotency_key": fresh()});
     let asked = ask("calendar_put_event", &save);
     assert!(
-        asked.contains("\"Added calendar, seen only by you, not on phones yet ("),
+        asked.contains("\"Added calendar, seen only by you ("),
         "{asked}"
     );
     assert_eq!(count(&f, ADDED).await, 1);
