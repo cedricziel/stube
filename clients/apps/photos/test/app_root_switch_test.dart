@@ -762,10 +762,14 @@ void main() {
           done: () => find.textContaining("Couldn't").evaluate().isEmpty,
         );
 
-        await elapse(tester);
+        // The message goes with the tap, before the answer is on disk.
+        var saved = await savedServers(tester);
+        for (var i = 0; i < 100 && saved.single.metadata == null; i++) {
+          await elapse(tester);
+          saved = await savedServers(tester);
+        }
 
         expect(find.textContaining("Couldn't"), findsNothing);
-        final saved = await savedServers(tester);
         expect(saved.single.origin, Uri.parse(home));
         expect(saved.single.metadata, isNotNull, reason: 'checked at last');
       },
