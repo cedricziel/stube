@@ -112,6 +112,8 @@ Use POST `/api/tasks/v1/chores/{id}/complete` or `tasks_complete_chore` with the
 
 The optional Tables module uses Records for user-defined collections. Keep the REST routes under `/api/tables/v1/tables` and their `tables_*` tools paired in `stube-tables/src/routes.rs`. Both dispatch to the same operation with the verified principal. For keyed writes pass the completion into Records. Before returning stored schema data, reopen the collection and verify ownership. Run `cargo test -p stube --test tables` for enablement, privacy and transport parity.
 
+Tables owns only launcher metadata in `m_tables.apps`. The unique household and collection key prevents two publications of the same table. Use Records to determine access and keep the original collection and its grants intact when removing a publication. Run `cargo test -p stube --test tables_apps --test tables_publications` for concurrent publication, tenant isolation, access changes and link removal.
+
 ## Tests a module change needs
 
 The spec rules in `openspec/config.yaml` turn into tests: a denied-authorization variant for every read or write of user data, REST/MCP parity for each capability exposed both ways, the problem `type` and status for each error, and a retry with the same `Idempotency-Key` for each mutation. Write each test first and watch it fail.
