@@ -84,7 +84,6 @@
     transfer,
   } from "./moves.ts";
   import { openersFor } from "./open.ts";
-  import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
   import Bills from "./Bills.svelte";
   import ReadScans from "./ReadScans.svelte";
@@ -1847,8 +1846,10 @@
       {/if}
     </header>
     <div hidden={searching !== null}>
-      {#if view.kind === "folder"}
-        <MountBanner {ctx} {trail} {labelOf} />
+      {#if trail.some((node) => node.origin === "external")}
+        {#await import("./MountBanner.svelte") then { default: MountBanner }}
+          <MountBanner {ctx} {trail} {labelOf} />
+        {/await}
       {/if}
     </div>
     {#if searching}
@@ -1900,7 +1901,24 @@
           <div class="center"><Button onclick={retry}>Try again</Button></div>
         {/if}
       {:else if view.kind === "place"}
-        <PlaceList place={view} onopen={openEntry} />
+        {#if view.key === "mounts"}
+          {#await import("./Mounts.svelte")}
+            <div class="center"><Spinner label="Loading" /></div>
+          {:then { default: Mounts }}
+            <Mounts
+              {ctx}
+              {formats}
+              {spaces}
+              {labelOf}
+              showHidden={settings.show_hidden}
+              onopen={go}
+            />
+          {:catch error}
+            <ProblemView problem={toProblem(error)} onretry={retry} />
+          {/await}
+        {:else}
+          <PlaceList place={view} onopen={openEntry} />
+        {/if}
       {:else}
         {@const folder = view.folder.id}
         {#if shared.line}
