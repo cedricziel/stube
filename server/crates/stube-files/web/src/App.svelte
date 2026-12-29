@@ -16,7 +16,6 @@
     Button,
     IconButton,
     Icon,
-    Tooltip,
     Menu,
     MenuButton,
     ProblemView,
@@ -1796,25 +1795,16 @@
               {/each}
             </span>
           {/if}
-          <Tooltip text="Search files">
-            {#snippet trigger(props)}
-              <IconButton {...props} label="Search files" icon="search" onclick={openSearch} />
-            {/snippet}
-          </Tooltip>
+          <IconButton label="Search files" icon="search" onclick={openSearch} />
           {#if view.kind !== "place"}
-            <Tooltip text="Details">
-              {#snippet trigger(props)}
-                <IconButton
-                  {...props}
-                  label="Details"
-                  icon="info"
-                  aria-pressed={details}
-                  onclick={() => {
-                    details = !details;
-                  }}
-                />
-              {/snippet}
-            </Tooltip>
+            <IconButton
+              label="Details"
+              icon="info"
+              aria-pressed={details}
+              onclick={() => {
+                details = !details;
+              }}
+            />
           {/if}
         </Toolbar>
       {/if}

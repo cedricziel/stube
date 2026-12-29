@@ -75,17 +75,21 @@ describe("Tooltip", () => {
   it("keyboard_and_roles", async () => {
     render(PopoverHarness);
     const trigger = screen.getByRole("button", { name: "Sort" });
-    const tip = document.getElementById(
-      trigger.getAttribute("aria-describedby") ?? "",
+    const described = trigger.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(described)?.textContent).toBe(
+      "Sorts by name",
     );
-    expect(tip?.getAttribute("role")).toBe("tooltip");
-    expect(tip?.textContent).toBe("Sorts by name");
-    expect(tip?.matches(":popover-open")).toBe(false);
+    const shown = () =>
+      document.querySelector(".tooltip:popover-open")?.textContent.trim();
+    expect(shown()).toBeUndefined();
 
-    trigger.focus();
-    await expect.poll(() => tip?.matches(":popover-open")).toBe(true);
+    // From "Details" to "Sort", as the keyboard goes.
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(trigger);
+    await expect.poll(shown).toBe("Sorts by name");
     await userEvent.keyboard("{Escape}");
-    expect(tip?.matches(":popover-open")).toBe(false);
+    await expect.poll(shown).toBeUndefined();
     expect(document.activeElement).toBe(trigger);
   });
 
