@@ -308,7 +308,7 @@ added. The line below the choice says who sees it:
 the same event, so it is added only once. After a day, the page asks you to look for the
 event in the calendar first.
 
-**Back** returns to the calendar. If you entered something that is not saved, the page asks
+**Cancel** and **Back** return to the calendar. If you entered something that is not saved, the page asks
 before it discards it. While a question is open, **Back** closes the question only.
 
 ### Change an event

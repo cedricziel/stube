@@ -71,7 +71,7 @@ local time. They SHALL name who can see an event before it is saved.
 
 #### Scenario: Leave a form with something entered
 
-- **WHEN** the member uses Back, or closes the window, while the form holds something that is not saved
+- **WHEN** the member uses Back or Cancel, or closes the window, while the form holds something that is not saved
 - **THEN** the form asks whether to discard it and keeps it until the member confirms
 - **AND** once the member confirmed, nothing asks again about what they gave up
 - **AND** Back from a form without changes returns to the month, on a phone browser and in Hub
