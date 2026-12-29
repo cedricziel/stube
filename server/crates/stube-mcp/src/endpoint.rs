@@ -28,6 +28,7 @@ use crate::catalog::{Catalog, Enablement, TTL_MS, View};
 use crate::config::McpConfig;
 use crate::confirm::{Asking, Caller, Confirm};
 use crate::pipeline::{CallCtx, Dispatch, Gate, Pipeline};
+use crate::published;
 use crate::sessions::{Sessions, own_session};
 
 /// The server's `name` in `initialize`, which `Mcp-Name` must echo.
@@ -382,8 +383,8 @@ fn tool(name: &str, spec: &stube_sdk::mcp::ToolSpec) -> Tool {
             Some(spec.annotations.idempotent),
             Some(spec.annotations.open_world),
         ));
-    if let Some(output) = spec.output_schema.as_object().cloned() {
-        tool = tool.with_raw_output_schema(Arc::new(output));
+    if let Some(output) = spec.output_schema.as_object() {
+        tool = tool.with_raw_output_schema(Arc::new(published::output(output)));
     }
     tool
 }

@@ -14,6 +14,8 @@
     reason = "test helpers outside #[test] functions fail loudly on setup errors"
 )]
 
+pub mod answers;
+
 use std::io::{Read as _, Write as _};
 use std::sync::Arc;
 use std::time::Duration;
@@ -1052,7 +1054,14 @@ impl Fixture {
             ("Mcp-Name".to_owned(), tool.to_owned()),
             ("Content-Length".to_owned(), body.len().to_string()),
         ];
-        request(&self.addr, "POST", "/mcp", &headers, Some(&body))
+        let reply = request(&self.addr, "POST", "/mcp", &headers, Some(&body));
+        let result = &reply.body["result"];
+        if result["isError"] != true
+            && let Some(answer) = result.get("structuredContent")
+        {
+            answers::assert_declared(tool, answer);
+        }
+        reply
     }
 
     /// Lists the tools visible to this MCP client with `token`.
