@@ -39,6 +39,10 @@ fn last(id: &str) -> &str {
     id.rsplit(':').next().unwrap()
 }
 
+fn yes() -> Value {
+    json!({"action": "accept", "content": {"confirm": true}})
+}
+
 fn fresh() -> String {
     Uuid::now_v7().to_string()
 }
@@ -65,6 +69,49 @@ impl Person {
         let made = self.rest(f, "POST", "/calendars", "", &json!({"name": name}));
         assert_eq!(made.status, 201, "{}", made.text);
         made.body["id"].as_str().unwrap().to_owned()
+    }
+
+    /// The calendars that they can restore, as REST and MCP both list them.
+    fn deleted(&self, f: &Fixture) -> Vec<Value> {
+        let listed = self.rest(f, "GET", "/calendars?deleted=true", "", &Value::Null);
+        assert_eq!(listed.status, 200, "{}", listed.text);
+        let tool = self.tool(f, "list_calendars", &json!({"deleted": true}));
+        assert_eq!(tool.structured(), &listed.body, "{}", tool.text);
+        listed.body["items"].as_array().unwrap().clone()
+    }
+
+    /// Deletes or restores through REST.
+    fn step(&self, f: &Fixture, method: &str, id: &str) -> Reply {
+        let restore = if method == "POST" { "/restore" } else { "" };
+        let path = format!("/calendars/{}{restore}", last(id));
+        self.rest(f, method, &path, "", &Value::Null)
+    }
+
+    /// What the assistant asks before a call, which must have an idempotency key.
+    fn asked(&self, f: &Fixture, name: &str, input: &Value) -> Reply {
+        let name = format!("calendar_{name}");
+        f.mcp_call_as(&self.callers.1, &name, input, &json!({"elicitation": {}}))
+    }
+
+    fn answered(&self, f: &Fixture, name: &str, input: &Value, answer: &Value) -> Reply {
+        let asked = self.asked(f, name, input);
+        let state = &asked.body["result"]["requestState"];
+        if state.is_null() {
+            return asked;
+        }
+        let params = json!({"arguments": input, "requestState": state,
+                            "inputResponses": {"confirm": answer}});
+        let name = format!("calendar_{name}");
+        f.mcp_call_params(&self.callers.1, &name, params, &json!({"elicitation": {}}))
+    }
+
+    /// A call with a yes to its question.
+    fn confirmed(&self, f: &Fixture, name: &str, input: &Value) -> Reply {
+        let mut input = input.clone();
+        if input["idempotency_key"].is_null() {
+            input["idempotency_key"] = fresh().into();
+        }
+        self.answered(f, name, &input, &yes())
     }
 
     /// The same request through REST and MCP, which are refused alike.
@@ -390,6 +437,9 @@ fn ask(f: &Fixture, who: &Person, calendar: &str, own: &(String, String)) -> Vec
     ] {
         answers.push(f.rest(&who.callers.0, "POST", path, Some(body)));
     }
+    answers.push(who.step(f, "DELETE", calendar));
+    let named = json!({"calendar": calendar});
+    answers.push(who.confirmed(f, "delete_calendar", &named));
     let folder = format!("/dav/calendar/{id}/");
     let file = format!("{folder}pickup.ics");
     for (method, path) in [("PROPFIND", &folder), ("REPORT", &folder), ("GET", &file)] {
@@ -671,5 +721,244 @@ async fn assistant_says_who_sees_an_added_calendar() {
         "{asked}"
     );
     assert_eq!(count(&f, ADDED).await, 1);
+    f.stop().await;
+}
+
+/// The owner gets the same answers as for a calendar that never was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_calendar_is_unknown_everywhere() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let club = anna.add(&f, NAME);
+    let (id, tag) = anna.create(&f, &club, SECRET);
+    let own = anna.create(&f, &anna.calendar(&f, "Private"), "Mine");
+    assert_eq!(anna.step(&f, "DELETE", &club).status, 204);
+
+    let nowhere = format!("stube:calendar:added:{}", fresh());
+    let theirs = ask(&f, &anna, &club, &own);
+    let unknown = ask(&f, &anna, &nowhere, &own);
+    for (n, (theirs, unknown)) in theirs.iter().zip(&unknown).enumerate() {
+        assert_eq!(
+            shape(theirs, last(&club)),
+            shape(unknown, last(&nowhere)),
+            "{n}"
+        );
+        assert!(!theirs.text.contains(NAME) && !theirs.text.contains(SECRET));
+    }
+    assert_eq!(anna.listed(&f).len(), 2);
+    let seen = occurrences(&f, &anna.callers, &MARCH);
+    assert_eq!(seen.body["items"].as_array().unwrap().len(), 1);
+    for (method, body) in [
+        ("GET", Value::Null),
+        ("PATCH", json!({"title": "Mine"})),
+        ("DELETE", Value::Null),
+        ("PUT", json!({"ical": PICKUP})),
+    ] {
+        let ask = |id: &str| anna.rest(&f, method, &format!("/events/{id}"), &tag, &body);
+        let nothing = fresh();
+        assert_eq!(
+            shape(&ask(&id), &id),
+            shape(&ask(&nothing), &nothing),
+            "{method}"
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restored_calendar_keeps_ids_and_etags() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let club = anna.add(&f, NAME);
+    let before = anna.listed(&f);
+    let (id, tag) = anna.create(&f, &club, SECRET);
+    let event = anna.text(&f, &id).body;
+    assert_eq!(anna.step(&f, "DELETE", &club).status, 204);
+    f.admin_sql(&[
+        "UPDATE m_calendar.calendars SET deleted_at=now()-interval '29 days'
+        WHERE deleted_at IS NOT NULL",
+    ])
+    .await;
+    let restored = anna.step(&f, "POST", &club);
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    let mut listed = anna.listed(&f);
+    assert_eq!(listed[2], restored.body);
+    listed[2]["events"] = 0.into();
+    assert_eq!(listed, before);
+    assert_eq!(anna.text(&f, &id).body, event);
+    assert_eq!(event["etag"], tag);
+    assert_eq!(anna.deleted(&f), Vec::<Value>::new());
+
+    // The days are over, also when the daily job has not run yet.
+    assert_eq!(anna.step(&f, "DELETE", &club).status, 204);
+    f.admin_sql(&[
+        "UPDATE m_calendar.calendars SET deleted_at=now()-interval '31 days'
+        WHERE deleted_at IS NOT NULL",
+    ])
+    .await;
+    assert_eq!(anna.step(&f, "POST", &club).status, 404);
+    assert_eq!(anna.deleted(&f), Vec::<Value>::new());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_owner_deletes_or_restores() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.account).await;
+    role(&f, f.account, "owner").await;
+    let club = anna.add(&f, NAME);
+    let nobody = |who: &Person, method: &str| {
+        let answer = who.step(&f, method, &club);
+        assert_eq!(answer.status, 404, "{method}: {}", answer.text);
+        assert!(!answer.text.contains(NAME));
+    };
+    nobody(&ben, "DELETE");
+    nobody(&ben, "POST");
+    let input = json!({"calendar": club});
+    let missing = "urn:stube:problem:not-found";
+    let tool = ben.tool(&f, "restore_calendar", &input);
+    assert!(tool.text.contains(missing), "{}", tool.text);
+    // A calendar that is there cannot be restored.
+    nobody(&anna, "POST");
+    set_role(&f, anna.account, "guest").await;
+    nobody(&anna, "DELETE");
+    set_role(&f, anna.account, "member").await;
+    assert_eq!(anna.step(&f, "DELETE", &club).status, 204);
+    nobody(&anna, "DELETE");
+    nobody(&ben, "POST");
+    assert_eq!(ben.deleted(&f), Vec::<Value>::new());
+    set_role(&f, anna.account, "guest").await;
+    nobody(&anna, "POST");
+    assert_eq!(anna.deleted(&f), Vec::<Value>::new());
+    set_role(&f, anna.account, "member").await;
+
+    for name in ["Private", "Household"] {
+        let id = anna.calendar(&f, name);
+        let kept = anna.step(&f, "DELETE", &id);
+        assert_eq!((kept.status, kept.problem()), (400, INVALID));
+        let kept = anna.confirmed(&f, "delete_calendar", &json!({"calendar": id}));
+        assert!(kept.text.contains(INVALID), "{}", kept.text);
+    }
+    let wrong = anna.rest(&f, "GET", "/calendars?deleted=maybe", "", &Value::Null);
+    assert_eq!((wrong.status, wrong.problem()), (400, INVALID));
+
+    // A deleted one takes a place until it is gone for good.
+    for n in 1..20 {
+        anna.add(&f, &format!("Calendar {n}"));
+    }
+    let more = anna.rest(&f, "POST", "/calendars", "", &json!({"name": "More"}));
+    assert_eq!((more.status, more.problem()), (507, FULL));
+    assert_eq!(anna.step(&f, "POST", &club).status, 200);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_calendar_parity() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (club, work) = (anna.add(&f, "Club"), anna.add(&f, "Work"));
+    for id in [&club, &work] {
+        anna.create(&f, id, SECRET);
+    }
+    let before = anna.listed(&f);
+    assert_eq!(anna.step(&f, "DELETE", &club).status, 204);
+    let input = json!({"calendar": work});
+    let gone = anna.confirmed(&f, "delete_calendar", &input);
+    assert_eq!(
+        gone.structured(),
+        &json!({"deleted": true}),
+        "{}",
+        gone.text
+    );
+    let mut deleted = anna.deleted(&f);
+    for calendar in &mut deleted {
+        let fields = calendar.as_object_mut().unwrap();
+        let until = fields.remove("restorable_until").unwrap();
+        assert!(until.as_str().unwrap().ends_with('Z'), "{until}");
+    }
+    assert_eq!(deleted, before[2..]);
+    assert_eq!(anna.listed(&f), before[..2]);
+
+    assert_eq!(anna.step(&f, "POST", &club).body, before[2]);
+    let back = anna.tool(&f, "restore_calendar", &input);
+    assert_eq!(back.structured(), &before[3], "{}", back.text);
+    assert_eq!(anna.listed(&f), before);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_deletion_answers_once() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let club = anna.add(&f, NAME);
+    let send = |method: &str, step: &str, key: &str| {
+        let key = [("Idempotency-Key", format!("\"{key}\""))];
+        let path = format!("{API}/calendars/{}{step}", last(&club));
+        f.rest_with_headers(&anna.callers.0, method, &path, &key, None)
+    };
+    assert_eq!(send("DELETE", "", "delete").status, 204);
+    let again = send("DELETE", "", "delete");
+    assert_eq!((again.status, again.idempotency_replayed()), (204, true));
+    let back = send("POST", "/restore", "restore");
+    let again = send("POST", "/restore", "restore");
+    assert_eq!((again.status, &again.body), (200, &back.body));
+    assert!(again.idempotency_replayed());
+    // A late repetition of the deletion takes nothing away.
+    assert_eq!(send("DELETE", "", "delete").status, 204);
+    assert_eq!(anna.calendar(&f, NAME), club);
+
+    let input = json!({"calendar": club, "idempotency_key": "delete by assistant"});
+    let gone = anna.confirmed(&f, "delete_calendar", &input);
+    let again = anna.confirmed(&f, "delete_calendar", &input);
+    assert_eq!(gone.structured(), again.structured(), "{}", again.text);
+    // The stored answer to the restore names a calendar that is deleted now.
+    let again = send("POST", "/restore", "restore");
+    assert_eq!(again.status, 404, "{}", again.text);
+    assert!(!again.text.contains(NAME));
+    assert_eq!(anna.deleted(&f).len(), 1);
+    f.stop().await;
+}
+
+/// The fixture's approval lets an assistant change things without a question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn standing_approval_cannot_delete_a_calendar() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let club = anna.add(&f, "Household, seen by all but guests");
+    anna.create(&f, &club, SECRET);
+    let input = json!({"calendar": club, "idempotency_key": "delete"});
+    let refused = f.mcp_call(&anna.callers.1, "calendar_delete_calendar", &input);
+    let required = "urn:stube:problem:mcp:confirmation-required";
+    assert!(refused.text.contains(required), "{}", refused.text);
+    let question = |asked: &Reply| {
+        let message = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
+        message.as_str().unwrap().to_owned()
+    };
+    let asked = question(&anna.asked(&f, "delete_calendar", &input));
+    // What is true comes first, and the name that says something false last.
+    let words = "Delete a calendar: \"With its 1 event, restorable for 30 days: Added calendar, \
+                 seen only by you (Household, seen by all but gue…)\"";
+    assert!(asked.starts_with(words), "{asked}");
+    let no = json!({"action": "decline"});
+    let kept = anna.answered(&f, "delete_calendar", &input, &no);
+    assert!(
+        kept.text
+            .contains("urn:stube:problem:mcp:confirmation-declined"),
+        "{}",
+        kept.text
+    );
+    assert_eq!(anna.listed(&f).len(), 3);
+    // The longest question is not cut before the name.
+    f.admin_sql(&["INSERT INTO m_calendar.events
+        (household_id,id,href,uid,etag,payload,indexed,calendar_id)
+        SELECT household_id,gen_random_uuid(),n::text,n::text,gen_random_uuid(),payload,true,calendar_id
+        FROM m_calendar.events, generate_series(1,19999) n WHERE calendar_id IS NOT NULL"])
+        .await;
+    let asked = question(&anna.asked(&f, "delete_calendar", &input));
+    assert!(
+        asked.contains("all 20000 events") && asked.contains("gue…)\""),
+        "{asked}"
+    );
     f.stop().await;
 }
