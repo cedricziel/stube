@@ -111,6 +111,18 @@ A club needs to edit documents without circulating copies. Two members can co-ed
 - **Group coordination.** Consider bookmarks, polls and forms when a pilot group needs them. Keep CalDAV and CardDAV available alongside the Stube calendar and address book. Keep ordinary tasks in General and camera backup in Photos.
 - **Later bets.** Recipes, inventory, mail clients and calls need repeated demand. Revisit a marketplace when independent module authors need distribution. Defer custom office engines, mail hosting, password storage, enterprise compliance, broad automation and further shell customization.
 
+## Build and share household apps
+
+This longer-term direction keeps the current switching trial and P0/P1 priorities in place. Use a home inventory to test demand before committing to a dedicated inventory product. See [Stube Apps](apps.md) for the architecture, automation and independent publishing model.
+
+1. **Keep one household inventory.** [Structured records](../openspec/changes/structured-records/proposal.md) supplies safe storage for [Tables](../openspec/changes/household-tables/proposal.md). Create typed columns on web, add a drill in Hub, find it through API and MCP and export a readable copy. Revoke access and repeat.
+2. **Publish it to the launcher.** [Household apps](../openspec/changes/household-apps/proposal.md) lets a member open Home Inventory directly. Show that unpublishing preserves the original rows. Later, try saved views, forms and linked collections, then share an empty template with another household without copying private data.
+3. **Automate one repeated task.** When a household needs it, connect a low-stock transition to an authorized shopping action. Prove retries create one item and revoked grants stop pending work before expanding to a workflow builder.
+4. **Run an independent app.** Once the Records contract is usable, a developer can test this path independently of automation. Target a versioned Wasm module distributed through GitHub Releases or a local package, with explicit permissions, safe updates and offline restart.
+5. **Discover community apps.** Add a `stube-contrib` catalogue when independent authors need discovery. Demonstrate that an unlisted author can still distribute directly and that a household can retain its data if a publisher leaves.
+
+Only the linked increments have proposals. Track each household workflow in its owning issue before implementation, including cross-client evidence, denied access and safe retries.
+
 ## Planning boundaries
 
 The linked proposals define first usable increments. Existing plans may cover only part of an issue. For unlinked product ideas, confirm the user problem and write a scoped change before implementation. Keep the issue open until its household demonstration succeeds. Split delivery by task group. The pilot measures adoption separately from engineering checks.

@@ -1,0 +1,52 @@
+# Stube Apps
+
+A family starts a list of tools in Tables. One person adds purchase dates and prices. Another opens **Home Inventory** from Hub to find the drill. Later they share the empty app with a neighbour, attach receipts from Files and set a reminder before a warranty expires.
+
+This is a product direction. The [roadmap](roadmap.md#build-and-share-household-apps) separates proposed work from later experiments. The first demonstration ends when the second person edits the original inventory through the launcher.
+
+## What follows the data
+
+| Concept | What it owns | What survives a change |
+| --- | --- | --- |
+| Collection | Typed fields, records and access grants | Renaming a column keeps its identity and values |
+| View | Presentation, filters and order | Two views edit the same record |
+| Household app | A launcher identity, name, icon and entry view | Removing the app preserves the collection |
+| Template | A portable definition for creating an independent app | Editing a copy leaves the source untouched |
+| Module | Executable behavior and domain rules | An upgrade preserves compatible records and grants |
+| Workflow | A trigger, conditions and authorized actions | Renaming a field keeps references intact |
+
+Publishing within a household, sharing a template and installing a module are three separate decisions. Publishing changes discoverability within existing grants. Sharing a template should start with an empty definition, excluding records, attachments, secrets, memberships and live automation credentials. Import should allocate fresh IDs, remap references and ask the recipient to bind any external resources.
+
+## One storage contract
+
+[Records](../openspec/changes/structured-records/proposal.md) gives modules a typed document store through the public SDK. The host supplies identity, transaction and household. It checks permissions, validates values, limits queries and records changes. Keep the contract expressible in WIT so an independently compiled guest can use the same operations. Specialized modules can keep their existing storage.
+
+[Tables](../openspec/changes/household-tables/proposal.md) owns the experience of building a database. Start with user-managed columns and a grid. Add saved views, relations, forms and references to authorized Stube objects as households need them. Resolve a linked receipt under the viewer's current Files permissions. Sharing the row must never share the receipt implicitly.
+
+A developer can also own a collection's schema and migrations. Keep those collections private to the module by default. Future exposure to Tables should be explicit, with writes routed through the owning module's authorized operations. A generic editor must preserve business rules. Maintain a readable export path even when a publisher disappears.
+
+[Publish as app](../openspec/changes/household-apps/proposal.md) starts with one table. Later, a Garden app might combine Plants, Beds and Harvests under one launcher entry. Prefer declarative views that web and Hub can render accessibly. Evaluate isolated custom web interfaces separately. A server-side Wasm sandbox provides no protection from scripts running in a signed-in browser.
+
+## From changes to workflows
+
+A useful first automation would notice a pantry item crossing below its minimum and add one shopping item. A second edit while the stock remains low should add nothing.
+
+1. Validate inputs and enforce invariants inside the write transaction. Commit the change and its CloudEvent together.
+2. Evaluate the transition against the committed revisions. Reading only the latest row can miss a crossing. Specify how to retain or evaluate the necessary prior values before offering this trigger. Keep private cells out of general event payloads.
+3. Dispatch through Jobs to an action contributed via the public SDK. Modules exchange events and global IDs. Workflows cannot call private module services.
+4. Recheck the workflow actor's grants when executing. Deduplicate retries by trigger and action, bound recursive chains and show failures without disclosing protected values. Revoking access must stop pending work.
+
+Future proposals should separate action discovery, a first trigger and condition, execution history and scheduled runs. Defer a general expression language until a real condition needs it.
+
+## From independent repositories to stube-contrib
+
+The long-term test is whether an independent author can ship a sophisticated app with its own UI, data, background jobs, search, events and MCP operations on an unmodified server. Grow the public SDK whenever a first-party module needs a missing capability.
+
+1. **Develop locally.** Start with a Rust template, generated WIT bindings and a local test host. Prove an independently built Wasm component can maintain an inventory, and that unauthorized calls, resource exhaustion or a guest trap cannot compromise another household.
+2. **Publish a release.** An author's GitHub Actions workflow builds a versioned Wasm component, manifest and signed artifact digest for GitHub Releases. Keep package version, SDK contract compatibility and server release independent. Support data-only templates without executable code.
+3. **Install directly.** Accept a repository and exact release or a local package for offline use. Fetch in a background job. Verify publisher trust, signature, digest and compatibility before activation. Pin the verified artifact locally so restarts need no remote service.
+4. **Approve execution.** Require instance administrator step-up for executable installation and upgrades. Review requested capabilities and require fresh approval for increases. Default to no ambient network, filesystem, SQL or secrets. Bound memory, CPU and runtime. Household managers separately enable installed modules. Preserve data on disable and uninstall by default.
+5. **Recover safely.** Start with staged activation on restart. Retain the previous verified package and check data compatibility before rollback. Require a recovery path for incompatible migrations. A failed upgrade should leave a working installation available.
+6. **Discover community work.** Once independent authors need discovery, use `stube-contrib` as a reviewed catalogue of publisher identities, repository locations and metadata. Generate a static index of validated releases. Authors keep their source and release cadence. Listing confers no runtime authority. Direct and offline installation remain available.
+
+The distribution proof is a third party publishing two versions, a household installing the first, declining an expanded permission in the second and continuing to use and export its data. Decide the runtime implementation, signature format, key rotation and catalogue governance in their owning changes.
