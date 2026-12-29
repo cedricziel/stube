@@ -1,4 +1,4 @@
-//! `GET /files/{id}/thumbnail`: the small preview of a picture, for a list or a grid on a
+//! `GET /files/{id}/thumbnail`: the small preview of a picture or a PDF, for a list or a grid on a
 //! screen (change `shared-thumbnails`, design D7).
 //!
 //! The client names a file, never a hash. Every request runs the content route's `view`

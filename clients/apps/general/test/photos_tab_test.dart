@@ -584,10 +584,15 @@ void main() {
     }
 
     final trip = [
-      for (final (key, type, title) in [
-        (id, 'files/file', 'Itinerary.md'),
-        (id.replaceFirst(':file:', ':folder:'), 'files/folder', 'Maps'),
-        (photosAsset, 'photos/asset', 'Garden'),
+      for (final (key, type, title, icon) in [
+        (id, 'files/file', 'Itinerary.md', 'file-text'),
+        (
+          id.replaceFirst(':file:', ':folder:'),
+          'files/folder',
+          'Maps',
+          'folder',
+        ),
+        (photosAsset, 'photos/asset', 'Garden', 'photos'),
       ])
         {
           'id': key,
@@ -596,7 +601,7 @@ void main() {
           'deep_link': '/$type/$key',
           'web_url': 'https://other.invalid',
           'score': 1.0,
-          'icon': 'file',
+          'icon': icon,
           'snippet': '',
           'updated_at': '2026-01-01T00:00:00Z',
         },
@@ -632,6 +637,19 @@ void main() {
       final folder = tester.getTopLeft(find.text('Maps')).dy;
       expect(tester.getTopLeft(file).dy, lessThan(folder));
       expect(folder, lessThan(tester.getTopLeft(photo).dy));
+      for (final (title, icon) in [
+        ('Itinerary.md', 'file-text'),
+        ('Maps', 'folder'),
+      ]) {
+        expect(
+          tester
+              .widget<StubeValueTile>(
+                find.widgetWithText(StubeValueTile, title),
+              )
+              .icon,
+          icon,
+        );
+      }
       await tester.tap(file);
       await turnPage(tester);
       expect(households.resolves.single.ids, [id]);

@@ -1,5 +1,5 @@
 use crate::search::{self, Indexed};
-use crate::shopping::Shopping;
+use crate::store::Store;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -37,7 +37,7 @@ impl ObjectResolver for Resolver {
                 .collect();
             let mut tx = ctx.begin(scope).await?;
             let rows: Vec<(Uuid, String, OffsetDateTime)> = sqlx::query_as(
-                "SELECT id,name,now() FROM lists WHERE id=ANY($1) AND deleted_at IS NULL",
+                "SELECT id,name,now() FROM household_lists WHERE id=ANY($1) AND deleted_at IS NULL",
             )
             .bind(ids)
             .fetch_all(tx.conn())
@@ -70,26 +70,6 @@ pub(super) struct Selection {
     pub list_id: Option<Uuid>,
 }
 
-// Only the native default uses NULL. A weekly task in Shopping still needs a foreign key.
-pub(super) async fn membership(
-    tx: &mut HouseholdTx,
-    id: Option<Uuid>,
-    native: &str,
-) -> Result<Option<Uuid>, Problem> {
-    let Some(id) = id else { return Ok(None) };
-    // The lock makes deleting the list wait for a task that is being added to it.
-    sqlx::query_scalar(
-        "SELECT CASE WHEN legacy=$2 THEN NULL ELSE id END FROM lists
-         WHERE id=$1 AND deleted_at IS NULL FOR SHARE",
-    )
-    .bind(id)
-    .bind(native)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?
-    .ok_or_else(|| Problem::core(CoreProblem::NotFound))
-}
-
 #[derive(Serialize)]
 pub(super) struct List {
     pub(super) id: Uuid,
@@ -119,7 +99,7 @@ pub(super) async fn page(
     request: &PageRequest,
 ) -> Result<Page<List>, Problem> {
     const OP: &str = "tasks_list_lists";
-    let mut tx = Shopping::open(ctx, p).await?.into_transaction();
+    let mut tx = Store::open(ctx, p).await?.into_transaction();
     let fp = query_fingerprint(request)?;
     let after = match &request.cursor {
         None => Uuid::nil(),
@@ -144,7 +124,7 @@ pub(super) async fn page(
     }
     let limit = request.limit();
     let mut rows: Vec<Row> = sqlx::query_as(
-        "SELECT id,name,revision,legacy FROM lists
+        "SELECT id,name,revision,legacy FROM household_lists
          WHERE id>$1 AND deleted_at IS NULL ORDER BY id LIMIT $2",
     )
     .bind(after)
@@ -168,7 +148,7 @@ pub(super) async fn page(
 }
 
 pub(super) async fn save(
-    tx: &mut HouseholdTx,
+    store: &mut Store,
     name: &str,
     existing: Option<(Uuid, i64)>,
 ) -> Result<List, Problem> {
@@ -179,6 +159,10 @@ pub(super) async fn save(
             "Enter 1 to 80 characters without NUL.",
         )]));
     }
+    if let Some((id, _)) = existing {
+        store.known(id)?;
+    }
+    let tx = &mut store.tx;
     let row: Row = if let Some((id, revision)) = existing {
         let current: i64 = sqlx::query_scalar(
             "SELECT revision FROM lists WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
@@ -220,11 +204,9 @@ pub(super) struct Deleted {
 }
 
 /// Deletes an empty named list for the revision the member saw.
-pub(super) async fn delete(
-    tx: &mut HouseholdTx,
-    id: Uuid,
-    revision: i64,
-) -> Result<Deleted, Problem> {
+pub(super) async fn delete(store: &mut Store, id: Uuid, revision: i64) -> Result<Deleted, Problem> {
+    store.known(id)?;
+    let tx = &mut store.tx;
     let failed = |e: sqlx::Error| Problem::internal(&e);
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('tasks/lists/' || $1::text, 0))")
         .bind(tx.household())

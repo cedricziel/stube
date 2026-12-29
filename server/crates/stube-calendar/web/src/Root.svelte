@@ -13,15 +13,18 @@
   import {
     asked,
     calendars,
+    colours,
     FORM,
-    names,
     read,
     request,
     signedOut,
     type Calendar,
     type Opened,
+    type Outcome,
   } from "./api.ts";
   import Day from "./Day.svelte";
+  import DeleteCalendar from "./DeleteCalendar.svelte";
+  import Deleted from "./Deleted.svelte";
   import EventForm from "./EventForm.svelte";
   import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
@@ -36,6 +39,7 @@
     weekStart,
     type Occurrence,
   } from "./month.ts";
+  import Naming from "./Naming.svelte";
   import { save } from "./save.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -52,19 +56,15 @@
 
   /** The calendars that this person can use. */
   let places = $state.raw<Calendar[]>();
-  /** The kinds that they do not want to see now. */
-  let hidden = $state.raw<Calendar["kind"][]>([]);
-  const ownCalendar = $derived(
-    places?.find(({ kind }) => kind === "private")?.id,
-  );
+  /** A guest has no part in the household, and adds no calendar. */
+  const member = $derived(places?.some(({ kind }) => kind === "shared"));
+  /** The IDs of those that they do not want to see now. */
+  let hidden = $state.raw<string[]>([]);
   /** What the server found, and the days in view. */
   let found = $state.raw<{ items: Occurrence[]; from: string; to: string }>();
   const events = $derived.by(() => {
     if (!found) return undefined;
-    const not = places?.filter(({ kind }) => hidden.includes(kind)) ?? [];
-    const shown = found.items.filter(
-      (item) => !not.some(({ id }) => id === item.calendar),
-    );
+    const shown = found.items.filter((item) => !hidden.includes(item.calendar));
     return byDay(shown, found.from, found.to);
   });
   /** The first day in view that `events` is about. */
@@ -77,6 +77,12 @@
   const isOpen = () => form !== undefined;
   /** A repeating event that was chosen: one day of it, or all? */
   let choosing = $state.raw<Occurrence>();
+  /** A calendar gets a name: a new one, or this one. */
+  let naming = $state.raw<{ calendar?: Calendar }>();
+  /** The calendar that they are asked about before it is deleted. */
+  let deleting = $state.raw<Calendar>();
+  /** The list of deleted calendars is open. */
+  let restoring = $state(false);
   let opening = $state(false);
   /** A background load found that the sign-in ended while the form is open. */
   let out = $state(false);
@@ -97,6 +103,9 @@
     incomplete = false;
     form = undefined;
     choosing = undefined;
+    naming = undefined;
+    deleting = undefined;
+    restoring = false;
     opening = false;
     notice = undefined;
   }
@@ -135,7 +144,7 @@
   /** Loads the month of the chosen day. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
-    if (form || ctx.signal.aborted) return;
+    if (form || naming || deleting || restoring || ctx.signal.aborted) return;
     const now = deviceZone();
     if (now !== zone) {
       zone = now;
@@ -188,6 +197,44 @@
           { kind: "error" },
         );
       });
+  }
+
+  async function named(saved?: Calendar, denied?: ProblemError) {
+    const { calendar } = naming ?? {};
+    naming = undefined;
+    if (denied && !(calendar && denied.status === 404)) {
+      clear();
+      show(denied);
+      return;
+    }
+    if (!saved && !denied) return;
+    await refresh();
+    if (problem) return;
+    if (saved) ctx.toast(calendar ? "Calendar changed" : "Calendar added");
+    else if (calendar) notice = `“${calendar.name}” is not there any more.`;
+  }
+
+  async function deleted(result: Outcome, denied?: ProblemError) {
+    deleting = undefined;
+    if (denied) {
+      clear();
+      show(denied);
+    } else if (result === "done") {
+      await refresh();
+      if (!problem) ctx.toast("Calendar deleted");
+    }
+  }
+
+  async function restored(calendar?: Calendar, denied?: ProblemError) {
+    restoring = false;
+    if (denied) {
+      clear();
+      show(denied);
+    } else if (calendar) {
+      hidden = hidden.filter((other) => other !== calendar.id);
+      await refresh();
+      if (!problem) ctx.toast("Calendar restored");
+    }
   }
 
   let saving = $state(false);
@@ -401,12 +448,23 @@
                 label: "Connect a phone",
                 onselect: connectPhone,
               },
-              ...(places ?? []).map((place) => ({
-                id: place.kind,
-                label: `Save ${names[place.kind]} as a file`,
-                disabled: saving,
-                onselect: () => void saveFile(place),
-              })),
+              ...(places ?? [])
+                .filter(({ kind }) => kind !== "added")
+                .map((place) => ({
+                  id: place.id,
+                  label: `Save ${place.name} as a file`,
+                  disabled: saving,
+                  onselect: () => void saveFile(place),
+                })),
+              ...(member
+                ? [
+                    {
+                      id: "deleted",
+                      label: "Deleted calendars",
+                      onselect: () => (restoring = true),
+                    },
+                  ]
+                : []),
             ]}
           />
           <span data-new>
@@ -429,19 +487,53 @@
       <div class="about">
         {#if places && places.length > 1}
           <div class="shown" role="group" aria-label="Calendars to show">
-            {#each places as { id, kind } (id)}
-              <Checkbox
-                label={names[kind]}
-                bind:checked={
-                  () => !hidden.includes(kind),
-                  (show) => {
-                    hidden = show
-                      ? hidden.filter((other) => other !== kind)
-                      : [...hidden, kind];
+            {#each places as place (place.id)}
+              <span class="calendar">
+                <span class="dot" style={colours(place)}></span>
+                <Checkbox
+                  label={place.name}
+                  bind:checked={
+                    () => !hidden.includes(place.id),
+                    (show) => {
+                      hidden = show
+                        ? hidden.filter((other) => other !== place.id)
+                        : [...hidden, place.id];
+                    }
                   }
-                }
-              />
+                />
+                {#if place.kind === "added"}
+                  <MenuButton
+                    label={`More for ${place.name}`}
+                    icon="more"
+                    size="sm"
+                    items={[
+                      {
+                        id: "change",
+                        label: "Rename or change colour",
+                        onselect: () => (naming = { calendar: place }),
+                      },
+                      {
+                        id: "save",
+                        label: "Save as a file",
+                        disabled: saving,
+                        onselect: () => void saveFile(place),
+                      },
+                      {
+                        id: "delete",
+                        label: "Delete calendar",
+                        danger: true,
+                        onselect: () => (deleting = place),
+                      },
+                    ]}
+                  />
+                {/if}
+              </span>
             {/each}
+            {#if member}
+              <Button size="sm" variant="quiet" onclick={() => (naming = {})}>
+                New calendar
+              </Button>
+            {/if}
           </div>
         {/if}
         <p>Local time · {zone}</p>
@@ -460,7 +552,7 @@
           {firstDay}
           {locale}
           {events}
-          {ownCalendar}
+          places={places ?? []}
           {choose}
           label={name}
         />
@@ -474,7 +566,7 @@
               day={selected}
               {locale}
               {zone}
-              {ownCalendar}
+              places={places ?? []}
               hiding={hidden.length > 0}
               events={events.get(selected) ?? []}
               open={(event: Occurrence) => {
@@ -488,6 +580,25 @@
         </div>
       </div>
     {/if}
+  {/if}
+  {#if naming}
+    <Naming
+      {ctx}
+      places={places ?? []}
+      calendar={naming.calendar}
+      done={(saved?: Calendar, denied?: ProblemError) =>
+        void named(saved, denied)}
+    />
+  {/if}
+  {#if deleting}
+    <DeleteCalendar {ctx} calendar={deleting} done={deleted} />
+  {/if}
+  {#if restoring}
+    <Deleted
+      {ctx}
+      done={(calendar?: Calendar, denied?: ProblemError) =>
+        void restored(calendar, denied)}
+    />
   {/if}
   {#if choosing}
     {@const event = choosing}
@@ -554,6 +665,20 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1) var(--space-4);
+  }
+  .calendar {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .dot {
+    flex: none;
+    width: var(--space-3);
+    height: var(--space-3);
+    border-radius: var(--radius-full);
+    background: var(--edge);
   }
   .about {
     justify-content: space-between;

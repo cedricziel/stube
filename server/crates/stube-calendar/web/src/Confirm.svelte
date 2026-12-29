@@ -27,8 +27,8 @@
     danger?: boolean;
     path: string;
     method: "DELETE" | "POST";
-    /** The revision that the person saw. */
-    etag: string;
+    /** The revision that the person saw, for what has one. */
+    etag?: string;
     body?: object;
     /** What to say when nobody knows whether it was done. */
     unknown: string;
@@ -44,7 +44,7 @@
   const init = untrack(() => ({
     method,
     headers: {
-      "If-Match": etag,
+      ...(etag === undefined ? {} : { "If-Match": etag }),
       "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
       ...(body ? { "Content-Type": "application/json" } : {}),
     },

@@ -96,10 +96,19 @@ final class ObjectSaver {
         openCalendar,
         '.ics',
       ),
+      'calendar/added' when id.startsWith('stube:calendar:added:') => (
+        openCalendar,
+        '.ics',
+      ),
       _ => (null, ''),
     };
     if (open == null) throw ObjectNotSavable(id);
-    final stem = _safeName(object.title);
+    // A person may put a slash in the name of a calendar.
+    final stem = _safeName(
+      object.type == 'calendar/added'
+          ? object.title?.replaceAll(RegExp(r'[/\\]'), '_')
+          : object.title,
+    );
     final name = ending.isEmpty ? stem : _nameWith(stem, ending);
     final scratch = await dialog.createScratchDirectory();
     try {

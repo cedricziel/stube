@@ -8,7 +8,7 @@ use stube_sdk::{
     BoxFuture, Capability, Contributions, GlobalId, Manifest, Migration, Module, ModuleCtx,
     ModuleError, ObjectResolver, ObjectSummary, Problem, TxScope,
     authz::AuthzTypeDef,
-    db::sqlx,
+    db::sqlx::{self, AssertSqlSafe},
     exports::{ExportFormat, ExportSink, ExportTarget, Exporter},
     settings::SettingsSchema,
     surface::ClientSurface,
@@ -23,6 +23,10 @@ mod deletions;
 mod lists;
 mod search;
 pub mod shopping;
+mod store;
+
+use store::HOUSEHOLD;
+pub use store::Store;
 
 #[cfg(test)]
 mod tests;
@@ -111,6 +115,11 @@ impl Module for Tasks {
                 name: "list_deletion",
                 sql: include_str!("../migrations/0006_list_deletion.sql"),
             },
+            Migration {
+                version: 7,
+                name: "list_owners",
+                sql: include_str!("../migrations/0007_list_owners.sql"),
+            },
         ]
     }
 
@@ -158,14 +167,15 @@ impl ObjectResolver for Tasks {
                 .map(GlobalId::uuid)
                 .collect();
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> = sqlx::query_as(
-                "SELECT id,label,updated_at,list_id FROM shopping_items
-                 WHERE id = ANY($1) AND deleted_at IS NULL",
-            )
-            .bind(wanted)
-            .fetch_all(tx.conn())
-            .await
-            .map_err(|e| Problem::internal(&e))?;
+            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> =
+                sqlx::query_as(AssertSqlSafe(format!(
+                    "SELECT id,label,updated_at,list_id FROM shopping_items
+                 WHERE id = ANY($1) AND deleted_at IS NULL AND {HOUSEHOLD}"
+                )))
+                .bind(wanted)
+                .fetch_all(tx.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
             tx.commit().await?;
             rows.into_iter()
                 .map(|(id, label, updated, list_id)| {
@@ -214,18 +224,20 @@ impl Exporter for Tasks {
             for (path, sql) in [
                 (
                     "tasks/shopping.json",
-                    "SELECT json_build_object('id', id, 'label', label,
+                    format!(
+                        "SELECT json_build_object('id', id, 'label', label,
                          'checked', checked, 'revision', revision, 'list_id', list_id)::text
-                 FROM shopping_items WHERE deleted_at IS NULL ORDER BY id",
+                 FROM shopping_items WHERE deleted_at IS NULL AND {HOUSEHOLD} ORDER BY id"
+                    ),
                 ),
                 (
                     "tasks/lists.json",
-                    "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM lists WHERE deleted_at IS NULL ORDER BY id",
+                    "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM household_lists WHERE deleted_at IS NULL ORDER BY id".to_owned(),
                 ),
             ] {
                 let mut file = out.file(path).await?;
                 file.write_all(b"[")?;
-                let mut rows = sqlx::query_scalar::<_, String>(sql).fetch(tx.conn());
+                let mut rows = sqlx::query_scalar::<_, String>(AssertSqlSafe(sql)).fetch(tx.conn());
                 let mut first = true;
                 while let Some(row) = rows.try_next().await.map_err(|e| Problem::internal(&e))? {
                     if !first {

@@ -624,7 +624,8 @@ async fn exporting() -> (TestDb, ModuleCtx, [Principal; 2], [Uuid; 3]) {
 #[tokio::test]
 async fn household_export_leaves_private_out_with_a_fixed_note() {
     use stube_sdk::exports::ExportTarget::Household;
-    let (db, ctx, [_, bert], [_, shared, _]) = exporting().await;
+    let (db, ctx, [anna, bert], [_, shared, _]) = exporting().await;
+    two_clubs(&ctx, &anna).await;
     let files = exported(&ctx, &bert, Household).await;
     let names: Vec<_> = files.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(
@@ -632,7 +633,8 @@ async fn household_export_leaves_private_out_with_a_fixed_note() {
         [&format!("calendar/{shared}.ics"), "calendar/private.txt"]
     );
     assert_eq!(files[0].1, PICKUP);
-    // The same words where nobody has a private event.
+    assert!(files[1].1.starts_with("Calendars that not everyone"));
+    // The same words where nobody has another calendar.
     let empty = Households::new(db.db().clone())
         .create("Empty")
         .await
@@ -1135,4 +1137,156 @@ async fn query_without_the_calendar_shows_too_little() {
         all(&ctx, home, "SELECT id::text FROM events").await,
         Vec::<String>::new()
     );
+}
+
+/// Moves the days on which Anna left or deleted something into the past.
+async fn days_ago(ctx: &ModuleCtx, scope: &TxScope, days: i32) {
+    let mut tx = ctx.begin(scope).await.unwrap();
+    for column in ["left_at", "deleted_at"] {
+        let statement = format!(
+            "UPDATE calendars SET {column}=now()-make_interval(days=>$1)
+             WHERE added AND {column} IS NOT NULL"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(days)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+/// One event in each of two calendars that this person adds.
+async fn two_clubs(ctx: &ModuleCtx, person: &Principal) -> [(Uuid, Uuid); 2] {
+    let mut made = Vec::new();
+    for _ in 0..2 {
+        let (club, event) = (club(ctx, person).await, Uuid::now_v7());
+        let mut store = Store::open(ctx, person, true).await.unwrap();
+        let place = store.numbered(club).unwrap();
+        store.put(place, event, None, PICKUP).await.unwrap();
+        store.commit().await.unwrap();
+        made.push((club, event));
+    }
+    made.try_into().unwrap()
+}
+
+async fn membership(db: &TestDb, person: &Principal, statement: &'static str) {
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query(statement)
+        .bind(person.household_id().unwrap())
+        .bind(person.account_id().unwrap())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+const LEAVE: &str = "DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2";
+const CLUBS: &str = "SELECT id::text FROM calendars WHERE added ORDER BY id";
+const CLUB_EVENTS: &str = "SELECT e.id::text FROM events e JOIN calendars c
+    ON c.household_id=e.household_id AND c.id=e.calendar_id WHERE c.added ORDER BY e.id";
+const CLUB_OWNERS: &str = "SELECT object_id::text FROM core.authz_tuples
+    WHERE object_type='calendar/added' ORDER BY object_id";
+
+#[tokio::test]
+async fn calendar_is_gone_after_30_days() {
+    let (db, ctx, [anna, bert], _) = exporting().await;
+    let home = anna.household_id().unwrap();
+    let scope = TxScope::for_job(home, "calendar.added");
+    let [(gone, _), (kept, event)] = two_clubs(&ctx, &anna).await;
+    let theirs = club(&ctx, &bert).await;
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    crate::ADDED
+        .delete(&ctx, &mut tx, &anna, gone)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    days_ago(&ctx, &scope, 29).await;
+    crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(all(&ctx, home, CLUBS).await.len(), 3);
+    days_ago(&ctx, &scope, 31).await;
+    crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+    let left = [kept, theirs].map(|id| id.to_string());
+    assert_eq!(all(&ctx, home, CLUBS).await, left);
+    assert_eq!(all(&ctx, home, CLUB_EVENTS).await, [event.to_string()]);
+    assert_eq!(all(&ctx, home, CLUB_OWNERS).await, left);
+
+    // No event arrived: the job sees for itself who left, and the days begin then.
+    membership(&db, &anna, LEAVE).await;
+    crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+    days_ago(&ctx, &scope, 29).await;
+    crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(all(&ctx, home, CLUBS).await, left);
+    days_ago(&ctx, &scope, 31).await;
+    crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(all(&ctx, home, CLUBS).await, left[1..]);
+    assert_eq!(all(&ctx, home, CLUB_EVENTS).await, Vec::<String>::new());
+    // The core kept her right for a return. It went with the calendar.
+    let held = "SELECT object_id::text FROM core.authz_held_tuples
+        WHERE object_type='calendar/added'";
+    assert_eq!(all(&ctx, home, held).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn added_calendars_wait_for_a_guest() {
+    let (db, ctx, [anna, _], _) = exporting().await;
+    let home = anna.household_id().unwrap();
+    let scope = TxScope::for_job(home, "calendar.added");
+    let [(club, event), _] = two_clubs(&ctx, &anna).await;
+    let role = |role: &'static str| membership(&db, &anna, role);
+    role("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2").await;
+    // As if she had left long ago and came back as a guest.
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    sqlx::query("UPDATE calendars SET left_at=now()-interval '31 days' WHERE added")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(all(&ctx, home, CLUBS).await.len(), 2);
+    // What a guest finds is in `returning_owner_finds_added_calendars`.
+    role("UPDATE core.memberships SET role='member' WHERE household_id=$1 AND account_id=$2").await;
+    let mut store = Store::open(&ctx, &anna, true).await.unwrap();
+    assert!(store.numbered(club).is_ok());
+    assert!(store.stored(event).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn account_export_holds_my_added_calendars() {
+    use stube_sdk::exports::ExportTarget::Account;
+    let (db, ctx, [anna, bert], [mine, ..]) = exporting().await;
+    let account = Account(anna.account_id().unwrap());
+    let scope = TxScope::for_job(anna.household_id().unwrap(), "calendar.added");
+    let [(club, event), (deleted, _)] = two_clubs(&ctx, &anna).await;
+    two_clubs(&ctx, &bert).await;
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    let done = crate::ADDED.delete(&ctx, &mut tx, &anna, deleted).await;
+    done.unwrap();
+    tx.commit().await.unwrap();
+    let about = r#"{"colour":"red","name":"Club"}"#;
+    let whole = [
+        (format!("calendar/added/{club}/{event}.ics"), PICKUP),
+        (format!("calendar/added/{club}/calendar.json"), about),
+        (format!("calendar/private/{mine}.ics"), PICKUP),
+    ]
+    .map(|(name, text)| (name, text.to_owned()));
+    assert_eq!(exported(&ctx, &anna, account).await, whole);
+    // A guest cannot open it, and gets it out: nobody else sees it.
+    let guest = "UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2";
+    membership(&db, &anna, guest).await;
+    assert_eq!(exported(&ctx, &anna, account).await, whole);
+    // An export that was asked for before she left.
+    membership(&db, &anna, LEAVE).await;
+    assert_eq!(exported(&ctx, &anna, account).await, []);
+}
+
+#[test]
+fn phones_get_the_colours_of_the_screens() {
+    let tokens = include_str!("../../../../design/tokens/semantic.light.tokens.json");
+    let tokens: Value = serde_json::from_str(tokens).unwrap();
+    for colour in crate::calendars::CalendarColour::ALL {
+        let token = &tokens["color"][format!("swatch-{}", colour.name())];
+        let edge = format!("#{:06x}", colour.edge());
+        assert_eq!(token["$value"]["hex"], edge, "{}", colour.name());
+    }
 }

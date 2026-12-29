@@ -134,3 +134,16 @@ export interface UploadRow {
   /** Whether a failed row offers Retry; it does unless this says no. */
   readonly retryable?: boolean;
 }
+
+/** The eight colours for something of a person's own. The name always stands beside one. */
+export const swatches = [
+  "teal",
+  "blue",
+  "purple",
+  "pink",
+  "red",
+  "orange",
+  "green",
+  "grey",
+] as const;
+export type Swatch = (typeof swatches)[number];

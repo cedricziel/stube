@@ -936,17 +936,14 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     assert_eq!(saved.status(), StatusCode::SEE_OTHER);
     assert_eq!(saved.headers()[header::LOCATION], OFFER);
 
-    // The offer creates nothing; "Later" leaves a reminder on the security page.
+    // The offer creates nothing and leads on to Stube; "Later" leaves a reminder on the security page.
     let offer = get_page(&pages, OFFER, &cookie).await;
     assert_eq!(offer.status(), StatusCode::OK);
     let offer = body(offer).await;
     assert!(offer.contains("Show recovery codes"), "{offer}");
     assert!(offer.contains(r#"<p class="intro">"#), "{offer}");
     assert!(offer.contains(r#"<p class="alternatives">"#), "{offer}");
-    assert!(
-        offer.contains(r#"href="/account/security">Later<"#),
-        "{offer}"
-    );
+    assert!(offer.contains(r#"href="/">Later<"#), "{offer}");
     let security = body(get_page(&pages, "/account/security", &cookie).await).await;
     assert!(
         security.contains("You have no recovery codes"),
@@ -954,10 +951,14 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     );
 
     let csrf = security_csrf(&pages, &cookie, "recovery-codes").await;
+    assert!(offer.contains(r#"name="offered" value="true""#), "{offer}");
     let shown = pages
         .clone()
         .oneshot(with_cookie(
-            post_form("/account/security/recovery-codes", &format!("csrf={csrf}")),
+            post_form(
+                "/account/security/recovery-codes",
+                &format!("csrf={csrf}&offered=true"),
+            ),
             &cookie,
         ))
         .await
@@ -967,7 +968,7 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     for expected in [
         r#"download="stube-recovery-codes.txt""#,
         "Copy codes",
-        r#"href="/account/security">I saved them<"#,
+        r#"href="/">I saved them<"#,
     ] {
         assert!(shown.contains(expected), "{expected}: {shown}");
     }
@@ -988,8 +989,9 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
         "{security}"
     );
     let again = get_page(&pages, OFFER, &cookie).await;
-    assert_eq!(again.headers()[header::LOCATION], "/account/security");
+    assert_eq!(again.headers()[header::LOCATION], "/");
 
+    // Somebody who asks for new codes on the security page goes back to it.
     let csrf = security_csrf(&pages, &cookie, "recovery-codes").await;
     let replaced = pages
         .clone()
@@ -1002,6 +1004,10 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     let replaced = body(replaced).await;
     assert!(
         replaced.contains("your old codes no longer work"),
+        "{replaced}"
+    );
+    assert!(
+        replaced.contains(r#"href="/account/security">I saved them<"#),
         "{replaced}"
     );
 }
@@ -1227,4 +1233,46 @@ async fn a_browser_without_passkeys_is_not_told_to_use_one() {
     ] {
         assert!(html.contains(expected), "{expected}: {html}");
     }
+}
+
+fn in_german(mut request: Request<Body>) -> Request<Body> {
+    request.headers_mut().insert(
+        header::ACCEPT_LANGUAGE,
+        http::HeaderValue::from_static("de-DE"),
+    );
+    request
+}
+
+#[tokio::test]
+async fn sign_in_is_german_for_a_german_browser() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    for (uri, expected) in [
+        ("/login", "Mit Passkey anmelden"),
+        (
+            "/login",
+            "data-not-used=\"Es wurde kein Passkey verwendet.\"",
+        ),
+        ("/login/password", "<h1>Mit Passwort anmelden</h1>"),
+        (
+            "/login/recovery",
+            "<h1>Wiederherstellungscode verwenden</h1>",
+        ),
+        ("/recover/unknown", "Dieser Link funktioniert nicht"),
+        ("/nothing-here", "Seite nicht gefunden"),
+    ] {
+        let get = request(Method::GET, uri).body(Body::empty()).unwrap();
+        let html = body(pages.clone().oneshot(in_german(get)).await.unwrap()).await;
+        assert!(html.contains("<html lang=\"de\">"), "{uri}: {html}");
+        assert!(html.contains(expected), "{uri}: {html}");
+    }
+
+    let wrong = post_form("/login/password", "username=x&password=y&code=000000");
+    let refused = pages.clone().oneshot(in_german(wrong)).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    let html = body(refused).await;
+    assert!(
+        html.contains("Mit diesen Angaben hat das Anmelden nicht geklappt."),
+        "{html}"
+    );
 }
