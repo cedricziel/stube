@@ -50,4 +50,4 @@ Two stacked pull requests: the web with its link, then Hub. Scope `ui`. Requires
 
 - [x] 6.1 The path of an event and a day in Calendar; prove with its web tests `a_link_opens_the_day_with_the_event_chosen`, `a_foreign_and_a_deleted_event_say_the_same`, `back_returns_to_the_month`, `a link opens in the view that was used last`, `a link to the weekend shows the whole week, for this visit only` and an axe check, and `launcher.test.ts` `an_event_shows_its_day_and_calendar_and_opens`.
 - [x] 6.2 Open an event inside Hub; prove with `photos_tab_test.dart` `search_opens_an_event` and `search_event_denied_on_open`, and the compact Calendar host test `a_found_event_opens_on_a_phone`.
-- [ ] 6.3 Show the whole outcome with two synthetic members on the web and in Hub, with one move to private between two searches, and record it in #1832. Update the guide and its picture.
+- [x] 6.3 Show the whole outcome with two synthetic members on the web and in Hub, with one move to private between two searches, and record it in #1832. Update the guide and its picture.

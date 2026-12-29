@@ -177,6 +177,9 @@ events by title, place and notes. The line under the title says the next day, or
 event that is over, and the calendar: **Tue 5 Jan, 14:00 · Private**. The time is by the clocks of
 the event's own time zone.
 
+On the web, events appear in search only after you have opened **Calendar** once and chosen
+**Allow access**.
+
 Choose the event to see it on its day in **Calendar**, by the clocks of your device. Calendar opens
 in the view that you used last, marks the event and scrolls to it. If you use the work week and the
 event is on a weekend, Calendar shows the whole week this time. If the event was deleted, or you

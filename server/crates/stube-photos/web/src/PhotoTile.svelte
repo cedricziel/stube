@@ -23,6 +23,7 @@
   let {
     asset,
     api,
+    locale,
     failed,
     top,
     left,
@@ -36,6 +37,8 @@
   }: {
     asset: TimelineAsset;
     api: ApiAccess;
+    /** The member's language, for dates. */
+    locale?: string | undefined;
     failed: SvelteSet<string>;
     /** Pixels from the top of the grid. */
     top: number;
@@ -132,7 +135,7 @@
   role="option"
   aria-selected={picked}
   tabindex="-1"
-  aria-label="{assetLabel(asset)}{length ? `, ${length}` : ''}{asset.favourite
+  aria-label="{assetLabel(asset, locale)}{length ? `, ${length}` : ''}{asset.favourite
     ? ', favourite'
     : ''}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : waiting === 'pending' ? ', preview not ready yet' : ''}{fresh ? ', New' : ''}"
   style:top="{top}px"
@@ -160,7 +163,7 @@
     <img
       class="thumbnail"
       src={thumbnail}
-      alt={assetLabel(asset)}
+      alt={assetLabel(asset, locale)}
       loading="lazy"
       onload={() => {
         arrived = thumbnail;

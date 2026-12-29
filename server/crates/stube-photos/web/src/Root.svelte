@@ -1681,6 +1681,7 @@
     <AssetLink
       id={assetRoute.kind === "detail" ? assetRoute.id : null}
       api={ctx.api}
+      locale={ctx.session.locale}
       signal={ctx.signal}
       bind:status={assetStatus}
       openFile={(id: string) => ctx.objects.open(id)}
@@ -1861,6 +1862,7 @@
                   <PhotoTile
                     {asset}
                     api={ctx.api}
+                    locale={ctx.session.locale}
                     failed={failedThumbnails}
                     top={box.top}
                     left={(box.left * 100) / rowOptions.width}
@@ -1907,6 +1909,7 @@
       items={viewerAssets}
       {view}
       api={ctx.api}
+      locale={ctx.session.locale}
       refresh={revalidations}
       openFile={(id: string) => ctx.objects.open(id)}
       canDownload={ctx.session.kind !== "link"}
