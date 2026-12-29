@@ -34,6 +34,7 @@ export const groups = [
   {
     title: "Files",
     guides: [
+      "notes.md",
       "files-member-sharing.md",
       "file-requests.md",
       "files-search.md",

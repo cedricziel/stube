@@ -55,7 +55,7 @@ describe("Notes", () => {
     const server = notesServer();
     const first = open(server);
     expect(await first.ui.findByText(/No notes here yet/)).toBeTruthy();
-    expect(first.ui.getByRole("heading", { name: "Notes" })).toBeTruthy();
+    expect(first.ui.getByRole("button", { name: "Notes" })).toBeTruthy();
     expect(first.ui.getByText("Only you can see this notebook")).toBeTruthy();
     const second = open(server);
     await second.ui.findByText(/No notes here yet/);
@@ -357,6 +357,15 @@ describe("Editing a note", () => {
     expect(garden()?.text).toBe("Beans in June");
   });
 
+  it("reloading_with_unsaved_text_asks_first", async () => {
+    const { type } = await edit();
+    const asks = (): boolean =>
+      !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    expect(asks()).toBe(false);
+    type("Beans in June");
+    expect(asks()).toBe(true);
+  });
+
   it("an_unchanged_note_is_not_saved", async () => {
     const { ui, garden, close } = await edit();
     fireEvent.click(ui.getByRole("button", { name: "Done" }));
@@ -394,6 +403,54 @@ describe("Editing a note", () => {
     expect(await ui.findByText("Mine")).toBeTruthy();
     expect(garden()?.text).toBe("Theirs");
     expect(calls.toast.at(-1)?.message).toContain("yours is in Garden (1)");
+  });
+
+  function theirs(server: NotesServer): void {
+    server.files.set(GARDEN, {
+      name: "Garden.md",
+      parent: BOOK,
+      text: "Theirs",
+      version: 2,
+    });
+  }
+  const copies = (server: NotesServer): string[] =>
+    [...server.files.values()]
+      .filter((file) => file.name.startsWith("Garden ("))
+      .map((file) => file.text);
+
+  it("text_typed_during_a_save_goes_on_in_the_separate_note", async () => {
+    const server = filled();
+    const { type, ui, area, garden } = await edit(server);
+    theirs(server);
+    type("Mine");
+    key(area, "s", { ctrlKey: true });
+    type("Mine, and more");
+    expect(await ui.findByRole("heading", { name: "Garden (1)" })).toBeTruthy();
+    expect(area.isConnected).toBe(true);
+    expect(area.value).toBe("Mine, and more");
+    type("Mine, and more, and more");
+    fireEvent.click(ui.getByRole("button", { name: "Done" }));
+    await waitFor(() => {
+      expect(copies(server)).toEqual(["Mine, and more, and more"]);
+    });
+    expect(garden()?.text).toBe("Theirs");
+    fireEvent.click(ui.getByRole("treeitem", { name: "Garden" }));
+    expect(await ui.findByText("Theirs")).toBeTruthy();
+  });
+
+  it("leaving_during_a_save_keeps_the_last_words_in_one_separate_note", async () => {
+    const server = filled();
+    const { type, ui, area, garden } = await edit(server);
+    theirs(server);
+    type("Mine");
+    key(area, "s", { ctrlKey: true });
+    type("Mine, and more");
+    fireEvent.click(ui.getByRole("treeitem", { name: "Backpack repair" }));
+    expect(await ui.findByText("New strap")).toBeTruthy();
+    await waitFor(() => {
+      expect(copies(server)).toEqual(["Mine, and more"]);
+    });
+    expect(garden()?.text).toBe("Theirs");
   });
 
   it("text_without_a_place_beside_the_note_goes_home", async () => {

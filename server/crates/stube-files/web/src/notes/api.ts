@@ -35,11 +35,36 @@ export async function firstNotebook(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<Notebook> {
-  const body = { name: "Notes", ensure: true };
-  const headers = { "Idempotency-Key": newKey() };
+  return addNotebook(api, { name: "Notes", ensure: true }, newKey(), signal);
+}
+
+/** A new notebook in the person's Home, or a folder that is there as one. */
+export async function addNotebook(
+  api: ApiAccess,
+  body:
+    | { readonly name: string; readonly ensure?: true }
+    | { readonly folder: string },
+  key: string,
+  signal: AbortSignal,
+): Promise<Notebook> {
+  const headers = { "Idempotency-Key": key };
   return (await (
     await post(api, BOOKS, body, signal, "POST", headers)
   ).json()) as Notebook;
+}
+
+/** The folder stays with everything in it; it only is no notebook any more. */
+export async function removeNotebook(
+  api: ApiAccess,
+  book: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const headers = { "Idempotency-Key": newKey() };
+  await send(api, `${BOOKS}/${pathId(book)}`, {
+    method: "DELETE",
+    headers,
+    signal,
+  });
 }
 
 /** Everything in a notebook, and the tag that says whether it is still the same. */

@@ -1,0 +1,64 @@
+---
+description: Write notes, keep them in notebooks and share a notebook.
+slug: notes
+---
+
+# Write and keep notes
+
+Open **Notes** on the web. The first time, you get a notebook called **Notes** that only you can see. Each note is a Markdown file in Files, so your notes keep their versions, turn up in search and stay readable without Stube.
+
+![A notebook with folders on the left and the note Packing list on the right](images/notes/notebook.png)
+
+On a phone, the list and the note take turns. The arrow at the top brings you back to the list.
+
+## Write a note
+
+1. Select **+** (**New note**) and start typing. The first line becomes the name, so `# Shopping` makes a note called Shopping.
+2. Select **Done**, or just open another note. Both save.
+
+An empty note leaves nothing behind. If the name is taken, the new note gets a number, such as Shopping (1).
+
+To change a note, open it and select **Edit**. Notes saves when you select **Done**, open another note, switch to another tab or close the window. If a save fails, your text stays in the window and Notes tells you. Reloading or closing the browser tab loses text that is not saved yet, so your browser asks first.
+
+If someone else changed the same note meanwhile, both texts are kept. Theirs stays in the note, and yours goes into a new note beside it.
+
+You can write with Markdown: `#` for a heading, `-` for a list, `- [ ]` for a checkbox and `**bold**` for bold text.
+
+## Find a note by its name
+
+Press Ctrl+O, or Cmd+O on a Mac, or select the magnifying glass. Type a part of the name or of its folder and press Enter.
+
+![Typing "pack" offers Packing list in Trips and Backpack repair](images/notes/open-note.png)
+
+To search in the text of your notes, use the household search.
+
+## Keep several notebooks
+
+Select the name of the notebook at the top of the list.
+
+![The notebook menu: two notebooks, New notebook, Use a folder as notebook, Share and Remove](images/notes/menu.png)
+
+- **New notebook** makes a private one in your Home.
+- **Use a folder as notebook** shows a folder you already have. Nothing in the folder changes. Files other than Markdown, and folders whose name starts with a dot, stay where they are and are not listed.
+- **Share this notebook** lets you choose who can view or edit it. A shared notebook appears in their Notes. The line below the name says who can see the notebook.
+- **Remove this notebook** takes it out of Notes. The folder and all its notes stay in Files.
+
+Everyone who can edit the folder of a shared notebook can remove the notebook, for all of you. Anyone who can edit it can also bring it back with **Use a folder as notebook**.
+
+## Work with the same notes elsewhere
+
+A notebook is an ordinary folder. You can open its notes in Files, sync it to your computer or connect with WebDAV and use another editor. A change made there shows in Notes within about half a minute, and at once when you come back to the tab.
+
+A folder that is on an external disk cannot be a notebook, because Stube only reads external disks.
+
+<!-- contributors -->
+
+The pictures use synthetic data and the real window. To render them again, run this from the repository root and copy the files `notes-wide.png`, `notes-open-note.png` and `notes-menu.png` to `docs/images/notes/`:
+
+```sh
+VITE_CAPTURE=../../.shots pnpm exec vitest run --project files-browser notes.test
+```
+
+`server/crates/stube-files/web/tests/browser/notes.test.ts` opens the same screens in every run.
+
+<!-- /contributors -->

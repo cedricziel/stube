@@ -9,13 +9,12 @@
     Button,
     EmptyState,
     IconButton,
-    MenuButton,
     ProblemView,
     Spinner,
     Tooltip,
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { toProblem } from "../api.ts";
   import {
     type Entry,
@@ -25,7 +24,8 @@
     listNotes,
     unchanged,
   } from "./api.ts";
-  import { Desk } from "./desk.ts";
+  import Books from "./Books.svelte";
+  import { Desk, type Draft } from "./desk.ts";
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
   import OpenNote from "./OpenNote.svelte";
@@ -64,18 +64,47 @@
   const note = $derived(at["note"]);
   /** The open note, kept while its notebook is read again or was taken away. */
   let entry = $state.raw<Entry>();
+  /** Notes just written here, until the list has them. */
+  const made = new SvelteMap<string, Entry>();
   $effect(() => {
     if (!note) entry = undefined;
-    else if (current) entry = current.get(note);
+    else if (current) entry = current.get(note) ?? made.get(note);
     else if (untrack(() => entry?.id) !== note) entry = undefined;
   });
+  /** Names the pane of a new note, which stays the pane of that note once it has a file. */
+  let fresh = $state<string>();
+  /** Where that note was started. It stays there, whatever the window shows by then. */
+  let begun = $state.raw<{ readonly book: string; readonly folder: string }>();
+  let count = 0;
+  const panes = new SvelteMap<string, string>();
+  const pane = $derived(fresh ?? (note && (panes.get(note) ?? note)));
+  /** A note whose text another one took over: opened again, it needs a pane of its own. */
+  let left: string | undefined;
+  /** The notebook of the open note. */
+  const home = $derived(
+    fresh && begun ? books?.find((one) => one.id === begun?.book) : book,
+  );
+  const whoOf = (one: Notebook | undefined): string =>
+    !one?.shared
+      ? "Only you can see this notebook"
+      : one.own
+        ? "Others can see this notebook too"
+        : "Shared with you";
+  /** A text that could not be saved, and whose notebook is gone. */
+  const astray = $derived(books && desk.astray(books));
   const rows = $derived(current?.rows(open) ?? []);
   /** Too narrow for the folders and a note beside each other. */
   const narrow = $derived(width > 0 && width < 560);
 
   $effect(() => {
     ctx.window.setTitle(
-      entry && !lost ? titleOf(entry.name) : (book?.name ?? "Notes"),
+      lost
+        ? "Notes"
+        : fresh
+          ? "New note"
+          : entry
+            ? titleOf(entry.name)
+            : (book?.name ?? "Notes"),
     );
   });
 
@@ -99,6 +128,9 @@
     const off = [
       ctx.onRouteChange((next) => {
         route = next;
+        fresh = undefined;
+        if (left !== undefined) panes.set(left, newPane());
+        left = undefined;
       }),
       ctx.window.onBeforeClose(leave),
     ];
@@ -197,21 +229,75 @@
     }
   }
 
-  function saved(copy: string | undefined): void {
+  /** A save reached the server; `other` is a further note that came of it. */
+  function saved(other?: Entry): void {
     const id = loaded;
     if (id === undefined) return;
+    const into = fresh !== undefined ? begun?.book : id;
+    if (other && pane !== undefined && into !== undefined) {
+      made.set(other.id, other);
+      // The pane goes on with the other note, so nothing typed in it is lost.
+      panes.set(other.id, pane);
+      if (fresh === undefined) left = note;
+      entry = other;
+      ctx.navigate(fillRoute(ROUTES[0] ?? "", { book: into, note: other.id }));
+    }
     void read(id).then(() => {
-      if (copy && at["book"] === id) show(copy);
+      if (other && into === id) made.delete(other.id);
     });
   }
 
+  const newPane = (): string => `new:${String((count += 1))}`;
+
   function show(id: string): void {
+    fresh = undefined;
     if (book)
       ctx.navigate(fillRoute(ROUTES[0] ?? "", { book: book.id, note: id }));
   }
 
   function choose(id: string): void {
+    fresh = undefined;
     ctx.navigate(fillRoute(ROUTES[1] ?? "", { book: id }));
+  }
+
+  /** An empty note at once, or the one of this notebook that could not be saved. */
+  function write(): void {
+    if (fresh !== undefined || loaded === undefined) return;
+    begun = { book: loaded, folder: loaded };
+    fresh = desk.unsaved(loaded) ?? newPane();
+  }
+
+  /** Shows a text whose notebook is gone, so that the person can keep it elsewhere. */
+  function rescue([id, { book, parent }]: [string, Draft]): void {
+    begun = { book, folder: parent };
+    fresh = id;
+  }
+
+  function added(one: Notebook): void {
+    books = [...(books ?? []).filter(({ id }) => id !== one.id), one];
+    choose(one.id);
+    void refresh();
+  }
+
+  async function removed(one: Notebook): Promise<void> {
+    // A new note is saved in the folder, which stays.
+    fresh = undefined;
+    books = (books ?? []).filter(({ id }) => id !== one.id);
+    if (loaded === one.id) {
+      tree = undefined;
+      loaded = undefined;
+      etag = null;
+    }
+    ctx.navigate("/");
+    // The last one of the person's own gone: Notes starts again, as on the first visit.
+    if (books.length) await refresh();
+    else await start();
+  }
+
+  async function refresh(): Promise<void> {
+    books =
+      (await listNotebooks(ctx.api, ctx.signal).catch(() => undefined)) ??
+      books;
   }
 
   let warned = false;
@@ -246,63 +332,67 @@
 
 <svelte:document {onkeydown} />
 
-{#snippet people()}
-  {#if book}
-    <p class="people">
-      {book.shared
-        ? book.own
-          ? "Others can see this notebook too"
-          : "Shared with you"
-        : "Only you can see this notebook"}
-    </p>
-  {/if}
-{/snippet}
-
 <div class="notes" class:narrow bind:clientWidth={width}>
   {#if problem && !books}
     <ProblemView {problem} onretry={() => void start()} />
   {:else if !books}
     <div class="center"><Spinner label="Opening Notes" /></div>
   {:else}
-    {#if !narrow || !note}
+    {#if !narrow || !pane}
       <nav aria-label="Notebook">
         <header>
-          {#if books.length > 1}
-            <MenuButton
-              variant="quiet"
-              label={book?.name ?? "Notebooks"}
-              items={books.map((one) => ({
-                id: one.id,
-                label: one.name,
-                icon:
-                  one.id === book?.id
-                    ? "check"
-                    : one.shared
-                      ? "household"
-                      : "lock",
-                onselect: () => {
-                  choose(one.id);
-                },
-              }))}
-            />
-          {:else}
-            <h1>{book?.name ?? "Notes"}</h1>
-          {/if}
-          <Tooltip text="Open a note by its name (Ctrl or Cmd + O)">
-            {#snippet trigger(attributes)}
-              <IconButton
-                {...attributes}
-                label="Open a note"
-                icon="search"
-                disabled={!current}
-                onclick={() => {
-                  finding = true;
-                }}
-              />
-            {/snippet}
-          </Tooltip>
+          <Books
+            {ctx}
+            {books}
+            {book}
+            onchoose={choose}
+            onadded={added}
+            onremoved={(one: Notebook) => void removed(one)}
+            onclosed={() => void refresh()}
+          />
+          <span class="tools">
+            <Tooltip text="Open a note by its name (Ctrl or Cmd + O)">
+              {#snippet trigger(attributes)}
+                <IconButton
+                  {...attributes}
+                  label="Open a note"
+                  icon="search"
+                  disabled={!current}
+                  onclick={() => {
+                    finding = true;
+                  }}
+                />
+              {/snippet}
+            </Tooltip>
+            {#if book?.can_edit}
+              <Tooltip text="New note">
+                {#snippet trigger(attributes)}
+                  <IconButton
+                    {...attributes}
+                    label="New note"
+                    icon="plus"
+                    disabled={!current}
+                    onclick={write}
+                  />
+                {/snippet}
+              </Tooltip>
+            {/if}
+          </span>
         </header>
-        {@render people()}
+        {#if book}<p class="people">{whoOf(book)}</p>{/if}
+        {#if astray && astray[0] !== pane}
+          <div class="astray" role="alert">
+            <p>A text is not saved, and its notebook is gone.</p>
+            <Button
+              size="sm"
+              onclick={() => {
+                rescue(astray);
+              }}
+            >
+              Show the text
+            </Button>
+          </div>
+        {/if}
         {#if problem}
           <ProblemView {problem} onretry={() => void (book && read(book.id))} />
         {:else if nowhere || lost}
@@ -325,7 +415,7 @@
         {:else if current.empty}
           <p class="empty">
             No notes here yet. Markdown files you put in this folder in Files
-            show here.
+            show here too.
           </p>
         {:else}
           <div class="folders">
@@ -343,17 +433,24 @@
         {/if}
       </nav>
     {/if}
-    {#if !narrow || note}
+    {#if !narrow || pane}
       <main>
-        {#if entry && !entryGone}
-          {#key entry.id}
+        {#if pane && (fresh !== undefined || entry !== undefined) && !entryGone}
+          {#key pane}
             <NotePane
               {ctx}
               {desk}
-              {entry}
-              {lost}
-              canEdit={book?.can_edit ?? false}
+              id={pane}
+              entry={fresh ? undefined : entry}
+              book={(fresh && begun?.book) ?? loaded ?? ""}
+              folder={(fresh && begun?.folder) ?? loaded ?? ""}
+              who={whoOf(home)}
+              lost={lost || !home}
+              canEdit={home?.can_edit ?? false}
               onsaved={saved}
+              onclose={() => {
+                fresh = undefined;
+              }}
               onback={narrow && book
                 ? () => {
                     choose(book.id);
@@ -381,8 +478,17 @@
           </EmptyState>
         {:else if note && !nowhere && !lost}
           <div class="center"><Spinner label="Opening note" /></div>
-        {:else if current && !current.empty}
-          <EmptyState icon="file-text" title="Choose a note" />
+        {:else if current}
+          <EmptyState
+            icon="file-text"
+            title={current.empty ? "Write your first note" : "Choose a note"}
+          >
+            {#snippet actions()}
+              {#if current.empty && book?.can_edit}
+                <Button variant="primary" onclick={write}>Start writing</Button>
+              {/if}
+            {/snippet}
+          </EmptyState>
         {/if}
       </main>
     {/if}
@@ -424,20 +530,12 @@
     justify-content: space-between;
     gap: var(--space-2);
     min-block-size: var(--control-lg);
-    padding: var(--space-2) var(--space-2) 0 var(--space-4);
+    /* The menu has room of its own before its words. */
+    padding: var(--space-2) var(--space-2) 0 0;
   }
-  /* A quiet button has room of its own before its words. */
-  nav header:not(:has(h1)) {
-    padding-inline-start: 0;
-  }
-  h1 {
-    min-inline-size: 0;
-    margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font: var(--type-heading);
-    letter-spacing: var(--type-heading-tracking);
+  .tools {
+    display: flex;
+    flex: none;
   }
   .people,
   .empty {
@@ -445,6 +543,16 @@
     padding: 0 var(--space-4) var(--space-3);
     color: var(--ink-muted);
     font: var(--type-meta);
+  }
+  .astray {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border-block: 1px solid var(--line);
+  }
+  .astray p {
+    margin: 0;
   }
   .folders {
     flex: 1;

@@ -7,7 +7,7 @@
     ProblemView,
     Spinner,
   } from "@stube/ui";
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { toProblem } from "../api.ts";
   import { readNote as parse } from "../note-read.ts";
   import { type Base, readNote, saveCopy } from "../note-save.ts";
@@ -15,28 +15,47 @@
   import NoteView from "../NoteView.svelte";
   import type { Entry } from "./api.ts";
   import type { Desk } from "./desk.ts";
+  import { nameOf } from "./names.ts";
   import { titleOf } from "./tree.ts";
 
   /** One note, read or edited in its place. The window gives each note a pane of its own. */
   let {
     ctx,
     desk,
+    id,
     entry,
+    book,
+    folder,
+    who,
     canEdit,
     lost,
     onback,
     onsaved,
+    onclose,
   }: {
     ctx: ModuleContext;
     desk: Desk;
-    entry: Entry;
+    /** Names the text in the desk. */
+    id: string;
+    /** Unset for a new note until its first save. */
+    entry: Entry | undefined;
+    /** Where a new note goes, and who can see it there. */
+    folder: string;
+    /** The notebook it was opened or started in. */
+    book: string;
+    who: string;
     canEdit: boolean;
     /** The person may no longer open the notebook. */
     lost: boolean;
     /** Set where the note takes the place of the folders. */
     onback?: (() => void) | undefined;
-    /** A save reached the server; `copy` is the separate file it went to, if any. */
-    onsaved: (copy: string | undefined) => void;
+    /**
+     * A save reached the server. `note` is another note that has the text now: a separate file,
+     * or the file of a new note, whose pane stays.
+     */
+    onsaved: (note?: Entry) => void;
+    /** The person gave a new note up. */
+    onclose: () => void;
   } = $props();
 
   let phase = $state<"loading" | "ready" | "large" | "binary" | "failed">(
@@ -57,10 +76,20 @@
   let area: HTMLTextAreaElement | undefined = $state();
   let page: HTMLElement | undefined = $state();
   let gone = false;
+  // The window may show another notebook by the time a text is saved. It must not go there.
+  let origin = untrack(() => ({ book, folder }));
+  /** The file name of a text whose note is not open here any more. */
+  let named = $state<string>();
 
   const typed = $derived(crlf ? text.replace(/\r?\n/g, "\r\n") : text);
-  const changed = $derived(base !== undefined && typed !== base.text);
-  const title = $derived(titleOf(entry.name));
+  /** No file has the text yet. */
+  const fresh = $derived(entry === undefined && base === undefined);
+  const changed = $derived(
+    fresh ? typed.trim() !== "" : base !== undefined && typed !== base.text,
+  );
+  const title = $derived(
+    entry ? titleOf(entry.name) : named ? titleOf(named) : "New note",
+  );
 
   onMount(() => {
     void open();
@@ -69,8 +98,13 @@
     };
     // A phone may end a page it hid, and nothing runs after that.
     document.addEventListener("visibilitychange", hidden);
+    const unload = (event: BeforeUnloadEvent): void => {
+      if (changed) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", unload);
     return () => {
       document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("beforeunload", unload);
     };
   });
   onDestroy(() => {
@@ -81,27 +115,35 @@
   // Somebody else's change shows by itself, unless there is text of one's own to keep.
   let seen: string | undefined;
   $effect(() => {
-    const now = entry.modified_at;
+    const now = entry?.modified_at;
     if (seen !== undefined && seen !== now && !changed && !saving) void load();
     seen = now;
   });
 
   async function open(): Promise<void> {
-    const left = await desk.left(entry.id);
+    const left = await desk.left(id);
     if (gone) return;
     if (!left) {
-      await load();
+      if (entry) {
+        await load();
+        return;
+      }
+      phase = "ready";
+      await edit();
       return;
     }
     crlf = left.text.includes("\r\n");
     text = left.text;
     base = left.base;
+    origin = { book: left.book, folder: left.parent };
+    if (base) named = left.name;
     phase = "ready";
     editing = true;
     failure = "This text is not saved yet.";
   }
 
   async function load(): Promise<void> {
+    if (!entry) return;
     try {
       const found = await readNote(ctx.api, entry.id, ctx.signal);
       if (gone || changed) return;
@@ -144,14 +186,17 @@
 
   /** Puts what was typed into the file. True when nothing is left to save. */
   async function keep(): Promise<boolean> {
-    if (!changed || !base) return true;
+    if (!changed) return true;
     const sent = typed;
+    const from = entry;
+    const away = lost;
     saving = true;
     failure = said = "";
-    const report = await desk.save(entry.id, {
+    const report = await desk.save(id, {
       base,
-      parent: entry.parent,
-      name: entry.name,
+      book: origin.book,
+      parent: from?.parent ?? origin.folder,
+      name: from?.name ?? named ?? nameOf(sent),
       text: sent,
     });
     saving = false;
@@ -159,22 +204,60 @@
     alone = report.alone === true;
     if (!written) {
       failure = alone
-        ? `Someone else changed ${title} meanwhile, and you can't add notes to this folder. Your text is still here.`
+        ? from
+          ? `Someone else changed ${title} meanwhile, and you can't add notes to this folder. Your text is still here.`
+          : "You can't add notes to this notebook any more. Your text is still here."
         : report.message;
-      if (gone) ctx.toast(`${title}: ${failure}`, { kind: "error" });
+      if (gone)
+        ctx.toast(
+          from
+            ? `${title}: ${failure}`
+            : `${failure}${away ? "" : " New note opens it again."}`,
+          {
+            kind: "error",
+          },
+        );
       return false;
     }
-    if (written.copy) {
+    const other: Entry | undefined = written.copy
+      ? {
+          id: written.copy,
+          parent: written.parent ?? origin.folder,
+          kind: "file",
+          name: written.name,
+          modified_at: "",
+        }
+      : undefined;
+    if (from && other) {
       ctx.toast(
         `Someone else changed ${title} meanwhile. Their text is kept, and yours is in ${titleOf(written.name)}.`,
       );
-      // The other note shows what was typed; this one is theirs again.
-      base = undefined;
-    } else {
-      base = written.base ?? { ...base, text: sent };
-      said = "Saved";
     }
-    onsaved(gone ? undefined : written.copy);
+    if (from && other && !written.base && typed !== sent) {
+      // Nothing can go into the other note without its version. The next save keeps this apart too.
+      failure = "What you typed last is not saved yet.";
+      onsaved();
+      return false;
+    }
+    // After somebody else's change, this pane goes on with the separate note.
+    base =
+      written.base ?? (other ? undefined : base && { ...base, text: sent });
+    said = "Saved";
+    if (other && !written.base) {
+      // The file is there, but not its version. Reading it finds that, unless more was typed.
+      if (typed !== sent) {
+        onsaved();
+        return false;
+      }
+      phase = "loading";
+      editing = false;
+      onsaved(other);
+      await tick();
+      await load();
+      return true;
+    }
+    // Somebody who left does not want to be taken back.
+    onsaved(gone ? undefined : other);
     return true;
   }
 
@@ -187,7 +270,13 @@
   }
 
   async function done(): Promise<void> {
-    if (!(await keep())) return;
+    // More may be typed while a save is on its way.
+    do if (!(await keep())) return;
+    while (changed);
+    if (fresh) {
+      onclose();
+      return;
+    }
     parts = undefined;
     editing = false;
     await format(typed);
@@ -199,7 +288,7 @@
     saving = true;
     const { written, message } = await saveCopy(ctx.api, {
       parent: null,
-      name: entry.name,
+      name: entry?.name ?? named ?? nameOf(typed),
       text: typed,
     });
     saving = false;
@@ -212,7 +301,13 @@
   }
 
   function discard(): void {
-    desk.drop(entry.id);
+    desk.drop(id);
+    if (!entry) {
+      base = undefined;
+      text = "";
+      onclose();
+      return;
+    }
     failure = "";
     alone = false;
     base = undefined;
@@ -248,7 +343,7 @@
       <p class="said" role="status">
         {saving ? "Saving…" : editing && changed ? "Not saved yet" : said}
       </p>
-      {#if phase === "ready" && base && !lost}
+      {#if phase === "ready" && (fresh || base !== undefined) && !lost}
         {#if editing}
           <Button
             variant="primary"
@@ -264,10 +359,12 @@
     </header>
   {/if}
   {#if lost && changed}
-    <p class="alert" role="alert">
-      You can no longer open this notebook. Your text is not saved. Copy it
-      before you leave.
-    </p>
+    <div class="alert" role="alert">
+      <p>You can no longer open this notebook. Your text is not saved.</p>
+      <Button size="sm" loading={saving} onclick={() => void keepCopy()}>
+        Save a copy in my Home
+      </Button>
+    </div>
   {:else if failure}
     <div class="alert" role="alert">
       <p>{failure}</p>
@@ -285,6 +382,7 @@
       </Button>
     </div>
   {/if}
+  {#if fresh && !lost}<p class="who">{who}</p>{/if}
   <!-- Focusable, so the keyboard can scroll a long note and focus has a place after Done. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
@@ -314,7 +412,8 @@
       >
         {#snippet actions()}
           <Button
-            onclick={() => void ctx.openModule("files", `/file/${entry.id}`)}
+            onclick={() =>
+              void ctx.openModule("files", `/file/${entry?.id ?? ""}`)}
           >
             Open in Files
           </Button>
@@ -324,7 +423,8 @@
       <textarea
         bind:this={area}
         bind:value={text}
-        aria-label="Text of {title}"
+        aria-label={entry ? `Text of ${title}` : "Text of the new note"}
+        placeholder={fresh ? "The first line is the name" : undefined}
         spellcheck="true"
         oninput={() => {
           said = "";
@@ -368,6 +468,14 @@
     color: var(--ink-muted);
     font: var(--type-meta);
     white-space: nowrap;
+  }
+  .who {
+    box-sizing: border-box;
+    inline-size: min(100%, 45rem);
+    margin: 0 auto;
+    padding-inline: var(--space-4);
+    color: var(--ink-muted);
+    font: var(--type-meta);
   }
   .alert {
     display: flex;

@@ -68,20 +68,30 @@ export function notesServer() {
     const url = new URL(path, "http://stube.test");
     if (url.pathname === "/api/files/v1/notebooks") {
       if (method === "GET") return Response.json({ items: books });
-      const body = JSON.parse(init.body as string) as { name: string };
-      let book = books.find((one) => one.own);
-      if (!book) {
-        book = {
-          id: BOOK,
-          name: body.name,
-          own: true,
-          shared: false,
-          can_edit: true,
-        };
-        books.push(book);
-      }
-      return Response.json(book, { status: 201 });
+      const body = JSON.parse(init.body as string) as {
+        name?: string;
+        folder?: string;
+        ensure?: boolean;
+      };
+      const own = body.ensure ? books.find((one) => one.own) : undefined;
+      if (own) return Response.json(own);
+      const id =
+        body.folder ?? (books.length ? folderId(600 + books.length) : BOOK);
+      const name = body.name ?? folders.get(id)?.name ?? "";
+      books.push({ id, name, own: true, shared: false, can_edit: true });
+      return Response.json(books.at(-1), { status: 201 });
     }
+    const removed = /^\/api\/files\/v1\/notebooks\/([\w-]+)$/.exec(
+      url.pathname,
+    );
+    if (removed && method === "DELETE") {
+      const at = books.findIndex((one) => pathId(one.id) === removed[1]);
+      if (at < 0) return gone();
+      books.splice(at, 1);
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === "/api/v1/authz/check")
+      return Response.json({ allowed: true });
     if (method === "GET" && url.pathname === "/api/files/v1/spaces")
       return Response.json({
         items: [
@@ -98,6 +108,25 @@ export function notesServer() {
       return Response.json(
         { id, kind: "folder", name, parent },
         { status: 201 },
+      );
+    }
+    const node =
+      /^\/api\/files\/v1\/(?:nodes|folders)\/([\w-]+)(\/children)?$/.exec(
+        url.pathname,
+      );
+    if (node && method === "GET") {
+      const id = folderId(0).replace(/[\w-]+$/, node[1] ?? "");
+      const all = [...folders].map(([one, folder]) => ({
+        id: one,
+        kind: "folder",
+        ...folder,
+      }));
+      if (node[2]) {
+        const items = all.filter((one) => one.parent === id);
+        return Response.json({ items, next_cursor: null, state: "1" });
+      }
+      return Response.json(
+        all.find((one) => one.id === id) ?? { id, kind: "folder", name: "" },
       );
     }
     const list = /^\/api\/files\/v1\/notebooks\/([\w-]+)\/notes$/.exec(

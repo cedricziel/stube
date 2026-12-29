@@ -3,12 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 import { fileId, folderId } from "../../test/fixtures.ts";
-import {
-  BOOK,
-  notePath,
-  notesServer,
-  openNotes,
-} from "../../test/notes-server.ts";
+import { BOOK, notePath, notesServer, openNotes } from "../../test/notes-server.ts";
 
 const TRIPS = folderId(2);
 const HOUSE = folderId(3);
@@ -40,20 +35,8 @@ afterEach(async () => {
 async function open(width: number, height: number, path = "/") {
   await page.viewport(width, height);
   const server = notesServer();
-  server.books.push({
-    id: BOOK,
-    name: "Notes",
-    own: true,
-    shared: false,
-    can_edit: true,
-  });
-  server.books.push({
-    id: folderId(9),
-    name: "House",
-    own: true,
-    shared: true,
-    can_edit: true,
-  });
+  server.books.push({ id: BOOK, name: "Notes", own: true, shared: false, can_edit: true });
+  server.books.push({ id: folderId(9), name: "House", own: true, shared: true, can_edit: true });
   server.folders.set(TRIPS, { name: "Trips", parent: BOOK });
   server.folders.set(HOUSE, { name: "Recipes", parent: BOOK });
   const add = (n: number, name: string, parent: string, text: string): void => {
@@ -76,21 +59,16 @@ async function open(width: number, height: number, path = "/") {
 /** Keeps a picture for a review: `VITE_CAPTURE=../../.shots pnpm exec vitest run <this file>`. */
 const shot = async (name: string): Promise<void> => {
   const out: unknown = import.meta.env["VITE_CAPTURE"];
-  if (typeof out === "string")
-    await page.screenshot({ path: `${out}/notes-${name}.png` });
+  if (typeof out === "string") await page.screenshot({ path: `${out}/notes-${name}.png` });
 };
 
 /** Nothing reaches past the window. */
 function fits(el: HTMLElement): void {
-  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
-    window.innerWidth,
-  );
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   for (const button of el.querySelectorAll<HTMLElement>("button")) {
     if (!button.checkVisibility()) continue;
     const box = button.getBoundingClientRect();
-    expect(box.right, button.textContent).toBeLessThanOrEqual(
-      window.innerWidth,
-    );
+    expect(box.right, button.textContent).toBeLessThanOrEqual(window.innerWidth);
     expect(box.left, button.textContent).toBeGreaterThanOrEqual(0);
   }
 }
@@ -98,12 +76,8 @@ function fits(el: HTMLElement): void {
 describe("Notes in a browser", () => {
   it("a_wide_window_shows_folders_and_note", async () => {
     const { el } = await open(980, 640, notePath(PACKING));
-    await expect
-      .element(page.getByText(/Shoes and a rain jacket/))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole("treeitem", { name: "Lake house" }))
-      .toBeVisible();
+    await expect.element(page.getByText(/Shoes and a rain jacket/)).toBeVisible();
+    await expect.element(page.getByRole("treeitem", { name: "Lake house" })).toBeVisible();
     fits(el);
     await shot("wide");
   });
@@ -115,15 +89,11 @@ describe("Notes in a browser", () => {
     await shot("phone-list");
     await userEvent.click(page.getByRole("treeitem", { name: "Trips" }));
     await userEvent.click(page.getByRole("treeitem", { name: "Packing list" }));
-    await expect
-      .element(page.getByText(/Shoes and a rain jacket/))
-      .toBeVisible();
+    await expect.element(page.getByText(/Shoes and a rain jacket/)).toBeVisible();
     expect(el.querySelector('[role="tree"]')).toBeNull();
     fits(el);
     await shot("phone-note");
-    await userEvent.click(
-      page.getByRole("button", { name: "Back to the notes" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Back to the notes" }));
     await expect.element(page.getByRole("tree")).toBeVisible();
   });
 
@@ -132,28 +102,43 @@ describe("Notes in a browser", () => {
     await expect.element(page.getByRole("tree")).toBeVisible();
     await userEvent.keyboard("{Control>}o{/Control}");
     await userEvent.keyboard("pack");
-    await expect
-      .element(page.getByRole("option", { name: "Packing list Trips" }))
-      .toBeVisible();
+    await expect.element(page.getByRole("option", { name: "Packing list Trips" })).toBeVisible();
     await shot("open-note");
     await userEvent.keyboard("{Enter}");
-    await expect
-      .element(page.getByText(/Shoes and a rain jacket/))
-      .toBeVisible();
+    await expect.element(page.getByText(/Shoes and a rain jacket/)).toBeVisible();
   });
 
   it("typing_saves_on_leaving", async () => {
     const { server } = await open(980, 640, notePath(PACKING));
     await userEvent.click(page.getByRole("button", { name: "Edit" }));
-    await expect
-      .element(page.getByRole("textbox", { name: "Text of Packing list" }))
-      .toHaveFocus();
+    await expect.element(page.getByRole("textbox", { name: "Text of Packing list" })).toHaveFocus();
     await userEvent.keyboard("New ");
     await shot("edit");
     await userEvent.click(page.getByRole("treeitem", { name: "Garden" }));
     await expect.element(page.getByText("Beans in May")).toBeVisible();
-    await expect
-      .poll(() => server.files.get(PACKING)?.text)
-      .toBe(`New ${PACKING_TEXT}`);
+    await expect.poll(() => server.files.get(PACKING)?.text).toBe(`New ${PACKING_TEXT}`);
+  });
+
+  it("a_new_note_is_named_by_its_first_line", async () => {
+    const { el, server } = await open(980, 640);
+    await userEvent.click(page.getByRole("button", { name: "New note" }));
+    await expect.element(page.getByRole("textbox", { name: "Text of the new note" })).toHaveFocus();
+    await shot("new-empty");
+    await userEvent.keyboard("# Shopping{Enter}{Enter}- Milk{Enter}- Apples");
+    fits(el);
+    await userEvent.click(page.getByRole("button", { name: "Done" }));
+    await expect.element(page.getByRole("treeitem", { name: "Shopping" })).toBeVisible();
+    await expect.element(page.getByRole("listitem").first()).toBeVisible();
+    expect([...server.files.values()].at(-1)?.name).toBe("Shopping.md");
+    await shot("new-saved");
+  });
+
+  it("the_menu_holds_the_other_notebooks", async () => {
+    const { el } = await open(390, 760);
+    await userEvent.click(page.getByRole("button", { name: "Notes", exact: true }));
+    await expect.element(page.getByRole("menuitem", { name: "House" })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /New notebook/ })).toBeVisible();
+    fits(el);
+    await shot("menu");
   });
 });
