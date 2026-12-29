@@ -15,6 +15,8 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::store::{HOUSEHOLD, failed};
+
 /// `2` from the start, so households that already have tasks are indexed after the upgrade.
 const DOCUMENT_VERSION: u32 = 2;
 
@@ -41,7 +43,7 @@ impl Indexed {
         match self {
             Self::List => {
                 "SELECT id,revision,name AS title,now() AS changed,
-                 deleted_at IS NOT NULL AS gone FROM lists"
+                 deleted_at IS NOT NULL AS gone FROM household_lists"
             }
             Self::Item => {
                 "SELECT id,revision,label AS title,updated_at AS changed,
@@ -51,6 +53,14 @@ impl Indexed {
                 "SELECT id,revision,title,updated_at AS changed,
                  deleted_at IS NOT NULL AS gone FROM chores"
             }
+        }
+    }
+
+    /// What only some people can see is in no search document.
+    const fn shared(self) -> &'static str {
+        match self {
+            Self::List => "true",
+            Self::Item | Self::Chore => HOUSEHOLD,
         }
     }
 
@@ -68,11 +78,6 @@ impl Indexed {
 
 /// ID, revision, title, when it changed, and whether it is deleted.
 type Row = (Uuid, i64, String, OffsetDateTime, bool);
-
-#[expect(clippy::needless_pass_by_value, reason = "passed to map_err")]
-fn failed(error: sqlx::Error) -> Problem {
-    Problem::internal(&error)
-}
 
 fn global(kind: Indexed, id: Uuid) -> Result<GlobalId, Problem> {
     GlobalId::from_parts("tasks", kind.name(), id).map_err(|e| Problem::internal(&e))
@@ -97,8 +102,9 @@ async fn submit(
     id: Uuid,
 ) -> Result<(), Problem> {
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{} WHERE {filter}",
-        kind.select()
+        "{} WHERE {filter} AND {}",
+        kind.select(),
+        kind.shared()
     )))
     .bind(id)
     .fetch_all(tx.conn())
@@ -173,8 +179,9 @@ impl DocumentSource for Documents {
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
             let mut tx = ctx.begin(scope).await?;
             let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-                "{} WHERE deleted_at IS NULL AND id>$1 ORDER BY id LIMIT {PAGE}",
-                self.1.select()
+                "{} WHERE deleted_at IS NULL AND id>$1 AND {} ORDER BY id LIMIT {PAGE}",
+                self.1.select(),
+                self.1.shared()
             )))
             .bind(after)
             .fetch_all(tx.conn())
@@ -191,4 +198,16 @@ impl DocumentSource for Documents {
             Ok(DocumentPage::new(documents, next))
         })
     }
+}
+
+/// The titles that a new index would hold.
+#[cfg(test)]
+pub(super) async fn titles(ctx: &ModuleCtx, scope: &TxScope) -> Vec<String> {
+    let context = Arc::new(OnceLock::from(ctx.clone()));
+    let mut titles = Vec::new();
+    for kind in [Indexed::List, Indexed::Item, Indexed::Chore] {
+        let page = Documents(context.clone(), kind).page(scope, None).await;
+        titles.extend(page.unwrap().documents.into_iter().map(|found| found.title));
+    }
+    titles
 }
