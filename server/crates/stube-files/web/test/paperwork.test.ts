@@ -17,6 +17,7 @@ const BILLS = folderId(70);
 /** The table is at its end; `reachEnd` scrolls there. */
 let reachEnd = (): void => undefined;
 let cleanup: (() => unknown) | undefined;
+let saved: { name: string; blob: Blob } | undefined;
 beforeEach(() => {
   vi.stubGlobal(
     "IntersectionObserver",
@@ -32,11 +33,22 @@ beforeEach(() => {
       }
     },
   );
+  saved = undefined;
+  let blob = new Blob();
+  vi.spyOn(URL, "createObjectURL").mockImplementation((made) => {
+    blob = made as Blob;
+    return "blob:list";
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    saved = { name: this.download, blob };
+  });
 });
 afterEach(async () => {
   await cleanup?.();
   cleanup = undefined;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.replaceChildren();
 });
 
@@ -162,6 +174,18 @@ async function choose(year: string): Promise<void> {
   fireEvent.click(page().getByRole("combobox", { name: "Year" }));
   fireEvent.click(await page().findByRole("option", { name: year }));
 }
+async function download(): Promise<string[]> {
+  fireEvent.click(page().getByRole("button", { name: "Download list" }));
+  return await savedLines();
+}
+async function savedLines(): Promise<string[]> {
+  await waitFor(() => {
+    expect(saved).toBeDefined();
+  });
+  const bytes = new Uint8Array((await saved?.blob.arrayBuffer()) ?? new ArrayBuffer(0));
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes).split("\r\n");
+}
+
 it("lists_supplier_date_and_amount", async () => {
   const server = paperworkServer();
   server.add("Power.pdf", { supplier: "Stadtwerke", document_date: "2026-11-03", amount_minor: 8420, currency: "EUR" });
@@ -299,6 +323,7 @@ it.each([
 it("an empty list says how it fills", async () => {
   open(paperworkServer());
   await page().findByText("No paperwork yet");
+  expect(page().getByRole<HTMLButtonElement>("button", { name: "Download list" }).disabled).toBe(true);
 });
 
 const pageFails = (query: URLSearchParams): Response | undefined =>
@@ -360,5 +385,132 @@ describe("more than one page", () => {
     fireEvent.input(page().getByLabelText("Search paperwork"), { target: { value: "bill 149" } });
     await shows("Bill 149");
     expect(page().queryByText(/only the 200 best matches/)).toBeNull();
+  });
+});
+
+describe("Download list", () => {
+  const LINK = (id: string): string => `/app/files/file/${id}`;
+
+  it("the_table_holds_what_is_shown_on_every_page", async () => {
+    const server = paperworkServer(2);
+    const ids = [
+      server.add("Power.pdf", {
+        supplier: "Stadtwerke Süd",
+        document_date: "2026-11-03",
+        amount_minor: 8420,
+        currency: "EUR",
+      }),
+      server.add('Say "hi", twice.pdf', {}, { parent: HOME }),
+      server.add("Credit.pdf", { amount_minor: -1250, currency: "EUR" }),
+      server.add("Yen.pdf", { amount_minor: 8420, currency: "JPY" }),
+      server.add("Dinar.pdf", { amount_minor: 1, currency: "KWD" }),
+    ];
+    open(server);
+    await shows("Power.pdf", 'Say "hi", twice.pdf');
+    const [head, ...lines] = await download();
+    expect(saved?.name).toBe("Paperwork.csv");
+    expect(head).toBe('\uFEFF"Name","Folder","Sender","Date","Amount","Currency","Link"');
+    expect(lines.pop()).toBe("");
+    const cells = lines.map((line) => line.slice(1, -1).split('","'));
+    expect(cells.map((row) => row.slice(0, -1))).toEqual([
+      ["Power.pdf", "Home / Bills", "Stadtwerke Süd", "2026-11-03", "84.20", "EUR"],
+      ['Say ""hi"", twice.pdf', "Home", "", "", "", ""],
+      ["Credit.pdf", "Home / Bills", "", "", "-12.50", "EUR"],
+      ["Yen.pdf", "Home / Bills", "", "", "8420", "JPY"],
+      ["Dinar.pdf", "Home / Bills", "", "", "0.001", "KWD"],
+    ]);
+    ids.forEach((id, at) => {
+      expect(cells[at]?.at(-1)?.endsWith(LINK(id))).toBe(true);
+    });
+  });
+
+  it("holds the chosen year in the order on the screen", async () => {
+    const server = paperworkServer(1);
+    server.add("Early.pdf", { document_date: "2026-01-05" });
+    server.add("Late.pdf", { document_date: "2026-11-03" });
+    server.add("Old.pdf", { document_date: "2025-11-03" });
+    open(server, "/paperwork?year=2026");
+    await shows("Late.pdf", "Early.pdf");
+    const lines = await download();
+    expect(saved?.name).toBe("Paperwork 2026.csv");
+    expect(lines.slice(1, -1).map((line) => line.split(",")[0])).toEqual(['"Late.pdf"', '"Early.pdf"']);
+  });
+
+  it("another_year_chosen_while_it_runs_changes_nothing_in_the_table", async () => {
+    const server = paperworkServer();
+    server.add("Early.pdf", { document_date: "2026-01-05" });
+    server.add("Late.pdf", { document_date: "2026-11-03" });
+    server.add("Old.pdf", { document_date: "2025-01-05" });
+    server.add("Older.pdf", { document_date: "2025-11-03" });
+    open(server, "/paperwork?year=2026");
+    await shows("Late.pdf", "Early.pdf");
+    fireEvent.click(page().getByRole("button", { name: "Date on it" }));
+    await shows("Early.pdf", "Late.pdf");
+    server.holds = (url) => url.startsWith("/api/v1/search");
+    fireEvent.click(page().getByRole("button", { name: "Download list" }));
+    await waitFor(() => {
+      expect(server.waiting).toBe(1);
+    });
+    const { release } = server;
+    server.holds = undefined;
+    await choose("2025");
+    await shows("Older.pdf", "Old.pdf");
+    release();
+    const lines = await savedLines();
+    expect(saved?.name).toBe("Paperwork 2026.csv");
+    expect(lines.slice(1, -1).map((line) => line.split(",")[0])).toEqual(['"Early.pdf"', '"Late.pdf"']);
+  });
+
+  it("waits until the chosen year is on the screen", async () => {
+    const server = paperworkServer();
+    server.add("New.pdf", { document_date: "2026-01-05" });
+    server.add("Old.pdf", { document_date: "2025-01-05" });
+    open(server);
+    await shows("New.pdf", "Old.pdf");
+    const button = page().getByRole<HTMLButtonElement>("button", { name: "Download list" });
+    expect(button.disabled).toBe(false);
+    server.holds = (url) => url.startsWith("/api/v1/search");
+    await choose("2025");
+    await waitFor(() => {
+      expect(server.waiting).toBe(1);
+    });
+    expect(button.disabled).toBe(true);
+    server.holds = undefined;
+    server.release();
+    await shows("Old.pdf");
+    expect(button.disabled).toBe(false);
+  });
+
+  it("a_cell_that_looks_like_a_formula_is_text", async () => {
+    const server = paperworkServer();
+    const typed = ["=1+1", "+1", "-1", "@A1", " =1", "\t=1", "＝1"];
+    for (const text of typed) server.add(text, { supplier: text, amount_minor: -100, currency: "EUR" });
+    open(server);
+    await waitFor(() => {
+      expect(rows()).toHaveLength(typed.length);
+    });
+    const lines = (await download()).slice(1, -1);
+    expect(lines).toHaveLength(typed.length);
+    lines.forEach((line, at) => {
+      const [name, , sender, , amount] = line.slice(1, -1).split('","');
+      expect([name, sender]).toEqual([`'${typed[at] ?? ""}`, `'${typed[at] ?? ""}`]);
+      expect(amount).toBe("-1.00");
+    });
+  });
+
+  it("a page that fails leaves no half a file", async () => {
+    const server = paperworkServer(1);
+    server.add("1", {});
+    server.add("2", {});
+    const ctx = open(server);
+    await shows("1");
+    server.refuse = pageFails;
+    fireEvent.click(page().getByRole("button", { name: "Download list" }));
+    await waitFor(() => {
+      expect(ctx.calls.toast.map(({ message }) => message)).toEqual([
+        "The list could not be read to its end, so no file was saved. Try again.",
+      ]);
+    });
+    expect(saved).toBeUndefined();
   });
 });

@@ -2052,6 +2052,7 @@
               {ctx}
               {formats}
               query={route.query}
+              {readSpaces}
               onopen={(file: PaperworkFile) => {
                 openObject(file.id, file.name, file.media_type ?? null);
               }}
