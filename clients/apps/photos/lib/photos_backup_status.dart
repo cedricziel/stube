@@ -444,6 +444,7 @@ final class PhotosBackupWaitingItem {
     required this.name,
     required this.hold,
     this.retryAt,
+    this.detail,
   });
 
   /// A stable key for the row.
@@ -451,6 +452,9 @@ final class PhotosBackupWaitingItem {
 
   /// The file's name.
   final String name;
+
+  /// What more there is to say of it, such as which half of a Live Photo is too large.
+  final String? detail;
 
   /// What it waits for.
   final PhotosBackupHold hold;

@@ -53,7 +53,7 @@ describe("Settings", () => {
       "App passwords and tokens",
     ]);
     expect(names("This home")).toEqual(["Households", "Storage"]);
-    expect(names("Stube")).toEqual(["Appearance", "My data"]);
+    expect(names("Stube")).toEqual(["Appearance", "Language", "My data"]);
   });
 
   it("unmount_removes_the_view", async () => {

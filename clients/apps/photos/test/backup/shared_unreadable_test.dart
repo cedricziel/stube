@@ -197,7 +197,11 @@ void main() {
     await run();
 
     expect(await ledger.unreadSharedIds('dev-1'), {'bad'});
-    final status = await ledger.readStatus('dev-1', listLimit: 10);
+    final status = await ledger.readStatus(
+      'dev-1',
+      listLimit: 10,
+      includeVideos: true,
+    );
     expect(status.unreadShared, 1);
 
     expect(await ledger.unreadSharedByAlbum('dev-1'), {'trip': 1});

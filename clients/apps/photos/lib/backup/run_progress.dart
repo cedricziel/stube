@@ -17,9 +17,10 @@ enum RunPhase {
 /// It holds counts and a fixed stop code, never a name, a path, an id of an asset or an error
 /// text.
 ///
-/// **Counts.** An item is one resource of the library (a photo, a video, an edited
-/// rendition) of the content it has now: an item that was edited meanwhile is counted under
-/// its new content only. [itemsFound] is how many the run has taken in charge so far
+/// **Counts.** An item is one photo or video of the library, as everywhere in backup: a Live
+/// Photo is one, and its turn ends when its last part's does, as its worst part did (see
+/// [ItemTally]). Only the content it has now counts: an item that was edited meanwhile is counted
+/// under its new content only. [itemsFound] is how many the run has taken in charge so far
 /// (rows an earlier run left and items staged by this one); [itemsTotal] is the same number
 /// once the whole library has been read, and `null` until then, or for good when the pass
 /// could not finish (no access, no room, a failure, a stop). Items done in an earlier run
@@ -119,7 +120,7 @@ final class RunProgress {
   /// Items being transferred right now.
   final int itemsActive;
 
-  /// Items whose content their Files link already held, once the library was listed.
+  /// Items of which Stube already had every part with a turn, once the library was listed.
   final int? alreadyBackedUp;
 
   /// Bytes of the items made done.

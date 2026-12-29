@@ -588,3 +588,12 @@ STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
 ## Keep this current
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.
+
+## Language choice
+
+Chooses a language in web Settings on a live server and checks that the page loads again with it. Run `make web` and `cargo build -p stube` first. `LANGUAGE_SHOTS=<folder>` saves the screen.
+
+```bash
+STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e language-live
+```

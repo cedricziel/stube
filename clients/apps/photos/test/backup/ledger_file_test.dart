@@ -143,11 +143,15 @@ void main() {
     await seed(file, failed: 2);
 
     final ledger = await openExistingBackupLedger(file, _scope);
-    expect(await ledger.retryFailed('dev-1'), 2);
+    expect(await ledger.retryFailed('dev-1', includeVideos: true), 2);
     await ledger.close();
 
     final again = await openExistingBackupLedger(file, _scope);
-    final status = await again.readStatus('dev-1', listLimit: 10);
+    final status = await again.readStatus(
+      'dev-1',
+      listLimit: 10,
+      includeVideos: true,
+    );
     await again.close();
     expect(status.failed, 0);
     expect(status.queued, 2);
@@ -542,7 +546,7 @@ void main() {
     final version =
         (await ledger.database.customSelect('PRAGMA user_version').getSingle())
             .data['user_version'];
-    final retried = await ledger.retryFailed('dev-1');
+    final retried = await ledger.retryFailed('dev-1', includeVideos: true);
     await ledger.close();
 
     expect(device.id, 'dev-1');
