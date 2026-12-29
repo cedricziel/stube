@@ -551,6 +551,9 @@ Found while building this change:
 - Decision 5: the order of the locks, the guest in the panel, and that nobody leaves a
   calendar of the whole household. Restoring takes shares away too, because the core checks
   a share before it has the lock.
+- Decision 6: a deletion and a restore remove the shares of every member, guest and the
+  household by name, because the core does not list a share that gives a guest nothing. The
+  audit then shows the ends of real shares and nothing about a calendar without any.
 - Decision 10: the export asks for each calendar when it reads it.
 - Decision 5: `can_change` follows the scopes of the token too, so nobody is offered what
   the server refuses. A token that may not read finds only the calendars that its person can

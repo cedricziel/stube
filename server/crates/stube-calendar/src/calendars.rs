@@ -205,7 +205,7 @@ pub(crate) struct CalendarInfo {
     pub(crate) events: i64,
     /// Whether the caller can change its events, with the scopes that they have here.
     can_change: bool,
-    seen_by: CalendarSeenBy,
+    pub(crate) seen_by: CalendarSeenBy,
     /// Only for one that a person added: the account whose it is. Missing once that is gone.
     #[serde(skip_serializing_if = "Option::is_none")]
     owner: Option<String>,

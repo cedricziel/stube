@@ -274,8 +274,8 @@ impl Added {
         Ok(Row { edits: true, ..row })
     }
 
-    /// Deletes one that the caller can see. It is unknown from then on, and everything in it
-    /// is kept for its owner's change of mind.
+    /// Deletes one that the caller can see, and ends every share of it. It is unknown from
+    /// then on, and everything in it is kept for its owner's change of mind.
     pub(crate) async fn delete(
         self,
         ctx: &ModuleCtx,
@@ -283,19 +283,70 @@ impl Added {
         principal: &Principal,
         id: Uuid,
     ) -> Result<(), Problem> {
-        let object = self.object(id);
-        let authz = ctx.authz()?;
-        if !authz.check(tx, principal, "delete", &object).await? {
+        if !self.owned(ctx, tx, principal, id).await? {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
         self.set_deleted(tx, id, "now()", "deleted_at IS NULL")
-            .await
+            .await?;
+        self.unshare(ctx, tx, principal, id).await
     }
 
-    /// Brings back one of those that [`Added::deleted`] found, for its owner only.
-    pub(crate) async fn restore(self, tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
+    /// Brings one back that the caller deleted, for them only. A share that was checked
+    /// before the deletion can have been written after it, so shares end here again.
+    pub(crate) async fn restore(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        if !self.owned(ctx, tx, principal, id).await? {
+            return Err(Problem::core(CoreProblem::NotFound));
+        }
         self.set_deleted(tx, id, "NULL", "deleted_at IS NOT NULL")
-            .await
+            .await?;
+        self.unshare(ctx, tx, principal, id).await
+    }
+
+    /// Whether the caller may delete it. Holds back every change of members and access until
+    /// the end of the transaction, before the row is locked.
+    async fn owned(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<bool, Problem> {
+        let authz = ctx.authz()?;
+        authz.write(tx, principal, &[], &[]).await?;
+        Ok(authz
+            .check(tx, principal, "delete", &self.object(id))
+            .await?)
+    }
+
+    /// Ends every share. It names everyone who can have one, because the core does not list a
+    /// share that gives a guest nothing. The owner's own right stays, and the audit shows
+    /// only what was there.
+    async fn unshare(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        let authz = ctx.authz()?;
+        let home = ObjectRef::new("core/household", tx.household().uuid());
+        let mut subjects = authz.list_subjects(tx, &home, "view").await?;
+        subjects.push(SubjectRef::new("core/household", home.id).with_relation("edit"));
+        let ends: Vec<_> = subjects
+            .iter()
+            .flat_map(|subject| {
+                ["viewer", "editor"]
+                    .map(|role| TupleKey::new(self.object(id), role, subject.clone()))
+            })
+            .collect();
+        authz.write(tx, principal, &[], &ends).await?;
+        Ok(())
     }
 
     async fn set_deleted(

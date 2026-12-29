@@ -1562,3 +1562,58 @@ async fn import_waits_for_a_share_before_it_takes_private_events() {
     let place = store.numbered(club).unwrap();
     assert_eq!(store.described(&ctx, &[place]).await.unwrap()[0].events, 0);
 }
+
+/// Both orders end with nobody but the owner, whoever gets the household's lock first.
+#[tokio::test]
+async fn share_during_a_deletion_ends_with_it() {
+    let shares = "SELECT subject_id::text FROM core.authz_tuples
+        WHERE object_type='calendar/added' AND relation<>'owner'";
+    for shares_first in [true, false] {
+        let (db, ctx, [anna, bert], _) = exporting().await;
+        let home = anna.household_id().unwrap();
+        let scope = TxScope::for_job(home, "calendar.added");
+        let club = club(&ctx, &anna).await;
+        let person = SubjectRef::new("core/account", bert.account_id().unwrap().uuid());
+        let key = TupleKey::new(crate::ADDED.object(club), "editor", person);
+        let share = [TupleWrite::permanent(key)];
+        let authz = ctx.authz().unwrap();
+        let mut sharing = ctx.begin(&scope).await.unwrap();
+        let mut deleting = ctx.begin(&scope).await.unwrap();
+        if shares_first {
+            let written = authz.write_scoped(&mut sharing, &scope, &share, &[]).await;
+            written.unwrap();
+            let delete = async {
+                let done = crate::ADDED.delete(&ctx, &mut deleting, &anna, club).await;
+                done.unwrap();
+                deleting.commit().await.unwrap();
+            };
+            tokio::join!(delete, async {
+                someone_waits(&db).await;
+                sharing.commit().await.unwrap();
+            });
+        } else {
+            let done = crate::ADDED.delete(&ctx, &mut deleting, &anna, club).await;
+            done.unwrap();
+            let write = async {
+                let written = authz.write_scoped(&mut sharing, &scope, &share, &[]).await;
+                written.unwrap();
+                sharing.commit().await.unwrap();
+            };
+            tokio::join!(write, async {
+                someone_waits(&db).await;
+                deleting.commit().await.unwrap();
+            });
+        }
+        assert!(!finds(&ctx, &bert, club).await);
+        assert_eq!(all(&ctx, home, shares).await.is_empty(), shares_first);
+        let mut tx = ctx.begin(&scope).await.unwrap();
+        // Only the owner, and only once.
+        let refused = crate::ADDED.restore(&ctx, &mut tx, &bert, club).await;
+        assert_eq!(refused.unwrap_err().status().as_u16(), 404);
+        let back = crate::ADDED.restore(&ctx, &mut tx, &anna, club).await;
+        back.unwrap();
+        tx.commit().await.unwrap();
+        assert!(finds(&ctx, &anna, club).await && !finds(&ctx, &bert, club).await);
+        assert_eq!(all(&ctx, home, shares).await, Vec::<String>::new());
+    }
+}
