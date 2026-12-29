@@ -1567,6 +1567,17 @@ fn request_within(
     let sent = stream.write_all(body);
     let mut raw = Vec::new();
     let received = stream.read_to_end(&mut raw);
+    let gave_up = received.as_ref().is_err_and(|error| {
+        matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        )
+    });
+    assert!(
+        !gave_up,
+        "no answer within {} s: {method} {path}",
+        patience.as_secs()
+    );
     // A server can reject an oversized upload and close while the client is
     // still writing. Only a complete 413 can explain that early disconnect.
     let reply = split_response(&raw);
