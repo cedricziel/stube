@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Fail when there are more hand-written API calls than on the base commit.
+"""Fail on hand-written API calls: any in the web apps and Swift, more than on the base in Dart.
 
 usage: python3 scripts/check-api-ratchet.py BASE
 
-Web: ESLint compares the sources with `eslint-suppressions.json`, but its own flags can raise a
-recorded count, so this compares the total of the record. Dart: this counts API paths, and uses
+Web: ESLint refuses each one, and this refuses a suppressions file that would excuse it. Dart: this counts API paths, and uses
 of constants that hold one, in the `lib` folders of both commits. Totals, so a moved file changes
 nothing. A Dart request that stays hand-written (bytes, uploads, links) says why in a comment on
 its line or the one above: `// api-path: <reason>`. Swift: the apps have no such paths, and any
@@ -96,25 +95,15 @@ def total(record: str) -> int:
     return sum(rules.get(RULE, {}).get("count", 0) for rules in json.loads(record).values())
 
 
-def problem(before: str | None, now: str | None) -> str | None:
-    """What is wrong with the record `now`, given the one on the base commit (None: no file)."""
-    if before is None:
-        return None
-    allowed, found = total(before), total(now or "{}")
-    if found <= allowed:
+def web_problem(record: str | None) -> str | None:
+    """What is wrong with ESLint's suppressions (None: no file)."""
+    found = total(record or "{}")
+    if not found:
         return None
     return (
-        f"{RECORD} records {found} hand-written API paths, {found - allowed} more than the base. "
-        "Call new ones through `createApiClient` of `@stube/sdk/client`."
+        f"{RECORD} excuses {found} hand-written API paths. Call them through `createApiClient` of "
+        "`@stube/sdk/client`, or disable the rule on the line and say why."
     )
-
-
-def at(commit: str, path: str) -> str | None:
-    git = ["git", "-C", str(ROOT)]
-    subprocess.run([*git, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"], check=True, stdout=subprocess.DEVNULL)
-    if not subprocess.run([*git, "ls-tree", commit, "--", path], check=True, capture_output=True).stdout:
-        return None
-    return subprocess.run([*git, "show", f"{commit}:{path}"], check=True, capture_output=True, text=True).stdout
 
 
 def main() -> int:
@@ -124,7 +113,7 @@ def main() -> int:
     path = ROOT / RECORD
     base = sys.argv[1]
     problems = [
-        problem(at(base, RECORD), path.read_text() if path.exists() else None),
+        web_problem(path.read_text() if path.exists() else None),
         dart_problem(dart_at(base), dart_here()),
         swift_problem(swift_here()),
     ]

@@ -636,6 +636,9 @@ async fn same_address_shows_each_member_their_own() {
     let tag = made.headers["etag"].as_str();
     role(&f, owner.account, "owner").await;
     role(&f, admin.account, "admin").await;
+    // A guest keeps a private calendar but gets no new one. Without this, it depends on
+    // when the search job ran whether this guest has one.
+    guest.calendars(&f);
     set_role(&f, guest.account, "guest").await;
 
     let unknown = format!("{PRIVATE}unknown.ics");
@@ -651,8 +654,12 @@ async fn same_address_shows_each_member_their_own() {
             let body = if method == "PUT" { PICKUP } else { "" };
             let taken = phone.send(method, &path, &headers, body);
             let free = phone.send(method, &unknown, &headers, body);
-            assert_eq!(shape(&taken, "-"), shape(&free, "-"), "{method}");
-            assert_eq!(taken.status, status, "{method}");
+            let answers = format!(
+                "{method} answered {} {:?} for a taken address and {} {:?} for a free one",
+                taken.status, taken.text, free.status, free.text
+            );
+            assert_eq!(shape(&taken, "-"), shape(&free, "-"), "{answers}");
+            assert_eq!(taken.status, status, "{answers}");
         }
         let listing = phone.send("PROPFIND", PRIVATE, &[("Depth", "1")], "");
         assert!(!listing.text.contains(".ics"), "{}", listing.text);

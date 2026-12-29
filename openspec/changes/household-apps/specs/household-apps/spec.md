@@ -40,10 +40,11 @@ Tables SHALL let the owner publish one named launcher entry with a built-in icon
 
 #### Scenario: Missing operation scope
 - **WHEN** a caller can see the table but lacks the required token scope
-- **THEN** REST returns 403 urn:stube:problem:forbidden and MCP omits the tool and returns JSON-RPC -32602 for an attempted call without dispatch
+- **THEN** REST returns 403 urn:stube:problem:forbidden and MCP omits the tool from discovery
+- **AND** calling an approved tool directly without its operation scope returns HTTP 403 urn:stube:problem:forbidden with a WWW-Authenticate insufficient_scope challenge naming the missing scope, without dispatch
 
 #### Scenario: Validate a publication
-- **WHEN** the owner submits a blank name, more than 80 characters after trimming or an unsupported icon
+- **WHEN** the owner submits a blank name, a trimmed name containing control characters or more than 80 characters, or an unsupported icon
 - **THEN** both transports return 400 urn:stube:problem:validation and create nothing
 
 #### Scenario: Race to publish one table

@@ -1,11 +1,12 @@
 //! Every event as the `.ics` file that was saved. A household gets those of its shared
 //! calendar and of the added ones that everyone sees, and a person those in their private
 //! calendar and in the ones that they added.
-use crate::{ADDED, COLLECTIONS, Calendar, added::Row, database_error};
+use crate::{ADDED, COLLECTIONS, Calendar, database_error};
 use futures_util::TryStreamExt as _;
 use serde_json::json;
 use stube_sdk::{
     AccountId, BoxFuture, HouseholdTx, ModuleCtx, Problem, TxScope,
+    collections::added::Row,
     db::sqlx,
     exports::{ExportFormat, ExportSink, ExportTarget, Exporter},
 };

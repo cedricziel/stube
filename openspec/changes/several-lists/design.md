@@ -38,7 +38,8 @@ keeps its 80 characters of today, a book name has 60 as a calendar has.
 Three modules would hold the same code. The smallest pieces that end this:
 
 1. **`stube_sdk::collections::Added`**: Calendar's `added.rs` with the type, opening,
-   creating, renaming, the limit, deleting, restoring, leaving and the rule for names. It
+   creating, renaming, the limit, deleting, restoring and leaving. The rule for names
+   follows with its second user, because its words name what the module holds. It
    decides who reads private data, so a fix must reach all three. It names table and type as
    `Collections` does and knows no colour: Calendar keeps its colour column to itself. It is a
    library over `ctx.authz()` and a transaction. It adds no service, and a component compiles

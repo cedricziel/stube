@@ -1,11 +1,5 @@
 //! The calendars that a person can read.
-use crate::{
-    Store,
-    added::{Added, Row},
-    api::parameter,
-    database_error,
-    fields::invalid,
-};
+use crate::{Store, api::parameter, database_error, fields::invalid};
 use axum::{
     Json,
     extract::{Query, State, rejection::QueryRejection},
@@ -17,7 +11,10 @@ use serde_json::{Value, json};
 use stube_sdk::{
     CoreProblem, GlobalId, ModuleCtx, Principal, Problem, RouteSpec,
     authz::ObjectRef,
-    collections::Collections,
+    collections::{
+        Collections,
+        added::{Added, Row},
+    },
     db::sqlx,
     http::HouseholdPrincipal,
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec},
@@ -41,11 +38,7 @@ const DELETED: &str = "True for only the calendars that the caller deleted in th
 pub(crate) const COLLECTIONS: Collections =
     Collections::new("calendar", "calendar", "default_calendars");
 /// The calendars that people add.
-pub(crate) const ADDED: Added = Added {
-    module: "calendar",
-    name: "added",
-    table: "calendars",
-};
+pub(crate) const ADDED: Added = Added::new("calendar", "added", "calendars");
 
 /// A calendar that the caller may use. [`Store::open`] checked it.
 #[derive(Debug, Clone, Copy)]
@@ -106,7 +99,7 @@ impl Place {
 
     fn type_name(self) -> &'static str {
         match self.kind {
-            CalendarKind::Added => ADDED.name,
+            CalendarKind::Added => ADDED.name(),
             _ => "calendar",
         }
     }

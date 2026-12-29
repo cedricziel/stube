@@ -1,5 +1,4 @@
 //! A shared calendar in each participating household, and a private one for each member.
-mod added;
 mod api;
 mod calendars;
 mod dav;
@@ -23,7 +22,7 @@ use std::sync::{Arc, OnceLock};
 use stube_ical::{Resource, Span};
 use stube_sdk::{
     Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
-    PrincipalKind, Problem, TxScope, db::sqlx, mcp::CallConfirmation,
+    PrincipalKind, Problem, TxScope, collections::added::Row, db::sqlx, mcp::CallConfirmation,
 };
 use uuid::Uuid;
 
@@ -37,7 +36,7 @@ pub struct Calendar(Arc<OnceLock<ModuleCtx>>, import::Slots);
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
-            .contract("^1.41")
+            .contract("^1.42")
             .default_enabled(false)
             .protocols(&["caldav"])
             .capabilities(&[
@@ -203,7 +202,7 @@ pub struct Store {
     /// when a request is only about deleted calendars.
     own: Option<Uuid>,
     /// Those that a person added, the oldest first.
-    added: Vec<added::Row>,
+    added: Vec<Row>,
     caller: Uuid,
     read: bool,
     write: bool,

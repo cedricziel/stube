@@ -285,4 +285,31 @@ describe("Answers that come late in an app window", () => {
     await settle();
     expect(focused()).toBe(root.querySelector("h1"));
   });
+
+  it.each([
+    ["the_album_somebody_came_from", albumPath(album(2).id), `[data-album-id="${album(2).id}"]`],
+    ["the_heading_of_a_list_opened_directly", "/albums", "[data-albums-heading]"],
+  ])("a_list_that_loads_on_the_second_try_puts_the_focus_on_%s", async (_, path, target) => {
+    const { root, button, focused, ctx } = start(path, {
+      detail: () => json(detailOf(2)),
+      albums: (_url, count) => (count === 1 ? new Response("{}", { status: 500 }) : pageOf([album(1), album(2)])),
+    });
+    if (path !== "/albums") {
+      await waitFor(() => {
+        expect(root.querySelector("h1")?.textContent).toBe("Album 2");
+      });
+      ctx.navigate("/albums");
+    }
+    await button("Try again");
+    await settle();
+    (await button("Try again")).focus();
+
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => {
+      expect(root.querySelectorAll("[data-album-id]")).toHaveLength(2);
+    });
+    await settle();
+    expect(focused()).toBe(root.querySelector(target));
+  });
 });

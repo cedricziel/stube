@@ -65,7 +65,7 @@ const isPathConstant = ({ defs }: Scope.Variable): boolean =>
 
 /**
  * API requests go through the generated client, whose types follow the server (client-architecture
- * design D17). `eslint-suppressions.json` counts the hand-written paths left; it may only shrink.
+ * design D17). There are no exceptions but those with a reason on their line.
  */
 export const generatedClient: Rule.RuleModule = {
   meta: {
