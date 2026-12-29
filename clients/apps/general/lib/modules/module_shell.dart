@@ -1163,6 +1163,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           musicObjectPath(item.id) == '/${kind.toLowerCase()}/${item.id}') {
         return 'Music · $kind';
       }
+      if (item.type_ == 'contacts/card' &&
+          _hostsContacts &&
+          contactPath(item.id) != null) {
+        // The server's words end with the address book, Private or Household.
+        return ['Contacts', ?item.subtitle].join(' · ');
+      }
       return null;
     }
 
@@ -1197,6 +1203,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               // The bundle reads the item anew and says when it can't.
               navigator.pop();
               unawaited(_showWebRoute('music', musicObjectPath(item.id)!));
+              return true;
+            case 'contacts':
+              navigator.pop();
+              unawaited(_showWebRoute('contacts', contactPath(item.id)!));
               return true;
             default:
               final error = await _filesLinkOpener(
@@ -1552,18 +1562,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _nativeMountFor(_tasksId).openRoute(path);
   }
 
-  bool get _hostsMusic =>
+  bool _hostsWeb(String id) =>
       widget.loadHostPage != null &&
       moduleDestinations(_modules.value ?? const <ModuleItem>[])
-          .any((m) => m.id == 'music');
+          .any((m) => m.id == id);
+
+  bool get _hostsMusic => _hostsWeb('music');
 
   String? _musicPath(String text) =>
       _hostsMusic ? musicTrackPath(text, widget.session.server.origin) : null;
 
-  bool get _hostsFiles =>
-      widget.loadHostPage != null &&
-      moduleDestinations(_modules.value ?? const <ModuleItem>[])
-          .any((m) => m.id == _filesId);
+  bool get _hostsContacts => _hostsWeb('contacts');
+
+  bool get _hostsFiles => _hostsWeb(_filesId);
 
   /// Opens the shared text on the Open a link screen, for the person to check and open. It waits
   /// for the first list of modules, and is dropped, never kept, when the account is being
@@ -2054,7 +2065,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final searchable = [
       if (hostsFiles) 'Files',
       if (_hostsPhotos) 'Photos',
+      if (_hostsMusic) 'Music',
       if (_hostsTasks) 'Tasks',
+      if (_hostsContacts) 'Contacts',
     ];
     final hasAppAddress = modules.any(
       (m) => moduleAppUrl(widget.session.server.origin, m.id) != null,

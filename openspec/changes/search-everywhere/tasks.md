@@ -32,8 +32,8 @@ Two stacked pull requests: the server, then the web and the guide. Scope `contac
 
 About 200 lines. Scope `ui`. Requires: search-everywhere group 3 ("Find a contact").
 
-- [ ] 4.1 Open a contact inside Hub, and name Contacts among the places that are searched; prove with `photos_tab_test.dart` `search_opens_a_contact`, `search_contact_denied_on_open`, `search_refresh_denied_drops_contacts` and `search_names_contacts_only_when_the_household_has_it`.
-- [ ] 4.2 Update the Hub guide with a picture from synthetic data.
+- [x] 4.1 Open a contact inside Hub, and name Contacts among the places that are searched; prove with `photos_tab_test.dart` `search_opens_a_contact`, `search_contact_denied_on_open`, `search_refresh_denied_drops_contacts` and `search_names_contacts_only_when_the_household_has_it`.
+- [x] 4.2 Update the Hub guide with a picture from synthetic data.
 
 ## 5. Find an event
 

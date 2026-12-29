@@ -50,10 +50,22 @@ The launcher on the web (**Ctrl+K** or **Command+K**) and **Search household** i
 | Photos and albums | Name, description, month, place and camera of a photo; title and description of an album |
 | Music | Name of a track, album or artist; also the genre and year |
 | Tasks and chores | Title of a list, a task or a chore |
+| Contacts | Name, nickname, company, job title, phone number, email or postal address, and note. See [Find a contact](household-contacts.md) |
 
-Calendar events and contacts are not found yet. Look for them in **Calendar** and **Contacts**.
+Calendar events are not found yet. Look for them in **Calendar**.
 
 You find only what you can open yourself.
+
+## Find a phone number in Hub
+
+1. On **Home**, tap **Search**. It is also under **Settings → Search household**.
+2. Enter a name, a company or a word from the note, such as `dentist`, and tap the magnifying glass.
+3. Check the line under the name. It says **Private** when only you can see the contact, and **Household** when the others can see it too.
+4. Tap the contact to open it in Contacts.
+
+<img src="images/general-modules/search.png" alt="Search household with two contacts, one marked Household and one Private, and a file (real widgets, synthetic data)" width="393">
+
+If you find no contacts, open **Contacts** once. If it says **Sign in again**, do that and repeat the search. Results of an app that is turned off for your household do not appear.
 
 ## Find a trip in Files and Photos
 
@@ -395,10 +407,10 @@ Look for both `/oauth/app-callback/general` and `/app/*` under Hub’s entry in 
 
 ## Regenerate the sample renders
 
-From `clients/apps/general/`. Text is drawn with the app's bundled Atkinson Hyperlegible; the committed images are older and used Arial. Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
+From `clients/apps/general/`. Text is drawn with the app's bundled Atkinson Hyperlegible; the committed images are older and used Arial. Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, or 393 × 400 for the search, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
 
 ```sh
-for screen in files-page modules upload-progress; do
+for screen in files-page modules search upload-progress; do
   GENERAL_SCREEN_EXPORT_DIR=../../../docs/images/general-modules \
     flutter test test/screen_export_test.dart --dart-define=GENERAL_SCREEN=$screen
 done

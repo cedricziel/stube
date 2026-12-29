@@ -563,8 +563,8 @@ void main() {
     });
     tearDown(() => assets = null);
 
-    Future<void> readyFiles(WidgetTester tester) async {
-      platform.page.post(
+    Future<void> ready(WidgetTester tester, HostController page) async {
+      page.post(
         bridgeChannelName,
         jsonEncode({
           'id': 1,
@@ -572,7 +572,7 @@ void main() {
           'args': {'accountId': subject, 'householdId': homeId},
         }),
       );
-      platform.page.post(
+      page.post(
         bridgeChannelName,
         jsonEncode({
           'id': 2,
@@ -582,6 +582,9 @@ void main() {
       );
       await idle(tester);
     }
+
+    Future<void> readyFiles(WidgetTester tester) =>
+        ready(tester, platform.page);
 
     final trip = [
       for (final (key, type, title, icon) in [
@@ -685,22 +688,25 @@ void main() {
         'stube:music:$kind:0190aa00-0000-7000-8000-000000000009';
     const unopenable = "Some results can't be opened in Hub.";
 
-    void enableMusic({bool authorized = true}) {
-      households.modules[homeId]!.add(
-        navModule('music', 'Music', icon: 'music'),
-      );
+    void enableWeb(
+      String id,
+      String name,
+      String icon, {
+      bool authorized = true,
+    }) {
+      households.modules[homeId]!.add(navModule(id, name, icon: icon));
       households.extraManifestModules.add({
-        'id': 'music',
+        'id': id,
         'version': '0.1.0',
         'authorized': authorized,
         'surface': {
-          'nav': {'name': 'Music', 'icon': 'music'},
-          'routes': ['/music', '/music/album/{id}'],
+          'nav': {'name': name, 'icon': icon},
+          'routes': ['/$id'],
           'open_with': <Object>[],
           'share_targets': <Object>[],
         },
         'bundle': {
-          'entry': '/ui/modules/music/index.js',
+          'entry': '/ui/modules/$id/index.js',
           'css': <String>[],
           'contract': '^1.3',
           'runtime': 'shared',
@@ -711,6 +717,11 @@ void main() {
         'content_reads': <String>[],
       });
     }
+
+    void enableMusic({bool authorized = true}) =>
+        enableWeb('music', 'Music', 'music', authorized: authorized);
+    void enableContacts({bool authorized = true}) =>
+        enableWeb('contacts', 'Contacts', 'user', authorized: authorized);
 
     Future<void> findHits(WidgetTester tester, List<Object> hits) async {
       server.tripHits = hits;
@@ -808,6 +819,71 @@ void main() {
       expect(find.text(unopenable), findsNothing);
       expect(find.text('No matches'), findsNothing);
     });
+
+    const card = 'stube:contacts:card:0190aa00-0000-7000-8000-000000000011';
+    final contact = {
+      ...hit(card, 'contacts/card', 'Ada Example'),
+      'deep_link': '/contacts/contact/$card',
+      'subtitle': 'Dental Practice · Private',
+    };
+
+    testWidgets('search_opens_a_contact', (tester) async {
+      enableContacts();
+      await findHits(tester, [contact]);
+      expect(find.text(unopenable), findsNothing);
+      // The book is in words, for a person who shares the screen.
+      expect(find.text('Contacts · Dental Practice · Private'), findsOneWidget);
+      await tester.tap(find.text('Ada Example'));
+      await turnPage(tester);
+      final page = platform.controllers.cast<HostController>().singleWhere(
+        (host) => host.pages.last.html.contains('/ui/modules/contacts/'),
+      );
+      await ready(tester, page);
+      expect(page.scripts.join(), contains('/contact/$card'));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('search_contact_denied_on_open', (tester) async {
+      enableContacts(authorized: false);
+      await findHits(tester, [contact]);
+      await tester.tap(find.text('Ada Example'));
+      await turnPage(tester);
+      expect(find.text('No access to Contacts'), findsOneWidget);
+      expect(find.text('Ada Example'), findsNothing);
+    });
+
+    testWidgets('search_refresh_denied_drops_contacts', (tester) async {
+      enableContacts();
+      await findHits(tester, [contact]);
+      expect(find.text('Ada Example'), findsOneWidget);
+      server.denySearch = true;
+      await tester.tap(find.byTooltip('Search'));
+      await idle(tester);
+      expect(find.text('Ada Example'), findsNothing);
+      expect(find.textContaining('Private'), findsNothing);
+      expect(find.text('No matches'), findsNothing);
+    });
+
+    testWidgets('search_opens_no_contact_without_the_app', (tester) async {
+      await findHits(tester, [contact]);
+      expect(find.text('Ada Example'), findsNothing);
+      expect(find.text(unopenable), findsOneWidget);
+    });
+
+    for (final has in [true, false]) {
+      testWidgets(
+        'search_names_contacts_only_when_the_household_has_it: $has',
+        (tester) async {
+          if (has) enableContacts();
+          await open(tester);
+          await openSettings(tester);
+          expect(
+            find.text(has ? 'Files, Photos and Contacts' : 'Files and Photos'),
+            findsOneWidget,
+          );
+        },
+      );
+    }
 
     testWidgets('search_says_when_results_cannot_be_opened', (tester) async {
       await findHits(tester, [

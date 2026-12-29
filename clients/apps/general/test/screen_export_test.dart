@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_module/module_web_view.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -20,7 +22,7 @@ import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/webview_platform.dart';
 
-const _screens = {'files-page', 'modules', 'upload-progress'};
+const _screens = {'files-page', 'modules', 'search', 'upload-progress'};
 const _size = Size(393, 852);
 const _pixelRatio = 3.0;
 const _key = ValueKey('general-screen-capture');
@@ -48,7 +50,10 @@ void main() {
     final phone = await real(tester, Phone.create);
     addTearDown(() => real(tester, phone.dispose));
     final upload = screen == 'upload-progress';
-    final hosted = upload || screen == 'modules';
+    final search = screen == 'search';
+    final hosted = upload || search || screen == 'modules';
+    // Three results need no whole phone.
+    final size = search ? const Size(393, 400) : _size;
     // The upload capture runs the real Files host over a fake web view, so the tray shows the
     // rows the page's own `ctx.progress` messages put there.
     final platform = HostWebViewPlatform();
@@ -58,6 +63,7 @@ void main() {
       navModule('files', 'Files', icon: 'folder'),
       navModule('photos', 'Photos', icon: 'photos'),
       navModule('music', 'Music', icon: 'music'),
+      if (search) navModule('contacts', 'Contacts', icon: 'user'),
     ];
     final signedIn = hosted
         ? await real(tester, () => signInTo(phone, household.client))
@@ -72,7 +78,7 @@ void main() {
         module('music', name: 'Music', icon: 'music'),
         module('backups', nav: false),
       ];
-    tester.view.physicalSize = _size * _pixelRatio;
+    tester.view.physicalSize = size * _pixelRatio;
     tester.view.devicePixelRatio = _pixelRatio;
     tester.platformDispatcher.textScaleFactorTestValue = 1;
     addTearDown(tester.view.reset);
@@ -91,7 +97,11 @@ void main() {
           home: ModuleShell(
             session: session,
             sessions: hosted ? signedIn!.sessions : phone.sessions(),
-            httpClient: hosted ? household.client : list.client,
+            httpClient: search
+                ? _finding(household.client)
+                : hosted
+                ? household.client
+                : list.client,
             loadHostPage: hosted ? () async => _hostPage() : null,
             webSession: WebSessionCleanup(FakeCookieStore()),
             onSignInAgain: () {},
@@ -101,7 +111,8 @@ void main() {
         ),
       ),
     );
-    if (hosted) {
+    // The search is Hub's own screen, so no page of an app has to be ready.
+    if (hosted && !search) {
       await settle(
         tester,
         done: () =>
@@ -150,10 +161,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Open in Hub'), findsOneWidget);
     }
+    if (search) {
+      await tester.ensureVisible(find.text('Search'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Search'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'dentist');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      expect(find.text('Contacts · Dental Practice · Household'), findsOne);
+    }
     expect(find.byType(StubeLoading), findsNothing);
     if (upload) expect(find.byType(StubeProgressTray), findsOneWidget);
     expect(tester.takeException(), isNull);
-    expect(tester.getSize(find.byKey(_key)), _size);
+    expect(tester.getSize(find.byKey(_key)), size);
 
     final directory = Directory(output!);
     await tester.runAsync(() => directory.create(recursive: true));
@@ -172,6 +195,56 @@ void main() {
     image.dispose();
   }, skip: output == null || screen.isEmpty);
 }
+
+/// [server] with an answer to every search. All of it is made up.
+http.Client _finding(http.Client server) => MockClient((request) async {
+  if (request.url.path != '/api/v1/search') {
+    final sent = http.Request(request.method, request.url)
+      ..headers.addAll(request.headers)
+      ..bodyBytes = request.bodyBytes;
+    return http.Response.fromStream(await server.send(sent));
+  }
+  Map<String, Object?> hit(String id, String title, [String? subtitle]) {
+    final [_, module, kind, _] = id.split(':');
+    return {
+      'id': id,
+      'type': '$module/$kind',
+      'title': title,
+      'subtitle': ?subtitle,
+      'deep_link': '/$module/$kind/$id',
+      'score': 1.0,
+      'icon': 'file',
+      'snippet': '',
+      'updated_at': '2026-01-01T00:00:00Z',
+    };
+  }
+
+  const uuid = '0190aa00-0000-7000-8000-00000000000';
+  return http.Response.bytes(
+    utf8.encode(
+      jsonEncode({
+        'facets': <Object>[],
+        'facets_exact': true,
+        'items': [
+          hit(
+            'stube:contacts:card:${uuid}1',
+            'Dr. Robin Example',
+            'Dental Practice · Household',
+          ),
+          hit(
+            'stube:contacts:card:${uuid}2',
+            'Kim Sample',
+            '+1 202 555 0177 · Private',
+          ),
+          hit('stube:files:file:${uuid}3', 'Dentist bill 2026.pdf'),
+        ],
+      }),
+    ),
+    200,
+    headers: {'content-type': 'application/json'},
+    request: request,
+  );
+});
 
 HostPageAssets _hostPage() {
   const folder = '../../packages/stube_module/assets/host';
