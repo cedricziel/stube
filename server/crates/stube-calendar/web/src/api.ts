@@ -4,7 +4,6 @@ import { clientOf, limited, local, type Schemas } from "./client.ts";
 import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
 
-export const base = "/api/calendar/v1/events";
 const EVENT = "stube:calendar:event:";
 /** The route while the form or an import is open, so that Back has a step to close it. */
 export const FORM = "/form";
@@ -174,10 +173,6 @@ export interface Opened {
   /** How many days of it were changed one by one. */
   changed: number;
 }
-
-/** Where a request about an event goes, or about the day of it that is open. */
-export const path = ({ id }: Pick<Opened, "id">) =>
-  base + "/" + id.slice(EVENT.length);
 
 type Asked = Pick<
   Opened,
