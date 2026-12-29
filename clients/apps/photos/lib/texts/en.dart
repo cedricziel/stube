@@ -126,6 +126,17 @@ class EnglishPhotosTexts extends PhotosTexts {
   String get accountLooksAlike =>
       'This account looks like another saved account and cannot be distinguished.';
   @override
+  String accountOn(String who, String server, String? email) =>
+      '$who${email == null ? '' : ' ($email)'} on $server';
+  @override
+  String get accountUnavailable => "This account isn't available right now.";
+  @override
+  String get backup => 'Backup';
+  @override
+  String get imports => 'Imports';
+  @override
+  String get removeUnfinishedImports => 'Remove unfinished imports';
+  @override
   String get signInAgainForLibrary => 'Sign in again to view your library';
   @override
   String get signInAgainForBackup => 'Sign in again to carry on backing up';

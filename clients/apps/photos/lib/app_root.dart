@@ -219,10 +219,13 @@ class _SignIn extends _Page {
 }
 
 class _SignedIn extends _Page {
-  const _SignedIn(this.session, [this.notice, this.accountChoices = const []]);
+  const _SignedIn(this.session, this.notice, this.accountChoices);
 
   final AccountSession session;
-  final List<SignedInAccountChoice> accountChoices;
+
+  /// The other saved accounts, worded when they are shown: the language of the account can
+  /// arrive after this page.
+  final List<SignedInAccountChoice> Function(PhotosTexts texts) accountChoices;
 
   /// Said quietly under the greeting, for example that the choice could not be saved.
   final String? notice;
@@ -2595,22 +2598,32 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     return null;
   }
 
-  _SignedIn _signedIn(AccountSession session, {String? notice}) => _SignedIn(
-    session,
-    notice,
-    _switchChoices(
+  _SignedIn _signedIn(AccountSession session, {String? notice}) {
+    final sessions = _restoredSessions;
+    final unavailable = _unavailableAccounts;
+    final signedOut = _signedOutAccounts;
+    final suppressed = _suppressedAccounts;
+    return _SignedIn(
       session,
-      _restoredSessions,
-      _unavailableAccounts,
-      _signedOutAccounts,
-    ),
-  );
+      notice,
+      (texts) => _switchChoices(
+        session,
+        sessions,
+        unavailable,
+        signedOut,
+        suppressed,
+        texts,
+      ),
+    );
+  }
 
   List<SignedInAccountChoice> _switchChoices(
     AccountSession current,
     List<AccountSession> sessions,
     List<UnavailableAccount> unavailable,
     List<AccountRecord> signedOut,
+    Set<String> suppressed,
+    PhotosTexts texts,
   ) {
     final currentKey = current.record.accountKey;
     AccountRecord? restoredCurrent;
@@ -2640,11 +2653,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final records = <(AccountRecord, AccountSession?)>[
       (restoredCurrent ?? current.record, current),
       for (final session in sessions)
-        if (!_suppressedAccounts.contains(session.record.accountKey) &&
+        if (!suppressed.contains(session.record.accountKey) &&
             seen.add(session.record.accountKey))
           (session.record, session),
       for (final account in unavailable)
-        if (!_suppressedAccounts.contains(account.record.accountKey) &&
+        if (!suppressed.contains(account.record.accountKey) &&
             seen.add(account.record.accountKey))
           (account.record, null),
     ];
@@ -2665,8 +2678,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             origin: entry.origin,
           ),
       ],
-      compose: (name, origin, email) =>
-          '$name${email == null ? '' : ' ($email)'} on $origin',
+      unnamed: texts.unnamedAccount,
+      compose: texts.accountOn,
     );
 
     return [
@@ -2675,9 +2688,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           accountKey: entries[i].record.accountKey,
           label: labels[i].label,
           explanation: entries[i].session == null
-              ? "This account isn't available right now."
+              ? texts.accountUnavailable
               : labels[i].ambiguous
-              ? 'This account looks like another saved account and cannot be distinguished.'
+              ? texts.accountLooksAlike
               : null,
           onSelected: entries[i].session == null || labels[i].ambiguous
               ? null
@@ -2685,6 +2698,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                   _switchAccount(
                     entries[i].session!,
                     accountLabelKey(labels[i].label),
+                    texts,
                   ),
                 ),
         ),
@@ -2795,6 +2809,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   Future<void> _switchAccount(
     AccountSession selected,
     String selectedLabelKey,
+    PhotosTexts texts,
   ) async {
     if (_saving || _checking || _page is! _SignedIn) {
       return;
@@ -2917,6 +2932,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         sessions,
         unavailable,
         signedOut,
+        _suppressedAccounts,
+        texts,
       )) {
         if (choice.accountKey == selected.record.accountKey) {
           freshChoice = choice;
@@ -4355,7 +4372,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           now: widget.now ?? DateTime.now,
           onSignOut: _signOut,
           notice: notice,
-          accountChoices: accountChoices,
+          accountChoices: accountChoices(PhotosTexts.of(context)),
           busy: _saving,
           libraryContentBuilder:
               widget.libraryContentBuilder ?? _buildLibraryContent,

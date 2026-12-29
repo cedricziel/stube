@@ -620,11 +620,12 @@ class _SignedInScreenState extends State<SignedInScreen> {
       return;
     }
     final navigator = Navigator.of(screenContext);
-    final localizations = MaterialLocalizations.of(screenContext);
+    final localizations = StubeTranslated.materialOf(screenContext);
     late final ModalBottomSheetRoute<void> route;
     route = ModalBottomSheetRoute<void>(
-      builder: (sheetContext) =>
-          _accountPickerSheet(sheetContext, capturedSession, route),
+      builder: (sheetContext) => StubeTranslated(
+        child: _accountPickerSheet(sheetContext, capturedSession, route),
+      ),
       capturedThemes: InheritedTheme.capture(
         from: screenContext,
         to: navigator.context,
@@ -665,6 +666,8 @@ class _SignedInScreenState extends State<SignedInScreen> {
   ) {
     if (!_isCurrentSession(capturedSession)) return const SizedBox.shrink();
     final tokens = Theme.of(sheetContext).extension<StubeTokens>()!;
+    final says = PhotosTexts.of(sheetContext);
+    final shared = StubeTexts.of(sheetContext);
     final topInset = MediaQuery.viewPaddingOf(sheetContext).top;
     final bottomInset = MediaQuery.viewPaddingOf(sheetContext).bottom;
     return KeyedSubtree(
@@ -711,7 +714,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                         : () =>
                               _backupFromAccountPicker(capturedSession, route),
                     style: touchTarget(),
-                    child: const Text('Backup'),
+                    child: Text(says.backup),
                   ),
                 if (widget.onImports != null)
                   if (widget.importsOffered?.call(capturedSession)
@@ -728,7 +731,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                                       route,
                                     ),
                               style: touchTarget(),
-                              child: const Text('Imports'),
+                              child: Text(says.imports),
                             ),
                     ),
                 if (widget.onRecoverImports != null)
@@ -746,7 +749,10 @@ class _SignedInScreenState extends State<SignedInScreen> {
                                       route,
                                     ),
                               style: touchTarget(),
-                              child: const Text('Remove unfinished imports'),
+                              child: Text(
+                                says.removeUnfinishedImports,
+                                textAlign: TextAlign.center,
+                              ),
                             ),
                     ),
                 if (onSignOut != null)
@@ -756,11 +762,11 @@ class _SignedInScreenState extends State<SignedInScreen> {
                         : () =>
                               _signOutFromAccountPicker(capturedSession, route),
                     style: touchTarget(),
-                    child: const Text('Sign out'),
+                    child: Text(shared.signOut),
                   ),
                 TextButton(
                   onPressed: () => _closeAccountPicker(route),
-                  child: const Text('Cancel'),
+                  child: Text(shared.cancel),
                 ),
               ],
             ),

@@ -123,6 +123,17 @@ class GermanPhotosTexts extends PhotosTexts {
   String get accountLooksAlike =>
       'Dieses Konto sieht genauso aus wie ein anderes gespeichertes Konto und lässt sich nicht unterscheiden.';
   @override
+  String accountOn(String who, String server, String? email) =>
+      '$who${email == null ? '' : ' ($email)'} auf $server';
+  @override
+  String get accountUnavailable => 'Dieses Konto ist gerade nicht verfügbar.';
+  @override
+  String get backup => 'Backup';
+  @override
+  String get imports => 'Importe';
+  @override
+  String get removeUnfinishedImports => 'Unfertige Importe entfernen';
+  @override
   String get signInAgainForLibrary =>
       'Melde dich wieder an, um deine Fotos zu sehen';
   @override
