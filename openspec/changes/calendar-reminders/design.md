@@ -31,9 +31,10 @@ allows 0 to 40,320 (four weeks). An event of whole days starts at midnight of it
 A whole day has no time zone, so 9:00 is by the clock of the device. When the clocks change
 that night, a device may ring an hour off. The trial records what Apple's apps do.
 
-Other lines of a new alarm are `ACTION:DISPLAY`, the `DESCRIPTION` that the RFC asks for, and a
-`UID` (RFC 9074). The description is the fixed word "Reminder" and not the title, so a new title
-never leaves an old one in the alarm.
+Other lines of a new alarm are `ACTION:DISPLAY` and the `DESCRIPTION` that the RFC asks for. It
+is the fixed word "Reminder" and not the title, so a new title never leaves an old one in the
+alarm. An alarm gets no `UID`: RFC 9074 leaves it optional, and the copy of one day would repeat
+the one of the series.
 
 ### 3. What another app set is shown and kept
 
@@ -145,7 +146,7 @@ Calendar is the only user at first, so the answer has two values and no more.
 | --- | --- |
 | `calendar_create_event` | `reminders` is not empty |
 | `calendar_update_event` | an entry is new or gets another time |
-| `calendar_put_event` | the text has an alarm that rings and that the stored event does not have byte for byte |
+| `calendar_put_event` | the series or a single day in the text has an alarm that rings and that the same part of the stored event does not have byte for byte |
 
 "Others have the calendar" is Household, and every other calendar that someone else can see.
 When a call names a reminder and the calendar or event is unknown, not visible to the caller or

@@ -6,10 +6,11 @@ and passes every applicable required CI check.
 
 ## 1. Read and write reminders in the file
 
-About 350 lines, in `stube-ical`. No visible change.
+About 350 lines, in `stube-ical`. The only visible change: `has_reminder` is
+false for an event that has nothing but `ACTION:NONE`.
 
-- [ ] 1.1 Start with `reads_the_reminders_of_common_apps`: relative, whole-day, fixed-time, end-related, repeated, email and `ACTION:NONE` alarms, over synthetic samples.
-- [ ] 1.2 Start with `keeps_other_alarms_byte_for_byte`, `changes_only_the_trigger`, `one_day_gets_its_own_reminders`, `refuses_two_at_one_time` and `never_reads_past_the_limits`.
+- [x] 1.1 Start with `reads_the_reminders_of_common_apps`: relative, whole-day, fixed-time, end-related, repeated, email and `ACTION:NONE` alarms, over synthetic samples.
+- [x] 1.2 Start with `keeps_other_alarms_byte_for_byte`, `changes_only_the_trigger`, `one_day_gets_its_own_reminders`, `refuses_two_at_one_time` and `never_reads_past_the_limits`.
 
 ## 2. A tool can always ask for one call
 
@@ -27,7 +28,7 @@ About 450 lines. An assistant or an app sets a reminder that a phone rings for.
 - [ ] 3.1 Start with `reminders_through_rest_and_mcp_are_the_same`, `a_change_without_reminders_keeps_them` and `a_stale_revision_changes_no_reminder`.
 - [ ] 3.2 Start with the denied cases: `can_see_cannot_set_a_reminder`, `guest_and_outsider_cannot_set_a_reminder` and `reminders_reach_no_log_audit_or_activity`.
 - [ ] 3.3 Start with `the_question_names_a_reminder_for_others`, `a_new_event_with_a_reminder_for_others_asks`, `a_new_event_with_a_reminder_only_for_me_does_not_ask`, `a_new_event_without_a_reminder_does_not_ask` and `an_unknown_calendar_asks_like_a_foreign_one`.
-- [ ] 3.4 Start with `the_standing_choice_never_covers_a_reminder_for_others` for all three tools, `another_time_asks`, `removing_or_keeping_a_reminder_does_not_ask`, `an_event_that_cannot_be_read_asks`, `an_event_as_text_with_a_new_alarm_asks`, `an_app_that_cannot_ask_stores_no_reminder` and `the_move_names_the_reminder`. Say in the guide that this question always comes. Run `make api-client`.
+- [ ] 3.4 Start with `the_standing_choice_never_covers_a_reminder_for_others` for all three tools, `another_time_asks`, `removing_or_keeping_a_reminder_does_not_ask`, `an_event_that_cannot_be_read_asks`, `an_event_as_text_with_a_new_alarm_asks`, `an_alarm_of_one_day_on_another_day_or_the_series_asks`, `an_app_that_cannot_ask_stores_no_reminder` and `the_move_names_the_reminder`. Say in the guide that this question always comes. Run `make api-client`.
 
 ## 4. Reminder in the form
 

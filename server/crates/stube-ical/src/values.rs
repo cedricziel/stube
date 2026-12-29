@@ -42,8 +42,8 @@ pub(crate) fn point(line: &Line<'_>) -> Option<Point> {
 }
 
 /// A length as in `P1DT2H30M`: days by the calendar, and the rest by the clock.
-pub(crate) fn length(line: &Line<'_>) -> Option<(i64, SignedDuration)> {
-    let value = line.value()?.trim().to_ascii_uppercase();
+pub(crate) fn length(text: &str) -> Option<(i64, SignedDuration)> {
+    let value = text.trim().to_ascii_uppercase();
     let mut rest = value
         .strip_prefix('+')
         .unwrap_or(&value)

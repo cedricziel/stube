@@ -1,5 +1,5 @@
 //! An event as a person fills it in, and the lines that say the same (RFC 5545).
-use crate::zones::Clock;
+use crate::{WantedReminder, alarms, zones::Clock};
 use calcard_next::common::timezone::Tz;
 use jiff::{
     SignedDuration, Timestamp,
@@ -160,8 +160,20 @@ pub(crate) const fn fault(field: &'static str, detail: &'static str) -> Fault {
 ///
 /// # Errors
 /// Names each field that cannot be stored.
-pub fn create(uid: &str, now: Timestamp, fields: &Fields) -> Result<String, Vec<Fault>> {
+pub fn create(
+    uid: &str,
+    now: Timestamp,
+    fields: &Fields,
+    reminders: &[WantedReminder],
+) -> Result<String, Vec<Fault>> {
     let mut faults = check_texts(fields);
+    let alarms = match alarms::edit(&[], reminders, &fields.start, &fields.start) {
+        Ok(edits) => edits.new,
+        Err(wrong) => {
+            faults.extend(wrong);
+            String::new()
+        }
+    };
     if let Point::Time(_, None) = &fields.start {
         faults.push(UNKNOWN_ZONE);
     }
@@ -220,7 +232,7 @@ pub fn create(uid: &str, now: Timestamp, fields: &Fields) -> Result<String, Vec<
     );
     let lines: String = lines.iter().map(|line| fold(line)).collect();
     Ok(format!(
-        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Stube//Calendar//EN\r\n{zones}BEGIN:VEVENT\r\n{lines}END:VEVENT\r\nEND:VCALENDAR\r\n"
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Stube//Calendar//EN\r\n{zones}BEGIN:VEVENT\r\n{lines}{alarms}END:VEVENT\r\nEND:VCALENDAR\r\n"
     ))
 }
 
