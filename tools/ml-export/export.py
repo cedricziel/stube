@@ -114,9 +114,9 @@ def export_tower(torch, model, method, example, path, input_names):
     )
 
 
-def export_clip(work, output):
+def load_clip(work):
+    """The pinned CLIP checkpoint, its image transform and the folder of its files."""
     import open_clip
-    import torch
 
     source = SOURCES["clip"]
     snapshot = work / "clip"
@@ -135,13 +135,19 @@ def export_clip(work, output):
         "hf_model_name": str(config_snapshot),
         "hf_model_pretrained": False,
     }
-    model, _, _ = open_clip.create_model_and_transforms(
+    model, _, transform = open_clip.create_model_and_transforms(
         "xlm-roberta-base-ViT-B-32",
         pretrained=str(snapshot / "open_clip_pytorch_model.bin"),
         device="cpu",
         text_cfg=hf_text_config,
     )
-    model.eval()
+    return model.eval(), transform, snapshot
+
+
+def export_clip(work, output):
+    import torch
+
+    model, _, snapshot = load_clip(work)
     export_tower(
         torch,
         model,
