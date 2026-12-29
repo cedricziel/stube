@@ -186,6 +186,50 @@ async fn a_viewer_reads_and_cannot_change() {
     f.stop().await;
 }
 
+/// A guest of the household can read the document, so the values are no secret to them.
+/// Without the share a guest gets nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_with_the_file_is_a_viewer() {
+    let f = fixture().await;
+    let (owner, _, id) = bill_in_a_folder(&f);
+    let guest = f.new_member().await;
+    sqlx::query("UPDATE core.memberships SET role = 'guest' WHERE account_id = $1")
+        .bind(guest.uuid())
+        .execute(&f.admin_pool().await)
+        .await
+        .unwrap();
+    let saved = save(&f, &owner, id, &bill());
+    let etag = saved["etag"].as_str().unwrap();
+    wait_for_hit(&f, &owner, "Stadtwerke", id).await;
+    let token = f.token_for(guest, "user", SCOPES, "/api");
+    let gets_nothing = || {
+        assert_eq!(read(&f, &token, id).status, 404);
+        for word in ["Stadtwerke", "84,20", "2026-11-03"] {
+            assert_eq!(find(&f, &token, word), none(), "{word}");
+        }
+    };
+    gets_nothing();
+
+    share(&f, f.account, id, guest, true).await;
+    let seen = read(&f, &token, id);
+    assert_eq!(seen.body["paperwork"], bill(), "{}", seen.text);
+    assert_eq!(seen.body["can_edit"], false);
+    for word in ["Stadtwerke", "84,20", "2026-11-03"] {
+        assert_eq!(find(&f, &token, word).len(), 1, "{word}");
+    }
+    for refused in [
+        put(&f, &token, id, etag, &json!({"supplier": "Someone else"})),
+        f.rest(&token, "DELETE", &path(id), None),
+    ] {
+        assert_eq!(refused.status, 403, "{}", refused.text);
+    }
+
+    share(&f, f.account, id, guest, false).await;
+    gets_nothing();
+    assert_eq!(read(&f, &owner, id).body, saved);
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_share_link_gets_no_values() {
     let f = fixture().await;
@@ -291,6 +335,49 @@ async fn paperwork_rest_mcp_parity() {
     assert_eq!(get().structured(), &after);
     let listed = children(&f, &owner, &folder);
     assert_eq!(listed.body["items"][0].get("paperwork"), None);
+    f.stop().await;
+}
+
+/// A person typed the values, and no version keeps them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_assistant_asks_before_it_changes_the_values() {
+    let f = fixture().await;
+    let (owner, _, id) = bill_in_a_folder(&f);
+    let mut saved = save(&f, &owner, id, &bill());
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    f.admin_sql(&["UPDATE core.mcp_approvals SET unattended_writes = false"])
+        .await;
+    let forms = json!({"elicitation": {"form": {}}});
+    let [get, set, remove] = calls(id, saved["etag"].as_str().unwrap());
+    assert_eq!(f.mcp_call(&agent, get.0, &get.1).structured(), &saved);
+
+    for (tool, args) in [&set, &remove] {
+        let refused = f.mcp_call(&agent, tool, args);
+        assert_eq!(
+            refused.tool_problem()["type"],
+            "urn:stube:problem:mcp:confirmation-required",
+            "{tool}"
+        );
+        let asked = f.mcp_call_as(&agent, tool, args, &forms);
+        let result = &asked.body["result"];
+        assert_eq!(result["resultType"], "input_required", "{}", asked.text);
+        let answer = |action: &str, agreed: bool| {
+            let params = json!({"arguments": args, "requestState": result["requestState"],
+                "inputResponses": {"confirm": {"action": action, "content": {"confirm": agreed}}}});
+            f.mcp_call_params(&agent, tool, params, &forms)
+        };
+        assert_eq!(
+            answer("decline", false).tool_problem()["type"],
+            "urn:stube:problem:mcp:confirmation-declined",
+            "{tool}"
+        );
+        assert_eq!(read(&f, &owner, id).body, saved, "{tool}");
+
+        let done = answer("accept", true);
+        assert!(done.tool_problem().is_null(), "{}", done.text);
+        saved = read(&f, &owner, id).body;
+    }
+    assert_eq!(saved["paperwork"], Value::Null);
     f.stop().await;
 }
 

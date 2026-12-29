@@ -666,7 +666,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 3], IncompleteTool> {
             "additionalProperties": false, "properties": set}))
         .output_schema(output)
         .transactional_replay()
-        .annotations(ToolAnnotations::new(false, false, true, false))
+        .annotations(ToolAnnotations::new(false, true, true, false))
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("PUT", PATH)
         .build()?,
@@ -678,7 +678,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 3], IncompleteTool> {
         .input_schema(only_id)
         .output_schema(json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}))
         .transactional_replay()
-        .annotations(ToolAnnotations::new(false, false, true, false))
+        .annotations(ToolAnnotations::new(false, true, true, false))
         .output_trust(OutputTrust::Trusted)
         .rest_counterpart("DELETE", PATH)
         .build()?,

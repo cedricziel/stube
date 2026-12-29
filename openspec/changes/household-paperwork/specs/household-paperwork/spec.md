@@ -55,6 +55,16 @@ Files SHALL keep a supplier, a date and an amount with its currency for a file, 
 - **WHEN** a member with `view` and without `edit` reads and then changes the values
 - **THEN** they get the values, and the change is refused with 403 `urn:stube:problem:forbidden`
 
+#### Scenario: An assistant
+
+- **WHEN** an assistant without the standing permission saves or removes the values
+- **THEN** the person is asked first, and nothing changes before they agree
+
+#### Scenario: A guest of the household
+
+- **WHEN** a guest was given the file
+- **THEN** they read the values and find the file by them, cannot change them, and lose both when the access ends
+
 #### Scenario: No access
 
 - **WHEN** a member without `view` asks for, sets or removes the values

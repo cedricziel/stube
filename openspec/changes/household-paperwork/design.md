@@ -55,6 +55,7 @@ A row says that the file is paperwork. Each value may be empty, so a school lett
 - To read the values a caller needs `view` on the file, to write or remove them `edit`. The bearer of a share link never gets them: these routes answer `403` `urn:stube:problem:forbidden`, and a listing leaves the values out. A guest of the household who was given the file reads them as any other viewer.
 - `GET` and `PUT` answer `paperwork` (the four fields, or `null` when the file is no paperwork), the `etag` of the file and whether the caller may change the values, `can_edit`.
 - `PUT` replaces all three, needs `If-Match` with the file's `ETag` (without it the answer is `412`), and raises the version of the file but not of its content. So two people cannot overwrite each other unnoticed, sync does not download the file again, and clients learn of it as of a rename. A repeated request with the same `Idempotency-Key` changes nothing more, and its answer needs the access of a new one.
+- An assistant asks before it saves or removes the values, because a person typed them, `PUT` replaces all of them and no version keeps the old ones. Somebody who lets an assistant fill in many letters can allow it once for all.
 - An error names the field that is wrong and never repeats what was sent.
 - A renamed, moved, shared, restored or edited file keeps its values. A copy starts without them, because it may become another letter. A permanent deletion removes them.
 - Files on a mounted disk are refused with `403` `urn:stube:problem:files:read-only`, as other changes there.
@@ -111,7 +112,7 @@ On the web, a phone's browser offers its camera by itself.
 
 New: the table `m_files.paperwork`, with row-level security. The migration only adds it. Going back means restoring the backup made before the upgrade with the previous image; the values written since are then lost and the files are not.
 
-No new CloudEvent. Saving values sends the event for a changed file, which says that `paperwork` changed and not to what. Logs, events, errors and activity hold no supplier, date or amount.
+No new CloudEvent. Saving values sends the event for a changed file, which says that `paperwork` changed and not to what. Logs, events, errors and activity hold no supplier, date or amount. Besides the table and the search document, one other place holds them: the stored answer to a request with an `Idempotency-Key`, until it expires. It is given out again only to somebody who may still edit the file.
 
 On disk a letter is a PDF in its folder. The values leave Stube through **Download list** and `GET …/paperwork`. When the household export of Files is built (`files` design, `files/index.json`), it adds the three values to a file's entry.
 
