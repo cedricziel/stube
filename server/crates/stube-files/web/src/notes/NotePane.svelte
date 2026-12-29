@@ -26,9 +26,9 @@
   import type { NoteLink } from "../note-marks.ts";
   import type { Desk } from "./desk.ts";
   import LinkedFrom from "./LinkedFrom.svelte";
-  import { nameOf } from "./names.ts";
+  import { firstLine, nameOf } from "./names.ts";
   import Rename from "./Rename.svelte";
-  import { Tree, titleOf } from "./tree.ts";
+  import { Tree, keyOf, titleOf } from "./tree.ts";
 
   type Writer = typeof import("../write/Writer.svelte").default;
 
@@ -125,6 +125,8 @@
   /** The file name of a new note, or of a text whose note is not open here any more. */
   let named = $state(untrack(() => name));
   let renaming = $state(false);
+  /** The name the person was offered for the file. */
+  let suggest = $state<string>();
 
   /** No file has the text yet. */
   const fresh = $derived(entry === undefined && base === undefined);
@@ -141,8 +143,40 @@
     entry ? titleOf(entry.name) : named ? titleOf(named) : "New note",
   );
 
+  const first = $derived(firstLine(text));
+  /** The text begins with its title: a heading, or the line that gave the file its name. */
+  const begins = $derived(
+    first !== undefined &&
+      (first.heading ||
+        ((canEdit || first.alone) && keyOf(nameOf(first.says)) === keyOf(`${title}.md`))),
+  );
+  /** The words the page is called by, once they are scrolled away. */
+  const heading = $derived(begins && first ? first.says : title);
+  /**
+   * The file name has a line above the text. It keeps its room while the person writes, so that
+   * nothing moves under the cursor when the text gets a title of its own.
+   */
+  let above = $state(untrack(() => name !== undefined && !begins));
+  let inside = $state(false);
+  $effect(() => {
+    if (phase !== "ready" || inside) return;
+    const next = !begins && !(fresh && !named);
+    if (next || !page?.scrollTop) above = next;
+  });
+  let scrolled = $state(false);
+  function onscroll(): void {
+    if (!page) return;
+    const line = page.querySelector(".name, .cm-line.title, h1");
+    scrolled =
+      page.scrollTop > 0 &&
+      (!line ||
+        line.getBoundingClientRect().bottom <=
+          page.getBoundingClientRect().top);
+  }
+
   /** The folder the note is in, which its links start from. */
   const place = $derived(entry?.parent ?? folder);
+  const where = $derived(entry ? (tree?.where(entry.id) ?? "") : "");
 
   // Once for each link: a later change of the text leaves the person where they are.
   $effect(() => {
@@ -157,8 +191,11 @@
 
   /** The pictures of the notebook, read when the note shows one. */
   let pictures = $state.raw<Tree>();
+  const pictured = $derived(
+    writing ? text.includes("![") : parts != null && holdsPicture(parts),
+  );
   $effect(() => {
-    if (!tree || !parts || !holdsPicture(parts)) return;
+    if (!tree || !pictured) return;
     void listNotes(ctx.api, book, ctx.signal, { show: "pictures" }).then(
       ({ entries }) => {
         pictures = new Tree(book, entries);
@@ -167,6 +204,7 @@
       () => undefined,
     );
   });
+  const known = $derived({ tree, pictures });
   function pictureAt(
     what: { readonly name: string } | { readonly path: string },
   ): string | undefined {
@@ -436,6 +474,21 @@
     event.preventDefault();
   }
 
+  /** Asks for a name, once the file has all that was typed: a rename changes the links in it. */
+  async function rename(to?: string): Promise<void> {
+    const note = entry?.id;
+    await ticks?.flush();
+    if (!(await keep()) || gone || entry?.id !== note) return;
+    suggest = to;
+    renaming = true;
+  }
+  /** The file name the title would give, when it has another one. */
+  const wanted = $derived.by(() => {
+    if (!first?.heading) return undefined;
+    const next = titleOf(nameOf(first.says));
+    return next === title ? undefined : next;
+  });
+
   const items = $derived<readonly MenuItem[]>([
     ...(entry
       ? [
@@ -443,9 +496,20 @@
             id: "rename",
             label: "Rename",
             onselect: () => {
-              renaming = true;
+              void rename();
             },
           },
+          ...(wanted
+            ? [
+                {
+                  id: "name",
+                  label: `Name the file “${wanted}”`,
+                  onselect: () => {
+                    void rename(wanted);
+                  },
+                },
+              ]
+            : []),
         ]
       : []),
     {
@@ -469,7 +533,13 @@
           onclick={onback}
         />
       {/if}
-      <h1>{title}</h1>
+      <!-- The page says its title itself: here it is for the eye only. -->
+      <p class="path" class:scrolled>
+        {#if where}<span class="where">{where}</span><span aria-hidden="true"
+            >›</span
+          >{/if}<span class="file">{title}</span>
+      </p>
+      {#if scrolled}<p class="heading" aria-hidden="true">{heading}</p>{/if}
       <p class="said" role="status">
         {saving ? "Saving…" : changed ? "Not saved yet" : said}
       </p>
@@ -511,11 +581,34 @@
     class="body"
     class:text={phase === "ready" && !writing && text.trim() !== ""}
     class:page={phase === "ready" && writing}
+    class:named={phase === "ready" && above}
     bind:this={page}
+    {onscroll}
+    onfocusin={() => {
+      inside = true;
+    }}
+    onfocusout={() => {
+      inside = false;
+    }}
     tabindex={writing ? undefined : 0}
     role="region"
     aria-label={lost && !changed ? "Note" : title}
   >
+    {#if phase === "ready" && above && !(lost && !changed)}
+      <h1 class="name" class:gone={begins}>
+        {#if begins}
+          {title}
+        {:else if entry && canEdit}
+          <button
+            type="button"
+            title="Rename"
+            onclick={() => {
+              void rename();
+            }}>{title}</button
+          >
+        {:else}{title}{/if}
+      </h1>
+    {/if}
     {#if lost && !changed}
       <EmptyState
         icon="lock"
@@ -548,13 +641,18 @@
         bind:this={area}
         bind:text
         {source}
+        titled={begins || !above}
         label={entry ? `Text of ${title}` : "Text of the new note"}
-        placeholder={fresh && !named ? "The first line is the name" : undefined}
+        placeholder={fresh && !named
+          ? "The first line is the name"
+          : "Write, or type / for more"}
         focused={fresh}
         find={(words: string) => tree?.offers(words, place) ?? []}
         known={({ name }: NoteLink) =>
           !name || tree?.resolve(name, place) !== undefined}
-        notes={tree}
+        findPicture={(words: string) => pictures?.offers(words, place) ?? []}
+        picture={pictureAt}
+        notes={known}
         onfollow={(link: NoteLink) => {
           if (link.name) onfollow(link, place);
           else if (link.heading) area?.goTo(link.heading);
@@ -576,6 +674,7 @@
     {:else if parts?.length}
       <NoteView
         tree={parts}
+        titled={begins}
         known={({ name }: NoteLink) =>
           !name || tree?.resolve(name, place) !== undefined}
         onfollow={(link: NoteLink) => {
@@ -601,6 +700,7 @@
     {ctx}
     note={entry}
     {shared}
+    {suggest}
     bind:open={renaming}
     onrenamed={() => {
       onsaved();
@@ -622,15 +722,65 @@
     min-block-size: var(--control-lg);
     padding: var(--space-2) var(--space-4);
   }
-  h1 {
+  .path,
+  .heading {
     flex: 1;
     min-inline-size: 0;
     margin: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .path {
+    display: flex;
+    gap: var(--space-1);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+  }
+  .path span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .path .where {
+    flex: 0 1 auto;
+  }
+  .path .file {
+    flex: 0 10 auto;
+    min-inline-size: 30%;
+  }
+  .path.scrolled {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+  }
+  .heading {
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
+  }
+  .name {
+    box-sizing: border-box;
+    justify-self: center;
+    inline-size: min(100%, 45rem);
+    margin: 0;
+    padding: var(--space-4) var(--space-4) 0;
+    font: var(--type-display);
+    letter-spacing: var(--type-display-tracking);
+    overflow-wrap: anywhere;
+  }
+  .name.gone {
+    visibility: hidden;
+  }
+  .name button {
+    all: unset;
+    display: block;
+    inline-size: 100%;
+    cursor: pointer;
+  }
+  .name button:focus-visible {
+    border-radius: var(--radius-sm);
+    box-shadow: var(--focus-ring);
   }
   .said {
     margin: 0;
@@ -669,6 +819,9 @@
   /* The note takes the room there is, so a press below its text writes at its end. */
   .body.page {
     grid-template-rows: 1fr auto;
+  }
+  .body.page.named {
+    grid-template-rows: auto 1fr auto;
   }
   .body.text {
     align-content: start;

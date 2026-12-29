@@ -4,6 +4,7 @@ import { axeViolations } from "./axe.ts";
 import { HOME, folder, node, problem } from "./fixtures.ts";
 import { DOCS, NOTE } from "./note-server.ts";
 import { edit, open } from "./note-window.ts";
+import { textOf, write } from "./writing.ts";
 
 type Win = ReturnType<typeof open>;
 const FOLDER = folder(DOCS, [node(NOTE, "Route.MD")], [node(HOME, "")]);
@@ -50,7 +51,7 @@ describe("Closing the editor", () => {
     });
     press(win, "Save note");
     await win.ui.findByText("Saving…");
-    fireEvent.input(editor, { target: { value: "# Two" } });
+    write(editor, "# Two");
     press(win, "Close");
     release();
     await waitFor(() => {
@@ -62,7 +63,7 @@ describe("Closing the editor", () => {
   it("an_unchanged_note_makes_no_version", async () => {
     const win = open(["edit"], DOCS.id, FOLDER);
     const editor = await edit(win, "# Other");
-    fireEvent.input(editor, { target: { value: "# Start" } });
+    write(editor, "# Start");
     visibility("hidden");
     press(win, "Close");
     expect(await win.ui.findByRole("button", { name: "Edit note" })).toBeTruthy();
@@ -112,7 +113,7 @@ describe("Closing the editor", () => {
     expect(win.file).toMatchObject({ text: "# Start", version: 1 });
     expect(win.server.creates).toEqual([]);
     press(win, "Resume note");
-    expect(await win.ui.findByDisplayValue("# Kept")).toBeTruthy();
+    expect(textOf(await win.ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Kept");
   });
 
   it("an_emptied_note_is_not_saved", async () => {
@@ -154,7 +155,7 @@ describe("Leaving the note", () => {
     press(win, "Close preview");
     const dialog = await question(win);
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
-    expect(await win.ui.findByDisplayValue("# Finish")).toBeTruthy();
+    expect(textOf(await win.ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Finish");
     win.server.state.fail = undefined;
     press(win, "Close");
     press(win, "Close preview");
@@ -173,7 +174,7 @@ describe("Leaving the note", () => {
     });
     win.ctx.navigate(`/folder/${DOCS.id}`);
     await win.ui.findByText("Saving…");
-    fireEvent.input(editor, { target: { value: "# Two" } });
+    write(editor, "# Two");
     release();
     await win.ui.findByRole("option", { name: /Route/ });
     expect(win.file).toMatchObject({ text: "# Two", version: 3 });
@@ -192,7 +193,7 @@ describe("Leaving the note", () => {
     await waitFor(() => {
       expect(win.ctx.calls.navigate.at(-1)?.path).toBe(`/file/${NOTE}`);
     });
-    expect(win.ui.getByDisplayValue("# Kept")).toBeTruthy();
+    expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe("# Kept");
 
     win.ctx.navigate(`/folder/${DOCS.id}`);
     dialog = await question(win);
@@ -247,7 +248,7 @@ describe("Leaving the note", () => {
     };
     const editor = await edit(win, "# Start");
     expect(reload()).toBe(false);
-    fireEvent.input(editor, { target: { value: "# Kept" } });
+    write(editor, "# Kept");
     expect(reload()).toBe(true);
   });
 });
@@ -269,7 +270,7 @@ describe("Putting the app away", () => {
     visibility("hidden");
     await win.ui.findByText("Saved Route.MD.");
     visibility("visible");
-    fireEvent.input(editor, { target: { value: "# Two" } });
+    write(editor, "# Two");
     press(win, "Close");
     await waitFor(() => {
       expect(win.file).toMatchObject({ text: "# Two", version: 3 });

@@ -202,7 +202,7 @@ describe("Ticking in Files", () => {
     const { win, milk } = await shop();
     fireEvent.click(milk);
     fireEvent.click(win.ui.getByRole("button", { name: "Edit note" }));
-    expect(await win.ui.findByDisplayValue(/- \[x\] Milk/)).toBeTruthy();
+    expect(textOf(await win.ui.findByRole("textbox", { name: /^Text of/ }))).toMatch(/- \[x\] Milk/);
     expect(win.file.version).toBe(2);
   });
 

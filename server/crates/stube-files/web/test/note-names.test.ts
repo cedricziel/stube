@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { nameOf } from "../src/notes/names.ts";
+import { firstLine, nameOf } from "../src/notes/names.ts";
+import { markdown } from "../src/write/grammar.ts";
 
 describe("The name of a new note", () => {
   it.each([
@@ -37,5 +38,31 @@ describe("The name of a new note", () => {
     const wide = nameOf("👩‍👩‍👧‍👦".repeat(60));
     expect(new TextEncoder().encode(wide).length).toBeLessThanOrEqual(255);
     expect(wide).toMatch(/^(?:👩‍👩‍👧‍👦)+\.md$/u);
+  });
+});
+
+describe("The title of a note", () => {
+  it.each([
+    ["# Lake\n\nText", "heading"],
+    ["\n  ## Lake", "heading"],
+    ["Lake\n===\nText", "heading"],
+    ["Lake\r\n---\r\n", "heading"],
+    ["Lake\nand more", "words"],
+    ["#lake", "words"],
+    ["**Lake**", "words"],
+    ["- Lake\n---\n", undefined],
+    ["- [ ] Lake\n---", undefined],
+    ["1. Lake\n---", undefined],
+    ["> Lake\n---\n", undefined],
+    ["| Lake |\n| --- |\n", undefined],
+    ["```\nLake\n---\n```", undefined],
+    ["    # Lake\n", undefined],
+    ["* * *\nLake", undefined],
+    ["", undefined],
+  ])("the_title_is_what_the_editor_draws_as_one %j", (text, kind) => {
+    const found = firstLine(text);
+    expect(found && (found.heading ? "heading" : "words")).toBe(kind);
+    const first = markdown.parser.parse(text.replaceAll("\r", "")).topNode.firstChild?.name ?? "";
+    expect(first.includes('Heading') ? "heading" : first === "Paragraph" ? "words" : undefined).toBe(kind);
   });
 });

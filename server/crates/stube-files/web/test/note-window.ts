@@ -11,6 +11,7 @@ import { DOCS, NOTE, notes } from "./note-server.ts";
 import "../src/NoteEditor.svelte";
 import "../src/NoteTools.svelte";
 import "../src/NoteView.svelte";
+import { write } from "./writing.ts";
 
 export const NOTES = folderId(70);
 const cleanup: (() => unknown)[] = [];
@@ -76,7 +77,7 @@ export function open(
 
 export async function edit(win: ReturnType<typeof open>, text: string) {
   fireEvent.click(await win.ui.findByRole("button", { name: "Edit note" }));
-  const editor = await win.ui.findByDisplayValue("# Start");
-  fireEvent.input(editor, { target: { value: text } });
+  const editor = await win.ui.findByRole("textbox", { name: /^Text of/ });
+  write(editor, text);
   return editor;
 }

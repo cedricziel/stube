@@ -17,6 +17,7 @@ import {
   nodePath,
   problem,
 } from "./fixtures.ts";
+import { textOf, write } from "./writing.ts";
 
 const HOME_ROOT = node(HOME, "");
 const DOCS = node(folderId(3), "Documents");
@@ -187,14 +188,14 @@ describe("Files live updates", () => {
     fireEvent.click(await ui.findByText("Edit offline note"));
     const note = new File(["# Bridge"], "directions.md");
     fireEvent.change(await ui.findByLabelText("Markdown file"), {target:{files:[note]}});
-    const editor = await ui.findByDisplayValue("# Bridge");
-    fireEvent.input(editor, {target:{value:"# Detour"}});
+    const editor = await ui.findByRole("textbox", { name: /^Text of/ });
+    write(editor, "# Detour");
     fireEvent.click(ui.getByText("Close"));
     revoked = true;
     emit({ kind: "reset" });
     expect(await ui.findByText("Folder unavailable")).toBeTruthy();
     fireEvent.click(await ui.findByRole("button", {name:"Resume note"}));
-    expect(await ui.findByRole("textbox", {name:"Markdown"})).toHaveProperty("value", "# Detour");
+    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Detour");
   });
 
   it("revoked_space_rechecks_folder_access", async () => {

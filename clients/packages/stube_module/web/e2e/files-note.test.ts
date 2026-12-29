@@ -238,7 +238,7 @@ describe("Leaving a note in Hub", () => {
     );
     await page.reload();
     await page.getByRole("button", { name: "Edit note" }).click();
-    const editor = page.getByRole("textbox", { name: "Markdown" });
+    const editor = page.getByRole("textbox", { name: /^Text of/ });
     await editor.fill("# Longer trip");
     const push = (type: string, payload: unknown) =>
       page.evaluate(([type, payload]) => (window as any).__stubeBridgePush(type, payload), [type, payload] as const);
@@ -247,7 +247,7 @@ describe("Leaving a note in Hub", () => {
     await question.getByText("There isn't enough storage space.", { exact: false }).waitFor();
     await question.getByRole("button", { name: "Keep editing" }).click();
     await question.waitFor({ state: "hidden" });
-    expect(await editor.inputValue()).toBe("# Longer trip");
+    expect(await editor.innerText()).toContain("Longer trip");
     expect(posted.filter(({ method }) => method === "navigate").at(-1)?.args["path"]).toBe(`/file/${NOTE.id}`);
 
     // The app closes the page itself after five seconds without an answer, so Files gives one first.

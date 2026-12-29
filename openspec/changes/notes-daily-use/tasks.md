@@ -50,7 +50,7 @@ Groups 10 and 12 go live together, because tables, pictures and quotes look fini
 - [x] 10.1 Keep every byte; prove with `web/test/note-bytes.test.ts` `opening_and_moving_changes_nothing`, `typing_and_undoing_gives_the_same_bytes` and `a_change_leaves_every_other_byte` for a set of awkward notes.
 - [x] 10.2 Read links and tags as the server does, and stay quick with hostile text; prove with `web/test/note-grammar.test.ts` `links_and_tags_are_those_the_server_reads`, `a_hostile_paragraph_does_not_hold_the_page_up` and `a_link_poses_when_its_words_are_another_address`.
 - [x] 10.3 Write in the finished text in Notes; prove in Chromium with `web/tests/browser/note-write.test.ts` `a_note_is_a_page`, `signs_show_only_where_the_cursor_is`, `a_press_puts_the_cursor_where_it_was_made`, `looking_around_saves_nothing`, `a_box_is_ticked_with_the_mouse_and_the_keyboard`, `enter_goes_on_with_a_list_and_ends_it`, `a_link_opens_beside_the_cursor_or_with_a_key`, `words_that_name_another_address_show_the_real_one`, `nothing_in_a_note_runs_or_loads` and `typing_in_a_long_note_stays_quick`, and with the tests of the Notes window for denied access.
-- [ ] 10.4 Use the same editor for Markdown files in Files; prove with `web/test/note-page.test.ts` and `web/test/note-leave.test.ts`.
+- [x] 10.4 Use the same editor behind **Edit note** in Files; prove with `web/test/note-page.test.ts`, `web/test/note-save.test.ts`, `web/test/note-leave.test.ts`, `web/test/upload-window.test.ts` and, by touch and without a connection, with `files-link.test.ts` in the page of Hub.
 
 ## 11. Move in and out (scope `files`)
 
@@ -61,9 +61,9 @@ Groups 10 and 12 go live together, because tables, pictures and quotes look fini
 
 Requires: notes-daily-use group 10
 
-- [ ] 12.1 Tables, pictures and quotes look finished; prove with `note-write.test.ts` `a_table_is_a_table_until_the_cursor_is_in_it`, `a_picture_of_the_notebook_is_shown` and `a_quote_has_no_signs`, and that no picture from the internet is asked for.
-- [ ] 12.2 A `/` menu and a bar on a selection, above the keyboard on a phone; prove with `each_choice_changes_only_the_selected_lines`, `undo_takes_back_one_step` and an axe check.
-- [ ] 12.3 One title, after the user saw pictures of it.
+- [x] 12.1 Tables, pictures and quotes look finished; prove with `note-write.test.ts` `a_table_is_a_table_while_one_writes_in_it`, `an_empty_cell_keeps_its_column`, `a_cell_keeps_its_edges`, `a_quote_has_no_signs` and `tables_pictures_and_quotes_belong_to_the_page`, which also finds no address from the internet.
+- [x] 12.2 A `/` menu and a bar on a selection, at the bottom on a touch screen; prove with `the_menu_inserts_what_is_chosen` and `a_bar_styles_the_selection_and_undo_takes_it_back`, both with an axe check, and with `a_finger_ticks_the_box_it_is_on` in the page of Hub.
+- [x] 12.3 One title; prove with `the_file_name_is_a_title_that_is_not_in_the_text`, `the_file_name_gives_way_without_moving_the_cursor`, `the_title_is_in_the_header_once_it_is_scrolled_away`, and `web/test/notes-rename.test.ts` `the_title_is_offered_as_the_name` and `a_reader_is_offered_no_name`.
 
 ## 13. Saving while writing (scope `files`)
 

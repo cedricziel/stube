@@ -459,9 +459,9 @@ describe("the real Files bundle in the host page", () => {
         mimeType: "text/markdown",
         buffer: Buffer.from("# Bridge"),
       });
-      const editor = page.getByRole("textbox", { name: "Markdown" });
+      const editor = page.getByRole("textbox", { name: /^Text of/ });
       await editor.waitFor();
-      expect(await editor.inputValue()).toBe("# Bridge");
+      expect(await editor.innerText()).toContain("Bridge");
       await editor.fill("# Detour");
       await page.getByLabel("Map or photo").setInputFiles({
         name: "map.png",

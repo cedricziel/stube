@@ -26,6 +26,12 @@ To tick something off, select its box. Nothing else in the note changes. If the 
 
 If someone else changed the text you are editing meanwhile, both texts are kept. Theirs stays in the note, and yours goes into a new note beside it.
 
+Type `/` to insert a heading, a list, a checkbox, a table, a quote, code, a picture, a link or the date of today. Keep typing to narrow the choices, such as `/ta` for a table. To make words bold or italic or to link them, select them and use the bar beside them. On a phone, the bar is at the bottom while you write.
+
+In a table, press Tab for the next cell and Enter for the row below. At the end of the table, both add a row.
+
+If the note begins with a heading, that is its title. The file keeps its own name, which you see at the top and in the list. To use the title for the file too, select **More** and **Name the file**. A note without a heading shows its file name as the title. Select that title to rename the note.
+
 You can write with Markdown: `#` for a heading, `-` for a list, `- [ ]` for a checkbox and `**bold**` for bold text. To see all signs of a note, select **More** and **Show Markdown**.
 
 To follow a link, click it and select **Open** beside it, or hold Ctrl, or Cmd on a Mac, while you click. If you may only read the notebook, a click is enough.
@@ -62,7 +68,7 @@ The links work in Files too, when you open the note there.
 
 ## Rename a note
 
-Open the note and select **Rename**. While you type, Notes says how many notes link here and will get the new name. If the notebook is shared, that includes notes other people wrote.
+Open the note and select **More** and **Rename**. While you type, Notes says how many notes link here and will get the new name. If the notebook is shared, that includes notes other people wrote.
 
 ![Renaming Bread: one note links here and will get the new name](images/notes/rename.png)
 

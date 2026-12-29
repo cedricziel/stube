@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { axeViolations } from "../../test/axe.ts";
 import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/fonts.css";
@@ -33,6 +34,37 @@ Door:  left of the shed
 Pancakes on Sunday, ~~Saturday~~. #trips
 `;
 
+const PLAN = `# Weekend at the lake
+
+> The key is with the neighbour.
+> Ring twice.
+
+![The way from the station](way.png)
+
+| What | Who | Cost |
+| --- | --- | --: |
+| Bread and **cheese** | Kim | 12 |
+| Coffee | Sam | 7 |
+| Firewood, two bags | | 18 |
+`;
+
+/** A drawn map, so that no picture of a real place is needed. */
+function drawn(): Promise<Blob> {
+  const canvas = new OffscreenCanvas(560, 180);
+  const paint = canvas.getContext("2d");
+  if (!paint) throw new Error("no canvas");
+  const fill = (colour: string, ...box: [number, number, number, number]): void => {
+    paint.fillStyle = colour;
+    paint.fillRect(...box);
+  };
+  fill("#cfe3cf", 0, 0, 560, 180);
+  fill("#9cc4dd", 330, 0, 230, 180);
+  fill("#f4efe4", 0, 80, 330, 18);
+  fill("#8a5a3c", 292, 52, 30, 28);
+  fill("#5b5b66", 24, 58, 44, 22);
+  return canvas.convertToBlob();
+}
+
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
@@ -41,7 +73,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function open(width = 980, height = 760, text = TEXT, canEdit = true) {
+async function open(width = 980, height = 760, text = TEXT, canEdit = true, pictured = false) {
   await page.viewport(width, height);
   const server = notesServer();
   server.books.push({
@@ -58,6 +90,14 @@ async function open(width = 980, height = 760, text = TEXT, canEdit = true) {
   add(10, "Weekend.md", TRIPS, text);
   add(11, "Lake house.md", TRIPS, "Key is with the neighbour.");
   add(12, "Garden.md", BOOK, "Beans in May");
+  if (pictured) {
+    server.files.set(fileId(13), { name: "way.png", parent: TRIPS, text: "", version: 1 });
+    const src = URL.createObjectURL(await drawn());
+    server.api = { ...server.api, mediaUrl: () => src };
+    cleanup.push(() => {
+      URL.revokeObjectURL(src);
+    });
+  }
   document.body.style.margin = "0";
   const app = openNotes(server, notePath(NOTE));
   app.el.style.blockSize = "100vh";
@@ -81,6 +121,13 @@ const shot = async (name: string): Promise<void> => {
   const out: unknown = import.meta.env["VITE_CAPTURE"];
   if (typeof out === "string") await page.screenshot({ path: `${out}/write-${name}.png` });
 };
+
+/** What scrolls the note. */
+function bodyOf(el: HTMLElement): Element {
+  const body = el.closest(".body");
+  if (!body) throw new Error("no page");
+  return body;
+}
 
 /** The place of `words` on the page. */
 function placeOf(el: HTMLElement, words: string): DOMRect {
@@ -266,4 +313,174 @@ describe("Writing in a note", () => {
     console.info(`typing: middle ${String(took[30]?.toFixed(1))} ms, slowest ${String(took[59]?.toFixed(1))} ms`);
     expect(took[54]).toBeLessThan(50);
   });
+
+  const TABLE = "Who brings what:\n\n| What | Who | Cost |\n| --- | :-: | --: |\n| **Bread**, cheese | Kim | 12 |\n| Coffee |  | 7 |\n\nEnd";
+
+  it("a_table_is_a_table_while_one_writes_in_it", async () => {
+    const { el, saved, ui } = await open(980, 760, TABLE);
+    expect(el.innerText).not.toMatch(/[|]|---/);
+    const [kim, coffee, seven, twelve] = ["Kim", "Coffee", "7", "12"].map((words) => placeOf(el, words));
+    if (!kim || !coffee || !seven || !twelve) throw new Error("no cells");
+    // Columns stand under each other, and numbers end at one line.
+    expect(kim.left).toBeGreaterThan(coffee.right);
+    expect(Math.abs(seven.right - twelve.right)).toBeLessThan(1);
+    await press(el, "Coffee");
+    await userEvent.keyboard("{End}");
+    await press(el, "Coffee");
+    await userEvent.keyboard("{Tab}Sam{Tab}{Tab}Tea{Tab}Ada{Enter}");
+    expect(el.innerText).not.toMatch(/[|]/);
+    ui.getByRole("treeitem", { name: "Garden" }).click();
+    await expect
+      .poll(saved)
+      .toBe(TABLE.replace("| Coffee |  | 7 |", "| Coffee | Sam | 7 |\n| Tea | Ada |  |\n|  |  |  |"));
+  });
+
+  it("an_empty_cell_keeps_its_column", async () => {
+    const { el, saved, ui } = await open(980, 760, "| What | Who | Cost |\n| --- | --- | --: |\n| Tea | Kim | 12 |\n| Wood | | 18 |\n| Ice || 5 |\n\nEnd");
+    const [twelve, eighteen, five] = ["12", "18", "5"].map((words) => placeOf(el, words));
+    if (!twelve || !eighteen || !five) throw new Error("no cells");
+    expect(Math.abs(eighteen.right - twelve.right)).toBeLessThan(1);
+    expect(Math.abs(five.right - twelve.right)).toBeLessThan(1);
+    await press(el, "Wood");
+    await userEvent.keyboard("{Tab}");
+    // The cursor stands in the cell, not at the column after it.
+    const root = el.getRootNode() as ShadowRoot & { getSelection?: () => Selection | null };
+    const at = (root.getSelection?.() ?? getSelection())?.anchorNode;
+    expect(at?.parentElement?.closest(".cell")?.getAttribute("data-at")).toBe("1");
+    await shot("empty-cell");
+    await userEvent.keyboard("Ada");
+    await press(el, "Ice");
+    await userEvent.keyboard("{Tab}{Tab}{Shift>}{Tab}{/Shift}Sam");
+    ui.getByRole("treeitem", { name: "Garden" }).click();
+    await expect.poll(saved).toMatch(/^\| Wood \| ?Ada ?\| 18 \|\n\| Ice \| ?Sam ?\| 5 \|$/m);
+  });
+
+  it("a_cell_keeps_its_edges", async () => {
+    const { el, saved, ui } = await open(980, 760, TABLE);
+    await press(el, "Coffee");
+    await userEvent.keyboard("{Tab}{Tab}{ArrowLeft}{Backspace}{Backspace}");
+    await userEvent.keyboard("1");
+    ui.getByRole("treeitem", { name: "Garden" }).click();
+    await expect.poll(saved).toBe(TABLE.replace("| 7 |", "| 17 |"));
+  });
+
+  it("a_quote_has_no_signs", async () => {
+    const { el } = await open(980, 760, "> The key is\n> with **Ada**.\n\nEnd");
+    expect(el.innerText).not.toContain(">");
+    await press(el, "End");
+    expect(el.innerText).not.toContain(">");
+    await press(el, "The key");
+    await userEvent.keyboard("{Home}{ArrowLeft}");
+    expect(el.innerText).toContain("> The key");
+  });
+
+  it("the_menu_inserts_what_is_chosen", async () => {
+    const { el, saved, ui } = await open(980, 760, "Start");
+    await press(el, "Start");
+    await userEvent.keyboard("{End}{Enter}/");
+    await expect.element(page.getByRole("listbox", { name: "What to insert" })).toBeVisible();
+    await shot("menu");
+    expect(await axeViolations(document.body)).toEqual([]);
+    await userEvent.keyboard("check{Enter}Tent{Enter}Stove{Enter}{Enter}/tab{Enter}What");
+    ui.getByRole("treeitem", { name: "Garden" }).click();
+    await expect.poll(saved).toBe("Start\n- [ ] Tent\n- [ ] Stove\n\n| What |  |\n| --- | --- |\n|  |  |");
+  });
+
+  it("a_slash_in_a_sentence_asks_nothing", async () => {
+    const { el } = await open(980, 760, "Start");
+    await press(el, "Start");
+    await userEvent.keyboard("{End} and/or 1/2 https://a.b/c");
+    expect(page.getByRole("listbox").elements()).toEqual([]);
+    await userEvent.keyboard(" /he{Escape}llo{Enter}End");
+    expect(el.innerText).toContain("/hello");
+  });
+
+  it("the_file_name_is_a_title_that_is_not_in_the_text", async () => {
+    const plain = "\uFEFF- Milk\r\n- Bread  \n";
+    const { el, server, saved, ui } = await open(980, 760, plain);
+    await expect.element(page.getByRole("heading", { name: "Weekend", level: 1 })).toBeVisible();
+    await userEvent.click(page.getByRole("heading", { name: "Weekend", level: 1 }));
+    await expect.element(page.getByRole("dialog", { name: "Rename note" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await press(el, "Milk");
+    let copied = "";
+    el.addEventListener("copy", (event) => (copied = event.clipboardData?.getData("text/plain") ?? ""), { once: true });
+    await userEvent.keyboard("{Control>}a{/Control}{Control>}c{/Control}");
+    expect(copied.replaceAll("\r", "").replace("\uFEFF", "")).toBe("- Milk\n- Bread  \n");
+    await userEvent.keyboard("{ArrowRight}!{Backspace}{Control>}s{/Control}");
+    ui.getByRole("treeitem", { name: "Garden" }).click();
+    await expect.element(page.getByRole("textbox", { name: "Text of Garden" })).toBeVisible();
+    expect(saved()).toBe(plain);
+    expect(server.files.get(NOTE)?.version).toBe(1);
+  });
+
+  it("the_file_name_gives_way_without_moving_the_cursor", async () => {
+    const { el } = await open(980, 500, "\n\n" + "Milk\n\n".repeat(60));
+    const name = el.closest(".body")?.querySelector(".name");
+    const body = bodyOf(el);
+    await press(el, "Milk");
+    const line = placeOf(el, "Milk");
+    await userEvent.keyboard("{Control>}{Home}{/Control}# Food");
+    expect(getComputedStyle(name as HTMLElement).visibility).toBe("hidden");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(placeOf(el, "Milk").top - line.top).toBeLessThan(24);
+    expect(placeOf(el, "Milk").top).toBeGreaterThanOrEqual(line.top);
+    expect(body.scrollTop).toBe(0);
+    // Once the person is somewhere else, the empty room goes.
+    page.getByRole("button", { name: "More" }).element().focus();
+    await expect.poll(() => body.querySelector(".name")).toBeNull();
+    await expect.element(page.getByRole("heading", { name: "Food", level: 1 })).toBeVisible();
+  });
+
+  it("the_title_is_in_the_header_once_it_is_scrolled_away", async () => {
+    const { el } = await open(980, 500, "# Weekend at the lake\n\n" + "Milk\n\n".repeat(60));
+    const body = bodyOf(el);
+    const header = body.parentElement?.querySelector("header");
+    if (!header) throw new Error("no header");
+    expect(header.innerText).toMatch(/Trips\s*›\s*Weekend$/);
+    body.scrollTop = 400;
+    await expect.poll(() => header.querySelector(".heading")?.textContent).toBe("Weekend at the lake");
+    // Told once: a screen reader has the title in the text and the path in the header.
+    expect(header.querySelector(".heading")?.getAttribute("aria-hidden")).toBe("true");
+    body.scrollTop = 0;
+    await expect.poll(() => header.querySelector(".heading")).toBeNull();
+  });
+
+  it("a_bar_styles_the_selection_and_undo_takes_it_back", async () => {
+    const { el } = await open(980, 760, "One two three");
+    await userEvent.dblClick(el, { position: { x: placeOf(el, "One tw").width - 6, y: 10 } });
+    const bar = page.getByRole("toolbar", { name: "Format" });
+    await expect.element(bar).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Bold" }));
+    expect(el.innerText).toContain("One **two** three");
+    await shot("bar");
+    expect(await axeViolations(document.body)).toEqual([]);
+    await userEvent.click(page.getByRole("button", { name: "Bold" }));
+    expect(el.innerText).toContain("One two three");
+    await userEvent.keyboard("{Control>}i{/Control}");
+    expect(el.innerText).toContain("One *two* three");
+    await userEvent.keyboard("{Control>}zzz{/Control}");
+    expect(el.innerText.trim()).toBe("One two three");
+  });
+
+  it("tab_moves_an_item_under_the_one_above", async () => {
+    const { el, saved, ui } = await open(980, 760, "1. One\n2. Two");
+    await press(el, "Two");
+    await userEvent.keyboard("{Tab}");
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Tab}");
+    ui.getByRole("treeitem", { name: "Garden" }).click();
+    await expect.poll(saved).toBe("1. One\n   2. Two");
+  });
+
+  for (const [name, width, height] of [["desktop", 1280, 900], ["phone", 390, 844]] as const)
+    for (const theme of ["light", "dark"] as const)
+      it(`tables_pictures_and_quotes_belong_to_the_page: ${name} ${theme}`, async () => {
+        document.documentElement.dataset["theme"] = theme;
+        const { el } = await open(width, height, `${PLAN}\n![Far](https://example.org/a.png)\n`, true, true);
+        await expect.element(page.getByRole("img", { name: "The way from the station" })).toBeVisible();
+        expect(el.innerText).not.toMatch(/[|>]|!\[/);
+        expect([...el.querySelectorAll("img[src]")].every((img) => !img.getAttribute("src")?.includes("example.org"))).toBe(true);
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+        await shot(`rest-${name}-${theme}`);
+      });
 });

@@ -4,6 +4,7 @@ import { axeViolations } from "./axe.ts";
 import { problem } from "./fixtures.ts";
 import { DOCS, NOTE } from "./note-server.ts";
 import { NOTES, edit, open } from "./note-window.ts";
+import { textOf } from "./writing.ts";
 
 const press = (win: ReturnType<typeof open>, name: string): void => {
   fireEvent.click(win.ui.getByRole("button", { name }));
@@ -44,7 +45,7 @@ describe("Editing from a note's page", () => {
     press(win, "Save note");
     await win.ui.findByText(/You can view this note but not change it/);
     expect(win.file.text).toBe("# Start");
-    expect(win.ui.getByDisplayValue("# Kept")).toBeTruthy();
+    expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe("# Kept");
   });
 
   it("a_note_shared_alone_is_saved_in_place", async () => {
@@ -68,7 +69,7 @@ describe("Editing from a note's page", () => {
       method === "POST" ? problem(403, "urn:stube:problem:forbidden") : undefined;
     press(win, "Save note");
     await win.ui.findByText(/nothing was overwritten. Your text is still here/);
-    expect(win.ui.getByDisplayValue("# Mine")).toBeTruthy();
+    expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe("# Mine");
     expect(win.file.text).toBe("# Theirs");
     expect(win.server.creates).toEqual([]);
 
@@ -89,7 +90,7 @@ describe("Editing from a note's page", () => {
     await edit(win, "# Mine");
     press(win, "Save a copy in Notes");
     await win.ui.findByText(/There isn't enough storage space\. Nothing was saved/);
-    expect(win.ui.getByDisplayValue("# Mine")).toBeTruthy();
+    expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe("# Mine");
     expect(win.server.creates).toEqual([]);
   });
 });
