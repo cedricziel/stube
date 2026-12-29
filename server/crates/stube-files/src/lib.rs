@@ -390,8 +390,12 @@ impl Module for Files {
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
             }
-            for (id, mount) in &config.external_mounts {
-                if mounts::overlaps(&ctx, mount).await {
+            // At the same time: each hung disk takes its look's whole patience.
+            let looks = config.external_mounts.values();
+            let looks = looks.map(|mount| mounts::overlaps(&ctx, mount));
+            let overlapping = futures_util::future::join_all(looks).await;
+            for ((id, mount), overlaps) in config.external_mounts.iter().zip(overlapping) {
+                if overlaps {
                     tracing::warn!(
                         module = MODULE_ID,
                         "modules.files.external_mounts.{id}.path: {} holds the server's own \
