@@ -5812,14 +5812,26 @@ class MySignIns {
 
 /// A navigation entry.
 class NavEntry {
-  const NavEntry({required this.icon, required this.name});
+  const NavEntry({required this.icon, required this.name, this.names});
 
-  factory NavEntry.fromJson(Map<String, dynamic> json) =>
-      NavEntry(icon: json['icon'] as String, name: json['name'] as String);
+  factory NavEntry.fromJson(Map<String, dynamic> json) => NavEntry(
+    icon: json['icon'] as String,
+    name: json['name'] as String,
+    names: json['names'] == null
+        ? null
+        : (json['names'] as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as String),
+          ),
+  );
 
   final String icon;
   final String name;
-  Map<String, dynamic> toJson() => {'icon': icon, 'name': name};
+  final Map<String, String>? names;
+  Map<String, dynamic> toJson() => {
+    'icon': icon,
+    'name': name,
+    if (names != null) 'names': names!.map((key, item) => MapEntry(key, item)),
+  };
 }
 
 /// The body of `POST /notebooks`: a new one by `name`, or an existing `folder`.

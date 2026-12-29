@@ -11,7 +11,7 @@ use stube_sdk::{
     db::sqlx::{self, AssertSqlSafe},
     exports::{ExportFormat, ExportSink, ExportTarget, Exporter},
     settings::SettingsSchema,
-    surface::ClientSurface,
+    surface::{ClientSurface, NavEntry},
     time::OffsetDateTime,
 };
 use uuid::Uuid;
@@ -49,7 +49,7 @@ fn item_type() -> AuthzTypeDef {
 impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
-            .contract("^1.32")
+            .contract("^1.35")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -149,7 +149,7 @@ impl Module for Tasks {
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(
             ClientSurface::new()
-                .nav("Tasks", "list")
+                .nav_entry(NavEntry::new("Tasks", "list").named("de", "Aufgaben"))
                 .route("/tasks/shopping")
                 .route("/tasks/chores")
                 .route("/tasks/lists/{id}"),
