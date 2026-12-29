@@ -8,7 +8,7 @@ Defines the Photos app's onboarding and the photo library experience in the `stu
 
 ### Requirement: Photos has a Settings page
 
-The avatar SHALL open a full "Settings" page: name and server name, then Backup (Photo backup with its state in one line, Shared photos, Remove unfinished imports), Account (a "Switch to" row per other saved account), About (Licences, Server, Version) and Sign out last on its own. A row or group with nothing to offer SHALL be left out. Back from a page a row opened SHALL return to Settings. The page SHALL start under the bar, also when it is shorter than the screen. Its words SHALL be in the account's language, also when that language arrives while the page is open.
+The avatar SHALL open a full "Settings" page: name and server name, then Backup (Photo backup with its state in one line, Shared photos, Remove unfinished imports), Account (a "Switch to" row per other saved account), About (Licences, Server, Version) and Sign out last on its own. A row or group with nothing to offer SHALL be left out. Back from a page a row opened SHALL return to Settings. Its words SHALL be in the account's language.
 
 #### Scenario: Settings with one account
 
@@ -34,6 +34,11 @@ The avatar SHALL open a full "Settings" page: name and server name, then Backup 
 
 - **WHEN** the account's language turns out to be German while Settings is open
 - **THEN** the page's words change to German and the page stays open
+
+#### Scenario: A short page
+
+- **WHEN** the page is shorter than the screen
+- **THEN** it starts under the bar
 
 #### Scenario: Cancel sign-out
 
