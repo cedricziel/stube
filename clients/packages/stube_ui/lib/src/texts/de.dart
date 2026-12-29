@@ -141,4 +141,6 @@ class GermanTexts extends StubeTexts {
     AdoptFailure.abandoned =>
       'Diese Anmeldung endete, bevor sie gespeichert werden konnte.',
   };
+  @override
+  String get signOut => 'Abmelden';
 }

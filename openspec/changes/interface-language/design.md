@@ -86,7 +86,8 @@ elements.
 itself, with `de` as the locale for both forms.
 
 The app keeps the last known choice with the account's other local data, so it starts in
-the right language offline. After signing out it follows the device again. Hub passes the
+the right language offline. After signing out it follows the device again, and so do the
+notices about the sign-out, because the pages that show them do. Hub passes the
 choice to the web pages it shows as `session.locale`.
 
 iOS and Android show their own permission questions in the phone's language, whatever the

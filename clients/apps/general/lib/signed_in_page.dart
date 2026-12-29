@@ -81,7 +81,7 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
               said = "Couldn't remove your sign-in from this phone. Try signing out again.";
             case SignOutLeftover.record || SignOutLeftover.cache:
               signedOut = true;
-              said = HubTexts.of(context).signedOutDataLeft;
+              said = HubTexts.signedOutOf(context).signedOutDataLeft;
           }
       }
     } on Object {
@@ -176,23 +176,23 @@ class _ConfirmSignOut extends StatelessWidget {
   final String origin;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('Sign out of $origin?'),
-    scrollable: true,
-    content: const Text(
-      'Stube Hub forgets your sign-in on this phone. Your data stays on the server.',
+  Widget build(BuildContext context) => StubeTranslated(
+    child: AlertDialog(
+      title: Text(HubTexts.of(context).signOutOf(origin)),
+      scrollable: true,
+      content: Text(HubTexts.of(context).signOutMeaning),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          style: touchTarget(),
+          child: Text(StubeTexts.of(context).cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          style: touchTarget(),
+          child: Text(StubeTexts.of(context).signOut),
+        ),
+      ],
     ),
-    actions: <Widget>[
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(false),
-        style: touchTarget(),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.of(context).pop(true),
-        style: touchTarget(),
-        child: const Text('Sign out'),
-      ),
-    ],
   );
 }

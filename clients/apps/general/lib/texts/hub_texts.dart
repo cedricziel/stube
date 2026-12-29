@@ -12,11 +12,18 @@ abstract class HubTexts {
 
   /// The texts in the language around [context].
   static HubTexts of(BuildContext context) =>
-      switch (StubeLanguageScope.of(context)) {
-        StubeLanguage.english => const EnglishHubTexts(),
-        StubeLanguage.german => const GermanHubTexts(),
-        StubeLanguage.germanFormal => const FormalGermanHubTexts(),
-      };
+      _in(StubeLanguageScope.of(context));
+
+  /// The texts for a page that is shown while nobody is signed in: in the phone's language,
+  /// also when a signed-in screen around [context] words them.
+  static HubTexts signedOutOf(BuildContext context) =>
+      _in(StubeLanguageScope.deviceOf(context));
+
+  static HubTexts _in(StubeLanguage language) => switch (language) {
+    StubeLanguage.english => const EnglishHubTexts(),
+    StubeLanguage.german => const GermanHubTexts(),
+    StubeLanguage.germanFormal => const FormalGermanHubTexts(),
+  };
 
   /// What the app is for, on the first page.
   String get welcome;
@@ -53,4 +60,10 @@ abstract class HubTexts {
 
   /// Signed out, but the web pages' cookies are still there.
   String get webDataLeft;
+
+  /// Asks before signing out of the server at [address].
+  String signOutOf(String address);
+
+  /// What signing out does.
+  String get signOutMeaning;
 }

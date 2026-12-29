@@ -74,9 +74,10 @@ class _SignedIn extends _Page {
 }
 
 class _Services {
-  const _Services(this.registry, this.sessions);
+  const _Services(this.registry, this.sessions, this.directories);
   final ServerRegistry registry;
   final AccountSessions sessions;
+  final AccountDirectories directories;
 }
 
 /// General's start: opens the app's folder, restores its accounts and shows the page that fits
@@ -169,7 +170,8 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   StreamSubscription<void>? _arrivals;
   StreamSubscription<void>? _fileArrivals;
 
-  HubTexts get _says => HubTexts.of(context);
+  /// What the pages say while nobody is signed in.
+  HubTexts get _says => HubTexts.signedOutOf(context);
 
   late final WebSessionCleanup _webSession = WebSessionCleanup(
     widget.webviewCookies,
@@ -259,6 +261,15 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     if (Platform.isIOS && page is! _SignedIn) watchSignedOut();
     _choice++;
+    StubeLanguageHost.maybeOf(context)?.follow(
+      page is _SignedIn
+          ? AccountLanguage(
+              page.session,
+              directories: _services!.directories,
+              httpClient: widget.httpClient,
+            )
+          : null,
+    );
     setState(() => _page = page);
   }
 
@@ -306,6 +317,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         hooks: _webSession.hooks,
         httpClient: widget.httpClient,
       ),
+      AccountDirectories(base),
     );
   }
 

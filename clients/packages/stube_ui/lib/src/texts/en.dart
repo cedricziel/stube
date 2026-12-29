@@ -143,4 +143,6 @@ class EnglishTexts extends StubeTexts {
       "Your sign-in couldn't be kept cleanly. Try again to finish it.",
     AdoptFailure.abandoned => 'That sign-in ended before it could be kept.',
   };
+  @override
+  String get signOut => 'Sign out';
 }
