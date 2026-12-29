@@ -2,8 +2,8 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Tabs } from "@stube/ui";
   import { copyText } from "../api.ts";
-  import { appName } from "../format.ts";
   import { type Device, type PhoneApp, reach, thisDevice } from "./phone.ts";
+  import { appNames } from "./appearance.ts";
   import { texts } from "../texts/index.ts";
 
   const t = texts();
@@ -23,7 +23,7 @@
     password?: string;
   } = $props();
 
-  const app = $derived(appName(phone.id));
+  const app = $derived(appNames(ctx)(phone.id));
   const values = $derived([
     [t.phone.server, server],
     [t.phone.username, username],

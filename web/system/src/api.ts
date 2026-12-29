@@ -22,6 +22,33 @@ export interface Reply<T> {
   readonly etag: string | null;
 }
 
+const CORE = "urn:stube:problem:";
+
+/** A problem from the server in the language of the page. */
+function inPageLanguage(problem: ProblemError): ProblemError {
+  const { server } = texts().problems;
+  if (!server) return problem;
+  const { type, title, detail, status, instance, errors, extensions } = problem;
+  const known = type.startsWith(CORE)
+    ? server.known[type.slice(CORE.length)]
+    : undefined;
+  return new ProblemError(
+    {
+      ...extensions,
+      type,
+      status,
+      instance,
+      title: known?.title ?? server.failed(title),
+      detail: known?.detail ?? (detail && server.says(detail)),
+      errors: errors.map((e) => ({
+        ...e,
+        detail: e.detail && server.says(e.detail),
+      })),
+    },
+    Response.error(),
+  );
+}
+
 const problem = (title: string, response: Response): ProblemError =>
   new ProblemError({ type: "about:blank", title }, response);
 
@@ -46,11 +73,12 @@ export async function call<T = undefined>(
     init.body = JSON.stringify(options.body);
   }
   const response = await api.fetch(`/api/v1${path}`, init);
-  if (!response.ok)
-    throw (
-      (await ProblemError.fromResponse(response)) ??
-      problem(texts().problems.answered(response.status), response)
-    );
+  if (!response.ok) {
+    const refused = await ProblemError.fromResponse(response);
+    throw refused
+      ? inPageLanguage(refused)
+      : problem(texts().problems.answered(response.status), response);
+  }
   const text = await response.text();
   return {
     data: (text ? JSON.parse(text) : undefined) as T,

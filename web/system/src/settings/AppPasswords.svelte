@@ -14,13 +14,14 @@
     readDiscovery,
     RetryKey,
   } from "../api.ts";
-  import { appName, dateTime, scopeApps } from "../format.ts";
+  import { dateTime, scopeApps } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import AppChoices from "./AppChoices.svelte";
   import type { AppPassword, CreatedAppPassword, Me } from "./api.ts";
   import DeviceSetup from "./DeviceSetup.svelte";
   import { type PhoneApp, serverUrl, unusable } from "./phone.ts";
   import PhoneSetup from "./PhoneSetup.svelte";
+  import { appNames } from "./appearance.ts";
   import { texts } from "../texts/index.ts";
 
   const t = texts();
@@ -36,6 +37,7 @@
     /** Connects a phone to this one app instead of managing every app password. */
     phone?: PhoneApp;
   } = $props();
+  const named = $derived(appNames(ctx));
 
   const words = $derived(
     phone
@@ -93,7 +95,7 @@
 
   /** `music:read music:write` → "Music". */
   const appsOf = (scopes: readonly string[]) =>
-    scopeApps(scopes).map(appName).join(", ");
+    scopeApps(scopes).map(named).join(", ");
   /** A password of another household opens another household's data. */
   const shown = $derived(
     phone
@@ -253,7 +255,7 @@
 <section class:card={!phone} aria-labelledby="app-passwords-heading">
   {#if phone}
     <h2 id="app-passwords-heading" class="type-title">
-      {t.phone.title(appName(phone.id))}
+      {t.phone.title(named(phone.id))}
     </h2>
   {:else}
     <h3 id="app-passwords-heading" class="type-heading">
@@ -357,14 +359,14 @@
       <dt class="type-meta muted">{t.appPasswords.password}</dt>
       <dd class="type-code">{created.password}</dd>
       {#each granted as app (app)}
-        <dt class="type-meta muted">{t.appPasswords.server(appName(app))}</dt>
+        <dt class="type-meta muted">{t.appPasswords.server(named(app))}</dt>
         <dd class="type-code">{serverUrl(discovery, app)}</dd>
       {/each}
     </dl>
   {:else}
     <div class="form">
       <TextField label={t.appPasswords.deviceName} bind:value={name} required />
-      {#if !phone}<AppChoices {apps} {chosen} />{/if}
+      {#if !phone}<AppChoices {named} {apps} {chosen} />{/if}
       {#if refusal}
         <p class="error" role="alert">{refusal}</p>
       {/if}

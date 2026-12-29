@@ -11,15 +11,17 @@
     listAll,
     RetryKey,
   } from "../api.ts";
-  import { appName, dateTime, scopeApps } from "../format.ts";
+  import { dateTime, scopeApps } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import AppChoices from "./AppChoices.svelte";
   import type { AccessToken, CreatedAccessToken } from "./api.ts";
+  import { appNames } from "./appearance.ts";
   import { texts } from "../texts/index.ts";
 
   const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const named = $derived(appNames(ctx));
 
   /** The identity spec caps a token at 365 days and defaults to 90. */
   const EXPIRY = [
@@ -51,7 +53,7 @@
       .map((app) =>
         (scopes.includes(`${app}:write`)
           ? t.tokens.readAndChange
-          : t.tokens.readOnly)(appName(app)),
+          : t.tokens.readOnly)(named(app)),
       )
       .join(", ");
 
@@ -189,7 +191,7 @@
   {:else}
     <div class="form">
       <TextField label={t.tokens.name} bind:value={name} required />
-      <AppChoices {apps} {chosen} />
+      <AppChoices {named} {apps} {chosen} />
       <Switch label={t.tokens.allowChanges} bind:checked={writes} />
       <Select
         label={t.tokens.expiresAfter}

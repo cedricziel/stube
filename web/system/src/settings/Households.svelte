@@ -4,7 +4,7 @@
   import { untrack } from "svelte";
   import { asProblem, call, explain, listAll, RetryKey } from "../api.ts";
   import type { Household } from "../admin/api.ts";
-  import { ROLE_LABELS, type Role } from "../admin/roles.ts";
+  import type { Role } from "../admin/roles.ts";
   import Members from "../admin/Members.svelte";
   import Loaded from "../Loaded.svelte";
   import type { Me, MyHousehold } from "./api.ts";
@@ -35,7 +35,7 @@
 
   const current = $derived(households.find((h) => h.current) ?? null);
   const roleLabel = (role: string) =>
-    role in ROLE_LABELS ? ROLE_LABELS[role as Role] : role;
+    role in t.roles ? t.roles[role as Role] : role;
 
   async function load(): Promise<void> {
     const [items, me] = await Promise.all([

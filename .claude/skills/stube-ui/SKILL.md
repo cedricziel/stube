@@ -142,7 +142,7 @@ The sign-in pages are in English and German; `interface-language` in `openspec/c
 
 The web desktop takes its texts from `texts()` in `web/shell/src/texts/`. Read them when they are shown, never while a file loads, because the language is known only after the start. `stube/no-literal-text` finds a text written elsewhere; a package joins it in `web/tools/lint/src/index.ts`.
 
-The components of `@stube/ui` bring their own texts, from `uiTexts()`. A translated window calls `provideUiTexts(await loadUiTexts(session.locale))` in its root component; without it they stay in English. It also sets `lang` on its root element, because the desktop marks every app as English.
+The components of `@stube/ui` bring their own texts, from `uiTexts()`. A translated window calls `provideUiTexts(await loadUiTexts(session.locale))` in its root component; without it they stay in English. It also sets `lang` on its root element, because the desktop marks every app as English. Settings does both through `mountTranslated` in `web/system/src/mount.ts`; its texts are in `web/system/src/texts/`, where `call` also puts the server's problems into German.
 
 German says "du", in short sentences. `de_formal.rs` holds only the texts that differ with "Sie", so change both files together; a test there finds a forgotten "du". Both use these words everywhere:
 
