@@ -52,6 +52,8 @@ const labels = (list: HTMLElement) =>
     .map((button) => button.getAttribute("aria-label"));
 
 test("shows one day with all-day events above", async () => {
+  // Today opens an hour before now.
+  vi.setSystemTime(new Date("2027-03-17T08:30:00"));
   const fake = busy();
   const view = await openDay(fake);
   expect(view.getByRole("heading", { level: 2 }).textContent).toBe(

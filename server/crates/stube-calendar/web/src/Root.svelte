@@ -562,6 +562,14 @@
     if (range !== before) void refresh();
   }
 
+  let hours = $state<{ showNow: () => void }>();
+  async function toToday() {
+    today = todayIn(zone);
+    choose(today);
+    await tick();
+    hours?.showNow();
+  }
+
   const unit = $derived(view === "work" ? "week" : view);
   const step = (by: 1 | -1) =>
     view === "month"
@@ -962,8 +970,7 @@
         />
         <Button
           onclick={() => {
-            today = todayIn(zone);
-            choose(today);
+            void toToday();
           }}
         >
           Today
@@ -1034,6 +1041,7 @@
           {#if opening}<Spinner label="Opening event" />{/if}
           {#if !events}<Spinner label="Loading calendar" />{/if}
           <Hours
+            bind:this={hours}
             {days}
             {selected}
             {today}

@@ -37,6 +37,7 @@
     inWords,
     dayAt,
     movedTo,
+    startOn,
     zoneName,
     type Draft,
     type Problems,
@@ -81,7 +82,9 @@
 
   let opened = $state.raw(untrack(() => first));
   const draftNow = (): Draft =>
-    opened?.event ? draftOf(opened.event, zone) : emptyDraft(day, zone, start);
+    opened?.event
+      ? draftOf(opened.event, zone)
+      : emptyDraft(day, zone, start ?? startOn(day, zone));
   /** What the form showed first. Only what differs from it is sent. */
   let before = $state.raw(untrack(draftNow));
   let draft = $state(untrack(draftNow));

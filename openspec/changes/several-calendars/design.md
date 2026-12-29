@@ -435,8 +435,9 @@ Day, Work week and Week are one component with one or more columns.
   local time and offset. In spring the missing hour stays empty. In autumn two events in
   the repeated hour lie beside each other, and both say their offset. An event whose end
   is by the clock not after its start gets the smallest height.
-- A block has at least the height of one line of text. The grid opens at 7:00, or at the
-  first event of the days when that is earlier. A line marks the present time.
+- A block has at least the height of one line of text. The grid opens an hour before
+  now when today is in view, else at 7:00 or at the first event when that is earlier. A line
+  marks the present time.
 
 **An empty hour.** A click or a tap on an empty place in the grid opens the form with that
 day and the full hour that was hit, one hour long, in Private. 23:00 ends at midnight. In the
@@ -639,6 +640,12 @@ that the sharing tools serve Files only, in the pull request that changes them.
 - Decision 11: **Save as a file** for Private and Household moved from **More actions** into
   their own menus. A guest, who has no list, still finds it in **More actions**.
 - Tasks: groups 6 and 13 are built together.
+
+Found on a phone with the finished screens:
+
+- Decision 12: the hours open an hour before now when today is in view. Before they always
+  opened in the morning, so an evening on a phone began with a day that was over. For the same
+  reason a new event for today starts at the next full hour and not at 09:00.
 
 ## Measured
 

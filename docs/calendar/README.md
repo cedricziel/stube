@@ -109,7 +109,8 @@ length of the view, and **Today** to come back.
 
 Events that overlap are beside each other, and events of a whole day or longer are above
 the hours. **+3** means that three more events are at that time: choose it to list the whole
-day. The red line is the present time. Choose the date above a column to see that day alone.
+day. The red line is the present time. Today opens an hour before it, and other days in the
+morning. **Today** also brings you back to the present time. Choose the date above a column to see that day alone.
 In a narrow window a week shows where events are, without their titles.
 
 ### The month
@@ -279,8 +280,8 @@ Choose **Import** to add all events of another calendar from one file.
 
 ### Add an event
 
-Choose a day and then **New event**. Enter a title and when it starts and ends. Moving
-the start keeps the length. For whole days, select **All day** and choose the first and
+Choose a day and then **New event**. For today it starts at the next full hour. Enter a title
+and when it starts and ends. Moving the start keeps the length. For whole days, select **All day** and choose the first and
 the last day. Times are in the time zone of your device: **Change time zone** picks
 another one, for example for a flight.
 

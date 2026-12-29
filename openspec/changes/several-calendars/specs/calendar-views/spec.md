@@ -105,11 +105,27 @@ events beside each other and SHALL show all-day events in a row above the hours.
 - **WHEN** the server answers `incomplete`, or the range has more days than the screen loads
 - **THEN** every view says that events are missing and that hiding a calendar can help, and none says "No events"
 
+### Requirement: Begin at the present time
+
+Day, Work week and Week SHALL open an hour before the present time when today is one of their
+days, and in the morning otherwise. A person who has the page open SHALL be left where they
+are, until they choose **Today**.
+
+#### Scenario: Afternoon
+
+- **WHEN** a member opens Day at 14:20
+- **THEN** the hours start at 13:20, and the next day starts in the morning
+
+#### Scenario: Back after hours
+
+- **WHEN** a member comes back at 20:00 to a page that is open since the morning
+- **THEN** the hours do not move by themselves, and **Today** brings the present time into view, also when today is chosen already
+
 ### Requirement: Add an event at an empty hour
 
 Choosing an empty hour in Day, Work week or Week by pointer or touch SHALL open the form for
-a new event on that day at that hour, one hour long. With the keyboard, **New event** SHALL
-start on the chosen day.
+a new event on that day at that hour, one hour long. **New event** SHALL start on the chosen
+day: today at the next full hour, at the latest at 23:00, and on another day at 09:00.
 
 #### Scenario: Tap an hour
 
@@ -125,6 +141,11 @@ start on the chosen day.
 
 - **WHEN** a member moves to a day with the arrow keys and chooses New event
 - **THEN** the form starts on that day, and no empty hour is a tab stop
+
+#### Scenario: Late in the evening
+
+- **WHEN** a member chooses New event for today at 14:20, and again at 23:40
+- **THEN** the form starts at 15:00, and at 23:00 of the same day
 
 ### Requirement: Views for everyone
 

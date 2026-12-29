@@ -1,4 +1,4 @@
-import { addDays, dateFormat } from "./month.ts";
+import { addDays, clockMinutes, dateFormat, today } from "./month.ts";
 
 /** How the form ends. */
 export type Result =
@@ -57,6 +57,13 @@ export interface Draft {
   count: string;
   location: string;
   notes: string;
+}
+
+/** When a new event starts on a day: today at the next full hour, but not tomorrow. */
+export function startOn(day: string, zone: string) {
+  if (day !== today(zone)) return "09:00";
+  const next = Math.floor(clockMinutes(Date.now(), zone) / 60) + 1;
+  return `${String(Math.min(next, 23)).padStart(2, "0")}:00`;
 }
 
 /** A new event of one hour. */
