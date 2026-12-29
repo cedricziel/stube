@@ -43,6 +43,7 @@ export {
   unshare,
 } from "./sharing-api.ts";
 export type {
+  AccessGained,
   AccessKept,
   Member,
   ReceivedShare,

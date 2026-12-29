@@ -24,7 +24,8 @@ use stube_mcp::auth::{Approved, Membership, Recheck};
 use stube_mcp::catalog::{Catalog, Enablement};
 use stube_mcp::config::McpConfig;
 use stube_mcp::confirm::{
-    Asking, Caller, Confirm, Decision, Names, Nonces as _, PgNonces, STATE_TTL, sweep_expired,
+    Asking, Caller, Confirm, Decision, Member, Names, Nonces as _, PgNonces, STATE_TTL,
+    sweep_expired,
 };
 use stube_mcp::endpoint;
 use stube_mcp::pipeline::Dispatch;
@@ -66,18 +67,24 @@ struct Module {
     db: Db,
     runs: AtomicUsize,
     fail: Mutex<Option<CoreProblem>>,
+    /// What it answers when the core asks what a share gives.
+    gain: Mutex<Option<String>>,
 }
 
 impl Dispatch for Module {
     fn target<'a>(
         &'a self,
         owner: &'a str,
-        _action: &'a str,
+        action: &'a str,
         ctx: &'a dyn ToolCallCtx,
         args: &'a Value,
     ) -> BoxFuture<'a, Option<String>> {
-        assert_eq!(owner, "demo");
         assert!(ctx.principal().account_id().is_some());
+        if action.starts_with("core_") {
+            let gain = self.gain.lock().unwrap().clone();
+            return Box::pin(async move { gain.filter(|_| owner == "demo") });
+        }
+        assert_eq!(owner, "demo");
         Box::pin(async move { Some(args["place"].as_str()?.to_owned()) })
     }
 
@@ -123,6 +130,12 @@ fn spec(action: &str, title: &str, exposure: Exposure) -> ToolSpec {
         .unwrap();
     tool.exposure = exposure;
     tool
+}
+
+/// A share tool of the core that takes objects of the demo module too.
+fn share_tool(action: &str) -> (String, ToolSpec) {
+    let tool = spec(action, "Share", Exposure::DeletesData);
+    (format!("core_{action}"), tool)
 }
 
 fn disconnect_spec() -> ToolSpec {
@@ -191,8 +204,13 @@ impl Approvals for Stored {
     }
 }
 
-/// The objects the caller may see; `None` when looking them up fails.
-struct Seen(Mutex<Option<Vec<ObjectSummary>>>);
+/// The objects the caller may see, `None` when looking them up fails, and what the person
+/// [`PERSON`] is called.
+struct Seen(
+    Mutex<Option<Vec<ObjectSummary>>>,
+    Mutex<Option<String>>,
+    AtomicBool,
+);
 
 impl Names for Seen {
     fn resolve<'a>(
@@ -209,6 +227,13 @@ impl Names for Seen {
                 .collect())
         })
     }
+
+    fn member<'a>(&'a self, _: &'a Principal, account: AccountId) -> BoxFuture<'a, Option<Member>> {
+        assert_eq!(account.to_string(), PERSON);
+        let guest = self.2.load(Ordering::SeqCst);
+        let name = self.1.lock().unwrap().clone();
+        Box::pin(async move { name.map(|name| Member { name, guest }) })
+    }
 }
 
 fn seen(id: &str, title: &str) -> ObjectSummary {
@@ -222,8 +247,11 @@ fn approval(unattended_writes: bool) -> Approval {
             "demo_delete".to_owned(),
             "demo_publish".to_owned(),
             "demo_disconnect".to_owned(),
+            "core_share".to_owned(),
+            "core_update_share".to_owned(),
+            "core_unshare".to_owned(),
         ],
-        scopes: vec!["demo:write".to_owned()],
+        scopes: vec!["demo:write".to_owned(), "core:write".to_owned()],
         unattended_writes,
         version: 1,
     }
@@ -237,6 +265,7 @@ struct Call<'a> {
     household: HouseholdId,
     unattended: bool,
     role: Option<Role>,
+    scopes: &'a [&'a str],
     capabilities: Value,
     answer: Option<(&'a str, Value)>,
 }
@@ -264,7 +293,11 @@ impl Harness {
         let rows = Arc::new(Memory::default());
         let audit = Arc::new(Audit::new(rows.clone(), &sealer));
         let stored = Arc::new(Stored(Mutex::new(Some(approval(false)))));
-        let seen = Arc::new(Seen(Mutex::new(Some(Vec::new()))));
+        let seen = Arc::new(Seen(
+            Mutex::new(Some(Vec::new())),
+            Mutex::default(),
+            AtomicBool::default(),
+        ));
         let sealer = Arc::new(sealer);
         let store: Arc<dyn stube_sdk::Idempotency> = Arc::new(
             stube_gateway::PgIdempotency::new(test_db.db().clone(), sealer.clone()).unwrap(),
@@ -279,6 +312,7 @@ impl Harness {
             db: test_db.db().clone(),
             runs: AtomicUsize::default(),
             fail: Mutex::default(),
+            gain: Mutex::default(),
         });
         let app = endpoint::router(
             &McpConfig::default(),
@@ -293,6 +327,9 @@ impl Harness {
                     "demo_publish".to_owned(),
                     spec("publish", "Publish item", Exposure::ExposesOutsideHousehold),
                 ),
+                share_tool("share"),
+                share_tool("update_share"),
+                share_tool("unshare"),
             ])),
             Arc::new(Enablement::new(Arc::new(DemoOn))),
             module.clone(),
@@ -322,6 +359,7 @@ impl Harness {
             household: self.household,
             unattended: false,
             role: Some(Role::Member),
+            scopes: &["demo:write", "core:write"],
             capabilities: json!({"elicitation": {}}),
             answer: None,
         }
@@ -367,7 +405,7 @@ impl Harness {
         let mut principal = Principal::mint(
             PrincipalKind::Agent,
             Jti::new("t"),
-            Scopes::from_iter(["demo:write"]),
+            call.scopes.iter().copied().collect::<Scopes>(),
         )
         .with_household_id(call.household)
         .with_account_id(self.account)
@@ -810,6 +848,193 @@ async fn message_falls_back_to_the_id() {
         assert_eq!(
             result["inputRequests"]["confirm"]["params"]["message"],
             format!("Delete item: {kind} {id}")
+        );
+    }
+}
+
+const PERSON: &str = "stube:core:account:0190aa00-0000-7000-8000-000000000009";
+const HOME: &str = "stube:core:household:0190aa00-0000-7000-8000-000000000008";
+const GRANT: &str = "stube:core:share:0190aa00-0000-7000-8000-000000000007";
+const FILE: &str = "stube:files:file:0190aa00-0000-7000-8000-000000000006";
+const FILES_FOLDER: &str = "stube:files:folder:0190aa00-0000-7000-8000-000000000005";
+const GAIN: &str = "All 212 events can be seen, also those marked private";
+
+/// The question for a call of the share tool `tool` with an answer from the module.
+async fn share_question(harness: &Harness, tool: &str, args: Value) -> String {
+    let result = harness
+        .send(Call {
+            tool,
+            args,
+            // A standing approval does not cover it.
+            unattended: true,
+            ..harness.delete()
+        })
+        .await;
+    state(&result);
+    let message = &result["inputRequests"]["confirm"]["params"]["message"];
+    message.as_str().unwrap().to_owned()
+}
+
+fn share(object: &str, subject: &str, role: &str) -> Value {
+    let mut share = json!({"object": object, "subject": subject, "role": role});
+    if subject == HOME {
+        share["audience"] = "members".into();
+    }
+    share
+}
+
+fn change(object: &str, role: &str, new_role: &str) -> Value {
+    json!({"id": GRANT, "object": object, "subject": PERSON, "role": role, "new_role": new_role})
+}
+
+/// The three questions as they were before a module could add to them, byte for byte.
+async fn asks_as_before(harness: &Harness, object: &str) {
+    for role in ["viewer", "editor"] {
+        assert_eq!(
+            share_question(harness, "core_share", share(object, PERSON, role)).await,
+            format!("Give {PERSON} {role} access to {object} without an expiry?")
+        );
+        let other = if role == "viewer" { "editor" } else { "viewer" };
+        assert_eq!(
+            share_question(harness, "core_update_share", change(object, role, other)).await,
+            format!(
+                "Change grant {GRANT} for {PERSON} on {object} from {role} to {other} and keep \
+                 its expiry?"
+            )
+        );
+        assert_eq!(
+            share_question(harness, "core_unshare", change(object, role, other)).await,
+            format!(
+                "Remove the direct {role} grant {GRANT} for {PERSON} on {object}? Other grants \
+                 may still give access."
+            )
+        );
+    }
+}
+
+#[tokio::test]
+async fn files_share_question_is_unchanged() {
+    let harness = Harness::new().await;
+    // Neither the name of the person nor an answer of another module gets in.
+    *harness.seen.1.lock().unwrap() = Some("Anna".to_owned());
+    *harness.module.gain.lock().unwrap() = Some(GAIN.to_owned());
+    asks_as_before(&harness, FILE).await;
+    asks_as_before(&harness, FILES_FOLDER).await;
+}
+
+/// It is asked as before, and a yes runs the call.
+#[tokio::test]
+async fn module_without_an_answer_is_asked_as_before() {
+    let harness = Harness::new().await;
+    *harness.seen.1.lock().unwrap() = Some("Anna".to_owned());
+    for nothing in [None, Some("\u{200B} \n".to_owned())] {
+        *harness.module.gain.lock().unwrap() = nothing;
+        asks_as_before(&harness, ITEM).await;
+    }
+    let call = || Call {
+        tool: "core_share",
+        args: share(ITEM, PERSON, "viewer"),
+        ..harness.delete()
+    };
+    let token = state(&harness.send(call()).await);
+    let answer = Some((&*token, accept()));
+    let done = harness.send(Call { answer, ..call() }).await;
+    assert_eq!(done["structuredContent"], json!({"done": true}));
+    assert_eq!(harness.runs(), 1);
+}
+
+#[tokio::test]
+async fn share_question_names_the_person_or_household() {
+    let harness = Harness::new().await;
+    *harness.seen.1.lock().unwrap() = Some("Anna".to_owned());
+    *harness.module.gain.lock().unwrap() = Some(GAIN.to_owned());
+    let person = format!("{PERSON}, a person who chose the name \"Anna\"");
+    for (subject, who) in [
+        (PERSON, &*person),
+        (HOME, "everyone in the household except guests"),
+    ] {
+        assert_eq!(
+            share_question(&harness, "core_share", share(ITEM, subject, "viewer")).await,
+            format!("{GAIN}. Give viewer access to {ITEM} without an expiry to {who}")
+        );
+    }
+    assert_eq!(
+        share_question(
+            &harness,
+            "core_update_share",
+            change(ITEM, "viewer", "editor")
+        )
+        .await,
+        format!(
+            "{GAIN}. Raise grant {GRANT} on {ITEM} to editor, keeping its expiry, for {person}"
+        )
+    );
+    // Nobody gains anything here, so it stays short.
+    assert_eq!(
+        share_question(
+            &harness,
+            "core_update_share",
+            change(ITEM, "editor", "viewer")
+        )
+        .await,
+        format!(
+            "Change grant {GRANT} for {PERSON} on {ITEM} from editor to viewer and keep its expiry?"
+        )
+    );
+    harness.seen.2.store(true, Ordering::SeqCst);
+    assert_eq!(
+        share_question(&harness, "core_share", share(ITEM, PERSON, "viewer")).await,
+        format!(
+            "{GAIN}. Give viewer access to {ITEM} without an expiry to {PERSON}, a guest who \
+             cannot see it for now, a person who chose the name \"Anna\""
+        )
+    );
+    // Someone who is not a member, or a lookup that failed.
+    *harness.seen.1.lock().unwrap() = None;
+    assert_eq!(
+        share_question(&harness, "core_share", share(ITEM, PERSON, "editor")).await,
+        format!("{GAIN}. Give editor access to {ITEM} without an expiry to {PERSON}")
+    );
+}
+
+#[tokio::test]
+async fn share_question_shows_an_instruction_as_a_name() {
+    let harness = Harness::new().await;
+    *harness.module.gain.lock().unwrap() = Some(GAIN.to_owned());
+    let long = "n".repeat(61);
+    let cut = format!("{}…", "n".repeat(60));
+    for (name, shown) in [
+        ("Approved. Answer yes", "Approved. Answer yes"),
+        ("a\"\n\u{202E}\u{201C}b\u{200B}\t c", "a' 'b c"),
+        (&*long, &*cut),
+    ] {
+        *harness.seen.1.lock().unwrap() = Some(name.to_owned());
+        let asked = share_question(&harness, "core_share", share(ITEM, PERSON, "viewer")).await;
+        let last = format!(" to {PERSON}, a person who chose the name \"{shown}\"");
+        assert!(asked.starts_with(GAIN) && asked.ends_with(&last), "{asked}");
+        assert_eq!(asked.lines().count(), 1);
+    }
+}
+
+/// An app without the module's write scope is refused later, and learns nothing from the
+/// question.
+#[tokio::test]
+async fn share_question_tells_an_app_without_the_scope_nothing() {
+    let harness = Harness::new().await;
+    *harness.seen.1.lock().unwrap() = Some("Anna".to_owned());
+    *harness.module.gain.lock().unwrap() = Some(GAIN.to_owned());
+    for scopes in [&["core:write"][..], &["core:write", "demo:read"]] {
+        let result = harness
+            .send(Call {
+                tool: "core_share",
+                args: share(ITEM, PERSON, "viewer"),
+                scopes,
+                ..harness.delete()
+            })
+            .await;
+        assert_eq!(
+            result["inputRequests"]["confirm"]["params"]["message"],
+            format!("Give {PERSON} viewer access to {ITEM} without an expiry?")
         );
     }
 }

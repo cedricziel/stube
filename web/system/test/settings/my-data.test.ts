@@ -66,7 +66,7 @@ describe("Settings: my data", () => {
     const dialog = within(screen.getByRole("dialog"));
     expect(
       dialog.getByText(
-        "Your private calendar, calendars that only you can see, your private contacts and your private task list are deleted at once, in every household.",
+        "Your private calendar, calendars that only you can see, your private contacts and your private task list are deleted at once, in every household. Calendars that you share stay for the people who can see them.",
       ),
     ).toBeTruthy();
     const confirm = dialog.getByRole("button", { name: "Delete account" });

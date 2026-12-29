@@ -2,7 +2,7 @@
 use crate::{
     Store,
     api::{components, inline, operation, parameter, respond},
-    calendars::{ADDED, CalendarInfo, CalendarKind, schemas},
+    calendars::{ADDED, CalendarInfo, CalendarKind, CalendarSeenBy, schemas},
     fields::invalid,
     manage::{answer, describe, open, still_theirs},
 };
@@ -31,13 +31,13 @@ const RESTORE: &str = "/calendars/{id}/restore";
 
 /// Which calendar a request means: by the ID in a path, or the global one of a tool call.
 #[derive(Clone, Copy)]
-enum Named<'a> {
+pub(crate) enum Named<'a> {
     Path(Uuid),
     Tool(&'a Value),
 }
 
 impl Named<'_> {
-    fn find(self, store: &Store) -> Result<crate::Place, Problem> {
+    pub(crate) fn find(self, store: &Store) -> Result<crate::Place, Problem> {
         match self {
             Self::Path(id) => store.numbered(id),
             Self::Tool(args) => store.named(args["calendar"].as_str().unwrap_or_default()),
@@ -64,11 +64,18 @@ async fn remove(
 /// `store` has only the deleted calendars of the caller.
 async fn restore(
     ctx: &ModuleCtx,
+    principal: &Principal,
     store: &mut Store,
     calendar: Named<'_>,
 ) -> Result<CalendarInfo, Problem> {
     let place = calendar.find(store)?;
-    ADDED.restore(&mut store.tx, place.id()).await?;
+    ADDED
+        .restore(ctx, &mut store.tx, principal, place.id())
+        .await?;
+    // The events are locked before search is, as a save does it.
+    store.mark_unsearched(place).await?;
+    ADDED.found_again(ctx, &mut store.tx, place.id()).await?;
+    store.search_later().await?;
     for row in &mut store.added {
         (row.deleted_at, row.edits) = (None, true);
     }
@@ -117,7 +124,7 @@ async fn restore_one(
         stored
     } else {
         store = store.deleted(&ctx, &p).await?;
-        let response = answer(200, &restore(&ctx, &mut store, Named::Path(id)).await?)?;
+        let response = answer(200, &restore(&ctx, &p, &mut store, Named::Path(id)).await?)?;
         if let Some(Extension(ticket)) = completion {
             ticket.complete(store.tx.conn(), &response).await?;
         }
@@ -158,7 +165,7 @@ pub(crate) async fn call_restore(
         value.clone()
     } else {
         store = store.deleted(ctx, call.principal()).await?;
-        let value = json!(restore(ctx, &mut store, Named::Tool(args)).await?);
+        let value = json!(restore(ctx, call.principal(), &mut store, Named::Tool(args)).await?);
         if let Some(ticket) = call.replay() {
             ticket.complete(&mut store.tx, &value).await?;
         }
@@ -174,20 +181,24 @@ pub(crate) async fn question(ctx: &ModuleCtx, principal: &Principal, args: &Valu
     let known = async {
         let mut store = Store::open(ctx, principal, false).await?;
         let place = Named::Tool(args).find(&store)?;
-        let events = describe(ctx, &mut store, place).await?.events;
+        let known = describe(ctx, &mut store, place).await?;
         let words = store.words(ctx, place).await?;
         store.commit().await?;
-        Ok::<_, Problem>((events, words))
+        let shared = known.seen_by != CalendarSeenBy::You;
+        Ok::<_, Problem>((known.events, shared, words))
     };
-    let (events, words) = match known.await {
-        Ok((1, words)) => ("its 1 event".to_owned(), words),
-        Ok((events, words)) => (format!("all {events} events"), words),
-        Err(_) => ("all its events".to_owned(), "Unknown calendar".to_owned()),
+    let Ok((events, shared, words)) = known.await else {
+        return "With all its events, restorable for 30 days: Unknown calendar".to_owned();
     };
-    format!("With {events}, restorable for 30 days: {words}")
+    let events = match events {
+        1 => "its 1 event".to_owned(),
+        events => format!("all {events} events"),
+    };
+    let only = if shared { ", then only for you" } else { "" };
+    format!("With {events}, restorable for 30 days{only}: {words}")
 }
 
-fn calendar_id() -> Parameter {
+pub(crate) fn calendar_id() -> Parameter {
     let mut id = parameter("id", ParameterIn::Path, Required::True);
     id.description = Some("The calendar's UUIDv7, the last part of its global ID".into());
     id
@@ -241,7 +252,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
         ToolSpec::builder(
             "delete_calendar",
             "Delete a calendar",
-            "Delete a calendar that the person added, with all its events. calendar_restore_calendar brings it back within 30 days. Private and Household cannot be deleted. The person is asked each time.",
+            "Delete a calendar that the person added, with all its events. People who it was shared with no longer see it. calendar_restore_calendar brings it back within 30 days, only for the person. Private and Household cannot be deleted. The person is asked each time.",
         )
         .input_schema(input(""))
         .output_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean"}},"required":["deleted"]}))

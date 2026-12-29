@@ -112,7 +112,7 @@ describe("Admin: members", () => {
     );
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain(
-      "Unless they join again, their private calendar, any calendars that only they can see, their private contacts and their private task list are deleted after 30 days.",
+      "Unless they join again, their private calendar, any calendars that only they can see, their private contacts and their private task list are deleted after 30 days. Any calendars that they share stay for the people who can see them.",
     );
     await user.click(within(dialog).getByRole("button", { name: "Remove" }));
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));

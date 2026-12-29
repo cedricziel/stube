@@ -12,6 +12,8 @@ mod index;
 mod manage;
 mod occurrences;
 mod save;
+mod search;
+mod take_over;
 mod target;
 mod transfer;
 use calendars::{ADDED, COLLECTIONS, CalendarKind, Place};
@@ -33,7 +35,7 @@ pub struct Calendar(Arc<OnceLock<ModuleCtx>>, import::Slots);
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
-            .contract("^1.27")
+            .contract("^1.28")
             .default_enabled(false)
             .protocols(&["caldav"])
             .capabilities(&[
@@ -42,6 +44,7 @@ impl Module for Calendar {
                 Capability::Mcp,
                 Capability::Jobs,
                 Capability::Events,
+                Capability::Search,
             ])
     }
     fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
@@ -50,7 +53,8 @@ impl Module for Calendar {
         c.add(
             stube_sdk::surface::ClientSurface::new()
                 .nav("Calendar", "calendar")
-                .route("/calendar/agenda"),
+                .route("/calendar/agenda")
+                .route("/calendar/event/{id}"),
         );
         c.add(stube_sdk::WellKnownClaim::new("caldav", "/dav/calendar/"));
         for route in dav::routes() {
@@ -69,6 +73,7 @@ impl Module for Calendar {
         COLLECTIONS.contribute(c, self.0.clone());
         ADDED.contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
+        search::contribute(c, &self.0);
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
             c.add(tool);
         }
@@ -148,6 +153,11 @@ impl Module for Calendar {
                 name: "display",
                 sql: include_str!("../migrations/0007_display.sql"),
             },
+            Migration {
+                version: 8,
+                name: "search",
+                sql: include_str!("../migrations/0008_search.sql"),
+            },
         ]
     }
 }
@@ -156,6 +166,7 @@ impl Module for Calendar {
 /// calendars that the caller may use. Every query names one of them, or all of them.
 #[derive(Debug)]
 pub struct Store {
+    ctx: ModuleCtx,
     tx: HouseholdTx,
     /// Missing for a guest.
     shared: Option<Place>,
@@ -226,6 +237,7 @@ impl Store {
         let place = |kind| move |id| Place::new(id, kind, edits);
         let added = ADDED.open(ctx, &mut tx, p, (read, edits)).await?;
         Ok(Self {
+            ctx: ctx.clone(),
             tx,
             shared: opened.shared.map(place(CalendarKind::Shared)),
             private: opened.private.map(place(CalendarKind::Private)),
@@ -322,12 +334,14 @@ impl Store {
         let household = self.tx.household().uuid();
         let tag = Uuid::now_v7();
         let (first, last) = range(event.span());
-        let result = if let Some(previous) = expected {
-            sqlx::query(
+        let revision: Option<i64> = if let Some(previous) = expected {
+            sqlx::query_scalar(
                 "UPDATE events SET etag=$1,payload=$2,indexed=true,
+                        revision=core.next_version(revision),unsearched=false,
                         first_start=to_timestamp($7),last_end=to_timestamp($8)
                  WHERE household_id=$3 AND id=$4 AND etag=$5 AND uid=$6
-                   AND calendar_id IS NOT DISTINCT FROM $9",
+                   AND calendar_id IS NOT DISTINCT FROM $9
+                 RETURNING revision",
             )
             .bind(tag)
             .bind(source)
@@ -338,7 +352,7 @@ impl Store {
             .bind(first)
             .bind(last)
             .bind(place.column())
-            .execute(self.tx.conn())
+            .fetch_optional(self.tx.conn())
             .await
         } else {
             self.lock(place).await?;
@@ -360,10 +374,10 @@ impl Store {
             if full {
                 return Err(Problem::core(CoreProblem::InsufficientStorage));
             }
-            sqlx::query(
-                "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end,calendar_id)
-                 VALUES ($1,$2,$3,$4,$5,$6,true,to_timestamp($7),to_timestamp($8),$9)
-                 ON CONFLICT DO NOTHING",
+            sqlx::query_scalar(
+                "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end,calendar_id,revision)
+                 VALUES ($1,$2,$3,$4,$5,$6,true,to_timestamp($7),to_timestamp($8),$9,core.next_version(0))
+                 ON CONFLICT DO NOTHING RETURNING revision",
             )
             .bind(household)
             .bind(id)
@@ -374,11 +388,14 @@ impl Store {
             .bind(first)
             .bind(last)
             .bind(place.column())
-            .execute(self.tx.conn())
+            .fetch_optional(self.tx.conn())
             .await
         }
         .map_err(database_error)?;
-        if result.rows_affected() == 1 {
+        if let Some(revision) = revision {
+            let words = search::Words::of(source);
+            self.searched(place.global_id()?, (id, revision, tag), words)
+                .await?;
             return Ok(tag);
         }
         Err(Problem::core(
@@ -450,19 +467,20 @@ impl Store {
             return Err(self.refusal(Problem::core(CoreProblem::NotFound)));
         };
         self.place(event.calendar_id)?.editable()?;
-        let deleted = sqlx::query(
+        let deleted: Option<i64> = sqlx::query_scalar(
             "DELETE FROM events WHERE household_id=$1 AND id=$2 AND etag=$3
-               AND calendar_id IS NOT DISTINCT FROM $4",
+               AND calendar_id IS NOT DISTINCT FROM $4
+             RETURNING core.next_version(revision)",
         )
         .bind(self.tx.household().uuid())
         .bind(id)
         .bind(expected)
         .bind(event.calendar_id)
-        .execute(self.tx.conn())
+        .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)?;
-        if deleted.rows_affected() == 1 {
-            return Ok(());
+        if let Some(revision) = deleted {
+            return self.unfound(id, revision).await;
         }
         Err(Problem::core(CoreProblem::PreconditionFailed))
     }

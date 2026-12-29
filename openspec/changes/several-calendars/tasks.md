@@ -94,19 +94,19 @@ About 550 lines, in two pull requests if it grows: 8.4 comes first. A person can
 The screens follow in group 9.
 
 - [x] 8.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `editor_cannot_share_or_rename`, `viewer_cannot_change_an_event` and `private_and_household_cannot_be_shared`. Add `seen_by`, `can_change`, owner and people to the list, and 403 for a write to a "can see" calendar. The questions and the import go by who sees the calendar.
-- [ ] 8.2 Start with `ended_share_answers_like_an_unknown_calendar`, over REST, MCP and CalDAV in one test, `deleted_calendar_loses_its_shares`, `ended_share_refuses_a_stored_answer` and `share_during_a_deletion_ends_with_it`, with both orders forced by the locks and not by time. Deletion and restore take the household lock first.
-- [ ] 8.3 Start with `calendar_share_parity`, `calendar_share_needs_calendar_write`, `share_question_names_the_person_or_household`, which fails when the number of events, the events marked private or the people who join later are missing or stand after a name, `share_question_without_a_count_says_all_its_events`, `share_question_shows_an_instruction_as_a_name`, `files_share_question_is_unchanged`, byte for byte for a file and a folder, and `module_without_an_answer_is_asked_as_before`. Let the four core tools accept an added calendar and the household. Amend the sharing spec of `authorization`.
+- [x] 8.2 Start with `ended_share_answers_like_an_unknown_calendar`, over REST, MCP and CalDAV in one test, `deleted_calendar_loses_its_shares`, `ended_share_refuses_a_stored_answer` and `share_during_a_deletion_ends_with_it`, with both orders forced by the locks and not by time. Deletion and restore take the household lock first.
+- [x] 8.3 Start with `share_question_names_the_person_or_household`, which fails when the number of events, the events marked private or the people who join later are missing or stand after a name, `share_question_without_a_count_says_all_its_events`, `share_question_shows_an_instruction_as_a_name`, `files_share_question_is_unchanged`, byte for byte for a file and a folder, `share_question_tells_an_app_without_the_scope_nothing` and `module_without_an_answer_is_asked_as_before`. Let the core ask the module of an object what a share gives, and let its services take an added calendar and the household. The input of the tools stays closed for calendars, so nobody is asked for a share that the missing roles then refuse. Amend the sharing spec of `authorization`.
 - [x] 8.4 Start with `guest_export_leaves_out_a_shared_calendar`: the owner becomes a guest, an editor adds an event, and the account export holds neither the events nor the name, also when it was asked for before. As a member again the owner gets it. Decide when the job reads.
-- [ ] 8.5 Start with `share_moves_the_epoch`. Add the share roles to the type, in the fifth step above. `editor_cannot_share_or_rename` then expects 403 for a share too.
+- [x] 8.5 Start with `calendar_share_parity`, `calendar_share_needs_calendar_write`, `album_is_refused_as_before` and `share_moves_the_epoch`. Add the share roles to the type and open the input of the four core tools for an added calendar and the household, in the fifth step above. `editor_cannot_share_or_rename` then expects 403 for a share too.
 
 ## 9. Share a calendar on web and in Hub
 
 About 450 lines. A person shares without an assistant and knows who gains what.
 
-- [ ] 9.1 Start with the shared component tests "asks before it shares" and "asks before it raises a role". Add `confirmShare` to `SharePanel` and to the `ui-components` skill.
-- [ ] 9.2 Start with "names who gains sight and how many events", "shares with a chosen person and the household" and "clears the calendar after its share ends". Show a guest who is named as "guest, can't see this now", with a way to end the share. Say in the menu of a calendar of the whole household that hiding is the way out of it. Open the panel from the menu of a calendar.
-- [ ] 9.3 Start with "shows an event without Save when I can only see it" and "says that the owner can share it with more people". Name the audience in the form, the move and the import.
-- [ ] 9.4 Update the guide: who can see what, what the audit shows, what happens when someone leaves.
+- [x] 9.1 Start with the shared component tests "asks before it shares" and "asks before it raises a role". Add `confirmShare` to `SharePanel` and to the `ui-components` skill.
+- [x] 9.2 Start with "names who gains sight and how many events", "shares with a chosen person and the household" and "clears the calendar after its share ends". Show a guest who is named as "guest, can't see this now", with a way to end the share. Say in the menu of a calendar of the whole household that hiding is the way out of it. Open the panel from the menu of a calendar.
+- [x] 9.3 Start with "shows an event without Save when I can only see it" and "says that the owner can share it with more people" and "offers Rename and Delete only to the owner" and "offers in a context menu only what I can do". All are a must before the roles are on. The context menus (`ItemMenus.svelte`, `item-actions.ts`) follow `can_change` and `owner`: no Move to and no Delete for an event in a calendar that the person can only see, no such calendar as a target of a move, no "New event here" without a calendar that they can change, and Rename and Delete calendar only for the owner. Name the audience in the form, the move and the import.
+- [x] 9.4 Update the guide: who can see what, what the audit shows, what happens when someone leaves.
 
 ## 10. Shared calendars on the phone
 
@@ -119,10 +119,10 @@ About 220 lines. A chosen person has the calendar on the phone and cannot damage
 About 430 lines. Others keep a shared calendar when its owner leaves.
 
 - [x] 11.1 Start with `shared_calendar_outlives_its_owner`, `calendar_that_nobody_sees_is_deleted`, `deleted_account_leaves_what_others_see` and `late_return_makes_no_second_owner`, with both orders forced by the locks. Extend the job.
-- [ ] 11.2 Start with `household_export_holds_only_what_everyone_sees`. Add those calendars and the new fixed note.
-- [ ] 11.3 Start with "offers to take over a calendar without an owner". Say in the list that the owner has left.
-- [ ] 11.4 Start with "says that shared calendars stay" for the same three dialogs, in `web/system` and in Hub. Add the sentences of design decision 7 for shared calendars, without a name or a number.
-- [ ] 11.5 Start with `returning_owner_owns_it_again`, `take_over_parity`, `viewer_takes_over_only_when_nobody_can_change`, `second_take_over_conflicts` and `take_over_during_a_return`, with both orders forced. Add the route and its tool with `always_confirm`.
+- [x] 11.2 Start with `household_export_holds_only_what_everyone_sees`. Add those calendars and the new fixed note.
+- [x] 11.3 Start with "offers to take over a calendar without an owner". Say in the list that the owner has left.
+- [x] 11.4 Start with "says that shared calendars stay" for the same three dialogs, in `web/system` and in Hub. Add the sentences of design decision 7 for shared calendars, without a name or a number.
+- [x] 11.5 Start with `returning_owner_owns_it_again`, `take_over_parity`, `viewer_takes_over_only_when_nobody_can_change`, `second_take_over_conflicts` and `take_over_during_a_return`, with both orders forced. Add the route and its tool with `always_confirm`.
 
 ## 12. See a week and a work week
 
@@ -150,6 +150,6 @@ About 150 lines. A person taps 15:00 on Thursday and types a title.
 
 About 150 lines of guide and results.
 
-- [ ] 15.1 Measure a week over 12 calendars with 20,000 synthetic events in all. It answers within 3 seconds, or says that it is incomplete.
+- [ ] 15.1 Measure a week over 12 calendars with 20,000 synthetic events in all. It answers within 3 seconds, or says that it is incomplete. Measure the list of these calendars too, and an import of 20,000 events: other changes of access in the household wait for it.
 - [ ] 15.2 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone also change a name and a colour, try to add a calendar and write to a "can see" one. Record versions and results in #1829 and #2453.
 - [ ] 15.3 Run `make check`, the `verify` skill and applicable CI.

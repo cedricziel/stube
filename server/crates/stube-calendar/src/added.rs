@@ -101,6 +101,8 @@ impl Added {
             .permission("share", ["owner"])
             .permission("delete", ["owner"])
             .visibility("view")
+            .share_role("viewer", "view")
+            .share_role("editor", "edit")
     }
 
     pub(crate) fn object(self, id: Uuid) -> ObjectRef {
@@ -109,6 +111,19 @@ impl Added {
 
     fn sql(self, statement: &str) -> AssertSqlSafe<String> {
         AssertSqlSafe(statement.replace("{table}", self.table))
+    }
+
+    /// Every one of the household that is not deleted, whoever may see it, the oldest first.
+    /// Only for what asks about each of them, as [`Self::open`] and an export do.
+    pub(crate) async fn all(self, tx: &mut HouseholdTx) -> Result<Vec<Row>, Problem> {
+        sqlx::query_as(self.sql(
+            "SELECT id,name,account_id,deleted_at FROM {table}
+             WHERE household_id=$1 AND added AND deleted_at IS NULL ORDER BY id",
+        ))
+        .bind(tx.household().uuid())
+        .fetch_all(tx.conn())
+        .await
+        .map_err(failed)
     }
 
     /// Those that the caller can use, the oldest first. All other access goes through these.
@@ -121,14 +136,7 @@ impl Added {
         principal: &Principal,
         (reads, edits): (bool, bool),
     ) -> Result<Vec<Row>, Problem> {
-        let rows = sqlx::query_as(self.sql(
-            "SELECT id,name,account_id,deleted_at FROM {table}
-             WHERE household_id=$1 AND added AND deleted_at IS NULL ORDER BY id",
-        ))
-        .bind(tx.household().uuid())
-        .fetch_all(tx.conn())
-        .await
-        .map_err(failed)?;
+        let rows = self.all(tx).await?;
         let mut rows = if reads {
             let held = self.held(ctx, tx, principal, "view", &rows).await?;
             keep(rows, held)
@@ -189,6 +197,34 @@ impl Added {
         Ok(held)
     }
 
+    /// One request at a time in which this person gets one, so that they stay within the
+    /// limit. It comes before the lock on the access of the household.
+    async fn one_at_a_time(self, tx: &mut HouseholdTx, account: Uuid) -> Result<(), Problem> {
+        let household = tx.household().uuid();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("{}:added:{household}:{account}", self.module))
+            .execute(tx.conn())
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
+
+    async fn room_for_one(self, tx: &mut HouseholdTx, account: Uuid) -> Result<(), Problem> {
+        let count: i64 =
+            sqlx::query_scalar(self.sql(
+                "SELECT count(*) FROM {table} WHERE household_id=$1 AND account_id=$2 AND added",
+            ))
+            .bind(tx.household().uuid())
+            .bind(account)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(failed)?;
+        if count >= LIMIT {
+            return Err(Problem::core(CoreProblem::InsufficientStorage));
+        }
+        Ok(())
+    }
+
     /// Makes one that only the caller sees. The caller of this function refuses guests.
     pub(crate) async fn create(
         self,
@@ -199,24 +235,8 @@ impl Added {
         more: Columns<'_>,
     ) -> Result<Row, Problem> {
         let (household, account) = (tx.household().uuid(), account(principal)?);
-        // One request of a person at a time, so that they stay within the limit.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("{}:added:{household}:{account}", self.module))
-            .execute(tx.conn())
-            .await
-            .map_err(failed)?;
-        let count: i64 =
-            sqlx::query_scalar(self.sql(
-                "SELECT count(*) FROM {table} WHERE household_id=$1 AND account_id=$2 AND added",
-            ))
-            .bind(household)
-            .bind(account)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(failed)?;
-        if count >= LIMIT {
-            return Err(Problem::core(CoreProblem::InsufficientStorage));
-        }
+        self.one_at_a_time(tx, account).await?;
+        self.room_for_one(tx, account).await?;
         let id = Uuid::now_v7();
         let mut insert = QueryBuilder::new("INSERT INTO ");
         insert.push(self.table);
@@ -274,8 +294,8 @@ impl Added {
         Ok(Row { edits: true, ..row })
     }
 
-    /// Deletes one that the caller can see. It is unknown from then on, and everything in it
-    /// is kept for its owner's change of mind.
+    /// Deletes one that the caller can see, and ends every share of it. It is unknown from
+    /// then on, and everything in it is kept for its owner's change of mind.
     pub(crate) async fn delete(
         self,
         ctx: &ModuleCtx,
@@ -283,19 +303,167 @@ impl Added {
         principal: &Principal,
         id: Uuid,
     ) -> Result<(), Problem> {
-        let object = self.object(id);
-        let authz = ctx.authz()?;
-        if !authz.check(tx, principal, "delete", &object).await? {
+        if !self.owned(ctx, tx, principal, id).await? {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
         self.set_deleted(tx, id, "now()", "deleted_at IS NULL")
-            .await
+            .await?;
+        self.unshare(ctx, tx, principal, id).await?;
+        self.unfound(ctx, tx, id).await
     }
 
-    /// Brings back one of those that [`Added::deleted`] found, for its owner only.
-    pub(crate) async fn restore(self, tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
+    /// Brings one back that the caller deleted, for them only. A share that was checked
+    /// before the deletion can have been written after it, so shares end here again. Nobody
+    /// finds anything in it before [`Added::found_again`].
+    pub(crate) async fn restore(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        if !self.owned(ctx, tx, principal, id).await? {
+            return Err(Problem::core(CoreProblem::NotFound));
+        }
         self.set_deleted(tx, id, "NULL", "deleted_at IS NOT NULL")
-            .await
+            .await?;
+        self.unshare(ctx, tx, principal, id).await
+    }
+
+    /// Lets search take in what is in a restored one. The module then tells it about all of it.
+    pub(crate) async fn found_again(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        let search = ctx.search().map_err(|e| Problem::internal(&e))?;
+        let done = search.restore_audience(tx, &self.global(id)?).await;
+        done.map_err(|e| Problem::internal(&e))
+    }
+
+    /// Lets nobody find anything in it from the end of this transaction on.
+    async fn unfound(self, ctx: &ModuleCtx, tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
+        let search = ctx.search().map_err(|e| Problem::internal(&e))?;
+        let done = search.remove_audience(tx, &self.global(id)?).await;
+        done.map_err(|e| Problem::internal(&e))
+    }
+
+    fn global(self, id: Uuid) -> Result<GlobalId, Problem> {
+        GlobalId::from_parts(self.module, self.name, id).map_err(|e| Problem::internal(&e))
+    }
+
+    /// Why this person may not become the owner of one that has none. Who can change it may.
+    /// Who can only see it may when nobody can change it. It asks who that is now, and not
+    /// what the caller was when the request began.
+    pub(crate) async fn take_over_refusal(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        id: Uuid,
+        account: Uuid,
+    ) -> Result<Option<CoreProblem>, Problem> {
+        let (authz, object) = (ctx.authz()?, self.object(id));
+        let has = |people: &[SubjectRef]| people.iter().any(|person| person.id == account);
+        if !has(&authz.list_subjects(tx, &object, "view").await?) {
+            return Ok(Some(CoreProblem::NotFound));
+        }
+        let editors = authz.list_subjects(tx, &object, "edit").await?;
+        Ok((!editors.is_empty() && !has(&editors)).then_some(CoreProblem::Forbidden))
+    }
+
+    /// Makes the caller the owner of one that has none. Everyone else sees and changes what
+    /// they did. A share that names the caller ends, because the owner needs none, and could
+    /// otherwise be found among the people whose access they can end.
+    pub(crate) async fn take_over(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        let account = account(principal)?;
+        self.one_at_a_time(tx, account).await?;
+        let authz = ctx.authz()?;
+        // Holds back every change of members and access, before the row is locked.
+        authz.write(tx, principal, &[], &[]).await?;
+        let owner: Option<Option<Uuid>> = sqlx::query_scalar(self.sql(
+            "SELECT account_id FROM {table}
+             WHERE household_id=$1 AND id=$2 AND added AND deleted_at IS NULL FOR UPDATE",
+        ))
+        .bind(tx.household().uuid())
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(failed)?;
+        let owner = owner.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let refusal = match self.take_over_refusal(ctx, tx, id, account).await? {
+            Some(CoreProblem::NotFound) => Some(CoreProblem::NotFound),
+            _ if owner.is_some() => Some(CoreProblem::Conflict),
+            refusal => refusal,
+        };
+        if let Some(refusal) = refusal {
+            return Err(Problem::core(refusal));
+        }
+        self.room_for_one(tx, account).await?;
+        let person = SubjectRef::new("core/account", account);
+        let key = |relation| TupleKey::new(self.object(id), relation, person.clone());
+        let owns = [TupleWrite::permanent(key("owner"))];
+        let ends = [key("viewer"), key("editor")];
+        authz.write(tx, principal, &owns, &ends).await?;
+        sqlx::query(
+            self.sql(
+                "UPDATE {table} SET account_id=$3,left_at=NULL WHERE household_id=$1 AND id=$2",
+            ),
+        )
+        .bind(tx.household().uuid())
+        .bind(id)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .map_err(failed)?;
+        Ok(())
+    }
+
+    /// Whether the caller may delete it. Holds back every change of members and access until
+    /// the end of the transaction, before the row is locked.
+    async fn owned(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<bool, Problem> {
+        let authz = ctx.authz()?;
+        authz.write(tx, principal, &[], &[]).await?;
+        Ok(authz
+            .check(tx, principal, "delete", &self.object(id))
+            .await?)
+    }
+
+    /// Ends every share. It names everyone who can have one, because the core does not list a
+    /// share that gives a guest nothing. The owner's own right stays, and the audit shows
+    /// only what was there.
+    async fn unshare(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        let authz = ctx.authz()?;
+        let home = ObjectRef::new("core/household", tx.household().uuid());
+        let mut subjects = authz.list_subjects(tx, &home, "view").await?;
+        subjects.push(SubjectRef::new("core/household", home.id).with_relation("edit"));
+        let ends: Vec<_> = subjects
+            .iter()
+            .flat_map(|subject| {
+                ["viewer", "editor"]
+                    .map(|role| TupleKey::new(self.object(id), role, subject.clone()))
+            })
+            .collect();
+        authz.write(tx, principal, &[], &ends).await?;
+        Ok(())
     }
 
     async fn set_deleted(
@@ -376,6 +544,20 @@ impl Added {
         Ok(())
     }
 
+    /// Whether it is shared with everyone in the household except guests. That each of them
+    /// has a share by name does not count: who joins later would not see it.
+    pub(crate) async fn seen_by_household(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        id: Uuid,
+    ) -> Result<bool, Problem> {
+        let everyone = SubjectRef::new("core/household", tx.household().uuid());
+        let everyone = everyone.with_relation("edit");
+        let object = self.object(id);
+        Ok(ctx.authz()?.has_subject(tx, &object, &everyone).await?)
+    }
+
     /// Who sees it now.
     pub(crate) async fn audience(
         self,
@@ -383,11 +565,9 @@ impl Added {
         tx: &mut HouseholdTx,
         id: Uuid,
     ) -> Result<Audience, Problem> {
-        let (authz, object) = (ctx.authz()?, self.object(id));
-        let everyone = SubjectRef::new("core/household", tx.household().uuid());
-        let everyone = everyone.with_relation("edit");
-        let household = authz.has_subject(tx, &object, &everyone).await?;
-        let viewers = authz.list_subjects(tx, &object, "view").await?;
+        let household = self.seen_by_household(ctx, tx, id).await?;
+        let object = self.object(id);
+        let viewers = ctx.authz()?.list_subjects(tx, &object, "view").await?;
         let accounts = viewers.iter().map(|viewer| viewer.id).collect();
         Ok(Audience {
             household,
@@ -497,6 +677,7 @@ impl Added {
             ctx.authz()?
                 .remove_object_scoped(tx, scope, &object)
                 .await?;
+            self.unfound(ctx, tx, id).await?;
             sqlx::query(self.sql("DELETE FROM {table} WHERE household_id=$1 AND id=$2"))
                 .bind(tx.household().uuid())
                 .bind(id)

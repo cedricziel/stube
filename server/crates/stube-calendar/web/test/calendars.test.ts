@@ -277,6 +277,90 @@ function withClub(more: Calendar[] = []) {
   return fake;
 }
 
+test("names who sees a calendar that is shared with chosen people", async () => {
+  const some = ["stube:core:account:b", "stube:core:account:c"];
+  const others = [
+    place(id, "added", "Choir", "pink", { seen_by: "people", people: some }),
+    place(id + "1", "added", "Trips", "grey", { seen_by: "household" }),
+  ];
+  const { view, form } = await openForm(withClub(others));
+  const choose = async (name: string) => {
+    await fireEvent.click(view.getByRole("combobox", { name: "Calendar" }));
+    await fireEvent.click(await view.findByRole("option", { name }));
+    return form.textContent;
+  };
+  expect(await choose("Choir")).toContain(
+    "You and 2 other people can see this event.",
+  );
+  const said = await choose("Trips");
+  expect(said).toContain(
+    "Everyone in your household except guests can see this event.",
+  );
+  expect(said).not.toContain(ONLY_YOU);
+});
+
+test("says who would see an event that moves to a shared calendar", async () => {
+  const fake = new Fake();
+  fake.calendars.push(
+    place(club, "added", "Club", "red", {
+      seen_by: "people",
+      people: ["stube:core:account:b"],
+    }),
+    place(id, "added", "School", "pink", { can_change: false }),
+  );
+  const { view } = await openEvent(own, fake);
+  // Not School, which they can only see.
+  await fireEvent.click(view.getByRole("button", { name: "Move to …" }));
+  expect(view.queryByRole("menuitem", { name: "School" })).toBeNull();
+  await fireEvent.click(view.getByRole("menuitem", { name: "Club" }));
+  expect((await view.findByRole("dialog")).textContent).toContain(
+    "You and 1 other person will see this.",
+  );
+});
+
+test.each([
+  {
+    to: "Club",
+    says: "You and 1 other person will see this. People who see it only in Household no longer see it. Copies on their phones go away at the next refresh.",
+  },
+  {
+    to: "Trips",
+    says: "Everyone in your household except guests will see this. People who can change it in Household may only see it there.",
+  },
+])("says what the others lose on a move to $to", async ({ to, says }) => {
+  const fake = new Fake();
+  fake.calendars.push(
+    place(club, "added", "Club", "red", {
+      seen_by: "people",
+      people: ["stube:core:account:b"],
+    }),
+    place(id, "added", "Trips", "pink", { seen_by: "household" }),
+  );
+  const { view } = await openEvent(calendar, fake);
+  await fireEvent.click(view.getByRole("button", { name: "Move to …" }));
+  await fireEvent.click(view.getByRole("menuitem", { name: to }));
+  expect((await view.findByRole("dialog")).textContent).toContain(says);
+});
+
+test("does not offer a calendar that they can only see", async () => {
+  const { fake, view, form } = await openForm(
+    withClub([
+      place(id, "added", "School", "pink", {
+        seen_by: "people",
+        can_change: false,
+      }),
+    ]),
+  );
+  expect(form.textContent).toContain("Club");
+  expect(form.textContent).not.toContain("School");
+  await fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+  expect(await view.findByRole("checkbox", { name: "School" })).toBeTruthy();
+  await action(view, "Import");
+  await view.findByRole("radiogroup", { name: "Import into" });
+  expect(view.queryByRole("radio", { name: "School" })).toBeNull();
+  expect(fake.bodies).toEqual([]);
+});
+
 test("names the calendar of each event without colour", async () => {
   const fake = withClub();
   const day = (title: string, calendar: string) =>
