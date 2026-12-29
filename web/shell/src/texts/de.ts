@@ -19,6 +19,13 @@ export const de: Texts = {
     admin: "Verwaltung",
   },
   home: {
+    photos: {
+      from: (from: string) => `Neue Fotos von ${from}`,
+      title: "Neue Fotos",
+      line: (count: number, album: string) =>
+        `${String(count)} neu in ${album}`,
+      open: "Album öffnen",
+    },
     recent: "Mach weiter, wo du warst",
     changed: (age: string) => `Geändert ${age}`,
     age: {
