@@ -128,10 +128,18 @@
     color: var(--ink-muted);
   }
   .chosen {
-    background: var(--accent-soft);
+    --row: var(--accent-soft);
   }
   li:hover {
-    background: var(--surface-hover);
+    --row: var(--surface-hover);
+  }
+  /* The ground has room beside the words, which stay where they are. */
+  .chosen,
+  li:hover {
+    background: var(--row);
+    box-shadow:
+      calc(-1 * var(--space-2)) 0 var(--row),
+      var(--space-2) 0 var(--row);
   }
   button {
     padding: 0;
@@ -146,7 +154,7 @@
   }
   button::after {
     position: absolute;
-    inset: 0;
+    inset: 0 calc(-1 * var(--space-2));
     content: "";
   }
   button:focus-visible {

@@ -380,6 +380,8 @@
     flex: 1 1 24rem;
     min-height: 24rem;
     overflow: hidden auto;
+    /* The levels of the days count only in here. */
+    isolation: isolate;
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     font: var(--type-meta);
