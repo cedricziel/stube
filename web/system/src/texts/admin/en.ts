@@ -166,4 +166,108 @@ export const en = {
     accessEnds: "Members lose access now.",
     toSignIn: "Go to sign-in",
   },
+  storage: {
+    quotas: "Storage quotas",
+    account: "Account",
+    used: "Used",
+    reserved: "Reserved",
+    quota: "Quota",
+    noLimit: "No limit",
+    manage: "Manage",
+    total: (accounts: number) =>
+      `Total of ${String(accounts)} loaded account${accounts === 1 ? "" : "s"}`,
+    storageOf: (person: string) => `Storage of ${person}`,
+    change: "Change quota",
+    changeOf: (person: string) => `Change quota of ${person}`,
+    quotaOf: (person: string) => `Quota of ${person}`,
+    quotaAdvice: "A quota below the current use only stops new uploads.",
+    inGigabytes: "Quota in GB",
+    invalid: (example: string) =>
+      `Enter a number of gigabytes, such as 50 or ${example}.`,
+    removeLimit: "Remove limit",
+    changed: (person: string, size: string) =>
+      `${person}'s quota is now ${size}.`,
+    limitRemoved: (person: string) => `${person} has no storage limit now.`,
+  },
+  search: {
+    language: "Search language",
+    automatic: "Automatic (German, English)",
+    /** A language by the server's English name for it, such as `german`. */
+    nameOf: (language: string) =>
+      language.charAt(0).toUpperCase() + language.slice(1),
+    languageAdvice:
+      "Automatic matches German and English word forms and umlauts in any spelling. A language matches only its own forms. Changing it rebuilds the search index.",
+    changed: (language: string) =>
+      `Search uses ${language} now. The search index is being rebuilt.`,
+    rebuild: "Rebuild search index",
+    rebuilding: "Rebuilding the search index…",
+    rebuilt: "The search index was rebuilt.",
+    rebuildingFor: "The search index is being rebuilt for the new language.",
+    failed: "Rebuilding the search index failed. Try again later.",
+  },
+  providers: {
+    title: "Sign-in providers",
+    intro:
+      "People can sign in to this Stube with an account from another service, once they have linked it.",
+    manage: "Manage sign-in providers",
+    none: "No providers yet.",
+    signInWith: (provider: string) => `Sign in with ${provider}`,
+    edit: "Edit",
+    editOne: (provider: string) => `Edit ${provider}`,
+    add: "Add provider",
+    addTitle: "Add a sign-in provider",
+    added: (provider: string) =>
+      `${provider} added. Link your own account under Account security.`,
+    saved: "Provider saved.",
+    name: "Name",
+    nameAdvice: "Shown on the sign-in page, such as Kanidm.",
+    shortName: "Short name",
+    shortNameAdvice: "Part of the redirect URL. It cannot change later.",
+    redirect: "Register this redirect URL at the provider:",
+    copyRedirect: "Copy redirect URL",
+    redirectCopied: "Redirect URL copied.",
+    redirectCopyFailed: "Select the redirect URL to copy it.",
+    issuer: "Issuer URL",
+    issuerAdvice: "The provider's OpenID Connect issuer.",
+    clientId: "Client ID",
+    clientSecret: "Client secret",
+    keepSecret: "Leave empty to keep the current one.",
+    secretAdvice: "Stube stores it encrypted and never shows it again.",
+    remove: "Remove provider",
+    removeQuestion: (provider: string) => `Remove ${provider}?`,
+    removeEffect:
+      "Nobody can sign in with it any more, and join rules that use it are removed too.",
+    removed: (provider: string) => `${provider} was removed.`,
+  },
+  backups: {
+    title: "Backups",
+    none: "No backup recorded yet",
+    noneAdvice:
+      "Check that scheduled backups are enabled and separate storage is connected.",
+    lastGood: (when: string) => `Last good backup: ${when}`,
+    noSuccess: "No successful backup recorded.",
+    stopped:
+      "Backups have stopped. Check the schedule and reconnect the original storage.",
+    full: "The backup destination is full. Free space there or choose another destination.",
+    failed: "The last attempt failed.",
+    failedAdvice:
+      "Check the backup service log and reconnect the original storage before the next retry.",
+    /** What the last update did about a copy of the database. */
+    update: {
+      copied: (when: string) =>
+        `Last update: ${when}, with a copy of the database made first.`,
+      noDestination: (when: string) =>
+        `The last update (${when}) ran without a copy of the database, because no backup destination is set up.`,
+      noStep: (when: string) =>
+        `The last update (${when}) ran without the copy step, so no copy of the database was made first. The backup guide describes how to get one.`,
+      withoutCopy: (when: string, reason: string | null) =>
+        `Warning: the last update (${when}) ran without a copy of the database, because it could not be made: ${reason ?? "no reason recorded"}.`,
+    },
+    checkAgain: "Check again",
+    recover: "How to recover",
+    recoverSteps: [
+      "A recorded success cannot confirm the copy still exists. Keep the old host offline. Have the operator run deep verification on a trusted copy on an empty replacement before restoring with the separately saved key. If either step fails, keep the replacement offline.",
+      "Later changes will be lost. Reconnect external media separately. Review members, shares and sign-in methods. Revoke restored sessions and app passwords that should no longer work before reopening access.",
+    ],
+  },
 };
