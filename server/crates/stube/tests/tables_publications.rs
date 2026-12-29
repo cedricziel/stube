@@ -111,7 +111,7 @@ async fn hidden_table_is_missing_before_owner_check() {
         let found = apps::get(&ctx, &reader, app.id.uuid()).await;
         if role.is_none() {
             assert_eq!(found.unwrap_err().status(), 404);
-            assert!(apps::list(&ctx, &reader).await.unwrap().is_empty());
+            assert_eq!(apps::list(&ctx, &reader).await.unwrap(), []);
         } else {
             assert_eq!(found.unwrap(), app);
             assert_eq!(
