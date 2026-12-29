@@ -141,5 +141,5 @@ About 450 lines. A phone with an imported calendar refreshes without loading the
 
 About 150 lines of guide and results.
 
-- [ ] 18.1 With synthetic data on two phones, web and Hub: import, add, change one day, keep one event private, remove a member, export and open the file in another program. Record versions and results in #1829. Turn Calendar on by default only when this passes.
+- [ ] 18.1 Follow the [checklist](https://github.com/cedricziel/stube/issues/1829#issuecomment-8200630367) of the device trial. With synthetic data on two phones, web and Hub: import, add, change one day, keep one event private, remove a member, export and open the file in another program. Record versions and results in #1829. Turn Calendar on by default only when this passes.
 - [ ] 18.2 Run `make check`, the `verify` skill and applicable CI.
