@@ -577,6 +577,13 @@
     letter-spacing: var(--type-meta-tracking);
   }
 
+  /* On a phone held sideways they would lie over the field, with the keyboard below it. */
+  @media (pointer: coarse) and (max-height: 400px) {
+    .keys {
+      display: none;
+    }
+  }
+
   .section {
     display: flex;
     align-items: center;

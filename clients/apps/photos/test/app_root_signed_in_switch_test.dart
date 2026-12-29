@@ -155,6 +155,26 @@ void main() {
     );
   }
 
+  /// Waits until no account lock is held. An app closed earlier in the test runs on the test
+  /// clock: its refresh finishes and lets go only while the test pumps, never during the real wait
+  /// of the next restore.
+  Future<void> accountLocksFree(WidgetTester tester) async {
+    final locks = Directory('${phone.accounts.path}/locks');
+    bool held() =>
+        locks.existsSync() &&
+        locks.listSync().any((entry) => entry.path.endsWith('.lock'));
+    // What the closed app has queued behind the screen, the count of new albums, asks first.
+    await elapse(tester);
+    do {
+      await settleOrFail(
+        tester,
+        done: () => !held(),
+        what: 'the account locks to be free',
+        timeout: const Duration(seconds: 60),
+      );
+    } while (held());
+  }
+
   Future<void> start(
     WidgetTester tester,
     List<AccountSession> accounts, {
@@ -181,9 +201,8 @@ void main() {
     BrowserAuthenticator? browser,
     DateTime Function()? now,
   }) async {
-    // The earlier app of a test may still hold an account's lock for a moment (a refresh in
-    // flight): the restore waits for it as the app does, and a busy machine must not turn that
-    // wait into a locked account. No test here expects a locked restore.
+    // No test here expects a locked restore.
+    if (realRestore) await accountLocksFree(tester);
     final actualRestore = realRestore
         ? await real(
             tester,
@@ -448,10 +467,6 @@ void main() {
     expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
     expect(stored()['account'], bea.record.accountKey);
     await tester.pumpWidget(const SizedBox());
-    // The closed app runs on the test clock: without this its refresh keeps the account's lock.
-    await elapse(tester);
-    // The count of new albums asks for a token of its own, after the screen's.
-    await elapse(tester);
     await start(
       tester,
       [alex, bea],
