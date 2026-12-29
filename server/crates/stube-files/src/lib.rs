@@ -197,10 +197,7 @@ impl Module for Files {
         for def in authz::types() {
             contributions.add(def);
         }
-        for route in spaces::routes() {
-            contributions.add(path_ids::describe(route));
-        }
-        for route in folders::routes() {
+        for route in spaces::routes().into_iter().chain(folders::routes()) {
             contributions.add(path_ids::describe(route));
         }
         for route in nodes::routes() {
