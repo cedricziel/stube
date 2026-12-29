@@ -186,6 +186,26 @@ fn tells_nothing(link: &Link, at: &str, reply: &Reply) {
     }
 }
 
+/// Asking where children stand is refused alike for every folder and every ID.
+fn refuses_to_place_children(f: &Fixture, link: &Link) {
+    let answers: BTreeSet<String> = [&link.folder, &link.outside, NOWHERE]
+        .iter()
+        .flat_map(|folder| [&link.file, &link.outside, NOWHERE].map(|id| (*folder, id)))
+        .map(|(folder, id)| {
+            let at = format!("/api/files/v1/folders/{folder}/children/placed?ids={id}");
+            let reply = call(f, &link.token, "GET", &at);
+            tells_nothing(link, &at, &reply);
+            let mut body = reply.body;
+            for field in ["instance", "trace_id"] {
+                body.as_object_mut().unwrap().remove(field);
+            }
+            format!("{} {body}", reply.status)
+        })
+        .collect();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    assert!(answers.iter().all(|answer| answer.starts_with("403 ")));
+}
+
 async fn server() -> Fixture {
     let tools: Vec<_> = photos_tools::startup_env().collect();
     let tools: Vec<_> = tools
@@ -284,6 +304,8 @@ async fn a_view_link_reaches_only_the_classed_routes() {
         });
         assert_eq!(outside, missing, "{template}");
     }
+
+    refuses_to_place_children(&f, &link);
 
     // Protocols outside the OpenAPI document take no link token at all.
     for (method, at) in [
