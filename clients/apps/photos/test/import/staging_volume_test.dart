@@ -105,22 +105,19 @@ void main() {
           yield List<int>.filled(kb, 1);
           await Future<void>.delayed(Duration.zero);
         }
-        failed.complete();
         throw StateError('the sender went away');
       }
 
+      // The room comes back once the partial file is deleted, which ends the share.
       Stream<List<int>> afterFailure() async* {
         await failed.future;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
         yield* stream(10);
       }
 
       final results = await Future.wait([
-        share(
-          area,
-          'b1',
-          custom('a', failing),
-        ).then<Object?>((r) => r, onError: (Object e) => e),
+        share(area, 'b1', custom('a', failing))
+            .then<Object?>((r) => r, onError: (Object e) => e)
+            .whenComplete(failed.complete),
         share(other, 'b2', custom('b', afterFailure)),
       ]);
 
@@ -165,12 +162,10 @@ void main() {
       // Already running (so the free space is not read again) and waiting.
       Stream<List<int>> waiting() async* {
         await failed.future;
-        await Future<void>.delayed(const Duration(milliseconds: 30));
         yield* stream(10);
       }
 
       Stream<List<int>> breaks() async* {
-        failed.complete();
         throw StateError('the sender went away');
       }
 
@@ -178,7 +173,8 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
       final broken = area
           .stageShare('b1', [custom('a', () => stream(8)), custom('b', breaks)])
-          .then<Object?>((r) => r, onError: (Object e) => e);
+          .then<Object?>((r) => r, onError: (Object e) => e)
+          .whenComplete(failed.complete);
 
       expect(await broken, isA<StateError>());
       final result = await running as ShareStaged;
