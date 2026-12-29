@@ -35,9 +35,9 @@ About 450 lines. An assistant or an app sets a reminder that a phone rings for.
 
 About 450 lines, on the web and in Hub.
 
-- [ ] 4.1 Start with `adds_an_event_with_a_reminder`, `shows_a_reminder_that_fits_no_choice`, `keeps_a_reminder_of_another_app`, `adds_and_removes_a_second_one` and `says_who_is_reminded`.
-- [ ] 4.2 Start with `whole_day_changes_what_the_reminder_means`, `whole_day_switched_off_asks_for_another_time`, `only_this_day_has_its_own` and `the_move_says_who_will_be_reminded`. Check 320 px, text at 200 %, keyboard and axe.
-- [ ] 4.3 Update the guide and its picture of the form, and amend `member-calendars`.
+- [x] 4.1 Start with `adds_an_event_with_a_reminder`, `shows_a_reminder_that_fits_no_choice`, `keeps_a_reminder_of_another_app`, `adds_and_removes_a_second_one` and `says_who_is_reminded`.
+- [x] 4.2 Start with `whole_day_changes_what_the_reminder_means`, `whole_day_switched_off_asks_for_another_time`, `only_this_day_has_its_own` and `the_move_says_who_will_be_reminded`. Check 320 px, text at 200 %, keyboard and axe.
+- [x] 4.3 Update the guide and its picture of the form, and amend `member-calendars`.
 
 ## 5. Hear it ring
 

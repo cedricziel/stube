@@ -74,6 +74,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       start: training("17:30"),
       end: training("19:00"),
       repeat: { frequency: "weekly", interval: 1, weekdays: ["mo", "we"], until: "2027-06-30" },
+      reminders: [{ id: 0, minutes_before_start: 60 }],
       location: "Sports ground",
       notes: "Bring shin guards and a bottle of water",
     },

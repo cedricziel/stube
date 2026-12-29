@@ -42,6 +42,7 @@
   } from "./form.ts";
   import { dateFormat } from "./month.ts";
   import Move from "./Move.svelte";
+  import Reminders from "./Reminders.svelte";
   import RepeatFields from "./RepeatFields.svelte";
 
   let {
@@ -252,7 +253,7 @@
   });
 
   /** Where the server says that something is wrong, by the field that shows it. */
-  const pointers: Record<keyof Problems, string> = {
+  const pointers: Record<Exclude<keyof Problems, "reminders">, string> = {
     title: "/title",
     start: "/start",
     end: "/end",
@@ -265,7 +266,7 @@
     const found: Problems = {};
     const others: string[] = [];
     for (const { pointer, detail } of answer.errors) {
-      const field = (Object.keys(pointers) as (keyof Problems)[]).find(
+      const field = (Object.keys(pointers) as (keyof typeof pointers)[]).find(
         (field) => pointers[field] === pointer,
       );
       if (field) found[field] = detail;
@@ -699,6 +700,14 @@
           custom={before.repeat === "custom"}
         />
       {/if}
+      <Reminders
+        bind:draft
+        {problems}
+        {locked}
+        {locale}
+        {place}
+        own={opened && changesOf(before, draft).reminders ? opened.changed : 0}
+      />
       <TextField
         label="Place"
         bind:value={draft.location}
@@ -732,7 +741,7 @@
         {/if}
       </p>
     {/if}
-    {#if opened?.has_reminder && !gone}
+    {#if opened?.has_reminder && !opened.event && !gone}
       <p class="audience">
         A phone or another app added a reminder. It stays as it is.
       </p>
