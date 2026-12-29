@@ -388,10 +388,14 @@ pub(crate) async fn replace_inline(
     let mut tx = ctx.begin(&scope).await?;
     let file = replaceable(ctx, &mut tx, principal, id).await?;
     current(&file)?;
-    let version = put_in(
+    let put = put_in(
         ctx, &mut tx, principal, id, &file, media_type, &meta, &receipt,
     )
     .await?;
+    if put.is_some() {
+        published(ctx, &mut tx, principal, id, Verb::Updated).await?;
+    }
+    let version = put.unwrap_or(file.content_version);
     let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
     let mut value = serde_json::to_value(item).map_err(|e| Problem::internal(&e))?;
     value["content_etag"] = format!("\"{version}\"").into();
@@ -403,7 +407,8 @@ pub(crate) async fn replace_inline(
 }
 
 /// Replaces the content of file `id` in `tx` while it is still at `version`, else
-/// `precondition-failed`.
+/// `precondition-failed`. `false` when the file has this content already. The caller records
+/// the change.
 pub(crate) async fn replace_in(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -412,16 +417,17 @@ pub(crate) async fn replace_in(
     version: i64,
     meta: &BlobMeta,
     receipt: &PutReceipt,
-) -> Result<(), Problem> {
+) -> Result<bool, Problem> {
     let file = replaceable(ctx, tx, principal, id).await?;
     if file.content_version != version {
         return Err(Problem::core(CoreProblem::PreconditionFailed));
     }
-    put_in(ctx, tx, principal, id, &file, None, meta, receipt).await?;
-    Ok(())
+    let put = put_in(ctx, tx, principal, id, &file, None, meta, receipt).await?;
+    Ok(put.is_some())
 }
 
-/// Puts stored bytes into the locked `file`; answers its content version.
+/// Puts stored bytes into the locked `file`; answers its new content version, or `None` when
+/// it has them already. The caller records the change.
 #[expect(
     clippy::too_many_arguments,
     reason = "one call site each for an inline replace and a replace in a larger change"
@@ -435,29 +441,65 @@ async fn put_in(
     media_type: Option<&str>,
     meta: &BlobMeta,
     receipt: &PutReceipt,
-) -> Result<i64, Problem> {
+) -> Result<Option<i64>, Problem> {
     let kept = media_type
         .map(str::to_owned)
         .or_else(|| file.media_type.clone());
     if file.holds(&meta.hash, kept.as_deref()) {
-        return Ok(file.content_version);
+        return Ok(None);
     }
-    attach(
-        ctx,
-        tx,
-        principal,
-        id,
-        &meta.hash,
-        Grant::Receipt(receipt),
-        &file.hint,
-        None,
-        file.previous.as_ref().map(|hash| (hash, kept.as_deref())),
+    let previous = file.previous.as_ref();
+    let grant = Grant::Receipt(receipt);
+    refer(
+        ctx, tx, principal, id, &meta.hash, grant, &file.hint, previous,
     )
     .await?;
-    let version = content_version(tx, id).await?;
-    store_meta(tx, id, meta, version, kept.as_deref()).await?;
-    published(ctx, tx, principal, id, Verb::Updated).await?;
-    Ok(version)
+    let media_type = settled_type(tx, id, meta, kept.as_deref()).await?;
+    let content = Settled {
+        hash: &meta.hash,
+        size: i64::try_from(meta.size).unwrap_or(i64::MAX),
+        media_type: Some(&media_type),
+        written_by: writer(principal),
+    };
+    put_settled(tx, principal, id, content).await.map(Some)
+}
+
+/// The content a file gets together with its size and media type.
+pub(crate) struct Settled<'a> {
+    pub(crate) hash: &'a BlobHash,
+    pub(crate) size: i64,
+    pub(crate) media_type: Option<&'a str>,
+    pub(crate) written_by: Option<String>,
+}
+
+/// Gives the locked file `id` new content and answers its content version.
+///
+/// One update of the row, not `attach` and a second one: at the second update in a transaction
+/// the database checks the foreign key to the folder again and locks the folder, after the
+/// file (see "Lock order" in [`crate::tree`]).
+pub(crate) async fn put_settled(
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+    content: Settled<'_>,
+) -> Result<i64, Problem> {
+    sqlx::query_scalar(
+        "UPDATE m_files.nodes SET blob_hash = $2, size = $3, media_type = $4, \
+             pending_media_type = NULL, unsettled = false, \
+             content_version = core.next_version(content_version), \
+             version = core.next_version(version), \
+             modified_at = now(), modified_by = $5, written_by = $6 \
+         WHERE household_id = core.current_household() AND id = $1 RETURNING content_version",
+    )
+    .bind(id)
+    .bind(content.hash.as_bytes().as_slice())
+    .bind(content.size)
+    .bind(content.media_type)
+    .bind(principal.account_id().map(|a| a.uuid()))
+    .bind(content.written_by)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))
 }
 
 async fn publish(
@@ -1004,6 +1046,38 @@ async fn insert_file(
     Ok(id)
 }
 
+/// Refers file `id` to `hash`, and keeps `previous` as an earlier version.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call site each for `attach`, `put_in` and restoring a version"
+)]
+pub(crate) async fn refer(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+    hash: &BlobHash,
+    grant: Grant<'_>,
+    hint: &str,
+    previous: Option<&BlobHash>,
+) -> Result<(), Problem> {
+    let owner = owner_of(id)?;
+    ctx.blobs()
+        .map_err(|e| Problem::internal(&e))?
+        .reference(tx, principal, hash, &owner, grant, Some(hint))
+        .await
+        .map_err(Problem::from)?;
+    if let Some(previous) = previous.filter(|previous| *previous != hash) {
+        crate::history::retain(ctx, tx, principal, &owner, previous).await?;
+        ctx.blobs()
+            .map_err(|e| Problem::internal(&e))?
+            .release(tx, &owner, Some(previous))
+            .await
+            .map_err(Problem::from)?;
+    }
+    Ok(())
+}
+
 /// References `hash` for file `id`, releases `previous` and bumps the content version: the
 /// attach half of a create or replace, in `tx`.
 #[expect(
@@ -1021,20 +1095,8 @@ pub(crate) async fn attach(
     modified_at: Option<OffsetDateTime>,
     previous: Option<(&BlobHash, Option<&str>)>,
 ) -> Result<(), Problem> {
-    let owner = owner_of(id)?;
-    ctx.blobs()
-        .map_err(|e| Problem::internal(&e))?
-        .reference(tx, principal, hash, &owner, grant, Some(hint))
-        .await
-        .map_err(Problem::from)?;
-    if let Some((previous, _)) = previous.filter(|(previous, _)| *previous != hash) {
-        crate::history::retain(ctx, tx, principal, &owner, previous).await?;
-        ctx.blobs()
-            .map_err(|e| Problem::internal(&e))?
-            .release(tx, &owner, Some(previous))
-            .await
-            .map_err(Problem::from)?;
-    }
+    let replaced = previous.map(|(previous, _)| previous);
+    refer(ctx, tx, principal, id, hash, grant, hint, replaced).await?;
     if let Some((_, requested)) = previous {
         sqlx::query(
             "UPDATE m_files.nodes SET blob_hash = $2, size = 0, media_type = $5, pending_media_type = NULL, \
@@ -1172,14 +1234,13 @@ async fn content_version(tx: &mut HouseholdTx, id: Uuid) -> Result<i64, Problem>
     .map_err(|e| Problem::internal(&e))
 }
 
-/// Writes `meta`'s size and media type onto file `id`, in `tx`.
-async fn store_meta(
+/// The media type file `id` gets with the content `meta`.
+async fn settled_type(
     tx: &mut HouseholdTx,
     id: Uuid,
     meta: &BlobMeta,
-    version: i64,
     requested: Option<&str>,
-) -> Result<(), Problem> {
+) -> Result<String, Problem> {
     let name: Option<String> = sqlx::query_scalar(
         "SELECT name FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = $1",
@@ -1190,10 +1251,21 @@ async fn store_meta(
     .map_err(|e| Problem::internal(&e))?;
     let name = name.ok_or_else(not_found)?;
     // The request's media type wins over the upload's; the name's guess fills in last.
-    let media_type = requested.map_or_else(
+    Ok(requested.map_or_else(
         || media_type(meta.media_type.as_deref(), &name),
         str::to_owned,
-    );
+    ))
+}
+
+/// Writes `meta`'s size and media type onto file `id`, in `tx`.
+async fn store_meta(
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    meta: &BlobMeta,
+    version: i64,
+    requested: Option<&str>,
+) -> Result<(), Problem> {
+    let media_type = settled_type(tx, id, meta, requested).await?;
     // Only the content this settlement read the metadata for: a replace that committed in
     // between moved the content version (a same-hash replace may only change the media
     // type) and must keep its own metadata.

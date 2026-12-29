@@ -477,27 +477,16 @@ async fn swap(
     authz
         .write(tx, p, &[TupleWrite::permanent(key.clone())], &[])
         .await?;
-    crate::uploads::attach(
-        ctx,
-        tx,
-        p,
-        id,
-        &hash,
-        Grant::Via(&source),
-        &file.hint,
-        None,
-        Some((previous, media_type.as_deref())),
-    )
-    .await?;
+    let grant = Grant::Via(&source);
+    crate::uploads::refer(ctx, tx, p, id, &hash, grant, &file.hint, Some(previous)).await?;
     authz.write(tx, p, &[], &[key]).await?;
-    sqlx::query("UPDATE m_files.nodes SET size=$2,media_type=$3,written_by=$4 WHERE id=$1")
-        .bind(id)
-        .bind(size)
-        .bind(media_type)
-        .bind(writer)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
+    let content = crate::uploads::Settled {
+        hash: &hash,
+        size,
+        media_type: media_type.as_deref(),
+        written_by: writer,
+    };
+    crate::uploads::put_settled(tx, p, id, content).await?;
     crate::uploads::published(ctx, tx, p, id, crate::events::Verb::Updated).await?;
     let access = Access {
         content_version: access.content_version + 1,
