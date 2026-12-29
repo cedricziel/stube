@@ -400,6 +400,10 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/files/v1/files/0190aa00-0000-7000-8000-000000000001/thumbnail" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# So does a document's text, before the reader starts.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/files/v1/files/0190aa00-0000-7000-8000-000000000001/text" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Pairing lists and transfer checks both require authentication.
 for suffix in "" "/0190aa00-0000-7000-8000-000000000002"; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
@@ -528,6 +532,16 @@ server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
 ```
 
 A `STUBE_MODULES__*` variable reaches the server, for a host without `vips` or the photo sandbox.
+
+## Verify the text of a letter
+
+This test uploads a letter to a whole server and reads it through REST and MCP, with the real reader in the real launcher. It needs Linux with Landlock and a test database as above. CI runs it with the decoder tests.
+
+```bash
+cargo build -p stube-photos-sandbox -p stube-document-text
+STUBE_PHOTOS_SANDBOX="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube-photos-sandbox" \
+  cargo test -p stube --test files_document_text -- --ignored real_
+```
 
 ## Verify a lost refresh reply
 

@@ -42,9 +42,9 @@ A member can read a sign in an iPhone photo.
 
 A member's assistant can answer a question about a DOCX or ODT letter. `household-paperwork` group 5 uses the same reader for search (design D4).
 
-- [ ] 5.1 The confined reader for DOCX and ODT with its limits; prove with `reads_headings_paragraphs_and_lists`, `a_zip_bomb_stops_at_the_limit`, `an_outside_link_is_not_followed` and `a_document_type_declaration_is_refused`.
-- [ ] 5.2 `GET /files/{id}/text` and `files_read_text` from one service; prove with `text_rest_mcp_parity`, `without_view_no_reader_starts`, `a_share_link_gets_no_text`, `a_protected_file_has_no_text`, `a_second_reader_waits_its_turn` and `leaving_stops_the_reader`.
-- [ ] 5.3 Put the reader in the server image, run `make api-client` and `make deploy-check`, and add a check to the `verify` skill.
+- [x] 5.1 The confined reader for DOCX and ODT with its limits; prove with `reads_headings_paragraphs_and_lists`, `a_zip_bomb_stops_at_the_limit`, `an_outside_link_is_not_followed` and `a_document_type_declaration_is_refused`.
+- [x] 5.2 `GET /files/{id}/text` and `files_read_text` from one service; prove with `text_rest_mcp_parity`, `without_view_no_reader_starts`, `a_share_link_gets_no_text`, `a_protected_file_has_no_text`, `a_second_reader_waits_its_turn` and `leaving_stops_the_reader`.
+- [x] 5.3 Put the reader in the server image, run `make api-client` and `make deploy-check`, and add a check to the `verify` skill.
 
 ## 6. Read letters on the web (scope `files`)
 

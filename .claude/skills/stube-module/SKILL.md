@@ -248,6 +248,12 @@ the BLAKE3 hash from `files_list`. The 1 MiB limit applies before encoding.
 Use `resources/read` with the same URI through 4 MiB. Larger downloads use the authorized REST content path in the 413 problem.
 Leave encrypted bytes intact and keep the key on the member's device.
 
+The original of a DOCX or ODT letter is a ZIP file. `files_read_text` and
+GET `/files/{id}/text` give its headings, paragraphs, lists and tables. A
+`{"waiting": true}` answer (`202`) means another document is being read;
+ask again after `Retry-After`. Only `stube-document-text` parses such
+files, in the sandbox launcher; extend it instead of parsing in the server.
+
 ### MCP resource reads
 
 Register a `ResourceSpec` and implement `Module::read_resource` for the

@@ -43,6 +43,7 @@ const PUBLIC: &[&str] = &["GET /.well-known/stube", "POST /api/v1/share-links/re
 
 /// Routes that let the token through to a handler that then knows nothing for a link.
 const REFUSED_BY_HANDLER: &[&str] = &[
+    "GET /api/files/v1/files/{id}/text",
     "GET /api/files/v1/files/{id}/thumbnail",
     "GET /api/files/v1/files/{id}/versions",
     "GET /api/files/v1/folders/{id}/sync-pairings",

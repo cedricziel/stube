@@ -738,6 +738,7 @@ impl Fixture {
                     "calendar_move_event".to_owned(),
                     "calendar_import_events".to_owned(),
                     "files_read".to_owned(),
+                    "files_read_text".to_owned(),
                     "tasks_list_shopping".to_owned(),
                     "tasks_list_lists".to_owned(),
                     "tasks_create_list".to_owned(),

@@ -44,9 +44,13 @@ Libraries that draw such documents in the browser were left out: they would pars
 
 A small program, `stube-document-text`, runs through the existing launcher like the PDF text tool. It opens the ZIP container, reads only the named document parts and writes JSON: headings, paragraphs and list items, or sheets with rows of cells. It resolves no link, loads no picture, runs no macro and refuses a document type declaration in the XML. It shows stored cell values and computes no formula.
 
+A table in a letter is read row by row, because school and club letters put dates in tables. Headers, footers, notes and the numbers of a numbered list are left out. A heading is found through the name of its style, so a letter from a program in another language keeps its headings.
+
+The program is found beside the launcher, where the image puts it, or at `[modules.files] document_text_path`.
+
 Limits: files up to 50 MB, 10,000 entries, 64 MB unpacked, 256 MiB of address space, 10 seconds and 1 MiB of output. Longer documents are cut and say so.
 
-The route checks `view` on every request, as the content route does, and then runs the reader. One document is read at a time on the server; another request waits its turn with `202` and `Retry-After`, as previews do. The result is not stored, so there is no table, no cleanup and nothing extra to protect. When the caller leaves, the program is stopped.
+The route checks `view` on every request, as the content route does, and then runs the reader. One document is read at a time on the server; another request waits its turn with `202`, `Retry-After` and `{"waiting": true}`, as previews do. The tool answers the same object, because it has no status code. The result is not stored, so there is no table, no cleanup and nothing extra to protect. When the caller leaves, the program is stopped.
 
 | Case | Answer |
 | --- | --- |

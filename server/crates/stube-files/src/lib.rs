@@ -8,6 +8,7 @@ pub mod config;
 pub mod content_text;
 pub mod copy;
 pub mod dav;
+mod document_text;
 pub mod download;
 pub mod events;
 pub mod folders;
@@ -161,6 +162,8 @@ pub struct Files {
     pdf_counts: pdf_text::Counts,
     /// The scans read, by status, for `stube_files_scan_text_total`.
     scan_counts: scan_job::Counts,
+    /// Lets one office document be read at a time.
+    document_gate: document_text::Gate,
 }
 
 impl Module for Files {
@@ -207,6 +210,9 @@ impl Module for Files {
             contributions.add(path_ids::describe(route));
         }
         for route in thumbnail::routes() {
+            contributions.add(path_ids::describe(route));
+        }
+        for route in document_text::routes(&self.document_gate) {
             contributions.add(path_ids::describe(route));
         }
         for route in archive::routes() {
@@ -319,6 +325,9 @@ impl Module for Files {
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
             match action {
+                "read_text" => {
+                    document_text::call(module, &self.document_gate, ctx.principal(), &args).await
+                }
                 "stop_sync_pairing" => sync_pairings::stop::call(module, ctx, args).await,
                 "sync_pairings" => sync_pairings::call(module, ctx.principal(), args).await,
                 "sync_report" => sync_report::call(module, ctx.principal(), args).await,
