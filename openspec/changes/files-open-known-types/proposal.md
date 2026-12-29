@@ -56,7 +56,7 @@ Everything belongs to the Files module except the larger picture and the list pi
 
 - The exact layout of office documents in the browser, and editing them.
 - Any outside service, and a converter program in the server image. See design D3.
-- Finding documents by their words: another change plans it.
+- Finding documents by their words: `household-paperwork` group 5 plans it.
 - Converting videos, opening archives, and reading e-books in Files.
 - A system viewer in Hub on Android. It keeps **Download**.
 - New file types for guests other than HEIC and HEIF (group 10).

@@ -1,0 +1,182 @@
+# Spec Delta: household-paperwork
+
+## Purpose
+
+A member turns a paper letter into a file that they find by its words, its sender, its date or its amount, and can take out at any time.
+
+## ADDED Requirements
+
+### Requirement: Add a letter from pictures or a file
+
+Files SHALL let a member add a letter from one or more pictures or a PDF, on the web and in Hub, into a folder that they can change. Pictures SHALL become one PDF in the chosen order, without any data beside the picture that is not needed to draw it in its colours, and the dialog SHALL say so. A picked PDF SHALL be stored unchanged.
+
+#### Scenario: Two photographed pages
+
+- **WHEN** a member photographs two pages and saves
+- **THEN** one PDF with two pages is in the folder `Paperwork` of their Home, and only they can see it
+- **AND** search finds it by a printed word after the server has read it
+
+#### Scenario: What a phone hides in a photo
+
+- **WHEN** a photo carries a place, a camera name, a small preview or a second picture after its end
+- **THEN** none of them is in the PDF, and the PDF names no person or device
+
+#### Scenario: A shared folder
+
+- **WHEN** the member picks a shared folder
+- **THEN** the dialog says who can see it before anything is saved
+
+#### Scenario: No right to add
+
+- **WHEN** a member without `edit` on a folder tries to add a letter there
+- **THEN** the folder cannot be chosen, and the API answers 403 `urn:stube:problem:forbidden` with nothing stored
+
+#### Scenario: A lost answer
+
+- **WHEN** the connection breaks after the upload and the same request is sent again with the same `Idempotency-Key`
+- **THEN** there is one file
+
+#### Scenario: The camera is refused
+
+- **WHEN** a person does not allow the camera
+- **THEN** they can still pick pictures and files
+
+### Requirement: Supplier, date and amount by hand
+
+Files SHALL keep a supplier, a date and an amount with its currency for a file, each optional, and SHALL let everyone with `edit` on the file set, correct and remove them. REST and MCP SHALL return and store the same. The file itself SHALL NOT change.
+
+#### Scenario: The same result everywhere
+
+- **WHEN** a member saves "Stadtwerke", 2026-11-03 and 84.20 EUR through REST, and reads them through MCP
+- **THEN** both show the same values, and the file's checksum is the same as before
+
+#### Scenario: A viewer
+
+- **WHEN** a member with `view` and without `edit` reads and then changes the values
+- **THEN** they get the values, and the change is refused with 403 `urn:stube:problem:forbidden`
+
+#### Scenario: No access
+
+- **WHEN** a member without `view` asks for, sets or removes the values
+- **THEN** each answer is 404 `urn:stube:problem:not-found`, as for an unknown file
+
+#### Scenario: A share link
+
+- **WHEN** a person opens the file or its folder through a share link
+- **THEN** no answer holds the values
+
+#### Scenario: Two people correct at once
+
+- **WHEN** a second person saves with an `ETag` from before the first person's change
+- **THEN** the answer is 412 `urn:stube:problem:precondition-failed`, and the first person's values stay
+
+#### Scenario: A repeated request
+
+- **WHEN** a request to save the values is repeated with the same `Idempotency-Key`
+- **THEN** the first answer is returned, and the version does not rise again
+
+#### Scenario: A wrong value
+
+- **WHEN** an amount has no currency, or the date does not exist
+- **THEN** the answer is 400 `urn:stube:problem:validation` and names the field
+
+### Requirement: Paperwork is found by its values and its words
+
+Search SHALL find a file by its supplier, date and amount, beside its name and text, for people who can view it. The values SHALL follow a correction.
+
+#### Scenario: Find by amount
+
+- **WHEN** a member searches for `84,20` or `84.20`
+- **THEN** REST, `core_search`, the web and Hub return the bill
+
+#### Scenario: Another member
+
+- **WHEN** a member who cannot view the bill searches for its supplier
+- **THEN** no result, sentence, facet or number hints at it
+
+#### Scenario: Corrected
+
+- **WHEN** the supplier is corrected
+- **THEN** the old name no longer finds the file, unless it is in its text
+
+### Requirement: All paperwork in one place
+
+Files SHALL list the files with these values that the person can view, on the web and in Hub, with a filter by year, and SHALL let them download the list as a table.
+
+#### Scenario: Bills of a year
+
+- **WHEN** a member opens **Paperwork** and picks 2026
+- **THEN** they see supplier, date and amount of the paperwork of 2026 that they can view, from every folder
+- **AND** `core_search` with the same facets returns the same files
+
+#### Scenario: Another member's letters
+
+- **WHEN** another member has paperwork in their own Home
+- **THEN** it is not in the list, the table or any number
+
+#### Scenario: Remove from paperwork
+
+- **WHEN** a member removes a file from paperwork
+- **THEN** its values are gone, and the file and its words stay
+
+### Requirement: Suggestions are optional and local
+
+Files SHALL suggest supplier, date and amount only from text that the household's server has read, SHALL use no other service, and SHALL save nothing until a person confirms. Everything SHALL work without suggestions.
+
+#### Scenario: Confirm or correct
+
+- **WHEN** a bill was read and a member opens the form
+- **THEN** the suggestions are marked as such, and nothing is stored until the member saves
+
+#### Scenario: Saved values win
+
+- **WHEN** a value was saved before
+- **THEN** no suggestion replaces it
+
+#### Scenario: Someone else's supplier
+
+- **WHEN** only another member's private paperwork has a certain supplier
+- **THEN** that supplier is not suggested from it
+
+#### Scenario: No access
+
+- **WHEN** a member without `view` asks for suggestions
+- **THEN** the answer is 404 `urn:stube:problem:not-found`
+
+#### Scenario: Reading is off
+
+- **WHEN** the household turned **Read scans** off
+- **THEN** a scanned letter has no suggestions, and the form works by hand
+
+### Requirement: Office documents are found by their words
+
+Files SHALL add the text of word-processor, spreadsheet and presentation files that its confined reader can read to their search documents, under the rules for PDFs.
+
+#### Scenario: A contract
+
+- **WHEN** a DOCX contains the word `Zaunpfosten`, and its owner and a member it is shared with search for it
+- **THEN** both find it with the sentence around the word
+
+#### Scenario: No access
+
+- **WHEN** a member without `view` on the document searches for the word
+- **THEN** the document is not returned, and nothing hints at it
+
+#### Scenario: A hostile file
+
+- **WHEN** a file unpacks to more than the limits of the reader
+- **THEN** the reader is stopped, the file is found by its name, and the log holds nothing of its content
+
+### Requirement: Letters stay the person's own files
+
+A letter SHALL stay an ordinary file that opens without Stube, and the guide SHALL say who can read it.
+
+#### Scenario: Take it out
+
+- **WHEN** a member downloads a letter, copies its folder with sync or WebDAV, or downloads the list
+- **THEN** they get the PDF as it was stored, and the values as a table
+
+#### Scenario: Reading the guide
+
+- **WHEN** a member reads about paperwork
+- **THEN** the guide says that whoever runs the server can read these letters and their backups, and names **Private bills** for letters where that is not acceptable

@@ -52,7 +52,7 @@ The route checks `view` on every request, as the content route does, and then ru
 | A type without a reader, a protected or broken file, a file over a limit, no reader installed | `404` `urn:stube:problem:files:no-text` |
 | No room for scratch files | `507` `urn:stube:problem:insufficient-storage` |
 
-The planned document search will need the words of the same files. If it adds a reader first, group 5 uses that one. If not, it can use this one. The two threads agree before either starts.
+Search needs the words of the same files. Group 5 here builds the reader, and [`household-paperwork`](../household-paperwork/design.md) group 5 (design D7) runs it in the job that reads PDFs. There is one reader.
 
 ## D5. Larger pictures
 
