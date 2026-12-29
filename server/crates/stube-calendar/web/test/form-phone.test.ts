@@ -2,6 +2,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
+import { iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
 import { club, Fake, newEvent, place } from "./fake.ts";
 
 beforeEach(() => {
@@ -18,10 +19,7 @@ afterEach(async () => {
 
 async function open(width: number, height: number) {
   await page.viewport(width, height);
-  const matches = window.matchMedia.bind(window);
-  vi.spyOn(window, "matchMedia").mockImplementation((query) =>
-    matches(query === "(pointer: coarse)" ? "all" : query),
-  );
+  touchScreen();
   const fake = new Fake();
   fake.calendars.push(place(club, "added", "Club", "red"));
   const view = fake.open();
@@ -42,30 +40,6 @@ const bar = (form: HTMLElement) => {
   );
   return parent(save);
 };
-/**
- * Safari on an iPhone. It lays the keyboard over the page and moves the whole page up to show the
- * field, by as much as fits the page before the shell gives up its title bar, `title` high.
- */
-async function iPhone(shell: HTMLElement, title = 0) {
-  const seen = window.visualViewport;
-  if (!seen) throw new Error("No visual viewport");
-  vi.spyOn(seen, "offsetTop", "get").mockImplementation(() => window.scrollY);
-  document.body.style.paddingBottom = "400px";
-  const all = window.innerHeight;
-  shell.style.marginTop = `${String(title)}px`;
-  shell.style.height = `${String(all - title)}px`;
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  return {
-    keyboard: (height: number, moved: number) => {
-      vi.spyOn(seen, "height", "get").mockReturnValue(height);
-      window.scrollTo(0, moved);
-      seen.dispatchEvent(new Event("resize"));
-      shell.style.marginTop = "0";
-      shell.style.height = `${String(all)}px`;
-      seen.dispatchEvent(new Event("scroll"));
-    },
-  };
-}
 
 /** What Tab reaches, in its order. */
 const stops = (form: HTMLElement) =>

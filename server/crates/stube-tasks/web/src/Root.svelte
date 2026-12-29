@@ -11,6 +11,7 @@
     IconButton,
     Checkbox,
     Dialog,
+    formAboveKeyboard,
     itemMenu,
   } from "@stube/ui";
   import { completeWord, type Menus } from "./item-actions.ts";
@@ -821,7 +822,11 @@
     if (!document.hidden) void refresh();
   }}
 />
-<section aria-label="Household tasks" bind:this={root}>
+<section
+  aria-label="Household tasks"
+  bind:this={root}
+  {@attach formAboveKeyboard}
+>
   {#if denied}
     <p role="alert">You no longer have access to this list.</p>
   {:else}
@@ -1213,7 +1218,7 @@
 
 <style>
   section {
-    height: 100%;
+    height: calc(100% - var(--keyboard, 0px));
     container-type: inline-size;
     color: var(--ink);
     font: var(--type-body);
