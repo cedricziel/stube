@@ -11,7 +11,8 @@ import type {
   ObjectRef,
 } from "@stube/sdk";
 import { fillRoute } from "@stube/sdk";
-import { expectOk } from "./http.ts";
+import { createApiClient } from "@stube/sdk/client";
+import type { paths } from "@stube/sdk/openapi";
 import type { ManifestModule } from "../boot/types.ts";
 import type { Toasts } from "./toasts.ts";
 import { qualify, type Windows } from "./windows.ts";
@@ -22,14 +23,6 @@ export interface ObjectsOptions {
   modules(): readonly ManifestModule[];
   readonly windows: Windows;
   readonly toasts: Toasts;
-}
-
-interface Summary {
-  readonly id: string;
-  readonly type: string;
-  readonly title: string;
-  readonly mime?: string | null;
-  readonly deep_link: string;
 }
 
 /**
@@ -69,18 +62,15 @@ const owner = (modules: readonly ManifestModule[], route: string) =>
 export function createObjects(
   options: ObjectsOptions,
 ): { objects: ObjectAccess } & Pick<BaseContext, "openModule"> {
-  const { api, windows, toasts } = options;
+  const { windows, toasts } = options;
+  const client = createApiClient<paths>(options.api);
 
   async function resolve(ids: readonly string[]): Promise<ObjectRef[]> {
     if (ids.length === 0) return [];
-    const response = await api.fetch("/api/v1/objects/resolve", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ids }),
+    const { data } = await client.POST("/api/v1/objects/resolve", {
+      body: { ids: [...ids] },
     });
-    await expectOk(response, "resolving objects");
-    const { items } = (await response.json()) as { items: Summary[] };
-    return items.map(({ id, type, title, mime, deep_link }) => ({
+    return data.items.map(({ id, type, title, mime, deep_link }) => ({
       id,
       type,
       title,

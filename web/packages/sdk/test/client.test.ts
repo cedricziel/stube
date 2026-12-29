@@ -177,7 +177,6 @@ describe("createApiClient", () => {
     const failure = new TypeError("Failed to fetch");
     const client = createApiClient<paths>({
       fetch: () => Promise.reject(failure),
-      mediaUrl: (path) => path,
     });
     expect(await caught(client.GET("/api/v1/me/households"))).toBe(failure);
   });

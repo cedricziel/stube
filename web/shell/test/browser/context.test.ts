@@ -51,7 +51,7 @@ describe("window context", () => {
     urls.push(entry);
     const module = {
       ...notes,
-      bundle: notes.bundle && { ...notes.bundle, entry },
+      bundle: notes.bundle ? { ...notes.bundle, entry } : null,
     };
     const windows = new Windows({
       area: { width: 1200, height: 800 },

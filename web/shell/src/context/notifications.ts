@@ -1,63 +1,38 @@
 /** The signed-in person's inbox in this household, over `/api/v1/notifications`. */
 import type { ApiAccess } from "@stube/sdk";
-import { expectOk } from "./http.ts";
+import { createApiClient } from "@stube/sdk/client";
+import type { components, paths } from "@stube/sdk/openapi";
 
-export interface Notice {
-  readonly id: string;
-  readonly title: string;
-  readonly body: string;
-  readonly created_at: string;
-  readonly read_at?: string;
-  readonly subject?: { readonly id: string; readonly title: string };
-  readonly actor?: { readonly name?: string };
-}
+type Schemas = components["schemas"];
 
-export interface Page {
-  readonly items: readonly Notice[];
-  readonly next_cursor?: string;
-  /** At most 100; 100 means 100 or more. */
-  readonly unread_count: number;
-}
-
-export interface Category {
-  readonly id: string;
-  readonly title: string;
-  readonly channels: { readonly in_app: boolean };
-}
-
-const PATH = "/api/v1/notifications";
+export type Notice = Schemas["NotificationItem"];
+/** `unread_count` is at most 100; 100 means 100 or more. */
+export type Page = Schemas["NotificationList"];
+export type Category = Schemas["CategoryPreference"];
 
 export function notificationClient(api: Pick<ApiAccess, "fetch">) {
-  async function send(path: string, method = "GET", body?: unknown) {
-    const response = await api.fetch(path, {
-      method,
-      ...(body === undefined
-        ? {}
-        : {
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body),
-          }),
-    });
-    return expectOk(response, "notifications");
-  }
-  const categories = async (response: Response) =>
-    ((await response.json()) as { categories: Category[] }).categories;
+  const client = createApiClient<paths>(api);
 
   return {
     async list(cursor?: string): Promise<Page> {
-      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-      return (await (await send(PATH + query)).json()) as Page;
+      const { data } = await client.GET("/api/v1/notifications", {
+        params: { query: cursor ? { cursor } : {} },
+      });
+      return data;
     },
     markRead: (which: { ids: string[] } | { all: true }) =>
-      send(`${PATH}/read`, "POST", which),
-    dismiss: (id: string) => send(`${PATH}/${id}`, "DELETE"),
-    preferences: async () => categories(await send(`${PATH}/preferences`)),
-    async choose(category: string, inApp: boolean) {
-      return categories(
-        await send(`${PATH}/preferences`, "PATCH", {
-          categories: { [category]: { in_app: inApp } },
-        }),
-      );
+      client.POST("/api/v1/notifications/read", { body: which }),
+    dismiss: (id: string) =>
+      client.DELETE("/api/v1/notifications/{id}", { params: { path: { id } } }),
+    async preferences(): Promise<Category[]> {
+      const { data } = await client.GET("/api/v1/notifications/preferences");
+      return data.categories;
+    },
+    async choose(category: string, inApp: boolean): Promise<Category[]> {
+      const { data } = await client.PATCH("/api/v1/notifications/preferences", {
+        body: { categories: { [category]: { in_app: inApp } } },
+      });
+      return data.categories;
     },
   };
 }

@@ -8,6 +8,7 @@ import type { Upload } from "./submission.ts";
 export const uploadWithProgress: Upload = (url, init, progress) =>
   new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
+    // eslint-disable-next-line stube/generated-client -- fetch cannot report upload progress
     request.open("POST", url);
     for (const [name, value] of Object.entries(init.headers))
       request.setRequestHeader(name, value);

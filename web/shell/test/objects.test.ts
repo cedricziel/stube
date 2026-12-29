@@ -4,10 +4,9 @@ import type { ManifestModule } from "../src/boot/types.ts";
 import { createObjects } from "../src/context/objects.ts";
 import { Toasts } from "../src/context/toasts.ts";
 import { Windows } from "../src/context/windows.ts";
-import { manifestFixture } from "./fixtures.ts";
+import { filesFixture } from "./fixtures.ts";
 
-const [files] = manifestFixture.modules;
-if (!files?.bundle) throw new Error("fixture has no bundled module");
+const files = filesFixture();
 
 const app = (
   id: string,
@@ -22,7 +21,7 @@ const app = (
     routes: [`/${id}/{id}`],
     open_with: openWith.map(([mime, route]) => ({ mime, route })),
   },
-  bundle: files.bundle && { ...files.bundle, windows: { multi } },
+  bundle: { ...files.bundle, windows: { multi } },
 });
 
 const modules = [

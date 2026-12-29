@@ -14,7 +14,6 @@ afterEach(() => {
 it("effects_of_two_windows_that_set_their_titles_settle", () => {
   const windows = windowsFixture();
   const files = filesFixture();
-  if (!files.bundle) throw new Error("fixture has no bundle");
   const module = {
     ...files,
     bundle: { ...files.bundle, windows: { multi: true } },

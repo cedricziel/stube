@@ -154,69 +154,14 @@
       "count": 1
     }
   },
-  "web/shell/src/boot/boot.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
-  "web/shell/src/context/account.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
   "web/shell/src/context/api.ts": {
     "stube/generated-client": {
       "count": 3
     }
   },
-  "web/shell/src/context/notifications.ts": {
-    "stube/generated-client": {
-      "count": 8
-    }
-  },
-  "web/shell/src/context/objects.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "web/shell/src/desktop/persist.ts": {
-    "stube/generated-client": {
-      "count": 4
-    }
-  },
-  "web/shell/src/desktop/updates.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "web/shell/src/launcher/Launcher.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "web/shell/src/launcher/details.ts": {
-    "stube/generated-client": {
-      "count": 4
-    }
-  },
-  "web/shell/src/notice/backup.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "web/shell/src/share/redeem.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
   "web/shell/src/share/save.ts": {
     "stube/generated-client": {
       "count": 2
-    }
-  },
-  "web/shell/src/upload.ts": {
-    "stube/generated-client": {
-      "count": 1
     }
   },
   "web/system/src/Export.svelte": {

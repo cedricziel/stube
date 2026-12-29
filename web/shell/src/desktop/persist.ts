@@ -1,11 +1,13 @@
 /** Window layout is tab-scoped; dock and appearance preferences remain account-persistent. */
 import type { ApiAccess } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
+import type { paths } from "@stube/sdk/openapi";
 import type { ManifestModule } from "../boot/types.ts";
-import type { Windows } from "../context/windows.ts";
+import { size, type Windows } from "../context/windows.ts";
 import { defaultPinned } from "../dock/dock.ts";
 import * as wm from "../wm/index.ts";
+import { appearanceOf } from "./appearance.ts";
 
-const PATH = "/api/v1/ui/desktop";
 export const SAVE_DELAY_MS = 2000;
 /** A desktop that has not arrived by then is treated as unreadable. */
 export const LOAD_TIMEOUT_MS = 5000;
@@ -177,12 +179,11 @@ export async function loadDesktop(
   options: DesktopLoadOptions = {},
 ): Promise<DesktopState | null> {
   try {
-    const response = await api.fetch(PATH, {
-      headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(options.timeoutMs ?? LOAD_TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
-    const persistent = parse(await response.json());
+    const { data } = await createApiClient<paths>(api).GET(
+      "/api/v1/ui/desktop",
+      { signal: AbortSignal.timeout(options.timeoutMs ?? LOAD_TIMEOUT_MS) },
+    );
+    const persistent = parse(data);
     if (!persistent) return null;
     const layout = options.session ? loadWindowLayout(options.session) : null;
     return {
@@ -274,14 +275,13 @@ function toWindowState(
   stored: StoredWindow,
   module: ManifestModule,
 ): wm.WindowState {
-  const min = module.bundle?.windows.min_size;
   const rect = { x: stored.x, y: stored.y, width: stored.w, height: stored.h };
   const zone = stored.snap === "maximized" ? "maximised" : stored.snap;
   return {
     id: stored.id,
     app: module.id,
     rect,
-    minSize: min ? { width: min[0], height: min[1] } : wm.DEFAULT_MIN_SIZE,
+    minSize: size(module.bundle?.windows.min_size ?? []) ?? wm.DEFAULT_MIN_SIZE,
     minimised: stored.state === "minimized",
     // `wm.setArea` fills the zone's rectangle from the area.
     ...(zone ? { snapped: { zone, restore: rect } } : {}),
@@ -416,14 +416,10 @@ export class Persistence {
     const before = this.#saved;
     this.#saved = body;
     try {
-      const response = await this.#options.api.fetch(PATH, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body,
-        keepalive: true,
-      });
-      if (!response.ok)
-        throw new Error(`${PATH} answered ${String(response.status)}`);
+      await createApiClient<paths>(this.#options.api).PUT(
+        "/api/v1/ui/desktop",
+        { body: this.#preferences(), init: { keepalive: true } },
+      );
       if (this.#saved === body) this.#failed = false;
     } catch (error) {
       // Unless a newer save started, the next save tries again.
@@ -436,13 +432,21 @@ export class Persistence {
   }
 
   /** The server document contains persistent preferences and no tab-scoped windows. */
-  #body(): string {
-    return JSON.stringify({
-      ...this.#state,
+  #preferences() {
+    const { v, dock } = this.#state;
+    const { theme, contrast, motion } = appearanceOf(this.#state);
+    return {
+      v,
       windows: [],
       order: [],
       focused: null,
-    });
+      dock: { ...dock, pinned: [...dock.pinned] },
+      preferences: { theme, contrast, motion },
+    };
+  }
+
+  #body(): string {
+    return JSON.stringify(this.#preferences());
   }
 
   #layoutBody(): string {
