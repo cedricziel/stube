@@ -28,7 +28,7 @@ Each group is one PR. Start with the named failing tests. Extend Rust, WIT and t
 
 ## 6. Portable snapshot
 
-- [ ] 6.1 Fail `export_round_trips_empty_and_populated_schema` and `revoked_export_returns_no_bytes` before streaming schema and rows from one snapshot.
+- [x] 6.1 Fail `export_round_trips_empty_and_populated_schema` and `revoked_export_returns_no_bytes` before streaming schema and rows from one snapshot.
 
 ## 7. SDK integration
 
