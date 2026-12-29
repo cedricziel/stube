@@ -20,6 +20,7 @@
     colours,
     FORM,
     lost,
+    ofOther,
     read,
     request,
     signedOut,
@@ -749,7 +750,11 @@
                     }
                   }
                 />
-                {#if place.whose}<span>from {place.whose}</span>{/if}
+                {#if ofOther(place)}
+                  <span>
+                    {place.whose ? `from ${place.whose}` : "shared with you"}
+                  </span>
+                {/if}
                 {#if place.kind === "added"}
                   <MenuButton
                     label={`More for ${place.name}`}

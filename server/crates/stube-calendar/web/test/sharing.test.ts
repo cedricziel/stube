@@ -302,8 +302,21 @@ test("says it without names when they cannot be read", async () => {
   const form = await newEvent(view);
   await fireEvent.click(view.getByRole("radio", { name: "Club" }));
   expect(form.textContent).toContain(
-    "You and 2 other people can see this event. Someone else can share this calendar with more people.",
+    "You and 2 other people can see this event. Its owner can share this calendar with more people.",
   );
+  await fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+  expect(await view.findByText("shared with you")).toBeTruthy();
+});
+
+test("shows an event that I can only see without the name of its owner", async () => {
+  const fake = of(ANNA, { can_change: false });
+  fake.members = [];
+  const view = fake.open();
+  await fireEvent.click(await view.findByRole("button", { name: "Chess" }));
+  await view.findByText(
+    /but not change them\. Ask the person who shares it\.$/,
+  );
+  expect(view.container.textContent).not.toContain("else");
 });
 
 test("offers Rename and Delete only to the owner", async () => {

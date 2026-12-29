@@ -25,7 +25,7 @@ export interface Calendar {
   owner?: string;
   /** This person added it, so they can share, rename and delete it. */
   mine?: boolean;
-  /** The name of its owner, when that is someone else. */
+  /** The name of its owner, when that is someone else and the name is known. */
   whose?: string;
   /** The names of `people`, as far as they are known. */
   named?: string[];
@@ -44,23 +44,27 @@ export function people({ people, named = [] }: Calendar) {
   const all = ["You", ...shown, ...(rest ? [others] : [])];
   return `${all.slice(0, -1).join(", ")} and ${all.at(-1) ?? ""}`;
 }
+/** Someone else added it and is still its owner. */
+export const ofOther = ({ owner, mine }: Calendar) =>
+  owner !== undefined && !mine;
 /** Adds the names of the people in it, by their account ID. */
 export function withNames(
   place: Calendar,
   names: ReadonlyMap<string, string>,
 ): Calendar {
-  const { owner, mine, people } = place;
+  const { owner = "", people } = place;
+  const whose = ofOther(place) ? names.get(owner) : undefined;
   return {
     ...place,
-    ...(owner && !mine ? { whose: names.get(owner) ?? "Someone else" } : {}),
+    ...(whose === undefined ? {} : { whose }),
     ...(people ? { named: people.flatMap((id) => names.get(id) ?? []) } : {}),
   };
 }
 /** Who sees `what` there. */
 export function audience(place: Calendar | undefined, what: string) {
   const more =
-    place?.whose && place.can_change
-      ? ` ${place.whose} can share this calendar with more people.`
+    place && ofOther(place) && place.can_change
+      ? ` ${place.whose ?? "Its owner"} can share this calendar with more people.`
       : "";
   if (place?.seen_by === "you")
     return `Only you see ${what} in Stube. Whoever runs the server can reach the stored data.`;

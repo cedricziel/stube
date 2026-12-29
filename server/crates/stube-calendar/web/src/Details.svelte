@@ -2,7 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button } from "@stube/ui";
   import { onMount } from "svelte";
-  import { audience, FORM, type Calendar, type Opened } from "./api.ts";
+  import { audience, FORM, ofOther, type Calendar, type Opened } from "./api.ts";
   import { draftOf, emptyDraft, inWords } from "./form.ts";
   import { dateFormat } from "./month.ts";
 
@@ -70,7 +70,11 @@
   <div class="end">
     <p class="note">
       You can see events in {place.name}, but not change them.
-      {#if place.whose}Ask {place.whose} if you need to.{/if}
+      {#if place.whose}
+        Ask {place.whose} if you need to.
+      {:else if ofOther(place)}
+        Ask the person who shares it.
+      {/if}
     </p>
     <p class="note">{audience(place, "this event")}</p>
     <div><Button onclick={done}>Close</Button></div>
