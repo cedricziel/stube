@@ -12,4 +12,4 @@
 
 ## 4. Album actions on a narrow window
 
-- [x] 4.1 Keep Back, Add photos and Share on one row and move Edit, Download and Leave into one menu; failing test `are_one_row_of_back_add_share_and_more` (`web/tests/browser/album-actions-phone.browser.test.ts`)
+- [x] 4.1 Keep Back, Add photos and Share on one row and move Edit, Download and Leave into one menu; failing tests `are_one_row_of_back_add_share_and_more_at_%ipx`, `say_at_once_that_leaving_is_being_looked_into` (`web/tests/browser/album-actions-phone.browser.test.ts`)

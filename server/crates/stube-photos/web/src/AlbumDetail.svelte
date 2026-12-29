@@ -417,7 +417,7 @@
   ondrop={drop}
   use:measured
 >
-  <div class="head" data-album-actions>
+  <div class="head" class:narrow data-album-actions>
     {#if narrow}
       <span><IconButton label="Back to Albums" icon="chevron-left" onclick={onback} /></span>
     {:else}
@@ -635,6 +635,16 @@
     gap: var(--space-2);
     align-items: center;
     justify-content: flex-end;
+  }
+  /* The row reaches into the side margins, so that it is one row at 320 px too; what is said below
+     it stays in line with the page. */
+  .head.narrow {
+    margin-inline: calc(-1 * var(--space-3));
+    gap: var(--space-1);
+  }
+  .head.narrow :global(:is([data-download-note], .notice)) {
+    box-sizing: border-box;
+    padding-inline: var(--space-3);
   }
   /* The way back on one side, what one can do with the album on the other. */
   .head > :global(:first-child) {

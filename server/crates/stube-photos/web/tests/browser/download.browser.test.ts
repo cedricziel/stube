@@ -177,7 +177,7 @@ async function selectMonth(): Promise<void> {
   const month = /^Select [A-Z][a-z]+ 20\d\d$/;
   if (!screen.queryByRole("button", { name: month })) {
     // A narrow bar keeps it under "More".
-    await userEvent.click(await screen.findByRole("button", { name: "More album actions" }));
+    await userEvent.click(await screen.findByRole("button", { name: "More" }));
     await userEvent.click(screen.getByRole("menuitem", { name: month }));
     return;
   }
@@ -230,8 +230,11 @@ async function noteMovesNothing(
       ...buttons().map((button) => button.getBoundingClientRect().bottom),
     ),
   );
+  // On a phone the album's row reaches into the margin, and the note is set in line with the page.
+  const line = note.closest("[data-download-note]");
+  const inset = row === ".head" && line ? Number.parseFloat(getComputedStyle(line).paddingLeft) : 0;
   expect(Math.round(box.left)).toBe(
-    Math.round(container.getBoundingClientRect().left),
+    Math.round(container.getBoundingClientRect().left + inset),
   );
   const retry = await screen.findByRole("button", {
     name: "Didn't start? Try again",

@@ -17,14 +17,17 @@ afterEach(async () => {
   await page.viewport(414, 896);
 });
 
-async function show(width: number, role: "owner" | "viewer") {
+async function show(
+  width: number,
+  role: "owner" | "viewer",
+  shares = () => Promise.resolve(json({ items: [share], next_cursor: null })),
+) {
   await page.viewport(width, 844);
   open(albumPath(A), {
     detail: () => json(detailOf(1, { role, audience: { everyone: false, accounts: [] } })),
     assets: () => json({ items: [photo(1)], next_cursor: null }),
     // How a shared album reaches the member, which leaving asks first.
-    other: (url) =>
-      url.pathname === "/api/v1/shares" ? json({ items: [share], next_cursor: null }) : undefined,
+    other: (url) => (url.pathname === "/api/v1/shares" ? shares() : undefined),
   });
   await waitFor(() => {
     expect(document.querySelector('[role="option"]')).not.toBeNull();
@@ -54,8 +57,8 @@ const menu = async () => {
 };
 
 describe("An album's actions on a phone", () => {
-  it("are_one_row_of_back_add_share_and_more", async () => {
-    await show(390, "owner");
+  it.each([390, 320])("are_one_row_of_back_add_share_and_more_at_%ipx", async (width) => {
+    await show(width, "owner");
 
     await waitFor(() => {
       expect(buttons()).toEqual(["Back to Albums", "Add photos", "Share", "More album actions"]);
@@ -75,6 +78,27 @@ describe("An album's actions on a phone", () => {
     expect(await menu()).toEqual(["Download album", "Leave album"]);
     await userEvent.click(page.getByRole("menuitem", { name: "Leave album" }));
     await expect.element(page.getByRole("dialog", { name: "Leave album" })).toBeVisible();
+  });
+
+  it("say_at_once_that_leaving_is_being_looked_into", async () => {
+    let answer: (value: null) => void = () => undefined;
+    const held = new Promise<null>((done) => (answer = done));
+    await show(390, "viewer", () =>
+      held.then(() => json({ items: [share], next_cursor: null })),
+    );
+    await waitFor(() => {
+      expect(buttons()).toContain("More album actions");
+    });
+    await menu();
+
+    await userEvent.click(page.getByRole("menuitem", { name: "Leave album" }));
+
+    const dialog = page.getByRole("dialog", { name: "Leave album" });
+    await expect.element(dialog.getByRole("progressbar")).toBeVisible();
+    await expect.element(dialog.getByRole("button", { name: "Leave" })).toBeDisabled();
+    answer(null);
+    await expect.element(dialog.getByRole("button", { name: "Leave" })).toBeEnabled();
+    expect(dialog.element().querySelector('[role="progressbar"]')).toBeNull();
   });
 
   it("stay_as_they_were_on_a_desktop", async () => {
