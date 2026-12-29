@@ -74,6 +74,8 @@ pub(super) const DE_FORMAL: Texts = Texts {
         code_wrong: "Dieser Code stimmt nicht. Geben Sie die Zahl ein, die Ihre Authenticator-App jetzt zeigt.",
         passkey_in_use: "Dieser Passkey wird schon benutzt. Versuchen Sie es mit einem neuen.",
         sign_in_again: "Ihr Konto ist eingerichtet. Melden Sie sich mit Ihrem Passkey an.",
+        qr_name: "QR-Code für Ihre Authenticator-App",
+        key_copy_failed: "Kopieren ging nicht. Markieren Sie den Schlüssel.",
         ..DE.invite
     },
     recovery: Recovery {

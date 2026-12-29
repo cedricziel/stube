@@ -31,6 +31,7 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
+use qrcode::QrCode;
 use serde::Deserialize;
 use serde_json::json;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential, Url, Uuid};
@@ -677,6 +678,8 @@ struct RecoveryPage {
 struct KeyOffer {
     secret: String,
     uri: String,
+    /// `uri` as a QR code, drawn here so the key goes nowhere else.
+    qr: String,
     enrolment: String,
 }
 
@@ -877,6 +880,17 @@ async fn font(Path(path): Path<FontPath>) -> Response {
             .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// `text` as a QR code to put into a page: dark on light with its quiet zone,
+/// whatever the page's colours are.
+fn qr_svg(text: &str) -> Option<String> {
+    let svg = QrCode::new(text)
+        .ok()?
+        .render::<qrcode::render::svg::Color<'_>>()
+        .build();
+    // Inside a page the XML declaration has no place.
+    svg.find("<svg").map(|start| svg[start..].to_owned())
 }
 
 async fn codes_script() -> Response {
@@ -1418,8 +1432,8 @@ struct AuthenticatorForm {
     csrf: String,
 }
 
-/// "Set up authenticator app": the only request that shows a key unasked for by
-/// a failed password form.
+/// "Set up authenticator app". A key is shown only here and when a password form
+/// is refused.
 async fn authenticator_setup(
     State(pages): State<Pages>,
     headers: HeaderMap,
@@ -1509,9 +1523,14 @@ async fn security_page(
         let Some(enrolment) = seal_enrolment(pages, session, &secret) else {
             return unavailable();
         };
+        let uri = secret.provisioning_uri(&account.username);
+        let Some(qr) = qr_svg(&uri) else {
+            return unavailable();
+        };
         Some(KeyOffer {
             secret: secret.to_base32(),
-            uri: secret.provisioning_uri(&account.username),
+            uri,
+            qr,
             enrolment,
         })
     } else {
