@@ -9,6 +9,9 @@ use image::{DynamicImage, ImageReader, imageops::FilterType};
 pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum decoded pixel count accepted by the worker.
 pub const MAX_IMAGE_PIXELS: u64 = 50_000_000;
+/// How many times the shorter side the longer one may be. Scaling enlarges a very narrow
+/// picture far beyond its own pixels, so the pixel limit alone does not bound the memory.
+const MAX_ASPECT_RATIO: u32 = 100;
 
 /// Image resize policy recorded in the model catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +66,9 @@ pub enum ImageError {
     /// Header declares more than 50 megapixels.
     #[error("image exceeds 50 megapixels")]
     TooLarge,
+    /// Header declares a longer side of more than 100 times the shorter one.
+    #[error("image is too narrow")]
+    TooNarrow,
     /// Corrupt or unrecognizable encoded image.
     #[error("image is invalid")]
     Invalid,
@@ -150,7 +156,8 @@ fn decode_and_preprocess_with_pixel_limit(
 ///
 /// The longer edge is rounded down and half a pixel of the corner goes to the even side, as in
 /// the library the models were trained with. One pixel more moves the whole picture, and the
-/// embedding with it.
+/// embedding with it. Decoding refuses pictures beyond [`MAX_ASPECT_RATIO`], which bounds the
+/// longer edge.
 fn shortest_edge_crop(width: u32, height: u32, input: u32) -> (u32, u32, u32, u32) {
     let short = u64::from(width.min(height).max(1));
     let scaled =
@@ -185,6 +192,9 @@ fn decode_image_with_pixel_limit(
     let (width, height) = reader.into_dimensions().map_err(|_| ImageError::Invalid)?;
     if u64::from(width) * u64::from(height) > max_pixels {
         return Err(ImageError::TooLarge);
+    }
+    if width.max(height) > width.min(height).saturating_mul(MAX_ASPECT_RATIO) {
+        return Err(ImageError::TooNarrow);
     }
     let mut image = reader_no_guesses(bytes)?;
     image = apply_orientation(image, exif_orientation(bytes));
@@ -258,6 +268,46 @@ mod tests {
             decode_and_preprocess_with_pixel_limit(&png, &config(224), 3).unwrap_err(),
             ImageError::TooLarge
         );
+    }
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let pixels = image::RgbImage::from_pixel(width, height, image::Rgb([20, 40, 60]));
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&pixels, width, height, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        png
+    }
+
+    #[test]
+    fn very_narrow_picture_is_refused_in_every_mode() {
+        let shortest_edge = config(224);
+        let exact = PreprocessConfig {
+            resize: ResizeMode::Exact,
+            crop: CropMode::None,
+            ..shortest_edge
+        };
+        for (width, height) in [(1, 101), (101, 1), (2, 201)] {
+            let bytes = png(width, height);
+
+            for config in [&shortest_edge, &exact] {
+                assert_eq!(
+                    decode_and_preprocess(&bytes, config).unwrap_err(),
+                    ImageError::TooNarrow,
+                    "{width}x{height}"
+                );
+            }
+            assert_eq!(decode_image(&bytes).unwrap_err(), ImageError::TooNarrow);
+        }
+    }
+
+    #[test]
+    fn panorama_is_read() {
+        for (width, height) in [(1000, 50), (50, 1000), (1, 100)] {
+            let tensor = decode_and_preprocess(&png(width, height), &config(224)).unwrap();
+
+            assert_eq!(tensor.data.len(), 3 * 224 * 224, "{width}x{height}");
+        }
     }
 
     #[test]
