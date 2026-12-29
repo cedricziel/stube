@@ -142,10 +142,10 @@ void main() {
     Future<bool> tick(Set<String>? shared) => saveAlbumChoice(
       durable: dir,
       scope: _scope,
-      albums: null,
+      albums: {'camera'},
       sharedAlbums: shared,
       ledger: ledger,
-      assetsOfAlbums: (_) async => {},
+      assetsOfAlbums: (_) async => {'kept'},
       assetsOfSharedAlbums: (ids) async => {
         if (ids.contains('trip')) ...{'out', 'linked'},
       },
@@ -190,13 +190,13 @@ void main() {
       await writeAlbumChoice(
         dir,
         _scope,
-        null,
+        {'camera'},
         sharedAlbums: {'trip', 'beach'},
       );
       return saveAlbumChoice(
         durable: dir,
         scope: _scope,
-        albums: null,
+        albums: {'camera'},
         sharedAlbums: {'beach'},
         ledger: ledger,
         assetsOfAlbums: listed,
@@ -206,10 +206,15 @@ void main() {
       );
     }
 
-    for (final (name, listed) in [
-      ('the album is gone', (Set<String> _) async => <String>{}),
+    for (final (name, tidied, listed) in [
+      (
+        'the album is gone',
+        true,
+        (Set<String> _) async => {'kept', 'out', 'both', 'other'},
+      ),
       (
         'it cannot be listed',
+        false,
         (Set<String> _) async =>
             throw const LibraryPlatformFailed('SharedAlbumsUnreadable'),
       ),
@@ -231,7 +236,7 @@ void main() {
       await ledger.markLinking(key('linking'));
       discarded.clear();
 
-      expect(await untick(listed), isTrue, reason: name);
+      expect(await untick(listed), tidied, reason: name);
 
       for (final id in ['unread', 'staged', 'uploading', 'linking']) {
         expect(await ledger.asset(key(id)), isNull, reason: '$name: $id');

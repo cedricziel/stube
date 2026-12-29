@@ -134,7 +134,8 @@ void main() {
       expect(
         find.textContaining(
           'Stube can’t read the shared album “Trip”, so the check stays open. '
-          'Switch it off under “Folders on this phone” to finish.',
+          'To finish without it, choose only selected ones and switch it off '
+          'under “Folders on this phone”.',
         ),
         findsOneWidget,
       );
@@ -145,8 +146,9 @@ void main() {
 
       expect(
         find.textContaining(
-          'Stube can’t read a shared album you ticked, so the check stays '
-          'open. Switch it off under “Folders on this phone” to finish.',
+          'Stube can’t read a shared album, so the check stays open. '
+          'To finish without it, choose only selected ones and switch it off '
+          'under “Folders on this phone”.',
         ),
         findsOneWidget,
       );

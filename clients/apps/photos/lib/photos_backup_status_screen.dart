@@ -888,10 +888,11 @@ class _Restored extends StatelessWidget {
           ? 'Checking that your photos are still there…'
           : restore.heldUp.isNotEmpty
           ? 'Stube can’t read '
-                '${held == null ? 'a shared album you ticked' : 'the shared album “$held”'}'
-                ', so the check stays open. Switch it off under '
+                '${held == null ? 'a shared album' : 'the shared album “$held”'}'
+                ', so the check stays open. To finish without it, choose '
+                'only selected ones and switch it off under '
                 '“${defaultTargetPlatform == TargetPlatform.android ? 'Folders' : 'Albums'} '
-                'on this ${deviceWord()}” to finish.'
+                'on this ${deviceWord()}”.'
           : status.unanswered
           ? 'Stube didn’t answer for some items. It checks again later.'
           : 'The check hasn’t finished. Stube checks again later.';
