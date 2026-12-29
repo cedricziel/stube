@@ -2399,8 +2399,10 @@
 
   .main {
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    /* In a low window the count below gives way to a row, and this scrolls to it. */
+    grid-template-rows: auto auto minmax(calc(var(--space-16) * 1.5), 1fr) auto;
     min-inline-size: 0;
+    overflow-y: auto;
   }
 
   .bar {
