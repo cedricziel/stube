@@ -147,14 +147,14 @@ const REFUSALS = [
     says: "This ZIP contains an unsafe entry or path, such as a link, a backslash or “..”. Make a new ZIP of one folder and try again.",
   },
   {
-    cause: "a symlink",
-    source: () => archive(["Holiday/link"], { symlink: true }),
-    says: "This ZIP contains an unsafe entry or path, such as a link, a backslash or “..”. Make a new ZIP of one folder and try again.",
-  },
-  {
     cause: "duplicate or conflicting names",
     source: () => archive(["Holiday/file", "Holiday/file/nested"]),
     says: "This ZIP has duplicate names or both a file and a folder with the same name. Make a new ZIP of one folder and try again.",
+  },
+  {
+    cause: "a symlink",
+    source: () => archive(["Holiday/link"], { symlink: true }),
+    says: "This ZIP contains an unsafe entry or path, such as a link, a backslash or “..”. Make a new ZIP of one folder and try again.",
   },
   {
     cause: "the wrong folder structure",

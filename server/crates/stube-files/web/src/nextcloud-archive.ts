@@ -2,6 +2,7 @@ import {
   BlobReader,
   ERR_AMBIGUOUS_ARCHIVE,
   ERR_UNSAFE_FILENAME,
+  WARNING_DUPLICATE_FILENAME,
   Uint8ArrayWriter,
   ZipReader,
   type FileEntry,
@@ -132,7 +133,14 @@ export async function archiveFolder(source: File, signal: AbortSignal): Promise<
     if (error instanceof ArchiveError) throw error;
     if (error instanceof Error && error.message === ERR_UNSAFE_FILENAME)
       throw new ArchiveError("unsafe-path");
-    if (error instanceof Error && error.message === ERR_AMBIGUOUS_ARCHIVE)
+    // Only a repeated filename is a naming conflict; appended, prepended or
+    // mismatched archive data stays an unreadable archive.
+    if (
+      error instanceof Error &&
+      error.message === ERR_AMBIGUOUS_ARCHIVE &&
+      (error as Error & { reason?: unknown }).reason ===
+        WARNING_DUPLICATE_FILENAME
+    )
       throw new ArchiveError("ambiguous-path");
     throw new ArchiveError("unreadable");
   } finally {

@@ -25,6 +25,17 @@ async function archive(
 
 const signal = new AbortController().signal;
 
+function replaceAll(bytes: Uint8Array, from: string, to: string) {
+  const lookup = new TextEncoder().encode(from);
+  const replacement = new TextEncoder().encode(to);
+  const patched = bytes.slice();
+  for (let i = 0; i <= patched.length - lookup.length; i += 1) {
+    if (lookup.every((byte, offset) => patched[i + offset] === byte))
+      patched.set(replacement, i);
+  }
+  return patched;
+}
+
 async function refusalOf(work: Promise<unknown>): Promise<ArchiveRefusal> {
   try {
     await work;
@@ -54,6 +65,19 @@ it.each([
   [["Holiday/file", "Holiday/file/nested"], "ambiguous-path"],
 ])("refuses an unsafe or ambiguous path as %s", async (names, reason) => {
   expect(await refusalOf(archiveFolder(await archive(names), signal))).toBe(reason);
+});
+
+it("tells a duplicate name apart from other ambiguous archives", async () => {
+  const valid = await archive(["Holiday/a.txt", "Holiday/b.txt"]);
+  const bytes = new Uint8Array(await valid.arrayBuffer());
+  const duplicate = replaceAll(bytes, "Holiday/b.txt", "Holiday/a.txt");
+  expect(
+    await refusalOf(archiveFolder(new File([duplicate], "Holiday.zip"), signal)),
+  ).toBe("ambiguous-path");
+  const appended = new Uint8Array([...bytes, 1, 2, 3]);
+  expect(
+    await refusalOf(archiveFolder(new File([appended], "Holiday.zip"), signal)),
+  ).toBe("unreadable");
 });
 
 it("refuses symlinks", async () => {
