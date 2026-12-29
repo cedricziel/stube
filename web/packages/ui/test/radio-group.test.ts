@@ -37,6 +37,24 @@ describe("RadioGroup", () => {
     ).toHaveProperty("disabled", true);
   });
 
+  it("shows a colour beside the word that names it", async () => {
+    const { container } = render(RadioGroup, {
+      legend: "Colour",
+      variant: "chips",
+      options: [
+        { value: "red", label: "Red", swatch: "red" as const },
+        { value: "none", label: "None" },
+      ],
+    });
+    const label = screen.getByText("Red");
+    const dot = label.querySelector<HTMLElement>(".swatch");
+    expect(dot?.style.background).toBe("var(--swatch-red)");
+    expect(label.textContent).toBe("Red");
+    expect(screen.getByText("None").querySelector(".swatch")).toBeNull();
+    expect(screen.getByRole("radio", { name: "Red" })).toBeTruthy();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
   it("axe_clean", async () => {
     const { container } = render(RadioGroup, {
       legend: "Theme",

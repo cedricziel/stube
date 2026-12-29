@@ -51,7 +51,9 @@ export type {
 } from "./sharing.ts";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
 export { tooOldToRepeat, unanswered } from "./retry.ts";
+export { swatches } from "./types.ts";
 export type {
+  Swatch,
   BreadcrumbItem,
   ButtonProps,
   CollectionProps,

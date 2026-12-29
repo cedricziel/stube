@@ -1,4 +1,5 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
+import { swatches, type Swatch } from "@stube/ui";
 import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
 
@@ -12,7 +13,7 @@ export interface Calendar {
   /** `added`: this person added it, and nobody else sees it. */
   kind: "shared" | "private" | "added";
   name: string;
-  colour: string;
+  colour: Swatch;
   /** How many events are in it. */
   events: number;
 }
@@ -28,7 +29,8 @@ export const audience = {
 
 /** The custom properties with the colour of a calendar. Grey for one that is not known. */
 export const colours = (place: Calendar | undefined) => {
-  const name = `--swatch-${place?.colour ?? "grey"}`;
+  const known = swatches.find((name) => name === place?.colour);
+  const name = `--swatch-${known ?? "grey"}`;
   return `--edge: var(${name}); --ground: var(${name}-soft)`;
 };
 
