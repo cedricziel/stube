@@ -30,12 +30,12 @@ fn engine() -> Arc<Engine> {
         .visibility("view")
         .share_role("viewer", "view");
     let core = stube_authz::builtins::builtins();
-    let schema = stube_authz::schema::compile(
-        core.iter()
-            .map(|d| (stube_sdk::CORE_ID, d))
-            .chain(std::iter::once(("files", &folder))),
-    )
-    .unwrap();
+    let schema =
+        stube_authz::schema::compile(core.iter().map(|d| (stube_sdk::CORE_ID, d)).chain([
+            ("files", &folder),
+            ("tables", &stube_sdk::records::collection_type()),
+        ]))
+        .unwrap();
     Arc::new(Engine::new(Arc::new(schema)))
 }
 
@@ -227,3 +227,5 @@ async fn removing_an_object_resets_states_with_410() {
     let fresh = home.state(&home.bob).await;
     assert_eq!(home.since(&home.bob, &fresh).await.unwrap().destroyed, []);
 }
+
+mod records;

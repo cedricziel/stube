@@ -9,8 +9,8 @@ Each group is one PR. Start with the named failing tests. Extend Rust, WIT and t
 
 ## 2. Share a collection
 
-- [ ] 2.1 Fail `only_owner_manages_current_member_grants` and `grant_retry_advances_epoch_once` before adding owner, reader and editor checks and scoped grant management.
-- [ ] 2.2 Fail `revoked_reader_must_resync` before invalidating visibility and checking permissions on replay.
+- [x] 2.1 Fail `only_owner_manages_current_member_grants` and `grant_retry_advances_epoch_once` before adding owner, reader and editor checks and scoped grant management.
+- [x] 2.2 Fail `revoked_reader_must_resync` before invalidating visibility and checking permissions on replay.
 
 ## 3. Typed columns
 

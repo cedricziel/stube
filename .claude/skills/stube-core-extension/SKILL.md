@@ -21,7 +21,7 @@ For identity reads, share the authorized service and its output filtering across
 The contract is defined in `openspec/changes/core-foundation/design.md` (or `openspec/specs/` once archived). Follow the existing patterns rather than inventing new ones:
 
 - **Service** (D4): define the trait in `stube-sdk`, and add a typed accessor on `ModuleCtx` that reads the services map and returns `CapabilityError::NotDeclared` unless the manifest declares the capability. Implement it in a `kind = "core"` crate and register it with `ModuleCtxBuilder::service::<dyn Trait>(arc)`.
-- **Records** (1.36) binds the manifest ID to `RecordStore` and its guarded transaction source. Keep operations in sync with `records.wit` and the testkit provider. A caller supplies neither module ID nor SQL.
+- **Records** (1.36) binds the manifest ID to `RecordStore` and its guarded transaction source. Keep operations in sync with `records.wit` and the testkit provider. A caller supplies neither module ID nor SQL. The host registers the collection authorization type per namespace. Change reader and editor tuples in one authorization write so each visibility change moves the ACL epoch once.
 - **Transactional idempotency**: when a route mutation and its replay response must
   be atomic, complete the gateway-issued idempotency ticket on the route's existing
   transaction connection before commit. `StoredResponse::for_replay` is the shared
