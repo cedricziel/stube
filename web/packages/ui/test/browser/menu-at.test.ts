@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
-import { cdp, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import MenuAtHarness from "./MenuAtHarness.svelte";
 
 const photo = () => screen.getByRole("button", { name: "Photo" });
@@ -32,6 +32,24 @@ describe("Menu at a point", () => {
     await ask();
 
     expect(open()).toBe(true);
+  });
+
+  it("closes_when_the_window_changes_its_size_and_not_on_late_news_of_it", async () => {
+    render(MenuAtHarness, { onselect: vi.fn() });
+    const { innerWidth, innerHeight } = window;
+    await ask();
+
+    // The browser tells of a new size a frame later, when the menu may be open in it already.
+    window.dispatchEvent(new Event("resize"));
+    expect(open()).toBe(true);
+
+    try {
+      await page.viewport(innerWidth - 40, innerHeight);
+      await expect.poll(open).toBe(false);
+      expect(document.activeElement).toBe(photo());
+    } finally {
+      await page.viewport(innerWidth, innerHeight);
+    }
   });
 
   it("gives_focus_back_before_the_chosen_item_runs", async () => {

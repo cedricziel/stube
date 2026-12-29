@@ -83,8 +83,14 @@
     const away = (event: Event): void => {
       if (!event.composedPath().includes(node)) close(false);
     };
+    // A resize from just before the menu opened is told a frame later: this is that size already.
+    const { innerWidth, innerHeight } = window;
     const moved = (): void => {
-      close(true);
+      if (
+        window.innerWidth !== innerWidth ||
+        window.innerHeight !== innerHeight
+      )
+        close(true);
     };
     window.addEventListener("pointerdown", away, true);
     window.addEventListener("wheel", away, true);
