@@ -5,7 +5,14 @@
   import { SvelteMap } from "svelte/reactivity";
   import type { Shell } from "../context/shell.ts";
   import { expectOk } from "../context/http.ts";
-  import { Dialog, Icon, IconButton, RadioGroup, Spinner } from "@stube/ui";
+  import {
+    Button,
+    Dialog,
+    Icon,
+    IconButton,
+    RadioGroup,
+    Spinner,
+  } from "@stube/ui";
   import AppTile from "../apps/AppTile.svelte";
   import { type LauncherApp, filterApps } from "./apps.ts";
   import { type Hit, Details, isNote, shapeOf, splitPath } from "./details.ts";
@@ -338,7 +345,7 @@
       aria-autocomplete="list"
       aria-activedescendant={selected && optionId(active)}
       autocomplete="off"
-      placeholder="Search apps and household content"
+      placeholder={fullscreen ? "Search" : "Search apps and household content"}
       bind:this={field}
       bind:value={query}
       oninput={() => {
@@ -358,7 +365,11 @@
         }}
       />
     {/if}
-    {#if !fullscreen}<kbd>Esc</kbd>{/if}
+    {#if fullscreen}
+      <Button variant="quiet" onclick={() => (open = false)}>Close</Button>
+    {:else}
+      <kbd>Esc</kbd>
+    {/if}
   </div>
   {#if answered.length}
     <div class="filters">
