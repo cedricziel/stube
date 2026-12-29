@@ -89,17 +89,19 @@ pub async fn children(
 ) -> Result<Page<NodeItem>, Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    let page = children_in(ctx, &mut tx, principal, id, &query).await?;
+    let mut page = children_in(ctx, &mut tx, principal, id, &query).await?;
     tx.commit().await?;
+    crate::scan_text::apply_switch(ctx, &scope, &mut page.items).await?;
     Ok(page)
 }
 
-/// [`children`] in `tx`.
+/// [`children`] in `tx`, before the household's switch for reading scans is applied to
+/// [`NodeItem::scan_text`].
 ///
 /// # Errors
 ///
 /// As [`children`].
-pub async fn children_in(
+async fn children_in(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,
@@ -137,7 +139,8 @@ pub async fn children_in(
         .map(|(row, _)| Ok((row.0, NodeItem::from_row(row)?.shown_to(principal))))
         .collect::<Result<Vec<_>, Problem>>()?;
     count_children(tx, &mut items).await?;
-    let items = items.into_iter().map(|(_, item)| item).collect();
+    let mut items: Vec<NodeItem> = items.into_iter().map(|(_, item)| item).collect();
+    crate::scan_text::describe(tx, principal, &mut items).await?;
     Ok(Page { items, next_cursor })
 }
 
@@ -331,8 +334,9 @@ async fn children_route(
     let mut tx = ctx.begin(&scope).await?;
     // The state is taken before the page's rows, so the page holds every change up to it.
     let state = crate::changes::state_of_node(&ctx, &mut tx, &principal, id).await?;
-    let page = children_in(&ctx, &mut tx, &principal, id, &query).await?;
+    let mut page = children_in(&ctx, &mut tx, &principal, id, &query).await?;
     tx.commit().await?;
+    crate::scan_text::apply_switch(&ctx, &scope, &mut page.items).await?;
     Ok(Json(ChildrenBody {
         items: page.items,
         next_cursor: page.next_cursor,
@@ -351,7 +355,9 @@ pub fn routes() -> Vec<RouteSpec> {
              whose name does, both without the trash. Each stops at 1000, which means 1000 \
              or more; `hidden` is left out when `shown` is 1000. Add them for a total that \
              includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no \
-             `child_count`.",
+             `child_count`. A PDF without a text layer carries `scan_text`, which says whether \
+             its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or \
+             `off`.",
         ))
         .tag("files")
         .build();

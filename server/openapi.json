@@ -10190,7 +10190,7 @@
     },
     "/api/files/v1/folders/{id}/children": {
       "get": {
-        "description": "The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; `hidden` is left out when `shown` is 1000. Add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`.",
+        "description": "The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; `hidden` is left out when `shown` is 1000. Add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`. A PDF without a text layer carries `scan_text`, which says whether its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or `off`.",
         "operationId": "listFolderChildren",
         "parameters": [
           {
@@ -11356,6 +11356,7 @@
     },
     "/api/files/v1/nodes/stat": {
       "post": {
+        "description": "Up to 100 files and folders by ID. A PDF without a text layer carries `scan_text`, as in a folder listing. An ID the caller may not view is in `not_found`, like one that does not exist.",
         "operationId": "batchStatNodes",
         "parameters": [
           {

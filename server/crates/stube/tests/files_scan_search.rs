@@ -257,6 +257,80 @@ async fn the_words_of_a_kept_version_are_found_by_nobody() {
     f.stop().await;
 }
 
+/// What REST and `files_list` say about the only file in `folder`, which must agree.
+fn scan_status(f: &Fixture, user: &str, agent: &str, folder: &str) -> serde_json::Value {
+    let uuid = folder.rsplit(':').next().unwrap();
+    let path = format!("/api/files/v1/folders/{uuid}/children");
+    let rest = f.rest(user, "GET", &path, None);
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    let mcp = f.mcp_call(agent, "files_list", &json!({"folder": folder}));
+    assert_eq!(mcp.structured()["items"], rest.body["items"]);
+    assert_eq!(rest.body["items"].as_array().unwrap().len(), 1);
+    rest.body["items"][0]["scan_text"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_list_scan_status_matches_rest() {
+    let f = fixture().await;
+    make_admin(&f).await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", "core:read files:read", "/mcp", f.home);
+    let root = root_of(&f, &owner);
+    let id = upload_pdf(&f, &owner, &root, "Brief.pdf");
+    assert_eq!(scan_status(&f, &owner, &agent, &root), json!(null));
+
+    store_scan(&f, f.home, id, SENTENCE).await;
+    assert_eq!(scan_status(&f, &owner, &agent, &root), "read");
+
+    // At once, whether or not the words are erased yet.
+    switch(&f, &owner, false);
+    assert_eq!(scan_status(&f, &owner, &agent, &root), "off");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_list_scan_status_denied_matches_rest() {
+    let f = fixture().await;
+    f.join_other().await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let root = root_of(&f, &owner);
+    let id = upload_pdf(&f, &owner, &root, "Brief.pdf");
+    store_scan(&f, f.home, id, SENTENCE).await;
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    f.approve_client_in(f.account, parity::CLIENT, f.other)
+        .await;
+    let agent = "core:read files:read";
+    let uuid = root.rsplit(':').next().unwrap();
+    let children = format!("/api/files/v1/folders/{uuid}/children");
+    let file = format!("stube:files:file:{id}");
+
+    for (user, agent) in [
+        (
+            f.token_for(other, "user", SCOPES, "/api"),
+            f.token_for(other, "agent", agent, "/mcp"),
+        ),
+        (
+            f.token("user", SCOPES, "/api", f.other),
+            f.token("agent", agent, "/mcp", f.other),
+        ),
+    ] {
+        let rest = f.rest(&user, "GET", &children, None);
+        assert_eq!(rest.status, 404, "{}", rest.text);
+        let mcp = f.mcp_call(&agent, "files_list", &json!({"folder": root}));
+        assert_eq!(mcp.tool_problem()["status"], 404, "{}", mcp.text);
+        assert!(!mcp.text.contains("scan_text"), "{}", mcp.text);
+        let stat = f.rest(
+            &user,
+            "POST",
+            "/api/files/v1/nodes/stat",
+            Some(json!({"ids": [file]})),
+        );
+        assert_eq!(stat.body, json!({"items": [], "not_found": [file]}));
+    }
+    f.stop().await;
+}
+
 /// Sets the household's `read_scans` through the settings route.
 fn switch(f: &Fixture, token: &str, on: bool) {
     let reply = f.rest(
