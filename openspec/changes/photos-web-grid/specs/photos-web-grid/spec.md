@@ -71,12 +71,31 @@ The menu SHALL offer only the actions that exist there and that the person may d
 
 ### Requirement: A slim month strip
 
-On a phone the month strip SHALL take less of the width than a touch target, and its slider SHALL stay a touch target wide without covering an item. The strip SHALL name the month on screen at its top, in a short form. The photos SHALL stand as far from the strip's line as from the other edge of the window, with no scrollbar of their own beside the strip.
+On a phone the photos SHALL use the whole width, with the same margin on both sides, and the month strip SHALL lie over the right edge without a column of its own. It SHALL show while the photos scroll or it is touched or focused, and SHALL go about 1.5 s after, without fading where motion is reduced. Scrolling SHALL NOT show it where all photos fit on about one screen. Wide windows are unchanged.
 
-#### Scenario: At 390 px
+#### Scenario: At rest
 
-- **WHEN** the timeline is shown at 390 px
-- **THEN** the strip is at most 32 px wide and the slider covers no item
+- **WHEN** the timeline is shown at 390 px and nothing moves
+- **THEN** the photos end as far from the right edge as they start from the left
+
+#### Scenario: While scrolling
+
+- **WHEN** the member scrolls a long timeline
+- **THEN** the strip shows, and goes again about 1.5 s after the scrolling ends
+
+### Requirement: The month strip stays usable
+
+On a phone the strip SHALL take no taps while out of sight and SHALL have a touch area at least 24 px wide while in sight. The month and year SHALL stand beside its thumb while it shows. Its slider SHALL stay reachable by keyboard and screen reader, and focus SHALL show it.
+
+#### Scenario: A tap at the right edge
+
+- **WHEN** the strip is out of sight and the member taps at the right edge
+- **THEN** the tap reaches the photo
+
+#### Scenario: By keyboard
+
+- **WHEN** the slider takes focus
+- **THEN** the strip stays in sight while it has it
 
 ### Requirement: The placeholder stays in its tile
 

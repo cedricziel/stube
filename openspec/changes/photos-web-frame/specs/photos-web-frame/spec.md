@@ -39,4 +39,4 @@ At 720 px or less there SHALL be no sidebar. The Timeline and Albums tabs SHALL 
 #### Scenario: Phone width
 
 - **WHEN** the timeline is open at 390 px
-- **THEN** the first photo starts at most 160 px below the top of the app's content, the grid starts at the title's left edge, the month rail touches the window edge and the page does not scroll sideways
+- **THEN** the first photo starts at most 160 px below the top of the app's content, the grid starts at the title's left edge, the photos end as far from the right edge as they start from the left and the page does not scroll sideways

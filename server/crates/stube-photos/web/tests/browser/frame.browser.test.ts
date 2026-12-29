@@ -107,10 +107,10 @@ describe("The Photos frame", () => {
     await openAt(390);
     const title = document.querySelector("header.topbar h1")?.getBoundingClientRect();
     const month = document.querySelector(".month h2")?.getBoundingClientRect();
-    const rail = document.querySelector(".rail")?.getBoundingClientRect();
+    const canvas = document.querySelector(".tile-canvas")?.getBoundingClientRect();
 
     expect(month?.left).toBe(title?.left);
-    expect(rail?.right).toBe(390);
+    expect(canvas?.right).toBe(390 - (canvas?.left ?? 0));
   });
 
   for (const [failed, place] of [

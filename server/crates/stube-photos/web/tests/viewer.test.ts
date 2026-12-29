@@ -6207,7 +6207,7 @@ describe("Photos preview viewer", () => {
           await widen(390);
           await vi.advanceTimersByTimeAsync(50);
           expect(bubble().classList.contains("shown")).toBe(true);
-          await vi.advanceTimersByTimeAsync(1100);
+          await vi.advanceTimersByTimeAsync(1600);
           expect(bubble().classList.contains("shown")).toBe(false);
         } finally {
           vi.useRealTimers();

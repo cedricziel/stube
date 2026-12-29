@@ -212,38 +212,92 @@ describe("Photos phone grid in a real browser", () => {
       });
     }
 
-    it("the_strip_names_the_month_on_screen", async () => {
-      await openMonths(390);
-      const label = rail()?.querySelector<HTMLElement>(".rail-month");
-      if (!label) throw new Error("expected the month on the strip");
+    const canvas = () => document.querySelector(".tile-canvas")?.getBoundingClientRect();
+    const strip = (): HTMLElement => {
+      const node = rail();
+      if (!node) throw new Error("expected the rail");
+      return node;
+    };
+    const opacity = () => getComputedStyle(strip()).opacity;
+    const atTheEdge = () => document.elementFromPoint(window.innerWidth - 20, window.innerHeight / 2);
+    const timeline = () => {
+      const grid = document.querySelector<HTMLElement>(".timeline");
+      if (!grid) throw new Error("expected the grid");
+      return grid;
+    };
 
-      expect([...label.children].map((part) => part.textContent)).toEqual(["Dec", "’30"]);
-      const box = label.getBoundingClientRect();
-      expect(box.left).toBeGreaterThanOrEqual(390 - 32);
-      expect(box.bottom).toBeLessThanOrEqual(slider().getBoundingClientRect().top + 0.5);
-      // Clear of the window's edge, not merely inside it.
-      for (const part of label.children) {
-        const words = part.getBoundingClientRect();
-        expect(words.right).toBeLessThanOrEqual(390 - 3);
-        expect(words.left).toBeGreaterThanOrEqual(390 - 32);
+    it("the_photos_use_the_whole_width_with_the_same_margin_on_both_sides", async () => {
+      await openMonths(390);
+
+      // Nothing takes a column: no strip beside the grid and no scrollbar of its own.
+      expect(timeline().offsetWidth - timeline().clientWidth).toBe(0);
+      expect(Math.round(canvas()?.left ?? 0)).toBe(12);
+      expect(Math.round(canvas()?.right ?? 0)).toBe(390 - 12);
+    });
+
+    it("the_strip_is_out_of_sight_and_takes_no_taps_at_rest", async () => {
+      await openMonths(390);
+
+      await waitFor(() => {
+        expect(opacity()).toBe("0");
+      }, { timeout: 4000 });
+      expect(atTheEdge()?.closest(".rail")).toBeNull();
+    });
+
+    it("scrolling_shows_it_with_the_month_beside_the_thumb_and_it_goes_again", async () => {
+      await openMonths(390);
+      await waitFor(() => {
+        expect(opacity()).toBe("0");
+      }, { timeout: 4000 });
+
+      timeline().scrollTop = 400;
+
+      await waitFor(() => {
+        expect(opacity()).toBe("1");
+      });
+      const label = rail()?.querySelector<HTMLElement>(".bubble");
+      expect(label?.classList.contains("shown")).toBe(true);
+      expect(label?.textContent).toMatch(/^[A-Z][a-z]+ 2030$/);
+      expect(atTheEdge()).toBe(slider());
+      await waitFor(() => {
+        expect(opacity()).toBe("0");
+      }, { timeout: 4000 });
+    });
+
+    it("focus_keeps_it_in_sight", async () => {
+      await openMonths(390);
+
+      slider().focus();
+
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      expect(opacity()).toBe("1");
+      expect(slider().getBoundingClientRect().width).toBeGreaterThanOrEqual(24);
+    });
+
+    it("it_does_not_fade_where_motion_is_reduced", async () => {
+      await openMonths(390);
+      document.documentElement.dataset["motion"] = "reduce";
+
+      try {
+        expect(getComputedStyle(strip()).transitionDuration).toBe("0s");
+      } finally {
+        delete document.documentElement.dataset["motion"];
       }
     });
 
-    it("the_grid_has_the_same_margin_on_both_sides_of_a_phone", async () => {
-      await openMonths(390);
-      const grid = document.querySelector<HTMLElement>(".timeline");
-      const canvas = document.querySelector(".tile-canvas")?.getBoundingClientRect();
-      if (!grid || !canvas) throw new Error("expected the grid");
+    it("scrolling_shows_no_strip_where_everything_fits_on_about_one_screen", async () => {
+      await openMonths(390, 3);
 
-      // The strip is what scrolls, so the grid gives no width away to a second scrollbar.
-      expect(grid.offsetWidth - grid.clientWidth).toBe(0);
-      // The strip's line stands 12 px off the window's edge, and as far off the photos.
-      expect(Math.round(canvas.left)).toBe(12);
-      expect(Math.round(canvas.right)).toBe(Math.round(rail()?.getBoundingClientRect().left ?? 0));
+      timeline().scrollTop = 40;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect(opacity()).toBe("0");
+      expect(atTheEdge()?.closest(".rail")).toBeNull();
     });
 
     it("scrubber_thumb_meets_touch_target_at_390", async () => {
       await openMonths(390, 60);
+      slider().focus();
       const box = slider().getBoundingClientRect();
 
       expect(box.width).toBeGreaterThanOrEqual(44);
@@ -252,28 +306,6 @@ describe("Photos phone grid in a real browser", () => {
       await userEvent.click(slider(), { position: { x: box.width / 2, y: 40 } });
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(slider().value).toBe("0");
-    });
-
-    it("scrubber_rail_does_not_overlap_tiles_at_390", async () => {
-      await openMonths(390);
-      const strip = rail()?.getBoundingClientRect();
-      if (!strip) throw new Error("expected the rail");
-
-      expect(options().length).toBeGreaterThan(0);
-      for (const rect of rects()) {
-        const apart = rect.right <= strip.left + 0.5 || rect.left >= strip.right - 0.5;
-        expect(apart).toBe(true);
-      }
-    });
-
-    it("scrubber_rail_is_slim_while_its_touch_target_covers_no_tile", async () => {
-      await openMonths(390);
-      const strip = rail()?.getBoundingClientRect();
-      const target = slider().getBoundingClientRect();
-
-      expect(strip?.width).toBeLessThanOrEqual(32);
-      expect(target.width).toBeGreaterThanOrEqual(44);
-      for (const rect of rects()) expect(rect.right).toBeLessThanOrEqual(target.left + 0.5);
     });
 
     for (const width of [360, 390]) {
@@ -292,6 +324,7 @@ describe("Photos phone grid in a real browser", () => {
 
     it("scrubber_vertical_orientation_newest_on_top", async () => {
       await openMonths(390);
+      slider().focus();
       const box = slider().getBoundingClientRect();
 
       expect(box.height).toBeGreaterThan(box.width);

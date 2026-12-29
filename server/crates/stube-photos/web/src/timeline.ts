@@ -215,10 +215,3 @@ export function monthLabel(key: string, locale?: string): string {
   const date = new Date(Number(yearText), Number(monthText) - 1, 1);
   return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(date);
 }
-
-/** A month in two short words, one above the other, for a strip too narrow for them side by side. */
-export function monthShort(key: string, locale?: string): readonly [month: string, year: string] {
-  const [year = "", month = ""] = key.split("-");
-  const date = new Date(Number(year), Number(month) - 1, 1);
-  return [new Intl.DateTimeFormat(locale, { month: "short" }).format(date), `’${year.slice(-2)}`];
-}
