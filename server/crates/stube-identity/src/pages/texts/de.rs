@@ -2,7 +2,7 @@
 
 use stube_sdk::Role;
 
-use super::{Common, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
+use super::{Common, Device, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(super) fn role(role: Role) -> &'static str {
     match role {
@@ -163,5 +163,39 @@ pub(super) const DE: Texts = Texts {
         allow: "Weiter",
         cancel: "Abbrechen",
         other_account: "Anderes Konto verwenden",
+    },
+    device: Device {
+        title: "Am Fernseher anmelden",
+        intro: "Dein Fernseher zeigt einen Code aus 8 Buchstaben.",
+        code: "Code auf deinem Fernseher",
+        is_this_the_code: "Ist das der Code auf deinem Fernseher?",
+        in_front_of_you: "Erlaube nur ein Gerät, das vor dir steht. Stube kann nicht prüfen, welches Gerät fragt.",
+        wrong_code: "Mit diesem Code wartet kein Gerät. Sieh auf deinem Fernseher nach oder hol dir dort einen neuen.",
+        confirm: "Diesen Fernseher anmelden?",
+        asks_with: "Ein Gerät möchte sich mit der App",
+        as_account: "als",
+        in_household: "im Haushalt",
+        sentence_end: " anmelden.",
+        it_may: "Es darf dann:",
+        photos: "Deine Fotos und Videos ansehen",
+        music: "Deine Musik hören",
+        allow: "Erlauben",
+        refuse: "Ablehnen",
+        allowed: (
+            "Dein Fernseher meldet sich jetzt an.",
+            "Du kannst diese Seite schließen.",
+        ),
+        refused: (
+            "Es wurde nichts erlaubt.",
+            "Du kannst diese Seite schließen.",
+        ),
+        gone: (
+            "Dieser Code gilt nicht mehr.",
+            "Hol dir auf deinem Fernseher einen neuen.",
+        ),
+        no_household: (
+            "Du bist in keinem Haushalt.",
+            "Ein Gerät meldet sich in einem Haushalt an. Lass dich von jemandem aus deinem einladen.",
+        ),
     },
 };

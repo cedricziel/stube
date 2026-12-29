@@ -198,6 +198,19 @@ impl Fixture {
         documents: Arc<dyn stube_identity::oauth::cimd::DocumentSource>,
         public_url: &str,
     ) -> axum::Router {
+        Pages::new(
+            PagesConfig::new(public_url.parse().unwrap()),
+            self.authorize_services(documents, public_url),
+        )
+        .router()
+    }
+
+    /// What [`Self::authorize_pages`] calls.
+    pub fn authorize_services(
+        &self,
+        documents: Arc<dyn stube_identity::oauth::cimd::DocumentSource>,
+        public_url: &str,
+    ) -> PageServices {
         use stube_identity::oauth::authorize::{Authorizer, AuthorizerParts};
         use stube_identity::oauth::clients::Clients;
         let clients = Clients::new(self.db().clone(), self.clock.clone());
@@ -231,20 +244,16 @@ impl Fixture {
                 }),
             ),
         ));
-        Pages::new(
-            PagesConfig::new(public_url.parse().unwrap()),
-            PageServices::new(
-                self.sessions(),
-                self.login(),
-                self.passkeys(),
-                stube_identity::accounts::Accounts::new(self.db().clone()),
-                self.sealer.clone(),
-                self.bootstrap(),
-                self.clock.clone(),
-            )
-            .with_authorizer(Authorizer::new(parts)),
+        PageServices::new(
+            self.sessions(),
+            self.login(),
+            self.passkeys(),
+            stube_identity::accounts::Accounts::new(self.db().clone()),
+            self.sealer.clone(),
+            self.bootstrap(),
+            self.clock.clone(),
         )
-        .router()
+        .with_authorizer(Authorizer::new(parts))
     }
 
     /// The signing keys on this database and sealer.

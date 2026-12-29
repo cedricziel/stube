@@ -231,6 +231,8 @@ pub const PAGE_PATHS: &[&str] = &[
     "/setup",
     "/invite/{*rest}",
     "/recover/{*rest}",
+    "/device",
+    "/device/{*rest}",
     "/device-setup",
     "/device-setup/{*rest}",
     "/account/security",
@@ -505,6 +507,7 @@ impl Identity {
             .with_authorizer(oauth::authorize::Authorizer::new(authorizer))
             .with_invitations(api.invitations())
             .with_device_setups(device_setups.clone())
+            .with_devices(devices.clone())
             .with_federation(federation),
         );
         let web_tokens = token_endpoint.web_token_service();

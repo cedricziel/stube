@@ -7,6 +7,7 @@
 )]
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::extract::ConnectInfo;
 use http::{Method, StatusCode};
@@ -20,10 +21,13 @@ use stube_identity::oauth::clients::{
 use stube_identity::oauth::token::device::{
     Approval, Decided, DeviceGrants, DeviceRequest, UserCode,
 };
+use stube_identity::pages::{Pages, PagesConfig};
 use stube_sdk::{AccountId, HouseholdId, Role};
 
 use super::Fixture;
-use super::oauth::{TokenAnswer, app_client, oauth_post, token_request};
+use super::oauth::{
+    Browser, ISSUER, NoDocuments, TokenAnswer, app_client, oauth_post, token_request,
+};
 
 /// The device endpoints with a member of household "Home" who can answer.
 pub struct Tv {
@@ -150,6 +154,18 @@ impl Tv {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    /// The person's browser, signed in.
+    pub async fn browser(&self) -> Browser {
+        let services = self
+            .fx
+            .authorize_services(Arc::new(NoDocuments), ISSUER)
+            .with_devices(self.devices.clone());
+        let config = PagesConfig::new(ISSUER.parse().unwrap());
+        let mut browser = Browser::over(Pages::new(config, services).router());
+        browser.sign_in(&self.fx, self.account).await;
+        browser
     }
 
     /// Asks for a code as the TV app.

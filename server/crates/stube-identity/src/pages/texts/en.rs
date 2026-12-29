@@ -2,7 +2,7 @@
 
 use stube_sdk::Role;
 
-use super::{Common, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
+use super::{Common, Device, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(in crate::pages) const EN: Texts = Texts {
     lang: "en",
@@ -151,5 +151,30 @@ pub(in crate::pages) const EN: Texts = Texts {
         allow: "Continue",
         cancel: "Cancel",
         other_account: "Use another account",
+    },
+    device: Device {
+        title: "Sign in on your TV",
+        intro: "Your TV shows a code of 8 letters.",
+        code: "Code on your TV",
+        is_this_the_code: "Is this the code on your TV?",
+        in_front_of_you: "Allow only a device that is in front of you. Stube cannot check which device asks.",
+        wrong_code: "No device is waiting with this code. Compare it with your TV, or get a new code there.",
+        confirm: "Sign in this TV?",
+        asks_with: "A device asks to sign in with the app",
+        as_account: "as",
+        in_household: "in",
+        sentence_end: ".",
+        it_may: "It will be able to:",
+        photos: "See your photos and videos",
+        music: "Listen to your music",
+        allow: "Allow",
+        refuse: "Refuse",
+        allowed: ("Your TV signs in now.", "You can close this page."),
+        refused: ("Nothing was allowed.", "You can close this page."),
+        gone: ("This code no longer works.", "Get a new one on your TV."),
+        no_household: (
+            "You are in no household.",
+            "A device signs in to a household. Ask somebody in yours for an invitation.",
+        ),
     },
 };

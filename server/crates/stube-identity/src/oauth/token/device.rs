@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::Router;
@@ -31,7 +32,7 @@ use super::{
     standing_since, unauthorized_client,
 };
 use crate::authn::ip::ClientIpConfig;
-use crate::authn::throttle::{Bucket, ip_key};
+use crate::authn::throttle::{Bucket, ThrottleError, ip_key};
 use crate::crypto::{OpaqueKind, OpaqueToken, RandomError, fill_random};
 use crate::oauth::clients::{Client, ClientError, ClientKind, GRANT_DEVICE_CODE};
 use crate::oauth::no_store;
@@ -159,6 +160,9 @@ pub enum DeviceError {
     /// The client registry failed.
     #[error(transparent)]
     Client(#[from] ClientError),
+    /// Too many wrong codes, or the count failed.
+    #[error(transparent)]
+    Throttle(#[from] ThrottleError),
 }
 
 impl From<sqlx::Error> for DeviceError {
@@ -299,6 +303,48 @@ impl DeviceGrants {
     fn hash(&self, code: &UserCode) -> String {
         let key = self.sealer.derive(USER_CODE_PURPOSE, b"");
         URL_SAFE_NO_PAD.encode(key.mac(code.0.as_bytes()))
+    }
+
+    /// [`Self::find`] for what a person in the browser session `session` at
+    /// `ip` typed. Only a code that names no request stays counted.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::Throttle`] after 10 wrong codes in 15 minutes from the
+    /// session or the address, or another [`DeviceError`].
+    pub async fn look_up(
+        &self,
+        typed: &str,
+        session: SessionId,
+        ip: IpAddr,
+    ) -> Result<Option<(UserCode, DeviceRequest)>, DeviceError> {
+        let inner = &self.endpoint.0;
+        let now = inner.clock.now();
+        // Counted first, so that attempts at the same time cannot pass the limit.
+        let by_ip = inner
+            .throttle
+            .reserve(Bucket::DeviceIp, &ip_key(ip), now)
+            .await?;
+        let by_session = match inner
+            .throttle
+            .reserve(Bucket::DeviceSession, &session.to_string(), now)
+            .await
+        {
+            Ok(reservation) => reservation,
+            Err(error) => {
+                inner.throttle.release(by_ip).await?;
+                return Err(error.into());
+            }
+        };
+        let Some(code) = UserCode::parse(typed) else {
+            return Ok(None);
+        };
+        let Some(request) = self.find(&code).await? else {
+            return Ok(None);
+        };
+        inner.throttle.release(by_ip).await?;
+        inner.throttle.release(by_session).await?;
+        Ok(Some((code, request)))
     }
 
     /// The request `code` names while it waits for an answer.

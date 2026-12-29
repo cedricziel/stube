@@ -54,6 +54,8 @@ pub struct Browser {
     pub cookie: Option<String>,
     /// What the browser asks for with `Accept-Language`.
     pub languages: Option<&'static str>,
+    /// The last number of the browser's address.
+    pub host: u8,
 }
 
 /// A response, read.
@@ -104,10 +106,17 @@ impl Browser {
     /// A browser without a session on an instance at `public_url`.
     #[must_use]
     pub fn at(fx: &Fixture, public_url: &str) -> Self {
+        Self::over(fx.authorize_pages(Arc::new(NoDocuments), public_url))
+    }
+
+    /// A browser without a session on `pages`.
+    #[must_use]
+    pub const fn over(pages: axum::Router) -> Self {
         Self {
-            pages: fx.authorize_pages(Arc::new(NoDocuments), public_url),
+            pages,
             cookie: None,
             languages: None,
+            host: 10,
         }
     }
 
@@ -130,7 +139,7 @@ impl Browser {
 
     async fn send(&self, request: http::request::Builder, body: Body) -> Answer {
         let mut request = request.extension(axum::extract::ConnectInfo(
-            std::net::SocketAddr::from(([192, 0, 2, 10], 40000)),
+            std::net::SocketAddr::from(([192, 0, 2, self.host], 40000)),
         ));
         if let Some(cookie) = &self.cookie {
             request = request.header(header::COOKIE, format!("__Host-stube_session={cookie}"));
@@ -208,13 +217,30 @@ impl Browser {
             form.append_pair("household", household);
         }
         form.extend_pairs(extra);
+        self.submit("/oauth/authorize", ISSUER, form.finish()).await
+    }
+
+    /// `POST` of `form` to `path`.
+    pub async fn post(&self, path: &str, form: &[(&str, &str)]) -> Answer {
+        self.post_from(ISSUER, path, form).await
+    }
+
+    /// The same from a page of `origin`.
+    pub async fn post_from(&self, origin: &str, path: &str, form: &[(&str, &str)]) -> Answer {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(form)
+            .finish();
+        self.submit(path, origin, form).await
+    }
+
+    async fn submit(&self, path: &str, origin: &str, form: String) -> Answer {
         self.send(
             Request::builder()
                 .method(Method::POST)
-                .uri("/oauth/authorize")
-                .header(header::ORIGIN, ISSUER)
+                .uri(path)
+                .header(header::ORIGIN, origin)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded"),
-            Body::from(form.finish()),
+            Body::from(form),
         )
         .await
     }
