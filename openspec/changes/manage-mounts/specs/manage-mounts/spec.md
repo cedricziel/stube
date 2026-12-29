@@ -183,6 +183,11 @@ A server admin SHALL add, rename and remove folders inside the top folders that 
 - **WHEN** a rename carries the version from before another admin's change
 - **THEN** the response is 412 and the other change stays
 
+#### Scenario: Two admins on the page
+
+- **WHEN** an admin saves the households of a folder that another admin changed or removed meanwhile
+- **THEN** the page saves nothing, says so and shows the folder as it is now
+
 #### Scenario: Restored on another computer
 
 - **WHEN** a backup that holds added folders is restored

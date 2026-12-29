@@ -298,6 +298,8 @@ export interface MountScan {
 /** A folder of the server that this household may attach. */
 export interface AvailableMount {
   readonly config_id: string;
+  /** The name a server admin gave it, else `config_id`. */
+  readonly label: string;
   readonly attached: boolean;
 }
 
