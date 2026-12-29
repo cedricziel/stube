@@ -56,7 +56,7 @@ void main() {
     server = HouseholdServer();
     server.modules[homeId] = [
       navModule('files', 'Files', icon: 'folder'),
-      navModule('notes', 'Notes', icon: 'file-text'),
+      navModule('recipes', 'Recipes', icon: 'file-text'),
     ];
     server.modules[cabinId] = [navModule('files', 'Files', icon: 'folder')];
     server.objects[homeId] = {
@@ -222,9 +222,9 @@ void main() {
     testWidgets('${source}_selects_app_without_files', (tester) async {
       server.modules[homeId] = [
         navModule('music', 'Music', icon: 'music'),
-        navModule('notes', 'Notes', icon: 'file-text'),
+        navModule('recipes', 'Recipes', icon: 'file-text'),
       ];
-      links.offer(wrap('$home/app/notes'));
+      links.offer(wrap('$home/app/recipes'));
       await openShell(tester, hosted: false);
       await idle(tester);
       expect(find.text('Opens in your browser.'), findsOneWidget);
@@ -232,7 +232,7 @@ void main() {
       expect(server.resolves, isEmpty);
       await tester.tap(find.text('Open in browser'));
       await idle(tester);
-      expect(launched, [Uri.parse('$home/app/notes')]);
+      expect(launched, [Uri.parse('$home/app/recipes')]);
     });
 
     testWidgets('${source}_returns_to_mounted_files', (tester) async {
@@ -255,22 +255,22 @@ void main() {
   testWidgets('confirmed_app_link_cannot_bounce_back', (tester) async {
     await openShell(tester);
     await mountFiles(tester);
-    await deliver(tester, '$home/app/notes');
+    await deliver(tester, '$home/app/recipes');
     await tester.tap(find.text('Open in browser'));
     await idle(tester);
     await openModulesScreen(tester);
-    await deliver(tester, '$home/app/notes');
+    await deliver(tester, '$home/app/recipes');
     expect(find.widgetWithText(AppBar, 'Modules'), findsOneWidget);
-    expect(launched, [Uri.parse('$home/app/notes')]);
+    expect(launched, [Uri.parse('$home/app/recipes')]);
   });
 
   testWidgets('verified_unmatched_addresses_stay_in_browser', (tester) async {
     await openShell(tester);
     await mountFiles(tester);
     for (final url in [
-      '$home/app/notes?sort=name',
-      '$home/app/notes/extra',
-      'https://other.example.net/app/notes',
+      '$home/app/recipes?sort=name',
+      '$home/app/recipes/extra',
+      'https://other.example.net/app/recipes',
       '$home/app/missing',
     ]) {
       await deliver(tester, url);
@@ -284,9 +284,9 @@ void main() {
     await openShell(tester);
     await mountFiles(tester);
     for (final url in [
-      '$home/app/notes?token=secret',
-      '$home/app/notes/extra',
-      'https://other.example.net/app/notes',
+      '$home/app/recipes?token=secret',
+      '$home/app/recipes/extra',
+      'https://other.example.net/app/recipes',
       '$home/app/missing',
     ]) {
       await deliver(tester, scheme(url));
@@ -844,7 +844,9 @@ void main() {
     });
 
     testWidgets('files_turned_off_is_told_not_sent_on', (tester) async {
-      server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+      server.modules[homeId] = [
+        navModule('recipes', 'Recipes', icon: 'file-text'),
+      ];
       await openShell(tester);
 
       await deliver(tester, folderUrl);

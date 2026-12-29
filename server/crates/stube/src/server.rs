@@ -42,6 +42,8 @@ pub struct Loaded {
     contributions: Arc<AllContributions>,
     /// Each compiled-in module's `[modules.<id>]` section without `enabled`.
     sections: BTreeMap<&'static str, Value>,
+    /// The folders and files the server keeps its own data in.
+    pub(crate) server_folders: crate::server_folders::ServerFolders,
     /// The `[identity]` section.
     identity: stube_identity::IdentityConfig,
     /// Filled with identity's services once it started; its `/api/v1`
@@ -156,6 +158,10 @@ impl Loaded {
 
     /// Builds service contexts for owners of the worker's queues without starting module
     /// lifecycle services or migrating the database.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the worker's start-up sequence reads as one story"
+    )]
     pub(crate) async fn initialize_worker_modules(
         self,
         queues: &[String],
@@ -164,6 +170,7 @@ impl Loaded {
     ) -> Result<WorkerServices, WorkerContextError> {
         let Loaded {
             core,
+            server_folders,
             modules_config,
             registry,
             sections,
@@ -225,6 +232,7 @@ impl Loaded {
             Arc::clone(&scratch),
             schemas,
             &search_config,
+            server_folders,
         );
         // Core jobs release blobs here too, such as the module purge's.
         blobs_api.set(services.blobs.clone());
@@ -366,6 +374,32 @@ pub(crate) const SERVER_ONLY_QUEUES: [(&str, &str); 2] = [
         "upload expiry needs the locks of running uploads and must run in the server",
     ),
 ];
+
+/// The folders and files the server keeps its own data in, which modules may not offer.
+fn server_folders(
+    config: &Config,
+    core: &CoreConfig,
+    blobs: &stube_blobs::BlobsConfig,
+    scratch: &ScratchConfig,
+) -> Result<crate::server_folders::ServerFolders, ConfigError> {
+    let data_dir = &core.server.data_dir;
+    let own = [
+        data_dir.clone(),
+        blobs.path(data_dir),
+        blobs.staging_dir(data_dir),
+        scratch.dir(data_dir),
+        core.server.key_file(),
+        core.server.update_record_file(),
+    ];
+    let read = config.files().iter().cloned();
+    crate::server_folders::ServerFolders::new(own.into_iter().chain(read)).map_err(|error| {
+        ConfigError::Invalid {
+            key: "server.data_dir".into(),
+            origin: "the working directory".into(),
+            reason: error.to_string(),
+        }
+    })
+}
 
 /// Loads the configuration from `sources` for the core and `modules`, runs every enabled
 /// module's `validate_config`, reports unknown keys, then resolves the startup order and
@@ -517,7 +551,9 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         .map(|(_, source)| source.type_name.clone())
         .collect();
     source_types.sort();
+    let server_folders = server_folders(&config, &core, &blobs, &scratch)?;
     Ok(Loaded {
+        server_folders,
         core,
         secrets,
         modules_config,
@@ -1026,6 +1062,7 @@ pub async fn serve(
 ) -> Result<(), ServeError> {
     let Loaded {
         core,
+        server_folders,
         modules_config,
         registry,
         contributions,
@@ -1166,6 +1203,7 @@ pub async fn serve(
         Arc::new(scratch),
         schemas,
         &search_config,
+        server_folders,
     );
     blobs_api.set(services.blobs.clone());
     crate::thumbnails::start(&thumbnails, &services, &sections).await;

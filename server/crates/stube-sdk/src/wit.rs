@@ -15,6 +15,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("notify", include_str!("../wit/notify.wit")),
     ("scratch", include_str!("../wit/scratch.wit")),
     ("search", include_str!("../wit/search.wit")),
+    ("server-folders", include_str!("../wit/server-folders.wit")),
     ("thumbnails", include_str!("../wit/thumbnails.wit")),
 ];
 

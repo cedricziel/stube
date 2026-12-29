@@ -19,6 +19,8 @@
     type StorageUsage,
   } from "../storage.ts";
   import type { AccountQuota, Member } from "./api.ts";
+  import { isInstanceAdmin } from "./instance.ts";
+  import MountHouseholds from "./MountHouseholds.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -267,6 +269,13 @@
     />
   </div>
 </Loaded>
+{#await isInstanceAdmin(ctx) then admin}
+  {#if admin}
+    <div class="folders">
+      <MountHouseholds {ctx} />
+    </div>
+  {/if}
+{/await}
 
 <Dialog
   bind:open={
@@ -312,6 +321,10 @@
   .content {
     display: grid;
     gap: var(--space-4);
+  }
+
+  .folders {
+    margin-block: var(--space-8);
   }
 
   .used {

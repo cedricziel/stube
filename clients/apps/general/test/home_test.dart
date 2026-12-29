@@ -228,6 +228,35 @@ void main() {
     expect(find.textContaining('Good morning'), findsNothing);
   });
 
+  testWidgets('without_files_there_is_no_notes', (tester) async {
+    final files = navModule('files', 'Files', icon: 'folder');
+    (files['surface']! as Map<String, Object?>)['apps'] = [notesApp];
+    final photos = navModule('photos', 'Photos', icon: 'photos');
+    households.modules[homeId] = [files, photos];
+    await open(tester);
+    expect(tile('notes'), findsOneWidget);
+
+    files['enabled'] = false;
+    await resume(tester);
+    await settleOrFail(
+      tester,
+      done: () => tile('files').evaluate().isEmpty,
+      what: 'Home without Files',
+    );
+    expect(tile('notes'), findsNothing);
+    expect(tile('photos'), findsOneWidget);
+  });
+
+  testWidgets('an_older_server_shows_no_notes', (tester) async {
+    households.modules[homeId] = [
+      navModule('files', 'Files', icon: 'folder'),
+      navModule('photos', 'Photos', icon: 'photos'),
+    ];
+    await open(tester);
+    expect(tile('files'), findsOneWidget);
+    expect(tile('notes'), findsNothing);
+  });
+
   testWidgets('a_link_still_goes_to_its_target', (tester) async {
     links.offer('${session.server.origin}/app/notes');
     tester.view.physicalSize = const Size(390, 844);

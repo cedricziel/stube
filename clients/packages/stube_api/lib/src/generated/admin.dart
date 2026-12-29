@@ -115,6 +115,19 @@ class AdminApi {
     decode: (json) => AdminMounts.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listHouseholds
+  Future<AdminHouseholds> listHouseholds() => _client.get<AdminHouseholds>(
+    '/api/v1/admin/households',
+    decode: (json) => AdminHouseholds.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listHouseholds, all pages.
+  Stream<AdminHousehold> listHouseholdsAll() => _client.pages(
+    '/api/v1/admin/households',
+
+    item: (json) => AdminHousehold.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listIdentityProviders
   Future<IdentityProviders> listIdentityProviders() =>
       _client.get<IdentityProviders>(

@@ -21,6 +21,8 @@
   import { Formats, iconOf } from "./format.ts";
   import type { Leaving, MayLeave } from "./leave.ts";
   import { isNote, readNote } from "./note-read.ts";
+  import { goToHeading } from "./note-heading.ts";
+  import type { NoteLink } from "./note-marks.ts";
   import type { NotePart } from "./note-tree.ts";
   import {
     NOT_FROM_LINK,
@@ -51,6 +53,8 @@
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
   );
+
+  let article: HTMLElement | undefined = $state();
 
   type Shown =
     | { readonly kind: "loading" }
@@ -240,6 +244,24 @@
    * pass through the page; cancelling it is not an outcome. Otherwise the browser downloads the
    * file, reusing the bytes a preview already holds.
    */
+  /** Opens the note that a link in this one names. */
+  async function follow(from: FileNode, link: NoteLink): Promise<void> {
+    if (!link.name) {
+      goToHeading(article, link.heading);
+      return;
+    }
+    try {
+      const { target } = await import("./note-follow.ts");
+      const found = await target(ctx.api, from, link, ctx.signal);
+      if (id !== from.id) return;
+      if (found) ctx.navigate(`/file/${found}`);
+      // The same words for a note that is missing and for one the person may not see.
+      else ctx.toast(`There is no note called ${link.name} here.`);
+    } catch (error) {
+      if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
+    }
+  }
+
   async function download(
     node: FileNode,
     preview: Preview | null,
@@ -337,7 +359,7 @@
         </Button>
       {/if}
     </header>
-    <div class="body">
+    <div class="body" bind:this={article}>
       {#if mediaFailed && played(preview)}
         <div class="center" role="alert">
           <div>
@@ -359,7 +381,10 @@
         {#await import("./NoteView.svelte")}
           <Spinner />
         {:then { default: NoteView }}
-          <NoteView tree={note} />
+          <NoteView
+            tree={note}
+            onfollow={(link: NoteLink) => void follow(node, link)}
+          />
         {:catch}
           <SourceText text={body ?? ""} />
         {/await}
