@@ -33,6 +33,8 @@ SELECT household_id, root_id, account_id, '00000000-0000-7000-8000-000000000008'
 FROM spaces WHERE kind = 'home';
 INSERT INTO notebooks (household_id, folder_id, created_by)
 SELECT household_id, root_id, account_id FROM spaces WHERE kind = 'home';
+INSERT INTO paperwork (household_id, node_id, supplier, document_date, amount_minor, currency)
+SELECT household_id, id, 'Stadtwerke', '2026-11-03', 8420, 'EUR' FROM nodes WHERE kind = 'file';
 INSERT INTO note_marks (household_id, note_id, kind, key, text)
 SELECT household_id, id, 'link', 'plan', 'Plan' FROM nodes WHERE kind = 'file';
 INSERT INTO note_index (household_id, note_id, content_version, rules)

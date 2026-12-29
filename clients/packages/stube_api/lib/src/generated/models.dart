@@ -3758,6 +3758,32 @@ class FailedIndex {
   Map<String, dynamic> toJson() => {'code': code, 'count': count};
 }
 
+/// The values of a file, and what is needed to change them.
+class FilePaperwork {
+  const FilePaperwork({
+    required this.canEdit,
+    required this.etag,
+    this.paperwork,
+  });
+
+  factory FilePaperwork.fromJson(Map<String, dynamic> json) => FilePaperwork(
+    canEdit: json['can_edit'] as bool,
+    etag: json['etag'] as String,
+    paperwork: json['paperwork'] == null
+        ? null
+        : Paperwork.fromJson(json['paperwork'] as Map<String, dynamic>),
+  );
+
+  final bool canEdit;
+  final String etag;
+  final Paperwork? paperwork;
+  Map<String, dynamic> toJson() => {
+    'can_edit': canEdit,
+    'etag': etag,
+    if (paperwork != null) 'paperwork': paperwork!.toJson(),
+  };
+}
+
 class FileVersions {
   const FileVersions({
     required this.contentEtag,
@@ -6335,6 +6361,38 @@ class ObjectDto {
     'type': type_,
     'updated_at': updatedAt,
     if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
+/// What a person wrote about a letter. Each value may be missing.
+class Paperwork {
+  const Paperwork({
+    this.amountMinor,
+    this.currency,
+    this.documentDate,
+    this.supplier,
+  });
+
+  factory Paperwork.fromJson(Map<String, dynamic> json) => Paperwork(
+    amountMinor: json['amount_minor'] == null
+        ? null
+        : json['amount_minor'] as int,
+    currency: json['currency'] == null ? null : json['currency'] as String,
+    documentDate: json['document_date'] == null
+        ? null
+        : json['document_date'] as String,
+    supplier: json['supplier'] == null ? null : json['supplier'] as String,
+  );
+
+  final int? amountMinor;
+  final String? currency;
+  final String? documentDate;
+  final String? supplier;
+  Map<String, dynamic> toJson() => {
+    if (amountMinor != null) 'amount_minor': amountMinor!,
+    if (currency != null) 'currency': currency!,
+    if (documentDate != null) 'document_date': documentDate!,
+    if (supplier != null) 'supplier': supplier!,
   };
 }
 

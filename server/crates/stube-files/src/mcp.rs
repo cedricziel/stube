@@ -52,6 +52,8 @@ fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
         "description":"Only on a folder: its entries, without and with a leading dot in the name."});
     listed["properties"]["scan_text"] = json!({"enum":Reading::ALL,
         "description":"Only on a PDF without a text layer: whether its printed words were read. Search finds the words of read and partial."});
+    listed["properties"]["paperwork"] = json!({"type":"object","properties":crate::paperwork::properties(),
+        "description":"Only on a file with supplier, date or amount."});
     let string = json!({"type":"string"});
     let guard = json!({"type":"boolean","description":"Require a fresh name in your Home with no other reader."});
     let list = ToolSpec::builder("list","List folder","Lists visible children of a Files folder by global ID. Pass next_cursor as cursor to continue. scan_text says whether a scanned PDF was read.")
