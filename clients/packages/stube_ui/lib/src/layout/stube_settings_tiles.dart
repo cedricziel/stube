@@ -58,13 +58,16 @@ class StubeSwitchTile extends StatelessWidget {
 }
 
 /// A settings row that shows a value and, when it can be changed elsewhere, opens that place.
+/// Without a [value] it is one line, such as an action.
 class StubeValueTile extends StatelessWidget {
   /// Creates the row.
   const StubeValueTile({
     required this.title,
-    required this.value,
+    this.value,
     this.icon,
     this.onTap,
+    this.destructive = false,
+    this.enabled = true,
     super.key,
   });
 
@@ -72,7 +75,7 @@ class StubeValueTile extends StatelessWidget {
   final String title;
 
   /// The value in words.
-  final String value;
+  final String? value;
 
   /// A leading icon name from the shared set.
   final String? icon;
@@ -80,39 +83,61 @@ class StubeValueTile extends StatelessWidget {
   /// Opens the screen that changes the value.
   final VoidCallback? onTap;
 
+  /// Whether the row ends or removes something: its title takes the error colour and it has no
+  /// chevron, since it asks or acts rather than leads somewhere.
+  final bool destructive;
+
+  /// Whether the row can be chosen at all; a row that cannot is drawn and announced as off.
+  final bool enabled;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final scheme = Theme.of(context).colorScheme;
     final style = Theme.of(context).textTheme;
+    // At large text the words need the chevron's room.
+    final large = MediaQuery.textScalerOf(context).scale(1) >= 1.5;
     return ListTile(
       contentPadding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
       leading: icon == null ? null : StubeIcon(icon!),
-      title: Text(title),
-      subtitle: Text(
-        value,
-        style: style.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+      title: Text(
+        title,
+        style: destructive ? TextStyle(color: scheme.error) : null,
       ),
-      trailing: onTap == null ? null : const StubeIcon('chevron-right'),
-      onTap: onTap,
+      subtitle: value == null
+          ? null
+          : Text(
+              value!,
+              style: style.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+      trailing: onTap == null || destructive || large
+          ? null
+          : const StubeIcon('chevron-right'),
+      enabled: enabled,
+      onTap: enabled ? onTap : null,
     );
   }
 }
 
-/// A named group of settings rows with the panel colour behind them.
+/// A named group of settings rows.
 class StubeSettingsGroup extends StatelessWidget {
   /// Creates the group.
   const StubeSettingsGroup({
-    required this.title,
     required this.children,
+    this.title,
+    this.card = false,
     super.key,
   });
 
-  /// The group's heading.
-  final String title;
+  /// The group's heading; null for a group that stands for itself.
+  final String? title;
 
   /// The rows.
   final List<Widget> children;
+
+  /// Whether the rows lie together on a card of their own, with a line between them. Pass only
+  /// rows that show: a hidden one would leave its line behind.
+  final bool card;
 
   @override
   Widget build(BuildContext context) {
@@ -121,16 +146,38 @@ class StubeSettingsGroup extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            tokens?.space4 ?? 0,
-            tokens?.space4 ?? 0,
-            tokens?.space4 ?? 0,
-            tokens?.space2 ?? 0,
-          ),
-          child: Text(title, style: style.labelLarge),
-        ),
-        ...children,
+        if (title case final heading?)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              tokens?.space4 ?? 0,
+              tokens?.space4 ?? 0,
+              tokens?.space4 ?? 0,
+              tokens?.space2 ?? 0,
+            ),
+            child: Text(heading, style: style.labelLarge),
+          )
+        else
+          SizedBox(height: tokens?.space4 ?? 0),
+        if (card)
+          Card(
+            margin: EdgeInsets.symmetric(horizontal: tokens?.space2 ?? 0),
+            clipBehavior: Clip.antiAlias,
+            // The rows ink on this surface, not on the page under the card.
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (final (index, child) in children.indexed) ...<Widget>[
+                    if (index > 0) const Divider(height: 1),
+                    child,
+                  ],
+                ],
+              ),
+            ),
+          )
+        else
+          ...children,
       ],
     );
   }

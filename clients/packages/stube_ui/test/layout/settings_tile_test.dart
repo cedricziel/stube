@@ -112,4 +112,57 @@ void main() {
     await tester.tap(find.text('Storage'));
     expect(opened, 1);
   });
+
+  testWidgets('a_row_without_a_value_is_one_line_and_can_be_destructive', (
+    tester,
+  ) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: StubeSettingsGroup(
+            card: true,
+            children: <Widget>[
+              StubeValueTile(
+                title: 'Sign out',
+                destructive: true,
+                onTap: () => taps++,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final title = tester.widget<Text>(find.text('Sign out'));
+    expect(title.style?.color, StubeTheme.light().colorScheme.error);
+    expect(find.byType(Card), findsOneWidget);
+    // A destructive row asks or acts; it does not lead anywhere.
+    expect(find.byType(StubeIcon), findsNothing);
+    await tester.tap(find.text('Sign out'));
+    expect(taps, 1);
+  });
+
+  testWidgets(
+    'a_value_row_gives_the_chevrons_room_to_the_words_at_large_text',
+    (tester) async {
+      Widget at(double scale) => MaterialApp(
+        theme: StubeTheme.light(),
+        home: MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          child: Scaffold(
+            body: StubeValueTile(
+              title: 'Photo backup',
+              value: 'x',
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(at(1));
+      expect(find.byType(StubeIcon), findsOneWidget);
+      await tester.pumpWidget(at(2));
+      expect(find.byType(StubeIcon), findsNothing);
+    },
+  );
 }
