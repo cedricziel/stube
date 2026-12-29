@@ -95,8 +95,8 @@
   description="This cannot be undone. Export your data first if you want to keep it."
 >
   <p>
-    Your private calendar, calendars that only you can see and your private
-    contacts are deleted at once, in every household.
+    Your private calendar, calendars that only you can see, your private
+    contacts and your private task list are deleted at once, in every household.
   </p>
   <TextField label="Type {username} to confirm" bind:value={typed} />
   {#if refusal}

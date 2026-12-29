@@ -5,11 +5,16 @@ slug: tasks
 
 # Organize household tasks
 
-Open **Tasks** on the web. Everyone in the household except guests can read and edit all lists. Shopping and Chores keep their existing tasks. You can rename either one.
+Open **Tasks** on the web. The sidebar groups your lists by who sees them:
+
+- **Only you**: your list **Private**. Nobody else in the household can find it, not even a household owner. Use it for a present or a doctor’s appointment. Whoever runs the server can reach the stored data.
+- **Shared with the household**: everyone except guests can read and edit these lists.
+
+The line under the name of a list says who sees it. Shopping and Chores keep their existing tasks. You can rename either one.
 
 1. Choose **New list**, type a name such as **Summer trip** and select **Create**.
 2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
-3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**.
+3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**. A weekly task in **Private** is always yours, so it asks for no member.
 4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Edit list** to change the current list’s name.
 
 ![The list Summer trip with two one-time tasks, a weekly task for Grace and a completed one](images/tasks/list.png)
@@ -43,13 +48,19 @@ On the web, right-click a task or a list to open its actions. On a touch screen,
 
 ## Find a task
 
-Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results, and deleted tasks do not appear.
+Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results. Deleted tasks and those in **Private** do not appear.
+
+## What happens when someone leaves
+
+Tasks in a shared list stay in the household. Nobody can read the list **Private** of someone who left, and it is kept for 30 days. Whoever joins the same household again in that time finds it as before. After that it is deleted. To take your tasks with you, use **Settings → My data → Export my data** on the web before you leave. The export of a whole household leaves private lists out and says so.
+
+A guest keeps the list **Private** that they had as a member, and sees no shared list.
 
 <!-- contributors -->
 
 ## Browser checks
 
-Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, editing, deleting and undoing, deleting a list, and retrying after a lost reply.
+Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover the private list, creating and renaming lists, mixing one-time and weekly tasks, editing, deleting and undoing, deleting a list, and retrying after a lost reply.
 
 The same Chromium command above exercises two simulated sessions. Alex assigned Bins to Sam for 2026-12-29. Sam completed it and both views showed Sam and 2027-01-05 after refresh. A separate denial test cleared the member picker. These are browser fixtures, with no physical device or deployment involved.
 
