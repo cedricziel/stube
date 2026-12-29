@@ -16,10 +16,11 @@ use serde::Deserialize;
 use stube_sdk::AccountId;
 use uuid::Uuid;
 
+use super::texts;
 use super::{
     Change, CsrfForm, FRESH_AUTH, NextQuery, Pages, Reply, change_session, cookie, csrf,
-    format_time, login_link, login_page_with, message, next_or_home, page_not_found, query_next,
-    rate_limited, render, require_session, security_page, unavailable,
+    format_time, login_link, login_page_with, message, message_in, next_or_home, page_not_found,
+    query_next, rate_limited, render, require_session, security_page, unavailable,
 };
 use crate::authn::login::LoginError;
 use crate::authn::session::Session;
@@ -131,10 +132,11 @@ fn not_a_navigation(headers: &HeaderMap) -> Option<Response> {
     let differs = |name, expected| headers.get(name).is_some_and(|value| value != expected);
     let refused = differs("sec-fetch-mode", "navigate") || differs("sec-fetch-dest", "document");
     refused.then(|| {
-        message(
+        let t = texts::current();
+        message_in(
+            t,
             StatusCode::FORBIDDEN,
-            "Request refused",
-            "Open this address in the browser to sign in.",
+            (t.common.refused, t.sign_in.provider_not_opened),
         )
     })
 }
@@ -560,21 +562,14 @@ async fn link_outcome(
 /// The page for a sign-in that did not work: not found for no such provider,
 /// otherwise `/login` with what to do next, still returning to `next`. Why it failed is only logged.
 async fn failed(pages: &Pages, slug: &str, error: &FlowError, next: String) -> Response {
+    let t = &texts::current().sign_in;
     let (status, text) = match error {
         FlowError::UnknownProvider => return page_not_found().await,
-        FlowError::UnknownFlow | FlowError::Refused(_) => (
-            StatusCode::UNAUTHORIZED,
-            "That sign-in did not work. Try again, or sign in another way.",
-        ),
-        FlowError::NotFresh => (
-            StatusCode::UNAUTHORIZED,
-            "Stube needs to know it is still you, and the provider did not ask you to sign in \
-             again. Use your passkey or password for this.",
-        ),
-        FlowError::Unreachable(_) => (
-            StatusCode::BAD_GATEWAY,
-            "The provider cannot be reached right now. Sign in another way.",
-        ),
+        FlowError::UnknownFlow | FlowError::Refused(_) => {
+            (StatusCode::UNAUTHORIZED, t.provider_failed)
+        }
+        FlowError::NotFresh => (StatusCode::UNAUTHORIZED, t.provider_not_fresh),
+        FlowError::Unreachable(_) => (StatusCode::BAD_GATEWAY, t.provider_unreachable),
         FlowError::Provider(_) | FlowError::Random(_) | FlowError::Db(_) => {
             tracing::error!(%error, provider = slug, "upstream sign-in failed");
             return unavailable();

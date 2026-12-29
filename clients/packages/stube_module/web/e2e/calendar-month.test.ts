@@ -13,6 +13,7 @@ const dist = process.env["CALENDAR_DIST"] ?? join(root, "server/crates/stube-cal
 const zone = "Europe/Berlin";
 const calendar = (n: number) => `stube:calendar:calendar:0190aa00-0000-7000-8000-00000000000${String(n)}`;
 const [HOUSEHOLD, PRIVATE] = [calendar(1), calendar(2)];
+const CLUB = "stube:calendar:added:0190aa00-0000-7000-8000-000000000003";
 
 /** Title, day in March 2027, start and end, or none for an all-day event with its number of days. */
 const EVENTS: [string, number, string?, string?, number?][] = [
@@ -20,6 +21,9 @@ const EVENTS: [string, number, string?, string?, number?][] = [
   ["Parents' evening", 4, "19:00", "20:30"],
   ["Dentist", 9, "08:15", "09:00"],
   ["Piano lesson", 10, "16:00", "16:45"],
+  ["Chess evening", 11, "19:30", "21:30"],
+  ["Chess evening", 25, "19:30", "21:30"],
+  ["Club tournament", 13, undefined, undefined, 2],
   ["Bin collection", 16],
   ["Piano lesson", 17, "16:00", "16:45"],
   ["Football practice", 17, "17:30", "19:00"],
@@ -43,10 +47,10 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
   const items = EVENTS.map(([title, day, start, end, days = 1], n) => {
     const on = `2027-03-${pad(day)}`;
     const time = (clock?: string) => `${on}T${clock ?? ""}:00${day >= 28 ? "+02:00" : "+01:00"}`;
-    const repeats = !/evening|Dentist|cake|parcel|lake/.test(title);
+    const repeats = !/evening|Dentist|cake|parcel|lake|Club/.test(title);
     return {
       id: `stube:calendar:event:0190aa00-0000-7000-8000-0000000000${pad(n)}`,
-      calendar: /Dentist|cake/.test(title) ? PRIVATE : HOUSEHOLD,
+      calendar: /Dentist|cake/.test(title) ? PRIVATE : /Chess|Club/.test(title) ? CLUB : HOUSEHOLD,
       etag: '"tag"',
       title,
       place: title === "Football practice" ? "Sports ground" : null,
@@ -101,17 +105,27 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
         if (path.startsWith("/api/calendar/v1/occurrences"))
           return {
             body: {
-              items: items.filter((item) => item.start >= (query.get("from") ?? "") && item.start < (query.get("to") ?? "")),
+              items: items.filter((item) => item.end > (query.get("from") ?? "") && item.start < (query.get("to") ?? "")),
               next_cursor: null,
               incomplete: false,
+            },
+          };
+        if (path === "/api/calendar/v1/calendars?deleted=true")
+          return {
+            body: {
+              items: [
+                { id: CLUB.replace(/3$/, "4"), kind: "added", owner: "stube:core:account:0190c1c2-0000-7000-8000-000000000001", can_change: true, seen_by: "you", name: "Choir", colour: "purple", events: 38, restorable_until: "2027-04-12T09:00:00Z" },
+                { id: CLUB.replace(/3$/, "5"), kind: "added", owner: "stube:core:account:0190c1c2-0000-7000-8000-000000000001", can_change: true, seen_by: "you", name: "House move", colour: "orange", events: 1, restorable_until: "2027-03-24T09:00:00Z" },
+              ],
             },
           };
         if (path === "/api/calendar/v1/calendars")
           return {
             body: {
               items: [
-                { id: HOUSEHOLD, kind: "shared" },
-                { id: PRIVATE, kind: "private" },
+                { id: HOUSEHOLD, kind: "shared", can_change: true, seen_by: "household", name: "Household", colour: "blue", events: 7 },
+                { id: PRIVATE, kind: "private", can_change: true, seen_by: "you", name: "Private", colour: "teal", events: 2 },
+                { id: CLUB, kind: "added", owner: "stube:core:account:0190c1c2-0000-7000-8000-000000000001", can_change: true, seen_by: "you", name: "Chess club", colour: "red", events: 3 },
               ],
             },
           };
@@ -124,17 +138,42 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       const { page, errors } = await openFilesHost(browser, backend, { width, height, timezoneId: zone });
       await page.clock.setFixedTime("2027-03-17T10:00:00+01:00");
       await page.reload();
-      await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).waitFor();
+      const wide = width > 600;
+      // The first time: a week in a wide window, a day in a narrow one.
+      await page.getByRole("button", { name: /^Football practice/ }).waitFor();
+      await page.getByText("Week", { exact: true }).click();
+      await page.getByRole("button", { name: /^Mika's birthday/ }).waitFor();
       const shoot = (name: string) =>
         page.screenshot({
-          path: `${shots}/${name}-${width > 600 ? "wide" : "phone"}-${scheme}.png`,
+          path: `${shots}/${name}-${wide ? "wide" : "phone"}-${scheme}.png`,
           animations: "disabled",
         });
+      await shoot("week");
+      await page.getByText("Day", { exact: true }).click();
+      await page.getByRole("button", { name: /^Football practice/ }).waitFor();
+      await shoot("day");
+      await page.getByText("Month", { exact: true }).click();
+      await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).waitFor();
       await shoot("month");
       await page.getByRole("button", { name: "More actions" }).click();
       await page.getByRole("menuitem", { name: "Save Household as a file" }).waitFor();
       await shoot("actions");
       await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "New calendar" }).click();
+      await page.getByRole("textbox", { name: "Name" }).fill("Allotment");
+      await page.getByText("Green", { exact: true }).click();
+      await shoot("calendar");
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "More for Chess club" }).click();
+      await page.getByRole("menuitem", { name: "Delete calendar" }).click();
+      await page.getByRole("dialog").waitFor();
+      await shoot("delete");
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Deleted calendars" }).click();
+      await page.getByRole("button", { name: "Restore Choir" }).waitFor();
+      await shoot("deleted");
+      await page.getByRole("button", { name: "Close" }).last().click();
       await page.getByRole("button", { name: "Football practice" }).click();
       await page.getByRole("dialog").waitFor();
       await shoot("which");
@@ -142,7 +181,8 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await page.getByRole("form").waitFor();
       await page.setViewportSize({ width: Math.min(width, 640), height: 1240 });
       await shoot("event");
-      await page.getByRole("button", { name: "Move to Private" }).click();
+      await page.getByRole("button", { name: "Move to …" }).click();
+      await page.getByRole("menuitem", { name: "Private" }).click();
       await page.getByRole("dialog").waitFor();
       await shoot("move");
       await page.getByRole("button", { name: "Cancel" }).last().click();

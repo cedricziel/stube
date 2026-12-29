@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FileNode } from "../src/api.ts";
 import { mount } from "../src/index.ts";
 import { createPreviews } from "../src/previews.ts";
-import { HOME, SPACES, fileId, filesContext, folder, node } from "./fixtures.ts";
+import { HOME, SETTINGS, SPACES, fileId, filesContext, folder, node } from "./fixtures.ts";
 
 /** Stands in for the browser's observer: a test says what is in view. */
 const observers = new Set<FakeObserver>();
@@ -194,6 +194,19 @@ it("aborts_a_request_whose_row_left", async () => {
   expect(aborted).toEqual([1]);
 });
 
+it("a_pdf_row_asks_for_its_first_page", async () => {
+  vi.useFakeTimers();
+  const { api, asked, answer } = server();
+  const previews = createPreviews(api);
+  const row = at(rows(previews, [node(fileId(1), "Letter.pdf", { media_type: "application/pdf" })]));
+  scroll(row.el, true);
+  await vi.advanceTimersByTimeAsync(0);
+  await answer(1, 200);
+
+  expect(asked).toEqual([1]);
+  expect(previews.url(row.item)).toBe("blob:1");
+});
+
 it.each([404, 507])("keeps_the_icon_and_does_not_ask_again_after_%i", async (status) => {
   vi.useFakeTimers();
   const { api, asked, answer } = server();
@@ -269,26 +282,31 @@ it("keeps_a_picture_whose_row_is_drawn_again", async () => {
   expect(asked).toEqual([1]);
 });
 
-it("shows_the_preview_in_place_of_the_icon", async () => {
+it.each(["list", "grid"])("a_preview_in_the_%s_keeps_the_type_of_its_file", async (view) => {
+  localStorage.clear();
   const el = document.createElement("div");
   document.body.append(el);
-  const items = [picture(1), node(fileId(2), "notes.txt")];
+  const items = [picture(1), node(fileId(2), "notes.txt", { media_type: "text/plain" })];
   const ctx = filesContext({
     route: `/folder/${HOME}`,
     api: {
       ...SPACES,
       ...folder(node(HOME, ""), items),
+      [SETTINGS]: { household: {}, account: { default_view: view } },
       [`GET /api/files/v1/files/0190aa00-0000-7000-8000-000000000001/thumbnail?v=1`]: new Response("webp", {
         headers: { "content-type": "image/webp" },
       }),
     },
   });
   const handle = mount(el, ctx);
+  const place = view === "list" ? ".badge" : ".glyph";
   const badge = await waitFor(() => {
-    const found = el.querySelector<HTMLElement>(`[data-node="${fileId(1)}"] .badge`);
+    const found = el.querySelector<HTMLElement>(`.items.${view} [data-node="${fileId(1)}"] ${place}`);
     if (!found || ![...observers].some((o) => o.watched.has(found))) throw new Error("not watched");
     return found;
   });
+  const icon = badge.querySelector("use")?.getAttribute("href");
+  expect(icon).toMatch(/#icon-photos$/);
 
   scroll(badge, true);
   flushSync();
@@ -297,6 +315,11 @@ it("shows_the_preview_in_place_of_the_icon", async () => {
     expect(badge.querySelector("img")?.getAttribute("src")).toBe("blob:1");
   });
   expect(badge.querySelector("img")?.getAttribute("alt")).toBe("");
-  expect(el.querySelector(`[data-node="${fileId(2)}"] img`)).toBeNull();
+  expect([...badge.querySelectorAll("use")].map((use) => use.getAttribute("href"))).toEqual([icon]);
+  expect(badge.querySelector(".type")?.getAttribute("aria-hidden")).toBe("true");
+  expect(el.querySelector(`[data-node="${fileId(1)}"]`)?.textContent.match(/Image/g)).toHaveLength(1);
+  const note = el.querySelector(`[data-node="${fileId(2)}"]`);
+  expect(note?.querySelector("img, .type")).toBeNull();
+  expect(note?.textContent.match(/Text/g)).toHaveLength(1);
   await handle.unmount();
 });

@@ -198,7 +198,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.textContaining('could not schedule automatic backup'),
+      find.textContaining('couldn’t schedule automatic backup'),
       findsOneWidget,
     );
     expect(find.textContaining('may still finish'), findsNothing);
@@ -219,11 +219,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.textContaining('could not cancel scheduled work'),
+      find.textContaining('couldn’t cancel scheduled work'),
       findsOneWidget,
     );
     expect(
-      find.textContaining('could not schedule automatic backup'),
+      find.textContaining('couldn’t schedule automatic backup'),
       findsNothing,
     );
     expect(find.text('Turn off backup'), findsOneWidget);

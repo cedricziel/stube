@@ -28,6 +28,7 @@ function local(iso: string, timeZone: string): string {
 
 /** Goes to March 2027, from whatever month it is now. */
 async function openMarch(page: Page) {
+  await page.getByText("Month", { exact: true }).click();
   await page.getByRole("grid").waitFor();
   const now = new Date();
   const months = (2027 - now.getFullYear()) * 12 + 2 - now.getMonth();
@@ -120,8 +121,8 @@ test.skipIf(
         return {
           body: {
             items: [
-              { id: shared, kind: "shared" },
-              { id: own, kind: "private" },
+              { id: shared, kind: "shared", can_change: true, seen_by: "household", name: "Household", colour: "blue", events: 7 },
+              { id: own, kind: "private", can_change: true, seen_by: "you", name: "Private", colour: "teal", events: 2 },
             ],
           },
         };
@@ -214,9 +215,13 @@ test.skipIf(
       end: { date_time: "2027-03-28T11:30:00", time_zone: "Europe/Berlin" },
       recurrence_id: "day-1",
     });
+    const refresh = async () => {
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Refresh" }).click();
+    };
     // The same day in New York, with one stop in the month and arrow keys to the others.
     await openMarch(page);
-    await page.getByRole("button", { name: "Refresh" }).click();
+    await refresh();
     await pickup.click();
     await page.getByText("Changed", { exact: true }).waitFor({ timeout: 5000 });
     expect(await page.locator("time").allTextContents()).toEqual([
@@ -239,7 +244,7 @@ test.skipIf(
     await device.send("Emulation.setTimezoneOverride", {
       timezoneId: "Europe/Berlin",
     });
-    await page.getByRole("button", { name: "Refresh" }).click();
+    await refresh();
     await page
       .getByText(/Local time .*Europe\/Berlin/)
       .waitFor({ timeout: 5000 });
@@ -257,7 +262,7 @@ test.skipIf(
     await berlin.page.getByText("No events in the calendars you show").waitFor();
     expect(berlin.errors).toEqual([]);
     revoked = true;
-    await page.getByRole("button", { name: "Refresh" }).click();
+    await refresh();
     await page.getByText("Access revoked").waitFor({ timeout: 5000 });
     expect(await page.getByText("Practice pickup").count()).toBe(0);
     expect(await page.getByRole("grid").count()).toBe(0);

@@ -9,6 +9,7 @@
   import Lazy from "./Lazy.svelte";
   import AlbumCover from "./AlbumCover.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
+  import { albumActions, albumLabels, type AlbumStep } from "./album-actions.ts";
   import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
   import { uploading } from "./upload-context.ts";
@@ -50,6 +51,8 @@
     onsharechange,
     onadded,
     onseen,
+    step = null,
+    onstepped,
   }: {
     ctx: ModuleContext;
     api: ApiAccess;
@@ -75,6 +78,10 @@
     onadded?: (albumId: string) => void;
     /** The server took note that the member saw the album. */
     onseen?: (albumId: string) => void;
+    /** What the member chose from the menu of this album before it was open. */
+    step?: AlbumStep | null;
+    /** The step was taken, or there is no album to take it with. */
+    onstepped?: (() => void) | undefined;
   } = $props();
 
   /** The album's photos are on screen. A failure only leaves the album marked as new. */
@@ -229,6 +236,38 @@
     await settle(mine);
   }
 
+  let sharing: { show: () => void } | undefined = $state();
+  let leaving: { ask: () => Promise<void> } | undefined = $state();
+  /** What the page and the menu of the album both offer. */
+  const offered = $derived.by(() =>
+    status === "ready" && album
+      ? albumActions(album, {
+          sharing: features.sharing,
+          download: listed.length > 0 && offersDownload(ctx),
+        })
+      : [],
+  );
+
+  $effect(() => {
+    if (step?.id !== id || status === "loading") return;
+    const { action } = step;
+    untrack(() => {
+      onstepped?.();
+      void take(action);
+    });
+  });
+
+  /** The heading has the focus first, so that is where it returns to from a dialog. */
+  async function take(action: AlbumStep["action"]): Promise<void> {
+    const mine = current;
+    await settle(mine);
+    if (mine !== current || signal.aborted || !album || !offered.includes(action)) return;
+    if (action === "edit") editing = true;
+    else if (action === "add") adding = offersAdding(album);
+    else if (action === "share") sharing?.show();
+    else void leaving?.ask();
+  }
+
   /** Names are a nicety: without them the lines "Shared by" and "Added by" are left out. */
   async function readNames(mine: number): Promise<void> {
     const found = await memberNames(api, signal);
@@ -344,23 +383,24 @@
 >
   <div class="head">
     <Button variant="quiet" onclick={onback}>Back to Albums</Button>
-    {#if status === "ready" && album && offersAdding(album)}
+    {#if album && offered.includes("add") && offersAdding(album)}
       <Button
         onclick={() => {
           adding = true;
-        }}>Add photos</Button
+        }}>{albumLabels.add}</Button
       >
     {/if}
-    {#if status === "ready" && album?.role === "owner"}
+    {#if album && offered.includes("edit")}
       <Button
         onclick={() => {
           editing = true;
         }}
       >
-        Edit album
+        {albumLabels.edit}
       </Button>
-      {#if features.sharing}
+      {#if offered.includes("share")}
         <ShareAlbum
+          bind:this={sharing}
           {ctx}
           id={album.id}
           title={album.title}
@@ -375,8 +415,9 @@
           }}
         />
       {/if}
-    {:else if status === "ready" && album}
+    {:else if album && offered.includes("leave")}
       <LeaveAlbum
+        bind:this={leaving}
         {api}
         {signal}
         id={album.id}
@@ -390,12 +431,12 @@
       />
     {/if}
     <!-- Last, so that it moves none of the buttons when the photos arrive. -->
-    {#if status === "ready" && album && listed.length > 0 && offersDownload(ctx)}
+    {#if album && offered.includes("download")}
       <Download
         {api}
         {signal}
         target={{ album: album.id }}
-        label="Download album"
+        label={albumLabels.download}
         locale={ctx.session.locale}
       />
     {/if}

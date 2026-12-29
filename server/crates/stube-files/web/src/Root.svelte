@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import { toProblem } from "./api.ts";
   import App from "./App.svelte";
+  import { type Leaving, followRoutes } from "./leave.ts";
   import LinkView from "./LinkView.svelte";
   import Viewer from "./Viewer.svelte";
 
@@ -13,14 +14,22 @@
   let route = $state(untrack(() => ctx.route));
   /** The file or folder the window showed before, once it has moved. */
   let came = $state<string>();
+  let page = $state.raw<Leaving | null>();
+  const fileOf = (path: string) => matchRoute(["/file/{id}"], path)?.params["id"];
   $effect(() =>
-    ctx.onRouteChange((next) => {
-      const shown = matchRoute(["/file/{id}", "/folder/{id}"], route.path);
-      came = shown?.params["id"] ?? link;
-      route = next;
-    }),
+    followRoutes(
+      ctx,
+      () => route,
+      (next) =>
+        fileOf(next.path) === fileOf(route.path) ? true : (page?.mayLeave() ?? true),
+      (next) => {
+        const shown = matchRoute(["/file/{id}", "/folder/{id}"], route.path);
+        came = shown?.params["id"] ?? link;
+        route = next;
+      },
+    ),
   );
-  const file = $derived(matchRoute(["/file/{id}"], route.path)?.params["id"]);
+  const file = $derived(fileOf(route.path));
 
   /** A share link opens its object (client-architecture "Link mode"); it stays the root. */
   const link = untrack(() =>
@@ -35,10 +44,20 @@
   const from = $derived(route.query.get("from"));
 </script>
 
-{#if link?.startsWith("stube:files:file:") && !file}
+{#if ctx.module.id === "notes"}
+  <!-- Notes is a second app of this bundle (notes-app D1). -->
+  {#await import("./notes/Notes.svelte")}
+    <Spinner />
+  {:then { default: Notes }}
+    <Notes {ctx} />
+  {:catch error}
+    <ProblemView problem={toProblem(error)} />
+  {/await}
+{:else if link?.startsWith("stube:files:file:") && !file}
   <Viewer {ctx} id={link} />
 {:else if file}
   <Viewer
+    bind:this={page}
     {ctx}
     id={file}
     back={link && from ? fillRoute("/folder/{id}", { id: from }) : undefined}
@@ -54,5 +73,5 @@
     <ProblemView problem={toProblem(error)} />
   {/await}
 {:else}
-  <App {ctx} />
+  <App bind:this={page} {ctx} />
 {/if}

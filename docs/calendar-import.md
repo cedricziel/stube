@@ -20,7 +20,8 @@ The file holds everything that is in the calendar. Delete it when you are done.
 
 ## Import it
 
-1. Open **Calendar** on the web or in Hub and choose **Import**.
+1. Open **Calendar** on the web or in Hub and choose **Import**. In a narrow window it
+   is in **More actions**, the button with three dots.
 2. Choose where the events go:
    - **Private:** only you see them in Stube. Whoever runs the server can reach the stored
      data.
@@ -68,7 +69,8 @@ calendar.
 
 1. Open **Calendar** on the web or in Hub.
 2. Choose **More actions** (the button with three dots), then **Save Private as a file** or
-   **Save Household as a file**.
+   **Save Household as a file**. For a calendar that you added, use the button with three
+   dots beside its name, then **Save as a file**.
 3. In Hub, choose where the file goes. On the web, your browser downloads it.
 
 The file ends in .ics and holds every event of that calendar with its days, changes, reminders

@@ -162,8 +162,8 @@ describe("Text files", () => {
   };
 
   it("a_csv_with_a_spreadsheet_type_opens_as_text", async () => {
-    const { el } = text("budget.CSV", "application/vnd.ms-excel", "Rent;950");
-    expect((await found(el, "pre")).textContent).toBe("Rent;950");
+    const { el } = text("budget.CSV", "application/vnd.ms-excel", "Rent 950");
+    expect((await found(el, "pre")).textContent).toBe("Rent 950");
   });
 
   it("a_typescript_file_is_no_video", async () => {
@@ -191,7 +191,8 @@ describe("Text files", () => {
     const { el } = text("page.json", "application/json", source);
     const shown = await found(el, "pre");
     expect(shown.textContent).toBe(source);
-    expect(shown.children).toHaveLength(0);
+    // Only the pieces of lines, which hold text and nothing else.
+    expect(shown.querySelectorAll(":not(pre > span)")).toHaveLength(0);
     expect(Reflect.get(window, "pwned")).toBeUndefined();
   });
 

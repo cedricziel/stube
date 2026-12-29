@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Icon, ListView } from "@stube/ui";
+  import { Icon, ListView, type Point } from "@stube/ui";
   import type { Ref, Row } from "./api.ts";
   import Avatar from "./Avatar.svelte";
   import { letterOf } from "./words.ts";
@@ -13,6 +13,7 @@
     photo,
     open,
     more,
+    menu,
   }: {
     rows: Row[];
     /** The person's private book, to mark what is in it. */
@@ -25,6 +26,8 @@
     open: (contact: Ref, moved: boolean) => void;
     /** The end of what is loaded comes into view. */
     more: () => void;
+    /** Opens the actions of this contact there. */
+    menu: (contact: Row, at: Point) => boolean;
   } = $props();
   let scrollTop = $state(0);
   let height = $state(0);
@@ -71,6 +74,7 @@
     onactivate={(row: Shown) => {
       open(row, false);
     }}
+    onmenu={menu}
   >
     {#snippet row(contact: Shown)}
       {#if letters}

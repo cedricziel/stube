@@ -9,7 +9,50 @@ use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::scratch::{Scratch, ScratchError, ScratchFile, ScratchUsage};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
-use stube_sdk::{BoxFuture, CoreProblem, Cursors, HouseholdId, Manifest, Principal, Problem};
+use stube_sdk::search::{IndexDocument, Search, SearchError, SearchPage, SearchQuery};
+use stube_sdk::{
+    BoxFuture, CoreProblem, Cursors, GlobalId, HouseholdId, HouseholdTx, Manifest, Principal,
+    Problem,
+};
+
+/// A search service that keeps nothing and finds nothing.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoSearch;
+
+impl Search for NoSearch {
+    fn index<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: IndexDocument,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a GlobalId,
+        _: i64,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove_audience<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn query<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: SearchQuery,
+    ) -> BoxFuture<'a, Result<SearchPage, Problem>> {
+        Box::pin(async { Ok(SearchPage::new(Vec::new(), None, Vec::new(), true)) })
+    }
+}
 
 /// A sealer that cannot seal: tests that do not exercise sealing get a loud failure.
 #[derive(Debug, Default, Clone, Copy)]

@@ -52,8 +52,7 @@ export async function send(
   const query = new URLSearchParams();
   for (const [name, chosen] of Object.entries(choices))
     if (chosen) query.set(name, "true");
-  const id = calendar.slice("stube:calendar:calendar:".length);
-  const path = `/api/calendar/v1/calendars/${id}/import?${query.toString()}`;
+  const path = `/api/calendar/v1/calendars/${calendar.slice(-36)}/import?${query.toString()}`;
   const answer = await request(
     ctx,
     path,
@@ -68,19 +67,11 @@ export async function send(
   return (await answer.json()) as Report;
 }
 
-/** Who sees the events there. */
-export const audience = {
-  private:
-    "Only you see these events in Stube. Whoever runs the server can reach the stored data.",
-  shared:
-    "Everyone in your household except guests can see and change these events.",
-};
-
 const words: Record<Reason, [one: string, many: string, why: string]> = {
   private: [
     "event marked private",
     "events marked private",
-    "They stay out of the household’s calendar unless you include them.",
+    "They stay out of a calendar that others can see unless you include them.",
   ],
   task: ["task", "tasks", "A calendar holds only events."],
   journal: ["journal entry", "journal entries", "A calendar holds only events."],

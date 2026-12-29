@@ -1,6 +1,7 @@
 import type { IconName } from "@stube/tokens/icons";
 import type { Snippet } from "svelte";
 import type { HTMLButtonAttributes } from "svelte/elements";
+import type { Point } from "./item-menu.ts";
 
 export type { IconName } from "@stube/tokens/icons";
 
@@ -93,6 +94,12 @@ export interface CollectionProps<T> {
    */
   onpreview?: ((item: T, event: KeyboardEvent) => boolean) | undefined;
   /**
+   * Opens the menu of this item at that point: asked for by a right click, press and hold, the menu
+   * key or Shift+F10. The item becomes the active one, and the selection stays. Return false when
+   * there is nothing to offer.
+   */
+  onmenu?: ((item: T, at: Point) => boolean) | undefined;
+  /**
    * How far the list is scrolled, in px. Bind it to keep a position: a new list opens where the
    * bound value says, for example where the same folder was left.
    */
@@ -127,3 +134,16 @@ export interface UploadRow {
   /** Whether a failed row offers Retry; it does unless this says no. */
   readonly retryable?: boolean;
 }
+
+/** The eight colours for something of a person's own. The name always stands beside one. */
+export const swatches = [
+  "teal",
+  "blue",
+  "purple",
+  "pink",
+  "red",
+  "orange",
+  "green",
+  "grey",
+] as const;
+export type Swatch = (typeof swatches)[number];

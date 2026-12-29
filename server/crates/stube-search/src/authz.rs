@@ -60,12 +60,14 @@ pub(crate) async fn visible_ids(
 }
 
 /// Filters each ranked candidate list in place order, checking every candidate and
-/// padding the post-filter response to the configured floor.
+/// padding the post-filter response to the configured floor. A candidate of a source in
+/// `audiences` came through the audience condition and has no rule of its own to check.
 pub(crate) async fn authorize_candidates(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     principal: &Principal,
     permissions: &BTreeMap<String, String>,
+    audiences: &BTreeMap<String, Vec<String>>,
     lists: &[Vec<Candidate>],
     response_floor: Duration,
 ) -> Result<Vec<Vec<Candidate>>, Problem> {
@@ -75,7 +77,12 @@ pub(crate) async fn authorize_candidates(
     let mut by_type = BTreeMap::<String, BTreeMap<Uuid, Vec<(usize, usize)>>>::new();
     for (list_index, list) in lists.iter().enumerate() {
         for (candidate_index, candidate) in list.iter().enumerate() {
-            if permissions.contains_key(&candidate.kind) {
+            if !permissions.contains_key(&candidate.kind) {
+                continue;
+            }
+            if audiences.contains_key(&candidate.kind) {
+                visible[list_index][candidate_index] = Some(candidate.clone());
+            } else {
                 by_type
                     .entry(candidate.kind.clone())
                     .or_default()
@@ -123,12 +130,18 @@ pub(crate) async fn authorize_batch(
     authz: &dyn Authz,
     principal: &Principal,
     permissions: &BTreeMap<String, String>,
+    audiences: &BTreeMap<String, Vec<String>>,
     candidates: &[Candidate],
 ) -> Result<Vec<Candidate>, Problem> {
     let mut visible = BTreeSet::new();
     let mut by_type = BTreeMap::<String, BTreeSet<Uuid>>::new();
     for candidate in candidates {
-        if permissions.contains_key(&candidate.kind) {
+        if !permissions.contains_key(&candidate.kind) {
+            continue;
+        }
+        if audiences.contains_key(&candidate.kind) {
+            visible.insert((candidate.kind.clone(), candidate.object_id));
+        } else {
             by_type
                 .entry(candidate.kind.clone())
                 .or_default()
@@ -162,10 +175,12 @@ pub(crate) async fn authorize_batch(
         .collect())
 }
 
-/// Keeps only candidates whose complete typed ID appears in a pre-authorized list.
+/// Keeps only candidates whose complete typed ID appears in a pre-authorized list, and those
+/// of a source in `audiences`, which came through the audience condition.
 pub(crate) fn retain_prefiltered_candidates(
     lists: Vec<Vec<Candidate>>,
     visible: &[(String, Uuid)],
+    audiences: &BTreeMap<String, Vec<String>>,
 ) -> Vec<Vec<Candidate>> {
     let visible: BTreeSet<_> = visible.iter().cloned().collect();
     lists
@@ -173,7 +188,8 @@ pub(crate) fn retain_prefiltered_candidates(
         .map(|list| {
             list.into_iter()
                 .filter(|candidate| {
-                    visible.contains(&(candidate.kind.clone(), candidate.object_id))
+                    audiences.contains_key(&candidate.kind)
+                        || visible.contains(&(candidate.kind.clone(), candidate.object_id))
                 })
                 .collect()
         })
@@ -181,7 +197,7 @@ pub(crate) fn retain_prefiltered_candidates(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeMap;
     use std::time::Duration;
 
@@ -199,7 +215,7 @@ mod tests {
 
     use super::{authorize_candidates, retain_prefiltered_candidates};
 
-    async fn transaction() -> (TestDb, HouseholdTx, Principal) {
+    pub(crate) async fn transaction() -> (TestDb, HouseholdTx, Principal) {
         let test_db = TestDb::new().await.unwrap();
         migrate(
             test_db.db(),
@@ -249,8 +265,11 @@ mod tests {
             candidate_of("photos/photo", 42),
         ]];
 
-        let filtered =
-            retain_prefiltered_candidates(candidates, &[("photos/photo".to_owned(), id)]);
+        let filtered = retain_prefiltered_candidates(
+            candidates,
+            &[("photos/photo".to_owned(), id)],
+            &BTreeMap::new(),
+        );
 
         assert_eq!(filtered[0].len(), 1);
         assert_eq!(filtered[0][0].kind, "photos/photo");
@@ -279,9 +298,17 @@ mod tests {
         principal: &Principal,
         lists: &[Vec<Candidate>],
     ) -> Vec<Vec<Candidate>> {
-        authorize_candidates(tx, authz, principal, &permissions(), lists, Duration::ZERO)
-            .await
-            .unwrap()
+        authorize_candidates(
+            tx,
+            authz,
+            principal,
+            &permissions(),
+            &BTreeMap::new(),
+            lists,
+            Duration::ZERO,
+        )
+        .await
+        .unwrap()
     }
 
     #[tokio::test]
@@ -463,10 +490,17 @@ mod tests {
         let prefiltered = super::visible_ids(&mut tx, &authz, &principal, &empty, &[], 2)
             .await
             .unwrap();
-        let postfiltered =
-            authorize_candidates(&mut tx, &authz, &principal, &empty, &lists, Duration::ZERO)
-                .await
-                .unwrap();
+        let postfiltered = authorize_candidates(
+            &mut tx,
+            &authz,
+            &principal,
+            &empty,
+            &BTreeMap::new(),
+            &lists,
+            Duration::ZERO,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(prefiltered, Some(Vec::new()));
         assert_eq!(postfiltered, [Vec::new()]);
@@ -499,6 +533,7 @@ mod tests {
             &authz,
             &principal,
             &permissions(),
+            &BTreeMap::new(),
             &[],
             Duration::from_millis(25),
         )

@@ -447,14 +447,16 @@ fn open_regular_at(
 
 /// The kinds of work the launcher confines a decoder for.
 #[cfg(target_os = "linux")]
-const STAGES: [&str; 7] = [
+const STAGES: [&str; 9] = [
     "video-probe",
     "video-poster",
     "thumbnail",
     "preview",
     "pdf-text",
     "page-image",
+    "first-page",
     "page-text",
+    "document-text",
 ];
 
 /// What a stage adds to its decoder's cleared environment. Tesseract would otherwise start
@@ -777,6 +779,10 @@ fn blocked_syscalls() -> Vec<i64> {
         nix::libc::SYS_setsid,
         nix::libc::SYS_setpgid,
         nix::libc::SYS_pidfd_send_signal,
+        // No decoder needs these.
+        nix::libc::SYS_io_uring_setup,
+        nix::libc::SYS_io_uring_enter,
+        nix::libc::SYS_io_uring_register,
     ];
     blocked
 }
@@ -816,7 +822,9 @@ mod tests {
             "preview",
             "pdf-text",
             "page-image",
+            "first-page",
             "page-text",
+            "document-text",
         ] {
             assert!(super::validate_request(&request(stage)).is_ok(), "{stage}");
         }

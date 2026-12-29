@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, untrack, type Snippet } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
-  import { Icon, type IconName } from "@stube/ui";
+  import { Icon, itemMenu, type IconName } from "@stube/ui";
   import { coverUrl, listAlbums, listEvery, newLabel, LIST_PAGE, type AlbumSummary } from "./albums.ts";
+  import type { AskAlbum } from "./album-actions.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
 
   let {
@@ -15,6 +16,7 @@
     onallalbums,
     onalbum,
     onnew,
+    onmenu,
     foot,
   }: {
     api: ApiAccess;
@@ -29,6 +31,7 @@
     onallalbums: () => void;
     onalbum: (id: string) => void;
     onnew: () => void;
+    onmenu: AskAlbum;
     foot?: Snippet | undefined;
   } = $props();
 
@@ -125,7 +128,16 @@
 {/snippet}
 
 <nav class="sidebar" aria-label="Photos sections">
-  <div class="scroll">
+  <div
+    class="scroll"
+    use:itemMenu={{
+      items: "[data-album-row]",
+      ask: (item, at) => {
+        const album = [...own, ...shared].find(({ id }) => id === item.getAttribute("data-album-row"));
+        return album !== undefined && onmenu(album, at);
+      },
+    }}
+  >
     {#each views as view (view.id)}
       {@render place(view.id, view.label, view.icon, () => {
         onview(view.id);

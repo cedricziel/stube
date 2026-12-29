@@ -1,5 +1,6 @@
-//! Finding a PDF by the words in it (files-search-pdf-text). The recurring job `files.pdf-text`
-//! reads each PDF of a household that has no stored words yet, one at a time and in small runs,
+//! Finding a PDF or an office document by the words in it (files-search-pdf-text,
+//! household-paperwork design D7). The recurring job `files.pdf-text`
+//! reads each such file of a household that has no stored words yet, one at a time and in small runs,
 //! through the sandbox launcher, and stores what it found in [`crate::content_text`]; the search
 //! document of the file then holds those words.
 //!
@@ -26,10 +27,13 @@ use tokio::io::AsyncWriteExt as _;
 use uuid::Uuid;
 
 use crate::config::FilesConfig;
-use crate::content_text::{self, MAX_PDF_BYTES, MAX_TEXT_BYTES, Pending, Status};
+use crate::content_text::{
+    self, MAX_OFFICE_BYTES, MAX_PDF_BYTES, MAX_TEXT_BYTES, Pending, Status, Versions,
+};
+use crate::document_text;
 use crate::jobs::Slot;
 
-/// The recurring job that reads the PDFs of one household.
+/// The recurring job that reads the PDFs and office documents of one household.
 pub const JOB: &str = "files.pdf-text";
 
 /// The queue the job runs on, so that it never waits behind or holds up another module's jobs.
@@ -86,8 +90,10 @@ pub struct Budget {
     pub files: i64,
     /// How long it may go on starting files.
     pub time: Duration,
-    /// The extractor version it works to: rows of an older one are read again.
+    /// The version of the PDF reader it works to: rows of an older one are read again.
     pub version: i16,
+    /// The same for the reader of office documents.
+    pub office: i16,
     /// How long a file that could not be read waits before the next try.
     pub retry: Duration,
 }
@@ -98,6 +104,7 @@ impl Budget {
         files: RUN_FILES,
         time: RUN_TIME,
         version: content_text::EXTRACTOR_VERSION,
+        office: content_text::OFFICE_VERSION,
         retry: RETRY_AFTER,
     };
 }
@@ -121,85 +128,124 @@ pub enum Raw {
     Cancelled,
 }
 
-/// Reads the text layer of one PDF.
+/// What a file is by its first bytes, and so which reader is given it. Names and types only say
+/// which files are looked at: a copy with another name must not cost a PDF its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A PDF.
+    Pdf,
+    /// A ZIP file that is an office document by its type or name.
+    Office,
+}
+
+/// Reads the text of one file.
 pub trait Extract: Send + Sync + fmt::Debug {
+    /// Whether there is a reader for `kind`.
+    fn has(&self, _kind: Kind) -> bool {
+        true
+    }
+
     /// Extracts the file at the absolute path `input`; `work` is the one directory the
     /// extractor may write to.
     fn extract<'a>(
         &'a self,
+        kind: Kind,
         input: &'a Path,
         work: &'a Path,
         cancelled: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Raw>;
 }
 
-/// `pdftotext`, run through the sandbox launcher.
+/// `pdftotext` and `stube-document-text`, run through the sandbox launcher.
 #[derive(Debug)]
 pub struct SandboxExtract {
     runner: PathBuf,
-    pdftotext: PathBuf,
+    pdftotext: Option<PathBuf>,
+    office: Option<document_text::Reader>,
     allow_weak_sandbox: bool,
 }
 
 impl SandboxExtract {
-    /// The extractor the configuration and the host provide, or `None` when the launcher or
-    /// `pdftotext` cannot be found; PDFs then stay found by their names.
+    /// The readers the configuration and the host provide, or `None` when the launcher or both
+    /// programs cannot be found; files without a reader stay found by their names.
     #[must_use]
     pub fn from_config(config: &FilesConfig) -> Option<Self> {
         let runner = stube_sandbox::resolve_runner(config.sandbox_runner_path.as_deref())?;
         let pdftotext = match &config.pdftotext_path {
-            Some(path) => path.canonicalize().ok()?,
+            Some(path) => path.canonicalize().ok(),
             None => ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"]
                 .into_iter()
                 .map(|dir| Path::new(dir).join("pdftotext"))
-                .find(|path| stube_sandbox::executable_file(path))?,
-        };
-        stube_sandbox::executable_file(&pdftotext).then_some(Self {
+                .find(|path| stube_sandbox::executable_file(path)),
+        }
+        .filter(|path| stube_sandbox::executable_file(path));
+        let office = document_text::Reader::from_config(config);
+        (pdftotext.is_some() || office.is_some()).then_some(Self {
             runner,
             pdftotext,
+            office,
             allow_weak_sandbox: config.allow_weak_sandbox,
         })
+    }
+
+    async fn pdf(
+        &self,
+        input: &Path,
+        work: &Path,
+        cancelled: BoxFuture<'static, ()>,
+    ) -> Result<Vec<u8>, Failure> {
+        let Some(pdftotext) = &self.pdftotext else {
+            return Err(Failure::Permanent("sandbox-unavailable"));
+        };
+        let limits = Limits {
+            timeout: FILE_TIME,
+            memory_bytes: FILE_MEMORY,
+            output_bytes: OUTPUT_BYTES,
+            allow_weak_sandbox: self.allow_weak_sandbox,
+        };
+        // `-raw` keeps a hyphen at the end of a line, which poppler's reading order drops
+        // together with the line break, so that `Nebenkosten-` and `abrechnung` would
+        // lose their parts; `clean` joins them again and keeps both forms.
+        let arguments = ["-q", "-raw", "-nopgbrk", "-enc", "UTF-8", "-l", PAGES]
+            .into_iter()
+            .map(str::to_owned)
+            .chain([input.to_string_lossy().into_owned(), "-".to_owned()])
+            .collect();
+        let request = Request {
+            executable: pdftotext,
+            stage: "pdf-text",
+            input,
+            output_dir: work,
+            arguments,
+            thumbhash_image: None,
+            thumbhash_output: None,
+            quiet: true,
+        };
+        stube_sandbox::run(&self.runner, limits, cancelled, request).await
     }
 }
 
 impl Extract for SandboxExtract {
+    fn has(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Pdf => self.pdftotext.is_some(),
+            Kind::Office => self.office.is_some(),
+        }
+    }
+
     fn extract<'a>(
         &'a self,
+        kind: Kind,
         input: &'a Path,
         work: &'a Path,
         cancelled: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Raw> {
         Box::pin(async move {
-            let limits = Limits {
-                timeout: FILE_TIME,
-                memory_bytes: FILE_MEMORY,
-                output_bytes: OUTPUT_BYTES,
-                allow_weak_sandbox: self.allow_weak_sandbox,
+            let result = match (kind, &self.office) {
+                (Kind::Office, Some(reader)) => reader.read(input, work, cancelled).await,
+                (Kind::Office, None) => Err(Failure::Permanent("sandbox-unavailable")),
+                (Kind::Pdf, _) => self.pdf(input, work, cancelled).await,
             };
-            // `-raw` keeps a hyphen at the end of a line, which poppler's reading order drops
-            // together with the line break, so that `Nebenkosten-` and `abrechnung` would
-            // lose their parts; `clean` joins them again and keeps both forms.
-            let arguments = ["-q", "-raw", "-nopgbrk", "-enc", "UTF-8", "-l", PAGES]
-                .into_iter()
-                .map(str::to_owned)
-                .chain([input.to_string_lossy().into_owned(), "-".to_owned()])
-                .collect();
-            let result = stube_sandbox::run(
-                &self.runner,
-                limits,
-                cancelled,
-                Request {
-                    executable: &self.pdftotext,
-                    stage: "pdf-text",
-                    input,
-                    output_dir: work,
-                    arguments,
-                    thumbhash_image: None,
-                    thumbhash_output: None,
-                    quiet: true,
-                },
-            )
-            .await;
             match result {
                 Ok(bytes) => Raw::Output(bytes),
                 Err(Failure::Exited(code)) => Raw::Exited(code),
@@ -292,7 +338,7 @@ fn join_hyphenated(text: &str) -> (String, Vec<String>) {
 }
 
 /// Cuts `text` to at most `limit` bytes on a character boundary.
-fn cut(text: &mut String, limit: usize) {
+pub(crate) fn cut(text: &mut String, limit: usize) {
     if text.len() > limit {
         let mut end = limit;
         while !text.is_char_boundary(end) {
@@ -363,7 +409,7 @@ enum Outcome {
     Cancelled,
 }
 
-/// Reads up to `budget.files` PDFs that have no words yet, and removes words nobody holds.
+/// Reads up to `budget.files` PDFs and office documents that have no words yet, and removes words nobody holds.
 ///
 /// # Errors
 ///
@@ -379,7 +425,11 @@ pub async fn run(
     let mut report = Report::default();
     let mut tx = ctx.begin(scope).await?;
     report.swept = content_text::sweep(&mut tx, SWEEP_ROWS).await?;
-    let pending = content_text::pending_at(&mut tx, budget.files + 1, budget.version).await?;
+    let versions = Versions {
+        pdf: extract.has(Kind::Pdf).then_some(budget.version),
+        office: extract.has(Kind::Office).then_some(budget.office),
+    };
+    let pending = content_text::pending_at(&mut tx, budget.files + 1, versions).await?;
     tx.commit().await?;
     let limit = usize::try_from(budget.files).unwrap_or(usize::MAX);
     report.more = pending.len() > limit;
@@ -429,15 +479,15 @@ async fn read_one(
     file: &Pending,
     budget: &Budget,
 ) -> Result<Outcome, Problem> {
-    let version = budget.version;
     let mut tx = ctx.begin(scope).await?;
     let holders = content_text::holders(&mut tx, &file.blob_hash).await?;
     tx.commit().await?;
     let Some((holder, _)) = holders.first().copied() else {
         return Ok(Outcome::Skipped);
     };
-    let (status, text) = match read_text(ctx, scope, extract, cancelled, holder, file).await? {
-        Read::Words(status, text) => (status, text),
+    let (kind, status, text) = match read_text(ctx, scope, extract, cancelled, holder, file).await?
+    {
+        Read::Words(kind, status, text) => (kind, status, text),
         Read::Later => {
             defer(ctx, scope, file, budget).await?;
             return Ok(Outcome::Later);
@@ -445,6 +495,10 @@ async fn read_one(
         Read::Pause => return Ok(Outcome::Pause),
         Read::Busy => return Ok(Outcome::Busy),
         Read::Cancelled => return Ok(Outcome::Cancelled),
+    };
+    let version = match kind {
+        Kind::Pdf => budget.version,
+        Kind::Office => budget.office,
     };
     // A file whose words cannot be stored (the database refuses them) is stored as failed, so
     // that the next run starts with another file and never with this one again.
@@ -527,7 +581,8 @@ async fn store_words(
 }
 
 enum Read {
-    Words(Status, String),
+    /// Which reader the file was for, how reading it ended and its words.
+    Words(Kind, Status, String),
     /// The storage could not give the file.
     Later,
     /// No sandbox can run.
@@ -537,7 +592,7 @@ enum Read {
     Cancelled,
 }
 
-/// Copies the file to scratch, checks that it is a PDF and extracts its words.
+/// Copies the file to scratch, checks what it is and extracts its words.
 async fn read_text(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -563,9 +618,10 @@ async fn read_text(
     };
     let scratch = ctx.scratch().map_err(|error| Problem::internal(&error))?;
     let directory = format!("files-pdf-text-{}", Uuid::now_v7());
-    let source = format!("{directory}/source.pdf");
+    let source = format!("{directory}/source");
     let output = format!("{directory}/output");
-    let result = copy_and_extract(scratch, &source, &output, blob.body, extract, cancelled).await;
+    let copied = copy(scratch, &source, &output, blob.body, file.office).await;
+    let result = extract_copied(copied, file.office, extract, cancelled).await;
     let _ = scratch.remove(&directory).await;
     Ok(result)
 }
@@ -574,17 +630,17 @@ async fn read_text(
 #[error("a stored blob hash must be 32 bytes")]
 pub(crate) struct InvalidHash;
 
-/// What copying one stored PDF to scratch gave.
+/// What copying one stored file to scratch gave.
 pub(crate) enum Copied {
     /// The copy and the private directory its programs write to, both absolute.
-    Ready(PathBuf, PathBuf),
-    /// The content does not start like a PDF: an age-encrypted file that merely carries a
-    /// `.pdf` name lands here.
+    Ready(Kind, PathBuf, PathBuf),
+    /// The content does not start like a file with a reader: an age-encrypted file that merely
+    /// carries a `.pdf` name lands here.
     NotPdf,
-    /// The PDF is encrypted, with or without a password to open it: no program is given it.
-    Encrypted,
-    /// Larger than [`MAX_PDF_BYTES`].
-    TooBig,
+    /// The file is encrypted, with or without a password to open it: no program is given it.
+    Encrypted(Kind),
+    /// Larger than its reader takes.
+    TooBig(Kind),
     /// The storage could not give the file.
     Later,
     /// Scratch is short.
@@ -596,9 +652,24 @@ pub(crate) async fn copy_pdf(
     scratch: &dyn stube_sdk::scratch::Scratch,
     source: &str,
     output: &str,
+    body: stube_sdk::ByteStream,
+) -> Copied {
+    copy(scratch, source, output, body, false).await
+}
+
+/// [`copy_pdf`], also for an office document when `office` says that the file is one by its type
+/// or name.
+async fn copy(
+    scratch: &dyn stube_sdk::scratch::Scratch,
+    source: &str,
+    output: &str,
     mut body: stube_sdk::ByteStream,
+    office: bool,
 ) -> Copied {
     const MAGIC: &[u8] = b"%PDF-";
+    const ZIP: &[u8] = b"PK\x03\x04";
+    // Office programs put a document with a password into a container of this older format.
+    const LOCKED: &[u8] = b"\xd0\xcf\x11\xe0";
     let mut head: Vec<u8> = Vec::new();
     while head.len() < MAGIC.len() {
         match body.next().await {
@@ -607,9 +678,15 @@ pub(crate) async fn copy_pdf(
             None => break,
         }
     }
-    if !head.starts_with(MAGIC) {
+    let (kind, limit) = if head.starts_with(MAGIC) {
+        (Kind::Pdf, MAX_PDF_BYTES)
+    } else if office && head.starts_with(ZIP) {
+        (Kind::Office, MAX_OFFICE_BYTES)
+    } else if office && head.starts_with(LOCKED) {
+        return Copied::Encrypted(Kind::Office);
+    } else {
         return Copied::NotPdf;
-    }
+    };
     if stube_sdk::scratch::validate_rel_path(source).is_err()
         || scratch.usage().used >= scratch.usage().quota
     {
@@ -623,8 +700,8 @@ pub(crate) async fn copy_pdf(
     loop {
         let Some(part) = chunk.take() else { break };
         written = written.saturating_add(u64::try_from(part.len()).unwrap_or(u64::MAX));
-        if !i64::try_from(written).is_ok_and(|written| written <= MAX_PDF_BYTES) {
-            return Copied::TooBig;
+        if !i64::try_from(written).is_ok_and(|written| written <= limit) {
+            return Copied::TooBig(kind);
         }
         if file.write_all(&part).await.is_err() {
             return Copied::Busy;
@@ -639,10 +716,12 @@ pub(crate) async fn copy_pdf(
         return Copied::Busy;
     }
     drop(file);
-    match mentions_encryption(&scratch.dir().join(source)).await {
-        Ok(false) => {}
-        Ok(true) => return Copied::Encrypted,
-        Err(_) => return Copied::Busy,
+    if kind == Kind::Pdf {
+        match mentions_encryption(&scratch.dir().join(source)).await {
+            Ok(false) => {}
+            Ok(true) => return Copied::Encrypted(kind),
+            Err(_) => return Copied::Busy,
+        }
     }
     let work = scratch.dir().join(output);
     if tokio::fs::create_dir_all(&work).await.is_err() {
@@ -662,45 +741,54 @@ pub(crate) async fn copy_pdf(
         scratch.dir().join(source).canonicalize(),
         work.canonicalize(),
     ) {
-        (Ok(input), Ok(work)) => Copied::Ready(input, work),
+        (Ok(input), Ok(work)) => Copied::Ready(kind, input, work),
         _ => Copied::Busy,
     }
 }
 
-async fn copy_and_extract(
-    scratch: &dyn stube_sdk::scratch::Scratch,
-    source: &str,
-    output: &str,
-    body: stube_sdk::ByteStream,
+async fn extract_copied(
+    copied: Copied,
+    office: bool,
     extract: &dyn Extract,
     cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
 ) -> Read {
-    let (input, work) = match copy_pdf(scratch, source, output, body).await {
-        Copied::Ready(input, work) => (input, work),
-        // Never given to the extractor and never logged.
-        Copied::NotPdf => return Read::Words(Status::NotPdf, String::new()),
-        Copied::Encrypted => return Read::Words(Status::Protected, String::new()),
-        Copied::TooBig => return Read::Words(Status::TooBig, String::new()),
+    let (kind, input, work) = match copied {
+        Copied::Ready(kind, input, work) => (kind, input, work),
+        // Never given to a reader and never logged.
+        Copied::NotPdf => {
+            // A document that turns out to be none is not looked at again as one.
+            let looked = if office { Kind::Office } else { Kind::Pdf };
+            return Read::Words(looked, Status::NotPdf, String::new());
+        }
+        Copied::Encrypted(kind) => return Read::Words(kind, Status::Protected, String::new()),
+        Copied::TooBig(kind) => return Read::Words(kind, Status::TooBig, String::new()),
         Copied::Later => return Read::Later,
         Copied::Busy => return Read::Busy,
     };
-    match extract.extract(&input, &work, cancelled()).await {
+    if !extract.has(kind) {
+        return Read::Later;
+    }
+    let (status, words) = match extract.extract(kind, &input, &work, cancelled()).await {
         Raw::Output(bytes) => {
-            let words = clean(&String::from_utf8_lossy(&bytes));
-            if words.is_empty() {
-                Read::Words(Status::NoText, String::new())
-            } else {
-                Read::Words(Status::Text, words)
+            let text = match kind {
+                Kind::Pdf => Some(String::from_utf8_lossy(&bytes).into_owned()),
+                Kind::Office => document_text::words(&bytes),
+            };
+            match text.map(|text| clean(&text)) {
+                Some(words) if words.is_empty() => (Status::NoText, words),
+                Some(words) => (Status::Text, words),
+                None => (Status::Failed, String::new()),
             }
         }
-        // The file forbids reading its text.
-        Raw::Exited(3) => Read::Words(Status::Protected, String::new()),
-        Raw::Exited(_) | Raw::Failed => Read::Words(Status::Failed, String::new()),
-        Raw::TooBig => Read::Words(Status::TooBig, String::new()),
-        Raw::Pause => Read::Pause,
-        Raw::Busy => Read::Busy,
-        Raw::Cancelled => Read::Cancelled,
-    }
+        // The PDF forbids reading its text. The other reader says no more than that it has none.
+        Raw::Exited(3) if kind == Kind::Pdf => (Status::Protected, String::new()),
+        Raw::Exited(_) | Raw::Failed => (Status::Failed, String::new()),
+        Raw::TooBig => (Status::TooBig, String::new()),
+        Raw::Pause => return Read::Pause,
+        Raw::Busy => return Read::Busy,
+        Raw::Cancelled => return Read::Cancelled,
+    };
+    Read::Words(kind, status, words)
 }
 
 /// At most one extraction runs at a time on this server, whatever the household.
@@ -721,11 +809,11 @@ fn pause() {
     *PAUSED_UNTIL.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now() + PAUSE);
 }
 
-/// Whether the missing extractor was already reported.
+/// Whether a missing reader was already reported.
 static UNAVAILABLE_REPORTED: AtomicBool = AtomicBool::new(false);
 
 /// Adds the job and its schedule: every minute per household, where a run with nothing to
-/// read is two short queries over the household's PDFs and stored texts.
+/// read is two short queries over the household's files and stored texts.
 pub(crate) fn contribute(contributions: &mut Contributions, slot: &Slot, counts: &Counts) {
     contributions.add(job_kind(slot, counts));
     contributions.add(RecurringJob::new(JOB, JOB, "*/1 * * * *").per_household());
@@ -744,7 +832,7 @@ fn job_kind(slot: &Slot, counts: &Counts) -> JobKind {
     .lease(Duration::from_secs(150))
 }
 
-/// The job takes no parameters: it works on its household's PDFs.
+/// The job takes no parameters: it works on its household's files.
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Empty {}
@@ -768,16 +856,20 @@ async fn job_run(slot: Slot, job: JobCtx, counts: Counts) -> JobOutcome {
     if paused() {
         return JobOutcome::Done;
     }
-    let Some(extract) = ctx
+    let extract = ctx
         .config::<FilesConfig>()
         .ok()
-        .and_then(|config| SandboxExtract::from_config(&config))
-    else {
-        if !UNAVAILABLE_REPORTED.swap(true, Ordering::Relaxed) {
-            tracing::warn!(
-                "PDF text search is off: the sandbox launcher or pdftotext was not found; PDFs stay found by name"
-            );
-        }
+        .and_then(|config| SandboxExtract::from_config(&config));
+    let has = |kind| extract.as_ref().is_some_and(|extract| extract.has(kind));
+    let (pdf, office) = (has(Kind::Pdf), has(Kind::Office));
+    if (!pdf || !office) && !UNAVAILABLE_REPORTED.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            pdf,
+            office,
+            "document text search is off for some files: the sandbox launcher, pdftotext or stube-document-text was not found; they stay found by name"
+        );
+    }
+    let Some(extract) = extract else {
         return JobOutcome::Done;
     };
     // One extraction at a time on the server; a run that finds the gate taken leaves its
@@ -791,19 +883,19 @@ async fn job_run(slot: Slot, job: JobCtx, counts: Counts) -> JobOutcome {
             if report.paused {
                 pause();
                 tracing::warn!(
-                    "PDF text search is paused for 15 minutes: scratch space or sandbox unavailable"
+                    "document text search is paused for 15 minutes: scratch space or sandbox unavailable"
                 );
             } else {
                 tracing::debug!(
                     files = report.finished.len(),
                     more = report.more,
-                    "PDF text run"
+                    "document text run"
                 );
             }
             JobOutcome::Done
         }
         Err(problem) => {
-            tracing::warn!(problem = ?problem, "PDF text run failed");
+            tracing::warn!(problem = ?problem, "document text run failed");
             JobOutcome::Retry {
                 after: None,
                 code: error_code("pdf-text-failed"),

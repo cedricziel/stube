@@ -8,7 +8,10 @@
     Icon,
     IconButton,
     Checkbox,
+    itemMenu,
   } from "@stube/ui";
+  import { completeWord, type Menus } from "./item-actions.ts";
+  import ItemMenus from "./ItemMenus.svelte";
   import TaskEditor from "./TaskEditor.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -62,6 +65,8 @@
     legacy: string | null;
     revision: number;
     deletable?: boolean;
+    /** Who sees it. Older servers have only lists of the household and send none. */
+    kind?: "shared" | "private";
   }
   const api = "/api/tasks/v1/";
   const gone = "That task was already removed.";
@@ -72,11 +77,26 @@
       const id = path.slice(7).replace(/^stube:tasks:list:/, "");
       return lists.find((list) => list.id === id);
     }
-    return lists.find(
-      (list) => list.legacy === (path === "/chores" ? "chores" : "shopping"),
+    return (
+      lists.find(
+        (list) => list.legacy === (path === "/chores" ? "chores" : "shopping"),
+      ) ??
+      // A guest has no list of the household.
+      (shared.length === 0 ? lists[0] : undefined)
     );
   }
+  const own = $derived(lists.filter((list) => list.kind === "private"));
+  const shared = $derived(lists.filter((list) => list.kind !== "private"));
+  const groups = $derived(
+    own.length
+      ? [
+          { title: "Only you", lists: own },
+          { title: "Shared with the household", lists: shared },
+        ].filter((group) => group.lists.length)
+      : [{ title: "Lists", lists: shared }],
+  );
   const selected = $derived(resolveList(route));
+  const mine = $derived(selected?.kind === "private");
   let editing = $state<List | "new">();
   let edited = $state.raw<Row>();
   /** The group the open task was in: it stays there, so its form isn't rebuilt. */
@@ -149,7 +169,11 @@
   const isDone = (row: Row) => "checked" in row && row.checked;
   const described = (row: Row) =>
     "title" in row
-      ? "“" + row.title + "”, " + name(row.assignee) + ", " + row.due_on
+      ? "“" +
+        row.title +
+        "”, " +
+        (mine ? "" : name(row.assignee) + ", ") +
+        row.due_on
       : "“" + row.label + "”" + (row.checked ? ", completed" : "");
 
   function clear() {
@@ -218,9 +242,13 @@
       const [simple, recurring, roster] = await Promise.all([
         pages<Item>(api + "shopping" + filter, current),
         pages<Chore>(api + "chores" + filter, current),
-        request("/api/v1/household/members", undefined, current).then(
-          async (response) => (await response.json()) as { items: Member[] },
-        ),
+        // Nobody else can do a task in a list that only its owner sees.
+        mine
+          ? { items: [] }
+          : request("/api/v1/household/members", undefined, current).then(
+              async (response) =>
+                (await response.json()) as { items: Member[] },
+            ),
       ]);
       if (current !== generation) return;
       const items = [...simple, ...recurring];
@@ -231,7 +259,12 @@
       if (assignee && !eligible.has(assignee)) assignee = undefined;
       // A member may have left between the chore and roster reads.
       for (const row of items) {
-        if ("assignee" in row && row.assignee && !eligible.has(row.assignee))
+        if (
+          !mine &&
+          "assignee" in row &&
+          row.assignee &&
+          !eligible.has(row.assignee)
+        )
           row.assignee = null;
       }
       rows = items;
@@ -251,7 +284,8 @@
     if (blocked || !selected) return;
     const base =
       api + ((item ? "title" in item : weekly) ? "chores" : "shopping");
-    if (!item && (!label.trim() || (weekly && (!due || !assignee)))) return;
+    const person = mine ? ctx.session.accountId : assignee;
+    if (!item && (!label.trim() || (weekly && (!due || !person)))) return;
     const purchase = item && "checked" in item;
     let body;
     if (item) {
@@ -261,7 +295,12 @@
           : { due_on: item.due_on, take_over: item.assignee === null };
     } else {
       body = weekly
-        ? { title: label.trim(), due_on: due, assignee, list_id: selected.id }
+        ? {
+            title: label.trim(),
+            due_on: due,
+            assignee: person,
+            list_id: selected.id,
+          }
         : { label: label.trim(), list_id: selected.id };
     }
     if (item)
@@ -343,6 +382,17 @@
       ),
     });
   }
+  function editTask(row: Row) {
+    edited = row;
+    editedDone = isDone(row);
+    changed = "";
+  }
+  function editList(list: List) {
+    editing = list;
+    title = list.name;
+    changed = "";
+  }
+  let menus = $state<Menus>();
   function clearCompleted() {
     if (!selected) return;
     const list = selected.id;
@@ -593,21 +643,35 @@
   {#if denied}
     <p role="alert">You no longer have access to this list.</p>
   {:else}
-    <div class="workspace">
+    <div
+      class="workspace"
+      use:itemMenu={{
+        items: "[data-item]",
+        ask: (item, at) => menus?.ask(item, at) ?? false,
+      }}
+    >
       <nav aria-label="Household lists">
         <div class="wide">
-          <h3>Lists</h3>
-          {#each lists as list (list.id)}
-            <Button
-              variant="quiet"
-              aria-current={list.id === selected?.id ? "page" : undefined}
-              disabled={locked}
-              onclick={() => {
-                openList(list.id);
-              }}
-            >
-              <Icon name="list" /><span>{list.name}</span>
-            </Button>
+          {#each groups as group (group.title)}
+            <h3>{group.title}</h3>
+            {#each group.lists as list (list.id)}
+              <Button
+                variant="quiet"
+                data-item={mine && list.id === selected?.id
+                  ? undefined
+                  : list.id}
+                aria-current={list.id === selected?.id ? "page" : undefined}
+                disabled={locked}
+                onclick={() => {
+                  openList(list.id);
+                }}
+              >
+                <Icon name={list.kind === "private" ? "lock" : "list"} /><span
+                >
+                  {list.name}
+                </span>
+              </Button>
+            {/each}
           {/each}
         </div>
         <div class="compact">
@@ -615,36 +679,41 @@
             <Select
               label="Lists"
               hideLabel
-              options={lists.map((l) => ({ value: l.id, label: l.name }))}
+              options={[...own, ...shared].map((l) => ({
+                value: l.id,
+                label: l.kind === "private" ? l.name + " · Only you" : l.name,
+              }))}
               value={selected?.id}
               disabled={locked}
               onchange={openList}
             />
           {/key}
         </div>
-        <Button
-          variant="quiet"
-          disabled={locked || reading || stale || !!editing || !!edited}
-          onclick={() => {
-            editing = "new";
-            title = "";
-            changed = "";
-          }}
-        >
-          New list
-        </Button>
+        {#if shared.length || !own.length}
+          <Button
+            variant="quiet"
+            disabled={locked || reading || stale || !!editing || !!edited}
+            onclick={() => {
+              editing = "new";
+              title = "";
+              changed = "";
+            }}
+          >
+            New list
+          </Button>
+        {/if}
       </nav>
       <article>
         <header>
-          <h2>{selected?.name ?? "Tasks"}</h2>
-          {#if selected}<Button
+          <h2 data-item={mine ? undefined : selected?.id}>
+            {selected?.name ?? "Tasks"}
+          </h2>
+          {#if selected && !mine}<Button
               variant="quiet"
               size="sm"
               disabled={blocked || !!editing || !!edited}
               onclick={() => {
-                editing = selected;
-                title = selected.name;
-                changed = "";
+                editList(selected);
               }}
             >
               Edit list
@@ -659,8 +728,13 @@
           </Button>
         </header>
         <p>
-          <Icon name="household" size="sm" /> Everyone in this household except guests
-          can see and edit these lists.
+          {#if mine && !editing}
+            <Icon name="lock" size="sm" /> Only you can see and edit the tasks in this
+            list.
+          {:else if selected ?? editing}
+            <Icon name="household" size="sm" /> Everyone in this household except guests
+            can see and edit {own.length ? "this list" : "these lists"}.
+          {/if}
         </p>
         {#if editing}
           {#if changed}<p role="alert">{changed}</p>{/if}
@@ -718,7 +792,7 @@
               variant="primary"
               disabled={blocked ||
                 !label.trim() ||
-                (weekly && (!due || !assignee))}
+                (weekly && (!due || (!mine && !assignee)))}
             >
               Add
             </Button>
@@ -738,12 +812,14 @@
                   disabled={blocked}
                   bind:value={due}
                 />
-                <Select
-                  label="Assigned to"
-                  {options}
-                  disabled={blocked}
-                  bind:value={assignee}
-                />
+                {#if !mine}
+                  <Select
+                    label="Assigned to"
+                    {options}
+                    disabled={blocked}
+                    bind:value={assignee}
+                  />
+                {/if}
               {/if}
             </div>
           </form>
@@ -812,12 +888,8 @@
             <ul>
               {#each group as item (("title" in item ? "weekly" : "once") + item.id)}
                 {@const title = "title" in item ? item.title : item.label}
-                {@const action = done
-                  ? "Undo"
-                  : "assignee" in item && item.assignee === null
-                    ? "Complete and take over"
-                    : "Complete"}
-                <li>
+                {@const action = completeWord(item)}
+                <li data-item={edited?.id === item.id ? undefined : item.id}>
                   {#if edited?.id === item.id}
                     <TaskEditor
                       initial={{
@@ -829,7 +901,7 @@
                             : undefined,
                       }}
                       weekly={"title" in edited}
-                      {options}
+                      options={mine ? undefined : options}
                       note={changed}
                       disabled={locked}
                       saveDisabled={blocked}
@@ -845,7 +917,7 @@
                     <span class:done>
                       {title}
                       {#if "title" in item}<small>
-                          Weekly · {name(item.assignee)} · {item.due_on}
+                          Weekly · {mine ? "" : name(item.assignee) + " · "}{item.due_on}
                         </small>{/if}
                     </span>
                     <Button
@@ -864,9 +936,7 @@
                       data-edit={item.id}
                       disabled={blocked || !!editing || !!edited}
                       onclick={() => {
-                        edited = item;
-                        editedDone = done;
-                        changed = "";
+                        editTask(item);
                       }}
                     />
                   {/if}
@@ -877,6 +947,23 @@
         {/each}
       </article>
     </div>
+    <ItemMenus
+      bind:this={menus}
+      tasks={rows ?? []}
+      {lists}
+      current={selected}
+      busy={locked || !!editing || !!edited}
+      ready={!blocked}
+      complete={submit}
+      edit={editTask}
+      remove={deleteTask}
+      open={openList}
+      {editList}
+      removeList={(list: List) => {
+        editing = list;
+        deleteList(list);
+      }}
+    />
   {/if}
 </section>
 

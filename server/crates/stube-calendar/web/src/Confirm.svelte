@@ -16,6 +16,7 @@
     body,
     unknown,
     conflict,
+    full,
     busy = $bindable(),
     done,
   }: {
@@ -27,13 +28,15 @@
     danger?: boolean;
     path: string;
     method: "DELETE" | "POST";
-    /** The revision that the person saw. */
-    etag: string;
+    /** The revision that the person saw, for what has one. */
+    etag?: string;
     body?: object;
     /** What to say when nobody knows whether it was done. */
     unknown: string;
     /** What a 409 means. */
     conflict?: string;
+    /** What a 507 means. */
+    full?: string;
     /** The request was sent and is not answered yet. */
     busy: boolean;
     /** `denied` carries the problem of an event or a calendar that is not there any more. */
@@ -44,7 +47,7 @@
   const init = untrack(() => ({
     method,
     headers: {
-      "If-Match": etag,
+      ...(etag === undefined ? {} : { "If-Match": etag }),
       "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
       ...(body ? { "Content-Type": "application/json" } : {}),
     },
@@ -63,6 +66,7 @@
       if (status === 412) void done("changed");
       else if ([401, 403, 404].includes(status)) void done("denied", problem);
       else if (status === 409 && conflict) failed = conflict;
+      else if (status === 507 && full) failed = full;
       else
         failed =
           (status === 400 ? problem?.errors[0]?.detail : undefined) ?? unknown;

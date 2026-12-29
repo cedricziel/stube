@@ -4,7 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import "../../../packages/tokens/dist/fonts.css";
 import "../../../packages/tokens/dist/tokens.css";
 import "../../../packages/tokens/dist/typography.css";
-import { json, openAdmin, SELF } from "../admin/fixtures.ts";
+import { json, openAdmin, SELF, storage } from "../admin/fixtures.ts";
 
 /**
  * Walks to every screen the server guides show, so a control a guide names cannot go missing
@@ -116,5 +116,35 @@ describe("the screens the server guides show", () => {
     ] as const)
       await userEvent.type(dialog.getByLabelText(field), value);
     await save("sign-in-provider.png");
+  });
+
+  it("files-mounts.md: choosing households for a folder", async () => {
+    await page.viewport(1000, 640);
+    open("/storage", {
+      ...storage,
+      "GET /api/v1/admin/households": {
+        items: [
+          { id: "stube:core:household:1", name: "Example family" },
+          { id: "stube:core:household:2", name: "Lake house" },
+        ],
+      },
+      "GET /api/v1/admin/files/mounts": {
+        items: [
+          {
+            id: "media",
+            path: "/srv/media",
+            configured_households: [],
+            admin_households: ["1"],
+            state_at_startup: "present",
+          },
+        ],
+      },
+    });
+    await press("Show folders");
+    await press("Choose households for media");
+    expect(
+      await screen.findByRole("dialog", { name: "Who may use media?" }),
+    ).toBeTruthy();
+    await save("mount-households.png");
   });
 });

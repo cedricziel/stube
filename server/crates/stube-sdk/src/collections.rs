@@ -15,6 +15,8 @@
 //! PRIMARY KEY (household_id, id),
 //! UNIQUE NULLS NOT DISTINCT (household_id, account_id)
 //! ```
+//!
+//! A module whose household part is made of other objects takes [`Collections::private_only`].
 use crate::{
     AccountId, BoxFuture, Contributions, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal,
     Problem, TxScope,
@@ -35,6 +37,7 @@ pub struct Collections {
     module: &'static str,
     name: &'static str,
     table: &'static str,
+    shared: bool,
 }
 
 /// How long the private one of someone who left is kept for their return.
@@ -81,17 +84,31 @@ impl Collections {
             module,
             name,
             table,
+            shared: true,
         }
+    }
+
+    /// Without a shared collection, for a module that keeps what is the household's in
+    /// something else, such as many lists. The table may then be an updatable view of only
+    /// the private rows.
+    #[must_use]
+    pub const fn private_only(mut self) -> Self {
+        self.shared = false;
+        self
     }
 
     /// Nobody can share a collection, and managing the household gives no access to one.
     #[must_use]
     pub fn authz_type(&self) -> AuthzTypeDef {
-        AuthzTypeDef::new(self.name)
-            .relation("owner", [SubjectType::ACCOUNT])
-            .relation("member", [SubjectType::HOUSEHOLD_EDIT])
-            .permission("view", ["owner", "member"])
-            .permission("edit", ["owner", "member"])
+        let owned = AuthzTypeDef::new(self.name).relation("owner", [SubjectType::ACCOUNT]);
+        let (def, users) = if self.shared {
+            let def = owned.relation("member", [SubjectType::HOUSEHOLD_EDIT]);
+            (def, vec!["owner", "member"])
+        } else {
+            (owned, vec!["owner"])
+        };
+        def.permission("view", users.clone())
+            .permission("edit", users)
             .visibility("view")
     }
 
@@ -122,7 +139,7 @@ impl Collections {
             .uuid();
         let mut found = self.find(tx, account).await?;
         let household = home(tx);
-        if found.len() < 2
+        if found.len() < 1 + usize::from(self.shared)
             && ctx
                 .authz()?
                 .check(tx, principal, "edit", &household)
@@ -153,10 +170,11 @@ impl Collections {
     ) -> Result<Vec<(Uuid, Option<Uuid>)>, Problem> {
         sqlx::query_as(self.sql(
             "SELECT id,account_id FROM {table}
-             WHERE household_id=$1 AND (account_id IS NULL OR account_id=$2)",
+             WHERE household_id=$1 AND (account_id=$2 OR (account_id IS NULL AND $3))",
         ))
         .bind(tx.household().uuid())
         .bind(account)
+        .bind(self.shared)
         .fetch_all(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))
@@ -175,7 +193,10 @@ impl Collections {
         // Holds back every change of members and access until this one is done.
         write(ctx, tx, actor, &[]).await?;
         let members = authz.list_subjects(tx, &household, "edit").await?;
-        let owners: Vec<Option<Uuid>> = std::iter::once(None)
+        let owners: Vec<Option<Uuid>> = self
+            .shared
+            .then_some(None)
+            .into_iter()
             .chain(
                 members
                     .iter()
@@ -277,7 +298,7 @@ impl Collections {
     }
 
     /// Deletes the private collections of a deleted account, or those whose owner left too
-    /// long ago, with the access that the core keeps for a return.
+    /// long ago, with the access that the core keeps for a return and all that search has.
     async fn delete(
         &self,
         ctx: &ModuleCtx,
@@ -297,6 +318,15 @@ impl Collections {
         .map_err(|error| Problem::internal(&error))?;
         for id in ids {
             let object = self.object(id);
+            // A module without search has nothing there.
+            if let Ok(search) = ctx.search() {
+                let collection = GlobalId::from_parts(self.module, self.name, id)
+                    .map_err(|error| Problem::internal(&error))?;
+                search
+                    .remove_audience(tx, &collection)
+                    .await
+                    .map_err(|error| Problem::internal(&error))?;
+            }
             ctx.authz()?
                 .remove_object_scoped(tx, scope, &object)
                 .await?;

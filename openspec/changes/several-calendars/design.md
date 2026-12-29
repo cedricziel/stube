@@ -189,18 +189,51 @@ roles. For a calendar the server adds what the screen says, in this order:
    later see them. When the number cannot be read, it says "all its events". A smaller
    role or the end of a share needs none of this, and its question stays as for Files.
 2. Who gains it. For the household that is the fixed sentence "everyone in the household
-   except guests". For a person it is the ID, which the server has checked, then the name
-   that belongs to it, in quotes and with the words "a name that this person chose".
+   except guests". For a person it is the ID, then "a person who chose the name" and the
+   name of the member with that ID, in quotes. Without such a member only the ID stands
+   there, and the call is refused after a yes.
 
 Everything that a person wrote stands after the fixed text, so an app that cuts a question
 still shows the consequences. The name is cleaned and cut as other names in questions are.
 The title of the calendar is not in the question.
+
+Calendar writes the consequences, because only it can count. The core asks the module of
+the object, through the hook that names what a call changes, and only when the app has that
+module's write scope. A module that does not answer leaves the question as it is.
 
 A display name can read like an instruction. It is therefore shown as somebody's words and
 never as part of the question.
 
 Alternative: sharing routes and tools in Calendar. They would be a second way to change
 access, without the core's events, version check and panel.
+
+**A share that names a guest** is kept, as for albums, and grants nothing until that person
+is a member. The panel shows it as "Anna · guest, can't see this now", with a way to end it.
+
+**Nobody leaves a calendar that the whole household has.** They hide it, and the menu of
+such a calendar says so. Who has a share by name can end that one. Nobody is told when a
+calendar is shared with them: it is in their list, with its owner's name.
+
+**Locks.** Who may see a calendar and what exists of it change together, so they share an
+order. The *household lock* is the row of the household in `core.authz_revisions`. Every
+write of access takes it until commit, also an empty one. The *calendar row* is the row in
+`calendars`. The household lock always comes first. Whoever holds a calendar row never asks
+for the household lock, so no two of these wait for each other.
+
+| Step | Takes, in this order | Checks under the lock |
+| --- | --- | --- |
+| Share, change or end a share | household lock (core) | REST: the version of a share that it changes or ends. MCP: also `share` and the approval |
+| Delete | household lock, calendar row | `delete`, and not deleted yet. Takes the shares away |
+| Restore | household lock, calendar row | `delete`, and deleted less than 30 days ago. Takes the shares away again |
+| Owner leaves or returns | household lock (trigger of the core on memberships) | – |
+| Daily job, and the events about members | household lock, calendar row | who belongs to the household, and who sees the calendar |
+| Import, not the preview | household lock, then the lock for new events of the calendar | who sees the calendar, before it takes events marked private |
+| Take over | the caller's lock for adding, household lock, calendar row | that it has no owner, who can change it, the caller's role at that moment, and the limit of 20 |
+| Add | the caller's lock for adding, household lock | the limit of 20 |
+
+REST looks up the object and checks `share` before it has the lock. So a share can be written
+just after a deletion. It grants nothing while the calendar is deleted, and restoring takes
+it away. A share that was checked just before its owner left counts as made before that.
 
 ### 6. Deleting and restoring
 
@@ -244,13 +277,18 @@ others can view is left out as a whole, see decision 10.
 
 A calendar without an owner can be taken over: "Take over this calendar" makes the
 caller its owner. Anyone who can change it can do that. When nobody can change it,
-anyone who can see it can. It changes no audience. The tool asks each time. Without this
+anyone who can see it can. It changes no audience: only a share that names the new owner
+ends, because an owner in the list of people could be shut out by themselves. It counts
+for the limit of 20 of the new owner. The list says `can_take_over` for who can do it now,
+because someone who only sees a calendar cannot know whether anybody can change it. The
+tool asks each time. Without this
 such a calendar could never be renamed, shared or deleted. Household owners get no right
 of their own here, because it would show them the names of calendars they cannot see.
 
 When 30 days have passed, the job takes the owner relation that the core keeps for a
 return away before it clears `account_id`, so a later return never makes two owners. If
-nobody can see a calendar without an owner any more, the job deletes it.
+nobody can see a calendar without an owner any more, the job deletes it 30 days later. Until
+then a person who was a guest for a while finds it again.
 
 **What the dialogs say.** Three dialogs come before these cases. They speak of kinds of
 calendars only, never of a name or a number, and they say the same to everyone, also when
@@ -270,8 +308,8 @@ that the audit does not say who uses Calendar. An added calendar cannot hide tha
 exists because one person made it.
 
 They learn: that a person added a calendar and when, from which app, its ID, with whom it
-was shared or no longer shared and in which role, that it was deleted, restored or taken
-over, and that a leaver had one. The number of entries tells how many calendars someone
+was shared or no longer shared and in which role, that it was taken over or is gone for good,
+and that a leaver had one. The number of entries tells how many calendars someone
 has. They never learn its name, its colour, how many events it has, what is in it, when
 it is read, or who hides it. The ID opens nothing for them.
 
@@ -279,7 +317,8 @@ The guide says: "Household owners and admins can see in the record of permission
 you added a calendar, when, and with whom you share it. They cannot see its name or what
 is in it."
 
-Names are not in logs, the audit, CloudEvents, activity or search. The core's share
+Names are not in logs, the audit, CloudEvents, activity or what search keeps. The result of a
+search reads the name when it is shown, for a person who sees the calendar. The core's share
 events carry IDs and roles only. Calendar still emits none and writes no activity.
 
 ### 9. On the phone
@@ -306,8 +345,9 @@ Every calendar has these properties (RFC 4791, section 5.2 and RFC 3744, section
 | Creates a calendar with `MKCALENDAR` or `MKCOL` | 403. RFC 4791 section 5.3.1 recommends the method and does not require it |
 | Deletes a calendar | 403, as today |
 
-Nearest means the smallest distance in OKLab to the light edges; the last two digits, the
-opacity, are ignored. An unreadable value is 409. A name is refused because others see
+Nearest means the smallest distance in OKLab to the light edges, in `a` and `b` only. The
+lightness and the last two digits, the opacity, are ignored: all edges are dark, so with the
+lightness a light grey would become orange. An unreadable value is 409. A name is refused because others see
 it, and deletion because the phone asks without naming the others.
 
 RFC 6578 `sync-collection` from group 17 of `member-calendars` covers added calendars
@@ -373,8 +413,9 @@ Day, Work week and Week are one component with one or more columns.
   browsers that have none: Friday and Saturday where that is the weekend, else Saturday
   and Sunday. It belongs to the week of the chosen day, also when that is on a weekend.
 - **Overlapping events** share the width. Events that overlap in a chain form a group;
-  each takes the first free lane. At most four lanes are drawn in Day and three in the
-  others. The rest is one button, "+3", which opens the list of that day.
+  each takes the first free lane. There are at most four lanes in Day and three in the
+  others. When more are needed, the last lane is one button, "+3", which opens the list of
+  that day.
 - **Over midnight:** an event shorter than 24 hours is drawn in both columns, and its cut
   end says that it goes on. All-day events and those of 24 hours and more are bars in the
   row above, over all their days. The row shows three lines and then "+n".
@@ -425,19 +466,21 @@ CREATE VIEW default_calendars WITH (security_invoker = true) AS
     SELECT household_id, id, account_id, left_at FROM calendars WHERE NOT added;
 CREATE TABLE calendar_display (
     household_id uuid NOT NULL,
-    account_id uuid NOT NULL,
+    private_id uuid NOT NULL, -- the private calendar of the person who chose
     calendar_id uuid NOT NULL,
-    colour text,
+    colour text, -- group 5 adds "hidden" and lets the colour be null
     hidden boolean NOT NULL DEFAULT false,
-    PRIMARY KEY (household_id, account_id, calendar_id),
+    PRIMARY KEY (household_id, private_id, calendar_id),
+    FOREIGN KEY (household_id, private_id) REFERENCES calendars (household_id, id)
+        ON DELETE CASCADE,
     FOREIGN KEY (household_id, calendar_id) REFERENCES calendars (household_id, id)
         ON DELETE CASCADE
 );
 ```
 
 For an added calendar, `account_id` null means without an owner. `calendar_display` has
-forced row-level security. Its rows go when the account is deleted, or 30 days after the
-membership ended, by the daily job. No existing row is rewritten: `calendar_id IS NULL`
+forced row-level security. Its rows go with the person's private calendar: when the account
+is deleted, or 30 days after the membership ended. No existing row is rewritten: `calendar_id IS NULL`
 stays Household.
 
 **Rollback.** Restore the pre-upgrade backup and start the previous binary, as in
@@ -458,8 +501,8 @@ each calendar, as today.
 | `urn:stube:problem:validation` | 400 | Bad name or colour, or a default calendar where an added one is needed |
 | `urn:stube:problem:forbidden` | 403 | Missing scope, a guest who adds a calendar, a change where the caller can only see, or by someone who is not the owner |
 | `urn:stube:problem:not-found` | 404 | Unknown, foreign or deleted calendar, or one whose sharing ended |
-| `urn:stube:problem:conflict` | 409 | Take-over of a calendar that has an owner |
-| `urn:stube:problem:insufficient-storage` | 507 | 20 added calendars, or 20,000 events |
+| `urn:stube:problem:conflict` | 409 | Take-over of a calendar that has an owner, also one who left less than 30 days ago |
+| `urn:stube:problem:insufficient-storage` | 507 | 20 added calendars, also when taking one over, or 20,000 events |
 
 A default calendar that the caller can see answers 400 to renaming, deletion, take-over
 and sharing. The core already refuses a share role that a type does not declare.
@@ -482,11 +525,78 @@ and sharing. The core already refuses a share role that a type does not declare.
 
 Found while building this change:
 
+- Decision 7: `can_take_over` in the list, and what taking over does with the share and the
+  limit of the new owner.
 - Data: only an added calendar can have `deleted_at`, and the table says so.
 - Decision 5: the resolver for `calendar/added` is in group 1, because a question of the
   core and the save in Hub need it. `seen_by` and whether the caller can change a calendar
   come with sharing in group 8. Until then the caller owns every added calendar they see.
+- Decision 3: the colour can be left out. The calendar then gets the first one that the
+  person's calendars do not use.
+- Problems: `insufficient-storage` reaches an assistant with its type and detail. The host
+  hid it before; the change `mcp-host` says so now.
+- Decision 9: until group 4, a phone did not show added calendars, and the screens and the
+  assistant's question said so. The privileges also follow the scopes of the app password:
+  without `calendar:write` it gets only those to read.
+- Decision 9: the nearest colour ignores the lightness. By plain distance a neutral grey
+  became orange.
+- Decision 4 and Data: a choice hangs on the person's private calendar and not on the
+  account, so it goes with it and the daily job has nothing to do.
+- Decision 12: the button for what is not drawn takes the last lane. Beside three full lanes
+  of a week it had no width.
+- Tasks: groups 7 and 12, the views, come before groups 5 and 6. They need nothing of them,
+  and people see them most. Until group 5, hiding a calendar lasts while the page is open.
+- Decision 3: when the owner gives a calendar another colour, their own choice for it ends.
+  Otherwise the change would not show to them. Saving only a new name keeps the choice.
+- Decision 10: up to four calendars are radio buttons, more of them a list. With more than
+  one other calendar, **Move to …** is a menu.
+- Decision 11: `RadioGroup` gets `swatch` here, for the choice of a colour. An added
+  calendar has its menu beside its name already now.
 - Calendar has no sync tokens. A phone compares ETags, and the upgrade keeps them.
+- Decision 2: `added.rs` knows the name of a collection and takes further columns from the
+  module, so colour stays in Calendar. Task lists and address books may have none.
+- Decision 6: `GET /calendars?deleted=true` lists only deleted calendars, each with
+  `restorable_until`. Restoring asks no question, because it shows nothing to anyone else;
+  the tool and the screen say so. Until group 8 there are no shares that a deletion ends.
+- Decision 8: a deletion and a restore change no permission, so the audit does not show
+  them. It shows when a calendar is gone for good.
+- Decision 7: `added.rs` follows members with a subscriber and a daily job of its own,
+  `calendar.added`, because the ones of the SDK see only the default calendars.
+
+- Decision 7: this is there before the first share. In the first plan it was in group 11, and
+  an owner who left in between would have taken the calendar from everyone. A calendar that
+  has lost its owner and its last viewer is kept 30 days instead of none.
+- Decision 5: the order of the locks, the guest in the panel, and that nobody leaves a
+  calendar of the whole household. Restoring takes shares away too, because the core checks
+  a share before it has the lock.
+- Decision 6: a deletion and a restore remove the shares of every member, guest and the
+  household by name, because the core does not list a share that gives a guest nothing. The
+  audit then shows the ends of real shares and nothing about a calendar without any.
+- Decision 10: the export asks for each calendar when it reads it.
+- Decision 5: `can_change` follows the scopes of the token too, so nobody is offered what
+  the server refuses. A token that may not read finds only the calendars that its person can
+  change, and learns nothing about the others. `people` leaves out the caller, and is there
+  only while `seen_by` is `people`.
+- Decision 9: the refusal of a phone's save names the privilege that is missing: `bind` for
+  a new event, `write-content` for a change and `unbind` for a deletion.
+- Tasks: groups 8 to 11 are built in another order, see there. The type gets its share roles
+  last, so that no state of `main` has sharing without what makes it safe.
+
+- Decision 5: the end of a share with the household says only that it ended. What is left
+  differs between its members.
+- Decision 5: the tools take the household only with the audience `members`, as REST does. The
+  server refuses a subject that the object cannot have before it asks anyone. The schema of
+  the tool cannot say so without a condition that some apps do not accept.
+
+- Decision 5: an event that a person can only see opens as text, not as a form with disabled
+  fields, which a keyboard and a screen reader would skip. It names the owner to ask.
+- Decision 5: when a change is refused and the list of calendars says that only this calendar
+  is out of reach, the page stays, keeps what was typed and names the calendar. Any other
+  refusal clears the page, as before.
+- Decision 5: the menu of a calendar that the whole household has offers **Hide (you cannot
+  leave a household calendar)**. Who has a share by name gets **Leave calendar** instead,
+  which ends that share with the core's route. The question says when they still see the
+  calendar through the household.
 
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.

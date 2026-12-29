@@ -1,16 +1,78 @@
 <script lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
   import { Icon } from "@stube/ui";
+  import type { NoteLink } from "./note-marks.ts";
   import type { NotePart } from "./note-tree.ts";
 
   /**
    * A note, one fixed element for each part. Nothing from the note becomes an attribute besides
-   * the address of a link, which `note-tree.ts` checked, and nothing here may look like a control.
+   * the address of a link, which `note-tree.ts` checked, and the words and width of a picture. No
+   * picture is loaded from an address in the note.
    */
-  let { tree }: { tree: readonly NotePart[] } = $props();
+  let {
+    tree,
+    onfollow,
+    known,
+    ontag,
+    picture,
+  }: {
+    tree: readonly NotePart[];
+    /** Opens what a link between notes names; without it, such a link is only its words. */
+    onfollow?: ((link: NoteLink) => void) | undefined;
+    /** Whether a link leads to a note the reader may open. */
+    known?: ((link: NoteLink) => boolean) | undefined;
+    /** Lists the notes with a tag; without it, a tag is only its words. */
+    ontag?: ((tag: string) => void) | undefined;
+    /** Where a picture is that the reader may see: by its name, or by its address from the note. */
+    picture?: ((what: { readonly name: string } | { readonly path: string }) => string | undefined) | undefined;
+  } = $props();
+
+  const broken = new SvelteSet<string>();
+
+  const words = ({ text, name, heading }: NoteLink): string =>
+    text ?? [name, heading].filter(Boolean).join(" › ");
+
+  /** How much of a long run of parts is drawn: the page stays usable while the rest follows. */
+  const STEP = 200;
+  let drawn = $state(STEP);
+  const longest = $derived(longestOf(tree));
+  $effect(() => {
+    if (drawn >= longest) return;
+    const next = setTimeout(() => (drawn += STEP));
+    return () => {
+      clearTimeout(next);
+    };
+  });
+  // A short run does not depend on `drawn`, so a step touches the long ones only.
+  const soFar = <T,>(run: readonly T[]): readonly T[] => (run.length > STEP ? run.slice(0, drawn) : run);
+
+  function longestOf(parts: readonly NotePart[]): number {
+    let most = parts.length;
+    for (const part of parts) {
+      if ("parts" in part) most = Math.max(most, longestOf(part.parts));
+      else if (part.is === "table") most = Math.max(most, part.rows.length);
+    }
+    return most;
+  }
 </script>
 
+<!-- A hidden, a missing and a broken picture all are only their words. -->
+{#snippet image(src: string | undefined, words: string, width?: string)}
+  {#if src !== undefined && !broken.has(src)}
+    <img
+      {src}
+      alt={words}
+      loading="lazy"
+      {width}
+      onerror={() => {
+        broken.add(src);
+      }}
+    />
+  {:else}{words}{/if}
+{/snippet}
+
 {#snippet show(parts: readonly NotePart[])}
-  {#each parts as part, at (at)}
+  {#each soFar(parts) as part, at (at)}
     {#if part.is === "text"}{part.text}{:else if part.is === "code"}<code>{part.text}</code
       >{:else if part.is === "pre"}
       <pre>{part.text}</pre>
@@ -22,7 +84,27 @@
         rel="noopener noreferrer"
         >{@render show(part.parts)}{#if part.target}<span class="target">{` (${part.target})`}</span
           >{/if}</a
-      >{:else if part.is === "ol"}
+      >{:else if part.is === "picture"}{@render image(picture?.({ path: part.path }), part.words)}{:else if part.is === "note" && part.link.embed}{@const width = /^\d{1,4}$/.exec(part.link.text ?? "")?.[0]}{@render image(
+        picture?.({ name: part.link.name }),
+        width ? part.link.name : words(part.link),
+        width,
+      )}{:else if part.is === "note"}{#if onfollow}{@const missing =
+          known !== undefined && !known(part.link)}<button
+          type="button"
+          role="link"
+          class="note"
+          class:missing
+          title={missing ? "No note with this name yet" : undefined}
+          onclick={() => {
+            onfollow(part.link);
+          }}>{words(part.link)}</button
+        >{:else}{words(part.link)}{/if}{:else if part.is === "tag"}{#if ontag}<button
+          type="button"
+          class="tag"
+          onclick={() => {
+            ontag(part.tag);
+          }}>#{part.tag}</button
+        >{:else}#{part.tag}{/if}{:else if part.is === "ol"}
       <ol start={part.start}>{@render show(part.parts)}</ol>
     {:else if part.is === "li"}
       <li class:task={part.done !== null}>
@@ -36,10 +118,10 @@
     {:else if part.is === "table"}
       <!-- Text a person wrote, not records to sort: the shared Table has nothing to add. -->
       <table><tbody>
-        {#each part.rows as row, line (line)}
+        {#each soFar(part.rows) as row, line (line)}
           <tr>
             {#each row as cell, column (column)}
-              {#if line === 0}
+              {#if line === 0 && !part.plain}
                 <th scope="col" class={cell.align}>{@render show(cell.parts)}</th>
               {:else}
                 <td class={cell.align}>{@render show(cell.parts)}</td>
@@ -121,6 +203,35 @@
     color: var(--accent);
     unicode-bidi: isolate;
   }
+  .note,
+  .tag {
+    display: inline;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: start;
+    text-decoration: underline;
+    white-space: inherit;
+    overflow-wrap: inherit;
+    cursor: pointer;
+  }
+  .tag {
+    text-decoration: none;
+  }
+  img {
+    max-inline-size: 100%;
+    border-radius: var(--radius-sm);
+    vertical-align: bottom;
+  }
+  .missing {
+    color: var(--ink-muted);
+    text-decoration-style: dashed;
+  }
+  .note:focus-visible,
+  .tag:focus-visible,
   a:focus-visible {
     border-radius: var(--radius-xs);
     outline: none;

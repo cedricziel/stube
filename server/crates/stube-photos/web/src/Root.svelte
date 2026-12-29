@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, Icon, Menu, ProblemView, RadioGroup, Spinner } from "@stube/ui";
+  import { Button, EmptyState, Icon, itemMenu, Menu, ProblemView, RadioGroup, Spinner, type Point } from "@stube/ui";
   import Download from "./Download.svelte";
   import FootLine from "./FootLine.svelte";
   import { offersDownload } from "./save-original.ts";
@@ -22,14 +22,16 @@
   } from "./rows.ts";
   import PhotosNav from "./PhotosNav.svelte";
   import Uploads from "./Uploads.svelte";
-  import { askable, asksForMenu, asksToFavourite, besideTile, itemMenu, type Point } from "./item-menu.ts";
-  import SelectionBar, { type SelectionAction } from "./SelectionBar.svelte";
+  import { asksToFavourite, menuLabel, menuOf, type DownloadControl, type ItemAction } from "./item-actions.ts";
+  import SelectionBar from "./SelectionBar.svelte";
   import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
   import { provideUploading } from "./upload-context.ts";
   import Viewer from "./Viewer.svelte";
   import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, type AlbumSummary } from "./albums.ts";
   import NewAlbum from "./NewAlbum.svelte";
+  import AlbumMenu from "./AlbumMenu.svelte";
+  import type { AlbumStep, AskAlbum } from "./album-actions.ts";
   import PhotosSidebar from "./PhotosSidebar.svelte";
   import { parseAssetRoute } from "./routes.ts";
   import { bulkLabels, bulkSummary, writeState } from "./bulk.ts";
@@ -172,6 +174,14 @@
   /** The New album dialog of the sidebar, and how many albums it has made. */
   let creating = $state(false);
   let created = $state(0);
+  let albumMenu: { ask: AskAlbum } | undefined = $state();
+  const askAlbum: AskAlbum = (album, at) => albumMenu?.ask(album, at) ?? false;
+  /** What the album the member goes to does once it is open; going elsewhere forgets it. */
+  let albumStep: AlbumStep | null = $state.raw(null);
+  function takeStep(step: AlbumStep): void {
+    albumStep = step;
+    if (openAlbum !== step.id) ctx.navigate(albumPath(step.id));
+  }
   function selectSection(section: "timeline" | "albums"): void {
     if (section === "albums") ctx.navigate(ALBUMS_PATH);
     else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
@@ -262,36 +272,46 @@
   }
 
   let selectToggle: HTMLElement | undefined = $state();
-  const selectionActions = $derived.by((): SelectionAction[] => {
-    const chosen = selection.ids.size > 0;
-    const current = activeBucket;
-    const covered = current && coverage(selection, monthIdsOf(current));
+  let downloadButton: DownloadControl | undefined = $state();
+  /** What can be done with `assets`: the selection, or `one` photo by its menu. */
+  function actionsOn(assets: readonly TimelineAsset[], one?: string): ItemAction[] {
+    if (assets.length === 0) return [];
+    const labels = bulkLabels(assets, view);
+    const hint = one === undefined ? {} : { hint: "F" };
     return [
-      ...(chosen && albumsAllowed
+      ...(albumsAllowed
         ? [{ id: "add", label: "Add to album", keep: true, disabled: bulkBusy, onselect: () => {
-            openAdd();
+            openAdd(one);
           } }]
         : []),
-      ...(chosen
+      ...(members
         ? [
             {
               id: "favourite",
               label: labels.favourite,
               loading: bulkBusy,
-              onselect: () => void bulk("favourite", labels.favourite === "Favourite"),
+              ...hint,
+              onselect: () => void bulk("favourite", labels.favourite === "Favourite", one),
             },
           ]
         : []),
-      ...(chosen && labels.archived
+      ...(members && labels.archived
         ? [
             {
               id: "archive",
               label: labels.archived,
               loading: bulkBusy,
-              onselect: () => void bulk("archived", labels.archived === "Archive"),
+              onselect: () => void bulk("archived", labels.archived === "Archive", one),
             },
           ]
         : []),
+    ];
+  }
+  const selectionActions = $derived.by((): ItemAction[] => {
+    const current = activeBucket;
+    const covered = current && coverage(selection, monthIdsOf(current));
+    return [
+      ...actionsOn(chosen),
       ...(current
         ? [
             {
@@ -309,7 +329,7 @@
   /** The album picker is open for `addIds`, the selection as it was when the member asked. */
   let adding = $state(false);
   let addIds: readonly string[] = $state.raw([]);
-  /** `addIds` is one item from its menu, with no selection behind it. */
+  /** `addIds` is one item from its menu: a selection beside it is not what is added. */
   let addingOne = false;
   function openAdd(one?: string): void {
     const ids = one === undefined ? [...selection.ids] : [one];
@@ -329,11 +349,10 @@
     if (!adding) return;
     const same =
       !onAlbums &&
-      (addingOne
-        ? !selecting
-        : selecting &&
+      (addingOne ||
+        (selecting &&
           selection.ids.size === addIds.length &&
-          addIds.every((id) => selection.ids.has(id)));
+          addIds.every((id) => selection.ids.has(id))));
     if (!same) adding = false;
   });
   // A picker that closed without an add that worked asked its dialog to hand focus back to the
@@ -363,8 +382,8 @@
    */
   function addDone(message: string, failed: readonly string[]): void {
     const kept = new Set(failed.filter((id) => selection.ids.has(id)));
-    if (kept.size === 0) {
-      leaveSelecting(false);
+    if (addingOne || kept.size === 0) {
+      if (!addingOne) leaveSelecting(false);
       ctx.toast(message);
       return;
     }
@@ -475,7 +494,7 @@
     value: boolean,
     one?: string,
   ): Promise<void> {
-    // The selection's write shows its result in words; one photo's shows on its tile.
+    // A write shows its result in words, except a heart, which shows on its tile.
     const ids = one === undefined ? [...selection.ids] : [one];
     if (bulkBusy || ids.length === 0) return;
     unfinished = null;
@@ -506,7 +525,7 @@
     }
     if (!current()) return;
     bulkBusy = false;
-    if (selecting) {
+    if (selecting && one === undefined) {
       const before = intent;
       const left = pruneSelection(selection, new Set([...selection.ids].filter((id) => !sent.has(id))));
       overtake();
@@ -519,7 +538,7 @@
       own = intent - before;
     }
     const summary = bulkSummary(flag, value, counts.updated, counts.missing);
-    if (one === undefined) ctx.toast(summary);
+    if (one === undefined || flag === "archived") ctx.toast(summary);
     else void announce(summary);
     await revalidate();
     if (!leaving) return;
@@ -610,9 +629,8 @@
   let viewport: HTMLDivElement | undefined = $state();
 
   const view = $derived(route.query.get("view") ?? "timeline");
-  /** What the selection offers: the assets as the grid shows them decide the labels. */
+  /** The selected assets as the grid shows them. */
   const chosen = $derived(loadedItems.filter((item) => selection.ids.has(item.id)));
-  const labels = $derived(bulkLabels(chosen, view));
   const favourites = $derived(view === "favourites");
   const archive = $derived(view === "archive");
   /** The view filter lists the caller's own favourites, which a share link has none of. */
@@ -1267,12 +1285,12 @@
     void loadAround(entry.monthIndex);
   }
 
-  /** The item whose menu is open, and where. A selection has its own bar instead. */
+  /** The item whose menu is open, and where. In a selection the menu acts on all of it. */
   let menu: { asset: TimelineAsset; at: Point } | null = $state.raw(null);
   const menuId = $props.id();
   function askMenu(tile: Element, at: Point): boolean {
     const asset = gridEntries.find((candidate) => tileId(candidate.asset) === tile.id)?.asset;
-    if (!asset || selecting) return false;
+    if (!asset) return false;
     viewport?.focus();
     activeAssetId = asset.id;
     menu = { asset, at };
@@ -1281,24 +1299,41 @@
   const favouriteOne = (asset: TimelineAsset): void => {
     void bulk("favourite", !asset.favourite, asset.id);
   };
+  const onSelection = $derived.by(() => menu !== null && selecting && isSelected(selection, menu.asset.id));
   const menuItems = $derived.by(() => {
     if (!menu) return [];
     const { asset } = menu;
-    return itemMenu(asset.favourite, {
-      open: () => {
-        viewerOpen = true;
+    if (onSelection) {
+      return [
+        ...menuOf(actionsOn(chosen)),
+        ...(offersDownload(ctx) && downloadButton?.ready()
+          ? [{ id: "download", label: "Download", onselect: downloadButton.start }]
+          : []),
+      ];
+    }
+    return [
+      {
+        id: "open",
+        label: "Open",
+        hint: "Enter",
+        onselect: () => {
+          viewerOpen = true;
+        },
       },
-      add: albumsAllowed
-        ? () => {
-            openAdd(asset.id);
-          }
-        : undefined,
-      favourite: members
-        ? () => {
-            favouriteOne(asset);
-          }
-        : undefined,
-    });
+      ...(members
+        ? [
+            {
+              id: "select",
+              label: "Select",
+              onselect: () => {
+                selecting = true;
+                toggleTile(asset.id);
+              },
+            },
+          ]
+        : []),
+      ...menuOf(actionsOn([asset], asset.id)),
+    ];
   });
 
   function onTimelineClick(event: MouseEvent): void {
@@ -1333,11 +1368,7 @@
     };
     const vertical = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : null;
     const step = vertical === null ? steps[event.key] : verticalStep(vertical);
-    if (asksForMenu(event) && gridActive) {
-      event.preventDefault();
-      const tile = viewport?.querySelector(`[id="${tileId(gridActive.asset)}"]`);
-      if (tile) askMenu(tile, besideTile(tile));
-    } else if (asksToFavourite(event) && members && !selecting && gridActive) {
+    if (asksToFavourite(event) && members && !selecting && gridActive) {
       event.preventDefault();
       favouriteOne(gridActive.asset);
     } else if (step !== undefined) {
@@ -1441,6 +1472,7 @@
       }
       const cameFromAlbums = onAlbums || assetRoute !== null;
       current = next;
+      if (openAlbum !== albumStep?.id) albumStep = null;
       if (leaveAlbumsWithoutAccess(next)) return;
       if (parseAssetRoute(next.path) !== null) {
         // Like Albums: the timeline stays as it is, and its own viewer may not stay open under it.
@@ -1510,6 +1542,7 @@
 <!-- The bar's month button already names the month. -->
 {#snippet barDownload(compact: boolean)}
   <Download
+    bind:this={downloadButton}
     {compact}
     api={ctx.api}
     signal={ctx.signal}
@@ -1612,6 +1645,7 @@
       onnew={() => {
         creating = true;
       }}
+      onmenu={askAlbum}
       foot={albumsAllowed ? foot : undefined}
     />
   {/if}
@@ -1632,6 +1666,11 @@
       }}
       onchange={() => {
         changes += 1;
+      }}
+      onmenu={askAlbum}
+      step={albumStep}
+      onstepped={() => {
+        albumStep = null;
       }}
       phones={compact ? foot : undefined}
       phonesFirst={phoneStatus?.attention ?? false}
@@ -1756,7 +1795,7 @@
       tabindex="0"
       onscroll={onScroll}
       onkeydown={onTimelineKeydown}
-      use:askable={askMenu}
+      use:itemMenu={{ items: "[role=option]", ask: askMenu }}
       onclick={onTimelineClick}
     >
       {#each monthLayouts as layout (layout.bucket.key)}
@@ -1855,7 +1894,7 @@
     </div>
     <Menu
       id="{menuId}-item"
-      label="Photo actions"
+      label={menuLabel(onSelection ? selection.ids.size : 0)}
       items={menuItems}
       at={menu?.at ?? null}
       ontoggle={(open: boolean) => {
@@ -1906,6 +1945,14 @@
     {/await}
   {/if}
   {#if albumsAllowed}
+    <AlbumMenu
+      bind:this={albumMenu}
+      {ctx}
+      onopen={(id: string) => {
+        ctx.navigate(albumPath(id));
+      }}
+      onstep={takeStep}
+    />
     <NewAlbum
       bind:open={creating}
       api={ctx.api}

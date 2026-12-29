@@ -171,6 +171,8 @@ export function getChanges(
 export interface Mount {
   /** `stube:files:mount:<uuid>`. */
   readonly id: string;
+  /** The server's name for the mounted folder; never its path. */
+  readonly config_id: string;
   /** The folder that represents the mount. */
   readonly folder: string;
   readonly state: "scanning" | "ready" | "unavailable" | "removal_held" | "detaching";
@@ -178,6 +180,35 @@ export interface Mount {
   readonly held_removals: number | null;
   /** The root came back as another disk; a scan waits for an admin to accept it. */
   readonly root_changed: boolean;
+  readonly last_scan_at: string | null;
+  /** What keeps the mount from working; null while nothing does. */
+  readonly problem:
+    | "not_allowed"
+    | "missing"
+    | "unreadable"
+    | "empty"
+    | "replaced"
+    | "scan_failed"
+    | null;
+  /** The files and folders found in it so far. */
+  readonly entries: number;
+  /** Null before the first full scan and while one runs. */
+  readonly last_scan: MountScan | null;
+}
+
+/** What a full scan left out. */
+export interface MountScan {
+  readonly skipped_symlinks: number;
+  readonly skipped_special: number;
+  readonly skipped_other_filesystems: number;
+  readonly skipped_invalid_names: number;
+  readonly skipped_too_deep: number;
+}
+
+/** A folder of the server that this household may attach. */
+export interface AvailableMount {
+  readonly config_id: string;
+  readonly attached: boolean;
 }
 
 export async function listMounts(
@@ -192,15 +223,56 @@ export async function listMounts(
   return items;
 }
 
-/** Starts a scan that accepts a changed root or applies the held removals. */
+export async function listAvailableMounts(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<readonly AvailableMount[]> {
+  const { items } = await get<{ items: readonly AvailableMount[] }>(
+    api,
+    `${BASE}/mounts/available`,
+    signal,
+  );
+  return items;
+}
+
+/** Shows a folder of the server as the folder `name` in `parent`. */
+export async function attachMount(
+  api: ApiAccess,
+  body: { readonly config_id: string; readonly parent: string; readonly name: string },
+  key: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await post(api, `${BASE}/mounts`, body, signal, "POST", { "Idempotency-Key": key });
+}
+
+/** What a scan request may decide: another disk in the folder's place, or held removals. */
+export type ScanRequest =
+  | { readonly accept_new_root: true }
+  | { readonly confirm_removals: number }
+  | Readonly<Record<string, never>>;
+
+/** Starts a full scan. On an unavailable mount, `{}` looks whether its folder is back. */
 export async function scanMount(
   api: ApiAccess,
   mount: string,
-  body: { accept_new_root: true } | { confirm_removals: number },
+  body: ScanRequest,
   signal: AbortSignal,
 ): Promise<void> {
   // Mounts are the one Files path that takes the global id; a bare UUID is answered with a 404.
   await post(api, `${BASE}/mounts/${mount}/scan`, body, signal);
+}
+
+/** Takes a mount out of Files; the files on the disk stay. */
+export async function detachMount(
+  api: ApiAccess,
+  mount: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await send(api, `${BASE}/mounts/${mount}`, {
+    method: "DELETE",
+    headers: { "Idempotency-Key": newKey() },
+    signal,
+  });
 }
 
 /** The node's ancestors, from the highest one the caller can view down to its parent. */
@@ -404,16 +476,22 @@ export async function ensureFolder(
   try {
     return await createFolder(api, parent, name, signal);
   } catch (error) {
-    // A conflict names the existing sibling's global id (spec `files-tree`), a file or a folder.
-    const existing: unknown =
-      error instanceof ProblemError && error.type === NAME_CONFLICT
-        ? error.extensions["existing"]
-        : undefined;
-    // A file of that name blocks the folder.
-    if (typeof existing === "string" && existing.startsWith("stube:files:folder:"))
-      return existing;
+    const existing = existingFolder(error);
+    if (existing) return existing;
     throw error;
   }
+}
+
+/** The folder that already has the name `error` refused; undefined when a file blocks it. */
+export function existingFolder(error: unknown): string | undefined {
+  // A conflict names the existing sibling's global id (spec `files-tree`), a file or a folder.
+  const existing: unknown =
+    error instanceof ProblemError && error.type === NAME_CONFLICT
+      ? error.extensions["existing"]
+      : undefined;
+  return typeof existing === "string" && existing.startsWith("stube:files:folder:")
+    ? existing
+    : undefined;
 }
 
 /** A fresh `Idempotency-Key` value, quoted as the shell and the hosts make theirs. */

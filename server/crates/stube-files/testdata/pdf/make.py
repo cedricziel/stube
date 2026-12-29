@@ -17,6 +17,14 @@ scan-sideways.pdf   the same letter scanned lying on its side
 scan-english.pdf    a scanned English statement
 scan-tilted-25.pdf  the letter lying 2.5 degrees crooked
 scan-tilted-40.pdf  the letter lying 4 degrees crooked the other way
+
+    python3 make.py --photos DIR    # needs ffmpeg as well
+
+writes the letter to DIR as a phone photographs it: 1-straight.jpg evenly lit, 2-shaded.jpg
+darker towards one corner and with noise, 3-skewed.jpg taken from an angle. letter-photos.pdf
+is what Files makes of the three (web/test/letter-pdf.test.ts):
+
+    LETTER_PHOTOS=DIR pnpm exec vitest run --project files letter-pdf
 """
 import math
 import os
@@ -194,6 +202,29 @@ def scanned(lines, tilt=0, quarter_turns=0, noise=0):
         pixels = bytes(min(255, max(0, p + seeded.randint(-noise, noise))) for p in pixels)
     return image_scan(width, height, pixels)
 
+
+def photograph(name, filters):
+    """Writes the letter through ffmpeg's `filters` as a JPEG of a phone picture's kind."""
+    width, height, pixels = rasterize(typeset(LETTER, 0))
+    subprocess.run(
+        [os.environ.get("FFMPEG", "ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray"]
+        + ["-s", "%dx%d" % (width, height), "-i", "-", "-vf", filters + ",format=yuvj420p"]
+        + ["-frames:v", "1", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact"]
+        + ["-q:v", "8", name],
+        input=pixels,
+        check=True,
+    )
+
+
+if sys.argv[1:2] == ["--photos"]:
+    os.makedirs(sys.argv[2], exist_ok=True)
+    paper = "format=gray,lutyuv=y=val*0.82+20"
+    shade = "geq=lum='lum(X,Y)*(1-0.55*(X/W+Y/H)/2)':cb=128:cr=128,noise=alls=8:all_seed=4711"
+    skew = "perspective=x0=70:y0=50:x1=W-20:y1=10:x2=10:y2=H-30:x3=W-90:y3=H-70:sense=destination"
+    photograph(os.path.join(sys.argv[2], "1-straight.jpg"), paper)
+    photograph(os.path.join(sys.argv[2], "2-shaded.jpg"), paper + "," + shade)
+    photograph(os.path.join(sys.argv[2], "3-skewed.jpg"), paper + "," + skew)
+    sys.exit()
 
 if sys.argv[1:2] == ["--set"]:
     target = sys.argv[2]

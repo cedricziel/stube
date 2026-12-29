@@ -52,6 +52,8 @@ pub struct Browser {
     pub pages: axum::Router,
     /// The session cookie value, once signed in.
     pub cookie: Option<String>,
+    /// What the browser asks for with `Accept-Language`.
+    pub languages: Option<&'static str>,
 }
 
 /// A response, read.
@@ -105,6 +107,7 @@ impl Browser {
         Self {
             pages: fx.authorize_pages(Arc::new(NoDocuments), public_url),
             cookie: None,
+            languages: None,
         }
     }
 
@@ -131,6 +134,9 @@ impl Browser {
         ));
         if let Some(cookie) = &self.cookie {
             request = request.header(header::COOKIE, format!("__Host-stube_session={cookie}"));
+        }
+        if let Some(languages) = self.languages {
+            request = request.header(header::ACCEPT_LANGUAGE, languages);
         }
         let response = self
             .pages

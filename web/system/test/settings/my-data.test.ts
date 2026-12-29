@@ -64,6 +64,11 @@ describe("Settings: my data", () => {
       await screen.findByRole("button", { name: "Delete account" }),
     );
     const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog.getByText(
+        "Your private calendar, calendars that only you can see, your private contacts and your private task list are deleted at once, in every household. Calendars that you share stay for the people who can see them.",
+      ),
+    ).toBeTruthy();
     const confirm = dialog.getByRole("button", { name: "Delete account" });
     await user.type(
       dialog.getByRole("textbox", { name: "Type ada to confirm" }),

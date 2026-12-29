@@ -7,6 +7,8 @@ export interface Session {
   readonly account_id: string;
   readonly household_id: string;
   readonly display_name: string;
+  /** The language the person chose, or null to follow the device. */
+  readonly language: string | null;
   /** The role in the bound household: `owner`, `admin` or `member`. */
   readonly role: string;
   /** The scopes of the household token family. */
@@ -71,6 +73,8 @@ export interface ManifestModule {
   readonly bundle: BundleInfo | null;
   readonly reason?: string;
   readonly content_reads: readonly string[];
+  /** The module whose bundle and switch an app uses; absent for a module itself. */
+  readonly app_of?: string;
 }
 
 export interface Manifest {

@@ -9,12 +9,14 @@ A member opens an iPhone photo, a CSV or a settings file in the browser and in H
 - [x] 1.1 Show HEIC and HEIF through the existing preview route, with its waiting, missing and denied answers, for members only; prove with `web/test/known-types.test.ts` `an_iphone_photo_opens_as_a_picture`, `a_picture_still_being_made_is_asked_for_again`, `without_access_there_is_no_picture` and `a_guest_still_gets_the_download`.
 - [x] 1.2 Choose text formats by extension, then type, and show them as text up to 1 MiB; prove with `a_csv_with_a_spreadsheet_type_opens_as_text`, `a_typescript_file_is_no_video`, `markup_in_json_is_shown_as_typed` and `svg_and_html_stay_downloads`.
 - [x] 1.3 Tell a recording the browser cannot decode from a lost connection; prove with `an_undecodable_film_offers_the_download` and `a_lost_connection_offers_a_retry`.
-- [ ] 1.4 Open a two-page PDF in Safari on the iPhone simulator, and in Safari and Firefox on a computer. Where pages are missing, offer the download; prove with `a_browser_that_shows_one_page_gets_the_download` and record the versions checked in the pull request.
+- [x] 1.4 Draw PDFs in Files with PDF.js, on the web and in Hub, and allow no frames in any document again (design D8); prove with `web/test/pdf-preview.test.ts`, `no_document_may_frame_anything` in `stube-web`, and in Chromium under both policies `clients/packages/stube_module/web/e2e/files-pdf.test.ts` `opens_with_space_shows_its_pages_and_closes_with_space`, `a_scan_and_text_without_its_font_are_shown`, `a_harmful_pdf_runs_nothing_and_leads_nowhere_by_itself`, `says_why_it_cannot_show_it`, `shows_nothing_of_a_pdf_after_access_ended`, `keeps_only_the_pages_near_the_view`, `is_sharp_fits_the_width_and_zooms_on_a_phone`, `lets_words_be_selected_where_they_are_drawn` and `a_busy_pdf_ends_and_leaves_the_window_usable`.
 - [x] 1.5 Update `docs/files-previews.md` and its picture, amend `files` "Open with", and run the Files web tests and the `verify` skill.
+
+- [ ] 1.6 Open the PDFs of `node clients/packages/stube_module/web/e2e/pdf-check.ts` in Safari on a Mac and an iPhone, and in Firefox, and record the versions checked in the pull request or in [#2317](https://github.com/cedricziel/stube/issues/2317).
 
 ## 2. Open files in the system viewer on iPhone and iPad (scope `app-files`)
 
-A member reads a PDF or a letter inside Hub.
+A member reads a letter or a spreadsheet inside Hub. PDFs open in Files already (1.4), so this group is for office files and other types Files does not show.
 
 - [ ] 2.1 Add the optional `objects.preview` to the web contract (1.6.0), the bridge and the host page, with one request at a time; prove with `clients/packages/stube_module/test/module_bridge_preview_test.dart` `preview_passes_only_a_global_id`, `preview_is_absent_without_a_viewer` and the contract's conformance and version tests.
 - [ ] 2.2 Read the file into a private directory, refuse types outside the host's list and delete the copy in every case, sharing the code of `ObjectSaver`; prove with `object_previewer_test.dart` beside it: `closing_the_viewer_deletes_the_copy`, `revoked_access_opens_no_viewer`, `an_html_file_is_refused_unread`, `signing_out_closes_the_viewer` and `a_leftover_copy_is_deleted_at_start`.
@@ -42,30 +44,30 @@ A member can read a sign in an iPhone photo.
 
 A member's assistant can answer a question about a DOCX or ODT letter. `household-paperwork` group 5 uses the same reader for search (design D4).
 
-- [ ] 5.1 The confined reader for DOCX and ODT with its limits; prove with `reads_headings_paragraphs_and_lists`, `a_zip_bomb_stops_at_the_limit`, `an_outside_link_is_not_followed` and `a_document_type_declaration_is_refused`.
-- [ ] 5.2 `GET /files/{id}/text` and `files_read_text` from one service; prove with `text_rest_mcp_parity`, `without_view_no_reader_starts`, `a_share_link_gets_no_text`, `a_protected_file_has_no_text`, `a_second_reader_waits_its_turn` and `leaving_stops_the_reader`.
-- [ ] 5.3 Put the reader in the server image, run `make api-client` and `make deploy-check`, and add a check to the `verify` skill.
+- [x] 5.1 The confined reader for DOCX and ODT with its limits; prove with `reads_headings_paragraphs_and_lists`, `a_zip_bomb_stops_at_the_limit`, `an_outside_link_is_not_followed` and `a_document_type_declaration_is_refused`.
+- [x] 5.2 `GET /files/{id}/text` and `files_read_text` from one service; prove with `text_rest_mcp_parity`, `without_view_no_reader_starts`, `a_share_link_gets_no_text`, `a_protected_file_has_no_text`, `a_second_reader_waits_its_turn` and `leaving_stops_the_reader`.
+- [x] 5.3 Put the reader in the server image, run `make api-client` and `make deploy-check`, and add a check to the `verify` skill.
 
 ## 6. Read letters on the web (scope `files`)
 
 Requires: files-open-known-types group 5
 
-- [ ] 6.1 Show the text with shared components and the note about layout; prove with `web/test/document-text.test.ts` `a_letter_is_read_in_order`, `a_long_letter_says_it_was_cut`, `no_text_offers_the_download`, `without_access_nothing_is_shown` and an axe check.
-- [ ] 6.2 Update `docs/files-previews.md` with a picture from synthetic data and run the `verify` skill.
+- [x] 6.1 Show the text with shared components and the note about layout; prove with `web/test/document-text.test.ts` `a_letter_is_read_in_order`, `a_long_letter_says_it_was_cut`, `no_text_offers_the_download`, `without_access_nothing_is_shown` and an axe check.
+- [x] 6.2 Update `docs/files-previews.md` with a picture from synthetic data and run the `verify` skill.
 
 ## 7. Spreadsheets, presentations and tables (scope `files`)
 
-Requires: files-open-known-types group 6
+Two pull requests: 7.1, which needs group 5 and `household-paperwork` group 5, and 7.2, which needs group 6. Requires: files-open-known-types group 6
 
-- [ ] 7.1 Read XLSX, ODS, PPTX and ODP; prove with `each_sheet_keeps_its_name_and_values`, `a_formula_shows_its_stored_value`, `slides_are_read_in_order` and `a_huge_sheet_is_cut_and_says_so`.
-- [ ] 7.2 Show sheets and CSV files in the shared table, with the source text as the fallback for a CSV that cannot be read; prove with `web/test/document-text.test.ts` `a_spreadsheet_shows_its_sheets`, `a_csv_with_quotes_and_semicolons_is_a_table` and `a_cell_with_markup_is_text`.
+- [x] 7.1 Read XLSX, ODS, PPTX and ODP, for the text and for search; prove with `each_sheet_keeps_its_name_and_values`, `a_formula_shows_its_stored_value`, `a_date_is_a_date_and_not_its_number`, `a_sheet_or_slide_elsewhere_is_not_loaded`, `slides_are_read_in_order` and `a_huge_sheet_is_cut_and_says_so`.
+- [x] 7.2 Show sheets and CSV files in the shared table and slides as text, with the source text as the fallback for a CSV that cannot be read, and leave out hidden slides; prove with `a_hidden_slide_is_left_out` and `web/test/document-text.test.ts` `a_spreadsheet_shows_its_sheets`, `a_csv_with_quotes_and_semicolons_is_a_table`, `a_csv_that_cannot_be_read_shows_its_source`, `umlauts_are_right_in_a_csv_in_…`, `a_long_sheet_shows_its_first_rows_and_says_so` and `a_cell_with_markup_is_text`.
 
 ## 8. First pages of PDFs in lists (scope `core`)
 
 A member finds the right scan without opening each one.
 
-- [ ] 8.1 The PDF recipe in the thumbnail service; prove with `the_first_page_is_the_preview`, `a_broken_pdf_keeps_its_icon` and `a_member_without_view_queues_nothing`.
-- [ ] 8.2 Ask for them in the web list; prove with `web/test/previews.test.ts` `a_pdf_row_asks_for_its_first_page`. Update the guide picture and amend `shared-thumbnails`.
+- [x] 8.1 The PDF recipe in the thumbnail service; prove with `the_first_page_is_the_preview`, `a_broken_pdf_keeps_its_icon` and `a_member_without_view_queues_nothing`.
+- [x] 8.2 Ask for them in the web list; prove with `web/test/previews.test.ts` `a_pdf_row_asks_for_its_first_page`. Update the guide picture and amend `shared-thumbnails`.
 
 ## 9. Pictures of videos in lists (scope `core`)
 

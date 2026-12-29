@@ -65,6 +65,7 @@ void main() {
       server,
       hooks: cleanup.hooks,
       signOutLockTimeout: const Duration(milliseconds: 150),
+      moreScopes: const ['calendar:read'],
     );
     registry = ServerRegistry.release(
       httpClient: server,
@@ -563,8 +564,8 @@ void main() {
     });
     tearDown(() => assets = null);
 
-    Future<void> readyFiles(WidgetTester tester) async {
-      platform.page.post(
+    Future<void> ready(WidgetTester tester, HostController page) async {
+      page.post(
         bridgeChannelName,
         jsonEncode({
           'id': 1,
@@ -572,7 +573,7 @@ void main() {
           'args': {'accountId': subject, 'householdId': homeId},
         }),
       );
-      platform.page.post(
+      page.post(
         bridgeChannelName,
         jsonEncode({
           'id': 2,
@@ -583,11 +584,19 @@ void main() {
       await idle(tester);
     }
 
+    Future<void> readyFiles(WidgetTester tester) =>
+        ready(tester, platform.page);
+
     final trip = [
-      for (final (key, type, title) in [
-        (id, 'files/file', 'Itinerary.md'),
-        (id.replaceFirst(':file:', ':folder:'), 'files/folder', 'Maps'),
-        (photosAsset, 'photos/asset', 'Garden'),
+      for (final (key, type, title, icon) in [
+        (id, 'files/file', 'Itinerary.md', 'file-text'),
+        (
+          id.replaceFirst(':file:', ':folder:'),
+          'files/folder',
+          'Maps',
+          'folder',
+        ),
+        (photosAsset, 'photos/asset', 'Garden', 'photos'),
       ])
         {
           'id': key,
@@ -596,7 +605,7 @@ void main() {
           'deep_link': '/$type/$key',
           'web_url': 'https://other.invalid',
           'score': 1.0,
-          'icon': 'file',
+          'icon': icon,
           'snippet': '',
           'updated_at': '2026-01-01T00:00:00Z',
         },
@@ -632,6 +641,19 @@ void main() {
       final folder = tester.getTopLeft(find.text('Maps')).dy;
       expect(tester.getTopLeft(file).dy, lessThan(folder));
       expect(folder, lessThan(tester.getTopLeft(photo).dy));
+      for (final (title, icon) in [
+        ('Itinerary.md', 'file-text'),
+        ('Maps', 'folder'),
+      ]) {
+        expect(
+          tester
+              .widget<StubeValueTile>(
+                find.widgetWithText(StubeValueTile, title),
+              )
+              .icon,
+          icon,
+        );
+      }
       await tester.tap(file);
       await turnPage(tester);
       expect(households.resolves.single.ids, [id]);
@@ -667,22 +689,25 @@ void main() {
         'stube:music:$kind:0190aa00-0000-7000-8000-000000000009';
     const unopenable = "Some results can't be opened in Hub.";
 
-    void enableMusic({bool authorized = true}) {
-      households.modules[homeId]!.add(
-        navModule('music', 'Music', icon: 'music'),
-      );
+    void enableWeb(
+      String id,
+      String name,
+      String icon, {
+      bool authorized = true,
+    }) {
+      households.modules[homeId]!.add(navModule(id, name, icon: icon));
       households.extraManifestModules.add({
-        'id': 'music',
+        'id': id,
         'version': '0.1.0',
         'authorized': authorized,
         'surface': {
-          'nav': {'name': 'Music', 'icon': 'music'},
-          'routes': ['/music', '/music/album/{id}'],
+          'nav': {'name': name, 'icon': icon},
+          'routes': ['/$id'],
           'open_with': <Object>[],
           'share_targets': <Object>[],
         },
         'bundle': {
-          'entry': '/ui/modules/music/index.js',
+          'entry': '/ui/modules/$id/index.js',
           'css': <String>[],
           'contract': '^1.3',
           'runtime': 'shared',
@@ -693,6 +718,11 @@ void main() {
         'content_reads': <String>[],
       });
     }
+
+    void enableMusic({bool authorized = true}) =>
+        enableWeb('music', 'Music', 'music', authorized: authorized);
+    void enableContacts({bool authorized = true}) =>
+        enableWeb('contacts', 'Contacts', 'user', authorized: authorized);
 
     Future<void> findHits(WidgetTester tester, List<Object> hits) async {
       server.tripHits = hits;
@@ -708,6 +738,31 @@ void main() {
       'photos/album',
       'Spring',
     );
+
+    testWidgets('search_opens_a_note', (tester) async {
+      await findHits(tester, [
+        hit(id, 'files/file', 'Itinerary.md'),
+        hit(id.replaceFirst('02', '03'), 'files/file', 'notes.md.pdf'),
+      ]);
+      expect(find.text('Files · Note'), findsOneWidget);
+      expect(find.text('Files'), findsWidgets);
+      await tester.tap(find.text('Itinerary.md'));
+      await turnPage(tester);
+      await readyFiles(tester);
+      expect(platform.page.scripts.join(), contains('/file/$id'));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('search_note_denied_on_open', (tester) async {
+      await findHits(tester, [hit(id, 'files/file', 'Itinerary.md')]);
+      households.objects[homeId]!.clear();
+      server.tripHits = [];
+      await tester.tap(find.text('Itinerary.md'));
+      await idle(tester);
+      expect(find.text('Itinerary.md'), findsNothing);
+      expect(households.resolves.single.ids, [id]);
+      expect(launched, isEmpty);
+    });
 
     testWidgets('search_opens_a_photo_album', (tester) async {
       await findHits(tester, [albumHit]);
@@ -765,6 +820,111 @@ void main() {
       expect(find.text(unopenable), findsNothing);
       expect(find.text('No matches'), findsNothing);
     });
+
+    const card = 'stube:contacts:card:0190aa00-0000-7000-8000-000000000011';
+    final contact = {
+      ...hit(card, 'contacts/card', 'Ada Example'),
+      'deep_link': '/contacts/contact/$card',
+      'subtitle': 'Dental Practice · Private',
+    };
+
+    testWidgets('search_opens_a_contact', (tester) async {
+      enableContacts();
+      await findHits(tester, [contact]);
+      expect(find.text(unopenable), findsNothing);
+      // The book is in words, for a person who shares the screen.
+      expect(find.text('Contacts · Dental Practice · Private'), findsOneWidget);
+      await tester.tap(find.text('Ada Example'));
+      await turnPage(tester);
+      final page = platform.controllers.cast<HostController>().singleWhere(
+        (host) => host.pages.last.html.contains('/ui/modules/contacts/'),
+      );
+      await ready(tester, page);
+      expect(page.scripts.join(), contains('/contact/$card'));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('search_contact_denied_on_open', (tester) async {
+      enableContacts(authorized: false);
+      await findHits(tester, [contact]);
+      await tester.tap(find.text('Ada Example'));
+      await turnPage(tester);
+      expect(find.text('No access to Contacts'), findsOneWidget);
+      expect(find.text('Ada Example'), findsNothing);
+    });
+
+    testWidgets('search_refresh_denied_drops_contacts', (tester) async {
+      enableContacts();
+      await findHits(tester, [contact]);
+      expect(find.text('Ada Example'), findsOneWidget);
+      server.denySearch = true;
+      await tester.tap(find.byTooltip('Search'));
+      await idle(tester);
+      expect(find.text('Ada Example'), findsNothing);
+      expect(find.textContaining('Private'), findsNothing);
+      expect(find.text('No matches'), findsNothing);
+    });
+
+    testWidgets('search_opens_no_contact_without_the_app', (tester) async {
+      await findHits(tester, [contact]);
+      expect(find.text('Ada Example'), findsNothing);
+      expect(find.text(unopenable), findsOneWidget);
+    });
+
+    const eventUuid = '0190aa00-0000-7000-8000-00000000000c';
+    final event = {
+      ...hit('stube:calendar:event:$eventUuid', 'calendar/event', 'Dentist'),
+      'deep_link': '/calendar/event/$eventUuid?day=2027-03-23',
+      'subtitle': 'Tue 23 Mar 2027, 10:00 · Private',
+    };
+    void enableCalendar({bool authorized = true}) =>
+        enableWeb('calendar', 'Calendar', 'calendar', authorized: authorized);
+
+    testWidgets('search_opens_an_event', (tester) async {
+      enableCalendar();
+      await findHits(tester, [event]);
+      expect(find.text(unopenable), findsNothing);
+      await tester.tap(
+        find.text('Calendar · Tue 23 Mar 2027, 10:00 · Private'),
+      );
+      await turnPage(tester);
+      final page = platform.controllers.cast<HostController>().singleWhere(
+        (host) => host.pages.last.html.contains('/ui/modules/calendar/'),
+      );
+      await ready(tester, page);
+      expect(page.scripts.join(), contains('/event/$eventUuid?day=2027-03-23'));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('search_event_denied_on_open', (tester) async {
+      enableCalendar(authorized: false);
+      await findHits(tester, [event]);
+      await tester.tap(find.text('Dentist'));
+      await turnPage(tester);
+      expect(find.text('No access to Calendar'), findsOneWidget);
+      expect(find.text('Dentist'), findsNothing);
+    });
+
+    testWidgets('search_opens_no_event_without_the_app', (tester) async {
+      await findHits(tester, [event]);
+      expect(find.text('Dentist'), findsNothing);
+      expect(find.text(unopenable), findsOneWidget);
+    });
+
+    for (final has in [true, false]) {
+      testWidgets(
+        'search_names_contacts_only_when_the_household_has_it: $has',
+        (tester) async {
+          if (has) enableContacts();
+          await open(tester);
+          await openSettings(tester);
+          expect(
+            find.text(has ? 'Files, Photos and Contacts' : 'Files and Photos'),
+            findsOneWidget,
+          );
+        },
+      );
+    }
 
     testWidgets('search_says_when_results_cannot_be_opened', (tester) async {
       await findHits(tester, [

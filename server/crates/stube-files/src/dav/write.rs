@@ -384,7 +384,7 @@ async fn transfer_in(
             &mut tx,
             principal,
             source_id,
-            if_match,
+            Some(if_match),
             nodes::PatchNode {
                 name: Some(name.clone()),
                 parent: Some(global_id(Kind::Folder, parent)),

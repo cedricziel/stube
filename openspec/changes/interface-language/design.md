@@ -30,6 +30,8 @@ the device's language and never an error.
 
 Dates and numbers use the chosen language. If the choice is "Same as this device", they
 keep the full tag of the device, so that `de-AT` and `en-GB` keep their own formats.
+A chosen language keeps the device's region where it matches: English on an `en-GB` device
+stays `en-GB`.
 
 A sign-in page has no account yet. It uses `Accept-Language` and sends
 `Vary: Accept-Language` and the matching `lang` attribute.
@@ -62,6 +64,8 @@ The shell reads the account's language while it starts and passes it on as
 The contract does not change. German catalogues load on demand, so the first load does not
 grow for others. A change in Settings asks the open windows, as signing out does, and
 reloads the page. The share page for guests uses the browser's language.
+The choice has a **Save** button, because arrow keys select each option that they pass, and
+each one would reload the page.
 
 `@stube/eslint-plugin` gets the rule `no-literal-text`, turned on for each package once it
 is translated, so new English texts cannot slip in there.
@@ -95,6 +99,12 @@ language of its own screen, and logs and assistants need one stable text. A tran
 screen has texts for the problem types it can meet, and a general one for the others that
 also shows the server's text.
 
+## One language on a page
+
+A page or screen is in one language throughout. One that is translated only in part stays
+in English and says so in `lang`. **Continue as** is an example: with administration rights
+or tools to approve it stays in English until those texts are translated too.
+
 ## Data
 
 - **Schema:** `core`, table `accounts`, column `language`. No new table, no events.
@@ -105,7 +115,7 @@ also shows the server's text.
 
 The first translated group adds a short word list to the `stube-ui` skill, such as
 "Haushalt", "Einladung" and "Wiederherstellungscode", so that every place uses the same
-words. A person who speaks German reads each group before it merges.
+words. It settles the wording; a correction from a reader changes the list first.
 
 ## Risks
 

@@ -59,15 +59,17 @@ export interface Draft {
   notes: string;
 }
 
-export function emptyDraft(day: string, zone: string): Draft {
+/** A new event of one hour. */
+export function emptyDraft(day: string, zone: string, start = "09:00"): Draft {
+  const end = new Date(Date.parse(`${day}T${start}:00Z`) + 3_600_000).toISOString();
   return {
     title: "",
     allDay: false,
     startDay: day,
-    startTime: "09:00",
-    lastStart: [day, "09:00"],
-    endDay: day,
-    endTime: "10:00",
+    startTime: start,
+    lastStart: [day, start],
+    endDay: end.slice(0, 10),
+    endTime: end.slice(11, 16),
     zone,
     endZone: zone,
     repeat: "never",
@@ -289,6 +291,8 @@ export function inWords(
   before: Draft,
   after: Draft,
   locale: string,
+  /** For a rule that the form cannot show. */
+  custom = "As before",
 ): [string, string][] {
   const changes = changesOf(before, after);
   const date = (day: string) =>
@@ -299,7 +303,7 @@ export function inWords(
   const repeat = (repeat: Repeat | null | undefined) => {
     if (!repeat) return "Does not repeat";
     const { frequency, interval, weekdays: days, until, count } = repeat;
-    if (frequency === "custom") return "As before";
+    if (frequency === "custom") return custom;
     return [
       interval === 1
         ? `Every ${units[frequency].slice(0, -1)}`

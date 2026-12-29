@@ -1,44 +1,45 @@
 {% extends "base.html" %}
-{% block title %}Join {{ household }}{% endblock %}
-{% block head %}{% if passkeys_available && !signed_in %}<script src="/static/webauthn.js" defer></script>{% endif %}{% endblock %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ join }}{% endblock %}
+{% block head %}{% if passkeys_available && !signed_in %}{% include "webauthn_script.html" %}{% endif %}{% endblock %}
 {% block content %}
-<h1>Join {{ household }}</h1>
-<p class="intro">You are invited to join {{ household }} as {{ role }}.</p>
+<h1>{{ join }}</h1>
+<p class="intro">{{ intro }}</p>
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
 {% if signed_in %}
 <form method="post" action="{{ action }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<button type="submit" class="primary">Join {{ household }}</button>
+<button type="submit" class="primary">{{ join }}</button>
 </form>
 {% else %}
-<p class="have-account">Already have an account? <a href="{{ login_link }}">Sign in</a></p>
-<h2>What happens next</h2>
+<p class="have-account">{{ t.invite.have_account }} <a href="{{ login_link }}">{{ t.common.sign_in }}</a></p>
+<h2>{{ t.invite.what_next }}</h2>
 <ol class="steps">
-<li>Choose a username and enter your name.</li>
-<li{% if passkeys_available %} data-passkey-text="Create a passkey, or set a password with an authenticator app."{% endif %}>Set a password with an authenticator app.</li>
-<li>Save your recovery codes and open Stube.</li>
+<li>{{ t.invite.step_name }}</li>
+<li{% if passkeys_available %} data-passkey-text="{{ t.invite.step_passkey }}"{% endif %}>{{ t.invite.step_password }}</li>
+<li>{{ t.invite.step_codes }}</li>
 </ol>
-<h2>Create an account</h2>
-<p{% if passkeys_available %} data-passkey-text="Your account is made only once you have created a passkey, or set a password with an authenticator app."{% endif %}>Your account is made only once you have set a password with an authenticator app.</p>
+<h2>{{ t.invite.create_account }}</h2>
+<p{% if passkeys_available %} data-passkey-text="{{ t.invite.once_passkey }}"{% endif %}>{{ t.invite.once_password }}</p>
 <form method="post" action="{{ action }}">
-<label for="username">Username</label>
+<label for="username">{{ t.common.username }}</label>
 <input id="username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
-<label for="display_name">Your name</label>
+<label for="display_name">{{ t.invite.your_name }}</label>
 <input id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="200" required>
 {% if passkeys_available %}
 <p id="passkey-error" class="error" role="alert" hidden></p>
-<button type="button" id="invite-passkey" data-action="{{ action }}" hidden>Create a passkey and join</button>
-<h3 data-passkey-only hidden>Or use a password</h3>
+<button type="button" id="invite-passkey" data-action="{{ action }}" hidden>{{ t.invite.with_passkey }}</button>
+<h3 data-passkey-only hidden>{{ t.invite.or_password }}</h3>
 {% endif %}
-<p>Add this key to your authenticator app, then enter the code it shows.</p>
-<p>Key: <code id="totp-secret">{{ totp_secret }}</code></p>
-<p><a href="{{ totp_uri }}">Open in authenticator app</a></p>
+<p>{{ t.invite.add_key }}</p>
+<p>{{ t.invite.key }}: <code id="totp-secret">{{ totp_secret }}</code></p>
+<p><a href="{{ totp_uri }}">{{ t.invite.open_authenticator }}</a></p>
 <input type="hidden" name="enrolment" value="{{ enrolment }}">
-<label for="new-password">Password (12 to 128 characters)</label>
+<label for="new-password">{{ t.invite.password }}</label>
 <input id="new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
-<label for="totp-code">Authenticator code</label>
+<label for="totp-code">{{ t.common.code }}</label>
 <input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-<button type="submit" class="primary" data-yields-to-passkey>Create account with a password</button>
+<button type="submit" class="primary" data-yields-to-passkey>{{ t.invite.with_password }}</button>
 </form>
 {% endif %}
 {% endblock %}

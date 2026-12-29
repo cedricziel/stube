@@ -1,10 +1,13 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import { tick } from "svelte";
+  import { colours, type Calendar } from "./api.ts";
+  import { keyOf } from "./item-actions.ts";
   import {
     addDays,
     addMonths,
     dateFormat,
+    dayWords,
     type Occurrence,
     weeks,
   } from "./month.ts";
@@ -16,7 +19,8 @@
     locale,
     label,
     events,
-    ownCalendar,
+    incomplete,
+    places,
     choose,
   }: {
     /** The chosen day. Its month is shown. */
@@ -28,35 +32,20 @@
     label: string;
     /** What happens on each day. `undefined` while it is not known. */
     events: Map<string, Occurrence[]> | undefined;
-    /** The person's private calendar, to mark what is in it. */
-    ownCalendar: string | undefined;
+    /** Events are missing, so that a number is not a fact. */
+    incomplete: boolean;
+    /** The calendars of this person, for the colour and the lock. */
+    places: Calendar[];
     choose: (day: string) => void;
   } = $props();
 
   let grid: HTMLTableElement;
   const month = $derived(selected.slice(0, 7));
   const rows = $derived(weeks(selected, firstDay));
-  const long = $derived(dateFormat(locale, { dateStyle: "full" }));
+  const words = $derived(dayWords(locale));
   const short = $derived(dateFormat(locale, { weekday: "short" }));
   const weekday = $derived(dateFormat(locale, { weekday: "long" }));
   const number = $derived(dateFormat(locale, { day: "numeric" }));
-
-  function announce(day: string) {
-    const count = events?.get(day)?.length ?? 0;
-    return [
-      long(day),
-      ...(day === today ? ["today"] : []),
-      ...(events
-        ? [
-            count === 0
-              ? "no events"
-              : count === 1
-                ? "1 event"
-                : `${String(count)} events`,
-          ]
-        : []),
-    ].join(", ");
-  }
 
   /** https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/ */
   function target(key: string) {
@@ -111,6 +100,7 @@
           <td
             role="gridcell"
             aria-selected={day === selected}
+            data-day={day}
             class:outside={!day.startsWith(month)}
             class:today={day === today}
             class:selected={day === selected}
@@ -118,7 +108,7 @@
             <button
               type="button"
               tabindex={day === selected ? 0 : -1}
-              aria-label={announce(day)}
+              aria-label={words(day, today, events, incomplete)}
               aria-current={day === today ? "date" : undefined}
               onclick={() => {
                 choose(day);
@@ -129,8 +119,14 @@
             {#if found.length}
               <div class="titles">
                 {#each found.slice(0, found.length > 3 ? 2 : 3) as event, index (index)}
-                  <span class="title" class:all-day={event.all_day}>
-                    {#if event.calendar === ownCalendar}
+                  {@const place = places.find(({ id }) => id === event.calendar)}
+                  <span
+                    class="title"
+                    data-title={keyOf(event)}
+                    class:all-day={event.all_day}
+                    style={colours(place)}
+                  >
+                    {#if place?.kind === "private"}
                       <Icon name="lock" size="sm" />
                     {/if}
                     {event.title || "Untitled"}
@@ -216,6 +212,7 @@
   }
   .title {
     overflow: hidden;
+    border-inline-start: var(--space-1) solid var(--edge);
     border-radius: var(--radius-sm);
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -226,7 +223,7 @@
     vertical-align: -0.125em;
   }
   .all-day {
-    background: var(--info-soft);
+    background: var(--ground);
     color: var(--ink);
   }
   .count {

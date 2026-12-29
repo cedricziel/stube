@@ -104,6 +104,7 @@ fn context(db: &TestDb) -> ModuleCtx {
     let schema = stube_authz::schema::compile(core.iter().map(|def| ("core", def)).chain([
         ("tasks", &super::item_type()),
         ("tasks", &super::chores::chore_type()),
+        ("tasks", &super::PRIVATE.authz_type()),
     ]))
     .unwrap();
     ModuleCtxBuilder::new(
@@ -116,10 +117,14 @@ fn context(db: &TestDb) -> ModuleCtx {
     ))
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<()>(Capability::Jobs, Arc::new(()))
+    .service::<()>(Capability::Events, Arc::new(()))
     .service::<()>(Capability::Search, Arc::new(()))
     .service::<dyn Authz>(
         Capability::Authz,
-        Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+        Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+            "tasks",
+        )),
     )
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
@@ -190,13 +195,14 @@ async fn mixed_shopping_resolution_hides_denials() {
 }
 
 #[derive(Default)]
-struct Archive(Vec<u8>, Vec<u8>, Vec<u8>);
+struct Archive(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 impl ExportSink for Archive {
     fn file<'a>(&'a mut self, path: &'a str) -> BoxFuture<'a, Result<FileWriter<'a>, Problem>> {
         let bytes = match path {
             "tasks/shopping.json" => &mut self.0,
             "tasks/lists.json" => &mut self.2,
             "tasks/chores.json" => &mut self.1,
+            "tasks/private.txt" => &mut self.3,
             _ => panic!("unexpected archive entry"),
         };
         Box::pin(async move { Ok(FileWriter::new(bytes)) })
@@ -277,18 +283,84 @@ async fn shopping_json_preserves_state() {
 }
 
 #[tokio::test]
+async fn existing_lists_and_tasks_are_unchanged() {
+    let migrations = Tasks::default().migrations();
+    let (db, a, _) = fixture_at(&migrations[..6]).await;
+    let ctx = context(&db);
+    let mut tx = ctx.begin(&a).await.unwrap();
+    let (list, gone) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO lists(household_id,id,name,revision,legacy,deleted_at)
+         VALUES ($1,$2,'Private',3,NULL,NULL),($1,$3,'Old',1,NULL,now()),
+                ($1,gen_random_uuid(),'Groceries',2,'shopping',NULL)",
+    )
+    .bind(a.household())
+    .bind(list)
+    .bind(gone)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO shopping_items(household_id,id,label,checked,revision,list_id,deleted_at,deletion_id)
+         VALUES ($1,gen_random_uuid(),'Milk',true,4,NULL,NULL,NULL),
+                ($1,gen_random_uuid(),'Tent',false,0,$2,NULL,NULL),
+                ($1,gen_random_uuid(),'Rope',false,1,$3,now(),$2)",
+    )
+    .bind(a.household())
+    .bind(list)
+    .bind(gone)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let read = async || {
+        let mut tx = ctx.begin(&a).await.unwrap();
+        let rows: Value = sqlx::query_scalar(
+            "SELECT jsonb_build_array(
+               (SELECT jsonb_agg(to_jsonb(l)-'account_id'-'added'-'left_at' ORDER BY id) FROM lists l),
+               (SELECT jsonb_agg(i ORDER BY id) FROM shopping_items i))",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        rows
+    };
+    let before = read().await;
+    migrate(db.db(), &[MigrationSource::module("tasks", migrations)])
+        .await
+        .unwrap();
+    assert_eq!(read().await, before);
+    let mut tx = ctx.begin(&a).await.unwrap();
+    let shared: i64 = sqlx::query_scalar("SELECT count(*) FROM household_lists")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(shared, 3);
+}
+
+#[tokio::test]
 async fn deleted_tasks_leave_export_and_resolution() {
     use super::deletions::{Kind, delete};
     let (db, a, _) = fixture().await;
     let ctx = context(&db);
     let milk = insert(&ctx, &a).await;
     let bins = chores::bins(&ctx, &a, Uuid::now_v7()).await;
-    let mut tx = ctx.begin(&a).await.unwrap();
-    delete(&mut tx, Kind::Item, milk.uuid(), 1).await.unwrap();
-    delete(&mut tx, Kind::Chore, bins.uuid(), 0).await.unwrap();
-    let trip = super::lists::save(&mut tx, "Trip", None).await.unwrap();
-    super::lists::delete(&mut tx, trip.id, 0).await.unwrap();
-    tx.commit().await.unwrap();
+    let mut store = super::Store::open(&ctx, &shopper(&a, Role::Member))
+        .await
+        .unwrap();
+    delete(&mut store, Kind::Item, milk.uuid(), 1)
+        .await
+        .unwrap();
+    delete(&mut store, Kind::Chore, bins.uuid(), 0)
+        .await
+        .unwrap();
+    let trip = super::lists::save(&mut store, "Trip", None).await.unwrap();
+    store.into_transaction().commit().await.unwrap();
+    let mut store = super::Store::open(&ctx, &shopper(&a, Role::Member))
+        .await
+        .unwrap();
+    super::lists::delete(&mut store, trip.id, 0).await.unwrap();
+    store.into_transaction().commit().await.unwrap();
     let mut archive = Archive::default();
     Tasks::default()
         .export(&ctx, &a, ExportTarget::Household, &mut archive)
@@ -301,6 +373,76 @@ async fn deleted_tasks_leave_export_and_resolution() {
         .await
         .unwrap();
     assert_eq!((items.len(), chores.len()), (0, 0));
+}
+
+/// What belongs to one person is in no archive of the household and in no search document.
+#[tokio::test]
+async fn owned_lists_stay_out_of_export_search_and_links() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let milk = insert(&ctx, &a).await;
+    let mut tx = ctx.begin(&a).await.unwrap();
+    let mut owned = Vec::new();
+    for added in [false, true] {
+        let [list, item, chore] = [(); 3].map(|()| Uuid::now_v7());
+        for sql in [
+            "INSERT INTO lists(household_id,id,name,account_id,added) VALUES ($1,$2,'Secret',$2,$5)",
+            "INSERT INTO shopping_items(household_id,id,label,list_id) SELECT $1,$3,'Secret',$2 WHERE $5 IS NOT NULL",
+            "INSERT INTO chores(household_id,id,title,due_on,assignee,list_id) SELECT $1,$4,'Secret','2026-12-29',$2,$2 WHERE $5 IS NOT NULL",
+        ] {
+            sqlx::query(sql)
+                .bind(a.household())
+                .bind(list)
+                .bind(item)
+                .bind(chore)
+                .bind(added)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+        owned.push([list, item, chore]);
+    }
+    tx.commit().await.unwrap();
+
+    let mut archive = Archive::default();
+    Tasks::default()
+        .export(&ctx, &a, ExportTarget::Household, &mut archive)
+        .await
+        .unwrap();
+    for file in [&archive.0, &archive.1, &archive.2] {
+        assert!(!String::from_utf8_lossy(file).contains("Secret"));
+    }
+    assert!(String::from_utf8_lossy(&archive.0).contains("Milk"));
+
+    let titles = super::search::titles(&ctx, &a).await;
+    assert_eq!(titles, ["Milk"]);
+
+    for [list, item, chore] in owned {
+        let id = |kind, id| [GlobalId::from_parts("tasks", kind, id).unwrap()];
+        let found = [
+            super::lists::Resolver
+                .resolve(&ctx, &a, &id("list", list))
+                .await
+                .unwrap(),
+            Tasks::default()
+                .resolve(&ctx, &a, &id("item", item))
+                .await
+                .unwrap(),
+            super::chores::Resolver
+                .resolve(&ctx, &a, &id("chore", chore))
+                .await
+                .unwrap(),
+        ];
+        assert!(found.iter().all(Vec::is_empty));
+    }
+    assert_eq!(
+        Tasks::default()
+            .resolve(&ctx, &a, &[milk])
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 fn shopper(scope: &TxScope, role: Role) -> Principal {
@@ -316,13 +458,11 @@ fn shopper(scope: &TxScope, role: Role) -> Principal {
 
 #[tokio::test]
 async fn second_member_reads_milk() {
-    use super::shopping::{Shopping, list};
+    use super::{Store, shopping::list};
     let (db, a, b) = fixture().await;
     let ctx = context(&db);
-    let mut shop = Shopping::open(&ctx, &shopper(&a, Role::Member))
-        .await
-        .unwrap();
-    let milk = shop.add(" Milk ").await.unwrap();
+    let mut shop = Store::open(&ctx, &shopper(&a, Role::Member)).await.unwrap();
+    let milk = shop.add_item(" Milk ").await.unwrap();
     shop.into_transaction().commit().await.unwrap();
     assert_eq!(milk.label, "Milk");
     assert!(!milk.checked);
@@ -347,13 +487,13 @@ async fn second_member_reads_milk() {
 
 #[tokio::test]
 async fn guest_cannot_add_or_read() {
-    use super::shopping::{Shopping, list};
+    use super::{Store, shopping::list};
     let (db, a, _) = fixture().await;
     let ctx = context(&db);
     insert(&ctx, &a).await;
     let guest = shopper(&a, Role::Guest);
     for failure in [
-        Shopping::open(&ctx, &guest).await.err().unwrap(),
+        Store::open(&ctx, &guest).await.err().unwrap(),
         list(&ctx, &guest, &stube_sdk::PageRequest::default())
             .await
             .unwrap_err(),
@@ -367,16 +507,16 @@ async fn guest_cannot_add_or_read() {
 async fn invalid_label_rejected() {
     let (db, a, _) = fixture().await;
     let ctx = context(&db);
-    let mut shop = super::shopping::Shopping::open(&ctx, &shopper(&a, Role::Member))
+    let mut shop = super::Store::open(&ctx, &shopper(&a, Role::Member))
         .await
         .unwrap();
     for label in ["  \t", "milk\0", &"ä".repeat(201)] {
-        let failure = shop.add(label).await.unwrap_err();
+        let failure = shop.add_item(label).await.unwrap_err();
         assert_eq!(failure.status().as_u16(), 400);
         assert_eq!(failure.type_uri(), "urn:stube:problem:validation");
     }
     assert_eq!(
-        shop.add(&"ä".repeat(200))
+        shop.add_item(&"ä".repeat(200))
             .await
             .unwrap()
             .label
@@ -417,3 +557,4 @@ async fn shopping_cursor_is_personal() {
 }
 
 mod chores;
+mod private;

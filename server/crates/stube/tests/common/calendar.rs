@@ -1,5 +1,6 @@
 //! A household with Calendar switched on.
 use crate::parity::{Fixture, Reply};
+use serde_json::Value;
 use stube_sdk::{AccountId, db::sqlx};
 
 pub(crate) async fn enabled() -> Fixture {
@@ -17,6 +18,25 @@ pub(crate) async fn enable(f: &Fixture, household: stube_sdk::HouseholdId) {
         .unwrap();
     sqlx::query("INSERT INTO core.household_modules(household_id,module_id,enabled,updated_by) VALUES($1,'calendar',true,$2)").bind(household).bind(f.account).execute(tx.conn()).await.unwrap();
     tx.commit().await.unwrap();
+    // The server keeps for 5 seconds what a job asked before this, and a real switch would
+    // have told it. Search jobs ask every five minutes.
+    let token = f.token("user", "core:read", "/api", household);
+    let mut tries = 0;
+    loop {
+        let modules = f.rest(&token, "GET", "/api/v1/household/modules", None);
+        // Someone who does not belong there cannot ask. For a member who may not switch
+        // modules, one that is off is not in the list at all.
+        let Some(items) = modules.body["items"].as_array() else {
+            return;
+        };
+        let on = |item: &Value| item["id"] == "calendar" && item["enabled"] == true;
+        if items.iter().any(on) {
+            return;
+        }
+        tries += 1;
+        assert!(tries < 120, "the server never saw that Calendar is on");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 /// Makes the account a guest who never had a private calendar.
@@ -51,6 +71,7 @@ pub(crate) fn callers(f: &Fixture) -> (String, String) {
 pub(crate) fn shared_id(f: &Fixture) -> String {
     let token = f.token("user", "calendar:read", "/api", f.home);
     let listed = f.rest(&token, "GET", "/api/calendar/v1/calendars", None);
+    assert_eq!(listed.status, 200, "{}", listed.text);
     let items = listed.body["items"].as_array().unwrap();
     let shared = items.iter().find(|item| item["kind"] == "shared").unwrap();
     shared["id"].as_str().unwrap().to_owned()
@@ -85,7 +106,7 @@ pub(crate) fn occurrences(
     let tool = f.mcp_call(agent, "calendar_list_occurrences", &input.into());
     if shown.status == 200 {
         // Each cursor is sealed on its own.
-        let plain = |body: &serde_json::Value| {
+        let plain = |body: &Value| {
             let mut body = body.clone();
             body["next_cursor"] = body["next_cursor"].is_string().into();
             body

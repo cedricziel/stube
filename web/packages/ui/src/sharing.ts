@@ -301,3 +301,17 @@ export interface AccessKept {
   /** With the household's share gone, others still have their own. */
   readonly named: boolean;
 }
+
+/** What someone gets with a share, for the question before it. */
+export interface AccessGained {
+  /** The person's name, or the words for the whole household. */
+  readonly who: string;
+  /** Everyone in the household except guests, also who joins later. */
+  readonly household: boolean;
+  /** The person is a guest. An object for members only stays hidden from them for now. */
+  readonly guest: boolean;
+  /** The role they get. */
+  readonly role: string;
+  /** They have a weaker role already. */
+  readonly raised: boolean;
+}

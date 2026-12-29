@@ -387,6 +387,24 @@ Future<BackupSetup?> readBackupSetup(
   }
 }
 
+/// Whether the backup in [durable] sends videos, on or off; true while nothing says otherwise.
+///
+/// Read at once: every read of the status asks, and waiting for the disk first would leave what
+/// the screen says behind what it just learned.
+bool backupIncludesVideos(Directory durable, AccountScope scope) {
+  final path = '${durable.path}/$backupSetupFileName';
+  try {
+    if (FileSystemEntity.typeSync(path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return true;
+    }
+    final setup = _parseSetup(jsonDecode(File(path).readAsStringSync()), scope);
+    return setup.policy.includeVideos;
+  } on Object {
+    return true;
+  }
+}
+
 /// The backup policy saved in the setup record of [scope] in [durable], read now: `null` when
 /// there is no record, it cannot be read (nothing is then known about what the person chose) or
 /// backup is turned off.

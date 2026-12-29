@@ -12,68 +12,27 @@ mod inprocess;
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
+#[path = "common/calendar_people.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
+mod people;
 #[path = "common/phone.rs"]
 mod phone;
 
-use household::{MARCH, callers, demote, enable, enabled, occurrences, shared_id};
+use household::{MARCH, demote, enable, enabled, occurrences, shared_id};
 use parity::{Fixture, Reply};
+use people::{API, Person, audit, count, event, join, publish, reaches, role, set_role, shape};
 use phone::Phone;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use stube_identity::{clock::SystemClock, tokens::app_passwords::AppPasswords};
-use stube_sdk::{AccountId, GlobalId, db::sqlx, events::NewEvent};
+use stube_sdk::{AccountId, db::sqlx};
 use uuid::Uuid;
 
-const API: &str = "/api/calendar/v1";
 const COLLECTION: &str = "/dav/calendar/household/";
 const PICKUP: &str = include_str!("../../../../docs/calendar/pickup.ics");
 const SECRET: &str = "Clinic appointment";
 
-/// One person with a session, an assistant and a phone.
-struct Person {
-    account: AccountId,
-    callers: (String, String),
-    phone: Phone,
-}
-
 impl Person {
-    async fn new(f: &Fixture, account: AccountId) -> Self {
-        let callers = if account == f.account {
-            callers(f)
-        } else {
-            f.approve_account(account).await;
-            let scopes = "core:read calendar:read calendar:write";
-            let token = |kind, path| f.token_for(account, kind, scopes, path);
-            (token("user", "/api"), token("agent", "/mcp"))
-        };
-        Self {
-            account,
-            callers,
-            phone: Phone::new(f, account).await,
-        }
-    }
-
-    fn rest(&self, f: &Fixture, method: &str, path: &str, tag: &str, body: &Value) -> Reply {
-        let mut headers = vec![
-            ("Content-Type", "application/json".to_owned()),
-            ("Idempotency-Key", format!("\"{}\"", Uuid::now_v7())),
-        ];
-        if !tag.is_empty() {
-            headers.push(("If-Match", tag.to_owned()));
-        }
-        let body = matches!(method, "POST" | "PUT" | "PATCH").then(|| body.to_string());
-        let path = format!("{API}{path}");
-        f.rest_with_headers(&self.callers.0, method, &path, &headers, body.as_deref())
-    }
-
-    fn tool(&self, f: &Fixture, name: &str, input: &Value) -> Reply {
-        let mut input = input.clone();
-        if !name.starts_with("list") && !name.starts_with("get") {
-            input["idempotency_key"] = Uuid::now_v7().to_string().into();
-        }
-        f.mcp_call(&self.callers.1, &format!("calendar_{name}"), &input)
-    }
-
     /// The shared calendar and the person's own.
     fn calendars(&self, f: &Fixture) -> [String; 2] {
         let listed = self.rest(f, "GET", "/calendars", "", &Value::Null);
@@ -87,53 +46,6 @@ impl Person {
             found["id"].as_str().unwrap().to_owned()
         })
     }
-
-    fn create(&self, f: &Fixture, calendar: &str, title: &str) -> (String, String) {
-        let made = self.rest(f, "POST", "/events", "", &event(calendar, title));
-        assert_eq!(made.status, 201, "{}", made.text);
-        let id = made.body["id"].as_str().unwrap().rsplit(':').next();
-        (id.unwrap().to_owned(), made.headers["etag"].clone())
-    }
-
-    fn text(&self, f: &Fixture, id: &str) -> Reply {
-        self.rest(f, "GET", &format!("/events/{id}"), "", &Value::Null)
-    }
-}
-
-fn event(calendar: &str, title: &str) -> Value {
-    let at = |time: &str| json!({"date_time": format!("2027-03-23T{time}:00"), "time_zone": "Europe/Berlin"});
-    json!({"calendar": calendar, "title": title, "start": at("10:00"), "end": at("11:00"),
-           "repeat": null, "location": null, "notes": null})
-}
-
-/// An owner or admin of the household who also runs the server.
-async fn role(f: &Fixture, account: AccountId, role: &str) {
-    set_role(f, account, role).await;
-    let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.accounts SET instance_admin=true WHERE id=$1")
-        .bind(account)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-}
-
-/// An answer without what differs between two requests of the same kind. Any other ID stays,
-/// so that one which leaks shows.
-fn shape(reply: &Reply, id: &str) -> (u16, String, Vec<String>) {
-    let mut names: Vec<_> = reply.headers.keys().cloned().collect();
-    names.sort();
-    let mut body = reply.body.clone();
-    if let Some(body) = body.as_object_mut() {
-        body.remove("request_id");
-        body.remove("instance");
-    }
-    let text = if body.is_null() {
-        reply.text.clone()
-    } else {
-        body.to_string()
-    };
-    (reply.status, text.replace(id, "ID"), names)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -310,21 +222,18 @@ async fn a_household_and_a_guest_reach_no_private_event() {
     f.stop().await;
 }
 
-/// One number from the whole database.
-async fn count(f: &Fixture, query: &'static str) -> i64 {
-    let pool = f.admin_pool().await;
-    let found = sqlx::query_scalar(query).fetch_one(&pool).await.unwrap();
-    pool.close().await;
-    found
-}
-
 const CALENDARS: &str = "SELECT count(*) FROM m_calendar.calendars";
 
-fn audit(f: &Fixture, owner: AccountId) -> Vec<Value> {
-    let token = f.token_for(owner, "user", "core:read core:admin", "/api");
-    let page = f.rest(&token, "GET", "/api/v1/authz/audit?limit=200", None);
-    assert_eq!(page.status, 200, "{}", page.text);
-    page.body["items"].as_array().unwrap().clone()
+/// The fixture writes the switch past the server, which remembers for a moment what a job asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_finds_calendar_right_after_the_fixture_enables_it() {
+    let f = Fixture::with_modules(vec![Box::new(stube_calendar::Calendar::default())]).await;
+    let anna = Person::new(&f, f.account).await;
+    let off = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
+    assert_eq!(off.status, 404, "{}", off.text);
+    enable(&f, f.home).await;
+    anna.calendars(&f);
+    f.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -380,28 +289,6 @@ async fn audit_is_unchanged_when_a_member_starts_using_calendar() {
     f.stop().await;
 }
 
-async fn publish(f: &Fixture, type_: &str, account: AccountId) {
-    let subject = GlobalId::from_parts("core", "account", account.uuid()).unwrap();
-    let data = json!({"account": subject.to_string()}).to_string();
-    let mut tx = f.db().instance_tx().await.unwrap();
-    let event = NewEvent::new(format!("dev.stube.core.{type_}"), subject, data);
-    stube_jobs::events::publish_instance(&mut tx, f.home, event)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-}
-
-/// Waits until the query answers with the number.
-async fn reaches(f: &Fixture, query: &'static str, wanted: i64) {
-    for _ in 0..200 {
-        if count(f, query).await == wanted {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert_eq!(count(f, query).await, wanted, "{query}");
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn someone_who_joins_later_gets_a_calendar_before_they_open_it() {
     let f = enabled().await;
@@ -418,19 +305,8 @@ async fn someone_who_joins_later_gets_a_calendar_before_they_open_it() {
     f.stop().await;
 }
 
-async fn set_role(f: &Fixture, account: AccountId, role: &str) {
-    let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.memberships SET role=$1 WHERE account_id=$2")
-        .bind(role)
-        .bind(account)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn private_write_leaves_no_event_activity_or_search_document() {
+async fn private_write_leaves_only_a_search_document() {
     const TRACES: &str = "SELECT (SELECT count(*) FROM core.events)
         + (SELECT count(*) FROM core.activities) + (SELECT count(*) FROM core.notifications)
         + (SELECT count(*) FROM core.search_documents) + (SELECT count(*) FROM core.change_log)";
@@ -439,6 +315,7 @@ async fn private_write_leaves_no_event_activity_or_search_document() {
     let [_, private] = anna.calendars(&f);
     let before = count(&f, TRACES).await;
     let (id, tag) = anna.create(&f, &private, SECRET);
+    reaches(&f, TRACES, before + 1).await;
     let path = format!("/events/{id}");
     let changed = anna.rest(&f, "PATCH", &path, &tag, &json!({"title": "Clinic, moved"}));
     assert_eq!(changed.status, 200, "{}", changed.text);
@@ -493,22 +370,6 @@ async fn put_creates_only_in_a_named_calendar() {
         assert_eq!(anna.text(&f, &id).body["event"]["calendar"], private);
     }
     f.stop().await;
-}
-
-async fn join(f: &Fixture, account: AccountId, role: &str) {
-    let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query(
-        "INSERT INTO core.memberships (household_id,account_id,role,created_at)
-         VALUES ($1,$2,$3,now())",
-    )
-    .bind(f.home)
-    .bind(account)
-    .bind(role)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    publish(f, "membership.created", account).await;
 }
 
 const LEFT: &str = "SELECT count(*) FROM m_calendar.calendars WHERE left_at IS NOT NULL";
@@ -608,7 +469,8 @@ async fn guest_keeps_their_private_calendar_only() {
 
     let listed = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
     let only = json!({"items": [{"id": private, "kind": "private", "name": "Private",
-                                 "colour": "teal", "events": 1}]});
+                                 "colour": "teal", "events": 1, "can_change": true,
+                                 "seen_by": "you"}]});
     assert_eq!(listed.body, only);
     assert_eq!(
         anna.tool(&f, "list_calendars", &json!({})).structured(),

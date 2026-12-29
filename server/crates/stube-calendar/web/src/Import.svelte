@@ -2,10 +2,10 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Checkbox, ProgressBar, RadioGroup } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
-  import { FORM, names, signedOut, type Calendar } from "./api.ts";
+  import { alsoFor, audience, FORM, signedOut, type Calendar } from "./api.ts";
+  import Choose from "./Choose.svelte";
   import type { Result } from "./form.ts";
   import {
-    audience,
     leftOut,
     MAX_BYTES,
     send,
@@ -19,7 +19,7 @@
     done,
   }: {
     ctx: ModuleContext;
-    /** The calendars of this person, their own first. */
+    /** The calendars that this person can change, their own first. */
     places: Calendar[];
     /** `denied` carries the problem that ended the access. */
     done: (result: Result, denied?: ProblemError) => void;
@@ -43,9 +43,7 @@
   let view = $state<HTMLElement>();
   let running: AbortController | undefined;
 
-  const kind = $derived(
-    places.find(({ id }) => id === chosen)?.kind ?? "private",
-  );
+  const place = $derived(places.find(({ id }) => id === chosen));
   const locked = $derived(storing || unconfirmed);
   const numbers = $derived(new Intl.NumberFormat(ctx.session.locale));
   const events = (count: number) =>
@@ -216,7 +214,7 @@
   {#if result}
     <h2 tabindex="-1">Import finished</h2>
     <div class="group">
-      <p><b>{events(result.new)} added to {names[kind]}</b></p>
+      <p><b>{events(result.new)} added to {place?.name}</b></p>
       {#if result.replaced}<p>{events(result.replaced)} replaced</p>{/if}
       {#if result.same}
         <p>
@@ -242,13 +240,10 @@
       file here. You see what it would add before anything is saved.
     </p>
     {#if places.length > 1}
-      <RadioGroup
-        legend="Import into"
-        options={places.map(({ id, kind }) => ({
-          value: id,
-          label: names[kind],
-          disabled: locked,
-        }))}
+      <Choose
+        label="Import into"
+        {places}
+        disabled={locked}
         bind:value={
           () => chosen,
           (id: string) => {
@@ -260,7 +255,7 @@
         }
       />
     {/if}
-    <p class="about">{audience[kind]}</p>
+    <p class="about">{audience(place, "these events")}</p>
     <div class="file">
       <!-- By its ending only: phones and servers disagree on the type of such a file. -->
       <input
@@ -323,14 +318,14 @@
               label: "Replace them with the file",
               description:
                 "Changes made in Stube since then are lost" +
-                (kind === "shared" ? ", for everyone in the household." : "."),
+                `${alsoFor(place)}.`,
               disabled: locked,
             },
           ]}
           bind:value={different}
         />
       {/if}
-      {#if kind === "shared" && preview.private}
+      {#if place?.seen_by !== "you" && preview.private}
         <Checkbox
           label={`Also import ${events(preview.private)} marked private`}
           description="They are not private any more then."

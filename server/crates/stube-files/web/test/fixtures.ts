@@ -3,7 +3,7 @@
  * `createTestContext`'s API map until the server side exists.
  */
 import { createTestContext, type TestContextOptions } from "@stube/sdk/testing";
-import { type FileNode, pathId } from "../src/api.ts";
+import { type FileNode, type Mount, pathId } from "../src/api.ts";
 
 export const folderId = (n: number): string =>
   `stube:files:folder:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
@@ -172,3 +172,17 @@ export const page = (items: unknown[], next_cursor: string | null = null) => ({
   truncated: false,
 });
 
+
+/** An attached folder as `GET /api/files/v1/mounts` lists it: ready and scanned. */
+export const mountItem = (fields: Partial<Mount> & Pick<Mount, "folder">): Mount => ({
+  id: "stube:files:mount:0190aa00-0000-7000-8000-000000000020",
+  config_id: "media",
+  state: "ready",
+  held_removals: null,
+  root_changed: false,
+  last_scan_at: "2026-12-02T10:00:00Z",
+  problem: null,
+  entries: 1204,
+  last_scan: null,
+  ...fields,
+});

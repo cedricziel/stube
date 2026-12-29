@@ -421,10 +421,11 @@ async fn a_lost_book_ends_repeated_answers() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn private_write_leaves_no_event_activity_or_search_document() {
+async fn private_write_leaves_no_event_or_activity_and_one_search_document() {
     const TRACES: &str = "SELECT (SELECT count(*) FROM core.events)
         + (SELECT count(*) FROM core.activities) + (SELECT count(*) FROM core.notifications)
-        + (SELECT count(*) FROM core.search_documents) + (SELECT count(*) FROM core.change_log)";
+        + (SELECT count(*) FROM core.change_log)";
+    const FOUND: &str = "SELECT count(*) FROM core.search_documents WHERE kind='contacts/card'";
     let f = enabled().await;
     let anna = Person::new(&f, f.account).await;
     let [_, private] = anna.books(&f);
@@ -433,9 +434,12 @@ async fn private_write_leaves_no_event_activity_or_search_document() {
     let path = at(&href, &private);
     let changed = anna.rest(&f, "PATCH", &path, &revision, &json!({"notes": "Monday"}));
     assert_eq!(changed.status, 200, "{}", changed.text);
+    // Only she finds it, see `contact_search.rs`.
+    reaches(&f, FOUND, 1).await;
     let revision = changed.body["revision"].as_str().unwrap();
     let gone = anna.rest(&f, "DELETE", &path, revision, &Value::Null);
     assert_eq!(gone.status, 204);
+    assert_eq!(count(&f, FOUND).await, 0);
     assert_eq!(count(&f, TRACES).await, before);
     f.stop().await;
 }
@@ -643,6 +647,24 @@ async fn switch(f: &Fixture, module: &'static str, on: bool) {
     .await
     .unwrap();
     pool.close().await;
+    // The server keeps for 5 seconds what a job asked before this, and a real switch would
+    // have told it.
+    let token = f.token("user", "core:read", "/api", f.home);
+    let mut tries = 0;
+    loop {
+        let modules = f.rest(&token, "GET", "/api/v1/household/modules", None);
+        // Someone who does not belong there any more cannot ask.
+        let Some(items) = modules.body["items"].as_array() else {
+            return;
+        };
+        let is_on = |item: &Value| item["id"] == module && item["enabled"] == true;
+        if items.iter().any(is_on) == on {
+            return;
+        }
+        tries += 1;
+        assert!(tries < 120, "the server never saw the switch of {module}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 /// Both modules handle the same membership events, each with its own data.

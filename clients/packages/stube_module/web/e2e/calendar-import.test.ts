@@ -13,8 +13,8 @@ const dist = join(root, "server/crates/stube-calendar/web/dist");
 const manifest = join(dist, "stube-bundle.json");
 const id = (n: number) => `0190aa00-0000-7000-8000-00000000000${String(n)}`;
 const calendars = [
-  { id: "stube:calendar:calendar:" + id(1), kind: "shared" },
-  { id: "stube:calendar:calendar:" + id(2), kind: "private" },
+  { id: "stube:calendar:calendar:" + id(1), kind: "shared", can_change: true, seen_by: "household", name: "Household", colour: "blue", events: 7 },
+  { id: "stube:calendar:calendar:" + id(2), kind: "private", can_change: true, seen_by: "you", name: "Private", colour: "teal", events: 2 },
 ];
 
 /** A synthetic export. The server's own tests read such a file. */
@@ -112,7 +112,8 @@ test.skipIf(!existsSync(manifest) || !existsSync(join(SHELL_DIST, "importmap.jso
           await page.screenshot({ path: `${shots}/${name}-${scheme}.png`, animations: "disabled" });
           await page.setViewportSize({ width: 360, height: 740 });
         };
-        await page.getByRole("button", { name: "Import" }).click();
+        await page.getByRole("button", { name: "More actions" }).click();
+        await page.getByRole("menuitem", { name: "Import" }).click();
         await page
           .getByLabel("Calendar file")
           .setInputFiles({ name: "family.ics", mimeType: "", buffer: Buffer.from(EXPORT) });
@@ -141,7 +142,7 @@ test.skipIf(!existsSync(manifest) || !existsSync(join(SHELL_DIST, "importmap.jso
             window as unknown as { __stubeBridgePush: (type: string, payload: object) => void }
           ).__stubeBridgePush("route", { path: "/" });
         });
-        await page.getByRole("grid").waitFor();
+        await page.getByRole("region", { name: "Hours" }).waitFor();
         expect(errors.filter((error) => !error.includes("503"))).toEqual([]);
       } finally {
         await browser.close();

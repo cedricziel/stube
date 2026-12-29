@@ -7,6 +7,8 @@ import type { Definition, Nodes, Parents, PhrasingContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { type NoteLink, marks } from "./note-marks.ts";
+import { addressOf, decode } from "./address.ts";
 
 /** Parts that only hold other parts, named by their element. */
 export type Holder =
@@ -17,9 +19,16 @@ export type NotePart =
   | { readonly is: "ol"; readonly start: number; readonly parts: readonly NotePart[] }
   /** `done` is null for an item without a checkbox. */
   | { readonly is: "li"; readonly done: boolean | null; readonly parts: readonly NotePart[] }
-  | { readonly is: "table"; readonly rows: readonly (readonly NoteCell[])[] }
+  /** `plain` when the first row is not known to name the columns. */
+  | { readonly is: "table"; readonly plain?: true; readonly rows: readonly (readonly NoteCell[])[] }
   /** `target` is said behind the words unless they are the address themselves. */
   | { readonly is: "a"; readonly href: string; readonly target: string | null; readonly parts: readonly NotePart[] }
+  /** A link to another note, by its name; `NoteView` says what it leads to. */
+  | { readonly is: "note"; readonly link: NoteLink }
+  /** A `#tag`, without the sign. */
+  | { readonly is: "tag"; readonly tag: string }
+  /** A picture beside the note, by its relative address. */
+  | { readonly is: "picture"; readonly path: string; readonly words: string }
   | { readonly is: "text"; readonly text: string }
   | { readonly is: "code"; readonly text: string }
   | { readonly is: "pre"; readonly text: string }
@@ -34,6 +43,11 @@ export interface NoteCell {
 const MOST_DEEP = 100;
 /** More parts than this would hold up the page that draws them. */
 const MOST_PARTS = 20_000;
+/** Characters that open or close a part. The parser needs seconds for more, to end over a limit. */
+const MOST_MARKS = 40_000;
+const MARKS = /[*_`~[<|]|^[ \t]*[-+>]/gm;
+/** A line that opens more than `MOST_DEEP` quotes and lists, which can take the parser minutes. */
+const TOO_DEEP = new RegExp(`^(?:[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])[ \\t])){${String(MOST_DEEP + 1)}}`, "m");
 
 class TooMuch extends Error {}
 
@@ -41,6 +55,7 @@ class TooMuch extends Error {}
 export function parseNote(source: string): NotePart[] | null {
   const properties = /^\uFEFF?---\r?\n([\w -]+:[^]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
   const text = properties ? source.slice(properties[0].length) : source;
+  if (TOO_DEEP.test(text) || (text.match(MARKS)?.length ?? 0) > MOST_MARKS) return null;
   try {
     const parts = convert(text);
     return properties ? [{ is: "pre", text: properties[1] ?? "" }, ...parts] : parts;
@@ -83,6 +98,8 @@ function convert(source: string): NotePart[] {
   function picture(node: Nodes, url: string | undefined, alt: string | null | undefined, linked: boolean): NotePart[] {
     const said = alt?.trim() ?? "";
     const words = said === "" ? "Picture" : said;
+    const path = url !== undefined && addressOf(url) === "relative" && decode(url.replace(/[?#].*$/, ""));
+    if (path && !linked) return [{ is: "picture", path, words }];
     return link(node, url, [{ is: "text", text: words }], words, linked);
   }
 
@@ -114,7 +131,14 @@ function convert(source: string): NotePart[] {
             ),
           },
         ];
-      case "text": return [{ is: "text", text: node.value }];
+      case "text":
+        // A link in a link stays text, as above.
+        if (linked) return [{ is: "text", text: node.value }];
+        return marks(node.value, typed(node), source[(node.position?.start.offset ?? 0) - 1] ?? "").map((piece) => {
+          if (++count > MOST_PARTS) throw new TooMuch();
+          if (typeof piece === "string") return { is: "text", text: piece };
+          return "tag" in piece ? { is: "tag", tag: piece.tag } : { is: "note", link: piece };
+        });
       case "inlineCode": return [{ is: "code", text: node.value }];
       case "code": return [{ is: "pre", text: node.value }];
       case "break": return [{ is: "br" }];
@@ -155,33 +179,3 @@ const wordsOf = (nodes: readonly PhrasingContent[]): string =>
 /** An address without what a reader leaves out when they write it. */
 const plain = (address: string): string =>
   address.trim().replace(/^(?:https?:\/\/|mailto:|tel:)/i, "").replace(/\/$/, "");
-
-/** Where a link leads, in the forms the web and Hub both follow. */
-function addressOf(url: string): { href: string; says: string } | "relative" | "unsafe" {
-  let to: URL;
-  try {
-    to = new URL(url);
-  } catch {
-    return "relative";
-  }
-  if (to.protocol === "https:" || to.protocol === "http:")
-    return to.username || to.password ? "unsafe" : { href: to.href, says: to.host };
-  // A number or one address and nothing else: a mail link could name other recipients and a text.
-  if (to.protocol === "tel:") {
-    const number = decode(to.pathname).replace(/[^\d+]/g, "");
-    return number ? { href: `tel:${number}`, says: number } : "unsafe";
-  }
-  if (to.protocol === "mailto:") {
-    const address = decode(to.pathname);
-    return /^[\w.+-]+@[\w.-]+$/.test(address) ? { href: `mailto:${address}`, says: address } : "unsafe";
-  }
-  return "unsafe";
-}
-
-function decode(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return "";
-  }
-}

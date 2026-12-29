@@ -8,7 +8,7 @@ use stube_sdk::{
     BoxFuture, Capability, Contributions, GlobalId, Manifest, Migration, Module, ModuleCtx,
     ModuleError, ObjectResolver, ObjectSummary, Problem, TxScope,
     authz::AuthzTypeDef,
-    db::sqlx,
+    db::sqlx::{self, AssertSqlSafe},
     exports::{ExportFormat, ExportSink, ExportTarget, Exporter},
     settings::SettingsSchema,
     surface::ClientSurface,
@@ -23,9 +23,17 @@ mod deletions;
 mod lists;
 mod search;
 pub mod shopping;
+mod store;
+
+pub use store::Store;
+use store::{HOUSEHOLD, PRIVATE};
 
 #[cfg(test)]
 mod tests;
+
+/// The same in every household, so that it does not tell whether anyone has a private task.
+const NOTE: &str = "Private task lists are not part of a household export. \
+Each member can export their own under their account.\n";
 
 /// The household Tasks module.
 #[derive(Debug, Default)]
@@ -41,11 +49,12 @@ fn item_type() -> AuthzTypeDef {
 impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
-            .contract("^1.17")
+            .contract("^1.32")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
                 Capability::Jobs,
+                Capability::Events,
                 Capability::Mcp,
                 Capability::Search,
             ])
@@ -111,6 +120,16 @@ impl Module for Tasks {
                 name: "list_deletion",
                 sql: include_str!("../migrations/0006_list_deletion.sql"),
             },
+            Migration {
+                version: 7,
+                name: "list_owners",
+                sql: include_str!("../migrations/0007_list_owners.sql"),
+            },
+            Migration {
+                version: 8,
+                name: "private_list",
+                sql: include_str!("../migrations/0008_private_list.sql"),
+            },
         ]
     }
 
@@ -120,6 +139,8 @@ impl Module for Tasks {
         search::contribute(contributions, &self.0);
         contributions.add(item_type());
         contributions.add(lists::list_type());
+        contributions.add(PRIVATE.authz_type());
+        PRIVATE.contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(lists::Resolver));
         contributions.add(chores::chore_type());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(chores::Resolver));
@@ -158,14 +179,15 @@ impl ObjectResolver for Tasks {
                 .map(GlobalId::uuid)
                 .collect();
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> = sqlx::query_as(
-                "SELECT id,label,updated_at,list_id FROM shopping_items
-                 WHERE id = ANY($1) AND deleted_at IS NULL",
-            )
-            .bind(wanted)
-            .fetch_all(tx.conn())
-            .await
-            .map_err(|e| Problem::internal(&e))?;
+            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> =
+                sqlx::query_as(AssertSqlSafe(format!(
+                    "SELECT id,label,updated_at,list_id FROM shopping_items
+                 WHERE id = ANY($1) AND deleted_at IS NULL AND {HOUSEHOLD}"
+                )))
+                .bind(wanted)
+                .fetch_all(tx.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
             tx.commit().await?;
             rows.into_iter()
                 .map(|(id, label, updated, list_id)| {
@@ -203,29 +225,52 @@ impl Exporter for Tasks {
         out: &'a mut dyn ExportSink,
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move {
-            if target != ExportTarget::Household {
-                return Ok(());
-            }
             let mut tx = ctx.begin(scope).await?;
+            let (own, tasks, lists) = match target {
+                ExportTarget::Household => {
+                    let mut note = out.file("tasks/private.txt").await?;
+                    note.write_all(NOTE.as_bytes())?;
+                    (
+                        None,
+                        HOUSEHOLD.to_owned(),
+                        "id IN (SELECT id FROM household_lists)".to_owned(),
+                    )
+                }
+                ExportTarget::Account(account) => {
+                    let Some(id) = PRIVATE.private_of(ctx, &mut tx, account).await? else {
+                        return Ok(());
+                    };
+                    (
+                        Some(account),
+                        format!("list_id='{id}'"),
+                        format!("id='{id}'"),
+                    )
+                }
+                _ => return Ok(()),
+            };
             // Lists are read last and cannot be deleted meanwhile, so every exported
             // task has its list.
             lists::hold_for_export(&mut tx).await?;
-            chores::export(ctx, &mut tx, out).await?;
+            chores::export(ctx, &mut tx, own, &tasks, out).await?;
             for (path, sql) in [
                 (
                     "tasks/shopping.json",
-                    "SELECT json_build_object('id', id, 'label', label,
+                    format!(
+                        "SELECT json_build_object('id', id, 'label', label,
                          'checked', checked, 'revision', revision, 'list_id', list_id)::text
-                 FROM shopping_items WHERE deleted_at IS NULL ORDER BY id",
+                 FROM shopping_items WHERE deleted_at IS NULL AND {tasks} ORDER BY id"
+                    ),
                 ),
                 (
                     "tasks/lists.json",
-                    "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM lists WHERE deleted_at IS NULL ORDER BY id",
+                    format!(
+                        "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM lists WHERE deleted_at IS NULL AND {lists} ORDER BY id"
+                    ),
                 ),
             ] {
                 let mut file = out.file(path).await?;
                 file.write_all(b"[")?;
-                let mut rows = sqlx::query_scalar::<_, String>(sql).fetch(tx.conn());
+                let mut rows = sqlx::query_scalar::<_, String>(AssertSqlSafe(sql)).fetch(tx.conn());
                 let mut first = true;
                 while let Some(row) = rows.try_next().await.map_err(|e| Problem::internal(&e))? {
                     if !first {

@@ -359,6 +359,43 @@
         ],
         "type": "object"
       },
+      "AdminHousehold": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "AdminHouseholds": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminHousehold"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "AdminJobItem": {
         "description": "A safe instance-admin summary. It includes the owning household, never the payload.",
         "properties": {
@@ -858,6 +895,46 @@
         ],
         "type": "object"
       },
+      "AttachMount": {
+        "additionalProperties": false,
+        "description": "The body of `POST /mounts`.",
+        "properties": {
+          "config_id": {
+            "description": "The configuration key of the mount.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The mount folder's name.",
+            "type": "string"
+          },
+          "parent": {
+            "description": "The folder the mount folder is created in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "config_id",
+          "parent",
+          "name"
+        ],
+        "type": "object"
+      },
+      "AttachedMounts": {
+        "description": "The body of the mount listings.",
+        "properties": {
+          "items": {
+            "description": "The items.",
+            "items": {
+              "$ref": "#/components/schemas/MountItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Audience": {
         "description": "Which roles a household audience covers.",
         "enum": [
@@ -964,6 +1041,45 @@
               "string",
               "null"
             ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AvailableMount": {
+        "description": "A configured mount the household may attach.",
+        "properties": {
+          "attached": {
+            "description": "Whether the household already attached it.",
+            "type": "boolean"
+          },
+          "config_id": {
+            "description": "The configuration key, never the host path.",
+            "type": "string"
+          },
+          "label": {
+            "description": "A label safe to show: the configuration key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "config_id",
+          "label",
+          "attached"
+        ],
+        "type": "object"
+      },
+      "AvailableMounts": {
+        "description": "The body of the mount listings.",
+        "properties": {
+          "items": {
+            "description": "The items.",
+            "items": {
+              "$ref": "#/components/schemas/AvailableMount"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -1161,6 +1277,25 @@
         ],
         "type": "object"
       },
+      "CalendarChange": {
+        "additionalProperties": false,
+        "description": "What changes for everyone who sees the calendar.",
+        "properties": {
+          "colour": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "CalendarCollections": {
         "description": "The calendars that the caller can read.",
         "properties": {
@@ -1189,6 +1324,27 @@
           "grey"
         ],
         "type": "string"
+      },
+      "CalendarDraft": {
+        "additionalProperties": false,
+        "description": "A calendar to add. Only the person who adds it sees it.",
+        "properties": {
+          "colour": {
+            "description": "One of the eight colours. The first that the person does not see yet when left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "1 to 60 characters. Not Private or Household, which say who sees those calendars.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
       },
       "CalendarEvent": {
         "description": "An event as it is stored, and as a form shows it.",
@@ -1486,6 +1642,17 @@
       "CalendarInfo": {
         "description": "A calendar that the caller can read.",
         "properties": {
+          "can_change": {
+            "description": "Whether the caller can change its events, with the scopes that they have here.",
+            "type": "boolean"
+          },
+          "can_take_over": {
+            "description": "Only for one without an owner, and only when true: the caller can become its owner.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "colour": {
             "$ref": "#/components/schemas/CalendarColour"
           },
@@ -1503,6 +1670,33 @@
           },
           "name": {
             "type": "string"
+          },
+          "owner": {
+            "description": "Only for one that a person added: the account whose it is. Missing once that is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "people": {
+            "description": "The other accounts that see it. Only when `seen_by` is `people`, and only for a caller\nwho can change it, because they publish there.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "restorable_until": {
+            "description": "Only for a deleted calendar: until when it can be restored (RFC 3339).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seen_by": {
+            "$ref": "#/components/schemas/CalendarSeenBy"
           }
         },
         "required": [
@@ -1510,7 +1704,9 @@
           "kind",
           "name",
           "colour",
-          "events"
+          "events",
+          "can_change",
+          "seen_by"
         ],
         "type": "object"
       },
@@ -1777,6 +1973,15 @@
           "event"
         ],
         "type": "object"
+      },
+      "CalendarSeenBy": {
+        "description": "Who sees a calendar now.",
+        "enum": [
+          "you",
+          "household",
+          "people"
+        ],
+        "type": "string"
       },
       "CalendarWeekday": {
         "description": "A day of the week.",
@@ -3135,6 +3340,126 @@
         ],
         "type": "object"
       },
+      "FilesDocumentBlock": {
+        "description": "One part of a document.",
+        "oneOf": [
+          {
+            "description": "A heading; level 1 is the highest.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "heading"
+                ],
+                "type": "string"
+              },
+              "level": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "level",
+              "text",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A paragraph.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "paragraph"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "An item of a list; level 1 is the outermost list.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "item"
+                ],
+                "type": "string"
+              },
+              "level": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "level",
+              "text",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A table, row by row.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "table"
+                ],
+                "type": "string"
+              },
+              "rows": {
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rows",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FilesDocumentText": {
+        "description": "The text of a document. Pictures, page layout and list numbers are missing. A sheet of a\nworkbook is a heading with its name and a table; the title of a slide is a heading.",
+        "properties": {
+          "blocks": {
+            "description": "Its parts, in reading order.",
+            "items": {
+              "$ref": "#/components/schemas/FilesDocumentBlock"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "The document goes on after the last part.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "blocks",
+          "truncated"
+        ],
+        "type": "object"
+      },
       "FilesNode": {
         "properties": {
           "available": {
@@ -4038,6 +4363,24 @@
         ],
         "type": "object"
       },
+      "LinkedNote": {
+        "description": "A note that links to the one asked for.",
+        "properties": {
+          "id": {
+            "description": "The note's global ID.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name of its file.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "LinksPage": {
         "description": "One page of live links.",
         "properties": {
@@ -4228,6 +4571,165 @@
         ],
         "type": "object"
       },
+      "MountItem": {
+        "description": "An attachment as household admins see it.",
+        "properties": {
+          "config_id": {
+            "description": "The configuration key.",
+            "type": "string"
+          },
+          "entries": {
+            "description": "The files and folders found in it so far.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "folder": {
+            "description": "`stube:files:folder:<uuid>`, the folder that represents the mount.",
+            "type": "string"
+          },
+          "held_removals": {
+            "description": "Removals a scan holds back until an admin confirms this exact count.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "`stube:files:mount:<uuid>`.",
+            "type": "string"
+          },
+          "last_scan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MountScan",
+                "description": "What the last full scan did; null before the first and while one runs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_scan_at": {
+            "description": "When the mount was last scanned fully.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MountProblem",
+                "description": "What keeps the mount from working; null while nothing does."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "root_changed": {
+            "description": "Whether the root came back as another disk.",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "`scanning`, `ready`, `unavailable`, `removal_held` or `detaching`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "config_id",
+          "folder",
+          "state",
+          "root_changed",
+          "entries"
+        ],
+        "type": "object"
+      },
+      "MountProblem": {
+        "description": "Why an attachment is `unavailable`, or its last scan incomplete, as far as the server\ncan tell; clients say what a person can do about each.",
+        "enum": [
+          "not_allowed",
+          "missing",
+          "unreadable",
+          "empty",
+          "replaced",
+          "scan_failed"
+        ],
+        "type": "string"
+      },
+      "MountScan": {
+        "description": "What one scan did, stored as the attachment's `last_scan`.",
+        "properties": {
+          "created": {
+            "description": "New rows.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "deleted": {
+            "description": "Rows whose entry is gone.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "moved": {
+            "description": "Rows whose inode appeared at a new path.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped_invalid_names": {
+            "description": "Entries whose name is not valid UTF-8 skipped.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped_other_filesystems": {
+            "description": "Directories on another filesystem skipped.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped_special": {
+            "description": "FIFOs, sockets and device nodes skipped.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped_symlinks": {
+            "description": "Symlinks skipped.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped_too_deep": {
+            "description": "Entries below the tree's depth limit skipped.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "updated": {
+            "description": "Rows whose content changed.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "updated",
+          "moved",
+          "deleted",
+          "skipped_symlinks",
+          "skipped_special",
+          "skipped_other_filesystems",
+          "skipped_invalid_names",
+          "skipped_too_deep"
+        ],
+        "type": "object"
+      },
       "MyHousehold": {
         "additionalProperties": false,
         "properties": {
@@ -4280,6 +4782,197 @@
         "required": [
           "items",
           "next_cursor"
+        ],
+        "type": "object"
+      },
+      "NewNotebook": {
+        "additionalProperties": false,
+        "description": "The body of `POST /notebooks`: a new one by `name`, or an existing `folder`.",
+        "properties": {
+          "ensure": {
+            "description": "With `name`: answer a notebook already in the caller's Home, or use the folder of\nthat name, before making one.",
+            "type": "boolean"
+          },
+          "folder": {
+            "description": "The global ID of an existing folder.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name of a new folder in the caller's Home.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "NoteLinks": {
+        "description": "The notes that link to a note.",
+        "properties": {
+          "linked_from": {
+            "description": "By name. Notes the caller may not view are left out.",
+            "items": {
+              "$ref": "#/components/schemas/LinkedNote"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "There are more than fit.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "linked_from",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "NoteTag": {
+        "description": "A tag and how many notes hold it.",
+        "properties": {
+          "notes": {
+            "description": "How many notes of the notebook hold it, however often each does.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tag": {
+            "description": "The tag without `#`, as most notes write it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "notes"
+        ],
+        "type": "object"
+      },
+      "NoteTags": {
+        "description": "The tags of a notebook.",
+        "properties": {
+          "items": {
+            "description": "The most used first.",
+            "items": {
+              "$ref": "#/components/schemas/NoteTag"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "There are more than fit.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "Notebook": {
+        "description": "A folder that opens as a notebook.",
+        "properties": {
+          "can_edit": {
+            "description": "The caller may change it.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The folder's global ID.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The folder's name.",
+            "type": "string"
+          },
+          "own": {
+            "description": "It is in the caller's own Home.",
+            "type": "boolean"
+          },
+          "shared": {
+            "description": "Somebody else may open it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "own",
+          "shared",
+          "can_edit"
+        ],
+        "type": "object"
+      },
+      "NotebookEntry": {
+        "description": "A note, or a folder inside a notebook.",
+        "properties": {
+          "id": {
+            "description": "The global ID.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`folder` or `file`.",
+            "type": "string"
+          },
+          "modified_at": {
+            "description": "When it last changed, in RFC 3339.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "parent": {
+            "description": "The global ID of the folder it is in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "parent",
+          "kind",
+          "name",
+          "modified_at"
+        ],
+        "type": "object"
+      },
+      "NotebookNotes": {
+        "description": "One page of a notebook, in no order a person would expect.",
+        "properties": {
+          "items": {
+            "description": "Notes and folders. A folder may come after what is in it.",
+            "items": {
+              "$ref": "#/components/schemas/NotebookEntry"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "The cursor of the next page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Notebooks": {
+        "description": "The notebooks a person may open.",
+        "properties": {
+          "items": {
+            "description": "The caller's own first, then by name.",
+            "items": {
+              "$ref": "#/components/schemas/Notebook"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -6016,6 +6709,24 @@
         ],
         "type": "object"
       },
+      "RenameNote": {
+        "additionalProperties": false,
+        "description": "The body of `POST /files/{id}/note-rename`.",
+        "properties": {
+          "dry_run": {
+            "description": "Only answer how many notes would change.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The new name. The ending of the file stays, unless the name has one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "RenameShoppingItem": {
         "additionalProperties": false,
         "properties": {
@@ -6049,6 +6760,41 @@
         "required": [
           "name",
           "revision"
+        ],
+        "type": "object"
+      },
+      "RenamedNote": {
+        "description": "What a rename did, or would do.",
+        "properties": {
+          "changed": {
+            "description": "How many notes have the new name in their links.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "The note's global ID.",
+            "type": "string"
+          },
+          "links_checked": {
+            "description": "Whether links to the note were looked for. `false` when the caller may not view the\nwhole notebook, or the note is in none; the two are not told apart.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The new name of its file.",
+            "type": "string"
+          },
+          "not_changed": {
+            "description": "How many notes keep a link to the old name: the caller may not change them, somebody\nsaved them meanwhile, or there were too many for one request.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "changed",
+          "not_changed",
+          "links_checked"
         ],
         "type": "object"
       },
@@ -6872,6 +7618,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "kind": {
+            "description": "shared: everyone in the household except guests reads and changes the list. private: only the caller does. Treat others as unknown.",
+            "type": "string"
+          },
           "legacy": {
             "type": [
               "string",
@@ -6883,6 +7633,11 @@
             "type": "string"
           },
           "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tasks": {
+            "description": "Number of tasks in the list, completed ones too.",
             "format": "int64",
             "type": "integer"
           }
@@ -7219,6 +7974,17 @@
     "/api/calendar/v1/calendars": {
       "get": {
         "operationId": "listCalendars",
+        "parameters": [
+          {
+            "description": "True for only the calendars that the caller deleted in the last 30 days",
+            "in": "query",
+            "name": "deleted",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7264,6 +8030,273 @@
         "security": [
           {
             "oidc": [
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      },
+      "post": {
+        "description": "Adds a calendar that only the caller sees. Each person can add 20",
+        "operationId": "createCalendar",
+        "parameters": [
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The new calendar"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/calendar/v1/calendars/{id}": {
+      "delete": {
+        "description": "Deletes a calendar that the caller added, with its events. The caller can restore it for 30 days",
+        "operationId": "deleteCalendar",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      },
+      "patch": {
+        "description": "Gives a calendar that the caller added another name or colour",
+        "operationId": "updateCalendar",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The calendar after the change"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
               "calendar:read"
             ]
           }
@@ -7376,7 +8409,7 @@
             }
           },
           {
-            "description": "Also imports events marked private or confidential into the shared calendar",
+            "description": "Also imports events marked private or confidential into a calendar that other people see",
             "in": "query",
             "name": "include_private",
             "required": false,
@@ -7452,6 +8485,184 @@
           {
             "oidc": [
               "calendar:write"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/calendar/v1/calendars/{id}/restore": {
+      "post": {
+        "description": "Brings back a calendar that the caller deleted in the last 30 days, with its events, IDs and revisions",
+        "operationId": "restoreCalendar",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The calendar, which only its owner sees"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/calendar/v1/calendars/{id}/take-over": {
+      "post": {
+        "description": "Makes the caller the owner of a calendar whose owner is gone. Who can change it can do that, and who can only see it when nobody can change it. Nobody gets or loses access",
+        "operationId": "takeOverCalendar",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The calendar, which the caller owns now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
             ]
           }
         ],
@@ -9060,6 +10271,7 @@
         ]
       },
       "get": {
+        "description": "Reads a contact by its href in a book, or by its global ID from a search, which needs no book. The answer names the href and the book, which every change of the contact asks for",
         "operationId": "getContact",
         "parameters": [
           {
@@ -9814,6 +11026,327 @@
         ]
       }
     },
+    "/api/files/v1/files/{id}/link-download": {
+      "post": {
+        "description": "For a share link's guest page: a form post whose answer the browser saves.",
+        "operationId": "downloadFileByForm",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "access_token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "access_token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "The access token of a share link; no header is read.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The file, as an attachment"
+          },
+          "204": {
+            "description": "Refused. The answer is empty, so the page that posted the form stays."
+          }
+        },
+        "security": [],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/files/{id}/note-links": {
+      "get": {
+        "description": "The notes that link to a note with `[[name]]`, in its notebook, or in its folder when it is in no notebook. Only notes the caller may view are named or counted. A note saved a moment ago may be missing for some seconds.",
+        "operationId": "noteLinks",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteLinks"
+                }
+              }
+            },
+            "description": "The notes that link to it"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such note"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/files/{id}/note-rename": {
+      "post": {
+        "description": "Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise only the note is renamed and `links_checked` is false. `dry_run` only counts.",
+        "operationId": "renameNote",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenamedNote"
+                }
+              }
+            },
+            "description": "What was renamed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller may only view the note"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such note"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The name is taken"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write",
+              "core:write"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/files/{id}/text": {
+      "get": {
+        "operationId": "fileText",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesDocumentText"
+                }
+              }
+            },
+            "description": "The text of the document"
+          },
+          "202": {
+            "description": "Another document is being read; ask again after `Retry-After`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "Not visible, or `urn:stube:problem:files:no-text`"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "summary": "Read the text of an office document",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/files/v1/files/{id}/thumbnail": {
       "get": {
         "operationId": "fileThumbnail",
@@ -10271,6 +11804,54 @@
             ]
           }
         ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/folders/{id}/link-download": {
+      "post": {
+        "description": "For a share link's guest page: a form post whose answer the browser saves.",
+        "operationId": "downloadFolderByForm",
+        "parameters": [
+          {
+            "description": "The folder's UUID, not its full ID `stube:files:folder:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "access_token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "access_token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "The access token of a share link; no header is read.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The folder as a ZIP archive, as an attachment"
+          },
+          "204": {
+            "description": "Refused. The answer is empty, so the page that posted the form stays."
+          }
+        },
+        "security": [],
         "tags": [
           "files"
         ]
@@ -10865,6 +12446,16 @@
       "get": {
         "operationId": "listMounts",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachedMounts"
+                }
+              }
+            },
+            "description": "The household's attachments"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -10920,7 +12511,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachMount"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MountItem"
+                }
+              }
+            },
+            "description": "The new attachment"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -10940,6 +12551,16 @@
               }
             },
             "description": "Missing scope or permission"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The household attached the mount already, or the name is taken"
           },
           "422": {
             "content": {
@@ -10978,6 +12599,16 @@
       "get": {
         "operationId": "listAvailableMounts",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailableMounts"
+                }
+              }
+            },
+            "description": "The mounts this household may attach"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -11124,6 +12755,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MountItem"
+                }
+              }
+            },
+            "description": "The attachment"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -11836,6 +13477,471 @@
               }
             },
             "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/notebooks": {
+      "get": {
+        "description": "The folders that open as notebooks in Notes and that the caller may view. Reading never makes one.",
+        "operationId": "listNotebooks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebooks"
+                }
+              }
+            },
+            "description": "The notebooks"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "post": {
+        "description": "Makes a folder a notebook: a new one in the caller's Home by `name`, or an existing `folder` the caller may edit. With `ensure`, a notebook already in the caller's Home is answered instead.",
+        "operationId": "createNotebook",
+        "parameters": [
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewNotebook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebook"
+                }
+              }
+            },
+            "description": "It already was a notebook"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebook"
+                }
+              }
+            },
+            "description": "The folder is a notebook now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such folder"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The name is taken, or the item is a file"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/notebooks/{id}": {
+      "delete": {
+        "description": "Takes the folder out of Notes. The folder and every file in it stay.",
+        "operationId": "removeNotebook",
+        "parameters": [
+          {
+            "description": "The notebook folder's UUID, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The folder is no notebook"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such folder"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/notebooks/{id}/notes": {
+      "get": {
+        "description": "Every note and folder of a notebook as one flat list. Names that start with a dot are left out with everything below them. The `ETag` stands for the whole list, whichever page is asked for, so `If-None-Match` tells whether anything changed. With `tag` only the notes that hold it are listed, and with `show=pictures` the pictures and folders, both without an `ETag`.",
+        "operationId": "listNotes",
+        "parameters": [
+          {
+            "description": "The notebook folder's UUID, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "At most 2000, the default",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only notes that hold this tag, written without `#`",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`notes`, the default, or `pictures`",
+            "in": "query",
+            "name": "show",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookNotes"
+                }
+              }
+            },
+            "description": "One page"
+          },
+          "304": {
+            "description": "Nothing in the list changed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such notebook"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/notebooks/{id}/tags": {
+      "get": {
+        "description": "The `#tags` written in the notes of a notebook, with the number of notes that hold each. `GET /notebooks/{id}/notes?tag=` lists those notes. A note saved a moment ago may be missing for some seconds.",
+        "operationId": "listNoteTags",
+        "parameters": [
+          {
+            "description": "The notebook folder's UUID, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteTags"
+                }
+              }
+            },
+            "description": "The tags"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such notebook"
           },
           "429": {
             "content": {
@@ -16896,7 +19002,7 @@
                 }
               }
             },
-            "description": "Shared task lists"
+            "description": "The task lists that the caller can use, the household's first"
           },
           "401": {
             "content": {
@@ -18212,6 +20318,63 @@
               }
             },
             "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/households": {
+      "get": {
+        "operationId": "listHouseholds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminHouseholds"
+                }
+              }
+            },
+            "description": "Every household by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
           },
           "429": {
             "content": {

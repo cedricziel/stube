@@ -1841,6 +1841,12 @@ async fn household_modules_listing_contains_files_surface() {
     assert_eq!(surface.nav.as_ref().unwrap().icon, "folder");
     assert!(surface.routes.contains(&"/files/file/{id}"));
     assert!(surface.routes.contains(&"/files/save"));
+    let apps: Vec<_> = surface
+        .apps
+        .iter()
+        .map(|app| (app.id, app.nav.name))
+        .collect();
+    assert_eq!(apps, [("notes", "Notes")]);
     assert!(
         surface
             .open_with

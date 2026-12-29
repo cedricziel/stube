@@ -11,8 +11,9 @@ use stube_sdk::{Contribution as _, DuplicateValidator, Validators};
 
 use crate::serve::content_type;
 
-/// The largest bundle the server embeds and serves.
-pub const MAX_BUNDLE_BYTES: usize = 8 * 1024 * 1024;
+/// The largest bundle the server embeds and serves. It bounds the size of the image and what
+/// the server keeps mapped; what a page loads first has its own budget in the Vite plugin.
+pub const MAX_BUNDLE_BYTES: usize = 16 * 1024 * 1024;
 
 /// The only background slot the shell has.
 const MINI_PLAYER: &str = "mini-player";
@@ -478,7 +479,7 @@ mod tests {
             WebFile::new("data.wasm", &BIG),
         ];
         let errors = one("notes", bundle("notes", meta(), FILES_BIG));
-        assert!(errors[0].contains("8388617 bytes"), "{errors:?}");
+        assert!(errors[0].contains("16777225 bytes"), "{errors:?}");
     }
 
     #[test]

@@ -10,10 +10,14 @@
   import {
     Button,
     IconButton,
+    itemMenu,
+    Menu,
     TextField,
     EmptyState,
     Spinner,
     ProblemView,
+    type MenuItem,
+    type Point,
   } from "@stube/ui";
   import Player from "./Player.svelte";
   import type { PlayerHandle } from "./player.ts";
@@ -53,7 +57,10 @@
     detail?.discs?.flatMap((disc) => disc.tracks) ?? [],
   );
 
+  /** Counts what they chose to hear. An album that answers after a later choice stays silent. */
+  let choice = 0;
   function play(tracks: Entry[], start = 0) {
+    choice++;
     player.play(
       tracks.map((track) => ({
         id: track.id,
@@ -63,6 +70,84 @@
       start,
     );
   }
+
+  function open(item: Entry) {
+    ctx.navigate("/" + (item.id.split(":")[2] ?? "") + "/" + item.id);
+  }
+
+  /** From a list, where the tracks of the album are not known yet. */
+  async function playAlbum(album: Entry) {
+    const mine = ++choice;
+    try {
+      const response = await ctx.api.fetch("/api/music/v1/albums/" + album.id, {
+        signal: ctx.signal,
+      });
+      if (mine !== choice) return;
+      if (!response.ok) {
+        ctx.toast(
+          [403, 404].includes(response.status)
+            ? "This album is no longer available to you."
+            : "Couldn’t play this album. Try again.",
+          { kind: "error" },
+        );
+        return;
+      }
+      const { discs } = (await response.json()) as Entry;
+      if (mine === choice) play(discs?.flatMap((disc) => disc.tracks) ?? []);
+    } catch {
+      if (!ctx.signal.aborted && mine === choice)
+        ctx.toast("Couldn’t play this album. Try again.", { kind: "error" });
+    }
+  }
+
+  /** The track, album or artist whose menu is open, and where. */
+  let asked = $state.raw<{ item: Entry; at: Point }>();
+  const menuId = $props.id();
+  /** The tracks that play after one another from here. */
+  const trackList = $derived(detail ? albumTracks : rows);
+  const shown = $derived([
+    ...rows,
+    ...(detail?.artists ?? []),
+    ...(detail?.album ? [detail.album] : []),
+    ...(detail?.albums ?? []),
+    ...(detail?.appears_on ?? []),
+    ...albumTracks,
+  ]);
+  const menuItems = $derived.by((): MenuItem[] => {
+    const item = asked?.item;
+    if (!item) return [];
+    const kind = item.id.split(":")[2];
+    return [
+      ...(kind === "track"
+        ? [
+            {
+              id: "play",
+              label: "Play",
+              onselect: () => {
+                play(trackList, trackList.indexOf(item));
+              },
+            },
+          ]
+        : []),
+      ...(kind === "album"
+        ? [
+            {
+              id: "play",
+              label: "Play album",
+              onselect: () => void playAlbum(item),
+            },
+          ]
+        : []),
+      {
+        id: "open",
+        label: "Open",
+        hint: "Enter",
+        onselect: () => {
+          open(item);
+        },
+      },
+    ];
+  });
 
   async function load(more = false) {
     const current = ++generation;
@@ -184,8 +269,9 @@
   <Button
     class="music-item"
     variant="quiet"
+    data-item={item.id}
     onclick={() => {
-      ctx.navigate("/" + (item.id.split(":")[2] ?? "") + "/" + item.id);
+      open(item);
     }}
   >
     <span class="row">
@@ -203,7 +289,7 @@
 {/snippet}
 
 {#snippet playable(item: Entry, list: Entry[])}
-  <div class="track">
+  <div class="track" data-item={item.id}>
     <IconButton
       label={"Play " + (item.title ?? "track")}
       icon="play"
@@ -217,7 +303,18 @@
 {/snippet}
 
 <section class="music" aria-label="Music library">
-  <div class="view">
+  <div
+    class="view"
+    use:itemMenu={{
+      items: "[data-item]",
+      ask: (element, at) => {
+        const id = element.getAttribute("data-item");
+        const item = shown.find((entry) => entry.id === id);
+        if (item) asked = { item, at };
+        return item !== undefined;
+      },
+    }}
+  >
     <nav aria-label="Library">
       {#each views as view (view)}
         <Button
@@ -319,6 +416,15 @@
       {/if}
     {/if}
   </div>
+  <Menu
+    id="{menuId}-item"
+    label="Actions for {asked?.item.title ?? asked?.item.name ?? ''}"
+    items={menuItems}
+    at={asked?.at ?? null}
+    ontoggle={(opened: boolean) => {
+      if (!opened) asked = undefined;
+    }}
+  />
   <Player bind:this={player} {ctx} />
 </section>
 

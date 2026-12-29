@@ -40,16 +40,20 @@ use crate::net;
 /// The MCP client id the fixture's approval names.
 pub const CLIENT: &str = "parity";
 
-/// The search types whose source declares a document version above 1. Add a type here when
-/// its source raises its version, so the `core.search-versions` job leaves test households
-/// alone ([`Fixture::mark_search_sources_current`]).
+/// The search types that a test may write documents of by hand and whose source declares a
+/// version above 1. Add a type here when both hold, so the `core.search-versions` job leaves
+/// its documents alone ([`Fixture::mark_search_sources_current`]). Events and contacts are
+/// missing because their tests make real ones, which an index run finds again.
+///
+/// Sorted, as the server's `core.search-versions` job writes the same rows at the same time
+/// in this order: another order can deadlock with it.
 const SEARCH_KINDS: [&str; 6] = [
-    "photos/asset",
     "files/file",
     "files/folder",
-    "tasks/list",
-    "tasks/item",
+    "photos/asset",
     "tasks/chore",
+    "tasks/item",
+    "tasks/list",
 ];
 
 /// A running server with one household, one account and the demo module.
@@ -728,6 +732,11 @@ impl Fixture {
                 .chain([
                     "files_list".to_owned(),
                     "calendar_list_calendars".to_owned(),
+                    "calendar_create_calendar".to_owned(),
+                    "calendar_update_calendar".to_owned(),
+                    "calendar_delete_calendar".to_owned(),
+                    "calendar_restore_calendar".to_owned(),
+                    "calendar_take_over_calendar".to_owned(),
                     "calendar_create_event".to_owned(),
                     "calendar_update_event".to_owned(),
                     "calendar_list_events".to_owned(),
@@ -738,6 +747,7 @@ impl Fixture {
                     "calendar_move_event".to_owned(),
                     "calendar_import_events".to_owned(),
                     "files_read".to_owned(),
+                    "files_read_text".to_owned(),
                     "tasks_list_shopping".to_owned(),
                     "tasks_list_lists".to_owned(),
                     "tasks_create_list".to_owned(),
@@ -771,6 +781,13 @@ impl Fixture {
                     "files_sync_pairings".to_owned(),
                     "files_stop_sync_pairing".to_owned(),
                     "files_restore_version".to_owned(),
+                    "files_list_notebooks".to_owned(),
+                    "files_create_notebook".to_owned(),
+                    "files_remove_notebook".to_owned(),
+                    "files_list_notes".to_owned(),
+                    "files_note_links".to_owned(),
+                    "files_rename_note".to_owned(),
+                    "files_list_note_tags".to_owned(),
                     "music_list_tracks".to_owned(),
                     "music_get_track".to_owned(),
                     "music_list_albums".to_owned(),
@@ -906,6 +923,23 @@ impl Fixture {
             headers.push(("Content-Length".to_owned(), length.to_string()));
         }
         request(&self.addr, method, path, &headers, body.as_deref())
+    }
+
+    /// A form post without credentials in a header, as a guest's page submits a download.
+    pub fn form(&self, path: &str, body: &str, extra: &[(&str, &str)]) -> Reply {
+        let mut headers = vec![
+            (
+                "Content-Type".to_owned(),
+                "application/x-www-form-urlencoded".to_owned(),
+            ),
+            ("Content-Length".to_owned(), body.len().to_string()),
+        ];
+        headers.extend(
+            extra
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+        );
+        request(&self.addr, "POST", path, &headers, Some(body))
     }
 
     /// A REST call with caller-supplied headers and an optional raw body.

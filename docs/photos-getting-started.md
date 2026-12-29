@@ -29,11 +29,11 @@ On a return visit, a signed-out notice may appear above **Sign in**, as in this 
 
 ## Switch accounts or sign out
 
-When more than one saved account is available, choose **Switch account** on the signed-in screen and select the account to open. Choose **Sign out** and confirm to end this phone's Photos session. The confirmation explains that this removes the sign-in and cached media from this phone; backup history stays.
+When more than one saved account is available, choose **Switch account** on the signed-in screen and select the account to open. Choose **Sign out** and confirm to sign this phone out. The confirmation says that Stube is asked to end the session, if it can be reached, and that the sign-in and the copies kept for viewing are removed from this phone. Backup history stays.
 
 ## Open your albums
 
-Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. To reload it at once, pull the list down, or choose **Refresh albums** in the list's menu. On a tablet or another wide window, the album you shared that changed last stands large above the others, with who sees it. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid. On a phone, an album starts with its cover, and **Share** and **More actions** (⋮) lie on it; a row below the cover says who it is shared with and has **Add** where you may add photos; everything else you can do with the album, such as **Edit album** and **Refresh album contents**, is in **More actions**.
+Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. To reload it at once, pull the list down, or choose **Refresh albums** in the list's menu. On a tablet or another wide window, the album you shared that changed last stands large above the others, with who sees it. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Press and hold an album, or right-click it with a mouse, to add photos, share, edit or leave it from the list; on the web you can also download it there. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid. On a phone, an album starts with its cover, and **Share** and **More actions** (⋮) lie on it; a row below the cover says who it is shared with and has **Add** where you may add photos; everything else you can do with the album, such as **Edit album** and **Refresh album contents**, is in **More actions**.
 
 ![Albums tab with synthetic owned albums](images/photos-getting-started/albums-tab.png)
 
@@ -45,7 +45,7 @@ An open album has one bar: a back arrow to **Albums**, the album’s name with i
 
 **Current main, unreleased:** not part of Photos 0.1.0, Build 3.
 
-1. In an open album, press and hold a photo, or open **More actions** (⋮) and choose **Select photos**. In Library, press and hold a photo or choose **Select**.
+1. In an open album, press and hold a photo, or open **More actions** (⋮) and choose **Select photos**. In Library, press and hold a photo or choose **Select**. With a mouse, right-click a photo to select it or to act on it alone; with a keyboard, press Shift+F10 or the menu key.
 2. Tap the photos.
 3. Below the photos, choose **Share**, **Add to album**, **Remove from album**, or, on iPhone and iPad and in Hub on a Mac, **Save ZIP**. A ZIP needs two or more photos.
 

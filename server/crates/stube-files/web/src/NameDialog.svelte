@@ -8,6 +8,8 @@
     title,
     action,
     initial,
+    description,
+    oninput,
     submit: apply,
     onclose,
   }: {
@@ -17,6 +19,10 @@
     action: string;
     /** The name the field starts with each time the dialog opens. */
     initial: string;
+    /** What the name does, below the field. */
+    description?: string | undefined;
+    /** Called with the name while it is typed. */
+    oninput?: ((name: string) => void) | undefined;
     /** Applies the name; a rejection with a problem shows its detail on the field. */
     submit: (name: string) => Promise<void>;
     /** Called once the dialog is closed and focus is back on its opener. */
@@ -70,6 +76,8 @@
       label="Name"
       bind:value={name}
       {error}
+      {description}
+      oninput={() => oninput?.(name)}
       onfocus={(event: FocusEvent & { currentTarget: HTMLInputElement }) => {
         event.currentTarget.select();
       }}

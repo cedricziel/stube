@@ -6,11 +6,11 @@ One group is one pull request, at most about 500 changed lines with its tests, s
 
 About 450 lines. A member adds a letter of one or more pages on the web or in Hub, and finds it by a printed word when the server has read it.
 
-- [ ] 1.1 Put pictures into one PDF; prove with `web/test/letter-pdf.test.ts` `each_picture_is_a_page_in_order`, `a_jpeg_keeps_its_picture_data`, `the_place_and_camera_are_left_out` (searches the bytes of the finished PDF for values planted in EXIF, XMP, IPTC, maker data, a comment, an embedded small picture and a second picture after the first), `the_colour_profile_stays`, `the_pdf_names_no_person_or_device`, `a_turned_picture_makes_a_turned_page` and `a_picture_that_cannot_be_read_is_named_and_the_others_stay`.
-- [ ] 1.2 **Add paperwork** with pages, name and folder, and who can see it; prove with `web/test/add-paperwork.test.ts` `the_first_letter_makes_the_folder_in_home`, `pages_can_be_moved_and_removed`, `a_folder_without_edit_cannot_be_chosen`, `a_shared_folder_says_who_sees_it`, `it_says_that_the_photos_stay_and_place_data_goes`, `a_retry_after_a_lost_answer_makes_one_file` and an axe check.
-- [ ] 1.3 The server reads such a PDF, and only the right people find it; prove through the real server with `files_scan_search::a_photographed_letter_is_found_by_its_word_and_not_by_another_member`, and with `tests/scan_text.rs::real_photographed_pages_give_their_words`, which records the words found on straight, shaded and skewed pages.
+- [x] 1.1 Put pictures into one PDF; prove with `web/test/letter-pdf.test.ts` `each_picture_is_a_page_in_order`, `a_jpeg_keeps_its_picture_data`, `the_place_and_camera_are_left_out` (searches the bytes of the finished PDF for values planted in EXIF, XMP, IPTC, maker data, a comment, an embedded small picture and a second picture after the first), `the_colour_profile_stays`, `the_pdf_names_no_person_or_device`, `a_turned_picture_makes_a_turned_page` and `a_picture_that_cannot_be_read_is_named_and_the_others_stay`.
+- [x] 1.2 **Add paperwork** with pages, name and folder, and who can see it; prove with `web/test/add-paperwork.test.ts` `the_first_letter_makes_the_folder_in_home`, `pages_can_be_moved_and_removed`, `a_folder_without_edit_cannot_be_chosen`, `a_shared_folder_says_who_sees_it`, `it_says_that_the_photos_stay_and_place_data_goes`, `a_retry_after_a_lost_answer_makes_one_file` and an axe check.
+- [x] 1.3 The server reads such a PDF, and only the right people find it; prove through the real server with `files_scan_search::a_photographed_letter_is_found_by_its_word_and_not_by_another_member`, and with `tests/scan_text.rs::real_photographed_pages_give_their_words`, which records the words found on straight, shaded and skewed pages.
 - [ ] 1.4 The camera sentence in Hub's iOS project and the same steps at phone width; prove with the compact Files host test `a_letter_is_added_on_a_phone` and a check of `Info.plist`. Check the camera on a simulator or device, and record what stays open in #1831.
-- [ ] 1.5 The guide, with a picture from synthetic data: phone scanner, photo, and when to use **Private bills**.
+- [x] 1.5 The guide, with a picture from synthetic data: phone scanner, photo, and when to use **Private bills**.
 
 ## 2. Say who sent it, when and how much
 
@@ -41,6 +41,7 @@ About 350 lines. Requires: household-paperwork group 2 ("Say who sent it, when a
 
 About 350 lines. Requires: files-open-known-types group 5 ("The text of letters through REST and MCP"). A member finds a contract or a table that was written in an office program.
 
-- [ ] 5.1 The job reads them with the reader that exists; prove with `tests/content_text.rs` `an_office_document_gives_its_words`, `a_protected_or_broken_one_keeps_its_name`, `a_zip_bomb_stops_at_the_limit`, `a_better_reader_reads_office_documents_again_and_no_pdf` and `nothing_of_the_document_reaches_the_log`.
-- [ ] 5.2 Only the right people find it; prove through the real server with a new `server/crates/stube/tests/files_office_search.rs`: `the_owner_and_a_sharee_find_it_and_a_third_member_does_not`, `rest_and_mcp_find_the_same_document` and `an_edit_replaces_the_words`.
-- [ ] 5.3 Tick task 3.1 of `files-search-pdf-text`, and say in the search guide which types are read. Record the outcome of the whole change on the web and in Hub in #1831.
+- [x] 5.1 The job reads them with the reader that exists; prove with `stube-files/tests/pdf_text.rs` `an_office_document_gives_its_words`, `a_protected_or_broken_one_keeps_its_name`, `a_zip_bomb_stops_at_the_limit`, `a_better_reader_reads_office_documents_again_and_no_pdf` and `nothing_of_the_document_reaches_the_log`. DOCX and ODT first; `files-open-known-types` task 7.1 adds spreadsheets and presentations to the same lists.
+- [x] 5.2 Only the right people find it; prove through the real server with a new `server/crates/stube/tests/files_office_search.rs`: `the_owner_and_a_sharee_find_it_and_a_third_member_does_not`, `another_households_copy_of_the_same_letter_is_not_found`, `rest_and_mcp_find_the_same_document`, `an_edit_replaces_the_words` and `a_letter_that_cannot_be_read_does_not_hold_up_the_others`.
+- [x] 5.3 Tick task 3.1 of `files-search-pdf-text`, and say in the search guide which types are read.
+- [ ] 5.4 Record the outcome of the whole change on the web and in Hub in #1831.

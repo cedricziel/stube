@@ -6,6 +6,8 @@ export interface Me {
   readonly email: string | null;
   readonly email_verified: boolean;
   readonly instance_admin: boolean;
+  /** A BCP 47 tag, or null to follow each device. */
+  readonly language: string | null;
 }
 
 /** A browser session or refresh-token grant from `GET /api/v1/me/sessions`. */

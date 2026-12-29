@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/library_source.dart' show LibraryAlbum;
+import 'device_word.dart';
 
 /// The phone's albums as the choice of what to back up shows them.
 final class BackupSetupAlbums {
@@ -323,7 +324,8 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
           if (picked != null && notes.isEmpty)
             inset(
               StubeMessageBlock.info(
-                message: 'There are no $_word with photos on this phone.',
+                message:
+                    'There are no $_word with photos on this ${deviceWord()}.',
               ),
             ),
           ...notes,
@@ -487,9 +489,9 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
         unlisted
             ? 'A shared album Stube can’t see now'
             : shared
-            ? 'A shared album no longer on this phone'
+            ? 'A shared album no longer on this ${deviceWord()}'
             : widget.albums.knowsEmpty
-            ? 'An album no longer on this phone'
+            ? 'An album no longer on this ${deviceWord()}'
             : 'A folder with no photos now',
       ),
     );

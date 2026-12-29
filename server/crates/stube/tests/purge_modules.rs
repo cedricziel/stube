@@ -31,6 +31,12 @@ SELECT household_id, root_id, account_id, 'pending' FROM spaces WHERE kind = 'ho
 INSERT INTO sync_pairings (household_id, folder_id, account_id, pairing_id, label)
 SELECT household_id, root_id, account_id, '00000000-0000-7000-8000-000000000008', 'work'
 FROM spaces WHERE kind = 'home';
+INSERT INTO notebooks (household_id, folder_id, created_by)
+SELECT household_id, root_id, account_id FROM spaces WHERE kind = 'home';
+INSERT INTO note_marks (household_id, note_id, kind, key, text)
+SELECT household_id, id, 'link', 'plan', 'Plan' FROM nodes WHERE kind = 'file';
+INSERT INTO note_index (household_id, note_id, content_version, rules)
+SELECT household_id, id, 1, 1 FROM nodes WHERE kind = 'file';
 UPDATE nodes SET content_version = 2 WHERE kind = 'file';
 INSERT INTO previous_versions (household_id, file_id, account_id, content_version, size, media_type, blob_hash)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000003',

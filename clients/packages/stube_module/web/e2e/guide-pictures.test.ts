@@ -3,7 +3,9 @@ import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { type Api, type Backend, SESSION, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
+import { letterPhotos } from "./letter-photos.ts";
 import { moduleHost } from "./module-host.ts";
+import { LETTER } from "./pdf-files.ts";
 
 /**
  * Walks to every screen the Files, Photos and Tasks guides show, so a control a guide names cannot
@@ -48,12 +50,18 @@ const PICTURES = ["Beach.jpg", "Harbour.jpg", "IMG_4012.HEIC", "Sunset.jpg"].map
 );
 const INSURANCE = node(12, "Letter 2026-11.pdf", "application/pdf", 96_256, "2026-11-28T08:30:00Z");
 const MOVING = node(13, "Moving house.md", "text/markdown", 420, "2026-12-18T17:40:00Z");
+const SCHOOL = node(14, "School trip.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 48_640, "2026-12-15T12:00:00Z");
+const BUDGET = node(15, "Household 2027.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 14_336, "2026-12-19T18:20:00Z");
 const CHILDREN = new Map([
   [HOME.id, [PAPERS, TRIP]],
   [TRIP.id, [NOTE, TICKETS, ...PICTURES]],
-  [PAPERS.id, [INSURANCE, MOVING]],
+  [PAPERS.id, [INSURANCE, MOVING, SCHOOL, BUDGET]],
 ]);
-const NODES = [HOME, ...[...CHILDREN.values()].flat()];
+const FAMILY = node(4, "", null, 0, "2026-12-01T10:00:00Z");
+const MEDIA = { ...node(5, "Media", null, 0, "2026-12-01T10:00:00Z"), origin: "external" };
+const SCANS = { ...node(6, "Old scans", null, 0, "2026-12-01T10:00:00Z"), origin: "external" };
+CHILDREN.set(FAMILY.id, [MEDIA, SCANS]);
+const NODES = [HOME, FAMILY, ...[...CHILDREN.values()].flat()];
 const parent = (id: string) => NODES.find((n) => CHILDREN.get(n.id)?.some((child) => child.id === id));
 
 const TEXT = `# To the holiday house
@@ -79,6 +87,36 @@ Keys on **2 January** at 10:00. Van: [booking](https://vans.example/booking)
 | Study | 8 |
 `;
 
+const SCHOOL_TEXT = {
+  truncated: false,
+  blocks: [
+    { kind: "heading", level: 1, text: "Trip to the forest school" },
+    { kind: "paragraph", text: "Dear parents, class 3b spends two days at the forest school. Please return the form by 8 January." },
+    { kind: "heading", level: 2, text: "What to bring" },
+    { kind: "item", level: 1, text: "Rubber boots and a rain jacket" },
+    { kind: "item", level: 1, text: "Lunch for the first day" },
+    { kind: "table", rows: [["Monday 18 January", "Bus leaves at 8:15"], ["Tuesday 19 January", "Back at 15:30"]] },
+  ],
+};
+
+const BUDGET_TEXT = {
+  truncated: false,
+  blocks: [
+    { kind: "heading", level: 1, text: "Every month" },
+    {
+      kind: "table",
+      rows: [
+        ["Item", "Cost", "Paid by", "Next payment"],
+        ["Rent", "950", "Ada", "2027-01-04"],
+        ["Power", "84.2", "Grace", "2027-01-15"],
+        ["Music school", "62", "Ada", "2027-01-20"],
+      ],
+    },
+    { kind: "heading", level: 1, text: "Once a year" },
+    { kind: "table", rows: [["Item", "Cost"], ["Car insurance", "412.6"], ["Bicycle repair", "75"]] },
+  ],
+};
+
 /** A drawn landscape: no real photo is in the guides. */
 const landscape = (at: number): string => {
   const [sky, sun, far, near] = [
@@ -91,12 +129,40 @@ const landscape = (at: number): string => {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" width="320" height="240"><rect width="160" height="120" fill="${sky}"/><circle cx="118" cy="${at === 3 ? "62" : "26"}" r="13" fill="${sun}"/><path d="${ridge}" fill="${far}"/><path d="M0 98Q60 82 160 100V120H0Z" fill="${near}"/></svg>`;
 };
 
+const MOUNT = {
+  id: `stube:files:mount:${uuid(50)}`,
+  config_id: "media",
+  folder: MEDIA.id,
+  state: "ready",
+  held_removals: null,
+  root_changed: false,
+  last_scan_at: "2026-12-27T18:30:00Z",
+  problem: null,
+  entries: 1204,
+  last_scan: { skipped_symlinks: 3, skipped_special: 0, skipped_other_filesystems: 0, skipped_invalid_names: 0, skipped_too_deep: 0 },
+};
+const MOUNTS = [
+  MOUNT,
+  { ...MOUNT, id: `stube:files:mount:${uuid(51)}`, config_id: "scans", folder: SCANS.id, state: "unavailable", problem: "empty", entries: 318, last_scan: null },
+];
+
+/** The first page of a drawn letter, as the server makes it for a PDF. */
+const firstPage = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 297" width="362" height="512"><rect width="210" height="297" fill="#fff"/><path d="M24 40H104" stroke="#1f5f7a" stroke-width="12"/><path d="M24 66H84M24 78H72" stroke="#8b9db0" stroke-width="5"/><path d="M24 112H186M24 126H186M24 140H178M24 154H186M24 168H128" stroke="#5c6670" stroke-width="5"/><path d="M24 196H186V244H24ZM24 220H186M96 196V244" fill="none" stroke="#1f5f7a" stroke-width="3"/></svg>`;
+
 const page_ = (items: unknown[]) => ({ body: { items, next_cursor: null, state: "s1" } });
 
+/** Whether the household also has a shared space, which only the guide on mounted folders shows. */
+let mounted = false;
 const files: Api = ({ path }) => {
   const { pathname, searchParams } = new URL(path, "http://stube.test");
   if (pathname === "/api/files/v1/spaces")
-    return page_([{ id: "sp_home", kind: "home", name: null, root: HOME.id, state: "s1" }]);
+    return page_([
+      { id: "sp_home", kind: "home", name: null, root: HOME.id, state: "s1" },
+      ...(mounted ? [{ id: "sp_family", kind: "shared", name: "Family", root: FAMILY.id, state: "s1" }] : []),
+    ]);
+  if (pathname === "/api/files/v1/mounts") return page_(MOUNTS);
+  if (pathname === "/api/files/v1/mounts/available")
+    return page_(["media", "scans", "music-archive"].map((config_id) => ({ config_id, label: config_id, attached: config_id !== "music-archive" })));
   const [, kind, id, rest] = /^\/api\/files\/v1\/(nodes|folders|files)\/([^/]+)(?:\/(.+))?$/.exec(pathname) ?? [];
   const target = NODES.find((n) => n.id.endsWith(`:${id ?? ""}`));
   if (target && kind === "folders" && rest === "children") return page_(CHILDREN.get(target.id) ?? []);
@@ -106,8 +172,11 @@ const files: Api = ({ path }) => {
     return page_(above);
   }
   if (target && kind === "nodes" && !rest) return { body: target };
+  if (target === TICKETS && rest === "content") return { type: "application/pdf", body: LETTER };
   if (target && rest === "content") return { type: "text/markdown", body: target === MOVING ? PLAN : TEXT, headers: { etag: '"3"' } };
-  if (target && rest === "thumbnail") return { type: "image/svg+xml", body: landscape(PICTURES.indexOf(target)) };
+  if (target === SCHOOL && rest === "text") return { body: SCHOOL_TEXT };
+  if (target === BUDGET && rest === "text") return { body: BUDGET_TEXT };
+  if (target && rest === "thumbnail") return { type: "image/svg+xml", body: target.media_type === "application/pdf" ? firstPage : landscape(PICTURES.indexOf(target)) };
   if (target && rest === "versions")
     return {
       body: {
@@ -156,9 +225,10 @@ const tasks: Api = ({ path }) => {
   const { pathname } = new URL(path, "http://stube.test");
   if (pathname.endsWith("/lists"))
     return page_([
-      { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1 },
-      { id: "chores", name: "Chores", legacy: "chores", revision: 1 },
-      { id: "trip", name: "Summer trip", legacy: null, revision: 1, deletable: true },
+      { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1, kind: "shared" },
+      { id: "chores", name: "Chores", legacy: "chores", revision: 1, kind: "shared" },
+      { id: "trip", name: "Summer trip", legacy: null, revision: 1, deletable: true, kind: "shared" },
+      { id: "own", name: "Private", legacy: null, revision: 0, deletable: false, kind: "private" },
     ]);
   if (pathname.endsWith("/members")) return page_(people);
   if (pathname.endsWith("/shopping"))
@@ -250,7 +320,7 @@ describe("the screens the guides show", () => {
   it("files-previews.md: pictures in the grid", async () => {
     const page = await open([TRIP.name], { height: 400 });
     await page.getByRole("radio", { name: /grid/i }).or(page.getByRole("button", { name: /grid/i })).first().click();
-    await page.locator("img").nth(PICTURES.length - 1).waitFor();
+    await page.locator("img").nth(PICTURES.length).waitFor();
     await save(page, "files/previews.png");
   });
 
@@ -262,12 +332,37 @@ describe("the screens the guides show", () => {
     await save(page, "files/open-photo.png");
   });
 
+  it("files-previews.md: a PDF to read", async () => {
+    const page = await open([TRIP.name], { height: 480 });
+    await option(page, TICKETS.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("region", { name: "Page 1 of 3" }).locator("canvas").waitFor();
+    await save(page, "files/read-pdf.png");
+  });
+
   it("files-previews.md: a note to read", async () => {
     const page = await open([PAPERS.name], { height: 480 });
     await option(page, MOVING.name).click();
     await page.keyboard.press("Space");
     await page.getByRole("article").getByRole("heading", { name: "Moving house" }).waitFor();
     await save(page, "files/read-note.png");
+  });
+
+  it("files-previews.md: a letter to read", async () => {
+    const page = await open([PAPERS.name], { height: 480 });
+    await option(page, SCHOOL.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("article").getByRole("heading", { name: "What to bring" }).waitFor();
+    await page.getByText("Text only.").waitFor();
+    await save(page, "files/read-letter.png");
+  });
+
+  it("files-previews.md: a spreadsheet to read", async () => {
+    const page = await open([PAPERS.name], { height: 480 });
+    await option(page, BUDGET.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("table", { name: "Once a year" }).waitFor();
+    await save(page, "files/read-spreadsheet.png");
   });
 
   it("files-previews.md: editing a note from its page on a phone", async () => {
@@ -280,12 +375,80 @@ describe("the screens the guides show", () => {
     await save(page, "files/note-phone.png");
   });
 
+  it("files-previews.md: leaving a note that could not be saved", async () => {
+    const page = await open([PAPERS.name], PHONE);
+    await page.route("**/api/v1/uploads", (route) =>
+      route.fulfill({
+        status: 507,
+        contentType: "application/problem+json",
+        json: { type: "urn:stube:problem:insufficient-storage", title: "Insufficient storage", status: 507 },
+      }),
+    );
+    await option(page, MOVING.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("button", { name: "Edit note" }).click();
+    await page.getByRole("textbox", { name: "Markdown" }).press("Control+End");
+    await page.keyboard.type("- [ ] Return the keys\n");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Close preview" }).click();
+    await page.getByRole("button", { name: "Leave without saving" }).waitFor();
+    await save(page, "files/note-leave.png");
+  });
+
+  const mounts = async (size: typeof WIDE): Promise<{ page: Page; close: () => Promise<void> }> => {
+    mounted = true;
+    const own = await startBackend({ hostPage: filesHostPage({ route: "/mounts" }), api: files });
+    const { page } = await openFilesHost(browser, own, { ...size, timezoneId: "Europe/Berlin" });
+    await page.getByText("1,204 items").waitFor();
+    return {
+      page,
+      close: async () => {
+        mounted = false;
+        await own.close();
+      },
+    };
+  };
+
+  it("files-mounts.md: the Mounts page", async () => {
+    const { page, close } = await mounts({ ...WIDE, height: 624 });
+    try {
+      await page.getByRole("button", { name: "Check again: Old scans" }).waitFor();
+      await save(page, "files/mounts.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("files-mounts.md: attaching on a phone", async () => {
+    const { page, close } = await mounts({ width: 390, height: 700 });
+    try {
+      await page.getByRole("button", { name: "Attach: Music archive" }).click();
+      const dialog = page.getByRole("dialog", { name: "Attach Music archive" });
+      await dialog.getByRole("button", { name: "Family" }).click();
+      await dialog.getByText("Everyone who can open Family sees these files.").waitFor();
+      await save(page, "files/mount-attach-phone.png");
+    } finally {
+      await close();
+    }
+  });
+
   it("files-search.md: a hit inside a PDF", async () => {
     const page = await open([], { height: 360 });
     await toolbar(page, "Search files");
     await page.getByRole("searchbox", { name: "Search files" }).fill("insurance");
     await page.getByText(/renews on 1 February/).waitFor();
     await save(page, "files/search.png");
+  });
+
+  it("paper-letters.md: a letter of two pages on a phone", async () => {
+    const page = await open([], { ...PHONE, height: 760 });
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Add paperwork" }).click();
+    await page.locator("input[type=file][accept^=image]").setInputFiles(await letterPhotos(page));
+    await page.getByText("Page 2", { exact: true }).waitFor();
+    await page.getByRole("textbox", { name: "Name" }).fill("Water bill 2026.pdf");
+    await page.getByText("Only you can see what's in here").waitFor();
+    await save(page, "files/add-paperwork-phone.png");
   });
 
   it("offline-directions.md: the note editor", async () => {

@@ -21,6 +21,7 @@ function showMenu(account: Partial<Account>, onsettings?: () => void) {
           households: () => Promise.reject(new Error("offline")),
           switchTo: () => Promise.resolve(),
           signOut: () => Promise.resolve(),
+          restart: () => Promise.resolve(true),
           ...account,
         },
         name: "Ada",

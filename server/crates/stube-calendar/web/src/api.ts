@@ -1,30 +1,153 @@
-import { ProblemError, type ModuleContext } from "@stube/sdk";
+import { ProblemError, type ModuleContext, type Route } from "@stube/sdk";
+import { swatches, type Swatch } from "@stube/ui";
 import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
 
 export const base = "/api/calendar/v1/events";
+const EVENT = "stube:calendar:event:";
 /** The route while the form or an import is open, so that Back has a step to close it. */
 export const FORM = "/form";
+
+/** An event that a link names, and the day it names. */
+export interface Link {
+  id: string;
+  day: string | undefined;
+}
+/** The link in a route, as search makes it: `/event/<id>?day=<day>`. */
+export function linked({ path, query }: Route): Link | undefined {
+  const id = /^\/event\/([0-9a-f-]{36})$/.exec(path)?.[1];
+  if (!id) return undefined;
+  const day = query.get("day") ?? "";
+  const real = /^\d{4}-\d\d-\d\d$/.test(day) && Date.parse(day);
+  return {
+    id: EVENT + id,
+    day: Number.isFinite(real) ? day : undefined,
+  };
+}
 
 /** A calendar that this person can use. */
 export interface Calendar {
   id: string;
-  kind: "shared" | "private";
+  /** `added`: a person added it. `seen_by` says who sees it. */
+  kind: "shared" | "private" | "added";
+  name: string;
+  colour: Swatch;
+  /** How many events are in it. */
+  events: number;
+  /** Whether this person can add, change and delete events there. */
+  can_change: boolean;
+  seen_by: "you" | "household" | "people";
+  /** The other people who see it, when they are chosen ones and this person can change it. */
+  people?: string[];
+  /** The account that added it. None for the default ones, and for one whose owner has left. */
+  owner?: string;
+  /** It has no owner, and this person can become it. */
+  can_take_over?: true;
+  /** This person added it, so they can share, rename and delete it. */
+  mine?: boolean;
+  /** The name of its owner, when that is someone else and the name is known. */
+  whose?: string;
+  /** The names of `people`, as far as they are known. */
+  named?: string[];
+  /** The share that names this person, which they can end. */
+  share?: string;
+  /** Only for a deleted one: until when it can come back. */
+  restorable_until?: string;
 }
-export const names = { private: "Private", shared: "Household" };
-/** Who sees an event there. */
-export const audience = {
-  private:
-    "Only you see this event in Stube. Whoever runs the server can reach the stored data.",
-  shared:
-    "Everyone in your household except guests can see and change this event.",
+/** How many events are in it, in words. */
+export const count = ({ events }: Calendar, locale: string) =>
+  `${events.toLocaleString(locale)} ${events === 1 ? "event" : "events"}`;
+/** The people who see a calendar that its owner shares with chosen ones. */
+export function people({ people, named = [] }: Calendar) {
+  if (!people) return "You and other people";
+  const shown = named.slice(0, 3);
+  const rest = people.length - shown.length;
+  const others = `${String(rest)} other ${rest === 1 ? "person" : "people"}`;
+  const all = ["You", ...shown, ...(rest ? [others] : [])];
+  return `${all.slice(0, -1).join(", ")} and ${all.at(-1) ?? ""}`;
+}
+/** Someone else added it and is still its owner. */
+export const ofOther = ({ owner, mine }: Calendar) =>
+  owner !== undefined && !mine;
+/** Somebody added it whose account is gone or who left for good. Nobody shares or renames it. */
+export const ownerless = ({ kind, owner }: Calendar) =>
+  kind === "added" && owner === undefined;
+/** Adds the names of the people in it, by account ID, and the share with this person, by calendar. */
+export function withPeople(
+  place: Calendar,
+  names: ReadonlyMap<string, string>,
+  shares: ReadonlyMap<string, string>,
+): Calendar {
+  const { owner = "", people } = place;
+  const whose = ofOther(place) ? names.get(owner) : undefined;
+  const share = place.mine ? undefined : shares.get(place.id);
+  return {
+    ...place,
+    ...(whose === undefined ? {} : { whose }),
+    ...(share === undefined ? {} : { share }),
+    ...(people ? { named: people.flatMap((id) => names.get(id) ?? []) } : {}),
+  };
+}
+/** Who sees `what` there. */
+export function audience(place: Calendar | undefined, what: string) {
+  const more =
+    place && ofOther(place) && place.can_change
+      ? ` ${place.whose ?? "Its owner"} can share this calendar with more people.`
+      : "";
+  if (place?.seen_by === "you")
+    return `Only you see ${what} in Stube. Whoever runs the server can reach the stored data.`;
+  if (place?.seen_by === "people")
+    return `${people(place)} can see ${what}.${more}`;
+  // Everyone who sees Household can change it too.
+  const change = place?.kind === "added" ? "" : " and change";
+  return `Everyone in your household except guests can see${change} ${what}.${more}`;
+}
+
+/** For whom else a change there counts. */
+export const alsoFor = (place: Calendar | undefined) =>
+  place?.seen_by === "you"
+    ? ""
+    : place?.seen_by === "people"
+      ? ", for everyone who sees this calendar"
+      : ", for everyone in the household";
+
+/** The custom properties with the colour of a calendar. Grey for one that is not known. */
+export const colours = (place: Calendar | undefined) => {
+  const known = swatches.find((name) => name === place?.colour);
+  const name = `--swatch-${known ?? "grey"}`;
+  return `--edge: var(${name}); --ground: var(${name}-soft)`;
 };
 
-/** Their own calendar comes first: a new event starts there. */
-export async function calendars(ctx: ModuleContext): Promise<Calendar[]> {
-  const answer = await request(ctx, "/api/calendar/v1/calendars");
+const order = { private: 0, shared: 1, added: 2 };
+/**
+ * Their own calendar comes first: a new event starts there. The added ones come last. With
+ * `deleted`, only those that they can bring back.
+ */
+export async function calendars(
+  ctx: ModuleContext,
+  deleted = false,
+): Promise<Calendar[]> {
+  const which = deleted ? "?deleted=true" : "";
+  const answer = await request(ctx, "/api/calendar/v1/calendars" + which);
   const { items } = (await answer.json()) as { items: Calendar[] };
-  return items.sort((a, b) => a.kind.localeCompare(b.kind));
+  return items
+    .map((one) => ({
+      ...one,
+      mine: one.owner !== undefined && one.owner === ctx.session.accountId,
+    }))
+    .sort((a, b) => order[a.kind] - order[b.kind]);
+}
+
+/** After a refusal: the first of these that this person cannot change now, if Calendar still answers. */
+export async function lost(ctx: ModuleContext, ...tried: (Calendar | undefined)[]) {
+  try {
+    const now = await calendars(ctx);
+    return tried.find(
+      (one) => one && !now.find(({ id }) => id === one.id)?.can_change,
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 export async function request(
@@ -38,7 +161,11 @@ export async function request(
   setTimeout(() => {
     late.abort();
   }, wait);
-  const signals = [ctx.signal, late.signal, ...(init?.signal ? [init.signal] : [])];
+  const signals = [
+    ctx.signal,
+    late.signal,
+    ...(init?.signal ? [init.signal] : []),
+  ];
   const response = await ctx.api.fetch(path, {
     ...init,
     signal: AbortSignal.any(signals),
@@ -77,7 +204,7 @@ export interface Opened {
 
 /** Where a request about an event goes, or about the day of it that is open. */
 export const path = ({ id }: Pick<Opened, "id">) =>
-  base + "/" + id.slice("stube:calendar:event:".length);
+  base + "/" + id.slice(EVENT.length);
 export const dayPath = (opened: Pick<Opened, "id" | "recurrence">) =>
   path(opened) +
   (opened.recurrence === null

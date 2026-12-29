@@ -32,7 +32,9 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Search results                | `SearchSource`                                                                 | search-and-activity          |
    | Search-only hit summaries     | `SearchSource::summaries` (`SearchSummaries`; search only, no resolve)         | photos-online-search         |
    | New words in indexed documents | `SearchSource::version`: raise it and the core rebuilds that type once per household | search-source-versions       |
+   | Search of objects without an access rule of their own | `SearchSource::audience` and `IndexDocument::audience` (see private collections below) | search-everywhere |
    | Links to your objects         | `ObjectResolver` (`with_by_others` when someone else added or changed it: the question before a deletion says so), `ClientSurface` | core-foundation              |
+   | A further app with its own icon | `ClientSurface::app` with an `AppEntry` (contract 1.29): the same bundle and switch, `ctx.module.id` says which app to show | notes-app D1 |
    | Settings forms                | `SettingsSchema`                                                               | core-foundation              |
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
    | Portability                   | `Exporter`, `Importer`, `PurgeHook`, `SnapshotSource`                          | core-foundation              |
@@ -58,9 +60,12 @@ To tell a person something, declare `notify` (contract 1.24), contribute a `Noti
 
    A web UI lives in the crate's own `web/` directory: a Vite project using `@stube/sdk`, `@stube/vite-plugin` and optionally `@stube/ui`, built into `web/dist/` by `pnpm --filter <package> build` (`make web` only installs the workspace's dependencies). Add `stube-web-embed` (a `helper` crate) as a dependency and build-dependency, call `stube_web_embed::track("web/dist")` from `build.rs`, and add `stube_web_embed::bundle!("web/dist")` in `contribute()`. Without a build the macro yields an unbuilt bundle, so Rust-only work needs no Node; the release sets `STUBE_WEB_REQUIRED=1`, which makes a missing build a compile error. Until `stube-web` registers the `WebBundle` validator (client-architecture group 9), a `WebBundle` contribution aborts startup, so wait for it before contributing one. `WebBundle` is part of module contract 1.2.0 (`MODULE_CONTRACT_VERSION`).
 
-   Choices that are instance-wide rather than per household — which households may use a mount, a global limit — are not settings rows: mark the routes `with_instance_admin()` (they serve `/api/v1/admin/<module>/…` to an `instance:admin` principal with no household, with step-up on `PUT` and `DELETE` and no idempotency) and keep the choice in your module's `InstanceSettingsSchema` document, read with `ctx.instance_settings().get()` (cached 5 s) and written with `put(&principal, &document)` for a full document or `patch(&principal, &merge_patch)` for an atomic member update. A `null` member means the default, as for household settings, and what a household member may then do with the choice still needs your own authorization check.
+   Choices that are instance-wide rather than per household — which households may use a mount, a global limit — are not settings rows: mark the routes `with_instance_admin()` (they serve `/api/v1/admin/<module>/…` to an `instance:admin` principal with no household, with step-up on unsafe methods and `Idempotency-Key` in a key space of its own) and keep the choice in your module's `InstanceSettingsSchema` document, read with `ctx.instance_settings().get()` (cached 5 s) and written with `put(&principal, &document)` for a full document or `patch(&principal, &merge_patch)` for an atomic member update. A `null` member means the default, as for household settings, and what a household member may then do with the choice still needs your own authorization check.
+
+   A module that offers a folder of the server's disks opens it first and asks `ctx.overlaps_server_folders(&folder)` off the async threads, for each use. `true` means refuse: the folder holds the server's own data, or nobody can tell (module contract 1.33).
 6. **Store file content as blobs.** With `blobs` declared, `ctx.blobs()` gives a handle bound to your module (blob-storage design decision 1). Attach content to your own objects with `reference(tx, principal, hash, owner, grant, hint)` in the same transaction that writes the object, and detach it with `release`. The grant is `Claim` (the caller uploaded or checked it), `Via(object)` (the caller can `view` an object that already references it) or `Receipt` (your handle just `put` it). Check `view` on the owner before `read`. A denied grant is `NotFound`, exactly like an unknown hash. To read another module's object (e.g. a `files/file`), call `ctx.content().read(scope, object, range)` (also `blobs`): the core finds the owner's `ContentSource`, refuses objects of modules the household turned off (`not-found`) and authorizes the read: a principal scope needs `view` on the object (`not-found` otherwise), a job or event scope a household `EventSubscriber` of your module matching the object type's events (`forbidden` otherwise). Key derived data on `ContentRead.meta.etag`. Managed Files validators encode the file’s `content_version` and BLAKE3 prefix (Files D15). Workers prepare source contexts for the types their selected job owners declare in `content_reads`.
    A protocol route that reads an upload off the connection itself (`streaming()`, no request time limit) must end a silent or endless body: bound the stream and use `Blobs::upload_expiry` (contract 1.18) as the total, as Files' WebDAV `PUT` does.
+   A download a share link's guest saves to disk (contract 1.30) is a `POST` route with `RouteMeta::link_download()`: the gateway takes the link token from a form body and answers every refusal `204`. Reuse the `GET` handler's permission checks, as Files' `link_download` does, and add no other credential to it.
    A protocol that shows free space asks `Blobs::space` (contract 1.19) for the bytes used and still writable, as Files does for `quota-available-bytes`.
    A module that shows pictures of its files declares `thumbnails` and asks `ctx.thumbnails()?.request(scope, owner, hash, media_type)` (contract 1.20) after its own `view` check on `owner`; the answer is the preview, `Pending` or `Unavailable`. A job or event handler that already made a preview hands it over with `ctx.thumbnails()?.offer(scope, grant, preview)` (contract 1.21), where `grant` is `ContentRead::grant` of the content it read. `owner` must be the module's own object referencing `hash`. Never key or share previews by content across objects: one file's preview must tell nothing about another's.
    For a private retained copy, `Blobs::retain` (contract 1.16) verifies the actor can view the source and the paying account holds both `own` and `view` there. It returns authoritative metadata in the write transaction. An ordinary `Via` reference lets the acting account renew a claim on those bytes. To keep what an object held before your actor displaced it, `Blobs::keep` (contract 1.25) charges the actor, who gets no claim on the bytes by paying.
@@ -169,6 +174,8 @@ For one shared collection and a private one for each member, use `stube_sdk::col
 (module contract 1.27), as Calendar does. Never copy it: it decides who reads private data. Give
 it your module, object type and table with `Collections::new`, and register its `authz_type` and
 `contribute`. Its documentation names the columns that the table needs and the capabilities.
+A module whose household part is many objects, as the lists of Tasks are, adds `private_only()`
+(module contract 1.32) and gives a view of its private rows as the table.
 A collection decides who reads its items, and items get
 no tuples. `Collections::open` returns the ones the caller may use, and makes what is missing
 for every member at once: one for the caller alone would tell the readers of the audit who
@@ -182,6 +189,15 @@ notes `left_at` from the membership events, and its daily job deletes the collec
 asks `private_of` for the collection of its account.
 Test with an owner, an admin, a guest, a former member and another household, as in
 `stube/tests/calendar_private.rs`.
+To make the items of a collection searchable, name the collection types with
+`SearchSource::audience` (module contract 1.28) and the collection of each document with
+`IndexDocument::audience`. An item without one is a mistake and an error, so index the items
+of the shared collection under its ID. Summaries are required: open the collection with the
+caller's access and read the item again, since the core checks no single item. Raise the
+revision when an item changes its collection. Call `Search::remove_audience` in the
+transaction that deletes a collection, also when it can come back, and after
+`restore_audience` index its items again. When one request can write thousands of items, mark
+them and tell search from a job, as Calendar does after an import (`Store::search_later`).
 GET /events and `calendar_list_events` list the shared calendar. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP. `Store::delete` serves
 REST, `calendar_delete_event` and CalDAV `DELETE`, always with the current revision. `Store::scan` serves
@@ -247,6 +263,17 @@ Pass the global file ID to `files_read` with Files read access. Encode
 the BLAKE3 hash from `files_list`. The 1 MiB limit applies before encoding.
 Use `resources/read` with the same URI through 4 MiB. Larger downloads use the authorized REST content path in the 413 problem.
 Leave encrypted bytes intact and keep the key on the member's device.
+
+The original of an office document (DOCX, XLSX, PPTX, ODT, ODS, ODP) is a ZIP file. `files_read_text` and
+GET `/files/{id}/text` give its headings, paragraphs, lists and tables; a sheet is a heading with
+its name and a table. A
+`{"waiting": true}` answer (`202` over REST) means another document is
+being read. Ask again after `Retry-After`; an MCP client, which gets no
+interval, waits a few seconds. Only `stube-document-text` parses such
+files, in the sandbox launcher; extend it instead of parsing in the server.
+The job `files.pdf-text` runs it too, so search finds a document by its words.
+A new type goes into `TYPES` and `EXTENSIONS` of `document_text.rs`; raise
+`OFFICE_VERSION` in `content_text.rs` when stored words must be read again.
 
 ### MCP resource reads
 

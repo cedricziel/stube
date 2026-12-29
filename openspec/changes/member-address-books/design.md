@@ -26,8 +26,10 @@ Decisions 1 to 5 of [`member-calendars`](../member-calendars/design.md) apply wi
   connected phones keep `/dav/contacts/household/`, its names and ETags. The private
   book appears as `/dav/contacts/private/`.
 - Unknown, foreign and moved contacts get the same 404. UIDs, names, limits and
-  counts are for each book. Contacts emits no CloudEvents and writes no activity,
-  notification or search document, and logs no names or numbers.
+  counts are for each book. Contacts emits no CloudEvents, writes no activity or
+  notification, and logs no names or numbers. It writes one search document for each
+  contact, with the book as its audience, and search leaves out other people's before it
+  ranks, counts or cuts a page (`search-everywhere` D1 and D2).
 - Private books are created for every current member except guests at once, or on
   joining, so the authorization audit does not show who uses Contacts.
 - Moving makes a new contact with a new name and ETag. The MCP tool uses

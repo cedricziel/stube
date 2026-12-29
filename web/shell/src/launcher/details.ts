@@ -109,6 +109,10 @@ const KINDS: Readonly<Record<string, Kind>> = {
 export const shapeOf = (type: string): Kind["shape"] | null =>
   KINDS[type]?.shape ?? null;
 
+/** Whether a hit is a note: a Markdown file, which Files opens as one. */
+export const isNote = (hit: Hit): boolean =>
+  hit.type === "files/file" && /\.(md|markdown)$/i.test(hit.title);
+
 /** A path split before its last folder, so that one stays readable when the line is cut. */
 export function splitPath(
   line: string,

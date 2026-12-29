@@ -9,6 +9,7 @@ import {
   filesContext,
   folder,
   folderId,
+  mountItem,
   node,
   objectDto,
   shareItem,
@@ -149,22 +150,15 @@ describe("Files places", () => {
       "/mounts",
       {
         [SHARED]: { items: [], next_cursor: null },
-        "GET /api/files/v1/mounts": {
-          items: [
-            {
-              id: "stube:files:mount:0190aa00-0000-7000-8000-000000000040",
-              folder: TRIPS.id,
-              state: "removal_held",
-              held_removals: 120,
-              root_changed: false,
-            },
-          ],
-        },
+        "GET /api/files/v1/mounts": { items: [mountItem({ folder: TRIPS.id })] },
+        "GET /api/files/v1/mounts/available": { items: [] },
+        ...folder(TRIPS, [], [node(HOME, "")]),
       },
       "admin",
     );
-    const row = await waitFor(() => rowWith(admin.el, "Trips"));
-    expect(row.textContent).toContain("Removals held");
+    await waitFor(() => {
+      expect(admin.el.querySelector("[data-mount]")?.textContent).toContain("Trips");
+    });
     fireEvent.click(link(admin.el, "Shared with me"));
     expect(admin.ctx.calls.navigate.at(-1)?.path).toBe("/shared");
   });

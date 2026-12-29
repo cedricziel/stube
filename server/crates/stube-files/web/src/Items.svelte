@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { EmptyState, GridView, Icon, ListView } from "@stube/ui";
+  import { EmptyState, GridView, Icon, ListView, type Point } from "@stube/ui";
   import type { FileNode } from "./api.ts";
   import type { Previews } from "./previews.ts";
   import SharedCell from "./SharedCell.svelte";
@@ -21,6 +21,7 @@
     onkey,
     tapToOpen = false,
     onlongpress,
+    onmenu,
     formats,
     showHidden = false,
     sortInMenu = false,
@@ -54,6 +55,8 @@
     tapToOpen?: boolean;
     /** A press held on a row, which selects it and offers its actions; the tap after it opens nothing. */
     onlongpress?: ((item: FileNode, event: PointerEvent) => void) | undefined;
+    /** Opens the menu of `item`; false when there is nothing to offer. Not for a held finger. */
+    onmenu?: ((item: FileNode, at: Point) => boolean) | undefined;
     formats: Formats;
     /** Whether hidden entries count in what a folder holds. */
     showHidden?: boolean;
@@ -69,7 +72,7 @@
     onvisible?:
       | ((visible: readonly string[], order: readonly string[]) => void)
       | undefined;
-    /** With it a picture in view shows its preview in place of the icon. */
+    /** With it a file in view shows its preview, with its icon at the corner. */
     previews?: Previews | undefined;
     /** Said under a row's name, in place of its date and size on a narrow list. */
     note?: ((item: FileNode) => string | undefined) | undefined;
@@ -148,11 +151,14 @@
     | undefined;
   /** A long press already acted, so the tap that follows opens nothing. */
   let held = false;
+  /** A finger or pen is down: a press held there selects, so it asks for no menu. */
+  let resting = false;
 
   function press(event: PointerEvent): void {
     letGo();
     held = false;
-    if (!onlongpress || event.pointerType === "mouse") return;
+    resting = event.pointerType !== "mouse";
+    if (!onlongpress || !resting) return;
     const id =
       event.target instanceof Element
         ? event.target.closest<HTMLElement>("[data-node]")?.dataset["node"]
@@ -174,6 +180,11 @@
   function letGo(): void {
     if (holding) clearTimeout(holding.timer);
     holding = undefined;
+  }
+
+  function lift(): void {
+    resting = false;
+    letGo();
   }
 
   /** A finger that moves is scrolling or dragging, not holding. */
@@ -199,6 +210,8 @@
     onactivate: onopen,
     onpreview,
     onkey,
+    onmenu: (item: FileNode, at: Point) =>
+      !resting && (onmenu?.(item, at) ?? false),
     selection: "multiple" as const,
     dragSource: attach,
     initialActiveKey: came,
@@ -208,7 +221,8 @@
 {#snippet face(item: FileNode, size: "md" | "lg")}
   {@const src = previews?.url(item)}
   {#if src}
-    <img class="preview" {src} alt="" />
+    <img class="preview" class:page={item.media_type === "application/pdf"} {src} alt="" />
+    <span class="type" aria-hidden="true"><Icon name={iconOf(item)} size="sm" /></span>
   {:else}
     <Icon name={iconOf(item)} {size} />
   {/if}
@@ -231,8 +245,8 @@
   class:sharing={view === "list" && sharing !== undefined}
   onclick={ontap}
   onpointerdown={press}
-  onpointerup={letGo}
-  onpointercancel={letGo}
+  onpointerup={lift}
+  onpointercancel={lift}
   onpointermove={wander}
 >
   {#if view === "list"}
@@ -322,6 +336,7 @@
             </span>
             <span class="name">{item.name}</span>
             {#if said}<span class="said">{said}</span>{/if}
+            <span class="spoken">{kindOf(item)}</span>
           </div>
         {/snippet}
       </GridView>
@@ -422,6 +437,32 @@
     min-block-size: 0;
     border-radius: inherit;
     object-fit: cover;
+  }
+
+  /* The head of a letter tells which one it is. */
+  .page {
+    object-position: top;
+  }
+
+  .badge,
+  .glyph {
+    position: relative;
+  }
+
+  /* It hangs over the corner, so that it hides little of a small picture and moves nothing. */
+  .type {
+    position: absolute;
+    inset-block-end: calc(-1 * var(--space-1));
+    inset-inline-end: calc(-1 * var(--space-2));
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    inline-size: var(--space-5);
+    block-size: var(--space-5);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-raised);
+    color: var(--ink);
   }
 
   /* On a selected row the soft accent is the row's: the tile stands out from it. */

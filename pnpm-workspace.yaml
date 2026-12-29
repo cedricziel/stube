@@ -23,3 +23,7 @@ catalog:
   "@sveltejs/vite-plugin-svelte": 7.3.3
   # Icon source (design D19); bump deliberately, icons.json names must exist in it.
   lucide-static: 1.82.0
+
+# pdfjs-dist draws with it in Node only; without it, jsdom keeps having no canvas.
+ignoredOptionalDependencies:
+  - "@napi-rs/canvas"

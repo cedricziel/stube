@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
@@ -152,7 +155,12 @@ class _Server extends NativeServer {
         'items': switch (parts.first) {
           'lists' => [
             for (final list in lists)
-              {...list, if (modern) 'deletable': list['legacy'] == null},
+              {
+                ...list,
+                if (modern)
+                  'deletable':
+                      list['legacy'] == null && list['kind'] != 'private',
+              },
           ],
           'shopping' => home ? items : <_Row>[],
           _ => home ? chores : <_Row>[],
@@ -279,6 +287,143 @@ void main() {
     await press(t, find.byType(DropdownButton<String>).first);
     await press(t, find.text(list).last);
   }
+
+  Future<void> rightClick(WidgetTester t, Finder finder) async {
+    await t.ensureVisible(finder);
+    await t.pumpAndSettle();
+    await t.tap(finder, buttons: kSecondaryButton);
+    await t.pumpAndSettle();
+  }
+
+  List<String> offered(WidgetTester t) => [
+    for (final text in t.widgetList<Text>(
+      find.descendant(
+        of: find.byType(PopupMenuItem<VoidCallback>),
+        matching: find.byType(Text),
+      ),
+    ))
+      text.data!,
+  ];
+  Future<void> choose(WidgetTester t, String label) => press(
+    t,
+    find.descendant(
+      of: find.byType(PopupMenuItem<VoidCallback>),
+      matching: find.text(label),
+    ),
+  );
+
+  testWidgets('a right click on a task offers what its row and form do', (
+    t,
+  ) async {
+    await open(t);
+    await rightClick(t, find.text('Mlik'));
+    expect(find.bySemanticsLabel('Actions for Mlik'), findsOneWidget);
+    expect(offered(t), ['Done', 'Edit', 'Delete']);
+    await choose(t, 'Delete');
+    expect(find.text('Deleted “Mlik”.'), findsOneWidget);
+    expect(server.writes, ['DELETE shopping/milk?revision=1']);
+    await tap(t, 'Undo delete');
+
+    await rightClick(t, find.text('Mlik'));
+    await choose(t, 'Done');
+    expect(server.bodies.last, {'checked': true, 'revision': 1});
+    await rightClick(t, find.text('Mlik'));
+    expect(offered(t).first, 'Undo');
+    await choose(t, 'Edit');
+    expect(find.widgetWithText(TextField, 'Mlik'), findsOneWidget);
+  });
+
+  testWidgets('press and hold opens the menu of a weekly task', (t) async {
+    server.chores.single['assignee'] = null;
+    await open(t);
+    await t.ensureVisible(find.text('Bins'));
+    await t.longPress(find.text('Bins'));
+    await t.pumpAndSettle();
+    expect(offered(t), ['Complete and take over', 'Edit', 'Delete']);
+    await choose(t, 'Complete and take over');
+    expect(server.writes, ['POST chores/bins/complete']);
+    expect(server.bodies.single, {'due_on': '2026-12-29', 'take_over': true});
+  });
+
+  testWidgets('Shift+F10 opens the menu and Escape gives the focus back', (
+    t,
+  ) async {
+    await open(t);
+    final done = Focus.of(t.element(find.text('Done')));
+    done.requestFocus();
+    await t.pump();
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.f10);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await t.pumpAndSettle();
+    expect(offered(t), ['Done', 'Edit', 'Delete']);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(offered(t), isEmpty);
+    expect(done.hasFocus, isTrue);
+  });
+
+  testWidgets('a screen reader finds the buttons of a task and its actions', (
+    t,
+  ) async {
+    final semantics = t.ensureSemantics();
+    await open(t);
+    expect(
+      t.getSemantics(find.text('Mlik')),
+      isSemantics(
+        label: 'Mlik',
+        customActions: const [
+          CustomSemanticsAction(label: 'Done'),
+          CustomSemanticsAction(label: 'Edit'),
+          CustomSemanticsAction(label: 'Delete'),
+        ],
+      ),
+    );
+    expect(
+      t.getSemantics(find.text('Done')),
+      isSemantics(label: 'Done', isButton: true, hasTapAction: true),
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('the menu of a list leaves out what the list does not allow', (
+    t,
+  ) async {
+    server.lists.add({
+      'id': 'own',
+      'name': 'Private',
+      'legacy': null,
+      'revision': 1,
+      'kind': 'private',
+    });
+    await open(t);
+    final picker = find.byType(DropdownButton<String>).first;
+    await rightClick(t, picker);
+    expect(offered(t), ['Edit list']);
+    await choose(t, 'Edit list');
+    expect(find.widgetWithText(TextField, 'Shopping'), findsOneWidget);
+    await tap(t, 'Cancel');
+
+    await select(t, 'Private');
+    await rightClick(t, picker);
+    expect(offered(t), isEmpty);
+
+    await select(t, 'Trip');
+    await rightClick(t, picker);
+    expect(offered(t), ['Edit list', 'Delete list']);
+    await choose(t, 'Delete list');
+    expect(find.text('Deleted the list “Trip”.'), findsOneWidget);
+    expect(server.writes, ['DELETE lists/trip?revision=1']);
+  });
+
+  testWidgets('an older server offers no change that it does not know', (
+    t,
+  ) async {
+    server.modern = false;
+    await open(t);
+    await rightClick(t, find.text('Mlik'));
+    expect(offered(t), ['Done']);
+  });
 
   testWidgets('correct an item and a chore', (t) async {
     await open(t);

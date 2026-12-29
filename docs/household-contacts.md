@@ -28,6 +28,20 @@ Contacts are sorted by name. A title such as "Dr." does not count. Search finds 
 any of the phone numbers. A number is found with or without its spaces,
 parentheses and dashes.
 
+Search in the web **Launcher** (**Ctrl+K** or **Command+K**) and **Search** on Hub's Home
+[find contacts too](general-modules.md#find-a-phone-number-in-hub), also by a nickname, a postal address or a word in the notes. It finds a number by all of its digits
+or the first ones. The line under the name says **Private** or **Household**. Choose the
+result to open the contact.
+
+- Everyone in your household except guests finds the shared contacts.
+- Only you find your private ones. Household owners and admins do not find them, and
+  nothing tells them that a contact was left out.
+- An assistant or app that you allow to read your contacts finds what you find.
+- The server keeps a copy of the words for search. Whoever runs the server can reach the
+  stored data, also the copy that search uses.
+
+Contacts from before this version are found after a run in the background.
+
 Choose a contact to see everything a phone saved with it: numbers, emails and
 addresses with their labels, birthday, company, job title and notes, further
 values such as a nickname or a website, and the photo. A photo that the phone saved
@@ -37,6 +51,10 @@ the browser. **Saved by another app** means that the contact holds a value that 
 keeps but cannot read.
 
 ![The list with Private and Household selected and two contacts marked Private, beside the page of Ada Example with a line about who can see the contact and the buttons Move to Private, Delete and Edit](contacts/contact.png)
+
+Right-click a contact in the list to edit, move or delete it without opening it first. On a
+touch screen, press and hold it. With a keyboard, move to it and press Shift+F10 or the menu
+key. The names **Private** and **Household** above the list have a menu too.
 
 Choose **More actions → Refresh** to see a change from another device.
 

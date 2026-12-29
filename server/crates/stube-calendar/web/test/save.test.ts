@@ -2,7 +2,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { page } from "vitest/browser";
 import { afterEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { calendar, Fake, own } from "./fake.ts";
+import { calendar, Fake, own, place } from "./fake.ts";
 
 afterEach(async () => {
   cleanup();
@@ -14,7 +14,7 @@ afterEach(async () => {
 async function open(fake = new Fake()) {
   const view = fake.open();
   await waitFor(() => {
-    const button = view.getByRole("button", { name: "Import" });
+    const button = view.getByRole("button", { name: "New event" });
     if ((button as HTMLButtonElement).disabled) throw new Error("Loading");
   });
   const choose = async (name: string) => {
@@ -116,7 +116,7 @@ test("Hub saves with its own dialog and gets only the ID", async () => {
 
 test("only calendars that the person has can be saved", async () => {
   const fake = new Fake();
-  fake.calendars = [{ id: own, kind: "private" }];
+  fake.calendars = [place(own, "private", "Private", "teal")];
   const { view } = await open(fake);
   await fireEvent.click(view.getByRole("button", { name: "More actions" }));
   await view.findByRole("menuitem", { name: "Save Private as a file" });

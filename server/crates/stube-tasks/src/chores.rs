@@ -1,6 +1,6 @@
 //! Household weekly assignments.
 use crate::deletions::{self, Deletion, Kind, Restored};
-use crate::shopping::Shopping;
+use crate::store::{HOUSEHOLD, Store, failed};
 use futures_util::TryStreamExt as _;
 use serde::Serialize;
 use serde_json::json;
@@ -9,7 +9,7 @@ use stube_sdk::{
     BoxFuture, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver,
     ObjectSummary, Page, PageRequest, Principal, Problem, TxScope,
     authz::{AuthzTypeDef, ObjectRef},
-    db::sqlx,
+    db::sqlx::{self, AssertSqlSafe},
     exports::ExportSink,
     query_fingerprint,
     time::{Date, OffsetDateTime},
@@ -38,7 +38,10 @@ pub struct Chore {
     pub revision: i64,
 }
 
-async fn editors(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<BTreeSet<Uuid>, Problem> {
+pub(crate) async fn editors(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+) -> Result<BTreeSet<Uuid>, Problem> {
     let home = ObjectRef::new("core/household", tx.household().uuid());
     Ok(ctx
         .authz()?
@@ -71,37 +74,21 @@ fn valid_title(title: &str) -> Result<&str, Problem> {
     Ok(title)
 }
 
-/// A transaction authorized for household chores.
-#[derive(Debug)]
-pub struct Chores(HouseholdTx, stube_sdk::AccountId);
-impl From<Shopping> for Chores {
-    fn from(shop: Shopping) -> Self {
-        let caller = shop.1;
-        Self(shop.into_transaction(), caller)
-    }
-}
-impl Chores {
-    /// Checks current household access, including before replay.
-    ///
-    /// # Errors
-    /// Returns forbidden without household edit.
-    pub async fn open(ctx: &ModuleCtx, p: &Principal) -> Result<Self, Problem> {
-        Shopping::open(ctx, p).await.map(Self::from)
-    }
+impl Store {
     /// Assign a weekly chore to a current editor.
     ///
     /// # Errors
     /// Invalid dates, titles or assignments fail validation.
-    pub async fn add(
+    pub async fn add_chore(
         &mut self,
         ctx: &ModuleCtx,
         title: &str,
         due_on: &str,
         assignee: Uuid,
     ) -> Result<Chore, Problem> {
-        self.add_to(ctx, title, due_on, assignee, None).await
+        self.add_chore_to(ctx, title, due_on, assignee, None).await
     }
-    pub(super) async fn add_to(
+    pub(super) async fn add_chore_to(
         &mut self,
         ctx: &ModuleCtx,
         title: &str,
@@ -111,20 +98,20 @@ impl Chores {
     ) -> Result<Chore, Problem> {
         let title = valid_title(title)?;
         let due = date(due_on)?;
-        if !editors(ctx, &mut self.0).await?.contains(&assignee) {
+        if !self.people(ctx, list_id).await?.contains(&assignee) {
             return Err(invalid("/assignee"));
         }
-        let list_id = crate::lists::membership(&mut self.0, list_id, "chores").await?;
+        let list_id = self.list(list_id, Kind::Chore).await?;
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO chores(household_id,id,title,due_on,assignee,list_id) VALUES($1,$2,$3,$4,$5,$6)",
         )
-        .bind(self.0.household())
+        .bind(self.tx.household())
         .bind(id)
         .bind(title)
         .bind(due)
         .bind(assignee)
-        .bind(list_id).execute(self.0.conn())
+        .bind(list_id).execute(self.tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
         Ok(Chore {
@@ -142,33 +129,30 @@ impl Chores {
     /// # Errors
     /// A stale date or a changed assignment needs a fresh read. Taking over
     /// is explicit and applies only when the former assignee is ineligible.
-    pub async fn complete(
+    pub async fn complete_chore(
         &mut self,
         ctx: &ModuleCtx,
         id: Uuid,
         due_on: &str,
         take_over: bool,
     ) -> Result<Chore, Problem> {
-        let row: Option<(String, Date, Uuid)> = sqlx::query_as(
-            "SELECT title,due_on,assignee FROM chores
-                 WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
-        )
-        .bind(id)
-        .fetch_optional(self.0.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        let allowed = editors(ctx, &mut self.0).await?;
-        if !allowed.contains(&self.1.uuid()) {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
-        let (title, current, account) = row.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let found = self.task(Kind::Chore, id).await;
+        let list = found.as_ref().ok().and_then(|task| task.list);
+        let allowed = self.people(ctx, list).await?;
+        found?;
+        let (title, current, account): (String, Date, Uuid) =
+            sqlx::query_as("SELECT title,due_on,assignee FROM chores WHERE id=$1")
+                .bind(id)
+                .fetch_one(self.tx.conn())
+                .await
+                .map_err(failed)?;
         let expected = date(due_on)?;
         let needs_takeover = !allowed.contains(&account);
         if expected != current || take_over != needs_takeover {
             return Err(Problem::core(CoreProblem::Conflict));
         }
         let assignee = if take_over {
-            self.1
+            self.caller
         } else {
             stube_sdk::AccountId::from_uuid(account).map_err(|e| Problem::internal(&e))?
         };
@@ -183,7 +167,7 @@ impl Chores {
         .bind(id)
         .bind(next)
         .bind(assignee.uuid())
-        .fetch_one(self.0.conn())
+        .fetch_one(self.tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
         Ok(Chore {
@@ -198,7 +182,7 @@ impl Chores {
     ///
     /// # Errors
     /// Invalid input fails validation. A newer revision conflicts.
-    pub(super) async fn edit(
+    pub(super) async fn edit_chore(
         &mut self,
         ctx: &ModuleCtx,
         id: Uuid,
@@ -209,22 +193,13 @@ impl Chores {
     ) -> Result<Chore, Problem> {
         let title = valid_title(title)?;
         let due = date(due_on)?;
-        let version: Option<i64> = sqlx::query_scalar(
-            "SELECT revision FROM chores WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
-        )
-        .bind(id)
-        .fetch_optional(self.0.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        let allowed = editors(ctx, &mut self.0).await?;
-        if !allowed.contains(&self.1.uuid()) {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
+        let found = self.task(Kind::Chore, id).await;
+        let list = found.as_ref().ok().and_then(|task| task.list);
+        let allowed = self.people(ctx, list).await?;
         if !allowed.contains(&assignee.uuid()) {
             return Err(invalid("/assignee"));
         }
-        let version = version.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-        if version != revision {
+        if found?.revision != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
         let revision = sqlx::query_scalar(
@@ -235,7 +210,7 @@ impl Chores {
         .bind(title)
         .bind(due)
         .bind(assignee.uuid())
-        .fetch_one(self.0.conn())
+        .fetch_one(self.tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
         Ok(Chore {
@@ -246,23 +221,15 @@ impl Chores {
             revision,
         })
     }
-    /// Run once the rows are locked: a demotion may have committed since `open`.
-    async fn still_editor(&mut self, ctx: &ModuleCtx) -> Result<(), Problem> {
-        if editors(ctx, &mut self.0).await?.contains(&self.1.uuid()) {
-            Ok(())
-        } else {
-            Err(Problem::core(CoreProblem::Forbidden))
-        }
-    }
     /// Deletes a chore for the revision the member saw.
-    pub(super) async fn delete(
+    pub(super) async fn delete_chore(
         &mut self,
         ctx: &ModuleCtx,
         id: Uuid,
         revision: i64,
     ) -> Result<Deletion, Problem> {
-        let deleted = deletions::delete(&mut self.0, Kind::Chore, id, revision).await;
-        self.still_editor(ctx).await?;
+        let deleted = deletions::delete(self, Kind::Chore, id, revision).await;
+        self.people(ctx, None).await?;
         deleted
     }
     /// Undoes one deletion, which may hold chores.
@@ -271,14 +238,9 @@ impl Chores {
         ctx: &ModuleCtx,
         deletion_id: Uuid,
     ) -> Result<Restored, Problem> {
-        let restored = deletions::restore(&mut self.0, deletion_id).await;
-        self.still_editor(ctx).await?;
+        let restored = deletions::restore(self, deletion_id).await;
+        self.people(ctx, None).await?;
         restored
-    }
-    /// Returns the transaction for atomic reply storage and commit.
-    #[must_use]
-    pub fn into_transaction(self) -> HouseholdTx {
-        self.0
     }
 }
 
@@ -307,9 +269,9 @@ pub(super) async fn selected(
     selection: &crate::lists::Selection,
 ) -> Result<Page<Chore>, Problem> {
     const OP: &str = "tasks_list_chores";
-    let mut tx = Chores::open(ctx, p).await?.into_transaction();
+    let mut store = Store::open(ctx, p).await?;
     let request = &selection.page;
-    let list_id = crate::lists::membership(&mut tx, selection.list_id, "chores").await?;
+    let list_id = store.list(selection.list_id, Kind::Chore).await?;
     let fp = query_fingerprint(selection)?;
     let after = match &request.cursor {
         None => Uuid::nil(),
@@ -323,11 +285,11 @@ pub(super) async fn selected(
     )
     .bind(after)
     .bind(i64::from(limit) + 1).bind(list_id)
-    .fetch_all(tx.conn())
+    .fetch_all(store.tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    let allowed = editors(ctx, &mut tx).await?;
-    tx.commit().await?;
+    let allowed = store.people(ctx, list_id).await?;
+    store.into_transaction().commit().await?;
     let next_cursor = if rows.len() > limit as usize {
         rows.pop();
         rows.last()
@@ -369,14 +331,15 @@ impl ObjectResolver for Resolver {
                 .map(GlobalId::uuid)
                 .collect();
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> = sqlx::query_as(
-                "SELECT id,title,updated_at,list_id FROM chores
-                     WHERE id=ANY($1) AND deleted_at IS NULL",
-            )
-            .bind(ids)
-            .fetch_all(tx.conn())
-            .await
-            .map_err(|e| Problem::internal(&e))?;
+            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> =
+                sqlx::query_as(AssertSqlSafe(format!(
+                    "SELECT id,title,updated_at,list_id FROM chores
+                 WHERE id=ANY($1) AND deleted_at IS NULL AND {HOUSEHOLD}"
+                )))
+                .bind(ids)
+                .fetch_all(tx.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
             tx.commit().await?;
             rows.into_iter()
                 .map(|(id, title, updated, list_id)| {
@@ -399,19 +362,25 @@ impl ObjectResolver for Resolver {
     }
 }
 
+/// Writes the chores that `filter` names. `own` is whose private list it is, if it is one.
 pub(super) async fn export(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
+    own: Option<stube_sdk::AccountId>,
+    filter: &str,
     out: &mut dyn ExportSink,
 ) -> Result<(), Problem> {
-    let allowed: Vec<_> = editors(ctx, tx).await?.into_iter().collect();
+    let allowed: Vec<_> = match own {
+        Some(account) => vec![account.uuid()],
+        None => editors(ctx, tx).await?.into_iter().collect(),
+    };
     let mut file = out.file("tasks/chores.json").await?;
     file.write_all(b"[")?;
-    let mut rows = sqlx::query_scalar::<_, String>(
+    let mut rows = sqlx::query_scalar::<_, String>(AssertSqlSafe(format!(
         "SELECT json_build_object('id',id,'list_id',list_id,'title',title,'due_on',due_on,'frequency','weekly',
  'assignee',CASE WHEN assignee = ANY($1) THEN assignee END)::text
- FROM chores WHERE deleted_at IS NULL ORDER BY id",
-    )
+ FROM chores WHERE deleted_at IS NULL AND {filter} ORDER BY id"
+    )))
     .bind(allowed)
     .fetch(tx.conn());
     let mut first = true;

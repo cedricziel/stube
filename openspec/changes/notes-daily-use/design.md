@@ -14,6 +14,8 @@ The text is parsed into a tree, and each kind of node becomes a fixed element of
 - A block of properties at the top, as other services export it, is shown as plain text and never read.
 - The limit stays 1 MiB. Nesting deeper than 100 levels or more than 20,000 parts is shown as source text.
 - The parser runs in a worker and is stopped after five seconds, and the source is shown instead. Measured on 28 December 2026, 16 KiB of `*_` take it about two seconds and longer notes much more, which would hold up the whole window.
+- A note is shown as source without parsing when a line opens more than 100 quotes and lists or the note has more than 40,000 characters that open or close a part. The parser needs seconds for such a note, and most end over a limit.
+- The page stays usable while a large note appears. Source is laid out only near the window, in pieces of 200 lines, and formatted lists, tables and paragraphs are drawn 200 at a time.
 - A link says where it leads behind its words, unless the words are that address. An address with a name or password in it is shown as typed. A mail link names one person and carries no text.
 - No part of a note is a control, a dialog or a layer above the page. The parts have no fill, shadow or position of their own, and the note is drawn inside its own box.
 
@@ -41,11 +43,13 @@ An editor that hides the source was rejected. It rewrites the whole file in its 
 
 ## D7. Leaving saves
 
-Unsaved text is lost today when the Files window closes or a phone stops the app. With group 6, closing the editor or leaving the app saves a changed note in place, and creates a new note that has text. The rules of **Save note** stay: another person's change is never overwritten. An empty new note leaves nothing behind.
+Unsaved text is lost today when the Files window closes or a phone stops the app. Group 6 saves a changed note in place when its editor closes, when its page, preview or window goes, and when the app goes to the background. A new note that has text is created in the same way once it can be started in one step. The rules of **Save note** stay: another person's change is never overwritten. An empty new note leaves nothing behind.
 
 It saves when leaving and not while typing, so an evening of writing makes a few versions instead of hundreds. Versions count toward storage.
 
 A phone may stop the app before the save ends. The text is then still lost unless a locked copy exists; saving earlier by hand stays possible. A failed save keeps the draft as today.
+
+The page stays until the save is answered. When it was refused, or takes longer than a second, Files asks: **Keep editing** returns to the text, **Leave without saving** gives it up. An emptied note is not saved, as with **Save note**, and asks as well. Closing the window uses the host's existing close guard. Hub closes by itself after five seconds without an answer, so Files says "stay" after four and closes the window later if the person chooses that. Reloading a browser tab cannot wait for a save, so the browser asks.
 
 This was approved on 28 December 2026. The rest of the change does not depend on it.
 

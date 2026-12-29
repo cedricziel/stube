@@ -20,6 +20,23 @@ describe("ListView", () => {
     expect(active()).toBe("File 41");
   });
 
+  it("asks_for_the_menu_of_an_item_and_keeps_the_selection", async () => {
+    const onmenu = vi.fn(() => true);
+    render(ListHarness, { onmenu });
+    await userEvent.click(screen.getByText("File 1", { exact: true }));
+
+    await userEvent.click(screen.getByText("File 3", { exact: true }), {
+      button: "right",
+    });
+
+    expect(onmenu).toHaveBeenCalledExactlyOnceWith("File 3", expect.anything());
+    expect(selected()).toBe("File 1");
+    expect(active()).toBe("File 3");
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    expect(onmenu).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(screen.getByRole("listbox"));
+  });
+
   it("shift_arrow_extends_selection_and_announces", async () => {
     render(ListHarness);
     const list = screen.getByRole("listbox", { name: "Files" });

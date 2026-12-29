@@ -23,7 +23,10 @@ function showLauncher(
   const { shell } = shellFixture(fetch, {
     manifest: {
       ...manifestFixture,
-      modules: [filesFixture(), { ...filesFixture(), id: "photos" }],
+      modules: ["files", "photos", "contacts", "calendar"].map((id) => ({
+        ...filesFixture(),
+        id,
+      })),
     },
   });
   const onopen = vi.fn();
@@ -177,6 +180,28 @@ describe("launcher results", () => {
     expect(document.body.textContent).not.toContain("Itinerary.md");
   });
 
+  it("a_note_is_called_a_note_and_opens", async () => {
+    const letter = {
+      ...trip[0],
+      id: "stube:files:file:0190aa00-0000-7000-8000-000000000005",
+      title: "notes.md.pdf",
+    };
+    const { shell } = showLauncher(() =>
+      Promise.resolve(Response.json({ items: [trip[0], letter] })),
+    );
+    typeQuery("Marienplatz");
+    const row = (title: string) =>
+      [...document.querySelectorAll<HTMLElement>("[role=option]")]
+        .map((option) => option.innerText.replaceAll(/\s+/g, " ").trim())
+        .find((text) => text.startsWith(title));
+    await expect.poll(() => row("Itinerary.md")).toContain("Itinerary.md Note");
+    expect(row("notes.md.pdf")).not.toContain("Note");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app" + (trip[0]?.deep_link ?? ""));
+  });
+
   it("snippet_markup_rendered_as_text", async () => {
     const snippet = "<img src=x onerror=alert(1)>";
     showLauncher(() =>
@@ -229,6 +254,54 @@ describe("launcher results", () => {
     await expect
       .poll(() => shell.windows.deepLink())
       .toBe("/app" + hit.deep_link);
+  });
+
+  it("a_contact_shows_its_book_and_opens", async () => {
+    const id = "stube:contacts:card:0190aa00-0000-7000-8000-000000000005";
+    const contact = {
+      id,
+      type: "contacts/card",
+      title: "Ada Example",
+      icon: "user",
+      snippet: "",
+      subtitle: "Dental Practice · Private",
+      deep_link: `/contacts/contact/${id}`,
+    };
+    const { shell } = showLauncher(() =>
+      Promise.resolve(Response.json({ items: [contact] })),
+    );
+    typeQuery("ada");
+    await expect
+      .poll(() => document.querySelector("[role=option]")?.textContent)
+      .toContain("Dental Practice · Private");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app" + contact.deep_link);
+  });
+
+  it("an_event_shows_its_day_and_calendar_and_opens", async () => {
+    const id = "0190aa00-0000-7000-8000-000000000006";
+    const event = {
+      id: `stube:calendar:event:${id}`,
+      type: "calendar/event",
+      title: "Dentist",
+      icon: "calendar",
+      snippet: "",
+      subtitle: "Tue 23 Mar 2027, 10:00 · Private",
+      deep_link: `/calendar/event/${id}?day=2027-03-23`,
+    };
+    const { shell } = showLauncher(() =>
+      Promise.resolve(Response.json({ items: [event] })),
+    );
+    typeQuery("dentist");
+    await expect
+      .poll(() => document.querySelector("[role=option]")?.textContent)
+      .toContain("Tue 23 Mar 2027, 10:00 · Private");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app" + event.deep_link);
   });
 
   it("reopening_drops_revoked_results", async () => {

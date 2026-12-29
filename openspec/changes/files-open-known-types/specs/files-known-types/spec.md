@@ -42,12 +42,17 @@ Files SHALL show a signed-in member a HEIC or HEIF photo in its viewer as a pict
 
 ### Requirement: Read text files
 
-Files SHALL show a signed-in member CSV, TSV, code, JSON, YAML, log, settings, calendar and contact files of up to 1 MiB as their source text, and SHALL run and render nothing in them. SVG and HTML files SHALL stay downloads.
+Files SHALL show a signed-in member code, JSON, YAML, log, settings, calendar and contact files of up to 1 MiB as their source text, and CSV and TSV files of that size as a table with their source text one step away, and SHALL run and render nothing in them. A CSV or TSV file that cannot be read as a table SHALL be shown as its source text. SVG and HTML files SHALL stay downloads.
 
 #### Scenario: Look at an exported table
 
 - **WHEN** a member opens `budget.csv`, stored with a spreadsheet type by the computer that uploaded it
-- **THEN** its lines are shown as text
+- **THEN** its lines are shown as the rows of a table, and **Source** shows them as text
+
+#### Scenario: A file that only ends in .csv
+
+- **WHEN** a member opens `diary.csv`, whose lines hold no separated values
+- **THEN** its source text is shown
 
 #### Scenario: Markup in a text file
 
@@ -68,14 +73,34 @@ When the browser cannot decode a recording, Files SHALL say that this browser ca
 - **WHEN** a member opens `birthday.avi` in a browser that cannot decode it
 - **THEN** the viewer says so, offers Download and does not suggest trying again
 
-### Requirement: Show a whole PDF or offer it
+### Requirement: Read a PDF in place
 
-Files SHALL frame a PDF only where the browser shows all its pages, and offer the download elsewhere.
+Files SHALL draw every page of a PDF of up to 64 MB for a signed-in member, on the web and in Hub, with the page number, zoom and text that can be selected and read aloud. Nothing in the PDF SHALL run, cause a request or open a file. A link SHALL say where it leads before it opens, and only web, mail and telephone addresses SHALL open. The window SHALL stay usable while a PDF is read.
 
-#### Scenario: Two pages on a phone
+#### Scenario: Three pages on a phone
 
-- **WHEN** a member opens a PDF of two pages in a phone's browser
-- **THEN** both pages can be read, or the viewer offers the download instead of half a document
+- **WHEN** a member opens a PDF of three pages on a phone
+- **THEN** each page fits the width of the screen, all three can be reached, and the page number is shown
+
+#### Scenario: A harmful PDF
+
+- **WHEN** a member opens a PDF with a script that runs on opening, a link that starts a program and a link to a website
+- **THEN** no script runs, nothing is requested, and only the link to the website can be used
+
+#### Scenario: A protected or damaged PDF
+
+- **WHEN** a member opens a PDF that needs a password, or a damaged one
+- **THEN** Files says which of the two it is and offers Download
+
+#### Scenario: A PDF that keeps the reader busy
+
+- **WHEN** a PDF takes longer than 20 seconds to open or to draw one page
+- **THEN** Files stops reading it, says so and offers Download, and the window could be used all the time
+
+#### Scenario: A PDF the member lost access to
+
+- **WHEN** a member presses Space on a PDF that is no longer shared with them
+- **THEN** the content route answers `404` `urn:stube:problem:not-found` and nothing of the PDF is shown
 
 ### Requirement: Open files with the device's viewer in Hub
 
@@ -118,7 +143,7 @@ Files SHALL give a member who can view a DOCX, ODT, XLSX, ODS, PPTX or ODP file 
 #### Scenario: Check a number in a spreadsheet
 
 - **WHEN** a member opens `Budget.xlsx` with two sheets
-- **THEN** each sheet is shown under its name as a table of its stored values
+- **THEN** each sheet is shown under its name as a table of its stored values, and a hidden sheet is not shown
 
 #### Scenario: An assistant reads the same letter
 

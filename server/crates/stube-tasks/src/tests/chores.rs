@@ -1,8 +1,8 @@
 use super::*;
-use crate::chores::{Chores, list};
+use crate::{Store, chores::list};
 use stube_sdk::PageRequest;
 
-async fn member(db: &TestDb, scope: &TxScope, role: &str) -> Uuid {
+pub(super) async fn member(db: &TestDb, scope: &TxScope, role: &str) -> Uuid {
     let id = Uuid::now_v7();
     let mut tx = db.db().instance_tx().await.unwrap();
     sqlx::query("INSERT INTO core.accounts(id,kind,username,display_name,created_at) VALUES ($1,'person',$2,'Test',now())")
@@ -11,6 +11,12 @@ async fn member(db: &TestDb, scope: &TxScope, role: &str) -> Uuid {
  .bind(scope.household()).bind(id).bind(role).execute(tx.conn()).await.unwrap();
     tx.commit().await.unwrap();
     id
+}
+
+/// Makes the private lists, which holds back every change of members until it is committed.
+async fn visit(ctx: &ModuleCtx, who: &Principal) {
+    let store = Store::open(ctx, who).await.unwrap();
+    store.into_transaction().commit().await.unwrap();
 }
 
 pub(super) async fn bins(ctx: &ModuleCtx, scope: &TxScope, id: Uuid) -> GlobalId {
@@ -120,17 +126,19 @@ async fn chore_export_hides_ineligible_assignee() {
 async fn assign_current_editor_only() {
     let (db, a, b) = fixture().await;
     let ctx = context(&db);
-    let alex = shopper(&a, Role::Member);
+    let alex = AccountId::from_uuid(member(&db, &a, "member").await).unwrap();
+    let alex = shopper(&a, Role::Member).with_account_id(alex);
     let sam = member(&db, &a, "member").await;
-    let mut service = Chores::open(&ctx, &alex).await.unwrap();
-    for id in [
+    let others = [
         member(&db, &a, "guest").await,
         member(&db, &b, "member").await,
         Uuid::now_v7(),
-    ] {
+    ];
+    let mut service = Store::open(&ctx, &alex).await.unwrap();
+    for id in others {
         assert_eq!(
             service
-                .add(&ctx, "Bins", "2026-12-29", id)
+                .add_chore(&ctx, "Bins", "2026-12-29", id)
                 .await
                 .unwrap_err()
                 .status()
@@ -143,10 +151,10 @@ async fn assign_current_editor_only() {
         ("Bins", "2026-02-29"),
         ("Bins", "0000-01-01"),
     ] {
-        assert!(service.add(&ctx, title, date, sam).await.is_err());
+        assert!(service.add_chore(&ctx, title, date, sam).await.is_err());
     }
     let chore = service
-        .add(&ctx, " Bins ", "2026-12-29", sam)
+        .add_chore(&ctx, " Bins ", "2026-12-29", sam)
         .await
         .unwrap();
     service.into_transaction().commit().await.unwrap();
@@ -168,7 +176,7 @@ async fn guest_cannot_read_or_assign() {
     let guest = shopper(&a, Role::Guest);
     bins(&ctx, &a, Uuid::now_v7()).await;
     assert_eq!(
-        Chores::open(&ctx, &guest)
+        Store::open(&ctx, &guest)
             .await
             .err()
             .unwrap()
@@ -193,9 +201,9 @@ async fn complete_once_across_new_year() {
     let sam = member(&db, &a, "member").await;
     let key = bins(&ctx, &a, sam).await.uuid();
     let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
-    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    let mut service = Store::open(&ctx, &caller).await.unwrap();
     let updated = service
-        .complete(&ctx, key, "2026-12-29", false)
+        .complete_chore(&ctx, key, "2026-12-29", false)
         .await
         .unwrap();
     assert_eq!(updated.due_on, "2027-01-05");
@@ -217,26 +225,30 @@ async fn stale_completion_conflicts() {
     let sam = member(&db, &a, "member").await;
     let key = bins(&ctx, &a, sam).await.uuid();
     let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
-    let mut first = Chores::open(&ctx, &caller).await.unwrap();
-    let mut second = Chores::open(&ctx, &caller).await.unwrap();
+    visit(&ctx, &caller).await;
+    let mut first = Store::open(&ctx, &caller).await.unwrap();
+    let mut second = Store::open(&ctx, &caller).await.unwrap();
     first
-        .complete(&ctx, key, "2026-12-29", false)
+        .complete_chore(&ctx, key, "2026-12-29", false)
         .await
         .unwrap();
     first.into_transaction().commit().await.unwrap();
     assert_eq!(
         second
-            .complete(&ctx, key, "2026-12-29", false)
+            .complete_chore(&ctx, key, "2026-12-29", false)
             .await
             .unwrap_err()
             .status()
             .as_u16(),
         409
     );
-    let last = second.add(&ctx, "Last", "9999-12-31", sam).await.unwrap();
+    let last = second
+        .add_chore(&ctx, "Last", "9999-12-31", sam)
+        .await
+        .unwrap();
     assert_eq!(
         second
-            .complete(&ctx, last.id, &last.due_on, false)
+            .complete_chore(&ctx, last.id, &last.due_on, false)
             .await
             .unwrap_err()
             .status()
@@ -269,10 +281,10 @@ async fn take_over_unassigned() {
             .assignee,
         None
     );
-    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    let mut service = Store::open(&ctx, &caller).await.unwrap();
     assert_eq!(
         service
-            .complete(&ctx, key, "2026-12-29", false)
+            .complete_chore(&ctx, key, "2026-12-29", false)
             .await
             .unwrap_err()
             .status()
@@ -280,7 +292,7 @@ async fn take_over_unassigned() {
         409
     );
     let next = service
-        .complete(&ctx, key, "2026-12-29", true)
+        .complete_chore(&ctx, key, "2026-12-29", true)
         .await
         .unwrap();
     assert_eq!(next.assignee.unwrap().uuid(), alex);
@@ -293,7 +305,7 @@ async fn guest_and_foreign_completion_denied() {
     let ctx = context(&db);
     let key = bins(&ctx, &a, member(&db, &a, "owner").await).await.uuid();
     assert_eq!(
-        Chores::open(&ctx, &shopper(&a, Role::Guest))
+        Store::open(&ctx, &shopper(&a, Role::Guest))
             .await
             .err()
             .unwrap()
@@ -302,7 +314,7 @@ async fn guest_and_foreign_completion_denied() {
         403
     );
     let other = member(&db, &b, "member").await;
-    let mut service = Chores::open(
+    let mut service = Store::open(
         &ctx,
         &shopper(&b, Role::Member).with_account_id(AccountId::from_uuid(other).unwrap()),
     )
@@ -310,7 +322,7 @@ async fn guest_and_foreign_completion_denied() {
     .unwrap();
     assert_eq!(
         service
-            .complete(&ctx, key, "2026-12-29", false)
+            .complete_chore(&ctx, key, "2026-12-29", false)
             .await
             .unwrap_err()
             .status()
@@ -327,7 +339,8 @@ async fn demoted_caller_cannot_complete_after_open() {
     let alex = member(&db, &a, "member").await;
     let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
     let key = bins(&ctx, &a, sam).await.uuid();
-    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    visit(&ctx, &caller).await;
+    let mut service = Store::open(&ctx, &caller).await.unwrap();
     let mut tx = db.db().instance_tx().await.unwrap();
     sqlx::query("UPDATE core.memberships SET role='guest' WHERE account_id=$1 AND household_id=$2")
         .bind(alex)
@@ -339,7 +352,7 @@ async fn demoted_caller_cannot_complete_after_open() {
     for id in [key, Uuid::now_v7()] {
         assert_eq!(
             service
-                .complete(&ctx, id, "2026-12-29", false)
+                .complete_chore(&ctx, id, "2026-12-29", false)
                 .await
                 .unwrap_err()
                 .status()
@@ -367,7 +380,8 @@ async fn demoted_caller_cannot_edit_after_open() {
     let alex = member(&db, &a, "member").await;
     let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
     let key = bins(&ctx, &a, sam).await.uuid();
-    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    visit(&ctx, &caller).await;
+    let mut service = Store::open(&ctx, &caller).await.unwrap();
     let mut tx = db.db().instance_tx().await.unwrap();
     sqlx::query("UPDATE core.memberships SET role='guest' WHERE account_id=$1 AND household_id=$2")
         .bind(alex)
@@ -380,7 +394,7 @@ async fn demoted_caller_cannot_edit_after_open() {
     for id in [key, Uuid::now_v7()] {
         assert_eq!(
             service
-                .edit(&ctx, id, "Glass", "2026-12-22", assignee, 0)
+                .edit_chore(&ctx, id, "Glass", "2026-12-22", assignee, 0)
                 .await
                 .unwrap_err()
                 .status()
@@ -421,16 +435,16 @@ async fn demoted_caller_cannot_delete_or_restore_a_chore_after_open() {
     let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
     let kept = bins(&ctx, &a, sam).await.uuid();
     let gone = bins(&ctx, &a, sam).await.uuid();
-    let mut service = Chores::open(&ctx, &other).await.unwrap();
-    let deletion = serde_json::json!(service.delete(&ctx, gone, 0).await.unwrap());
+    let mut service = Store::open(&ctx, &other).await.unwrap();
+    let deletion = serde_json::json!(service.delete_chore(&ctx, gone, 0).await.unwrap());
     let deletion = deletion["deletion_id"].as_str().unwrap().parse().unwrap();
     service.into_transaction().commit().await.unwrap();
-    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    let mut service = Store::open(&ctx, &caller).await.unwrap();
     demote(&db, &a, alex).await;
     for id in [kept, Uuid::now_v7()] {
         assert_eq!(
             service
-                .delete(&ctx, id, 0)
+                .delete_chore(&ctx, id, 0)
                 .await
                 .unwrap_err()
                 .status()

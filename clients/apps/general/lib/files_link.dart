@@ -181,6 +181,31 @@ String? musicObjectPath(String id) {
   return kind == null ? null : '/$kind/$id';
 }
 
+final RegExp _contactId = RegExp(
+  r'^stube:contacts:card:'
+  r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+
+/// The path inside Contacts of a contact id, or null for anything else.
+String? contactPath(String id) =>
+    _contactId.hasMatch(id) ? '/contact/$id' : null;
+
+final RegExp _eventId = RegExp(
+  r'^stube:calendar:event:'
+  r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$',
+);
+
+/// The path inside Calendar of an event id, on the day that [deepLink] names, or null for
+/// anything else.
+String? eventPath(String id, String deepLink) {
+  final event = _eventId.firstMatch(id)?.group(1);
+  if (event == null) return null;
+  final day = RegExp(r'\?day=(\d{4}-\d\d-\d\d)$')
+      .firstMatch(deepLink)
+      ?.group(1);
+  return '/event/$event${day == null ? '' : '?day=$day'}';
+}
+
 final RegExp _photosId = RegExp(
   r'^stube:photos:(album|asset):'
   r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',

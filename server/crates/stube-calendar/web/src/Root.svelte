@@ -6,37 +6,71 @@
     Checkbox,
     Dialog,
     IconButton,
+    itemMenu,
+    listMembers,
+    sharesWithMe,
     MenuButton,
     ProblemView,
+    RadioGroup,
     Spinner,
+    type Point,
   } from "@stube/ui";
   import {
     asked,
     calendars,
+    colours,
     FORM,
-    names,
+    linked,
+    lost,
+    ofOther,
+    ownerless,
+    path as eventPath,
     read,
     request,
     signedOut,
+    withPeople,
     type Calendar,
+    type Link,
     type Opened,
+    type Outcome,
   } from "./api.ts";
   import Day from "./Day.svelte";
+  import DeleteCalendar from "./DeleteCalendar.svelte";
+  import Deleted from "./Deleted.svelte";
+  import Details from "./Details.svelte";
   import EventForm from "./EventForm.svelte";
+  import Hours from "./Hours.svelte";
   import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
+  import {
+    calendarActions,
+    ITEMS,
+    keyOf,
+    type CalendarSteps,
+  } from "./item-actions.ts";
+  import ItemMenus from "./ItemMenus.svelte";
   import Month from "./Month.svelte";
   import {
     addDays,
     addMonths,
     byDay,
     dateFormat,
+    lastDay,
+    rangeFormat,
     today as todayIn,
+    week,
+    weekday,
+    weekend,
     weeks,
     weekStart,
     type Occurrence,
   } from "./month.ts";
+  import LeaveCalendar from "./LeaveCalendar.svelte";
+  import Naming from "./Naming.svelte";
   import { save } from "./save.ts";
+  import ShareCalendar from "./ShareCalendar.svelte";
+  import TakeOver from "./TakeOver.svelte";
+  import { lastView, keepView, VIEWS, type View } from "./view.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -46,37 +80,84 @@
   let zone = $state(deviceZone());
   let today = $state(todayIn(deviceZone()));
   let selected = $state(todayIn(deviceZone()));
+  // svelte-ignore state_referenced_locally
+  let view = $state<View>(lastView(ctx.session) ?? "week");
+  let width = $state(0);
+  /** No room for a line of buttons. Its scrollbar does not count, or it could flicker. */
+  const narrow = $derived(width > 0 && width < 560);
+  /** The days that are shown. */
+  const days = $derived(
+    view === "day"
+      ? [selected]
+      : view === "month"
+        ? weeks(selected, firstDay).flat()
+        : week(selected, firstDay).filter(
+            (day) => view === "week" || !weekend(locale).includes(weekday(day)),
+          ),
+  );
   const name = $derived(
-    dateFormat(locale, { month: "long", year: "numeric" })(selected),
+    view === "day"
+      ? dateFormat(locale, { dateStyle: "full" })(selected)
+      : view === "month"
+        ? dateFormat(locale, { month: "long", year: "numeric" })(selected)
+        : rangeFormat(locale)(days[0] ?? selected, days.at(-1) ?? selected),
   );
 
   /** The calendars that this person can use. */
-  let places = $state.raw<Calendar[]>();
-  /** The kinds that they do not want to see now. */
-  let hidden = $state.raw<Calendar["kind"][]>([]);
-  const ownCalendar = $derived(
-    places?.find(({ kind }) => kind === "private")?.id,
-  );
+  let listed = $state.raw<Calendar[]>();
+  /** The people of the household, once a calendar is about more than this person. */
+  let names = $state.raw<ReadonlyMap<string, string>>(new Map());
+  /** The shares that name this person, by calendar. */
+  let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
+  const places = $derived(listed?.map((one) => withPeople(one, names, shares)));
+  const writable = $derived(places?.some(({ can_change }) => can_change));
+  /** A guest has no part in the household, and adds no calendar. */
+  const member = $derived(places?.some(({ kind }) => kind === "shared"));
+  /** The IDs of those that they do not want to see now. */
+  let hidden = $state.raw<string[]>([]);
   /** What the server found, and the days in view. */
   let found = $state.raw<{ items: Occurrence[]; from: string; to: string }>();
   const events = $derived.by(() => {
     if (!found) return undefined;
-    const not = places?.filter(({ kind }) => hidden.includes(kind)) ?? [];
-    const shown = found.items.filter(
-      (item) => !not.some(({ id }) => id === item.calendar),
-    );
+    const shown = found.items.filter((item) => !hidden.includes(item.calendar));
     return byDay(shown, found.from, found.to);
   });
-  /** The first day in view that `events` is about. */
+  /** The first and last day that `events` is about. */
   let loaded = $state<string>();
+  const range = $derived(`${days[0] ?? ""} ${days.at(-1) ?? ""}`);
   let incomplete = $state(false);
   let problem = $state.raw<ProblemError>();
   /** The form is open, for a new event or for this one, or the import of a file. */
-  let form = $state.raw<{ opened?: Opened; importing?: boolean }>();
+  let form = $state.raw<{
+    opened?: Opened;
+    /** When a new event starts, if they pointed at a time. */
+    start?: string | undefined;
+    importing?: boolean;
+  }>();
+  /** The calendar of the open event, when they can only see it. */
+  const readOnly = $derived(
+    places?.find(
+      ({ id, can_change }) => !can_change && id === form?.opened?.calendar,
+    ),
+  );
   /** Asked again after a wait, in which it may have opened. */
   const isOpen = () => form !== undefined;
   /** A repeating event that was chosen: one day of it, or all? */
   let choosing = $state.raw<Occurrence>();
+  /** The day whose events are listed, when not all fit on its hours. */
+  let listing = $state<string>();
+  /** A calendar gets a name: a new one, or this one. */
+  let naming = $state.raw<{ calendar?: Calendar }>();
+  /** The calendar that they are asked about before it is deleted. */
+  let deleting = $state.raw<Calendar>();
+  /** The calendar that they are asked about before they leave it. */
+  let quitting = $state.raw<Calendar>();
+  /** The calendar without an owner that this person is asked about. */
+  let taking = $state.raw<Calendar>();
+  /** The calendar whose people are open. */
+  let sharing = $state.raw<Calendar>();
+  /** The list of deleted calendars is open. */
+  let restoring = $state(false);
   let opening = $state(false);
   /** A background load found that the sign-in ended while the form is open. */
   let out = $state(false);
@@ -84,28 +165,43 @@
   let home = "/";
   let root = $state<HTMLElement>();
   let notice = $state<string>();
+  /** An event that a link names, until its day is known. */
+  let link = $state.raw<Link>();
+  /** The key of the event that the link led to. */
+  let chosen = $state<string>();
   let generation = 0;
 
   /** Everything that a person without access must not see any more. */
   function clear() {
     generation++;
     if (form) void leaveForm();
-    places = undefined;
+    listed = undefined;
+    names = new Map();
+    shares = new Map();
     hidden = [];
     found = undefined;
     loaded = undefined;
     incomplete = false;
     form = undefined;
     choosing = undefined;
+    listing = undefined;
+    naming = undefined;
+    deleting = undefined;
+    sharing = undefined;
+    quitting = undefined;
+    taking = undefined;
+    restoring = false;
     opening = false;
     notice = undefined;
+    link = undefined;
+    chosen = undefined;
   }
 
   async function load(from: string, to: string) {
     const items: Occurrence[] = [];
     let missing = false;
     let cursor: string | null = null;
-    // Six weeks with more days than this are not readable anyway.
+    // More than this is not readable anyway, also in six weeks.
     for (let page = 0; page < 20; page++) {
       const query = new URLSearchParams({
         from,
@@ -132,10 +228,111 @@
     };
   }
 
-  /** Loads the month of the chosen day. What was loaded before stays until the answer. */
+  /**
+   * The day in this time zone on which a linked event is. The link has the day by the clocks of
+   * the event, which can be one day off.
+   */
+  async function locate({ id, day }: Link) {
+    if (day) {
+      const near = await load(addDays(day, -1), addDays(day, 2));
+      const rows = near.found.items.filter((item) => item.id === id);
+      const on = (row: Occurrence) => {
+        const first = row.start.slice(0, 10);
+        const last = lastDay(row);
+        return day < first ? first : day > last ? last : day;
+      };
+      const row = rows.find((row) => on(row) === day) ?? rows[0];
+      if (row) return { row, day: on(row) };
+    }
+    try {
+      const answer = await request(ctx, eventPath({ id }));
+      const { event } = (await answer.json()) as Pick<Opened, "event">;
+      const start = event?.start.date ?? event?.start.date_time?.slice(0, 10);
+      if (!day && start) return await locate({ id, day: start });
+      return { day, notice: "This event is not on that day any more." };
+    } catch (error) {
+      if (!(error instanceof ProblemError && error.status === 404)) throw error;
+      return { day, notice: "This event is not in the calendar any more." };
+    }
+  }
+
+  /**
+   * The day of a link, in the view that they used last. A work week leaves out the weekend, so
+   * a link there shows the whole week. It is not kept, as they did not choose it.
+   */
+  function visit(day: string) {
+    const last = lastView(ctx.session) ?? view;
+    const left = last === "work" && weekend(locale).includes(weekday(day));
+    view = left ? "week" : last;
+    selected = day;
+  }
+
+  /** Marks the event of a link and brings it into view. */
+  async function mark(row: Occurrence, day: string) {
+    chosen = keyOf(row);
+    hidden = hidden.filter((calendar) => calendar !== row.calendar);
+    await tick();
+    const shown = () =>
+      root?.querySelector<HTMLElement>('[data-event][aria-current="true"]');
+    if (!shown()) {
+      // It is one of those behind "+3".
+      listing = day;
+      await tick();
+    }
+    const target = shown();
+    // In the hours the middle, or the start of an event that is longer than what fits.
+    const hours = target?.closest("[data-hours]") && target.closest(".hours");
+    if (target && hours) {
+      const long = target.offsetHeight > hours.clientHeight / 2;
+      target.scrollIntoView({ block: long ? "start" : "center" });
+    }
+    target?.focus({ preventScroll: Boolean(hours) });
+  }
+
+  /** The link stands for the day no longer, so the address does not say it. */
+  function unlink() {
+    link = undefined;
+    chosen = undefined;
+    if (linked(ctx.route)) ctx.navigate("/", { replace: true });
+  }
+
+  /** Without names the page says that there are other people, and how many. */
+  async function learnNames() {
+    const { accountId } = ctx.session;
+    const ids = (listed ?? []).flatMap(({ owner, people = [] }) =>
+      owner ? [owner, ...people] : people,
+    );
+    if (ids.every((id) => id === accountId || names.has(id))) return;
+    try {
+      const all = await listMembers(ctx.api, ctx.signal);
+      if (isListed())
+        names = new Map(all.map(({ id, display_name }) => [id, display_name]));
+    } catch {
+      // The next refresh asks again.
+    }
+  }
+
+  /** Asked again after a wait, in which the page may have been cleared. */
+  const isListed = () => listed !== undefined;
+  /** Until the answer, leaving a calendar is not offered. */
+  async function learnShares() {
+    if (!listed?.some(({ kind, mine }) => kind === "added" && !mine)) return;
+    try {
+      const all = await sharesWithMe(ctx.api, ctx.signal);
+      // Not after the page was cleared.
+      if (!isListed()) return;
+      const mine = all.filter(({ subject }) => subject === ctx.session.accountId);
+      shares = new Map(mine.map(({ id, object }) => [object.id, id]));
+    } catch {
+      // The next refresh asks again.
+    }
+  }
+
+  /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
-    if (form || ctx.signal.aborted) return;
+    const asking = naming ?? deleting ?? sharing ?? quitting ?? taking ?? restoring;
+    if (form || asking || ctx.signal.aborted) return;
     const now = deviceZone();
     if (now !== zone) {
       zone = now;
@@ -143,30 +340,42 @@
     }
     today = todayIn(zone);
     const current = ++generation;
-    const view = weeks(selected, firstDay).flat();
-    const from = view[0] ?? selected;
-    if (from !== loaded) found = undefined;
     problem = undefined;
     notice = undefined;
+    const followed = link;
     try {
+      const target = followed && (await locate(followed));
+      if (current !== generation) return;
+      if (target) visit(target.day ?? selected);
+      const wanted = range;
+      const from = days[0] ?? selected;
+      if (wanted !== loaded) found = undefined;
       const [mine, answer] = await Promise.all([
         calendars(ctx),
-        load(from, addDays(view.at(-1) ?? from, 1)),
+        load(from, addDays(days.at(-1) ?? from, 1)),
       ]);
       if (current !== generation) return;
-      places = mine;
+      listed = mine;
+      void learnNames();
+      void learnShares();
       found = answer.found;
-      loaded = from;
+      loaded = wanted;
       incomplete = answer.missing;
+      if (!target) return;
+      link = undefined;
+      notice = target.notice;
+      if (target.row) await mark(target.row, target.day);
     } catch (error) {
       if (current !== generation) return;
       const status = error instanceof ProblemError ? error.status : 0;
-      // What was typed outlives a lost connection. The month loads again afterwards.
+      // What was typed outlives a lost connection. The days load again afterwards.
       if (isOpen() && (signedOut(error) || ![403, 404].includes(status))) {
         out = signedOut(error);
         return;
       }
       clear();
+      // Refresh tries the link again.
+      link = followed;
       problem =
         error instanceof ProblemError
           ? error
@@ -190,7 +399,80 @@
       });
   }
 
+  async function named(saved?: Calendar, denied?: ProblemError) {
+    const { calendar } = naming ?? {};
+    naming = undefined;
+    if (denied && !(calendar && denied.status === 404)) {
+      clear();
+      refuse(denied);
+      return;
+    }
+    if (!saved && !denied) return;
+    await refresh();
+    if (problem) return;
+    if (saved) ctx.toast(calendar ? "Calendar changed" : "Calendar added");
+    else if (calendar) notice = `“${calendar.name}” is not there any more.`;
+  }
+
+  async function deleted(result: Outcome, denied?: ProblemError) {
+    deleting = undefined;
+    if (denied) {
+      clear();
+      refuse(denied);
+    } else if (result === "done") {
+      await refresh();
+      if (!problem) ctx.toast("Calendar deleted");
+    }
+  }
+
+  async function left(result: Outcome, denied?: ProblemError) {
+    quitting = undefined;
+    if (denied) {
+      clear();
+      refuse(denied);
+    } else if (result === "done") {
+      await refresh();
+      if (!problem) ctx.toast("You left the calendar");
+    }
+  }
+
+  async function taken(result: Outcome, denied?: ProblemError) {
+    const { name = "" } = taking ?? {};
+    taking = undefined;
+    // Also when it was not done: whoever was faster shows in the list.
+    await refresh();
+    if (problem) return;
+    if (result === "done") ctx.toast("The calendar is yours now");
+    else if (denied)
+      notice =
+        denied.status === 404
+          ? `“${name}” is not there any more.`
+          : `You cannot take over “${name}” now.`;
+  }
+
+  async function restored(calendar?: Calendar, denied?: ProblemError) {
+    restoring = false;
+    if (denied) {
+      clear();
+      refuse(denied);
+    } else if (calendar) {
+      hidden = hidden.filter((other) => other !== calendar.id);
+      await refresh();
+      if (!problem) ctx.toast("Calendar restored");
+    }
+  }
+
   let saving = $state(false);
+  const steps: CalendarSteps = $derived({
+    saving,
+    share: (calendar: Calendar) => (sharing = calendar),
+    hide: ({ id }: Calendar) => (hidden = [...hidden, id]),
+    leave: (calendar: Calendar) => (quitting = calendar),
+    takeOver: (calendar: Calendar) => (taking = calendar),
+    rename: (calendar: Calendar) => (naming = { calendar }),
+    save: (calendar: Calendar) => void saveFile(calendar),
+    remove: (calendar: Calendar) => (deleting = calendar),
+  });
   async function saveFile(place: Calendar) {
     saving = true;
     await save(ctx, place);
@@ -198,25 +480,65 @@
   }
 
   function choose(day: string) {
-    const moved = day.slice(0, 7) !== selected.slice(0, 7);
+    const before = range;
     selected = day;
-    if (moved) void refresh();
+    unlink();
+    if (range !== before) void refresh();
+  }
+
+  function show(as: View) {
+    const before = range;
+    view = as;
+    keepView(ctx.session, as);
+    if (range !== before) void refresh();
+  }
+
+  const unit = $derived(view === "work" ? "week" : view);
+  const step = (by: 1 | -1) =>
+    view === "month"
+      ? addMonths(selected, by)
+      : addDays(selected, view === "day" ? by : 7 * by);
+
+  /** Shows a day of a week alone. Its button is gone then. */
+  async function enter(day: string) {
+    if (day !== selected) unlink();
+    selected = day;
+    show("day");
+    await tick();
+    root?.querySelector<HTMLElement>('[role="region"]')?.focus();
+  }
+
+  function pick(event: Occurrence) {
+    listing = undefined;
+    // Too many days to name one, or only one there is.
+    if (event.repeats && !event.too_often && event.recurrence_id)
+      choosing = event;
+    else void open(event, event.too_often);
   }
 
   async function open(row: Occurrence, whole: boolean) {
     choosing = undefined;
+    listing = undefined;
+    const opened = await look(row, whole);
+    if (opened) openForm({ opened });
+  }
+
+  /** Reads an event. None when it cannot be opened, which the page then says. */
+  async function look(row: Occurrence, whole: boolean) {
     notice = undefined;
     const current = ++generation;
     opening = true;
     try {
       const opened = await read(ctx, asked(row, whole));
-      if (current === generation) openForm({ opened });
+      if (current === generation) return opened;
     } catch (error) {
       if (current !== generation) return;
+      // What is said about it is on the page.
+      listing = undefined;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem && [401, 403].includes(problem.status)) {
         clear();
-        show(problem);
+        refuse(problem);
       } else if (problem?.status === 404) {
         await refresh();
         notice = gone(asked(row, whole));
@@ -227,6 +549,58 @@
     } finally {
       opening = false;
     }
+    return undefined;
+  }
+
+  let menus = $state<{ ask: (item: Element, at: Point) => boolean }>();
+  let inList = $state<{ ask: (item: Element, at: Point) => boolean }>();
+  const askMenu = (item: Element, at: Point) => menus?.ask(item, at) ?? false;
+  const askListed = (item: Element, at: Point) => inList?.ask(item, at) ?? false;
+  const menuProps = $derived({
+    ctx,
+    places: places ?? [],
+    events,
+    calendar: steps,
+    add: (day: string, start?: string) => {
+      selected = day;
+      openForm({ start });
+    },
+    open: (event: Occurrence, whole: boolean) => void open(event, whole),
+    read: look,
+    done: acted,
+  });
+  /** A menu moved or deleted an event, or found that it cannot. */
+  async function acted(
+    result: "moved" | "deleted" | "gone" | "changed",
+    opened: Opened,
+    denied?: ProblemError,
+    to?: Calendar,
+  ) {
+    if (denied) {
+      const from = places?.find(({ id }) => id === opened.calendar);
+      const one = await lost(ctx, from, to);
+      if (one) {
+        await refresh();
+        if (!problem)
+          notice = `You cannot change events in ${one.name} any more, so nothing was done.`;
+        return;
+      }
+      clear();
+      refuse(denied);
+      return;
+    }
+    // What a person just put somewhere is never hidden from them.
+    if (result === "moved") hidden = [];
+    await refresh();
+    if (problem) return;
+    if (result === "gone" || result === "changed") listing = undefined;
+    if (result === "gone") notice = gone(opened);
+    else if (result === "changed")
+      notice = `“${opened.title}” was changed meanwhile. Look at it and try again.`;
+    else ctx.toast(`Event ${result}`);
+    await tick();
+    const place = root?.getRootNode() as Document | ShadowRoot | undefined;
+    if (!root?.contains(place?.activeElement ?? null)) focusOn(opened);
   }
 
   function openForm(what: NonNullable<typeof form>) {
@@ -248,7 +622,7 @@
     ctx.navigate(home, { replace: true });
   }
 
-  const show = (denied: ProblemError) => (problem = denied);
+  const refuse = (denied: ProblemError) => (problem = denied);
   const gone = ({ title, recurrence }: Pick<Opened, "title" | "recurrence">) =>
     recurrence === null
       ? `“${title}” is not in the calendar any more.`
@@ -265,9 +639,14 @@
           (row) => named(row) === `${opened.id} ${opened.recurrence ?? ""}`,
         ) ??
         rows.find((row) => named(row).startsWith(opened.id + " ")) ??
-        root?.querySelector<HTMLElement>('[role="gridcell"] [tabindex="0"]'))
+        root?.querySelector<HTMLElement>(
+          '[role="gridcell"] [tabindex="0"], [data-day][tabindex="0"]',
+        ) ??
+        root?.querySelector<HTMLElement>('[role="region"]'))
       : root?.querySelector<HTMLElement>(
-          importing ? "[data-import] button" : "[data-new] button",
+          importing
+            ? "[data-import] button, [data-more] button"
+            : "[data-new] button",
         );
     target?.focus();
   }
@@ -276,7 +655,7 @@
     const { opened, importing } = form ?? {};
     if (about instanceof ProblemError) {
       clear();
-      show(about);
+      refuse(about);
       return;
     }
     if (about) selected = about;
@@ -309,11 +688,27 @@
       problem = undefined;
     }
     ctx.signal.addEventListener("abort", end);
+    // The first time. In a narrow window a week has no room for titles.
+    if (!lastView(ctx.session) && (root?.offsetWidth ?? 0) < 560) view = "day";
     // A form that was open before a reload is empty now.
     if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
-    const offRoute = ctx.onRouteChange(({ path }) => {
+    link = linked(ctx.route);
+    let address = ctx.route.path + "?" + ctx.route.query.toString();
+    const offRoute = ctx.onRouteChange((route) => {
+      const { path, query } = route;
       // Forward leads to a form that is closed.
       if (path === FORM && !form) void leaveForm();
+      const next = path === FORM ? address : path + "?" + query.toString();
+      // Back from the form of an event leads to the link, which was followed already.
+      if (next === address) return;
+      address = next;
+      chosen = undefined;
+      link = linked(route);
+      if (!link) return;
+      listing = undefined;
+      // The form asks before it lets go of what was typed. Then this is behind it.
+      if (form) home = next;
+      void refresh();
     });
     void refresh();
     return () => {
@@ -330,18 +725,104 @@
     if (!document.hidden) void refresh();
   }}
 />
-<section bind:this={root} aria-label="Calendar">
+{#snippet rows(day: string)}
+  <Day
+    {day}
+    {locale}
+    {zone}
+    {incomplete}
+    places={places ?? []}
+    hiding={hidden.length > 0}
+    {chosen}
+    events={events?.get(day) ?? []}
+    open={pick}
+  />
+{/snippet}
+{#snippet add()}
+  <span data-new>
+    <Button
+      variant="primary"
+      disabled={!writable}
+      onclick={() => {
+        openForm({});
+      }}
+    >
+      New event
+    </Button>
+  </span>
+{/snippet}
+
+{#snippet more()}
+  <span data-more>
+    <MenuButton
+      label="More actions"
+      icon="more"
+      items={[
+        ...(narrow
+          ? [
+              {
+                id: "import",
+                label: "Import",
+                disabled: !writable,
+                onselect: () => {
+                  openForm({ importing: true });
+                },
+              },
+              {
+                id: "refresh",
+                label: "Refresh",
+                onselect: () => void refresh(),
+              },
+            ]
+          : []),
+        {
+          id: "connect",
+          label: "Connect a phone",
+          onselect: connectPhone,
+        },
+        ...(places ?? [])
+          .filter(({ kind }) => kind !== "added")
+          .map((place) => ({
+            id: place.id,
+            label: `Save ${place.name} as a file`,
+            disabled: saving,
+            onselect: () => void saveFile(place),
+          })),
+        ...(member
+          ? [
+              {
+                id: "deleted",
+                label: "Deleted calendars",
+                onselect: () => (restoring = true),
+              },
+            ]
+          : []),
+      ]}
+    />
+  </span>
+{/snippet}
+
+<section bind:this={root} bind:offsetWidth={width} aria-label="Calendar">
   {#if form?.importing}
     <Import
       {ctx}
-      places={places ?? []}
+      places={(places ?? []).filter(({ can_change }) => can_change)}
       done={(result: Result, denied?: ProblemError) =>
         void closed(result, denied)}
+    />
+  {:else if form?.opened && readOnly}
+    <Details
+      {ctx}
+      opened={form.opened}
+      place={readOnly}
+      {zone}
+      done={() => void closed("closed")}
     />
   {:else if form}
     <EventForm
       {ctx}
       day={selected}
+      start={form.start}
       {zone}
       places={places ?? []}
       opened={form.opened}
@@ -350,14 +831,15 @@
         void closed(result, about)}
     />
   {:else}
-    <header>
+    <header class:narrow>
       <h2 aria-live="polite">{name}</h2>
+      {#if narrow && !problem}{@render more()}{/if}
       <div class="actions">
         <IconButton
           icon="chevron-left"
-          label="Previous month"
+          label={`Previous ${unit}`}
           onclick={() => {
-            choose(addMonths(selected, -1));
+            choose(step(-1));
           }}
         />
         <Button
@@ -370,56 +852,42 @@
         </Button>
         <IconButton
           icon="chevron-right"
-          label="Next month"
+          label={`Next ${unit}`}
           onclick={() => {
-            choose(addMonths(selected, 1));
+            choose(step(1));
           }}
         />
+        {#if narrow && !problem}{@render add()}{/if}
       </div>
       <div class="actions">
         {#if !problem}
-          <span data-import>
-            <Button
-              variant="quiet"
-              disabled={!places}
-              onclick={() => {
-                openForm({ importing: true });
-              }}
-            >
-              Import
-            </Button>
-          </span>
-        {/if}
-        <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
-        {#if !problem}
-          <MenuButton
-            label="More actions"
-            icon="more"
-            items={[
-              {
-                id: "connect",
-                label: "Connect a phone",
-                onselect: connectPhone,
-              },
-              ...(places ?? []).map((place) => ({
-                id: place.kind,
-                label: `Save ${names[place.kind]} as a file`,
-                disabled: saving,
-                onselect: () => void saveFile(place),
-              })),
-            ]}
+          <RadioGroup
+            legend="View"
+            variant="chips"
+            options={VIEWS}
+            value={view}
+            onchange={show}
           />
-          <span data-new>
-            <Button
-              variant="primary"
-              disabled={!places}
-              onclick={() => {
-                openForm({});
-              }}
-            >
-              New event
-            </Button>
-          </span>
+          {#if !narrow}
+            <span data-import>
+              <Button
+                variant="quiet"
+                disabled={!writable}
+                onclick={() => {
+                  openForm({ importing: true });
+                }}
+              >
+                Import
+              </Button>
+            </span>
+          {/if}
+        {/if}
+        {#if !narrow || problem}
+          <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
+        {/if}
+        {#if !narrow && !problem}
+          {@render more()}
+          {@render add()}
         {/if}
       </div>
     </header>
@@ -428,20 +896,48 @@
     {:else}
       <div class="about">
         {#if places && places.length > 1}
-          <div class="shown" role="group" aria-label="Calendars to show">
-            {#each places as { id, kind } (id)}
-              <Checkbox
-                label={names[kind]}
-                bind:checked={
-                  () => !hidden.includes(kind),
-                  (show) => {
-                    hidden = show
-                      ? hidden.filter((other) => other !== kind)
-                      : [...hidden, kind];
+          <div
+            class="shown"
+            role="group"
+            aria-label="Calendars to show"
+            use:itemMenu={{ items: ITEMS, ask: askMenu }}
+          >
+            {#each places as place (place.id)}
+              <span class="calendar" data-calendar={place.id}>
+                <span class="dot" style={colours(place)}></span>
+                <Checkbox
+                  label={place.name}
+                  bind:checked={
+                    () => !hidden.includes(place.id),
+                    (show) => {
+                      hidden = show
+                        ? hidden.filter((other) => other !== place.id)
+                        : [...hidden, place.id];
+                    }
                   }
-                }
-              />
+                />
+                {#if ofOther(place)}
+                  <span>
+                    {place.whose ? `from ${place.whose}` : "shared with you"}
+                  </span>
+                {:else if ownerless(place)}
+                  <span>its owner has left</span>
+                {/if}
+                {#if place.kind === "added"}
+                  <MenuButton
+                    label={`More for ${place.name}`}
+                    icon="more"
+                    size="sm"
+                    items={calendarActions(place, steps)}
+                  />
+                {/if}
+              </span>
             {/each}
+            {#if member}
+              <Button size="sm" variant="quiet" onclick={() => (naming = {})}>
+                New calendar
+              </Button>
+            {/if}
           </div>
         {/if}
         <p>Local time · {zone}</p>
@@ -450,44 +946,119 @@
       {#if incomplete}
         <p role="status">
           Some events are missing here. They need too much work or cannot be
-          read. Nothing in the calendar was changed.
+          read. {places && places.length > 1
+            ? "Hiding a calendar can help."
+            : ""} Nothing in the calendar was changed.
         </p>
       {/if}
-      <div class="view" aria-busy={!events}>
-        <Month
-          {selected}
-          {today}
-          {firstDay}
-          {locale}
-          {events}
-          {ownCalendar}
-          {choose}
-          label={name}
-        />
-        <div class="day">
-          <h3>{dateFormat(locale, { dateStyle: "full" })(selected)}</h3>
+      <div class="items" use:itemMenu={{ items: ITEMS, ask: askMenu }}>
+        {#if view !== "month"}
           {#if opening}<Spinner label="Opening event" />{/if}
-          {#if !events}
-            <Spinner label="Loading calendar" />
-          {:else}
-            <Day
-              day={selected}
+          {#if !events}<Spinner label="Loading calendar" />{/if}
+          <Hours
+            {days}
+            {selected}
+            {today}
+            {locale}
+            {zone}
+            {events}
+            {incomplete}
+            places={places ?? []}
+            {chosen}
+            {choose}
+            enter={(day: string) => void enter(day)}
+            open={pick}
+            list={(day: string) => (listing = day)}
+          />
+        {:else}
+          <div class="view" aria-busy={!events}>
+            <Month
+              {selected}
+              {today}
+              {firstDay}
               {locale}
-              {zone}
-              {ownCalendar}
-              hiding={hidden.length > 0}
-              events={events.get(selected) ?? []}
-              open={(event: Occurrence) => {
-                // Too many days to name one, or only one there is.
-                if (event.repeats && !event.too_often && event.recurrence_id)
-                  choosing = event;
-                else void open(event, event.too_often);
-              }}
+              {events}
+              {incomplete}
+              places={places ?? []}
+              {choose}
+              label={name}
             />
-          {/if}
-        </div>
+            <div class="day">
+              <h3>{dateFormat(locale, { dateStyle: "full" })(selected)}</h3>
+              {#if opening}<Spinner label="Opening event" />{/if}
+              {#if !events}
+                <Spinner label="Loading calendar" />
+              {:else}
+                {@render rows(selected)}
+              {/if}
+            </div>
+          </div>
+        {/if}
       </div>
+      <ItemMenus bind:this={menus} {...menuProps} />
     {/if}
+  {/if}
+  {#if naming}
+    <Naming
+      {ctx}
+      places={places ?? []}
+      calendar={naming.calendar}
+      done={(saved?: Calendar, denied?: ProblemError) =>
+        void named(saved, denied)}
+    />
+  {/if}
+  {#if deleting}
+    <DeleteCalendar {ctx} calendar={deleting} done={deleted} />
+  {/if}
+  {#if quitting?.share}
+    <LeaveCalendar
+      {ctx}
+      calendar={quitting}
+      share={quitting.share}
+      done={left}
+    />
+  {/if}
+  {#if taking}
+    <TakeOver {ctx} calendar={taking} done={taken} />
+  {/if}
+  {#if sharing}
+    <ShareCalendar
+      {ctx}
+      calendar={sharing}
+      done={() => {
+        sharing = undefined;
+        void refresh();
+      }}
+      onchange={() => void refresh()}
+    />
+  {/if}
+  {#if restoring}
+    <Deleted
+      {ctx}
+      done={(calendar?: Calendar, denied?: ProblemError) =>
+        void restored(calendar, denied)}
+    />
+  {/if}
+  {#if listing}
+    {@const day = listing}
+    <Dialog
+      bind:open={
+        () => true,
+        (open) => {
+          if (!open) listing = undefined;
+        }
+      }
+      title={dateFormat(locale, { dateStyle: "full" })(day)}
+    >
+      <div use:itemMenu={{ items: ITEMS, ask: askListed }}>
+        {@render rows(day)}
+      </div>
+      <!-- Under a dialog that is open, nothing else can be used: it has its own. -->
+      <ItemMenus bind:this={inList} {...menuProps} />
+      {#snippet actions()}
+        <Button onclick={() => (listing = undefined)}>Close</Button>
+      {/snippet}
+    </Dialog>
   {/if}
   {#if choosing}
     {@const event = choosing}
@@ -515,6 +1086,8 @@
 <style>
   section {
     container: calendar / inline-size;
+    display: flex;
+    flex-direction: column;
     box-sizing: border-box;
     height: 100%;
     overflow: auto;
@@ -555,11 +1128,29 @@
     align-items: center;
     gap: var(--space-1) var(--space-4);
   }
+  .calendar {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .dot {
+    flex: none;
+    width: var(--space-3);
+    height: var(--space-3);
+    border-radius: var(--radius-full);
+    background: var(--edge);
+  }
   .about {
     justify-content: space-between;
     margin-block: var(--space-2);
     color: var(--ink-muted);
     font: var(--type-meta);
+  }
+  /* Holds the menus. The view inside is laid out as if it were not there. */
+  .items {
+    display: contents;
   }
   .view {
     display: grid;
@@ -571,9 +1162,14 @@
       align-items: start;
     }
   }
-  @container calendar (inline-size < 560px) {
-    header {
-      justify-content: space-between;
-    }
+  /* The hours start high: the title shares its line with the menu. */
+  .narrow h2 {
+    flex-basis: 0;
+  }
+  .narrow > .actions {
+    flex-basis: 100%;
+  }
+  .narrow [data-new] {
+    margin-inline-start: auto;
   }
 </style>

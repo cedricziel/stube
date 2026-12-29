@@ -4037,6 +4037,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags",
+ "memchr",
+ "unicase",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5491,6 +5502,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-document-text"
+version = "0.1.0"
+dependencies = [
+ "quick-xml 0.43.0",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "stube-files"
 version = "0.1.0"
 dependencies = [
@@ -5507,6 +5528,8 @@ dependencies = [
  "notify",
  "percent-encoding",
  "prometheus-client",
+ "pulldown-cmark",
+ "rustix",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -5542,6 +5565,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "form_urlencoded",
  "futures-util",
  "http",
  "http-body-util",
@@ -5563,6 +5587,7 @@ dependencies = [
  "tower",
  "tower-http 0.7.1",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -5922,8 +5947,10 @@ dependencies = [
  "sqlx",
  "stube-authz",
  "stube-db",
+ "stube-identity",
  "stube-jobs",
  "stube-sdk",
+ "stube-testkit",
  "thiserror 2.0.24",
  "time",
  "tokio",

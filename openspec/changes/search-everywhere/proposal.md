@@ -10,7 +10,7 @@ Events and contacts were left out on purpose. Each member has a private calendar
 
 Who benefits: every member who looks for something. The smallest usable outcome is group 1: whatever search finds today says what it is and opens in Hub too. The proof at the end is one search for a synthetic dentist, by two members, on the web and in Hub. Each sees the shared event, the shared contact and their own private items, and nothing hints at the other's.
 
-- **Notes and playlists:** a note is called a note and opens in Files. A playlist opens in Hub.
+- **Notes:** a note is called a note and opens in Files.
 - **Contacts:** a member finds a person by name, company, number, address or note, and opens the contact.
 - **Events:** a member finds an event by title, place or note, sees its next day, and opens that day in Calendar.
 - **Privacy:** an event or a contact takes its audience from its calendar or address book, at the moment of the search. Items the person may not see are left out before anything is ranked, counted or shown.
@@ -23,7 +23,7 @@ Who benefits: every member who looks for something. The smallest usable outcome 
 | Notes (`.md` files) | name and text, as files | opens as a file | opens as a file |
 | Photos and photo albums | names, dates, places, titles | opens | opens |
 | Tracks, albums, artists | names | opens | opens |
-| Playlists | name | opens | "Some results can't be opened in Hub." |
+| Playlists | name; nobody can make one yet (`music` groups 16 and 17) | no page | "Some results can't be opened in Hub." |
 | Lists, tasks, chores | title | opens | opens |
 | Events, calendars | not indexed | – | – |
 | Contacts, address books | not indexed | – | – |

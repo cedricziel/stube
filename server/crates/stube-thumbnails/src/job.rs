@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use futures_util::{StreamExt as _, TryStreamExt as _};
+use futures_util::{FutureExt as _, StreamExt as _, TryStreamExt as _};
 use serde::{Deserialize, Serialize};
 use stube_blobs::store::BlobStore;
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
@@ -16,7 +16,9 @@ use stube_sdk::{
 use tokio::io::AsyncWriteExt as _;
 use uuid::Uuid;
 
-use crate::decode::{Decode, DecoderSettings, OUTPUT, OUTPUT_LIMIT, Vips};
+use crate::decode::{
+    Decode, DecoderSettings, OUTPUT, OUTPUT_LIMIT, PAGE, PAGE_LIMIT, PAGE_SIDE, Vips,
+};
 
 /// The job kind that makes one preview.
 pub const RENDER_JOB: &str = "core.thumbnails.render";
@@ -24,6 +26,8 @@ pub const RENDER_JOB: &str = "core.thumbnails.render";
 pub const QUEUE: &str = "thumbnails";
 /// How much of a picture is read to learn its size.
 const HEADER: usize = 4 << 20;
+/// Where a PDF may begin; some programs write a few bytes before it.
+const PDF_START: usize = 1024;
 /// How often a preview is tried before the failure is taken to be the server's.
 const ATTEMPTS: u32 = 3;
 /// The wait between tries, short enough for a screen that is still asking.
@@ -133,6 +137,12 @@ fn retry(code: &'static str) -> JobOutcome {
         after: Some(RETRY),
         code: ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED),
     }
+}
+
+fn is_pdf(head: &[u8]) -> bool {
+    head[..head.len().min(PDF_START)]
+        .windows(5)
+        .any(|window| window == b"%PDF-")
 }
 
 /// A step that failed, by the code the job records.
@@ -252,9 +262,9 @@ impl Renderer {
         Ok(Some((owner, hash)))
     }
 
-    /// The preview's bytes and size, or `None` when the picture is over the pixel limit,
-    /// does not say its size or does not fit the scratch space: nothing is decoded without
-    /// a limit.
+    /// The preview's bytes and size, or `None` when a picture is over the pixel limit,
+    /// does not say its size and is no PDF, or does not fit the scratch space: nothing is
+    /// decoded without a limit.
     async fn make(
         &self,
         scope: &TxScope,
@@ -279,13 +289,20 @@ impl Renderer {
             };
             head.extend_from_slice(&chunk);
         }
-        let fits = stube_image_size::size(&head).is_some_and(|(width, height)| {
+        let size = stube_image_size::size(&head);
+        let fits = size.is_some_and(|(width, height)| {
             u64::from(width).saturating_mul(u64::from(height)) <= self.max_pixels
         });
-        if !fits {
+        // The page of a PDF is drawn at a fixed size, whatever size it claims.
+        let pdf = size.is_none() && is_pdf(&head);
+        if !fits && !pdf {
             return Ok(None);
         }
-        let input = self.copy(work, &head, body).await?;
+        let mut input = self.copy(work, &head, body).await?;
+        let cancelled = cancelled.shared();
+        if pdf {
+            input = self.first_page(&input, Box::pin(cancelled.clone())).await?;
+        }
         let root = input.parent().ok_or("scratch")?;
         let output = root.join("out");
         tokio::fs::create_dir(&output)
@@ -295,7 +312,7 @@ impl Renderer {
         let directory =
             stube_sandbox::output::OutputDirectory::open(&output).map_err(|_| "scratch")?;
         self.decode
-            .preview(&input, &output, cancelled)
+            .preview(&input, &output, Box::pin(cancelled))
             .await
             .map_err(|failure| {
                 tracing::warn!(?failure, "making a preview failed");
@@ -309,6 +326,45 @@ impl Renderer {
         let bytes = stube_image_size::webp::without_metadata(&bytes).ok_or("decode-failed")?;
         let (width, height) = stube_image_size::size(&bytes).ok_or("decode-failed")?;
         Ok(Some((bytes, width, height)))
+    }
+
+    /// Draws the first page of the PDF `input` and returns the picture's path. It is copied
+    /// out of the directory the program wrote to, so that no link it left is followed.
+    async fn first_page(
+        &self,
+        input: &Path,
+        cancelled: BoxFuture<'static, ()>,
+    ) -> Step<std::path::PathBuf> {
+        let root = input.parent().ok_or("scratch")?;
+        let output = root.join("drawn");
+        tokio::fs::create_dir(&output)
+            .await
+            .map_err(|_| "scratch")?;
+        let directory =
+            stube_sandbox::output::OutputDirectory::open(&output).map_err(|_| "scratch")?;
+        self.decode
+            .first_page(input, &output, cancelled)
+            .await
+            .map_err(|failure| {
+                tracing::warn!(?failure, "drawing the first page of a PDF failed");
+                "decode-failed"
+            })?;
+        let page = directory
+            .read_regular_file(PAGE, PAGE_LIMIT)
+            .await
+            .map_err(|_| "decode-failed")?;
+        // The program read a stranger's file, so what it wrote is checked before `vips` reads it.
+        let expected = page.starts_with(b"\x89PNG\r\n\x1a\n")
+            && stube_image_size::size(&page)
+                .is_some_and(|(width, height)| width.max(height) <= PAGE_SIDE);
+        if !expected {
+            return Err("decode-failed");
+        }
+        let picture = root.join(PAGE);
+        tokio::fs::write(&picture, page)
+            .await
+            .map_err(|_| "scratch")?;
+        Ok(picture)
     }
 
     async fn copy(

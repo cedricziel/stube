@@ -18,7 +18,7 @@ use stube_db::testing::TestDb;
 use stube_sdk::contributions::{Collected, collect};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::surface::ClientSurface;
+use stube_sdk::surface::{AppEntry, ClientSurface};
 use stube_sdk::{
     AccountId, AppPasswordVerifier, BoxFuture, Contributions, CoreProblem, HouseholdId, Jti,
     Manifest, Module, ModuleCtx, ModuleError, ModulesConfig, Principal, PrincipalKind, Problem,
@@ -57,7 +57,12 @@ fn modules() -> Vec<ManifestModule> {
         ManifestModule::new("photos", "0.1.0", nav("Photos", "photos"), None),
         ManifestModule::new("music", "0.1.0", nav("Music", "music"), None),
         ManifestModule::new("sync", "0.1.0", ClientSurface::new(), None),
-        ManifestModule::new("files", "0.1.0", nav("Files", "files"), None),
+        ManifestModule::new(
+            "files",
+            "0.1.0",
+            nav("Files", "files").app(AppEntry::new("notebook", "Notebook", "file-text")),
+            None,
+        ),
     ]
 }
 
@@ -350,12 +355,12 @@ async fn default_state_without_row() {
     assert_eq!(answer.headers["content-type"], "application/json");
     assert_eq!(answer.headers["cache-control"], "private, no-cache");
     assert!(!answer.headers.contains_key("etag"));
-    // Enabled modules with a nav entry, in dock order.
+    // Enabled modules with a nav entry, and their apps, in dock order.
     assert_eq!(
         answer.json(),
         serde_json::json!({
             "v": 1, "windows": [], "order": [], "focused": null,
-            "dock": { "pinned": ["files", "music"], "position": "bottom" },
+            "dock": { "pinned": ["files", "music", "notebook"], "position": "bottom" },
             "preferences": { "theme": "system", "contrast": "system", "motion": "system" },
         })
     );

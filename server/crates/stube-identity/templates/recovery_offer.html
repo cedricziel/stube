@@ -1,11 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Save recovery codes{% endblock %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ t.recovery.offer_title }}{% endblock %}
 {% block content %}
-<h1>Save recovery codes</h1>
-<p class="intro">A recovery code signs you in when you lose your passkey or authenticator. Keep them somewhere else than this device.</p>
+<h1>{{ t.recovery.offer_title }}</h1>
+<p class="intro">{{ t.recovery.offer_intro }}</p>
 <form method="post" action="/account/security/recovery-codes">
 <input type="hidden" data-form="recovery-codes" name="csrf" value="{{ csrf }}">
-<button type="submit" class="primary">Show recovery codes</button>
+<input type="hidden" name="offered" value="true">
+<button type="submit" class="primary">{{ t.recovery.show }}</button>
 </form>
-<p class="alternatives"><a href="{{ next }}">Later</a></p>
+<p class="alternatives"><a href="{{ next }}">{{ t.recovery.later }}</a></p>
 {% endblock %}

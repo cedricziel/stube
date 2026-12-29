@@ -30,6 +30,10 @@ overwrites nothing. Your text is saved as a separate file, such as
 that file. Compare both and agree on the route. If the note was renamed or
 moved, Files saves to it and tells you.
 
+Closing the editor saves your changes in the same way. So does closing the
+window or switching to another app while you write. An unchanged note is not
+saved again. To close without saving, choose **Discard draft**.
+
 When a save does not go through, your text stays in the editor. Choose
 **Save note** again once you are back online or have freed space. If you can
 no longer open or change the note, nothing is written; copy your text or try
@@ -41,8 +45,9 @@ Files keeps every earlier save of the note. **Details** lists them under
 
 ![Details of Directions.md: under Versions, two earlier saves by Grace and Sam, each with Restore](images/files/versions.png)
 
-Each Files window holds one draft. **Resume note** brings it back even when
-you select another note. To start another, save it and close the editor, or
+Each Files window holds one draft that is not saved. **Resume note** brings it
+back even when you select another note, and Files asks before the window
+closes without it. To start another, save it and close the editor, or
 choose **Discard draft** and confirm. Discarding clears only the local draft.
 
 ## Write a new note
@@ -69,7 +74,8 @@ unavailable, keep Files open, reconnect and choose **Retry device storage**.
 
 To recover, reopen the same folder online in the same browser or app.
 Choose **Upload → Edit offline note** (**More → Edit offline note** on a phone), enter the passphrase and choose
-**Unlock draft**. Saving still requires a separate action and permission.
+**Unlock draft**. **Save note** or closing the editor then saves it, if you
+may still edit the note.
 
 The locked copy remembers which note and version you started from, so
 **Save note** still overwrites nothing that changed meanwhile. A copy locked

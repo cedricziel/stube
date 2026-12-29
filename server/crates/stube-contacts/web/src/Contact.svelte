@@ -1,6 +1,12 @@
 <script lang="ts">
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, IconButton, ProblemView, Spinner } from "@stube/ui";
+  import {
+    Button,
+    IconButton,
+    ProblemView,
+    Spinner,
+    type MenuItem,
+  } from "@stube/ui";
   import { onMount, untrack, type Snippet } from "svelte";
   import {
     audience,
@@ -33,6 +39,7 @@
     refused,
     actions,
     move,
+    opened,
   }: {
     ctx: ModuleContext;
     shown: Ref;
@@ -46,8 +53,10 @@
     /** The contact is gone, or the person may not see it. */
     refused: (problem: ProblemError) => void;
     actions?: Snippet<[Card]>;
-    /** The person wants the contact in this other book. */
-    move: (card: Card, to: Book) => void;
+    /** Moves the contact to another book, where there is one. */
+    move: (card: Card) => MenuItem | undefined;
+    /** The contact is here. A link by its ID did not say its book and its name. */
+    opened?: (card: Card) => void;
   } = $props();
   let card = $state.raw<Card>();
   let problem = $state.raw<ProblemError>();
@@ -61,7 +70,6 @@
   );
 
   const book = $derived(places.find(({ id }) => id === card?.book));
-  const other = $derived(places.find(({ id }) => id !== card?.book));
   const about = $derived(
     contact !== undefined &&
       [contact.birthday, contact.notes, contact.unreadable[0]].some(Boolean),
@@ -79,7 +87,9 @@
     problem = undefined;
     try {
       const found = await read(ctx, shown);
-      if (current === generation) card = found;
+      if (current !== generation) return;
+      card = found;
+      opened?.(found);
     } catch (error) {
       if (current !== generation || ctx.signal.aborted) return;
       card = undefined;
@@ -122,19 +132,11 @@
     {#if work}<p class="work"><bdi>{work}</bdi></p>{/if}
   </header>
   {#if card && book}
-    {@const seen = card}
+    {@const action = move(card)}
     <div class="seen">
       <p><b>{names[book.kind]}.</b> {audience[book.kind]}</p>
-      {#if other}
-        {@const to = other}
-        <Button
-          size="sm"
-          onclick={() => {
-            move(seen, to);
-          }}
-        >
-          Move to {names[to.kind]}
-        </Button>
+      {#if action}
+        <Button size="sm" onclick={action.onselect}>{action.label}</Button>
       {/if}
     </div>
   {/if}

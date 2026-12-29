@@ -23,13 +23,13 @@ So there is nothing to import into and nothing to get out of. Without Stube the 
 A letter has pages. Loose pictures lose their order and are not read. The page puts the chosen pictures into one PDF, in an order that the person can change, and uploads that.
 
 - A JPEG goes in as it is, without a second loss of quality. Other pictures that the browser can show are converted. A picture that it cannot show is refused by name, and the others are kept.
-- What a camera writes beside the picture is left out, because a letter that is shared must not tell where somebody lives or was. Only the segments that are needed to draw the picture stay, and the two that say how to read its colours: the colour profile and the marker for the colour transform. All other application segments and all comments go: EXIF, XMP, IPTC, maker data and small embedded pictures. So does everything after the end of the first picture, where phones append more pictures. A picture whose segments cannot be followed to its end is drawn and written anew. The turn of the picture is kept as the turn of the page.
+- What a camera writes beside the picture is left out, because a letter that is shared must not tell where somebody lives or was. Only the segments that are needed to draw the picture stay, and the two that say how to read its colours: the colour profile and the marker for the colour transform. All other application segments and all comments go: EXIF, XMP, IPTC, maker data and small embedded pictures. So does everything after the end of the first picture, where phones append more pictures. A picture whose segments cannot be followed to its end is drawn and written anew. The turn of the picture is kept as the turn of the page. The colour profile moves from the picture into the PDF as the colours of the page, because PDF viewers read it only there.
 - The PDF's own data names no person, device or program.
 - At most 30 pages, which is what the reader reads, and 100 MiB.
 - The name is proposed as `Letter 2026-12-28.pdf` and can be changed.
 - The PDF has no text layer, so the job that reads scans takes it, and Details says whether it was read. The server needs no change.
 
-The person downloads the PDF as the original. The photos stay where they were, on the phone. The dialog says both: "The photos become one PDF without place and camera data. Your photos stay on this device."
+The person downloads the PDF as the original. The photos stay where they were, on the phone. The dialog says both: "The photos become one PDF without place and camera data. The photos themselves are not changed or deleted."
 
 Alternatives: the server could read pictures that are marked as paperwork. That is a second way into the reader, a second rule for what is read, and pages of one letter would stay apart. Reading all pictures would read every photo of the household. Both are rejected for now.
 
@@ -91,7 +91,11 @@ A model would find more. It would also need memory, be wrong in ways that are ha
 
 `files-open-known-types` group 5 plans `stube-document-text`, a small confined program that reads word-processor files, with spreadsheets and presentations in its group 7. **That change builds the reader first**, because showing a letter needs headings, lists and tables, and search needs only the words. This change adds no second reader.
 
-Group 5 here runs the same program with the same limits in the job that reads PDFs today, joins the words of its answer, and stores up to 256 KiB in `content_text`, with the statuses that exist. The reader has its own version number there, so a better reader reads its documents again and leaves PDFs alone.
+Group 5 here runs the same program with the same limits in the job that reads PDFs today, joins the words of its answer, and stores up to 256 KiB in `content_text`, with the statuses that exist. The reader has its own version number there, so a better reader reads its documents again and leaves PDFs alone. The version lies in a range of its own in the column that exists (256 and up), so no migration is needed.
+
+A type or a name only makes a file a candidate. The first bytes decide which reader gets it, because equal content has one row: a copy of a PDF named `.docx` must not cost the PDF its words. A row that says `not-pdf` is looked at again when an office document holds the same content.
+
+A text that was cut ends before the word it was cut in, so half a number is never found.
 
 Group 5 of `files-open-known-types` depends on no other group. If the words are wanted earlier, it is moved forward, and its name, answer and limits stay as planned there.
 
@@ -125,7 +129,7 @@ No change to `stube-sdk`, the web contract or the Dart packages.
 
 | Risk | Answer |
 | --- | --- |
-| A phone photo is darker, curved or skewed, and fewer words are read than from a scan. This was not measured yet | Group 1 measures it with synthetic pages that are shaded and skewed, and writes the result in the guide. Details says whether words were found, and supplier, date and amount find the letter anyway |
+| A phone photo is darker, curved or skewed, and fewer words are read than from a scan. | Group 1 measured synthetic pages: all 31 longer words are read from a straight, a shaded and a skewed photo. Real photos of crumpled or curved paper are not measured. Details says whether words were found, and supplier, date and amount find the letter anyway |
 | A wrong suggestion is confirmed without reading | The word "Suggested" stays at each field until it is touched or saved, and the values can be corrected at any time |
 | Several people file into their own Home, and nobody finds the other's bill | The dialog says who can see the folder, and offers a shared one |
 | A letter is added twice | Both are kept. Finding duplicates is a non-goal |

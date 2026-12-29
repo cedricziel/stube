@@ -9,7 +9,7 @@ import type {
   ObjectRef,
 } from "@stube/sdk";
 import { ProblemError } from "@stube/sdk";
-import { type FileNode, copyNode, moveNode, newKey } from "./api.ts";
+import { type FileNode, allowed, copyNode, getNode, moveNode, newKey } from "./api.ts";
 
 /** Object types a Files folder takes; refusing others with a hint is the shell's (design D13). */
 export const ACCEPT: readonly string[] = ["files/file", "files/folder"];
@@ -24,6 +24,36 @@ export const refOf = (node: FileNode): ObjectRef => ({
 /** Whether a folder takes dropped items here; an external disk is read-only. */
 export const canReceive = (folder: FileNode): boolean =>
   folder.origin === "managed";
+
+/** Why nothing can be added to `folder`, or undefined; `may` is unset until the server has said. */
+export function cannotAdd(folder: FileNode, label: string, may?: boolean): string | undefined {
+  if (!canReceive(folder)) return `${label} is on an external disk, which is read-only here.`;
+  if (may === false) return `You don't have permission to add files to ${label}.`;
+  return undefined;
+}
+
+/** Asks again right before adding to `folder`, as a picker's answers may be old. */
+export async function refusedToAdd(
+  api: ApiAccess,
+  folder: FileNode,
+  label: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  try {
+    const [fresh, may] = await Promise.all([
+      getNode(api, folder.id, signal),
+      allowed(api, "edit", folder.id, signal),
+    ]);
+    if (canReceive(fresh) && !may)
+      return `You no longer have permission to add files to ${label}.`;
+    return cannotAdd(fresh, label);
+  } catch (error) {
+    if (error instanceof ProblemError && error.status === 404) return `${label} no longer exists.`;
+    if (error instanceof ProblemError && error.status === 403)
+      return `You no longer have access to ${label}.`;
+    return `${label} could not be checked. Try again.`;
+  }
+}
 
 /** Requests at a time for a drop; a drop of thousands must not flood the connection. */
 const PARALLEL = 4;

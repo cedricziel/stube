@@ -170,7 +170,11 @@ describe("Settings: sessions", () => {
     const signOut = vi.fn(() => Promise.resolve());
     openSettings({
       route: "/sessions",
-      account: { switchTo: () => Promise.resolve(), signOut },
+      account: {
+        switchTo: () => Promise.resolve(),
+        signOut,
+        restart: () => Promise.resolve(true),
+      },
       api: {
         "GET /api/v1/me/sessions": sessions,
         "POST /api/v1/me/sign-out": async (request: Request) => {
