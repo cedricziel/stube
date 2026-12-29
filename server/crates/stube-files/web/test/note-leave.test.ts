@@ -163,6 +163,22 @@ describe("Leaving the note", () => {
     expect(win.file).toMatchObject({ text: "# Finish", version: 2 });
   });
 
+  it("words_typed_while_leaving_are_saved_too", async () => {
+    const win = open(["edit"], DOCS.id, FOLDER);
+    const editor = await edit(win, "# One");
+    let release = (): void => undefined;
+    win.server.state.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    win.ctx.navigate(`/folder/${DOCS.id}`);
+    await win.ui.findByText("Saving…");
+    fireEvent.input(editor, { target: { value: "# Two" } });
+    release();
+    await win.ui.findByRole("option", { name: /Route/ });
+    expect(win.file).toMatchObject({ text: "# Two", version: 3 });
+    expect(win.ui.queryByRole("dialog")).toBeNull();
+  });
+
   it("a_refused_save_asks_before_the_text_goes", async () => {
     const win = open(["edit"], DOCS.id, FOLDER);
     await edit(win, "# Kept");

@@ -220,12 +220,20 @@
     const slow = setTimeout(() => {
       question = `${name} is still being saved.`;
     }, 1000);
-    void save(true).then(() => {
+    let over = false;
+    const attempt = async (): Promise<void> => {
+      await save(true);
+      if (over) return;
+      // Words typed while an older text was saved have no refusal to tell: they are saved next.
+      if (unsaved() && !error) return attempt();
       clearTimeout(slow);
       if (unsaved()) question = error;
       else answer(true);
-    });
+    };
+    void attempt();
     const yes = await answered;
+    over = true;
+    clearTimeout(slow);
     if (yes) settled = typed;
     else if (unsaved()) open = true;
     return yes;

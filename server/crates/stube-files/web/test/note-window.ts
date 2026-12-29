@@ -7,6 +7,10 @@ import { pathId } from "../src/api.ts";
 import { parseNote } from "../src/note-tree.ts";
 import { HOME, SPACES, filesContext, folderId, node, nodePath } from "./fixtures.ts";
 import { DOCS, NOTE, notes } from "./note-server.ts";
+// Loaded when needed in the page; here before the first test, whose waiting time they would use up.
+import "../src/NoteEditor.svelte";
+import "../src/NoteTools.svelte";
+import "../src/NoteView.svelte";
 
 export const NOTES = folderId(70);
 const cleanup: (() => unknown)[] = [];
