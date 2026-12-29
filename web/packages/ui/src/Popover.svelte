@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { tabbable } from "./focus.ts";
+  import { moveFocus, tabbable } from "./focus.ts";
   import type { TriggerProps } from "./types.ts";
 
   let {
@@ -17,6 +17,21 @@
 
   const id = $props.id();
   let open = $state(false);
+  let popover: HTMLElement | undefined = $state();
+
+  /** The browser finds no way back to a trigger in a shadow root, where an app is. */
+  function onkeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || event.defaultPrevented || !popover) return;
+    event.preventDefault();
+    const tree = popover.getRootNode() as Document | ShadowRoot;
+    const opener = tree.querySelector<HTMLElement>(
+      `[popovertarget="${popover.id}"]`,
+    );
+    moveFocus(() => {
+      popover?.hidePopover();
+      opener?.focus();
+    });
+  }
 </script>
 
 {@render trigger({
@@ -25,7 +40,9 @@
   "aria-controls": `${id}-popover`,
   style: `anchor-name: --${id}`,
 })}
+<!-- svelte-ignore a11y_interactive_supports_focus -->
 <div
+  bind:this={popover}
   id="{id}-popover"
   class="popover"
   popover="auto"
@@ -34,8 +51,10 @@
   style:position-anchor="--{id}"
   ontoggle={(event) => {
     open = event.newState === "open";
-    if (open) tabbable(event.currentTarget)[0]?.focus();
+    const [first] = open ? tabbable(event.currentTarget) : [];
+    moveFocus(() => first?.focus());
   }}
+  {onkeydown}
 >
   <p id="{id}-title" class="title">{title}</p>
   {@render children()}

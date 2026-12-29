@@ -3,6 +3,7 @@ import { screen, waitFor } from "@testing-library/svelte";
 import { userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
+import { recordedVideo } from "./recorded-video.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
@@ -31,31 +32,6 @@ afterEach(() => {
 
 const json = (body: unknown, etag: string) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
-
-/** A half-second WebM recorded from a canvas, so the page plays a real video without a fixture file. */
-async function recordedVideo(): Promise<string> {
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 64;
-  const paint = present(canvas.getContext("2d"));
-  const recorder = new MediaRecorder(canvas.captureStream(10), { mimeType: "video/webm" });
-  const chunks: Blob[] = [];
-  recorder.ondataavailable = (event) => chunks.push(event.data);
-  const stopped = new Promise<void>((resolve) => {
-    recorder.onstop = () => {
-      resolve();
-    };
-  });
-  recorder.start();
-  for (let step = 0; step < 5; step++) {
-    paint.fillStyle = `hsl(${String(step * 60)} 80% 50%)`;
-    paint.fillRect(0, 0, 64, 64);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  recorder.stop();
-  await stopped;
-  return URL.createObjectURL(new Blob(chunks, { type: "video/webm" }));
-}
 
 /** Mounts the timeline over a video followed by a photo and opens the video with the keyboard. */
 async function openVideo() {

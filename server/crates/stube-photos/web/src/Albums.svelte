@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
+  import { Button, EmptyState, focusedElement, ProblemView, Spinner } from "@stube/ui";
   import {
     albumPath,
     ALBUMS_PATH,
@@ -344,7 +344,7 @@
     try {
       const sentAt = stamp();
       const page = await listAlbums(api, nextCursor, controller.signal);
-      const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
+      const holdsFocus = moreArea?.contains(focusedElement()) ?? false;
       // A page can repeat an album that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
       const added = page.items.filter((item) => !shown.has(item.id));
