@@ -781,3 +781,74 @@ fn many_spaces_stay_or_the_text_is_cut() {
     ));
     assert_eq!(document.unwrap().blocks, [paragraph("B")]);
 }
+
+#[test]
+fn a_style_says_how_deep_an_item_is() {
+    let styles = r#"<w:styles xmlns:w="w"><w:style w:styleId="Deep"><w:pPr><w:numPr><w:ilvl w:val="2"/><w:numId w:val="4"/></w:numPr></w:pPr></w:style>
+        <w:style w:styleId="Mine"><w:basedOn w:val="Deep"/></w:style></w:styles>"#;
+    let line = |style: &str, own: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>{own}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#
+        )
+    };
+    let body = line("Deep", "")
+        + &line("Mine", "")
+        + &line("Mine", r#"<w:numPr><w:ilvl w:val="0"/></w:numPr>"#)
+        + &line("Mine", r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#);
+    let document = format!("<w:document><w:body>{body}</w:body></w:document>");
+    let document = read(pack(&[
+        ("_rels/.rels", RELS.as_bytes()),
+        ("word/styles.xml", styles.as_bytes()),
+        ("word/document.xml", document.as_bytes()),
+    ]));
+    assert_eq!(
+        document.unwrap().blocks,
+        [item(3, "x"), item(3, "x"), item(1, "x"), paragraph("x")]
+    );
+}
+
+#[test]
+fn a_numbering_says_how_deep_the_items_of_a_style_are() {
+    let style = |id: &str, own: &str| {
+        format!(
+            r#"<w:style w:styleId="{id}"><w:pPr><w:numPr>{own}<w:numId w:val="1"/></w:numPr></w:pPr></w:style>"#
+        )
+    };
+    let styles = format!(
+        r#"<w:styles>{}{}<w:style w:styleId="Mine"><w:basedOn w:val="L3"/></w:style></w:styles>"#,
+        style("L3", ""),
+        style("L2", r#"<w:ilvl w:val="1"/>"#),
+    );
+    // Another definition names the same style on another level.
+    let numbering = r#"<w:numbering>
+        <w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"/><w:lvl w:ilvl="2"><w:pStyle w:val="L3"/></w:lvl></w:abstractNum>
+        <w:abstractNum w:abstractNumId="8"><w:lvl w:ilvl="5"><w:pStyle w:val="L3"/></w:lvl></w:abstractNum>
+        <w:num w:numId="2"><w:abstractNumId w:val="8"/></w:num>
+        <w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num>"#;
+    let line = |style: &str, own: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>{own}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#
+        )
+    };
+    let body = line("L3", "")
+        + &line("Mine", "")
+        + &line("L2", "")
+        + &line("L3", r#"<w:numPr><w:ilvl w:val="0"/></w:numPr>"#);
+    let document = format!("<w:document><w:body>{body}</w:body></w:document>");
+    let with = |numbering: &str| {
+        read(pack(&[
+            ("_rels/.rels", RELS.as_bytes()),
+            ("word/styles.xml", styles.as_bytes()),
+            ("word/numbering.xml", numbering.as_bytes()),
+            ("word/document.xml", document.as_bytes()),
+        ]))
+    };
+    let levels = [item(3, "x"), item(3, "x"), item(2, "x"), item(1, "x")];
+    let whole = with(&format!("{numbering}</w:numbering>")).unwrap();
+    assert_eq!(whole.blocks, levels);
+    // A numbering that breaks off takes no text with it.
+    let broken = with(numbering).unwrap();
+    assert!(!broken.truncated);
+    assert_eq!(broken.blocks, levels);
+    assert_eq!(with("<!DOCTYPE d><w:numbering/>"), Err(NoText));
+}
