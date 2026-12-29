@@ -198,6 +198,91 @@ async fn a_failed_write_claims_nothing_and_leaves_no_row_without_an_object() {
     assert_eq!(left.blobs, ["present"; 2]);
     assert_eq!((left.claims, left.charges, left.used[1]), (0, 0, 0));
     assert_eq!(fx.objects(&["one", "two", "three"]).await, 2);
+    // Only what is stored counts: "one" and "two", or one of them and "three".
+    assert!([6, 8].contains(&left.used[0]), "{left:?}");
+    assert_eq!(fx.reserved(fx.household).await, [0, 0]);
+}
+
+/// Otherwise the contents would stay, counted for the household but for no account, and an
+/// account could fill the disk past its limit by making its own batches fail.
+#[tokio::test]
+async fn nothing_can_take_the_room_of_a_batch_that_is_being_written() {
+    let (fx, mut asked) = asking().await;
+    fx.limit(QuotaScope::Account, 10).await;
+    let quotas = fx.store.settings().quotas;
+
+    let (stored, upload) = tokio::join!(fx.batch(&["12345", "67890"]), async {
+        let first = asked.recv().await.unwrap();
+        let mut tx = fx.tx(fx.household).await;
+        let upload =
+            crate::usage::reserve(tx.conn(), fx.household, Some(fx.account), 1, quotas).await;
+        tx.commit().await.unwrap();
+        answer(&mut asked, 1, true).await;
+        first.send(true).unwrap();
+        upload
+    });
+
+    let all = ["present"; 2];
+    assert_eq!(fx.holdings().await, holdings(&all, 2, [10, 10]));
+    stored.unwrap();
+    let scope = QuotaScope::Account;
+    assert_eq!(upload, Err(BlobError::InsufficientStorage { scope }));
+    assert_eq!(fx.reserved(fx.household).await, [0, 0]);
+}
+
+#[tokio::test]
+async fn a_batch_holds_no_transaction_and_no_lock_while_it_writes() {
+    let (fx, mut asked) = asking().await;
+
+    let (stored, ()) = tokio::join!(fx.batch(&["one", "two"]), async {
+        let first = asked.recv().await.unwrap();
+        let mut tx = fx.tx(fx.household).await;
+        let held: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+                AND pid <> pg_backend_pid() AND xact_start IS NOT NULL), \
+              (SELECT count(*) FROM pg_locks WHERE pid <> pg_backend_pid() \
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(held, (0, 0));
+        answer(&mut asked, 1, true).await;
+        first.send(true).unwrap();
+    });
+
+    stored.unwrap();
+}
+
+/// The person closes the app while the contents are written.
+#[tokio::test]
+async fn a_batch_whose_request_ends_is_finished_and_charged() {
+    let (fx, mut asked) = asking().await;
+    let contents = vec![Bytes::from_static(b"one"), Bytes::from_static(b"two")];
+    {
+        let batch = fx
+            .store
+            .put_batch(fx.household, Some(fx.account), contents, None);
+        tokio::pin!(batch);
+        tokio::select! {
+            result = &mut batch => panic!("finished unasked: {result:?}"),
+            first = asked.recv() => {
+                first.unwrap().send(true).unwrap();
+            }
+        }
+    }
+
+    let finished = async {
+        answer(&mut asked, 1, true).await;
+        while fx.holdings().await != holdings(&["present"; 2], 2, [6, 6]) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), finished)
+        .await
+        .unwrap();
+    assert_eq!(fx.reserved(fx.household).await, [0, 0]);
 }
 
 /// The connection ends in the middle of the last transaction, as when the database stops.
