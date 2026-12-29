@@ -99,15 +99,70 @@ means, such as "the day before at 23:50". It is never changed or removed in sile
 `reminders` is a field of the event in `GET`, `POST` and `PATCH /api/calendar/v1/events`, and in
 `calendar_get_event`, `calendar_create_event` and `calendar_update_event`. One service and one
 check serve both, as for the other fields. Whoever can change the event can change its
-reminders. The question before an assistant's change of a shared event names a new reminder,
-because it makes the devices of other people ring.
-
-`calendar_create_event` runs without a question today, also in Household. It asks when the new
-event has a reminder and others have the calendar too, for the same reason. The question names
-the calendar and who has it, then the reminder, and the title last. Without a reminder, and in
-a calendar that only the caller has, it stays without a question.
+reminders.
 
 Reminders appear in no log, event, audit entry or activity.
+
+### 8. An assistant always asks before a reminder rings for others
+
+A person can tick "Let it delete or overwrite without asking me" for an assistant. That is no
+yes to making the phones of other people ring, so this choice never covers such a reminder
+(decided by the owner on 2026-12-29).
+
+**What the host can do today.** It decides per tool, not per call. `Confirm::decide` has two
+shortcuts, and both look only at the tool:
+
+1. A tool that is neither destructive, nor exposes data, nor is marked `always_confirm` runs at
+   once. `calendar_create_event` is such a tool and can never ask.
+2. With the standing choice, a destructive tool runs at once unless it is `always_confirm`.
+   `calendar_update_event` and `calendar_put_event` are such tools.
+
+`always_confirm` for the whole tool would ask for every new event, also without a reminder.
+
+**What is added.**
+
+- `ToolSpecBuilder::may_always_confirm(when)` says in fixed words when single calls of a tool
+  always ask, such as "when it sets a reminder that rings for other people". The host asks the
+  module only about these tools, and the consent page shows the words.
+- `Module::call_confirmation(ctx, action, args)` answers `AsTool` or `Always` for one call. The
+  default is `AsTool`, so existing modules stay as they are. It reads as the caller and changes
+  nothing. A module that cannot tell answers `Always`.
+
+**Order in the host.** A repeat of a stored result does not ask the module or the person, as
+today. Otherwise the module is asked before both shortcuts. `Always` then takes the way of
+`always_confirm`: the approval has to cover the tool, and the standing choice does not count. In
+the path without a gate, which has nobody to ask, `Always` is refused. An app that cannot ask
+gets `urn:stube:problem:mcp:confirmation-required`, nothing is stored, and the text does not
+send the person to a choice that would not help.
+
+**Why in the core.** It serves a concern of every module: consent for effects on other people.
+An assistant acts for one person, and whether a call reaches others depends on its arguments.
+Calendar is the only user at first, so the answer has two values and no more.
+
+**What Calendar answers.** `Always` when others have the calendar and the call sets a reminder:
+
+| Tool | Sets a reminder when |
+| --- | --- |
+| `calendar_create_event` | `reminders` is not empty |
+| `calendar_update_event` | an entry is new or gets another time |
+| `calendar_put_event` | the text has an alarm that rings and that the stored event does not have byte for byte |
+
+"Others have the calendar" is Household, and every other calendar that someone else can see.
+When a call names a reminder and the calendar or event is unknown, not visible to the caller or
+cannot be read, Calendar answers `Always` too, so the answer does not tell which it is. Removing a reminder and
+keeping one need no question of their own, and neither does a new start of an event whose
+reminder stays: these calls ask as the tool does today.
+
+`calendar_move_event` always asks already. When the event has a reminder and others have the new
+calendar, its question says so. `calendar_import_events` always asks too and stays as it is.
+
+**The question** names the calendar and who has it, then the reminder and that it rings for
+them too, and the title last, because a person wrote it.
+
+**What the person reads before.** The label of the choice stays true: it speaks of deleting and
+overwriting. The consent page adds the words of the tool, "Stube always asks when it sets a
+reminder that rings for other people.", and no longer says of such a tool without exception that
+it makes changes without asking. The guide says the same.
 
 ## Risks
 
@@ -126,9 +181,16 @@ reminder.
 
 `member-calendars`:
 
-- Decision 12 "Reminders stay with the phone for now" points here once group 3 is merged.
+- Decision 12 "Reminders stay with the phone for now" points here once group 4 is merged.
 - The scenario "An event the form cannot say in full" no longer lists every reminder, only one
   that the form cannot show.
 - The scenario "Read the fields" also returns the reminders.
 - The scenario "Question before an assistant saves a new event" no longer says that
   `calendar_create_event` always runs without a question.
+
+`mcp-host`, with group 2:
+
+- The requirement "Confirmation of destructive tools" also names calls for which the module
+  requires a yes, and unattended approval does not exempt them.
+- The requirement "Consent says what asks first" also names the tools that ask for some calls.
+- Decision D5, the order of checks, starts with the answer of the module.

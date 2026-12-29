@@ -13,7 +13,7 @@ one, not when it rings
 the calendar set up on a phone or computer.
 
 **Smallest useful outcome:** a member adds an event in Hub with a reminder 10 minutes before,
-and their connected iPhone rings (groups 1 to 3).
+and their connected iPhone rings (groups 1 to 4).
 
 **Proof:** with synthetic data, a reminder set in Hub rings on a connected iPhone and Mac. A
 reminder that the iPhone set is shown in Hub with its time, and is still byte for byte the same
@@ -30,6 +30,8 @@ the form said.
   who has it. Stube sends no reminder itself.
 - A repeating event has one set of reminders for all days. One day can have its own.
 - REST and MCP read and write the same reminders.
+- An assistant always asks before it sets a reminder that rings for other people, also when the
+  person allowed it to delete or overwrite without asking.
 
 ## Capabilities
 
@@ -37,17 +39,21 @@ the form said.
 
 - `calendar-reminders`: what a reminder of an event is, who is reminded, and how it is set in
   the form, through REST and through MCP.
+- `mcp-call-confirmation`: a tool can require the person's yes for one call because of what that
+  call does to other people.
 
 ### Modified Capabilities
 
-None in `openspec/specs`. The unarchived change
-[`member-calendars`](../member-calendars/proposal.md) is amended, see
+None in `openspec/specs`. The unarchived changes
+[`member-calendars`](../member-calendars/proposal.md) and
+[`mcp-host`](../mcp-host/proposal.md) are amended, see
 [Spec amendments](design.md#spec-amendments).
 
 ## Impact
 
-Calendar and its pure helper `stube-ical`. No core or SDK change, no migration, no job and no
-new permission. The API document, the Dart client and the TypeScript types are generated again.
+Calendar and its pure helper `stube-ical`. One addition to the SDK and the MCP host (group 2,
+module contract 1.38 or the next free one), which existing modules need not know. No migration,
+no job and no new permission. The API document, the Dart client and the TypeScript types are generated again.
 
 ## Non-Goals
 

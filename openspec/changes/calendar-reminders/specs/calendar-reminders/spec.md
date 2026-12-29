@@ -72,7 +72,31 @@ and SHALL say when other people are reminded too.
 #### Scenario: An assistant sets one for others
 
 - **WHEN** an assistant adds a reminder to an event in a calendar that others have
-- **THEN** the question before the change names the reminder and that others are reminded
+- **THEN** the person is asked before the change, and the question names the reminder and that it rings for the others too
+- **AND** a reminder that gets another time asks in the same way
+- **AND** removing or keeping a reminder adds no question of its own
+
+#### Scenario: The standing choice does not cover it
+
+- **WHEN** the person ticked "Let it delete or overwrite without asking me", and the assistant calls `calendar_create_event`, `calendar_update_event` or `calendar_put_event` so that a new reminder, or one with another time, rings for others
+- **THEN** the person is asked all the same, and nothing is stored until they agree
+- **AND** the same change without a reminder runs without a question
+
+#### Scenario: An assistant sends the event as text
+
+- **WHEN** `calendar_put_event` holds an alarm that rings and that the stored event does not have, for a calendar that others have
+- **THEN** the person is asked, and the question names the reminder
+- **AND** a text whose ringing alarms are all stored already asks as the tool does without them
+
+#### Scenario: The app cannot ask
+
+- **WHEN** an app that cannot ask sets a reminder that rings for others
+- **THEN** the answer is 403 `urn:stube:problem:mcp:confirmation-required`, nothing is stored, and the text does not name the standing choice
+
+#### Scenario: An assistant moves an event with a reminder
+
+- **WHEN** an assistant calls `calendar_move_event` for an event with a reminder, to a calendar that others have
+- **THEN** the question, which this tool always asks, says that the reminder will ring for them too
 
 #### Scenario: An assistant adds an event with a reminder for others
 
