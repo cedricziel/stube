@@ -16,7 +16,7 @@
 //! that unseen: a second update of a row in one transaction checks the key again and locks the
 //! folder. Such a write updates the row once.
 //!
-//! [`lock_nodes`] locks any set of files and folders like this.
+//! `lock_nodes` locks any set of files and folders like this.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
