@@ -1,0 +1,276 @@
+import { readFileSync } from "node:fs";
+import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
+import { afterEach, describe, expect, it } from "vitest";
+import { pathId } from "../src/api.ts";
+import { mount } from "../src/index.ts";
+import { DIGITS, type Paperwork, draftOf, readAmount, showAmount, valuesOf } from "../src/paperwork.ts";
+import { axeViolations } from "./axe.ts";
+import { HOME, SPACES, fileId, filesContext, folder, node, problem } from "./fixtures.ts";
+
+let cleanup: (() => unknown) | undefined;
+afterEach(async () => {
+  await cleanup?.();
+  cleanup = undefined;
+  localStorage.clear();
+  document.body.replaceChildren();
+});
+
+const BILL: Paperwork = {
+  supplier: "Stadtwerke",
+  document_date: "2026-11-03",
+  amount_minor: 8420,
+  currency: "EUR",
+};
+const empty: Paperwork = { supplier: null, document_date: null, amount_minor: null, currency: null };
+
+/** A file whose values the server keeps under a version, as the real one does. */
+async function details(start: { paperwork?: Paperwork | null; can_edit?: boolean } = {}) {
+  const file = node(fileId(40), "Letter.pdf", { media_type: "application/pdf" });
+  const path = `/api/files/v1/nodes/${pathId(file.id)}/paperwork`;
+  const server = {
+    paperwork: start.paperwork ?? null,
+    version: 1,
+    can_edit: start.can_edit ?? true,
+    writes: [] as { method: string; etag: string | null; body: unknown }[],
+    /** Runs once before the next write is answered. */
+    before: undefined as (() => Response | undefined) | undefined,
+    /** Loses the answer to the next write that is done. */
+    lose: false,
+  };
+  const answer = () =>
+    Response.json({ paperwork: server.paperwork, etag: `"${String(server.version)}"`, can_edit: server.can_edit });
+  const ctx = filesContext({ api: { ...SPACES, ...folder(node(HOME, ""), [file]) } });
+  const fetch = ctx.api.fetch.bind(ctx.api);
+  ctx.api.fetch = (url, init) => {
+    if (url !== path) return fetch(url, init);
+    const method = init?.method ?? "GET";
+    if (method === "GET") return Promise.resolve(answer());
+    const etag = new Headers(init?.headers).get("if-match");
+    const body = init?.body ? (JSON.parse(init.body as string) as Paperwork) : null;
+    server.writes.push({ method, etag, body });
+    const refused = server.before?.();
+    server.before = undefined;
+    if (refused) return Promise.resolve(refused);
+    if (method === "PUT" && etag !== `"${String(server.version)}"`)
+      return Promise.resolve(problem(412, "urn:stube:problem:precondition-failed"));
+    server.paperwork = body;
+    server.version++;
+    if (server.lose) {
+      server.lose = false;
+      return Promise.reject(new TypeError("Connection lost"));
+    }
+    return Promise.resolve(method === "PUT" ? answer() : new Response(null, { status: 204 }));
+  };
+  const el = document.createElement("div");
+  document.body.append(el);
+  const handle = mount(el, ctx);
+  cleanup = () => handle.unmount();
+  fireEvent.click(await screen.findByText("Letter.pdf"));
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  await screen.findByRole("complementary", { name: "Details" });
+  return server;
+}
+
+const section = (): Promise<HTMLElement> => screen.findByRole("region", { name: "Paperwork" });
+const text = async (): Promise<string> => (await section()).textContent.replace(/\s+/g, " ");
+async function click(name: string): Promise<void> {
+  fireEvent.click(await within(await section()).findByRole("button", { name }));
+}
+async function type(label: string, value: string): Promise<void> {
+  const field = await within(await section()).findByLabelText(label);
+  fireEvent.focus(field);
+  fireEvent.input(field, { target: { value } });
+  fireEvent.blur(field);
+}
+
+describe("an_amount_is_read_as_people_write_it", () => {
+  it.each([
+    ["84,20", "EUR", 8420],
+    ["84.20", "EUR", 8420],
+    ["84.2", "EUR", 8420],
+    ["84", "EUR", 8400],
+    ["84,-", "EUR", 8400],
+    ["84.–", "CHF", 8400],
+    ["0,07", "EUR", 7],
+    [",50", "EUR", 50],
+    ["1.234,50", "EUR", 123450],
+    ["1,234.50", "USD", 123450],
+    ["1 234,50", "EUR", 123450],
+    ["1’234.50", "CHF", 123450],
+    ["1.234", "EUR", 123400],
+    ["1.234.567", "EUR", 123456700],
+    ["1,23,456.70", "INR", 12345670],
+    ["84,20 €", "EUR", 8420],
+    ["€ 84.20", "EUR", 8420],
+    ["84.20 eur", "EUR", 8420],
+    ["-12,50", "EUR", -1250],
+    ["−€12.50", "EUR", -1250],
+    ["-0", "EUR", 0],
+    ["8420", "JPY", 8420],
+    ["8,420", "JPY", 8420],
+    ["1.234", "KWD", 1234],
+    ["1.234.567", "KWD", 1234567000],
+    // Past the point where floating point numbers lose a cent.
+    ["90071992547409,91", "EUR", 9007199254740991],
+    ["1,15", "EUR", 115],
+  ])("%s %s", (typed, currency, minor) => {
+    expect(readAmount(typed, currency)).toBe(minor);
+  });
+
+  it.each([
+    ["84,205,1", "EUR"],
+    ["84.2055", "EUR"],
+    ["0.500", "EUR"],
+    ["1.23.45", "EUR"],
+    ["1.234,50.10", "EUR"],
+    ["12.34,567", "EUR"],
+    ["84.20", "JPY"],
+    ["$84.20", "EUR"],
+    ["84,20-", "EUR"],
+    ["84 or so", "EUR"],
+    ["1e3", "EUR"],
+    ["--5", "EUR"],
+    ["-", "EUR"],
+    ["90071992547409,92", "EUR"],
+    ["84", "XXX"],
+  ])("%s %s is refused", (typed, currency) => {
+    expect(readAmount(typed, currency)).toBeUndefined();
+  });
+
+  it("the field shows a saved amount so that it reads the same again", () => {
+    for (const locale of ["en", "de", "fr", "de-CH", "ar"])
+      for (const [currency, digits] of [["EUR", 2], ["JPY", 0], ["KWD", 3]] as const)
+        for (const amount of [0, 7, -7, 1000, 8420, 123456789, Number.MAX_SAFE_INTEGER]) {
+          expect(DIGITS.get(currency)).toBe(digits);
+          const values = { ...empty, amount_minor: amount, currency };
+          expect(valuesOf(draftOf(values, locale))).toEqual(values);
+        }
+    expect(showAmount(Number.MAX_SAFE_INTEGER, "EUR", "en")).toBe("€90,071,992,547,409.91");
+    expect(showAmount(-7, "EUR", "en")).toBe("-€0.07");
+  });
+
+  it("knows the currencies of the server, with their digits", () => {
+    const source = readFileSync(`${import.meta.dirname}/../../src/paperwork.rs`, "utf8");
+    const table = /const CURRENCIES[^=]*= \[([\s\S]*?)\n\];/.exec(source)?.[1] ?? "";
+    const server = [...table.matchAll(/\(\s*(\d),\s*"([^"]*)"/g)].flatMap(([, digits, codes]) =>
+      (codes ?? "").replaceAll("\\", " ").trim().split(/\s+/).map((code) => [code, Number(digits)]),
+    );
+    expect(server.length).toBeGreaterThan(150);
+    expect([...DIGITS].sort()).toEqual(server.sort());
+  });
+});
+
+it("a_bill_gets_its_values_and_shows_them", async () => {
+  const server = await details();
+  await click("Add sender, date and amount");
+  const form = await section();
+  await waitFor(() => {
+    expect(document.activeElement).toBe(within(form).getByLabelText("Sender"));
+  });
+  expect(within(form).getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+  await type("Sender", " Stadtwerke ");
+  await type("Date on it", "2026-11-03");
+  await type("Amount", "84,2o");
+  expect(await text()).toContain("Enter an amount such as €84.20.");
+  expect(await axeViolations(form)).toEqual([]);
+  await type("Amount", "1.084,20");
+  expect(await text()).toContain("This is €1,084.20.");
+  await type("Amount", "84,20");
+  await click("Save");
+
+  await waitFor(async () => {
+    expect(await text()).toContain("Saved.");
+  });
+  expect(server.writes).toEqual([{ method: "PUT", etag: '"1"', body: BILL }]);
+  expect(await text()).toContain("Stadtwerke");
+  expect(await text()).toContain("Nov 3, 2026");
+  expect(await text()).toContain("€84.20");
+  expect(await axeViolations(await section())).toEqual([]);
+
+  await click("Edit");
+  await click("Remove from paperwork");
+  await waitFor(() => {
+    expect(server.paperwork).toBeNull();
+  });
+  await waitFor(async () => {
+    expect(await text()).toContain("Add sender, date and amount");
+  });
+  expect(await text()).not.toContain("Stadtwerke");
+});
+
+it("a_viewer_sees_no_edit", async () => {
+  await details({ paperwork: BILL, can_edit: false });
+  expect(await text()).toContain("€84.20");
+  expect(within(await section()).queryAllByRole("button")).toEqual([]);
+});
+
+it("a viewer of a file without values sees nothing", async () => {
+  const server = await details({ can_edit: false });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole("region", { name: "Paperwork" })).toBeNull();
+  expect(server.writes).toEqual([]);
+});
+
+it("someone_else_changed_it_first", async () => {
+  const server = await details({ paperwork: BILL });
+  await click("Edit");
+  await type("Amount", "90");
+  server.before = () => {
+    server.paperwork = { ...BILL, supplier: "Waterworks" };
+    server.version++;
+    return undefined;
+  };
+  await click("Save");
+
+  const alert = await within(await section()).findByRole("alert");
+  expect(alert.textContent).toContain("Someone else changed this meanwhile");
+  expect(alert.textContent).toContain("Waterworks, Nov 3, 2026, €84.20");
+  // Nothing is overwritten, and nothing typed is lost.
+  expect(server.paperwork).toMatchObject({ supplier: "Waterworks", amount_minor: 8420 });
+  expect(within(await section()).getByLabelText<HTMLInputElement>("Amount").value).toBe("90");
+
+  await click("Save");
+  await waitFor(() => {
+    expect(server.paperwork).toEqual({ ...BILL, amount_minor: 9000 });
+  });
+});
+
+it("a rename in between does not get in the way", async () => {
+  const server = await details({ paperwork: BILL });
+  await click("Edit");
+  await type("Sender", "Waterworks");
+  server.before = () => {
+    server.version++;
+    return undefined;
+  };
+  await click("Save");
+  await waitFor(() => {
+    expect(server.paperwork).toEqual({ ...BILL, supplier: "Waterworks" });
+  });
+});
+
+it("a lost answer is no conflict with oneself", async () => {
+  const server = await details();
+  await click("Add sender, date and amount");
+  await type("Sender", "Stadtwerke");
+  server.lose = true;
+  await click("Save");
+  const alert = await within(await section()).findByRole("alert");
+  expect(alert.textContent).toContain("Could not confirm that it was saved. Try again.");
+  await click("Save");
+  await waitFor(async () => {
+    expect(await text()).toContain("Saved.");
+  });
+  expect(server.version).toBe(2);
+});
+
+it("access that ended meanwhile is said and saves nothing", async () => {
+  const server = await details({ paperwork: BILL });
+  await click("Edit");
+  await type("Sender", "Waterworks");
+  server.before = () => problem(403, "urn:stube:problem:forbidden");
+  await click("Save");
+  const alert = await within(await section()).findByRole("alert");
+  expect(alert.textContent).toBe("You can no longer change this file. Nothing was saved.");
+  expect(server.paperwork).toEqual(BILL);
+});

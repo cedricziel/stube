@@ -2211,6 +2211,24 @@
           <CopyLink {ctx} node={item} label={labelOf(item)} />
         {/key}
       {/snippet}
+      {#snippet paperwork(item: FileNode)}
+        {#if item.kind === "file" && item.origin === "managed"}
+          {#key item.id}
+            {#await import("./Paperwork.svelte") then { default: Paperwork }}
+              <Paperwork
+                {ctx}
+                id={item.id}
+                version={item.version}
+                onchange={() => {
+                  if (shownFolder) refreshFolder(shownFolder);
+                }}
+              />
+            {:catch}
+              <p role="status">Could not load sender, date and amount.</p>
+            {/await}
+          {/key}
+        {/if}
+      {/snippet}
       {#snippet archive(item: FileNode)}
         {#if item.kind === "folder" && item.available && item.origin === "managed" && (typeof ctx.objects.save === "function" || typeof Reflect.get(window, "showDirectoryPicker") !== "function")}
           {#key item.id}

@@ -10,12 +10,34 @@ const COMPACT = { width: 390, height: 844, hasTouch: true };
 const id = (n: number): string => `stube:files:folder:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const folder = (n: number, name: string) => ({ id: id(n), kind: "folder", name, version: 1, origin: "managed", available: true });
 
+const LETTER = "0190aa00-0000-7000-8000-000000000009";
+const letter = {
+  id: `stube:files:file:${LETTER}`,
+  kind: "file",
+  name: "Phone bill.pdf",
+  size: 1024,
+  media_type: "application/pdf",
+  modified_at: "2026-12-01T10:00:00Z",
+  version: 1,
+  origin: "managed",
+  available: true,
+};
+const PAPERWORK = `/api/files/v1/nodes/${LETTER}/paperwork`;
+let values: unknown = { supplier: "Stadtwerke", document_date: "2026-11-03", amount_minor: 8240, currency: "EUR" };
+
 let pdf = "";
 const api: Api = ({ method, path, body }) => {
   const { pathname } = new URL(path, "http://stube.test");
   const at = `${method} ${pathname}`;
   if (at === "GET /api/files/v1/spaces")
     return { body: { items: [{ id: "sp_home", kind: "home", name: null, root: id(1), state: "s1" }] } };
+  if (pathname === PAPERWORK) {
+    if (method === "PUT") values = JSON.parse(body);
+    return { body: { paperwork: values, etag: '"1"', can_edit: true } };
+  }
+  if (at === "GET /api/v1/activity") return { body: { orderedItems: [] } };
+  if (at.endsWith("/changes")) return { body: { created: [], updated: [], destroyed: [], new_state: "s1", has_more: false } };
+  if (at.startsWith("GET /api/files/v1/folders/")) return { body: { items: [letter], next_cursor: null, state: "s1" } };
   if (/^GET \/api\/files\/v1\/nodes\/[^/]+$/.test(at)) return { body: folder(1, "Home") };
   if (at === "POST /api/v1/authz/check") return { body: { allowed: true } };
   if (at === "POST /api/files/v1/folders") return { status: 201, body: folder(2, "Paperwork") };
@@ -24,7 +46,7 @@ const api: Api = ({ method, path, body }) => {
     pdf += body;
     return { status: 201, body: { blake3: "00".repeat(32) } };
   }
-  if (at === "POST /api/files/v1/files") return { status: 201, body: { name: (JSON.parse(body) as { name: string }).name } };
+  if (at === "POST /api/files/v1/files") return { status: 201, body: { ...letter, name: (JSON.parse(body) as { name: string }).name } };
   return method === "GET" && pathname.startsWith("/api/") ? { body: { items: [], next_cursor: null, state: "s1" } } : undefined;
 };
 
@@ -62,6 +84,7 @@ describe("Add paperwork in the real Files bundle in the host page", () => {
       expect(box.x >= 0 && box.x + box.width <= COMPACT.width).toBe(true);
     }
     await dialog.getByRole("textbox", { name: "Name" }).fill("Water bill");
+    await dialog.getByLabel("Amount").fill("12,34");
     await dialog.getByRole("button", { name: "Add letter" }).tap();
     await expect.poll(() => sent("/api/files/v1/files").length).toBe(1);
 
@@ -70,6 +93,36 @@ describe("Add paperwork in the real Files bundle in the host page", () => {
     expect(pdf.startsWith("%PDF-1.4")).toBe(true);
     expect(pdf).toContain("/Count 2");
     await dialog.waitFor({ state: "hidden" });
+    await expect.poll(() => values).toMatchObject({ amount_minor: 1234, currency: "EUR" });
+    values = { supplier: "Stadtwerke", document_date: "2026-11-03", amount_minor: 8240, currency: "EUR" };
+    expect(host.errors).toEqual([]);
+  });
+  it("values_are_corrected_on_a_phone", async () => {
+    const host = await openFilesHost(browser, backend, COMPACT);
+    page = host.page;
+    const name = page.getByText("Phone bill.pdf", { exact: true });
+    await name.waitFor();
+    // A press held long enough opens the file's actions.
+    await name.evaluate((el) => {
+      const { x, y } = el.getBoundingClientRect();
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: x + 5, clientY: y + 5 }));
+    });
+    await page.getByRole("dialog").getByRole("button", { name: "Details" }).tap();
+    const paperwork = page.getByRole("region", { name: "Paperwork" });
+    await paperwork.getByText("€82.40").waitFor();
+    await paperwork.getByRole("button", { name: "Edit" }).tap();
+    await paperwork.getByLabel("Amount").fill("84,20");
+    for (const control of await paperwork.locator("input, button, [role=combobox]").all()) {
+      const box = (await control.boundingBox())!;
+      expect(box.x >= 0 && box.x + box.width <= COMPACT.width).toBe(true);
+    }
+    await paperwork.getByRole("button", { name: "Save" }).tap();
+    await paperwork.getByText("€84.20").waitFor();
+
+    const sent = backend.requests.filter((r) => r.method === "PUT" && r.path === PAPERWORK);
+    expect(sent.slice(-1).map((r) => JSON.parse(r.body) as unknown)).toEqual([
+      { supplier: "Stadtwerke", document_date: "2026-11-03", amount_minor: 8420, currency: "EUR" },
+    ]);
     expect(host.errors).toEqual([]);
   });
 });

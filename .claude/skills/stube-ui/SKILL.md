@@ -224,7 +224,7 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 
 ## Paper letters in Files
 
-**Add paperwork** (`AddPaperwork.svelte`) makes the PDF on the device in `letter-pdf.ts`. Keep only what draws a picture and never copy a segment you do not know: a shared letter must not tell where somebody was. The folder line says who can see it before anything is sent. The start of Files is close to its limit of 60 KB, so open rarely used windows through `lazily` in `App.svelte`. Run `make web`, `pnpm exec vitest run --project files` and `pnpm exec vitest run --project module-host-page-e2e files-paperwork`.
+**Add paperwork** (`AddPaperwork.svelte`) makes the PDF on the device in `letter-pdf.ts`. Keep only what draws a picture and never copy a segment you do not know: a shared letter must not tell where somebody was. The folder line says who can see it before anything is sent. `PaperworkFields.svelte` is the one form for sender, date and amount, there and in Details (`Paperwork.svelte`); `paperwork.ts` turns a typed amount into whole minor units as text, so never pass one through a float, and keeps the currency table of `paperwork.rs`. The start of Files is close to its limit of 60 KB, so open rarely used windows through `lazily` in `App.svelte`. Run `make web`, `pnpm exec vitest run --project files` and `pnpm exec vitest run --project module-host-page-e2e files-paperwork`.
 
 ## The text of office documents in Files
 
