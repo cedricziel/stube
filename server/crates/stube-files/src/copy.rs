@@ -135,6 +135,14 @@ pub(crate) struct CopyPlan {
     rows: Vec<CopyRow>,
 }
 
+impl CopyPlan {
+    pub(crate) fn is_file(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.id == self.root_source && row.kind == Kind::File.segment())
+    }
+}
+
 /// A resumable background copy. Durable source-to-target rows make each committed batch
 /// safe to retry without copying caller-created nodes with matching names.
 #[derive(Debug, Clone, Deserialize, Serialize)]
