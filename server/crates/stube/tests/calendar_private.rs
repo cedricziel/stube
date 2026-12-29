@@ -470,7 +470,7 @@ async fn guest_keeps_their_private_calendar_only() {
     let listed = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
     let only = json!({"items": [{"id": private, "kind": "private", "name": "Private",
                                  "colour": "teal", "events": 1, "can_change": true,
-                                 "seen_by": "you"}]});
+                                 "seen_by": "you", "hidden": false}]});
     assert_eq!(listed.body, only);
     assert_eq!(
         anna.tool(&f, "list_calendars", &json!({})).structured(),

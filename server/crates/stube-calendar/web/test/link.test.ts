@@ -116,6 +116,7 @@ test("back_returns_to_the_month", async () => {
 });
 
 test("a link shows a calendar that was hidden", async () => {
+  await page.viewport(1100, 800);
   const fake = household();
   const view = fake.open();
   await fireEvent.click(await view.findByRole("checkbox", { name: "Private" }));

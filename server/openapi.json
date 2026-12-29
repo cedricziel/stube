@@ -1325,6 +1325,27 @@
         ],
         "type": "string"
       },
+      "CalendarDisplay": {
+        "additionalProperties": false,
+        "description": "What changes for the caller only. What is left out stays as it is.",
+        "properties": {
+          "colour": {
+            "description": "Null for the calendar's own colour.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hidden": {
+            "description": "Whether the screens leave its events out. A phone and an assistant still get them.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "CalendarDraft": {
         "additionalProperties": false,
         "description": "A calendar to add. Only the person who adds it sees it.",
@@ -1654,12 +1675,17 @@
             ]
           },
           "colour": {
-            "$ref": "#/components/schemas/CalendarColour"
+            "$ref": "#/components/schemas/CalendarColour",
+            "description": "The one that the caller chose for themselves, else the calendar's."
           },
           "events": {
             "description": "How many events are in it. A series counts once.",
             "format": "int64",
             "type": "integer"
+          },
+          "hidden": {
+            "description": "Whether the caller hides it on their screens. Nobody else sees that.",
+            "type": "boolean"
           },
           "id": {
             "description": "The calendar's global ID, to name it when creating an event.",
@@ -1704,6 +1730,7 @@
           "kind",
           "name",
           "colour",
+          "hidden",
           "events",
           "can_change",
           "seen_by"
@@ -8306,6 +8333,105 @@
         ]
       }
     },
+    "/api/calendar/v1/calendars/{id}/display": {
+      "patch": {
+        "description": "Hides a calendar or gives it another colour, for the caller only. Nobody else learns of it",
+        "operationId": "setCalendarDisplay",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarDisplay"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The calendar as the caller sees it now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
     "/api/calendar/v1/calendars/{id}/export": {
       "get": {
         "description": "Saves a calendar as one file that other calendar programs import",
@@ -9368,6 +9494,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "True to leave out the calendars that the caller hides",
+            "in": "query",
+            "name": "shown",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
