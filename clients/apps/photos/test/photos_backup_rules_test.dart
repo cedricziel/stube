@@ -329,17 +329,22 @@ void main() {
       expect(find.text('1,240 items'), findsOneWidget);
     });
 
-    testWidgets('a_shared_album_is_saved_beside_all_photos', (tester) async {
-      stored = const PhotosBackupChoices();
+    testWidgets('a_shared_album_is_saved_beside_the_selected_ones', (
+      tester,
+    ) async {
+      stored = const PhotosBackupChoices(albums: {'camera'});
       await show(
         tester,
         shared: const [LibraryAlbum(id: 'party', name: 'Party', count: 2)],
       );
 
+      await tester.tap(find.text('Shared'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Party'));
       await tester.tap(find.text('Party'));
       await tester.pumpAndSettle();
 
-      expect(saved.single.albums, isNull);
+      expect(saved.single.albums, {'camera'});
       expect(saved.single.sharedAlbums, {'party'});
     });
 

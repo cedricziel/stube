@@ -179,6 +179,38 @@ void main() {
     });
   });
 
+  test('all_photos_covers_every_shared_album', () async {
+    final library = _Library(
+      shared: {
+        'trip': [_asset('s1')],
+      },
+    );
+    final setup = await writeAlbumChoice(dir, _scope, null);
+    expect(setup.coveredShared, everySharedAlbum);
+    final covered = coveredLibrary(library, sharedAlbums: setup.coveredShared);
+    expect(await listed(covered), ['b', 'a', 's1']);
+
+    // One the person joins later needs no new choice.
+    library.shared['party'] = [_asset('p1')];
+    expect(await listed(covered), ['b', 'a', 's1', 'p1']);
+    expect(await assetsStillShared(library, setup.coveredShared!), {
+      's1',
+      'p1',
+    });
+  });
+
+  test('selected_albums_cover_only_the_ticked_shared_ones', () async {
+    final none = await writeAlbumChoice(dir, _scope, {'camera'});
+    expect(none.coveredShared, isNull);
+    final one = await writeAlbumChoice(
+      dir,
+      _scope,
+      {'camera'},
+      sharedAlbums: {'trip'},
+    );
+    expect(one.coveredShared, {'trip'});
+  });
+
   test('an_older_reader_never_backs_up_more', () async {
     // An older build ignores 'sharedAlbums' and reads the rest as below.
     await writeAlbumChoice(dir, _scope, null, sharedAlbums: {'trip'});

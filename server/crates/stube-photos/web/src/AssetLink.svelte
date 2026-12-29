@@ -7,12 +7,13 @@
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
   import Viewer from "./Viewer.svelte";
-  import { fetchAsset, type AssetDetails } from "./asset.ts";
+  import { fetchAsset, fileDate, type AssetDetails } from "./asset.ts";
   import type { TimelineAsset } from "./timeline.ts";
 
   let {
     id,
     api,
+    locale,
     signal,
     status = $bindable("loading"),
     openFile,
@@ -23,6 +24,8 @@
     /** The global asset id, `null` for a route that does not name one. */
     id: string | null;
     api: ApiAccess;
+    /** The member's language, for dates. */
+    locale?: string | undefined;
     signal: AbortSignal;
     /** Whether the viewer is up; the page keeps the timeline hidden until it is. */
     status?: "loading" | "ready" | "unavailable" | "error";
@@ -54,8 +57,10 @@
         );
 
   function shown(wanted: string, details: AssetDetails): TimelineAsset {
+    const file = fileDate(details);
     return {
       id: wanted,
+      ...(file !== undefined && { file_date: file }),
       taken_local: details.taken_local,
       w: details.width,
       h: details.height,
@@ -113,6 +118,7 @@
     bind:assetId
     items={[item]}
     {api}
+    {locale}
     {openFile}
     {canDownload}
     canChangeState={false}

@@ -1,11 +1,14 @@
+import 'package:flutter/foundation.dart' show setEquals;
+
 import 'album_library_source.dart';
 import 'library_source.dart';
 import 'shared_album_library_source.dart';
 import 'since_library_source.dart';
 
 /// What a backup covers of [source]: the picked [albums] (`null`: all photos), then the ticked
-/// [sharedAlbums], from [since] on (`null`: all time). A source that cannot list the albums asked
-/// for is [LibraryAlbumsUnsupported] rather than the whole library.
+/// [sharedAlbums] ([everySharedAlbum]: all the phone has), from [since] on (`null`: all time). A
+/// source that cannot list the albums asked for is [LibraryAlbumsUnsupported] rather than the
+/// whole library.
 LibrarySource coveredLibrary(
   LibrarySource source, {
   DateTime? since,
@@ -16,7 +19,12 @@ LibrarySource coveredLibrary(
   var picked = albums == null
       ? source
       : SelectedAlbumsSource(_albumSource(source), albums);
-  if (sharedAlbums != null && sharedAlbums.isNotEmpty) {
+  final nothingShared =
+      sharedAlbums == null ||
+      sharedAlbums.isEmpty ||
+      (setEquals(sharedAlbums, everySharedAlbum) &&
+          source is! SharedAlbumSource);
+  if (!nothingShared) {
     picked = SharedAlbumsSource(
       picked,
       _sharedSource(source),
@@ -61,6 +69,10 @@ Future<Set<String>?> assetsStillShared(
   LibrarySource source,
   Set<String> sharedAlbums,
 ) async {
+  if (source is! SharedAlbumSource &&
+      setEquals(sharedAlbums, everySharedAlbum)) {
+    return const {};
+  }
   final shared = _sharedSource(source);
   try {
     if (await shared.access() != LibraryAccess.full) return null;
@@ -74,7 +86,10 @@ Future<Set<String>> _sharedAssets(
   SharedAlbumSource source,
   Set<String> albumIds,
 ) async => {
-  await for (final listed in source.sharedListing(albumIds)) listed.localId,
+  await for (final listed in source.sharedListing(
+    await sharedAlbumIds(source, albumIds),
+  ))
+    listed.localId,
 };
 
 LibraryAlbumSource _albumSource(LibrarySource source) =>

@@ -111,11 +111,13 @@ void main() {
   late Directory dir;
   late _Library library;
   late _Stube stube;
+  late Map<String, String> uploaded;
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('phone-albums-run');
     library = _Library();
     stube = _Stube();
+    uploaded = {'l1': 'h1', 'l2': 'h2'};
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
@@ -148,7 +150,7 @@ void main() {
     durable: dir,
     scope: _scope,
     source: library,
-    uploaded: () async => {'l1': 'h1', 'l2': 'h2'},
+    uploaded: () async => uploaded,
     deviceName: 'Pixel',
     remote: stube,
     stopped: stopped ?? () => false,
@@ -205,35 +207,40 @@ void main() {
     );
   });
 
-  test('with all photos an unticked shared album is not filled', () async {
-    File('${dir.path}/phone-albums.json').writeAsStringSync(
-      jsonEncode({
-        'version': 1,
-        'albums': {
-          for (final (phone, album) in [
-            ('camera', 'stube:photos:album:1'),
-            ('party', 'stube:photos:album:2'),
-            ('other', 'stube:photos:album:3'),
-          ])
-            phone: {
-              'key': phone,
-              'title': phone,
-              'album': album,
-              'gone': false,
-              'added': <String>[],
-              'assets': <String>[],
-            },
-        },
-      }),
-    );
-    await choose(on: true);
-    chosen(null, shared: ['party']);
+  test(
+    'with all photos a shared album gone from the phone is not filled',
+    () async {
+      File('${dir.path}/phone-albums.json').writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'albums': {
+            for (final (phone, album) in [
+              ('camera', 'stube:photos:album:1'),
+              ('party', 'stube:photos:album:2'),
+              ('other', 'stube:photos:album:3'),
+              ('left', 'stube:photos:album:4'),
+            ])
+              phone: {
+                'key': phone,
+                'title': phone,
+                'album': album,
+                'gone': false,
+                'added': <String>[],
+                'assets': <String>[],
+              },
+          },
+        }),
+      );
+      await choose(on: true);
+      chosen(null);
 
-    expect(await albumsFedByBackup(dir, _scope, source: library), {
-      'stube:photos:album:1',
-      'stube:photos:album:2',
-    });
-  });
+      expect(await albumsFedByBackup(dir, _scope, source: library), {
+        'stube:photos:album:1',
+        'stube:photos:album:2',
+        'stube:photos:album:3',
+      });
+    },
+  );
 
   test('only the selected albums appear', () async {
     chosen(['camera']);
@@ -245,9 +252,9 @@ void main() {
     });
   });
 
-  test('all_photos_creates_every_album_that_is_not_shared', () async {
-    // Cloud-shared albums are not listed by the phone's library source at all.
+  test('all_photos_creates_every_album_shared_ones_too', () async {
     chosen(null);
+    uploaded['s1'] = 'h3';
 
     await appear();
     expect(stube.requests, 0, reason: 'off with all photos');
@@ -255,7 +262,7 @@ void main() {
     await choose(on: true);
     await appear();
 
-    expect(stube.albums.keys, ['camera', 'trips']);
+    expect(stube.albums.keys, ['camera', 'trips', 'party']);
   });
 
   test('a ticked shared album appears like a selected one', () async {

@@ -336,8 +336,8 @@ impl Opened {
         Ok(PhotosAlbumTotals {
             photos,
             videos,
-            first_taken: first.map(|at| at.to_string()),
-            last_taken: last.map(|at| at.to_string()),
+            first_taken: first.map(crate::meta::wall_clock_text),
+            last_taken: last.map(crate::meta::wall_clock_text),
             new: 0,
             never_opened: false,
             new_since: None,

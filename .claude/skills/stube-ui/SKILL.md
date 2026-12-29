@@ -139,7 +139,7 @@ A test checks that every custom property named in this section, the component ta
 
 The sign-in pages are in English and German; `interface-language` in `openspec/changes` plans the rest. A page takes its texts from `texts::current()` in `server/crates/stube-identity/src/pages/texts/`, never from the template or the handler. A text missing in one language does not compile. A page is in one language throughout: until all of it is translated, it stays in English and says so in `lang`.
 
-German says "du", in short sentences, and uses these words everywhere:
+German says "du", in short sentences. `de_formal.rs` holds only the texts that differ with "Sie", so change both files together; a test there finds a forgotten "du". Both use these words everywhere:
 
 | English | German |
 | --- | --- |

@@ -32,6 +32,7 @@
     items,
     view = "timeline",
     api,
+    locale,
     refresh = 0,
     openFile,
     canDownload,
@@ -58,6 +59,8 @@
     /** The view the items come from: `timeline`, `favourites`, `archive` or `album`. */
     view?: string;
     api: ApiAccess;
+    /** The member's language, for dates. */
+    locale?: string | undefined;
     /** Changes whenever the timeline revalidates; the open panel then reads its asset again. */
     refresh?: number;
     /** Opens a Files file by its global id in the app that shows it. */
@@ -717,7 +720,7 @@
   bind:open
   fullscreen
   fill
-  title={asset ? assetLabel(asset) : "Photo"}
+  title={asset ? assetLabel(asset, locale) : "Photo"}
   description={asset
     ? `${String(index + 1)} of ${String(items.length)} loaded${addedBy ? ` · Added by ${addedBy}` : ""}`
     : undefined}
@@ -747,7 +750,7 @@
               playsinline
               poster={src}
               src={originalUrl(api, asset)}
-              aria-label={assetLabel(asset)}
+              aria-label={assetLabel(asset, locale)}
               onerror={() => {
                 leavePlayer();
                 unplayable = asset.id;
@@ -781,7 +784,7 @@
                 <img
                   class="preview"
                   {src}
-                  alt={assetLabel(asset)}
+                  alt={assetLabel(asset, locale)}
                   onerror={() => failed.add(src)}
                 />
               {/if}
@@ -792,7 +795,7 @@
                     class="original"
                     hidden={originalStatus !== "ready"}
                     src={originalUrl(api, asset)}
-                    alt={assetLabel(asset)}
+                    alt={assetLabel(asset, locale)}
                     onload={(event) => void settled(event.currentTarget, key, true)}
                     onerror={(event) => void settled(event.currentTarget, key, false)}
                     {@attach track}
@@ -810,7 +813,7 @@
                 playsinline
                 preload="auto"
                 src={motionUrl(api, asset)}
-                aria-label={`${assetLabel(asset)}, Live Photo`}
+                aria-label={`${assetLabel(asset, locale)}, Live Photo`}
                 onended={(event) => { motionEnded(event.currentTarget, key, false); }}
                 onerror={(event) => { motionEnded(event.currentTarget, key, true); }}
                 {@attach motion}
@@ -835,7 +838,7 @@
           <p class="problem">{unavailable}</p>
         {:else if shownDetails}
           <dl>
-            {#each detailRows(shownDetails) as [term, value] (term)}
+            {#each detailRows(shownDetails, locale) as [term, value] (term)}
               <dt>{term}</dt>
               <dd>{value}</dd>
             {/each}

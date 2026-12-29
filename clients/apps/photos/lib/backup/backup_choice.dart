@@ -28,7 +28,6 @@ Future<bool> saveAlbumChoice({
   required Future<void> Function(AssetRow row) discard,
   Duration wait = const Duration(seconds: 30),
 }) async {
-  final before = (await readBackupSetup(durable, scope))?.sharedAlbums;
   final setup = await writeAlbumChoice(
     durable,
     scope,
@@ -36,9 +35,8 @@ Future<bool> saveAlbumChoice({
     sharedAlbums: sharedAlbums,
   );
   final shared = setup.sharedAlbums ?? const {};
-  // With all photos, only an unticked shared album leaves anything outside.
-  final unticked = before?.difference(shared) ?? const <String>{};
-  if (albums == null && unticked.isEmpty) return true;
+  // All photos leaves nothing outside.
+  if (albums == null) return true;
   final run = await _lock(backupLockFile(durable), wait);
   if (run == null) return false;
   try {
@@ -50,7 +48,6 @@ Future<bool> saveAlbumChoice({
     )) {
       await discard(row);
     }
-    if (albums == null) return true;
     final bool Function(String) keep;
     try {
       final kept = {

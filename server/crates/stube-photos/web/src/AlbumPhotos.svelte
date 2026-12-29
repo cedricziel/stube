@@ -984,6 +984,7 @@
           <PhotoTile
             {asset}
             {api}
+            {locale}
             {failed}
             top={place.top}
             left={(place.left * 100) / (width || 960)}
@@ -1024,6 +1025,7 @@
     bind:assetId={viewerId}
     {items}
     {api}
+    {locale}
     view="album"
     refresh={revalidations}
     {openFile}

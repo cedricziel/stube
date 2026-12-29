@@ -34,3 +34,19 @@ describe("the Place row", () => {
     expect(placeRow(undefined)).toBeUndefined();
   });
 });
+
+describe("the Date row", () => {
+  const dateRow = (more: Partial<AssetDetails>, locale: string) =>
+    detailRows({ ...details(undefined), ...more }, locale).find(([term]) => term === "Date")?.[1];
+
+  it("follows the member's language", () => {
+    expect(dateRow({}, "de")).toBe("12. Juli 2026 um 10:00:00 (time zone unknown)");
+  });
+
+  it("says that a photo without a capture date shows the date of its file", () => {
+    const undated = { taken_at: "2026-07-12T10:00:00Z", sources: { taken: "file-time" } };
+    expect(dateRow(undated, "en-GB")).toMatch(
+      /^12 July 2026(,| at) \d\d:00:00 \(no capture date; this is when the file was added or last changed\)$/,
+    );
+  });
+});

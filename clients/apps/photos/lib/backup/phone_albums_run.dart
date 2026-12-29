@@ -12,7 +12,7 @@ import 'library_source.dart';
 import 'phone_albums.dart';
 
 /// Makes the albums the backup covers appear in Stube (mobile-apps A36): the selected ones, or
-/// with all photos every album [source] lists, which has no cloud-shared one. Only the person's
+/// with all photos every album [source] lists and every shared one. Only the person's
 /// own, never a group the phone puts together by itself. Nothing is asked
 /// of [remote] while backup or the switch is off, and nothing more once the saved choice changed
 /// or [stopped] says so. Returns what [PhoneAlbumSync.sync] still misses.
@@ -28,7 +28,7 @@ Future<Set<String>> appearPhoneAlbums({
   final setup = await readBackupSetup(durable, scope);
   if (setup == null || source is! LibraryAlbumSource) return const {};
   final chosen = setup.albums;
-  final ticked = setup.sharedAlbums;
+  final ticked = setup.coveredShared;
   final record = PhoneAlbumRecord.of(durable);
   Future<bool> wanted() async {
     if (stopped()) return false;
@@ -36,7 +36,7 @@ Future<Set<String>> appearPhoneAlbums({
     return now != null &&
         !now.off &&
         setEquals(now.albums, chosen) &&
-        setEquals(now.sharedAlbums, ticked) &&
+        setEquals(now.coveredShared, ticked) &&
         await record.enabled(selected: chosen != null);
   }
 
@@ -62,13 +62,16 @@ Future<Set<String>> appearPhoneAlbums({
         ...await cloud.sharedAlbums(),
   ];
   for (final album in shared) {
-    if (album.count == 0 || !ticked!.contains(album.id)) continue;
+    if (album.count == 0 || !namesSharedAlbum(ticked!, album.id)) continue;
+    final Set<String> assetIds;
+    try {
+      assetIds = await assetsOfSharedAlbums(source, {album.id});
+    } on LibraryPlatformFailed {
+      // The next run adds it; the other albums do not wait for it.
+      continue;
+    }
     albums.add(
-      PhoneAlbumContents(
-        id: album.id,
-        name: album.name,
-        assetIds: await assetsOfSharedAlbums(source, {album.id}),
-      ),
+      PhoneAlbumContents(id: album.id, name: album.name, assetIds: assetIds),
     );
   }
   return PhoneAlbumSync(
@@ -81,7 +84,7 @@ Future<Set<String>> appearPhoneAlbums({
 
 /// The albums of Stube that backup on this phone puts new photos into, by their ids. Another
 /// phone's are not known here. With all photos, those are the phone albums [source] lists and
-/// the ticked shared ones: the record keeps an album that was unticked. Where [source] cannot
+/// the shared ones: the record keeps an album that is gone from the phone. Where [source] cannot
 /// list, every album of the record counts, so that the warning is not lost.
 Future<Set<String>> albumsFedByBackup(
   Directory durable,
@@ -94,12 +97,12 @@ Future<Set<String>> albumsFedByBackup(
     durable,
     source: source,
     chosen: setup.albums,
-    shared: setup.sharedAlbums ?? const {},
+    shared: setup.coveredShared ?? const {},
   );
 }
 
 /// The albums in Stube a set-up backup fills when [chosen] (null for all photos) and the
-/// iCloud Shared Albums [shared] are what it backs up.
+/// iCloud Shared Albums [shared] are what it backs up; with all photos, every shared one.
 Future<Set<String>> albumsFilledWith(
   Directory durable, {
   required LibrarySource source,
@@ -110,10 +113,21 @@ Future<Set<String>> albumsFilledWith(
   if (!await record.enabled(selected: chosen != null)) return const {};
   final made = await record.made();
   final filled = chosen ?? await _ordinaryAlbums(source);
+  final ticked = chosen == null ? await _everyShared(source) : shared;
   return {
     for (final MapEntry(key: phone, value: album) in made.entries)
-      if ((filled?.contains(phone) ?? true) || shared.contains(phone)) album,
+      if ((filled?.contains(phone) ?? true) ||
+          (ticked?.contains(phone) ?? true))
+        album,
   };
+}
+
+Future<Set<String>?> _everyShared(LibrarySource source) async {
+  try {
+    return await sharedAlbumIds(source, everySharedAlbum);
+  } on Exception {
+    return null;
+  }
 }
 
 Future<Set<String>?> _ordinaryAlbums(LibrarySource source) async {
