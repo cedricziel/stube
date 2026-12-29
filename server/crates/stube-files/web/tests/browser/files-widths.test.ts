@@ -210,12 +210,16 @@ describe("A new note from the keyboard", () => {
     });
   });
 
-  it("shows_the_line_when_the_keyboard_is_open_already", async () => {
+  // Safari's page zoom also raises `scale`, but shows the whole width.
+  it.each([
+    ["100 %", 1, 750, 338, 46],
+    ["150 %", 1.5, 500, 225, 31],
+  ])("shows_the_line_when_the_keyboard_is_open_already %s", async (_, scale, width, height, left) => {
     const seen = Object.assign(new EventTarget(), {
-      width: 750,
-      height: 338,
+      width,
+      height,
       offsetTop: 0,
-      scale: 1,
+      scale,
     });
     const real = window.visualViewport;
     const matches = window.matchMedia.bind(window);
@@ -225,18 +229,18 @@ describe("A new note from the keyboard", () => {
         ? Object.assign(new EventTarget(), matches("all"), { matches: true })
         : matches(query);
     try {
-      const el = await open(750, 338);
+      const el = await open(width, height);
       await userEvent.click(button(el, "Add") as HTMLElement);
       await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
       await waitFor(() => {
         expect(document.activeElement?.tagName).toBe("INPUT");
       });
-      const keyboard = (height: number): void => {
-        seen.height = height;
+      const keyboard = (room: number): void => {
+        seen.height = room;
         seen.dispatchEvent(new Event("resize"));
       };
       // The keyboard comes for the name and stays for the text.
-      keyboard(46);
+      keyboard(left);
       await userEvent.keyboard("Shopping{Enter}");
       await waitFor(() => {
         expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Text of/);
@@ -247,15 +251,15 @@ describe("A new note from the keyboard", () => {
         const line = document.activeElement?.querySelector(".cm-line");
         const { top, bottom } = line?.getBoundingClientRect() ?? {};
         expect(top).toBeGreaterThanOrEqual(0);
-        expect(bottom).toBeLessThanOrEqual(46);
+        expect(bottom).toBeLessThanOrEqual(left);
       };
       await inView();
       for (const letter of "Milk") {
         await userEvent.keyboard(letter);
         await inView();
       }
-      keyboard(338);
-      keyboard(46);
+      keyboard(height);
+      keyboard(left);
       await inView();
     } finally {
       Object.defineProperty(window, "visualViewport", { value: real, configurable: true });

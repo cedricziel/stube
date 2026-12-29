@@ -87,8 +87,9 @@
     if (!open || !dialog || !seen) return;
     const { style } = dialog;
     const fit = (): void => {
-      // Somebody who zooms in moves the window on purpose.
-      if (seen.scale > 1.01) return;
+      // Somebody who zooms in with two fingers moves the window on purpose. Less than the whole
+      // width is seen then; Safari's page zoom also raises `scale`, but shows all of it.
+      if (seen.width * 1.01 < document.documentElement.clientWidth) return;
       const all = document.documentElement.clientHeight;
       const covered = Math.max(0, Math.round(all - seen.height));
       const above = Math.min(covered, Math.max(0, Math.round(seen.offsetTop)));
