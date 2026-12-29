@@ -5374,6 +5374,13 @@
       "ModuleItem": {
         "description": "One item of `GET /household/modules` (design D14).",
         "properties": {
+          "content_reads": {
+            "description": "The object types whose content it may read from other modules, such as `files/file`;\nabsent when it reads none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "enabled": {
             "description": "Whether the module is on for the caller's household.",
             "type": "boolean"
