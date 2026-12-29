@@ -154,7 +154,14 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             .filter(|n| path.contains(&format!("{{{n}}}")))
         {
             let uuid = json!({"type":"string","format":"uuid"});
-            params.push(json!({"name":name,"in":"path","required":true,"schema":uuid}));
+            let description = if name == "id" {
+                "Table UUID"
+            } else {
+                "Field UUID"
+            };
+            params.push(json!({
+                "name":name,"in":"path","description":description,"required":true,"schema":uuid
+            }));
             args["properties"][name] = uuid;
         }
         if !read && path != ROOT {

@@ -14523,6 +14523,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Table UUID */
                 id: string;
             };
             cookie?: never;
@@ -14577,6 +14578,7 @@ export interface operations {
                 "If-Match": string;
             };
             path: {
+                /** @description Table UUID */
                 id: string;
             };
             cookie?: never;
@@ -14644,6 +14646,7 @@ export interface operations {
                 "If-Match": string;
             };
             path: {
+                /** @description Table UUID */
                 id: string;
             };
             cookie?: never;
@@ -14711,7 +14714,9 @@ export interface operations {
                 "If-Match": string;
             };
             path: {
+                /** @description Field UUID */
                 field: string;
+                /** @description Table UUID */
                 id: string;
             };
             cookie?: never;

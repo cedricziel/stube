@@ -21278,6 +21278,7 @@
         "operationId": "getTable",
         "parameters": [
           {
+            "description": "Table UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -21351,6 +21352,7 @@
         "operationId": "renameTable",
         "parameters": [
           {
+            "description": "Table UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -21463,6 +21465,7 @@
         "operationId": "addTableField",
         "parameters": [
           {
+            "description": "Table UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -21575,6 +21578,7 @@
         "operationId": "renameTableField",
         "parameters": [
           {
+            "description": "Table UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -21584,6 +21588,7 @@
             }
           },
           {
+            "description": "Field UUID",
             "in": "path",
             "name": "field",
             "required": true,
