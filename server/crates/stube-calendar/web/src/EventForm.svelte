@@ -176,6 +176,50 @@
     });
   }
 
+  /** The height of the line with Save. */
+  let bar = $state(0);
+  /** How much of the page a keyboard covers. In Hub the page is smaller instead. */
+  let covered = $state(0);
+  /** What is left of the page. */
+  let room = $state(0);
+  /** In a narrow window Save stays in view, unless large text makes it take the page. */
+  const pinned = $derived(bar * 3 <= room);
+
+  async function measure() {
+    const page = form?.parentElement?.getBoundingClientRect();
+    if (!page) return;
+    const seen = window.visualViewport;
+    // A person who zooms in moves about in the page themselves.
+    const end =
+      seen?.scale === 1
+        ? Math.min(page.bottom, seen.offsetTop + seen.height)
+        : page.bottom;
+    const before = room;
+    covered = Math.max(0, page.bottom - end);
+    room = end - page.top;
+    if (room >= before) return;
+    await tick();
+    const inside = form?.getRootNode() as Document | ShadowRoot | undefined;
+    const field = inside?.activeElement;
+    if (field && form?.contains(field)) field.scrollIntoView({ block: "nearest" });
+  }
+  onMount(() => {
+    const page = form?.parentElement;
+    if (!page) return;
+    const again = () => void measure();
+    const size = new ResizeObserver(again);
+    size.observe(page);
+    const seen = window.visualViewport;
+    seen?.addEventListener("resize", again);
+    seen?.addEventListener("scroll", again);
+    again();
+    return () => {
+      size.disconnect();
+      seen?.removeEventListener("resize", again);
+      seen?.removeEventListener("scroll", again);
+    };
+  });
+
   onMount(() => {
     // An event is read first. The keyboard of a phone would cover it.
     if (opened) heading?.focus();
@@ -448,6 +492,14 @@
   bind:this={form}
   novalidate
   aria-labelledby="event-form-title"
+  class:pinned
+  onfocusin={({ target }) => {
+    // The browser brings only the line with the cursor into view.
+    if (target instanceof HTMLTextAreaElement)
+      target.scrollIntoView({ block: "nearest" });
+  }}
+  style:--bar="{bar}px"
+  style:--covered="{covered}px"
   onsubmit={(event) => {
     event.preventDefault();
     void save();
@@ -500,11 +552,55 @@
       {/if}
     </div>
   {/if}
+  {#snippet calendar()}
+    <div class="calendar">
+      {#if !opened && targets.length > 1}
+        <Choose
+          label="Calendar"
+          places={targets}
+          disabled={locked}
+          bind:value={chosen}
+        />
+      {/if}
+      <p class="audience">
+        {#if opened}<b>{place?.name}.</b>{/if}
+        {audience(place, "this event")}
+      </p>
+      {#if others[0]}
+        {@const only = others.length === 1 ? others[0] : undefined}
+        <div class="move">
+          {#if only !== undefined || locked || typed}
+            <Button
+              size="sm"
+              disabled={locked || typed}
+              onclick={() => (moving = only)}
+            >
+              Move to {only?.name ?? "…"}
+            </Button>
+          {:else}
+            <MenuButton
+              size="sm"
+              label="Move to …"
+              items={others.map((other) => ({
+                id: other.id,
+                label: other.name,
+                onselect: () => (moving = other),
+              }))}
+            />
+          {/if}
+          {#if typed}
+            <span class="audience">Save your changes before you move it.</span>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  {/snippet}
   {#if gone}{:else if opened && !opened.event}
     <p>
       Stube cannot show the details of this event. Change it in the app that
       made it. You can delete it here.
     </p>
+    {@render calendar()}
   {:else}
     <fieldset disabled={locked}>
       <TextField
@@ -593,6 +689,7 @@
           </p>
         {/if}
       {/if}
+      {@render calendar()}
       {#if !one && !opened?.recurrence}
         <RepeatFields
           bind:draft
@@ -616,7 +713,6 @@
       />
     </fieldset>
   {/if}
-  <div class="end">
     {#if out}
       <p role="alert" class="failed" tabindex="-1">
         You are signed out, so nothing can be saved here. What you entered stays
@@ -641,75 +737,33 @@
         A phone or another app added a reminder. It stays as it is.
       </p>
     {/if}
-    {#if !gone}
-      {#if !opened && targets.length > 1}
-        <Choose
-          label="Calendar"
-          places={targets}
-          disabled={locked}
-          bind:value={chosen}
-        />
-      {/if}
-      <p class="audience">
-        {#if opened}<b>{place?.name}.</b>{/if}
-        {audience(place, "this event")}
-      </p>
-      {#if others[0]}
-        {@const only = others.length === 1 ? others[0] : undefined}
-        <div class="move">
-          {#if only !== undefined || locked || typed}
-            <Button
-              size="sm"
-              disabled={locked || typed}
-              onclick={() => (moving = only)}
-            >
-              Move to {only?.name ?? "…"}
-            </Button>
-          {:else}
-            <MenuButton
-              size="sm"
-              label="Move to …"
-              items={others.map((other) => ({
-                id: other.id,
-                label: other.name,
-                onselect: () => (moving = other),
-              }))}
-            />
-          {/if}
-          {#if typed}
-            <span class="audience">Save your changes before you move it.</span>
-          {/if}
-        </div>
-      {/if}
-    {/if}
-    <div class="actions">
-      {#if !gone && (!opened || opened.event)}
-        <Button type="submit" variant="primary" loading={sending}>
-          {unconfirmed && !sending ? "Try again" : "Save"}
-        </Button>
-      {/if}
-      <Button
-        disabled={sending}
-        onclick={() => {
-          done(gone ? "gone" : "closed");
-        }}
-      >
-        {gone || (unconfirmed && !sending) || (opened && !opened.event)
-          ? "Close"
-          : "Cancel"}
+  <div class="actions" bind:offsetHeight={bar}>
+    {#if !gone && (!opened || opened.event)}
+      <Button type="submit" variant="primary" loading={sending}>
+        {unconfirmed && !sending ? "Try again" : "Save"}
       </Button>
-      {#if opened && !gone}
-        <span class="delete">
-          <Button
-            variant="quiet"
-            disabled={locked}
-            onclick={() => (deleting = true)}
-          >
-            {one ? "Delete this day" : "Delete event"}
-          </Button>
-        </span>
-      {/if}
-    </div>
+    {/if}
+    <Button
+      disabled={sending}
+      onclick={() => {
+        done(gone ? "gone" : "closed");
+      }}
+    >
+      {gone || (unconfirmed && !sending) || (opened && !opened.event)
+        ? "Close"
+        : "Cancel"}
+    </Button>
+    {#if opened && !gone}
+      <span class="delete">
+        <Button
+          variant="quiet"
+          disabled={locked}
+          onclick={() => (deleting = true)}
+        >
+          {one ? "Delete this day" : "Delete event"}
+        </Button>
+      </span>
+    {/if}
   </div>
 </form>
 {#if losing}
@@ -868,11 +922,9 @@
     color: var(--ink-muted);
     font: var(--type-meta);
   }
-  .end {
+  .calendar {
     display: grid;
     gap: var(--space-3);
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--line);
   }
   .failed {
     color: var(--danger);
@@ -882,5 +934,30 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+  }
+  .actions {
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--line);
+  }
+  @container calendar (inline-size < 560px) {
+    .pinned {
+      padding-bottom: var(--covered);
+    }
+    /* The page has a padding, which the line covers too. */
+    .pinned .actions {
+      position: sticky;
+      bottom: calc(var(--covered) - var(--space-4));
+      z-index: 1;
+      margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
+      padding: var(--space-3) var(--space-4);
+      background: var(--surface);
+    }
+    /* What has the focus is above the line. */
+    .pinned > :global(:not(.actions)),
+    .pinned > :global(:not(.actions) *) {
+      scroll-margin-block-end: calc(
+        var(--bar) + var(--covered) + var(--space-2)
+      );
+    }
   }
 </style>

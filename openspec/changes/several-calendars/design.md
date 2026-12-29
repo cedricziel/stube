@@ -646,6 +646,11 @@ Found on a phone with the finished screens:
 - Decision 12: the hours open an hour before now when today is in view. Before they always
   opened in the morning, so an evening on a phone began with a day that was over. For the same
   reason a new event for today starts at the next full hour and not at 09:00.
+- Decision 11: in a narrow window Save and Cancel stay at the lower edge of the form, above
+  the keyboard. They were below the fold on every phone. On a very low page they scroll with
+  the form, because they would take the room of the fields.
+- Decision 11: the calendar of an event, who sees it and **Move to …** are right below the
+  times in every window. At the end of the form a person saw them only after Save.
 
 ## Measured
 

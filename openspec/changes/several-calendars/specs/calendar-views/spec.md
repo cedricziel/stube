@@ -167,3 +167,13 @@ without sideways scrolling of the page.
 - **WHEN** Calendar opens at 360 pixels for the first time
 - **THEN** it shows Day, a button opens the calendars as a panel, Escape or Close returns to that button, and what was hidden there counts at once
 - **AND** all this is the same in Hub
+
+#### Scenario: Save on a phone
+
+- **WHEN** a member opens the form at 390 or 320 pixels, or the keyboard of the phone opens over it
+- **THEN** Save and Cancel are in view above the keyboard, the field with the focus is not behind them, and Tab reaches them last
+
+#### Scenario: Which calendar
+
+- **WHEN** a member with several calendars makes a new event
+- **THEN** the calendar is chosen right below the times, and the page says there who sees the event
