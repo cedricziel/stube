@@ -55,7 +55,9 @@ that has moved meanwhile.
 
 ### 4. Several
 
-The form starts with one field and **Add reminder**, up to five. Two at the same time are
+The form starts with one field, on "No reminder". When it has a time, **Add another reminder**
+adds a field, up to five. "No reminder" removes one, so a field never goes away under the
+keyboard. Two at the same time are
 refused for new ones. More than five from another app are all shown and kept.
 
 ### 5. Shared calendars
@@ -90,7 +92,7 @@ An app can add its own default alert to an event without one. Stube cannot preve
 The reminders of the series are for every day. **Only this day** copies them to that day and
 changes only the copy. A later change of the series leaves days that were changed one by one as
 they are, as it does for the title today. The form says how many such days there are when the
-reminders of the series change.
+reminders of the series change. It counts them in the event's text, which it reads anyway.
 
 When a person switches **All day** on or off, the number stays, and the form shows what it now
 means, such as "the day before at 23:50". It is never changed or removed in silence.

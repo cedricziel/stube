@@ -171,6 +171,8 @@ export interface Opened {
   /** None when these fields cannot say what the event is. */
   event: Fields | null;
   has_reminder: boolean;
+  /** How many days of it were changed one by one. */
+  changed: number;
 }
 
 /** Where a request about an event goes, or about the day of it that is open. */
@@ -190,11 +192,13 @@ export async function read(ctx: ModuleContext, asked: Asked): Promise<Opened> {
       query: recurrence === null ? {} : { recurrence_id: recurrence },
     },
   });
-  const { etag, event, has_reminder } = data;
+  const { etag, event, has_reminder, ical } = data;
+  const whole = asked.repeats && recurrence === null;
   const { title } = asked;
   return {
     ...asked,
     ...{ etag, event, has_reminder },
+    changed: whole ? (ical.match(/^RECURRENCE-ID[;:]/gim)?.length ?? 0) : 0,
     title: event?.title === "" ? title : (event?.title ?? title),
   };
 }

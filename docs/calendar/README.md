@@ -295,6 +295,11 @@ hour opens there. With the keyboard, go to a day with the arrow keys and then ch
 can have several days. It goes on forever unless **Stops** names a date or a number of
 times. **Place** and **Notes** are optional.
 
+**Reminder** offers the start, 10 minutes, 1 hour or 1 day before. For whole days it offers 9:00
+on the day, the day before or the week before. **Add another reminder** adds up to five. The phones and
+computers that have the calendar ring, not Stube. In a calendar that others have too, the
+reminder rings for everyone who has it.
+
 A new event starts in **Private**. Choose **Household** to share it, or a calendar that you
 added. The line below the choice says who sees it:
 
@@ -315,9 +320,9 @@ before it discards it. While a question is open, **Back** closes the question on
 
 Choose its day and then the event. If it repeats, choose **Only this day** or **All
 days**. Change what you want and select **Save**. Everything else stays as the phone or
-another app stored it, including reminders.
+another app stored it.
 
-![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start and end, a line that says it is in Household and who can see it, Move to …, its repeat, place and notes, a line about its reminder, and Save, Cancel and Delete event](event.png)
+![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start and end, a line that says it is in Household and who can see it, Move to …, its repeat, a reminder 1 hour before and for whom it rings, place and notes, and Save, Cancel and Delete event](event.png)
 
 - **Days changed one by one:** a new start or repeat for all days replaces them. The page
   says how many there are and asks first. A new title, place, note or end keeps them.
@@ -334,6 +339,11 @@ another app stored it, including reminders.
   repeating event ends in the second of them and you change only its start, the event
   ends in the first, an hour earlier. Check the end after saving, and set it to a later
   time if the event must last longer.
+- **Reminders:** choose another time, or **No reminder** to remove one. One at a time that the
+  form cannot say is named **Set by another app** and stays until you change it. Days that
+  were changed one by one keep their own reminders.
+- **All day** changes what a reminder means: 10 minutes before becomes the day before at 23:50.
+  One on the day at 9:00 does not fit an event with a time, so the form asks for another.
 - **A reminder from an assistant:** the devices that have the calendar ring, not Stube. If
   other people have the calendar, the assistant always asks you before it sets one or changes
   its time, also when you let it delete or overwrite without asking.
