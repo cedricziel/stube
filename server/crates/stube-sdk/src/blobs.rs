@@ -134,6 +134,20 @@ impl ByteRange {
 /// A blob's bytes as they arrive or leave, in chunks.
 pub type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static>>;
 
+/// Bytes that are already in memory, as one chunk.
+struct Whole(Option<Bytes>);
+
+impl Stream for Whole {
+    type Item = Result<Bytes, std::io::Error>;
+
+    fn poll_next(
+        mut self: Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        std::task::Poll::Ready(self.0.take().map(Ok))
+    }
+}
+
 /// What the store knows about a blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -338,6 +352,30 @@ pub enum BlobError {
     Backend(String),
 }
 
+/// The most contents [`Blobs::put_all`] takes at once.
+pub const BATCH_COUNT: usize = 50;
+/// The most bytes [`Blobs::put_all`] takes at once, for all contents together.
+pub const BATCH_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Checks `contents` against [`BATCH_COUNT`] and [`BATCH_BYTES`].
+///
+/// # Errors
+///
+/// As [`Blobs::put_all`] answers.
+pub fn check_batch(contents: &[Bytes]) -> Result<(), BlobError> {
+    if contents.len() > BATCH_COUNT {
+        return Err(BlobError::Backend(format!(
+            "a batch has {} contents, more than {BATCH_COUNT}",
+            contents.len()
+        )));
+    }
+    let bytes: u64 = contents.iter().map(|bytes| bytes.len() as u64).sum();
+    if bytes > BATCH_BYTES {
+        return Err(BlobError::TooLarge { max: BATCH_BYTES });
+    }
+    Ok(())
+}
+
 /// The problem type of [`BlobError::RangeNotSatisfiable`].
 pub const RANGE_NOT_SATISFIABLE: &str = "urn:stube:problem:blobs:range-not-satisfiable";
 /// The problem type of [`BlobError::DigestMismatch`].
@@ -419,6 +457,37 @@ pub trait Blobs: Send + Sync {
         expect: Option<BlobHash>,
         media_type: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>>;
+
+    /// Stores all of `contents`, at most [`BATCH_COUNT`] and [`BATCH_BYTES`] together, and
+    /// answers for each in their order what [`put`](Self::put) answers. One large change
+    /// then does not hold up every other write in the household for each of its contents.
+    ///
+    /// This default stores them one after another, and an error leaves the earlier ones
+    /// stored and claimed. The server's store takes all or none: after an error it has
+    /// claimed nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::TooLarge`] past [`BATCH_BYTES`], [`BlobError::Backend`] past
+    /// [`BATCH_COUNT`], and the errors of [`put`](Self::put).
+    fn put_all<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        contents: Vec<Bytes>,
+        media_type: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<(BlobMeta, PutReceipt)>, BlobError>> {
+        Box::pin(async move {
+            check_batch(&contents)?;
+            let mut stored = Vec::with_capacity(contents.len());
+            for bytes in contents {
+                stored.push(
+                    self.put(scope, Box::pin(Whole(Some(bytes))), None, media_type)
+                        .await?,
+                );
+            }
+            Ok(stored)
+        })
+    }
 
     /// Reads `range` of `hash` through `owner`, an object of the calling module that
     /// references it. The module checks the caller's `view` on `owner` first.

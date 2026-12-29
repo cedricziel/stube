@@ -322,6 +322,23 @@ The upload path and `put` share one commit sequence. The bytes go to the backend
 
    If this transaction fails, the upload is still `committing`, with its reservation and its staging file, and nothing is claimed or charged.
 
+**Batches.** `Blobs::put_all` (module contract 1.39) stores up to 50 contents and 16 MiB together. The cross-cutting reason: each commit above waits for the disk while it holds the household's usage row, three times for each content, so one large change held up every other write in the household. A batch waits twice for all of its contents.
+
+- The contents are in memory, so there is no staging file and no reservation. One transaction takes the advisory locks in the order of their keys, then the blob rows, checks both limits for all bytes sent and inserts the `pending` rows with their household bytes. The objects are written without a lock, 16 at a time. One transaction marks them `present`, claims and charges them, and checks the account's limit again.
+- All or none: after an error nothing is claimed or charged. Contents whose object was written stay `present` and unused, and the collection (decision 6) finds them. The others lose their row.
+- The same content at the same time: a batch has no `committing` upload that keeps its `pending` rows. If another batch or a single `put` of the same content fails meanwhile, it removes the row, and the batch that still writes ends with an error. Nothing is claimed and no stored object is lost. The store does not try again by itself: the caller reports the error, and sending the contents again works.
+
+| The machine stops | What is on disk | What puts it right |
+| --- | --- | --- |
+| before the first commit | nothing | |
+| after it, while objects are written | `pending` rows, their household bytes, some objects | the clean-up below |
+| before the second commit is durable | the same, with all objects | the clean-up below |
+| after it | all stored and claimed; no module object refers to them yet | the claim expires, then the collection |
+
+No step leaves a module object that refers to missing content: a module refers to a content only after `put_all` has answered, which is after the second commit.
+
+**Old `pending` rows.** The job `core.blobs.expire-uploads` gives up a `pending` row older than `upload_expiry` that no upload is committing: under the advisory lock it deletes the row and gives the household its bytes back. The object stays and is left to the orphan cleanup with its setting, grace and limit, because it can be a finished file: after an older database was restored, the row of an upload that finished since is `pending` again. Only with `gc_delete` do row and object go together, once both are older than `gc_grace`. A blob something refers to becomes `missing` instead. A commit that finds a `pending` row starts its time again, so an old row that is being written is never given up. This covers a single `put` too. The bytes such a `put` had reserved stay counted until the counters are repaired (task 12.3, #2633).
+
 Every transaction on this path takes its locks in one order: the advisory lock, the blob row, the upload row, the household's usage row, then the account's usage row. Cancel and expiry follow it from the upload row on. Creation reserves first and then inserts its upload row, which no other transaction can hold yet.
 
 GC (decision 6) never selects a `pending` row, so no object can be deleted between steps 3 and 5. Orphan cleanup skips any key that has a row. If the server crashes in step 4, the upload stays `committing`. The expiry job resumes the commit from the staging file if it still exists. If it does not, the job deletes the `pending` row, under the lock, when no other upload is `committing` with that hash, and fails the upload.

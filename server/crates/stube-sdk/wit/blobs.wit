@@ -2,7 +2,7 @@
 // that modules reference from their own objects. The calling module, the transaction
 // and the principal are implicit in the host call context, so a WASM module cannot
 // act for another module or household.
-package stube:core@1.38.0;
+package stube:core@1.39.0;
 
 interface blobs-types {
   use wasi:io/streams@0.2.0.{input-stream};
@@ -53,6 +53,9 @@ interface blobs {                    // host import; needs the `blobs` capabilit
   space: func() -> result<option<storage-space>, blob-error>;
   put: func(body: input-stream, expect: option<blob-hash>, media-type: option<string>)
     -> result<tuple<blob-meta, put-receipt>, blob-error>;
+  // At most 50 contents and 16 MiB together, all or none; answered in their order.
+  put-all: func(contents: list<list<u8>>, media-type: option<string>)
+    -> result<list<tuple<blob-meta, put-receipt>>, blob-error>;
   read: func(owner: string, hash: blob-hash, range: byte-range)
     -> result<blob-read, blob-error>;
   reference: func(hash: blob-hash, owner: string, grant: grant, hint: option<string>)
