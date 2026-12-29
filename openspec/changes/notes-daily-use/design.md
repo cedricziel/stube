@@ -14,6 +14,8 @@ The text is parsed into a tree, and each kind of node becomes a fixed element of
 - A block of properties at the top, as other services export it, is shown as plain text and never read.
 - The limit stays 1 MiB. Nesting deeper than 100 levels or more than 20,000 parts is shown as source text.
 - The parser runs in a worker and is stopped after five seconds, and the source is shown instead. Measured on 28 December 2026, 16 KiB of `*_` take it about two seconds and longer notes much more, which would hold up the whole window.
+- A note is shown as source without parsing when a line opens more than 100 quotes and lists or the note has more than 40,000 characters that open or close a part. The parser needs seconds for such a note, and most end over a limit.
+- The page stays usable while a large note appears. Source is laid out only near the window, in pieces of 200 lines, and formatted lists, tables and paragraphs are drawn 200 at a time.
 - A link says where it leads behind its words, unless the words are that address. An address with a name or password in it is shown as typed. A mail link names one person and carries no text.
 - No part of a note is a control, a dialog or a layer above the page. The parts have no fill, shadow or position of their own, and the note is drawn inside its own box.
 

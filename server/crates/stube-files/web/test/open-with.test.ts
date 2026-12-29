@@ -331,7 +331,8 @@ describe("Open with", () => {
     const text = await found<HTMLElement>(el, "pre");
 
     expect(text.textContent).toBe(source);
-    expect(text.children).toHaveLength(0);
+    // Only the pieces of lines, which hold text and nothing else.
+    expect(text.querySelectorAll(":not(pre > span)")).toHaveLength(0);
     expect(el.querySelector("img, script, a, h1, iframe")).toBeNull();
     expect(Reflect.get(window, "pwned")).toBeUndefined();
   });

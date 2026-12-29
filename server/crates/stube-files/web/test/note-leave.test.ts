@@ -24,6 +24,7 @@ function visibility(state: "hidden" | "visible"): void {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -218,18 +219,24 @@ describe("Leaving the note", () => {
 
   it("a_host_that_does_not_wait_keeps_the_window", async () => {
     const win = open(["edit"]);
+    const guards = vi.spyOn(win.ctx.window, "onBeforeClose");
     await edit(win, "# Kept");
     win.server.state.fail = () => REFUSED.clone();
-    win.ctx.window.close();
-    const dialog = await question(win);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const answered = vi.fn();
+    void Promise.resolve(guards.mock.calls.at(-1)?.[0]()).then(answered);
     // Hub closes the page itself when nobody answered within five seconds.
-    await new Promise((resolve) => setTimeout(resolve, 4100));
-    expect(win.ctx.calls.window).not.toContainEqual(["close"]);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(answered).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answered).toHaveBeenCalledExactlyOnceWith(false);
+    vi.useRealTimers();
+    const dialog = await question(win);
     fireEvent.click(within(dialog).getByRole("button", { name: "Leave without saving" }));
     await waitFor(() => {
       expect(win.ctx.calls.window).toContainEqual(["close"]);
     });
-  }, 10_000);
+  });
 
   it("reloading_asks_while_text_is_unsaved", async () => {
     const win = open(["edit"]);

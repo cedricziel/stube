@@ -7,10 +7,33 @@
    * the address of a link, which `note-tree.ts` checked, and nothing here may look like a control.
    */
   let { tree }: { tree: readonly NotePart[] } = $props();
+
+  /** How much of a long run of parts is drawn: the page stays usable while the rest follows. */
+  const STEP = 200;
+  let drawn = $state(STEP);
+  const longest = $derived(longestOf(tree));
+  $effect(() => {
+    if (drawn >= longest) return;
+    const next = setTimeout(() => (drawn += STEP));
+    return () => {
+      clearTimeout(next);
+    };
+  });
+  // A short run does not depend on `drawn`, so a step touches the long ones only.
+  const soFar = <T,>(run: readonly T[]): readonly T[] => (run.length > STEP ? run.slice(0, drawn) : run);
+
+  function longestOf(parts: readonly NotePart[]): number {
+    let most = parts.length;
+    for (const part of parts) {
+      if ("parts" in part) most = Math.max(most, longestOf(part.parts));
+      else if (part.is === "table") most = Math.max(most, part.rows.length);
+    }
+    return most;
+  }
 </script>
 
 {#snippet show(parts: readonly NotePart[])}
-  {#each parts as part, at (at)}
+  {#each soFar(parts) as part, at (at)}
     {#if part.is === "text"}{part.text}{:else if part.is === "code"}<code>{part.text}</code
       >{:else if part.is === "pre"}
       <pre>{part.text}</pre>
@@ -36,7 +59,7 @@
     {:else if part.is === "table"}
       <!-- Text a person wrote, not records to sort: the shared Table has nothing to add. -->
       <table><tbody>
-        {#each part.rows as row, line (line)}
+        {#each soFar(part.rows) as row, line (line)}
           <tr>
             {#each row as cell, column (column)}
               {#if line === 0}

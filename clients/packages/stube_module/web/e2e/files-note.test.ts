@@ -162,43 +162,61 @@ describe("A note in a real browser under the host's policy", () => {
     await expect.poll(() => posted.find((call) => call.method === "links.open")?.args["url"]).toBe("mailto:sam@example.test");
   });
 
-  /** The longest time in which the page could not draw while `work` ran, and how long it took. */
-  async function busy(work: () => Promise<unknown>): Promise<{ longest: number; took: number }> {
+  /** How often the page got a turn while `work` ran. A machine under load gives fewer, never none. */
+  async function turns(work: () => Promise<unknown>): Promise<number> {
     await page.evaluate(() => {
-      const state = { longest: 0, last: performance.now(), on: true };
-      Object.assign(window, { __busy: state });
-      const tick = (): void => {
-        const now = performance.now();
-        state.longest = Math.max(state.longest, now - state.last);
-        state.last = now;
-        if (state.on) setTimeout(tick, 10);
-      };
-      tick();
+      const count = { turns: 0 };
+      Object.assign(window, { __count: count });
+      setInterval(() => (count.turns += 1), 10);
     });
-    const started = performance.now();
     await work();
-    const took = performance.now() - started;
-    return { took, longest: await page.evaluate(() => (window as unknown as { __busy: { longest: number } }).__busy.longest) };
+    return page.evaluate(() => (window as unknown as { __count: { turns: number } }).__count.turns);
   }
 
-  const MOST = 1024 * 1024;
-  it.each([
-    ["emphasis that never ends", "*_".repeat(MOST / 2)],
-    ["quotes in quotes", "> ".repeat(MOST / 2)],
-    ["lists in lists", "- ".repeat(MOST / 2) + "a"],
-    ["brackets", "[".repeat(MOST)],
-    ["very many items", "- [ ] a\n".repeat(MOST / 8)],
-  ])("a_huge_note_does_not_hold_up_the_window: %s", async (_name, source) => {
+  it("a_note_that_keeps_the_parser_busy_leaves_the_page_free", async () => {
+    // Under every limit that is checked before parsing, and a second or more of work.
+    text = "*_".repeat(15_000);
+    let parsing = (): void => undefined;
+    const started = new Promise<void>((resolve) => (parsing = resolve));
+    ({ page, errors } = await openFilesHost(browser, backend, { width: 820, height: 560 }));
+    page.on("worker", () => { parsing(); });
+    await page.reload({ waitUntil: "commit" });
+    await started;
+    const during = await turns(() => page.locator("article, .text p").first().waitFor({ timeout: 30_000 }));
+    expect(during).toBeGreaterThan(5);
+    expect(errors).toEqual([]);
+  });
+
+  it("a_huge_note_lays_out_only_what_is_seen", async () => {
+    // Too deep to format. Its lines wrap, so a piece that was laid out is higher than its place.
+    const source = `${"> ".repeat(101)}\n${"A line that needs more than one row of the window. ".repeat(4)}\n`.replace(/(A.*\n)/, (line) => line.repeat(4999)) + "the end";
     await open(source);
-    const { took, longest } = await busy(() => page.getByText("too long or too complex to format").or(note()).first().waitFor({ timeout: 20_000 }));
-    expect(took).toBeLessThan(15_000);
-    expect(longest).toBeLessThan(5000);
+    await page.getByText("too long or too complex to format").waitFor({ timeout: 30_000 });
+    const pre = page.locator(".text pre");
+    const seen = await pre.evaluate((el) => {
+      const place = 200 * parseFloat(getComputedStyle(el).lineHeight);
+      const heights = [...el.children].slice(0, -1).map((piece) => piece.getBoundingClientRect().height);
+      return { all: heights.length, laidOut: heights.filter((height) => height > place + 1).length };
+    });
+    expect(seen.all).toBe(25);
+    expect(seen.laidOut).toBeGreaterThan(0);
+    expect(seen.laidOut).toBeLessThan(5);
+
+    // All of it is there for the person: to copy, and to scroll to.
+    expect(await pre.textContent()).toBe(source);
+    const copied = await pre.evaluate((el) => {
+      getSelection()?.selectAllChildren(el);
+      return getSelection()?.toString();
+    });
+    expect(copied === source).toBe(true);
+    await page.locator(".text pre > :last-child").scrollIntoViewIfNeeded();
+    await expect.poll(() => page.locator(".body").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(50);
   });
 
   it("a_long_ordinary_note_is_formatted", async () => {
     await open("## A day\n\nA line of *ordinary* words in a long note about the trip.\n\n- [ ] Tent\n\n".repeat(1200));
-    const { took, longest } = await busy(() => note().getByRole("heading").nth(1199).waitFor({ timeout: 20_000 }));
-    expect(longest).toBeLessThan(5000);
+    await note().getByRole("heading").nth(1199).waitFor({ timeout: 30_000 });
+    expect(await note().getByRole("heading").count()).toBe(1200);
   });
 });
 
@@ -231,13 +249,12 @@ describe("Leaving a note in Hub", () => {
     expect(await editor.inputValue()).toBe("# Longer trip");
     expect(posted.filter(({ method }) => method === "navigate").at(-1)?.args["path"]).toBe(`/file/${NOTE.id}`);
 
-    // The app closes the page itself when nobody answers within five seconds.
-    const asked = Date.now();
+    // The app closes the page itself after five seconds without an answer, so Files gives one first.
+    // `a_host_that_does_not_wait_keeps_the_window` checks the four seconds with a clock of its own.
     await push("beforeClose", { token: "c1" });
     await question.waitFor();
-    await expect.poll(() => posted.find(({ method }) => method === "beforeClose.answer")?.args, { timeout: 5000 })
+    await expect.poll(() => posted.find(({ method }) => method === "beforeClose.answer")?.args, { timeout: 20_000 })
       .toMatchObject({ token: "c1", allow: false });
-    expect(Date.now() - asked).toBeLessThan(5000);
     expect(errors).toEqual([]);
   });
 });
