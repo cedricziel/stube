@@ -41,6 +41,8 @@ class PullRequestJobs(unittest.TestCase):
             "clients/tools/stube_api_gen/lib/main.dart": "dart architecture api",
             "clients/packages/stube_tokens/lib/src/icons.g.dart": "dart architecture web",
             "server/openapi.json": "api",
+            "web/packages/sdk/src/generated/openapi.d.ts": "web architecture image api",
+            "web/packages/sdk/package.json": "web architecture image api",
             "server/crates/stube-files/src/lib.rs": "rust architecture api machete image",
             "server/crates/stube-sdk/src/icons.rs": "rust architecture api machete image semver web",
             "Cargo.lock": "rust architecture api deny semver image",

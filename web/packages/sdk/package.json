@@ -5,10 +5,18 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./openapi": {
+      "types": "./src/generated/openapi.d.ts"
+    },
     "./testing": "./src/testing.ts",
     "./shared-specifiers.json": "./shared-specifiers.json"
   },
+  "scripts": {
+    "generate-openapi": "openapi-typescript --alphabetize --empty-objects-unknown --default-non-nullable=false"
+  },
   "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "openapi-typescript-helpers": "0.1.0",
     "vite": "catalog:"
   }
 }

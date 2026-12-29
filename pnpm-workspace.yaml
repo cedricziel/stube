@@ -8,6 +8,11 @@ packages:
   # Module fixtures, built with the documented `pnpm --filter <module> build`.
   - web/packages/vite-plugin/test/fixtures/*
 
+# openapi-typescript 7 declares TypeScript 5 only; `make api-check` proves its output.
+peerDependencyRules:
+  allowedVersions:
+    openapi-typescript>typescript: 6
+
 # One version for the shell and every first-party module (design D1, D4).
 catalog:
   svelte: 5.60.2

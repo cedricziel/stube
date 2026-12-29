@@ -1,0 +1,32 @@
+import { type ApiAccess, createApiClient } from "@stube/sdk";
+import type { components, paths } from "@stube/sdk/openapi";
+import { describe, expectTypeOf, it } from "vitest";
+
+declare const api: ApiAccess;
+
+const client = createApiClient<paths>(api);
+const RULE = "/api/v1/household/join-rules/{id}";
+
+describe("generated OpenAPI types", () => {
+  it("household_modules_path_is_typed", async () => {
+    expectTypeOf<paths>().toHaveProperty("/api/v1/household/modules");
+    const { data } = await client.GET("/api/v1/household/modules");
+    expectTypeOf(data).toEqualTypeOf<components["schemas"]["ModulesPage"]>();
+  });
+
+  it("an_empty_answer_has_no_data", async () => {
+    const { data } = await client.DELETE(RULE, {
+      params: { path: { id: "1" } },
+    });
+    expectTypeOf(data).toEqualTypeOf<undefined>();
+  });
+
+  it("refuses_calls_the_document_does_not_have", () => {
+    // @ts-expect-error -- no such path
+    void client.GET("/api/v1/nowhere");
+    // @ts-expect-error -- the operation needs a body
+    void client.POST("/api/v1/household/join-rules");
+    // @ts-expect-error -- the operation needs its path parameter
+    void client.DELETE(RULE, {});
+  });
+});

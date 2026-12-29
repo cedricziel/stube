@@ -98,6 +98,9 @@ def jobs_for(path: str) -> set[str]:
         return WEB | {"dart"}
     if path == "web/packages/sdk/src/index.ts":
         return WEB | SERVER | {"dart"}
+    # The generated types and the version and options of their generator.
+    if path.startswith("web/packages/sdk/src/generated/") or path == "web/packages/sdk/package.json":
+        return WEB | {"api"}
     if path in {
         "web/packages/sdk/shared-specifiers.json",
         "web/packages/tokens/dist/tokens.css",
