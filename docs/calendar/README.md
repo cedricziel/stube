@@ -92,7 +92,7 @@ The reader needs UTF-8 with CRLF line ends and `VERSION:2.0`. It refuses:
 The server image includes the web page. If you build the server yourself, run
 `make web` first. When Calendar is on, choose **Calendar**.
 
-![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events, a lock at private ones, a list of the four events of that day beside the month, and a checkbox each for Private and Household above it](month.png)
+![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events with the colour of their calendar at the edge, a lock at private ones, a list of the four events of that day with the name of each calendar beside the month, and a checkbox each for Private, Household and Chess club and New calendar above it](month.png)
 
 The page opens on this month with today marked and chosen. Choose a day to list its
 events with their times and places. Use the arrows beside **Today** to change the month
@@ -100,9 +100,10 @@ and **Today** to come back. On a narrow screen each day shows the number of its 
 and the list is below the month.
 
 You have two calendars. **Household** is the one that you share, and **Private** is only
-yours. A lock marks private events. Clear **Private** or **Household** above the month to
-hide its events for now. Both show again when you save an event or open the page again. A
-guest sees only **Private**, if they were a member before.
+yours. A lock marks private events. You can [add more](#add-a-calendar). The edge of an
+event has the colour of its calendar, and the list of the day names the calendar. Clear a
+calendar above the month to hide its events for now. All show again when you save an event
+or open the page again. A guest sees only **Private**, if they were a member before.
 
 With a keyboard, move between days with the arrow keys, to the start or end of the week
 with Home and End, and to another month with Page Up and Page Down.
@@ -119,13 +120,34 @@ on your device stay separate.
 
 The picture is the real page with synthetic events. To render it again, run `make web`,
 then this from the repository root, and copy `month-wide-light.png` to
-`docs/calendar/month.png` and `event-wide-light.png` to `docs/calendar/event.png`:
+`docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png` and
+`calendar-wide-light.png` to `docs/calendar/calendar.png`:
 
 ```sh
 CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-month.test.ts
 ```
 
 <!-- /contributors -->
+
+### Add a calendar
+
+Add a calendar for events that belong together, such as those of a club. Choose **New
+calendar** above the month, give it a name and a colour, and select **Add calendar**.
+
+![The question New calendar with the name Allotment, eight colours of which Green is chosen, a line that says that only you see the calendar and your phone does not show it yet, and Cancel and Add calendar](calendar.png)
+
+- **Who sees it:** only you. Owners and admins of the household do not see its events.
+  Whoever runs the server can reach the stored data.
+- **What others can tell:** Household owners and admins can see in the record of
+  permissions that you added a calendar and when. They cannot see its name or what is in
+  it.
+- **On your phone:** a connected phone does not show these calendars yet. An event that
+  you move into one goes away from your phone.
+- **How many:** you can add 20. Guests cannot add any.
+
+To change the name or the colour, or to save the calendar as a file, use the button with
+three dots beside it. Its events stay as they are. **Private** and **Household** keep
+their names, because they say who sees them.
 
 ### Bring in another calendar
 
@@ -143,10 +165,10 @@ another one, for example for a flight.
 can have several days. It goes on forever unless **Stops** names a date or a number of
 times. **Place** and **Notes** are optional.
 
-A new event starts in **Private**. Choose **Household** to share it. The line above
-**Save** says who sees it:
+A new event starts in **Private**. Choose **Household** to share it, or a calendar that you
+added. The line above **Save** says who sees it:
 
-- **Private:** only you see the event in Stube. Owners and admins of the household do not.
+- **Private, or a calendar that you added:** only you see the event in Stube. Owners and admins of the household do not.
   Whoever runs the server can reach the stored data.
 - **Household:** everyone in the household except guests can see and change it.
 
@@ -163,7 +185,7 @@ Choose its day and then the event. If it repeats, choose **Only this day** or **
 days**. Change what you want and select **Save**. Everything else stays as the phone or
 another app stored it, including reminders.
 
-![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start, end, repeat, place and notes, a line about its reminder, a line that says it is in Household and who can see it, and Move to Private, Save, Cancel and Delete event](event.png)
+![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start, end, repeat, place and notes, a line about its reminder, a line that says it is in Household and who can see it, and Move to …, Save, Cancel and Delete event](event.png)
 
 - **Days changed one by one:** a new start or repeat for all days replaces them. The page
   says how many there are and asks first. A new title, place, note or end keeps them.
@@ -188,13 +210,14 @@ another app stored it, including reminders.
 
 Invited people are not told about a change.
 
-### Move an event to the other calendar
+### Move an event to another calendar
 
-Open the event, with **All days** if it repeats, and choose **Move to Household** or
-**Move to Private**. Save your other changes first. The question says who will see the
+Open the event, with **All days** if it repeats, and choose **Move to …** and then the
+calendar. With only two calendars, the button names the other one. Save your other changes
+first. The question says who will see the
 event or who no longer does. Confirm to move it with all its days.
 
-After a move to **Private**, the others lose the event at once in Stube, and on their phones
+After a move out of **Household**, the others lose the event at once in Stube, and on their phones
 at the next refresh. What someone exported or wrote down before stays with them. One day of a
 repeating event cannot move alone.
 

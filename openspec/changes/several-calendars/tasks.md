@@ -26,12 +26,14 @@ else finds.
 
 ## 2. See calendars by name and colour
 
-About 490 lines. A person adds a calendar on web and in Hub and tells its events apart.
+Four pull requests, about 850 lines without generated token files: the colours (30 and
+the token files), every calendar in the screens (370), adding one (490) and Hub with the
+guide (130). A person adds a calendar on web and in Hub and tells its events apart.
 
 - [x] 2.1 Start with the contrast pairs in `make tokens-check`. Add the eight colours to `design/tokens`.
 - [x] 2.2 Start with "adds a calendar that only you see", "renames it and changes its colour" and "says which field is wrong". Add **New calendar** and the menu of a calendar.
 - [x] 2.3 Start with "offers every calendar in the form, the import and the move" and "names the calendar of each event without colour". Replace `kind` by the calendar in all screens, and keep the lock for Private.
-- [ ] 2.4 Start with `saves_an_added_calendar` in `object_saver_test.dart`. Let Hub save the new object type. Update the guide with a picture from synthetic data, and with what the audit shows.
+- [x] 2.4 Start with `saves_an_added_calendar` in `object_saver_test.dart`. Let Hub save the new object type. Update the guide with a picture from synthetic data, and with what the audit shows.
 
 ## 3. Delete, restore and leave
 
