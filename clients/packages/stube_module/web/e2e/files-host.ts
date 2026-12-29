@@ -94,8 +94,10 @@ export async function openFilesHost(
 /** A toolbar action of Files, which a narrow window keeps under "More". */
 export async function toolbar(page: Page, label: string): Promise<void> {
   const more = page.getByRole("button", { name: "More", exact: true });
+  const direct = page.getByRole("button", { name: label, exact: true });
+  await more.or(direct).first().waitFor();
   if (await more.isVisible()) {
     await more.click();
     await page.getByRole("menuitem", { name: label, exact: true }).click();
-  } else await page.getByRole("button", { name: label, exact: true }).click();
+  } else await direct.click();
 }
