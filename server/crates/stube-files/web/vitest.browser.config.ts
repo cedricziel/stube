@@ -4,7 +4,7 @@ import { defineProject } from "vitest/config";
 
 export default defineProject({
   plugins: [svelte({ configFile: false })],
-  optimizeDeps: { include: ["tesseract.js-core/tesseract-core-lstm.wasm.js"] },
+  optimizeDeps: { include: ["tesseract.js-core/tesseract-core-lstm.js"] },
   test: {
     name: "files-browser",
     include: ["tests/browser/**/*.test.ts"],

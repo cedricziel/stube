@@ -4,24 +4,25 @@ import { defineConfig, type Plugin } from "vite";
 import { stube } from "@stube/vite-plugin";
 
 /**
- * The server caps a bundle at 8 MiB and the inlined OCR language data ships loosely compressed,
- * so it is compressed again, without loss.
+ * The server caps a bundle at 8 MiB. The inlined OCR program ships uncompressed and its language data
+ * loosely compressed, so both are compressed here, without loss.
  */
-function recompressOcrData(): Plugin {
+function compressOcr(): Plugin {
   return {
-    name: "files-recompress-ocr-data",
+    name: "files-compress-ocr",
     enforce: "pre",
     load(id) {
       const [path = "", query] = id.split("?");
-      if (!path.endsWith(".traineddata.gz") || !query?.includes("inline")) return null;
-      const data = gzipSync(gunzipSync(readFileSync(path)), { level: 9 });
+      if (!/\.(?:traineddata\.gz|wasm)$/.test(path) || !query?.includes("inline")) return null;
+      const file = readFileSync(path);
+      const data = gzipSync(path.endsWith(".gz") ? gunzipSync(file) : file, { level: 9 });
       return `export default "data:application/gzip;base64,${data.toString("base64")}"`;
     },
   };
 }
 
 export default defineConfig({
-  worker: { plugins: () => [recompressOcrData()] },
+  worker: { plugins: () => [compressOcr()] },
   // The server counts all emitted files, including lazy ZIP chunks and the OCR worker.
   // Annotations such as `@__PURE__` only serve a later bundler; licence comments stay.
   build: { rolldownOptions: { output: { minify: true, comments: { annotation: false } } } },
