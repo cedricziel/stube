@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -256,6 +257,89 @@ void main() {
     await rig.settle();
     expect(find.text('2 selected'), findsOneWidget);
     semantics.dispose();
+  });
+
+  group('the_menu_of_a_photo', () {
+    Finder entry(String label) =>
+        find.widgetWithText(PopupMenuItem<VoidCallback>, label);
+    Future<void> rightClick(WidgetTester tester, _Rig rig, int i) async {
+      await tester.tap(
+        find.byKey(rig.tile('2026-07', i)),
+        buttons: kSecondaryButton,
+      );
+      await rig.settle();
+    }
+
+    List<String>? adding(WidgetTester tester) => tester
+        .widget<OwnerAlbumsSection>(find.byType(OwnerAlbumsSection))
+        .addAssetIds;
+
+    testWidgets('opens_and_selects_that_photo', (tester) async {
+      final rig = await open(tester);
+
+      await rightClick(tester, rig, 1);
+      expect(find.byType(PopupMenuItem<VoidCallback>), findsNWidgets(3));
+      await tester.tap(entry('Select'));
+      await rig.settle();
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await rig.settle();
+
+      await rightClick(tester, rig, 1);
+      await tester.tap(entry('Open'));
+      await rig.settle();
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+    });
+
+    testWidgets('adds_that_photo_and_leaves_no_selection_behind', (
+      tester,
+    ) async {
+      final rig = await open(tester);
+
+      await rightClick(tester, rig, 1);
+      await tester.tap(entry('Add to album'));
+      await rig.settle();
+      expect(adding(tester), [rig._id('2026-07', 1)]);
+      await tester.tap(find.text('Back'));
+      await rig.settle();
+
+      expect(find.textContaining('selected'), findsNothing);
+      expect(find.byKey(rig.tile('2026-07', 1)), findsOneWidget);
+    });
+
+    testWidgets('acts_on_the_whole_selection_from_inside_it', (tester) async {
+      final rig = await open(tester);
+      await tester.longPress(find.byKey(rig.tile('2026-07', 0)));
+      await rig.settle();
+      await tester.tap(find.byKey(rig.tile('2026-07', 1)));
+      await rig.settle();
+
+      await rightClick(tester, rig, 0);
+      expect(entry('Open'), findsNothing);
+      await tester.tap(entry('Add to album'));
+      await rig.settle();
+
+      expect(adding(tester), [rig._id('2026-07', 0), rig._id('2026-07', 1)]);
+    });
+
+    testWidgets('acts_on_another_photo_and_keeps_the_selection', (
+      tester,
+    ) async {
+      final rig = await open(tester);
+      await tester.longPress(find.byKey(rig.tile('2026-07', 0)));
+      await rig.settle();
+      await tester.tap(find.byKey(rig.tile('2026-07', 1)));
+      await rig.settle();
+
+      await rightClick(tester, rig, 2);
+      await tester.tap(entry('Add to album'));
+      await rig.settle();
+      expect(adding(tester), [rig._id('2026-07', 2)]);
+      await tester.tap(find.text('Back'));
+      await rig.settle();
+
+      expect(find.text('2 selected'), findsOneWidget);
+    });
   });
 
   testWidgets('selects_videos_too', (tester) async {
