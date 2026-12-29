@@ -40,9 +40,9 @@ pub(crate) async fn target(
 
 /// The calendar that a call names, if the caller may change it.
 async fn calendar(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option<String> {
-    let store = Store::open(ctx, principal, true).await.ok()?;
+    let mut store = Store::open(ctx, principal, true).await.ok()?;
     let place = store.named(args["calendar"].as_str()?).ok()?;
-    let words = store.words(place);
+    let words = store.words(ctx, place.editable().ok()?).await.ok()?;
     store.commit().await.ok()?;
     Some(words)
 }

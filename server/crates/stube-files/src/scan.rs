@@ -187,7 +187,10 @@ impl JobPayload for PeriodicPayload {
 }
 
 /// What one scan did, stored as the attachment's `last_scan`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, stube_sdk::openapi::ToSchema,
+)]
+#[schema(as = MountScan)]
 pub struct Report {
     /// New rows.
     pub created: u64,
@@ -362,7 +365,7 @@ pub(crate) async fn enqueue_scan(
 ///
 /// `forbidden` without `core/household#manage`, `not-found` for an attachment this
 /// household does not have or one that is `detaching`, `409 files:mount-not-ready` for an
-/// `unavailable` or `removal_held` attachment, `internal` when the jobs service or the
+/// `unavailable` attachment whose root is not back or a `removal_held` one, `internal` when the jobs service or the
 /// database fails.
 #[expect(
     clippy::too_many_lines,
@@ -390,7 +393,7 @@ pub async fn rescan(
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let Some((state, held, _, _, config_id, held_scope, root_accepted)) = row else {
+    let Some((state, held, root_dev, root_ino, config_id, held_scope, root_accepted)) = row else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
     if let Some(removals) = request.confirm_removals {
@@ -441,15 +444,10 @@ pub async fn rescan(
         "detaching" => return Err(Problem::core(CoreProblem::NotFound)),
         "unavailable" if request.accept_new_root == Some(true) => {
             // A household removed from the allow list cannot accept its way back in.
-            let config: FilesConfig = ctx.config().map_err(|error| Problem::internal(&error))?;
-            let admin = crate::mounts::scan_admin_households(ctx).await?;
-            let Some(spec) = config.external_mounts.get(&config_id) else {
-                return Err(Problem::core(CoreProblem::NotFound));
-            };
-            if !crate::mounts::allows(
-                scope.household(),
-                &crate::mounts::effective_households(spec, admin.get(&config_id)),
-            ) {
+            if crate::mounts::allowed_spec(ctx, scope.household(), &config_id)
+                .await?
+                .is_none()
+            {
                 return Err(Problem::core(CoreProblem::NotFound));
             }
             let Some((dev, ino)) = crate::mounts::root_identity_of(ctx, &mut tx, mount).await?
@@ -479,7 +477,22 @@ pub async fn rescan(
                 job: job.to_string(),
             });
         }
-        "unavailable" | "removal_held" => return Err(not_ready()),
+        "unavailable" => {
+            // The root may be back before the recovery check looks again.
+            let spec = crate::mounts::allowed_spec(ctx, scope.household(), &config_id).await?;
+            let Some(spec) = spec else {
+                return Err(not_ready());
+            };
+            let stored = root_dev.zip(root_ino);
+            let Some(job) = crate::mounts::revive(ctx, &mut tx, mount, &spec, stored).await? else {
+                return Err(not_ready());
+            };
+            tx.commit().await?;
+            return Ok(RescanAccepted {
+                job: job.to_string(),
+            });
+        }
+        "removal_held" => return Err(not_ready()),
         _ => {}
     }
     let job = enqueue_scan(ctx, &mut tx, mount).await?;

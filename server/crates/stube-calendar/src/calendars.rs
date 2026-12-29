@@ -53,11 +53,26 @@ pub(crate) const ADDED: Added = Added {
 pub(crate) struct Place {
     id: Uuid,
     kind: CalendarKind,
+    edits: bool,
 }
 
 impl Place {
-    pub(crate) const fn new(id: Uuid, kind: CalendarKind) -> Self {
-        Self { id, kind }
+    pub(crate) const fn new(id: Uuid, kind: CalendarKind, edits: bool) -> Self {
+        Self { id, kind, edits }
+    }
+
+    /// Whether the caller can change what is in it, with this token.
+    pub(crate) const fn edits(self) -> bool {
+        self.edits
+    }
+
+    /// Refuses who can only see it.
+    pub(crate) fn editable(self) -> Result<Self, Problem> {
+        if self.edits {
+            Ok(self)
+        } else {
+            Err(Problem::core(CoreProblem::Forbidden))
+        }
     }
 
     pub(crate) const fn id(self) -> Uuid {
@@ -98,9 +113,24 @@ pub(crate) enum CalendarKind {
     Shared,
     /// Only the person whose calendar it is reads and changes it.
     Private,
-    /// A person added it, and nobody else sees it.
+    /// A person added it. `seen_by` says who sees it.
     Added,
 }
+
+/// Who sees a calendar now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum CalendarSeenBy {
+    /// Only the caller.
+    You,
+    /// Everyone in the household except guests, also who joins later.
+    Household,
+    /// The caller and other people that its owner chose.
+    People,
+}
+
+/// Who sees a calendar, and with `People` the others.
+type Seen = (CalendarSeenBy, Vec<Uuid>);
 
 /// The colour of a calendar, by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -173,6 +203,16 @@ pub(crate) struct CalendarInfo {
     colour: CalendarColour,
     /// How many events are in it. A series counts once.
     pub(crate) events: i64,
+    /// Whether the caller can change its events, with the scopes that they have here.
+    can_change: bool,
+    seen_by: CalendarSeenBy,
+    /// Only for one that a person added: the account whose it is. Missing once that is gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
+    /// The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
+    /// who can change it, because they publish there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    people: Option<Vec<String>>,
     /// Only for a deleted calendar: until when it can be restored (RFC 3339).
     #[serde(skip_serializing_if = "Option::is_none")]
     restorable_until: Option<String>,
@@ -195,13 +235,17 @@ pub(crate) fn short(name: &str) -> String {
     text
 }
 
+fn person(account: Uuid) -> String {
+    format!("stube:core:account:{account}")
+}
+
 impl Store {
     pub(crate) fn places(&self) -> impl Iterator<Item = Place> {
         let added = self.added.iter();
         self.shared
             .into_iter()
             .chain(self.private)
-            .chain(added.map(|row| Place::new(row.id, CalendarKind::Added)))
+            .chain(added.map(|row| Place::new(row.id, CalendarKind::Added, row.edits)))
     }
 
     /// The calendar with this global ID. An unknown one and somebody else's get the same
@@ -224,6 +268,28 @@ impl Store {
         self.places()
             .find(is)
             .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+    }
+
+    /// Who sees a calendar now.
+    pub(crate) async fn seen_by(&mut self, ctx: &ModuleCtx, place: Place) -> Result<Seen, Problem> {
+        let deleted = self.row(place).is_some_and(|row| row.deleted_at.is_some());
+        match place.kind {
+            CalendarKind::Shared => return Ok((CalendarSeenBy::Household, Vec::new())),
+            CalendarKind::Private => return Ok((CalendarSeenBy::You, Vec::new())),
+            // Nobody finds a deleted one but who can bring it back.
+            CalendarKind::Added if deleted => return Ok((CalendarSeenBy::You, Vec::new())),
+            CalendarKind::Added => {}
+        }
+        let mut audience = ADDED.audience(ctx, &mut self.tx, place.id).await?;
+        if audience.household {
+            return Ok((CalendarSeenBy::Household, Vec::new()));
+        }
+        audience.accounts.retain(|id| *id != self.caller);
+        audience.accounts.sort_unstable();
+        Ok(match audience.accounts {
+            others if others.is_empty() => (CalendarSeenBy::You, others),
+            others => (CalendarSeenBy::People, others),
+        })
     }
 
     /// The calendars as a query over `events` names them: the IDs, and whether the shared one
@@ -322,22 +388,29 @@ impl Store {
 
     /// Its name, and who sees what is in it. A name that somebody chose comes last, so that it
     /// cannot say something else about who sees it.
-    pub(crate) fn words(&self, place: Place) -> String {
-        match place.kind {
-            CalendarKind::Shared => "Household, seen by all but guests".to_owned(),
-            CalendarKind::Private => "Private, seen only by you".to_owned(),
+    pub(crate) async fn words(&mut self, ctx: &ModuleCtx, place: Place) -> Result<String, Problem> {
+        let (seen_by, others) = self.seen_by(ctx, place).await?;
+        let seen = match (seen_by, others.len()) {
+            (CalendarSeenBy::You, _) => "seen only by you".to_owned(),
+            (CalendarSeenBy::Household, _) => "seen by all but guests".to_owned(),
+            // As in the list, only who can change it learns how many there are.
+            (CalendarSeenBy::People, _) if !place.edits => "seen by other people too".to_owned(),
+            (CalendarSeenBy::People, 1) => "seen by you and 1 other person".to_owned(),
+            (CalendarSeenBy::People, n) => format!("seen by you and {n} other people"),
+        };
+        Ok(match place.kind {
+            CalendarKind::Shared => format!("Household, {seen}"),
+            CalendarKind::Private => format!("Private, {seen}"),
             CalendarKind::Added => {
-                format!(
-                    "Added calendar, seen only by you ({})",
-                    short(self.name(place))
-                )
+                format!("Added calendar, {seen} ({})", short(self.name(place)))
             }
-        }
+        })
     }
 
     /// The calendars as the list shows them.
     pub(crate) async fn described(
         &mut self,
+        ctx: &ModuleCtx,
         places: &[Place],
     ) -> Result<Vec<CalendarInfo>, Problem> {
         let (ids, shared) = self.columns();
@@ -353,25 +426,33 @@ impl Store {
         .await
         .map_err(database_error)?;
         let colours = self.colours().await?;
-        let described = places.iter().map(|&place| {
+        let mut described = Vec::with_capacity(places.len());
+        for &place in places {
+            let (seen_by, others) = self.seen_by(ctx, place).await?;
+            let named = place.edits && seen_by == CalendarSeenBy::People;
             let count = counts.iter().find(|(id, _)| *id == place.column());
             let until = self.row(place).and_then(Row::kept_until);
             let until = until.map(|until| until.format(&Rfc3339)).transpose();
-            Ok(CalendarInfo {
+            described.push(CalendarInfo {
                 id: place.global(),
                 kind: place.kind,
                 name: self.name(place).to_owned(),
                 colour: *colours.get(&place.id).unwrap_or(&CalendarColour::Grey),
                 events: count.map_or(0, |(_, count)| *count),
+                can_change: place.edits,
+                seen_by,
+                owner: self.row(place).and_then(|row| row.owner).map(person),
+                people: named.then(|| others.into_iter().map(person).collect()),
                 restorable_until: until.map_err(|error| Problem::internal(&error))?,
-            })
-        });
-        described.collect()
+            });
+        }
+        Ok(described)
     }
 
     /// Asks again what the caller may do with a calendar now. The role in a principal is from
     /// the start of the request, which can be minutes ago when a file travels. The answer to
-    /// someone who has lost the calendar is the one for an unknown calendar.
+    /// someone who has lost the calendar is the one for an unknown calendar, and who can still
+    /// see it learns that they may not do that.
     pub(crate) async fn still(
         &mut self,
         ctx: &ModuleCtx,
@@ -382,14 +463,20 @@ impl Store {
         let account = principal
             .account_id()
             .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
-        let held = ctx
-            .authz()?
-            .check_batch_as(&mut self.tx, account, permission, &[place.object()])
-            .await?;
-        if held == [true] {
+        let (authz, object) = (ctx.authz()?, [place.object()]);
+        let mut held = async |permission| {
+            let held = authz.check_batch_as(&mut self.tx, account, permission, &object);
+            Ok::<_, Problem>(held.await? == [true])
+        };
+        if held(permission).await? {
             return Ok(());
         }
-        Err(Problem::core(CoreProblem::NotFound))
+        let sees = held("view").await?;
+        Err(Problem::core(if sees {
+            CoreProblem::Forbidden
+        } else {
+            CoreProblem::NotFound
+        }))
     }
 }
 
@@ -412,7 +499,7 @@ async fn collections(
         store = store.deleted(ctx, principal).await?;
     }
     let places: Vec<_> = store.places().collect();
-    let items = store.described(&places).await?;
+    let items = store.described(ctx, &places).await?;
     store.commit().await?;
     Ok(CalendarCollections { items })
 }
@@ -458,11 +545,12 @@ pub(super) fn route() -> RouteSpec {
 }
 
 /// What a calendar in an answer needs, by name.
-pub(crate) fn schemas() -> [(&'static str, RefOr<Schema>); 3] {
+pub(crate) fn schemas() -> [(&'static str, RefOr<Schema>); 4] {
     [
         ("CalendarInfo", CalendarInfo::schema()),
         ("CalendarKind", CalendarKind::schema()),
         ("CalendarColour", CalendarColour::schema()),
+        ("CalendarSeenBy", CalendarSeenBy::schema()),
     ]
 }
 
@@ -472,7 +560,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_calendars",
         "List calendars",
-        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one, or of a calendar that the person added. With deleted it lists what calendar_restore_calendar can bring back.",
+        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. With deleted it lists what calendar_restore_calendar can bring back.",
     )
     .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(crate::api::inline(

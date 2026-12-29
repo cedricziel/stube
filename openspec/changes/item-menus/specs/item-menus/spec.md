@@ -6,7 +6,7 @@ How a person asks for the actions of an item in any Stube app, and what is offer
 
 ### Requirement: Asking for the menu of an item
 
-A right click on an item, or the menu key or Shift+F10 on the item that has the focus, SHALL open the menu of that item in Photos, Files, Notes, Calendar, Contacts, Tasks and Music. Press and hold SHALL open it as well, except in Files on the web and in the Photos app, where it SHALL select the item and the selection SHALL offer the same actions.
+A right click on an item, or the menu key or Shift+F10 on the item that has the focus, SHALL open the menu of that item in Photos, Files, Notes, Calendar, Contacts, Tasks and Music. Press and hold SHALL open it as well, except on an item of Files on the web and on a photo in the Photos app, where it SHALL select the item and the selection SHALL offer the same actions. An album in the Photos app cannot be selected, so press and hold SHALL open its menu.
 
 #### Scenario: Right click
 
@@ -22,6 +22,11 @@ A right click on an item, or the menu key or Shift+F10 on the item that has the 
 
 - **WHEN** a member rests a finger on an item for half a second and then lifts it
 - **THEN** the menu opens and stays open, and the item itself does not open
+
+#### Scenario: Press and hold in the Photos app
+
+- **WHEN** a member rests a finger on a photo, and then on an album, in the Photos app
+- **THEN** the photo is selected, and the album's menu opens
 
 #### Scenario: Scrolling by touch
 
@@ -81,12 +86,17 @@ A text field, a link inside an item and selected text SHALL keep the menu of the
 
 ### Requirement: An empty time in the calendar
 
-The menu of an empty time in the calendar SHALL offer "New event here" to a person who may add an event, and SHALL start the event at that time.
+The menu of an empty time in the calendar SHALL offer "New event here" to a person who may add an event, and SHALL start the event at that time. Among the hours of a day that is the half hour under the pointer.
 
 #### Scenario: Someone may add events
 
 - **WHEN** a member right-clicks an empty day and chooses "New event here"
 - **THEN** the form for a new event opens with that day
+
+#### Scenario: A time among the hours
+
+- **WHEN** a member right-clicks at 13:45 in the week view, where no event is, and chooses "New event here"
+- **THEN** the form for a new event opens with that day and 13:30
 
 #### Scenario: Someone may add none
 

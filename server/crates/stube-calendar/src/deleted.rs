@@ -62,13 +62,18 @@ async fn remove(
 }
 
 /// `store` has only the deleted calendars of the caller.
-async fn restore(store: &mut Store, calendar: Named<'_>) -> Result<CalendarInfo, Problem> {
+async fn restore(
+    ctx: &ModuleCtx,
+    store: &mut Store,
+    calendar: Named<'_>,
+) -> Result<CalendarInfo, Problem> {
     let place = calendar.find(store)?;
     ADDED.restore(&mut store.tx, place.id()).await?;
     for row in &mut store.added {
-        row.deleted_at = None;
+        (row.deleted_at, row.edits) = (None, true);
     }
-    describe(store, place).await
+    let place = calendar.find(store)?;
+    describe(ctx, store, place).await
 }
 
 async fn delete_one(
@@ -112,7 +117,7 @@ async fn restore_one(
         stored
     } else {
         store = store.deleted(&ctx, &p).await?;
-        let response = answer(200, &restore(&mut store, Named::Path(id)).await?)?;
+        let response = answer(200, &restore(&ctx, &mut store, Named::Path(id)).await?)?;
         if let Some(Extension(ticket)) = completion {
             ticket.complete(store.tx.conn(), &response).await?;
         }
@@ -153,7 +158,7 @@ pub(crate) async fn call_restore(
         value.clone()
     } else {
         store = store.deleted(ctx, call.principal()).await?;
-        let value = json!(restore(&mut store, Named::Tool(args)).await?);
+        let value = json!(restore(ctx, &mut store, Named::Tool(args)).await?);
         if let Some(ticket) = call.replay() {
             ticket.complete(&mut store.tx, &value).await?;
         }
@@ -169,8 +174,8 @@ pub(crate) async fn question(ctx: &ModuleCtx, principal: &Principal, args: &Valu
     let known = async {
         let mut store = Store::open(ctx, principal, false).await?;
         let place = Named::Tool(args).find(&store)?;
-        let events = describe(&mut store, place).await?.events;
-        let words = store.words(place);
+        let events = describe(ctx, &mut store, place).await?.events;
+        let words = store.words(ctx, place).await?;
         store.commit().await?;
         Ok::<_, Problem>((events, words))
     };

@@ -199,6 +199,7 @@ the account.
 - **AND** someone who can only see it gets 403 `urn:stube:problem:forbidden` while anyone can change it
 - **AND** a second take-over answers 409 `urn:stube:problem:conflict`
 - **AND** when A joins again after that, A has no right that the others do not have
+- **AND** when nobody can see such a calendar any more, it is deleted 30 days later, unless somebody can see it again before that
 
 #### Scenario: Owner becomes a guest
 

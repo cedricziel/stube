@@ -202,6 +202,33 @@ never as part of the question.
 Alternative: sharing routes and tools in Calendar. They would be a second way to change
 access, without the core's events, version check and panel.
 
+**A share that names a guest** is kept, as for albums, and grants nothing until that person
+is a member. The panel shows it as "Anna · guest, can't see this now", with a way to end it.
+
+**Nobody leaves a calendar that the whole household has.** They hide it, and the menu of
+such a calendar says so. Who has a share by name can end that one. Nobody is told when a
+calendar is shared with them: it is in their list, with its owner's name.
+
+**Locks.** Who may see a calendar and what exists of it change together, so they share an
+order. The *household lock* is the row of the household in `core.authz_revisions`. Every
+write of access takes it until commit, also an empty one. The *calendar row* is the row in
+`calendars`. The household lock always comes first. Whoever holds a calendar row never asks
+for the household lock, so no two of these wait for each other.
+
+| Step | Takes, in this order | Checks under the lock |
+| --- | --- | --- |
+| Share, change or end a share | household lock (core) | REST: the version of a share that it changes or ends. MCP: also `share` and the approval |
+| Delete | household lock, calendar row | `delete`, and not deleted yet. Takes the shares away |
+| Restore | household lock, calendar row | `delete`, and deleted less than 30 days ago. Takes the shares away again |
+| Owner leaves or returns | household lock (trigger of the core on memberships) | – |
+| Daily job, and the events about members | household lock, calendar row | who belongs to the household, and who sees the calendar |
+| Import, not the preview | household lock, then the lock for new events of the calendar | who sees the calendar, before it takes events marked private |
+| Take over | household lock, calendar row | that it has no owner, and the caller's role |
+
+REST looks up the object and checks `share` before it has the lock. So a share can be written
+just after a deletion. It grants nothing while the calendar is deleted, and restoring takes
+it away. A share that was checked just before its owner left counts as made before that.
+
 ### 6. Deleting and restoring
 
 Only the owner deletes. The question names the calendar, the number of events and who
@@ -250,7 +277,8 @@ of their own here, because it would show them the names of calendars they cannot
 
 When 30 days have passed, the job takes the owner relation that the core keeps for a
 return away before it clears `account_id`, so a later return never makes two owners. If
-nobody can see a calendar without an owner any more, the job deletes it.
+nobody can see a calendar without an owner any more, the job deletes it 30 days later. Until
+then a person who was a guest for a while finds it again.
 
 **What the dialogs say.** Three dialogs come before these cases. They speak of kinds of
 calendars only, never of a name or a number, and they say the same to everyone, also when
@@ -374,8 +402,9 @@ Day, Work week and Week are one component with one or more columns.
   browsers that have none: Friday and Saturday where that is the weekend, else Saturday
   and Sunday. It belongs to the week of the chosen day, also when that is on a weekend.
 - **Overlapping events** share the width. Events that overlap in a chain form a group;
-  each takes the first free lane. At most four lanes are drawn in Day and three in the
-  others. The rest is one button, "+3", which opens the list of that day.
+  each takes the first free lane. There are at most four lanes in Day and three in the
+  others. When more are needed, the last lane is one button, "+3", which opens the list of
+  that day.
 - **Over midnight:** an event shorter than 24 hours is drawn in both columns, and its cut
   end says that it goes on. All-day events and those of 24 hours and more are bars in the
   row above, over all their days. The row shows three lines and then "+n".
@@ -500,6 +529,10 @@ Found while building this change:
   became orange.
 - Decision 4 and Data: a choice hangs on the person's private calendar and not on the
   account, so it goes with it and the daily job has nothing to do.
+- Decision 12: the button for what is not drawn takes the last lane. Beside three full lanes
+  of a week it had no width.
+- Tasks: groups 7 and 12, the views, come before groups 5 and 6. They need nothing of them,
+  and people see them most. Until group 5, hiding a calendar lasts while the page is open.
 - Decision 3: when the owner gives a calendar another colour, their own choice for it ends.
   Otherwise the change would not show to them. Saving only a new name keeps the choice.
 - Decision 10: up to four calendars are radio buttons, more of them a list. With more than
@@ -516,6 +549,22 @@ Found while building this change:
   them. It shows when a calendar is gone for good.
 - Decision 7: `added.rs` follows members with a subscriber and a daily job of its own,
   `calendar.added`, because the ones of the SDK see only the default calendars.
+
+- Decision 7: this is there before the first share. In the first plan it was in group 11, and
+  an owner who left in between would have taken the calendar from everyone. A calendar that
+  has lost its owner and its last viewer is kept 30 days instead of none.
+- Decision 5: the order of the locks, the guest in the panel, and that nobody leaves a
+  calendar of the whole household. Restoring takes shares away too, because the core checks
+  a share before it has the lock.
+- Decision 10: the export asks for each calendar when it reads it.
+- Decision 5: `can_change` follows the scopes of the token too, so nobody is offered what
+  the server refuses. A token that may not read finds only the calendars that its person can
+  change, and learns nothing about the others. `people` leaves out the caller, and is there
+  only while `seen_by` is `people`.
+- Decision 9: the refusal of a phone's save names the privilege that is missing: `bind` for
+  a new event, `write-content` for a change and `unbind` for a deletion.
+- Tasks: groups 8 to 11 are built in another order, see there. The type gets its share roles
+  last, so that no state of `main` has sharing without what makes it safe.
 
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.

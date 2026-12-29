@@ -31,12 +31,12 @@ Requires: item-menus group 1
 
 Requires: item-menus group 1
 
-- [ ] 4.1 The menus of an event, an empty time and a calendar in the list; prove with browser tests, with a person who may only look.
+- [x] 4.1 The menus of an event, a day, an empty time among the hours and a calendar in the list, in one component that every view uses; prove with `server/crates/stube-calendar/web/test/menu.test.ts`, with a person who has no calendar.
 
 ## 5. The Photos app and Hub (scope `app-photos`)
 
 Requires: item-menus group 2
 
-- [ ] 5.1 One menu in `stube_ui`, on photos and albums; prove with widget tests for right click, keyboard and named actions.
+- [x] 5.1 One menu in `stube_ui`, on photos and albums; prove with `clients/packages/stube_ui/test/layout/stube_item_menu_test.dart` for right click, keyboard, press and hold and named actions, and in the app with `album_menu_test.dart`, `album_selection_test.dart` and `photos_library_continuous_test.dart`.
 - [ ] 5.2 Press and hold in Hub's web view on a phone opens the web menu and no system menu; record what was checked in the pull request.
 - [ ] 5.3 Update the user guides, run the focused checks and the `verify` skill, and pass every applicable required CI check.

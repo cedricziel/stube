@@ -22,6 +22,13 @@ const holiday: Fields = {
   notes: null,
 };
 
+test("a new event takes one hour, also over midnight", () => {
+  const late = emptyDraft("2027-03-31", zone, "23:30");
+
+  expect([late.startDay, late.startTime]).toEqual(["2027-03-31", "23:30"]);
+  expect([late.endDay, late.endTime]).toEqual(["2027-04-01", "00:30"]);
+});
+
 test("nothing that is typed halfway makes the form throw", () => {
   const draft = { ...emptyDraft("2027-03-17", zone), allDay: true };
   for (const day of ["", "20271-03-17", "275760-09-13", "2027-02-30"])
