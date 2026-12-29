@@ -80,6 +80,28 @@ describe("An album's actions on a phone", () => {
     await expect.element(page.getByRole("dialog", { name: "Leave album" })).toBeVisible();
   });
 
+  it("are_the_phone_layout_before_any_size_report", async () => {
+    const real = window.ResizeObserver;
+    window.ResizeObserver = class {
+      observe() {
+        return undefined;
+      }
+      unobserve() {
+        return undefined;
+      }
+      disconnect() {
+        return undefined;
+      }
+    };
+    try {
+      await show(390, "owner");
+
+      expect(buttons()).toEqual(["Back to Albums", "Add photos", "Share", "More album actions"]);
+    } finally {
+      window.ResizeObserver = real;
+    }
+  });
+
   it("say_at_once_that_leaving_is_being_looked_into", async () => {
     let answer: (value: null) => void = () => undefined;
     const held = new Promise<null>((done) => (answer = done));

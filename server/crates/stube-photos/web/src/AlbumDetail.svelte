@@ -253,9 +253,13 @@
   const narrow = $derived(width > 0 && width < 496);
   function measured(node: HTMLElement): { destroy: () => void } | undefined {
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
+    const measure = (): void => {
       width = node.clientWidth;
-    });
+    };
+    // Read now as well: until the first report the page would show the wide row, and replace it
+    // under whoever has just reached for one of its buttons.
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(node);
     return {
       destroy: () => {
