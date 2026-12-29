@@ -35,7 +35,15 @@ async fn inventory() -> (Household, RecordStore, Uuid, AccountId) {
         .unwrap();
     }
     tx.commit().await.unwrap();
-    let records = RecordStore::new(h.db.db().clone(), "tables", h.engine.clone()).unwrap();
+    let records = RecordStore::new(
+        h.db.db().clone(),
+        "tables",
+        h.engine.clone(),
+        Arc::new(h.changes.clone()),
+        Arc::new(stube_jobs::events::ModuleEvents::records()),
+        Arc::new(crate::SealedCursors::new(sealer())),
+    )
+    .unwrap();
     let table = records.create(&h.admin, None, "Inventory").await.unwrap();
     let bob = h.bob.account_id().unwrap();
     (h, records, table.id, bob)
@@ -164,7 +172,15 @@ async fn hidden(records: &RecordStore, actor: &Principal, id: Uuid) {
 #[tokio::test]
 async fn second_module_cannot_open_inventory() {
     let (h, _, id, _) = inventory().await;
-    let other = RecordStore::new(h.db.db().clone(), "other", h.engine.clone()).unwrap();
+    let other = RecordStore::new(
+        h.db.db().clone(),
+        "other",
+        h.engine.clone(),
+        Arc::new(h.changes.clone()),
+        Arc::new(stube_jobs::events::ModuleEvents::records()),
+        Arc::new(crate::SealedCursors::new(sealer())),
+    )
+    .unwrap();
     hidden(&other, &h.admin, id).await;
 }
 
@@ -199,3 +215,7 @@ async fn existing_private_inventory_survives_grant_rollout() {
 }
 
 mod schema;
+
+mod rows;
+
+mod query;

@@ -15,7 +15,22 @@ interface records {
   record metadata { id: string, title: string, revision: s64, access: role, fields: list<field> }
   record problem { status: u16, type-uri: string }
   record grant { account-id: string, access: role }
+  record row { id: string, revision: s64, cells: list<tuple<string, cell-value>> }
+  record deleted { id: string, revision: s64 }
+  record query-options {
+    filter: option<tuple<string, cell-value>>,
+    sort-field: option<string>,
+    descending: bool,
+    limit: option<u16>,
+    cursor: option<string>,
+  }
+  record page { items: list<row>, next-cursor: option<string> }
   resource collection {
+    query: func(options: query-options) -> result<page, problem>;
+    insert: func(cells: list<tuple<string, cell-value>>) -> result<row, problem>;
+    get: func(id: string) -> result<row, problem>;
+    patch: func(id: string, revision: s64, cells: list<tuple<string, option<cell-value>>>) -> result<row, problem>;
+    delete: func(id: string, revision: s64) -> result<deleted, problem>;
     alter: func(revision: s64, change: schema-change) -> result<metadata, problem>;
     grants: func() -> result<list<grant>, problem>;
     set-grant: func(revision: s64, account-id: string, access: option<role>) -> result<metadata, problem>;

@@ -210,12 +210,16 @@ describe("A new note from the keyboard", () => {
     });
   });
 
-  it("shows_the_line_when_the_keyboard_is_open_already", async () => {
+  // Safari's page zoom also raises `scale`, but shows the whole width.
+  it.each([
+    ["100 %", 1, 750, 338, 46],
+    ["150 %", 1.5, 500, 225, 31],
+  ])("shows_the_line_when_the_keyboard_is_open_already %s", async (_, scale, width, height, left) => {
     const seen = Object.assign(new EventTarget(), {
-      width: 750,
-      height: 338,
+      width,
+      height,
       offsetTop: 0,
-      scale: 1,
+      scale,
     });
     const real = window.visualViewport;
     const matches = window.matchMedia.bind(window);
@@ -225,18 +229,18 @@ describe("A new note from the keyboard", () => {
         ? Object.assign(new EventTarget(), matches("all"), { matches: true })
         : matches(query);
     try {
-      const el = await open(750, 338);
+      const el = await open(width, height);
       await userEvent.click(button(el, "Add") as HTMLElement);
       await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
       await waitFor(() => {
         expect(document.activeElement?.tagName).toBe("INPUT");
       });
-      const keyboard = (height: number): void => {
-        seen.height = height;
+      const keyboard = (room: number): void => {
+        seen.height = room;
         seen.dispatchEvent(new Event("resize"));
       };
       // The keyboard comes for the name and stays for the text.
-      keyboard(46);
+      keyboard(left);
       await userEvent.keyboard("Shopping{Enter}");
       await waitFor(() => {
         expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Text of/);
@@ -247,19 +251,60 @@ describe("A new note from the keyboard", () => {
         const line = document.activeElement?.querySelector(".cm-line");
         const { top, bottom } = line?.getBoundingClientRect() ?? {};
         expect(top).toBeGreaterThanOrEqual(0);
-        expect(bottom).toBeLessThanOrEqual(46);
+        expect(bottom).toBeLessThanOrEqual(left);
       };
       await inView();
       for (const letter of "Milk") {
         await userEvent.keyboard(letter);
         await inView();
       }
-      keyboard(338);
-      keyboard(46);
+      keyboard(height);
+      keyboard(left);
       await inView();
     } finally {
       Object.defineProperty(window, "visualViewport", { value: real, configurable: true });
       window.matchMedia = matches;
+    }
+  });
+});
+
+// An iPhone whose pages are shown at 150 %, for somebody who needs larger text.
+describe("A new note in large text", () => {
+  it.each([
+    ["upright", 268, 476],
+    ["sideways", 500, 225],
+  ])("nothing_covers_the_buttons_or_the_text %s", async (_, width, height) => {
+    const el = await open(width, height);
+    await userEvent.click(button(el, "Add") as HTMLElement);
+    await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe("INPUT");
+    });
+    await userEvent.keyboard("Shopping{Enter}");
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Text of/);
+    });
+    const dialog = document.activeElement?.closest("dialog");
+    if (!dialog) throw new Error("no editor");
+    await Promise.all(dialog.getAnimations().map((a) => a.finished));
+    await userEvent.keyboard("Milk");
+    const at = (part: Element | null): Element[] => {
+      if (!part) return [];
+      const { left, top, width, height } = part.getBoundingClientRect();
+      return document.elementsFromPoint(left + width / 2, top + height / 2);
+    };
+    expect(at(dialog.querySelector(".cm-line"))[0]?.closest(".cm-editor")).toBeTruthy();
+    const said = [...dialog.querySelectorAll("p, label")];
+    const buttons = [...dialog.querySelectorAll("button")];
+    expect(said.length).toBeGreaterThan(1);
+    for (const one of buttons) {
+      one.scrollIntoView({ block: "nearest" });
+      expect(at(one)[0]?.closest("button")).toBe(one);
+      expect(at(one).filter((under) => said.includes(under))).toEqual([]);
+    }
+    for (const one of said) {
+      one.scrollIntoView({ block: "nearest" });
+      expect(one.contains(at(one)[0] ?? null)).toBe(true);
     }
   });
 });

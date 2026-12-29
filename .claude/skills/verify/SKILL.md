@@ -408,6 +408,11 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PATCH \
   -H 'content-type: application/json' -d '{"read_scans":false}' \
   "http://127.0.0.1:$port/api/v1/settings/files/household" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# So does turning face recognition on or off.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PATCH \
+  -H 'content-type: application/json' -d '{"face_recognition":true}' \
+  "http://127.0.0.1:$port/api/v1/settings/photos/household" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Asking for a mount rescan needs a signed-in household admin too.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   "http://127.0.0.1:$port/api/files/v1/mounts/stube:files:mount:0190aa00-0000-7000-8000-000000000001/scan" | grep -q '^401$'

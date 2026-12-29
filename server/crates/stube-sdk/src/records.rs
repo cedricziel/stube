@@ -1,6 +1,7 @@
 //! Typed household collections. The host binds the module and owns transactions.
 use crate::{BoxFuture, IdempotencyCompletion, Principal, Problem};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// The caller's current collection rights.
@@ -153,9 +154,104 @@ pub fn collection_type() -> crate::authz::AuthzTypeDef {
         .visibility("view")
 }
 
+/// A row keyed by stable field IDs. Blank cells are omitted.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Row {
+    /// Module-local row ID.
+    pub id: Uuid,
+    /// Row revision, independent of the schema revision.
+    pub revision: i64,
+    /// Populated cells only.
+    pub cells: BTreeMap<Uuid, Value>,
+}
+
+/// The terminal revision of a removed row.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Deleted {
+    /// Removed row ID.
+    pub id: Uuid,
+    /// One beyond the last stored revision.
+    pub revision: i64,
+}
+
+/// Visibility follows the parent collection, including for deleted changes.
+#[cfg(feature = "core-mint")]
+#[must_use]
+pub fn record_type(module: &str) -> crate::authz::AuthzTypeDef {
+    use crate::authz::{AuthzTypeDef, SubjectType};
+    AuthzTypeDef::new("record")
+        .relation(
+            "parent",
+            [SubjectType::type_(format!("{module}/collection"))],
+        )
+        .structural_relation("parent")
+        .permission("view", ["parent->view"])
+        .visibility("view")
+}
+
+/// One equality filter and one ordered column, with blanks last and ID ties.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Query {
+    /// Match this field and typed value.
+    pub filter: Option<(Uuid, Value)>,
+    /// Order by this field or by row ID when absent.
+    pub sort_field: Option<Uuid>,
+    /// Reverse the primary order.
+    pub descending: bool,
+    /// Defaults to 50. Only 1 through 100 are accepted.
+    pub limit: Option<u16>,
+    /// Opaque continuation from an earlier page of the same query.
+    pub cursor: Option<String>,
+}
+
+/// A page of matching rows.
+pub type Page = crate::Page<Row>;
+
 /// Module-bound storage. Pass the gateway completion on keyed mutations.
 /// Before replaying stored JSON, open the collection and recheck current rights.
 pub trait Records: Send + Sync {
+    /// Read one bounded page, checking current access even on continuation.
+    fn query<'a>(
+        &'a self,
+        actor: &'a Principal,
+        id: Uuid,
+        query: Query,
+    ) -> BoxFuture<'a, Result<Page, Problem>>;
+    /// Add a fully validated row.
+    fn insert<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        cells: BTreeMap<Uuid, Value>,
+    ) -> BoxFuture<'a, Result<Row, Problem>>;
+    /// Read one row in the authorized collection.
+    fn get<'a>(
+        &'a self,
+        actor: &'a Principal,
+        id: Uuid,
+        row: Uuid,
+    ) -> BoxFuture<'a, Result<Row, Problem>>;
+    /// Change supplied cells only. None clears a cell.
+    fn patch<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        row: Uuid,
+        revision: i64,
+        cells: BTreeMap<Uuid, Option<Value>>,
+    ) -> BoxFuture<'a, Result<Row, Problem>>;
+    /// Remove a row at its current revision.
+    fn delete<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        row: Uuid,
+        revision: i64,
+    ) -> BoxFuture<'a, Result<Deleted, Problem>>;
+
     /// Change a user-managed schema as its owner at the given revision.
     fn alter<'a>(
         &'a self,

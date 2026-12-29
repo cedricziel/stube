@@ -52,7 +52,7 @@ impl PageRequest {
 }
 
 /// One page of a list response: `{"items": [...], "next_cursor": "..." | null}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page<T> {
     /// The items of this page.
     pub items: Vec<T>,

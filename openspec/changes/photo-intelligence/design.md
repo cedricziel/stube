@@ -164,7 +164,7 @@ files = [
 
 ### D7. Schema (`m_photos`, owned by this change)
 
-Migrations are returned by `PhotoIntelligence::migrations()` and appended to `m_photos` after Photos' 0001–0002 (photos D13), so they are versions 0003 and 0004. All tables follow core-foundation D5: `household_id uuid NOT NULL`, `core.enable_tenant_isolation`, primary keys leading with `household_id`.
+These are ordinary migrations of `m_photos` in Photos' own list, with the next free numbers when they land (photos SA-11); 0003 and 0004 below stand for those numbers. All tables follow core-foundation D5: `household_id uuid NOT NULL`, `core.enable_tenant_isolation`, primary keys leading with `household_id`.
 
 ```sql
 -- 0003  ml_tables.sql
@@ -324,7 +324,7 @@ photos.ml-process loop:  claim ≤16 rows (tx 1) → PhotosStore::preview → wo
 
 1. **State rows.** `preview_ready()` runs inside Photos' derive transaction after the preview is stored. It upserts `ml_asset_state` with the asset's revision; when the revision differs from the stored one it sets `clip_needed` (if `wants.embedding`) and `faces_needed` (if `wants.faces`), resets failures and sets `next_attempt_at = now()`. Photos' trait passes no `Jobs` handle, so `preview_ready()` only writes the row; the recurring `photos.ml-kick` (`* * * * *`, per household) enqueues `photos.ml-process` (`dedup_key = "process"`) when a due row exists and no process job is pending, which keeps the ≤ 2-minute latency. No asset event data is read. Existing assets are covered by the reconcile job (D14), which pages Photos' assets through `PhotosStore` and inserts missing rows.
 2. **Claim (tx 1).** `SELECT … FROM ml_asset_state WHERE (clip_needed OR faces_needed) AND next_attempt_at <= now() AND (claimed_until IS NULL OR claimed_until < now()) ORDER BY next_attempt_at, asset_id LIMIT 16 FOR UPDATE SKIP LOCKED`, set `claimed_until = now() + 5 min`, `claim_token = <new>`. Commit.
-3. **Inference (no transaction).** Read each preview through `PhotosStore::preview(scope, asset)` (the job scope comes from `JobCtx::scope()`); a missing preview marks the row `preview-missing` until the next `preview_ready()`. Before the first batch of a job, `GET /v1/info` checks that the worker serves the configured keys with the catalog's SHA-256 values; a mismatch returns `Retry { code: "ml-model-mismatch", after: 10 min }` and sets the status to `degraded`. Then one `image-embeddings` call (if any row needs CLIP) and one `faces` call (if any needs faces) for the batch.
+3. **Inference (no transaction).** Read each preview through `PhotosStore::preview(scope, asset)` (the job scope comes from `JobCtx::scope()`); a missing preview marks the row `preview-missing` until the next `preview_ready()`. A photo in the trash has no preview either, and its restore calls no `preview_ready()`, so reconcile makes a `preview-missing` row due again when its photo is ready and out of the trash. Before the first batch of a job, `GET /v1/info` checks that the worker serves the configured keys with the catalog's SHA-256 values; a mismatch returns `Retry { code: "ml-model-mismatch", after: 10 min }` and sets the status to `degraded`. Then one `image-embeddings` call (if any row needs CLIP) and one `faces` call (if any needs faces) for the batch.
 4. **Write (tx 2).** For each row whose `claim_token` still matches and whose asset revision is unchanged (else: leave it needed, the newer event already re-flagged it): upsert the embedding for the active key and delete other keys' rows for the asset; write faces (D11); clear the flags; insert the asset into `ml_asset_refresh` with `document = true`. Rows with per-image errors increment the failure counter and set `next_attempt_at` with exponential backoff (1 min · 4ⁿ); at 5 failures the flag stays set but `next_attempt_at` is `infinity` and the asset counts as failed.
 5. **Loop and yield.** The handler repeats steps 2 to 4 until no row is due, `cancelled()` fires, or 4 minutes have passed; then it re-enqueues itself if rows remain (dedup), and completes. Fair queuing between households comes from the job system.
 
@@ -455,12 +455,11 @@ The quality profile is expected at roughly 2 to 3 photos/s for SigLIP 2 on the s
 
 ### D18. Integration through the `PhotoIntelligence` hook
 
-Photos defines the trait in `stube_photos::intelligence` (photos D13) and registers this change's implementation with `PhotosModule::builder().intelligence(..)` when the `intelligence` feature is on. The hook is crate-internal, so it is not module contract surface and needs no WIT mapping. This change implements Photos' definition exactly; it adds no member and changes no signature:
+Photos defines the trait in `stube_photos::intelligence` (photos D13) and registers this change's implementation with `Photos::with_intelligence(..)` when the `intelligence` feature is on. The hook is crate-internal, so it is not module contract surface and needs no WIT mapping. The trait has the members that a finished task calls; the task that first needs another one adds it (photos D13 names it):
 
-| member (Photos' signature) | called by | this change does |
+| member (IDs are module-local UUIDs) | called by | this change does |
 | --- | --- | --- |
 | `info(&self) -> IntelligenceInfo` | Photos at startup | `semantic`: the active space (`photos-<model>-v<n>`, dimension, `max_distance`) or `None` when `clip_model = "none"` |
-| `migrations(&self) -> &'static [Migration]` | Photos' `migrations()` | versions 0003 and 0004 of D7 |
 | `contribute(&self, c)` | Photos' `contribute` | job kinds and recurring jobs (D15), the `photos/person` `AuthzTypeDef`, `ObjectResolver`, `EventType`s and `SearchSource`, the `QueryEmbedder`, routes and tools (D12) |
 | `preview_ready(tx, asset: AssetRef, wants: Wants)` | `photos.derive`, final transaction | upsert `ml_asset_state` as due (D9); `photos.ml-kick` enqueues the work |
 | `asset_deleted(tx, asset: Id<Asset>)` | the transaction that deletes the asset | delete embeddings, faces, state, suppressions and imported regions; delete unnamed persons left empty, with events (D14) |
@@ -524,12 +523,12 @@ Core types used: `validation` 400, `unauthenticated` 401, `forbidden` 403, `hous
 
 From **photos** (cited by `Requires:` lines in tasks.md; ownership per reconciliation F2):
 
-1. Crate `stube-photos` with the Cargo feature `intelligence` and capabilities `db, blobs, search, jobs, events, mcp, authz`; this change supplies migrations through `PhotoIntelligence::migrations` (0003 onward), contributions through `PhotoIntelligence::contribute`, config keys, and `ml_token` in `Manifest.secret_keys`.
-2. The `PhotoIntelligence` trait exactly as photos D13 defines it (`info`, `migrations`, `contribute`, `preview_ready`, `asset_deleted`, `imported_regions`, `document_extras`, `named_regions`, `person_assets`, `status`); D18 lists what this change does in each. Photos calls `preview_ready` after each new preview, including on a new revision, and `asset_deleted` in the deleting transaction.
+1. Crate `stube-photos` with the Cargo feature `intelligence` and capabilities `db, blobs, search, jobs, events, mcp, authz`; this change adds its migrations to Photos' list, supplies contributions through `PhotoIntelligence::contribute`, config keys, and `ml_token` in `Manifest.secret_keys`.
+2. The `PhotoIntelligence` trait exactly as photos D13 defines it (`info`, `contribute`, `preview_ready`, `asset_deleted`, `imported_regions`, `document_extras`, `named_regions`, `person_assets`, `status`); D18 lists what this change does in each. Photos calls `preview_ready` after each new preview, including on a new revision, and `asset_deleted` in the deleting transaction.
 3. `PhotosStore` with `preview`, `assets_page`, `resubmit_documents`, `sidecars_changed`, `visible_assets` and `settings`. Previews upright, long edge ≥ 1440 px, JPEG or WebP; videos get a poster preview.
 4. Asset search documents built from `DocExtras` without person names or IDs (verification decision); the photos search facade passes `mode` through.
 5. Photos defines no `photos/person` type, resolver, events, tables, people or face endpoints, `DELETE /faces` or person MCP tools; it keeps the people UI, the route `/photos/person/{id}`, the `person=` filter on `GET /assets` through `PhotoIntelligence::person_assets`, and the MWG sidecars and export through `named_regions`.
-6. `SettingsSchema` household keys `face_recognition` (default `false`) and `semantic_search` (default `true`).
+6. `SettingsSchema` household keys `face_recognition` (default `false`) and, with photos 14.3, `semantic_search` (default `true`).
 7. Purge covers the `ml_*` tables (Photos' default purge, no `PurgeHook`).
 
 From **search-and-activity**: nothing left open. The embedder-failure degradation and the retired-space cleanup are implemented by this change's group "Search degradation amendment" (D20, reconciliation F18). Optional, not required: storing vectors as `halfvec` (D8).
@@ -554,7 +553,7 @@ From **core-foundation**: the reservation of module id `ml-worker` (and so the n
 ## Migration Plan
 
 1. Land the worker (groups 1 to 7) at any time; it is unused until photos is configured with `ml_url`.
-2. With the photos change in place, `PhotoIntelligence::migrations()` versions 0003 and 0004 create the `ml_*` tables (forward-only, schema-only).
+2. With the photos change in place, two further migrations of `m_photos` create the `ml_*` tables (forward-only, schema-only).
 3. On first start with a worker, the reconcile job creates state rows and the backfill runs; no manual step. Face recognition stays off until a household opts in.
 4. Model switch: change `clip_model`/`face_model`, run `stube-ml fetch-models` for the new profile, restart both; re-processing runs in the background.
 5. Rollback: restore the pre-upgrade backup and start the previous binaries (core-foundation D6). The previous binary refuses a database whose `m_photos` migrations it does not know, so a rollback always goes through the backup, as for every change. Stopping the worker or setting both models to `none` disables the feature without a rollback.
