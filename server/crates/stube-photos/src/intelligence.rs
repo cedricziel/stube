@@ -3,11 +3,18 @@
 
 use std::sync::{Arc, OnceLock};
 
+use bytes::{Bytes, BytesMut};
+use futures_util::TryStreamExt as _;
+use stube_sdk::blobs::{BlobError, BlobHash, ByteRange};
+use stube_sdk::db::sqlx;
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{BoxFuture, Contributions, CoreProblem, ModuleCtx, ModuleError, Problem};
+use stube_sdk::{BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, ModuleError, Problem};
 use uuid::Uuid;
 
 use crate::timeline::AssetKind;
+
+/// The largest preview handed out; the worker takes no larger picture.
+const MAX_PREVIEW: usize = 32 * 1024 * 1024;
 
 /// An asset whose preview is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,22 +101,75 @@ impl PhotosStore {
     pub async fn settings(&self, scope: &TxScope) -> Result<Wants, Problem> {
         crate::settings::wants(self.ctx()?, scope).await
     }
+
+    /// The upright JPEG preview of `asset`. This checks no person's access: for a request,
+    /// check `view` on the asset first.
+    ///
+    /// # Errors
+    ///
+    /// `not-found` when the household in `scope` has no such asset, or it is in the trash or
+    /// has no preview; `internal` when storage fails.
+    pub async fn preview(&self, scope: &TxScope, asset: Uuid) -> Result<Bytes, Problem> {
+        let internal = || Problem::core(CoreProblem::Internal);
+        let not_found = || Problem::core(CoreProblem::NotFound);
+        let ctx = self.ctx()?;
+        let mut tx = ctx.begin(scope).await.map_err(|_| internal())?;
+        let hash: Option<String> = sqlx::query_scalar(
+            "SELECT d.blob_hash FROM m_photos.derivatives d JOIN m_photos.assets a \
+               ON a.household_id = d.household_id AND a.id = d.asset_id \
+             WHERE d.household_id = $1 AND d.asset_id = $2 AND d.variant = 'preview' \
+               AND d.format = 'jpeg' AND a.state = 'ready' AND a.trashed_at IS NULL",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| internal())?;
+        tx.commit().await.map_err(|_| internal())?;
+        let hash: BlobHash = hash
+            .ok_or_else(not_found)?
+            .parse()
+            .map_err(|_| internal())?;
+        let owner =
+            GlobalId::from_parts(crate::MODULE_ID, "asset", asset).map_err(|_| internal())?;
+        let mut body = match ctx
+            .blobs()
+            .map_err(|_| internal())?
+            .read(scope, &owner, &hash, ByteRange::Full)
+            .await
+        {
+            Ok(blob) => blob.body,
+            Err(BlobError::NotFound) => return Err(not_found()),
+            Err(_) => return Err(internal()),
+        };
+        let mut preview = BytesMut::new();
+        while let Some(chunk) = body.try_next().await.map_err(|_| internal())? {
+            if preview.len() + chunk.len() > MAX_PREVIEW {
+                return Err(internal());
+            }
+            preview.extend_from_slice(&chunk);
+        }
+        Ok(preview.freeze())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
 
+    use bytes::Bytes;
     use futures_util::FutureExt as _;
     use serde_json::json;
     use stube_db::testing::TestDb;
-    use stube_sdk::GlobalId;
     use stube_sdk::HouseholdId;
+    use stube_sdk::blobs::{Blobs, ByteStream};
     use stube_sdk::jobs::JobKind;
 
     use super::*;
     use crate::derive::{DeriveFailure, publish_ready};
-    use crate::extract::tests::{MemoryBlobs, intelligence_context};
+    use crate::extract::tests::{
+        JobControl, MemoryBlobs, derive_handler_with, insert_asset, intelligence_context,
+    };
     use crate::test_support::{begin, household, migrated};
 
     #[derive(Debug, PartialEq, Eq)]
@@ -175,9 +235,12 @@ mod tests {
         }
     }
 
+    const PHOTO: &[u8] = include_bytes!("../testdata/derive-worker.jpg");
+
     struct World {
         test_db: TestDb,
         home: HouseholdId,
+        blobs: Arc<MemoryBlobs>,
         ctx: ModuleCtx,
     }
 
@@ -186,13 +249,15 @@ mod tests {
         async fn new(settings: Option<serde_json::Value>) -> Self {
             let test_db = migrated().await;
             let home = household(test_db.db(), "Photos").await;
-            let ctx = intelligence_context(
-                test_db.db(),
-                Vec::new(),
-                Arc::new(MemoryBlobs::default()),
-                settings,
-            );
-            Self { test_db, home, ctx }
+            let blobs = Arc::new(MemoryBlobs::default());
+            let service: Arc<dyn Blobs> = blobs.clone();
+            let ctx = intelligence_context(test_db.db(), PHOTO.to_vec(), service, settings);
+            Self {
+                test_db,
+                home,
+                blobs,
+                ctx,
+            }
         }
 
         fn scope(&self) -> TxScope {
@@ -217,6 +282,48 @@ mod tests {
             publish_ready(&self.ctx, &mut tx, owner, asset, hook).await?;
             Ok(asset)
         }
+
+        /// A ready asset of the household whose stored preview is `preview`.
+        async fn previewed(&self, preview: &'static [u8]) -> Uuid {
+            let (asset, _) =
+                insert_asset(self.test_db.db(), self.home, None, "image/jpeg", "a.jpg", 4).await;
+            let body: ByteStream = Box::pin(futures_util::stream::once(async move {
+                Ok(Bytes::from_static(preview))
+            }));
+            let (meta, _) = self
+                .blobs
+                .put(&self.scope(), body, None, Some("image/jpeg"))
+                .await
+                .unwrap();
+            self.run(
+                "UPDATE m_photos.assets SET state = 'ready' WHERE id = $1",
+                asset,
+            )
+            .await;
+            let mut tx = begin(self.test_db.db(), self.home).await;
+            sqlx::query(
+                "INSERT INTO m_photos.derivatives (household_id, asset_id, variant, format, \
+                 blob_hash, width, height, bytes) VALUES ($1, $2, 'preview', 'jpeg', $3, 4, 4, 9)",
+            )
+            .bind(self.home)
+            .bind(asset)
+            .bind(meta.hash.to_string())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            asset
+        }
+
+        async fn run(&self, statement: &'static str, asset: Uuid) {
+            let mut tx = begin(self.test_db.db(), self.home).await;
+            sqlx::query(statement)
+                .bind(asset)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -237,6 +344,51 @@ mod tests {
             let settings = world.store().settings(&world.scope()).await;
             assert_eq!(settings.unwrap(), Wants { faces });
         }
+    }
+
+    /// The whole job, with the real decoders; `extract::tests` says how to run it.
+    #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+    async fn derive_worker_tells_the_hook_and_stores_a_preview_it_can_read() {
+        let world = World::new(Some(json!({"face_recognition": true}))).await;
+        let fake = Arc::new(Fake::default());
+        let hook: Arc<dyn PhotoIntelligence> = fake.clone();
+        let db = world.test_db.db();
+        let etag = Some("etag-v1");
+        let (asset, _) =
+            insert_asset(db, world.home, etag, "image/jpeg", "a.jpg", PHOTO.len()).await;
+        world
+            .run(
+                "UPDATE m_photos.assets SET width = 32, height = 24 WHERE id = $1",
+                asset,
+            )
+            .await;
+        let job = stube_sdk::jobs::JobCtx::new(
+            stube_sdk::jobs::JobId::new(),
+            "photos.derive",
+            Some(world.home),
+            1,
+            Arc::new(JobControl),
+        );
+        let payload = json!({"asset": asset, "content_version": 1}).to_string();
+
+        let outcome = derive_handler_with(world.ctx.clone(), Some(hook))
+            .run(job, payload)
+            .await;
+
+        assert_eq!(outcome, stube_sdk::jobs::JobOutcome::Done);
+        let ready = AssetRef {
+            id: asset,
+            revision: 2,
+            kind: AssetKind::Photo,
+        };
+        assert_eq!(
+            *fake.calls.lock().unwrap(),
+            [Call::Ready(ready, Wants { faces: true })]
+        );
+        let preview = world.store().preview(&world.scope(), asset).await.unwrap();
+        let format = image::guess_format(&preview).unwrap();
+        assert_eq!(format, image::ImageFormat::Jpeg);
     }
 
     #[tokio::test]
@@ -264,6 +416,39 @@ mod tests {
             failed,
             Err(DeriveFailure::Retry("intelligence-hook"))
         ));
+    }
+
+    #[tokio::test]
+    async fn store_preview_returns_jpeg() {
+        let world = World::new(None).await;
+        let asset = world.previewed(b"a preview").await;
+
+        let preview = world.store().preview(&world.scope(), asset).await.unwrap();
+
+        assert_eq!(preview, Bytes::from_static(b"a preview"));
+    }
+
+    #[tokio::test]
+    async fn store_preview_hides_other_households_and_the_trash() {
+        let world = World::new(None).await;
+        let asset = world.previewed(b"a preview").await;
+        let other = household(world.test_db.db(), "Other").await;
+        let store = world.store();
+
+        let foreign = store
+            .preview(&TxScope::for_job(other, "photos.test"), asset)
+            .await
+            .unwrap_err();
+        world
+            .run(
+                "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+                asset,
+            )
+            .await;
+        let trashed = store.preview(&world.scope(), asset).await.unwrap_err();
+
+        assert_eq!(foreign.status(), http::StatusCode::NOT_FOUND);
+        assert_eq!(trashed.status(), http::StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
