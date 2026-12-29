@@ -256,6 +256,14 @@ impl Scratch for TempScratch {
 pub struct NoRecords;
 
 impl Records for NoRecords {
+    fn query<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: uuid::Uuid,
+        _: stube_sdk::records::Query,
+    ) -> BoxFuture<'a, Result<stube_sdk::records::Page, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
     fn insert<'a>(
         &'a self,
         _: &'a Principal,
