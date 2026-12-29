@@ -1772,6 +1772,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/v1/shopping/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["addShoppingItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/v1/shopping/clear-completed": {
         parameters: {
             query?: never;
@@ -3378,6 +3394,9 @@ export interface components {
             id: string;
             name: string;
         };
+        AddedShoppingItems: {
+            items: components["schemas"]["ShoppingItem"][];
+        };
         /** @description The body of `POST /api/v1/admin/files/mounts`. */
         AddFolder: {
             /** @description What people read. */
@@ -3389,6 +3408,12 @@ export interface components {
         };
         AddShoppingItem: {
             label: string;
+            /** Format: uuid */
+            list_id?: string;
+        };
+        AddShoppingItems: {
+            /** @description The text of each task, 1 to 200 characters after trimming whitespace. */
+            labels: string[];
             /** Format: uuid */
             list_id?: string;
         };
@@ -16961,6 +16986,76 @@ export interface operations {
             };
             /** @description Refresh before changing it */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addShoppingItems: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddShoppingItems"];
+            };
+        };
+        responses: {
+            /** @description New unchecked items in the given order */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddedShoppingItems"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown list */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

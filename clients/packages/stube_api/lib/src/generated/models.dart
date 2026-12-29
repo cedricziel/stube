@@ -381,6 +381,25 @@ class AddShoppingItem {
   };
 }
 
+class AddShoppingItems {
+  const AddShoppingItems({required this.labels, this.listId});
+
+  factory AddShoppingItems.fromJson(Map<String, dynamic> json) =>
+      AddShoppingItems(
+        labels: (json['labels'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        listId: json['list_id'] == null ? null : json['list_id'] as String,
+      );
+
+  final List<String> labels;
+  final String? listId;
+  Map<String, dynamic> toJson() => {
+    'labels': labels.map((item) => item).toList(),
+    if (listId != null) 'list_id': listId!,
+  };
+}
+
 class AddedPasskey {
   const AddedPasskey({required this.id, required this.name});
 
@@ -390,6 +409,22 @@ class AddedPasskey {
   final String id;
   final String name;
   Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
+class AddedShoppingItems {
+  const AddedShoppingItems({required this.items});
+
+  factory AddedShoppingItems.fromJson(Map<String, dynamic> json) =>
+      AddedShoppingItems(
+        items: (json['items'] as List<dynamic>)
+            .map((item) => ShoppingItem.fromJson(item as Map<String, dynamic>))
+            .toList(),
+      );
+
+  final List<ShoppingItem> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
 }
 
 class AdminAccount {
