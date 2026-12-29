@@ -1,5 +1,6 @@
 import css from "@eslint/css";
 import type { ESLint, Linter } from "eslint";
+import { generatedClient } from "./generated-client.ts";
 import { GLOW_ALLOW_LIST, glowAllowList } from "./glow-allow-list.ts";
 import { noLiteralColour } from "./no-literal-colour.ts";
 import { noLiteralText } from "./no-literal-text.ts";
@@ -34,6 +35,7 @@ const styleFiles = (dirs: string[]) =>
 const plugin: ESLint.Plugin = {
   meta: { name: "@stube/eslint-plugin" },
   rules: {
+    "generated-client": generatedClient,
     "no-literal-colour": noLiteralColour,
     "no-literal-text": noLiteralText,
     "glow-allow-list": glowAllowList,
@@ -43,7 +45,7 @@ const plugin: ESLint.Plugin = {
 /**
  * Token rules: no literal colours in shell and `@stube/ui` styles, and `--glow*` only in the
  * allow-listed directories of any web UI, in Svelte components and `.css` files. Texts of
- * translated packages come from their catalogue.
+ * translated packages come from their catalogue. API paths go through the generated client.
  */
 const styles: Linter.Config[] = [
   {
@@ -65,6 +67,16 @@ const styles: Linter.Config[] = [
     ignores: UNTRANSLATED,
     plugins: { stube: plugin },
     rules: { "stube/no-literal-text": "error" },
+  },
+  {
+    files: WEB.flatMap((dir) => [
+      `${dir}/src/**/*.ts`,
+      `${dir}/src/**/*.svelte`,
+    ]),
+    // Written by `make api-client`.
+    ignores: ["web/packages/sdk/src/generated/**"],
+    plugins: { stube: plugin },
+    rules: { "stube/generated-client": "error" },
   },
   { files: GLOW_ALLOW_LIST, rules: { "stube/glow-allow-list": "off" } },
 ];
