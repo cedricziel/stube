@@ -1,5 +1,6 @@
 import { render } from "@testing-library/svelte";
 import { fireEvent, waitFor } from "@testing-library/dom";
+import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import NoteView from "../src/NoteView.svelte";
 import { pathId } from "../src/api.ts";
@@ -187,20 +188,22 @@ describe("A formatted note", () => {
   });
 
   it("a_long_note_is_drawn_in_slices", async () => {
-    const rows = "| a |\n| - |\n" + "| b |\n".repeat(450);
-    const el = show("- [ ] Tent\n".repeat(500) + "\n" + rows);
-    const most = { li: 0, tr: 0 };
-    new MutationObserver((changes) => {
-      // One call for each task: what the page draws without a pause.
-      const added = changes.flatMap(({ addedNodes }) => [...addedNodes]);
-      for (const tag of ["li", "tr"] as const)
-        most[tag] = Math.max(most[tag], added.filter(({ nodeName }) => nodeName.toLowerCase() === tag).length);
-    }).observe(el, { childList: true, subtree: true });
-    expect(el.querySelectorAll("li").length).toBe(200);
-    await waitFor(() => {
-      expect([el.querySelectorAll("li").length, el.querySelectorAll("tr").length]).toEqual([500, 451]);
-    });
-    expect(most).toEqual({ li: 200, tr: 200 });
+    vi.useFakeTimers();
+    try {
+      const rows = "| a |\n| - |\n" + "| b |\n".repeat(450);
+      const el = show("- [ ] Tent\n".repeat(500) + "\n" + rows);
+      const drawn = () => [el.querySelectorAll("li").length, el.querySelectorAll("tr").length];
+      expect(drawn()).toEqual([200, 200]);
+      // Between two slices the page is free: each waits for a timer of its own.
+      vi.runOnlyPendingTimers();
+      await tick();
+      expect(drawn()).toEqual([400, 400]);
+      vi.runOnlyPendingTimers();
+      await tick();
+      expect(drawn()).toEqual([500, 451]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("properties_at_the_top_are_plain_text", () => {
