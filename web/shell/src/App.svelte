@@ -186,26 +186,16 @@
             onopen={openApp}
           >
             {#snippet parts()}
-              {#if apps.some((app) => app.id === "photos")}
-                {#await import("./desktop/NewPhotos.svelte") then { default: NewPhotos }}
-                  <NewPhotos
-                    api={shell.api}
-                    household={booted.session.household_id}
-                    locale={shell.locale}
-                    onopen={openObject}
-                  />
-                {/await}
-              {/if}
-              {#if apps.some((app) => app.id === "files")}
-                {#await import("./desktop/RecentFiles.svelte") then { default: RecentFiles }}
-                  <RecentFiles
-                    api={shell.api}
-                    household={booted.session.household_id}
-                    locale={shell.locale}
-                    onopen={openObject}
-                  />
-                {/await}
-              {/if}
+              {#await import("./desktop/Parts.svelte") then { default: Parts }}
+                <Parts
+                  api={shell.api}
+                  household={booted.session.household_id}
+                  locale={shell.locale}
+                  photos={apps.some((app) => app.id === "photos")}
+                  files={apps.some((app) => app.id === "files")}
+                  onopen={openObject}
+                />
+              {/await}
             {/snippet}
           </Home>
         {/snippet}

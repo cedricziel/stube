@@ -633,3 +633,131 @@ describe("Home: new photos", () => {
     expect(words()).toContain(`5 neu in ${title}`);
   });
 });
+
+describe("Home: order of the parts", () => {
+  const sections = () =>
+    [...(home()?.querySelectorAll(".parts > section") ?? [])].map((section) =>
+      section.hasAttribute("data-photos") ? "photos" : "files",
+    );
+  /** Both parts, the album reads held until `release` is called. */
+  function held(shared: () => unknown[]) {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const files = files_of([hit(1)]);
+    const answer = (url: URL): Promise<Response> | undefined => {
+      if (url.pathname === "/api/v1/search") return files(url);
+      const photos = photos_of({ shared: shared(), pictures: five });
+      if (url.pathname !== "/api/photos/v1/albums") return photos(url);
+      return gate.then(async () => (await photos(url)) ?? nothing());
+    };
+    return {
+      answer,
+      release: () => {
+        release();
+      },
+    };
+  }
+  /** What the list of parts looked like at each frame, so at each paint. */
+  function watched() {
+    const seen: string[] = [];
+    let frame = 0;
+    const look = () => {
+      const now = sections().join();
+      if (now && now !== seen.at(-1)) seen.push(now);
+      frame = requestAnimationFrame(look);
+    };
+    look();
+    return {
+      seen,
+      stop: () => {
+        cancelAnimationFrame(frame);
+      },
+    };
+  }
+  const fresh = () => [album(1, { new_count: 5 })];
+  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+  it("files_wait_for_photos_that_come_within_a_second", async () => {
+    const { answer, release } = held(fresh);
+    const { seen, stop } = watched();
+    await show(1280, "en", answer);
+    await pause(300);
+    expect(sections()).toEqual([]);
+
+    release();
+    await vi.waitFor(() => {
+      expect(sections()).toEqual(["photos", "files"]);
+    }, 5000);
+    await pause(100);
+    stop();
+    expect(seen).toEqual(["photos,files"]);
+  });
+
+  const firstRow = () =>
+    home()?.querySelector("[data-recent] button")?.getBoundingClientRect().top;
+
+  it("photos_after_a_second_go_after_the_files", async () => {
+    const { answer, release } = held(fresh);
+    await show(390, "en", answer);
+    await vi.waitFor(() => {
+      expect(sections()).toEqual(["files"]);
+    }, 5000);
+    const before = firstRow();
+
+    release();
+    await vi.waitFor(() => {
+      expect(sections()).toEqual(["files", "photos"]);
+    }, 5000);
+    expect(firstRow()).toBe(before);
+  });
+
+  it("a_new_album_on_return_goes_after_the_files", async () => {
+    let albums: unknown[] = [];
+    const { answer, release } = held(() => albums);
+    await show(390, "en", answer);
+    release();
+    await vi.waitFor(() => {
+      expect(sections()).toEqual(["files"]);
+    }, 5000);
+    await settled();
+    const before = firstRow();
+
+    albums = fresh();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => {
+      expect(sections()).toEqual(["files", "photos"]);
+    }, 5000);
+    expect(firstRow()).toBe(before);
+  });
+});
+
+describe("Home: the photos card", () => {
+  it("the_pictures_open_the_album_and_add_no_stop", async () => {
+    const shell = await show(
+      1280,
+      "en",
+      photos_of({ shared: [album(1, { new_count: 12 })], pictures: five }),
+    );
+    const open = vi.spyOn(shell.objects, "open").mockResolvedValue();
+    await carded();
+
+    // Each picture fills its place.
+    for (const picture of card()?.querySelectorAll("img") ?? []) {
+      const box = picture.getBoundingClientRect();
+      const place = picture.parentElement?.getBoundingClientRect();
+      expect([box.left, box.top]).toEqual([place?.left, place?.top]);
+    }
+    const stops = [
+      ...(card()?.querySelectorAll<HTMLElement>("button, a, [tabindex]") ?? []),
+    ].filter((element) => element.tabIndex >= 0);
+    expect(stops.map((element) => element.textContent.trim())).toEqual([
+      "Open album",
+    ]);
+    expect(page.getByRole("button").elements()).not.toContain(
+      card()?.querySelector(".pictures"),
+    );
+
+    card()?.querySelector("img")?.click();
+    expect(open).toHaveBeenCalledWith(album(1).id);
+  });
+});

@@ -1,82 +1,82 @@
 <script lang="ts">
-  import type { ModuleContext } from "@stube/sdk";
   import { Button } from "@stube/ui";
   import { texts } from "../texts/index.ts";
   import { age } from "./age.ts";
-  import { type NewPhotos, newPhotos } from "./new-photos.ts";
-  import { readPart } from "./read-part.ts";
+  import type { NewPhotos } from "./new-photos.ts";
 
   const t = texts();
 
   let {
-    api,
-    household,
+    news,
+    now,
     locale,
     onopen,
+    onempty,
   }: {
-    api: Pick<ModuleContext["api"], "fetch" | "mediaUrl">;
-    /** The household the page was loaded in. */
-    household: string;
+    news: NewPhotos;
+    now: Date;
     locale: string;
     onopen: (id: string) => void;
+    /** None of the pictures loaded. */
+    onempty: () => void;
   } = $props();
 
-  let news = $state.raw<NewPhotos | null>(null);
-  let now = $state.raw(new Date());
-  /** The pictures that did not load are left out. */
-  let broken = $state.raw<readonly string[]>([]);
+  /** The pictures that did not load are left out, until the next read. */
+  let failed = $state.raw<readonly { read: NewPhotos; src: string }[]>([]);
   const pictures = $derived(
-    news?.pictures.filter((src) => !broken.includes(src)) ?? [],
+    news.pictures.filter(
+      (src) => !failed.some((one) => one.read === news && one.src === src),
+    ),
   );
 
-  readPart(
-    (signal) => newPhotos(api, household, signal),
-    (found) => {
-      now = new Date();
-      broken = [];
-      news = found ?? null;
-    },
-  );
+  const open = (): void => {
+    onopen(news.albumId);
+  };
 </script>
 
-{#if news && pictures.length}
-  <section aria-labelledby="home-photos" data-photos>
-    <h2 id="home-photos">
-      {news.from ? t.home.photos.from(news.from) : t.home.photos.title}
-    </h2>
-    <!-- The words around them say what the pictures are. -->
-    <div class="pictures n{pictures.length}">
-      {#each pictures as src, i (src)}
-        <span>
-          <img
-            {src}
-            alt=""
-            onerror={() => {
-              broken = [...broken, src];
-            }}
-          />
-          {#if i === pictures.length - 1 && news.count > pictures.length}
-            <span class="more">+{news.count - pictures.length}</span>
-          {/if}
-        </span>
-      {/each}
-    </div>
-    <p>
-      {t.home.photos.line(news.count, news.title)} · {age(
-        news.changedAt,
-        now,
-        locale,
-      )}
-    </p>
-    <Button
-      onclick={() => {
-        if (news) onopen(news.albumId);
-      }}
-    >
-      {t.home.photos.open}
-    </Button>
-  </section>
-{/if}
+<section aria-labelledby="home-photos" data-photos>
+  <h2 id="home-photos">
+    {news.from ? t.home.photos.from(news.from) : t.home.photos.title}
+  </h2>
+  <!-- For a pointer only: the button below is the one stop for keys and screen readers, and
+       the words around say what the pictures are. -->
+  <button
+    type="button"
+    class="pictures n{pictures.length}"
+    tabindex="-1"
+    aria-hidden="true"
+    onmousedown={(event) => {
+      event.preventDefault();
+    }}
+    onclick={open}
+  >
+    {#each pictures as src, i (src)}
+      <span>
+        <img
+          {src}
+          alt=""
+          onerror={() => {
+            failed = [...failed, { read: news, src }];
+            if (!pictures.length) onempty();
+          }}
+        />
+        {#if i === pictures.length - 1 && news.count > pictures.length}
+          <span class="more">+{news.count - pictures.length}</span>
+        {/if}
+      </span>
+    {/each}
+  </button>
+  <p>
+    {t.home.photos.line(news.count, news.title)} · {age(
+      news.changedAt,
+      now,
+      locale,
+    )}
+  </p>
+  <Button onclick={open}>
+    {t.home.photos.open}
+  </Button>
+</section>
 
 <style>
   section {
@@ -103,6 +103,11 @@
   /* The first one large in the left half, the others beside it, no place left empty. */
   .pictures {
     display: grid;
+    inline-size: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
     grid-template: repeat(2, 1fr) / repeat(4, 1fr);
     gap: var(--space-1);
     aspect-ratio: 2;
@@ -136,6 +141,7 @@
 
   img {
     position: absolute;
+    inset: 0;
     inline-size: 100%;
     block-size: 100%;
     object-fit: cover;
