@@ -1,6 +1,7 @@
 import { SvelteMap } from "svelte/reactivity";
 import type { ModuleContext } from "@stube/sdk";
-import { request, type Calendar } from "./api.ts";
+import type { Calendar } from "./api.ts";
+import { clientOf, local, newKey } from "./client.ts";
 
 interface Choice {
   hidden: boolean;
@@ -53,15 +54,10 @@ export class Hiding {
     this.#choices.set(id, choice);
     const save = async () => {
       if (this.#choices.get(id) !== choice) return undefined;
-      const path = `/api/calendar/v1/calendars/${id.split(":").at(-1) ?? ""}/display`;
       try {
-        await request(this.#ctx, path, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
-          },
-          body: JSON.stringify({ hidden }),
+        await clientOf(this.#ctx).PATCH("/api/calendar/v1/calendars/{id}/display", {
+          params: { path: { id: local(id) }, header: newKey() },
+          body: { hidden },
         });
       } catch (error) {
         // A newer choice, or an empty page, has no use for this answer.
