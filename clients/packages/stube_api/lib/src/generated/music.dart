@@ -13,13 +13,6 @@ class MusicApi {
 
   final StubeClient _client;
 
-  /// getAlbum
-  Future<AlbumDetail> getAlbum({required String id}) =>
-      _client.get<AlbumDetail>(
-        '/api/music/v1/albums/${id}',
-        decode: (json) => AlbumDetail.fromJson(json as Map<String, dynamic>),
-      );
-
   /// getArtist
   Future<ArtistDetail> getArtist({required String id}) =>
       _client.get<ArtistDetail>(
@@ -32,6 +25,13 @@ class MusicApi {
     '/api/music/v1/library',
     decode: (json) => LibraryStatus.fromJson(json as Map<String, dynamic>),
   );
+
+  /// getMusicAlbum
+  Future<AlbumDetail> getMusicAlbum({required String id}) =>
+      _client.get<AlbumDetail>(
+        '/api/music/v1/albums/${id}',
+        decode: (json) => AlbumDetail.fromJson(json as Map<String, dynamic>),
+      );
 
   /// getTrack
   Future<TrackDetail> getTrack({required String id}) =>
@@ -46,33 +46,6 @@ class MusicApi {
         '/api/music/v1/tracks/${id}/lyrics',
         decode: (json) => LyricsResponse.fromJson(json as Map<String, dynamic>),
       );
-
-  /// listAlbums
-  Future<AlbumPage> listAlbums({String? cursor, int? limit, String? sort}) =>
-      _client.get<AlbumPage>(
-        '/api/music/v1/albums',
-        query: {
-          'cursor': cursor?.toString(),
-          'limit': limit?.toString(),
-          'sort': sort?.toString(),
-        },
-        decode: (json) => AlbumPage.fromJson(json as Map<String, dynamic>),
-      );
-
-  /// listAlbums, all pages.
-  Stream<AlbumSummary> listAlbumsAll({
-    String? cursor,
-    int? limit,
-    String? sort,
-  }) => _client.pages(
-    '/api/music/v1/albums',
-    query: {
-      'cursor': cursor?.toString(),
-      'limit': limit?.toString(),
-      'sort': sort?.toString(),
-    },
-    item: (json) => AlbumSummary.fromJson(json as Map<String, dynamic>),
-  );
 
   /// listArtists
   Future<ArtistPage> listArtists({String? cursor, int? limit}) =>
@@ -105,6 +78,36 @@ class MusicApi {
         query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
         item: (json) => GenreSummary.fromJson(json as Map<String, dynamic>),
       );
+
+  /// listMusicAlbums
+  Future<AlbumPage> listMusicAlbums({
+    String? cursor,
+    int? limit,
+    String? sort,
+  }) => _client.get<AlbumPage>(
+    '/api/music/v1/albums',
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'sort': sort?.toString(),
+    },
+    decode: (json) => AlbumPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listMusicAlbums, all pages.
+  Stream<AlbumSummary> listMusicAlbumsAll({
+    String? cursor,
+    int? limit,
+    String? sort,
+  }) => _client.pages(
+    '/api/music/v1/albums',
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'sort': sort?.toString(),
+    },
+    item: (json) => AlbumSummary.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listTracks
   Future<TrackPage> listTracks({

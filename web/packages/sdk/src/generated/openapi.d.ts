@@ -998,7 +998,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["listAlbums"];
+        get: operations["listMusicAlbums"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1014,7 +1014,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["getAlbum"];
+        get: operations["getMusicAlbum"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11169,7 +11169,7 @@ export interface operations {
             };
         };
     };
-    listAlbums: {
+    listMusicAlbums: {
         parameters: {
             query?: {
                 cursor?: string;
@@ -11229,7 +11229,7 @@ export interface operations {
             };
         };
     };
-    getAlbum: {
+    getMusicAlbum: {
         parameters: {
             query?: never;
             header?: never;
