@@ -28,7 +28,9 @@
     focus?: "first" | "last";
     /**
      * A point of the window: the menu is a context menu, open there while this is set. It closes on
-     * a press outside, a scroll or a resize; clear it then, in `ontoggle`.
+     * a press outside, a scroll, or when the window gets another width or less height than it had;
+     * clear it then, in `ontoggle`. A window that only gets taller keeps it: a phone's keyboard goes
+     * when the menu takes the focus from a search field.
      */
     at?: { x: number; y: number } | null | undefined;
     /** After the menu opens or closes; `restore` is true when focus should return to the opener. */
@@ -86,10 +88,7 @@
     // A resize from just before the menu opened is told a frame later: this is that size already.
     const { innerWidth, innerHeight } = window;
     const moved = (): void => {
-      if (
-        window.innerWidth !== innerWidth ||
-        window.innerHeight !== innerHeight
-      )
+      if (window.innerWidth !== innerWidth || window.innerHeight < innerHeight)
         close(true);
     };
     window.addEventListener("pointerdown", away, true);
