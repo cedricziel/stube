@@ -281,12 +281,8 @@ mod tests {
 
     #[test]
     fn very_narrow_picture_is_refused_in_every_mode() {
-        let shortest_edge = config(224);
-        let exact = PreprocessConfig {
-            resize: ResizeMode::Exact,
-            crop: CropMode::None,
-            ..shortest_edge
-        };
+        let shortest_edge = shortest_edge_config(224);
+        let exact = config(224);
         for (width, height) in [(1, 101), (101, 1), (2, 201)] {
             let bytes = png(width, height);
 
@@ -304,9 +300,11 @@ mod tests {
     #[test]
     fn panorama_is_read() {
         for (width, height) in [(1000, 50), (50, 1000), (1, 100)] {
-            let tensor = decode_and_preprocess(&png(width, height), &config(224)).unwrap();
+            for config in [shortest_edge_config(224), config(224)] {
+                let tensor = decode_and_preprocess(&png(width, height), &config).unwrap();
 
-            assert_eq!(tensor.data.len(), 3 * 224 * 224, "{width}x{height}");
+                assert_eq!(tensor.data.len(), 3 * 224 * 224, "{width}x{height}");
+            }
         }
     }
 
@@ -368,6 +366,14 @@ mod tests {
             crop: CropMode::None,
             mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
             std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+        }
+    }
+
+    fn shortest_edge_config(input: u32) -> PreprocessConfig {
+        PreprocessConfig {
+            resize: ResizeMode::ShortestEdge,
+            crop: CropMode::Center,
+            ..config(input)
         }
     }
 
