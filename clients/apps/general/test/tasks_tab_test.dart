@@ -24,7 +24,12 @@ class _Server extends NativeServer {
   String name = 'Shopping';
   int listRevision = 1;
   String addedTo = 'home', assignedTo = 'home';
+
+  /// Whether the server knows private lists, and whether the person is a guest.
+  bool kinds = false, guest = false;
   Map<String, Object?> list(String id, String title) => {
+    if (kinds) 'kind': id == 'own' ? 'private' : 'shared',
+    if (kinds) 'deletable': false,
     'id': id,
     'name': title,
     'revision': listRevision,
@@ -104,7 +109,7 @@ class _Server extends NativeServer {
         expect(input, {
           'title': 'Bins',
           'due_on': '2026-12-29',
-          'assignee': 'sam',
+          'assignee': assignedTo == 'own' ? sessionAccount : 'sam',
         });
         due = '2026-12-29';
       } else {
@@ -130,10 +135,11 @@ class _Server extends NativeServer {
       final next = request.url.queryParameters['cursor'] == 'next';
       return reply({
         'items': [
-          if (!next)
+          if (!next && !guest)
             list('home', name)
           else if (garden != null)
             list('garden', garden!),
+          if (kinds && next) list('own', 'Private'),
         ],
         'next_cursor': next ? null : 'next',
       });
@@ -164,7 +170,13 @@ class _Server extends NativeServer {
         ],
         '/api/tasks/v1/chores' => [
           if (due != null && assignedTo == id)
-            {'id': 'bins', 'title': 'Bins', 'due_on': due, 'assignee': 'sam'},
+            {
+              'id': 'bins',
+              'title': 'Bins',
+              'due_on': due,
+              'assignee': id == 'own' ? sessionAccount : 'sam',
+              'revision': 1,
+            },
         ],
         '/api/v1/household/members' => [
           for (final role in [if (!left) 'member', 'guest'])
@@ -239,7 +251,9 @@ void main() {
     );
     await t.tap(find.text('Tasks').last);
     await t.pumpAndSettle();
-    if (server.discovery != 403) expect(find.text('Milk'), findsOneWidget);
+    if (server.discovery != 403 && !server.guest) {
+      expect(find.text('Milk'), findsOneWidget);
+    }
   }
 
   Future<void> tap(WidgetTester t, String label) async {
@@ -296,6 +310,93 @@ void main() {
     for (final write in server.writes) {
       expect(jsonDecode(write.$2), isNot(contains('list_id')));
     }
+  });
+  group('private list', () {
+    const everyone =
+        'Everyone in this household except guests can see and edit this list.';
+    const onlyYou = 'Only you can see and edit the tasks in this list.';
+    setUp(() {
+      server.kinds = true;
+      server.sessionAccount = session.record.accountId;
+    });
+
+    testWidgets('groups lists by who sees them', (t) async {
+      await open(t);
+      await t.tap(find.byType(DropdownButton<String>).first);
+      await t.pumpAndSettle();
+      final tops = [
+        for (final text in [
+          'Only you',
+          'Private',
+          'Shared with the household',
+          'Shopping',
+        ])
+          t.getTopLeft(find.text(text).last).dy,
+      ];
+      expect(tops, [...tops]..sort());
+      // A heading is no choice.
+      await t.tap(find.text('Only you').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Private').last);
+      await t.pumpAndSettle();
+      expect(find.text('Milk'), findsNothing);
+      expect(server.queries.last, 'own');
+    });
+
+    testWidgets('says who sees a new task', (t) async {
+      final semantics = t.ensureSemantics();
+      await open(t);
+      expect(find.text(everyone), findsOneWidget);
+      await select(t, 'Private');
+      expect(find.text(onlyYou), findsOneWidget);
+      expect(find.text(everyone), findsNothing);
+      expect(find.text('Edit list'), findsNothing);
+      await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(t, meetsGuideline(textContrastGuideline));
+      // A new list is for the household, whatever list is open.
+      await tap(t, 'New list');
+      expect(find.text(everyone), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('leaves out the person for a weekly task in Private', (
+      t,
+    ) async {
+      await open(t);
+      await select(t, 'Private');
+      await tap(t, 'Repeat weekly');
+      expect(find.text('Assigned to'), findsNothing);
+      await tap(t, 'Add');
+      expect(find.text('Enter a task and date.'), findsOneWidget);
+      await t.enterText(find.byType(TextField).first, 'Bins');
+      await pickDate(t, '12/29/2026');
+      await tap(t, 'Add');
+      expect(server.assignedTo, 'own');
+      expect(find.text('2026-12-29'), findsOneWidget);
+      expect(find.text('Complete'), findsOneWidget);
+      await t.tap(find.byTooltip('Edit Bins'));
+      await t.pumpAndSettle();
+      expect(find.text('Assigned to'), findsNothing);
+      expect(find.byType(DropdownButton<String>), findsOneWidget);
+    });
+
+    testWidgets('a guest finds only their own list', (t) async {
+      server
+        ..guest = true
+        ..denyRoster = true;
+      await open(t);
+      expect(find.text(onlyYou), findsOneWidget);
+      expect(find.text('New list'), findsNothing);
+      expect(find.text('Tasks unavailable'), findsNothing);
+    });
+  });
+  testWidgets('server without kinds shows one group', (t) async {
+    await open(t);
+    expect(find.textContaining('except guests'), findsNothing);
+    await t.tap(find.byType(DropdownButton<String>).first);
+    await t.pumpAndSettle();
+    expect(find.text('Only you'), findsNothing);
+    expect(find.text('Shared with the household'), findsNothing);
   });
   testWidgets('forbidden discovery', (t) async {
     server.discovery = 403;

@@ -35,6 +35,9 @@ typedef _ListInfo = ({
   String? legacy,
   int revision,
   bool? deletable,
+
+  /// Who sees it. Older servers have only lists of the household and send none.
+  String? kind,
 });
 
 /// A change that was removed and can be brought back.
@@ -62,6 +65,11 @@ class _TasksState extends State<_Tasks> {
   /// Why the open form's values were not saved.
   String? changed;
   _Undo? undo;
+
+  bool isOwn(_ListInfo list) => list.kind == 'private';
+
+  /// Whether only this person sees the open list. Then nobody else does its tasks.
+  bool get mine => lists.any((list) => list.id == selected && isOwn(list));
 
   /// Servers with corrections say which lists can be deleted.
   bool get corrections => lists.any((list) => list.deletable != null);
@@ -140,6 +148,7 @@ class _TasksState extends State<_Tasks> {
                 legacy: row['legacy'] as String?,
                 revision: row['revision'] as int,
                 deletable: row['deletable'] as bool?,
+                kind: row['kind'] as String?,
               );
             },
           )
@@ -251,13 +260,15 @@ class _TasksState extends State<_Tasks> {
           )
           .toList();
       if (!mounted) return;
-      final roster = await widget.api.get<HouseholdMembers>(
-        '/api/v1/household/members',
-        decode: (json) =>
-            HouseholdMembers.fromJson(json as Map<String, dynamic>),
-      );
+      final roster = mine
+          ? const <HouseholdMember>[]
+          : (await widget.api.get<HouseholdMembers>(
+              '/api/v1/household/members',
+              decode: (json) =>
+                  HouseholdMembers.fromJson(json as Map<String, dynamic>),
+            )).items;
       if (!mounted) return;
-      final editors = roster.items.where(
+      final editors = roster.where(
         (m) => const {'owner', 'admin', 'member'}.contains(m.role),
       );
       names = {
@@ -278,7 +289,7 @@ class _TasksState extends State<_Tasks> {
       // A member can leave between the chore and roster reads.
       chores = [
         for (final row in weeklyRows)
-          if (names.containsKey(row.assignee))
+          if (mine || names.containsKey(row.assignee))
             row
           else
             WeeklyChore(
@@ -477,7 +488,7 @@ class _TasksState extends State<_Tasks> {
   String described(Object row) => row is ShoppingItem
       ? '“${row.label}”${row.checked ? ', completed' : ''}'
       : '“${(row as WeeklyChore).title}”, '
-            '${names[row.assignee] ?? 'Unassigned'}, ${row.dueOn}';
+            '${mine ? '' : '${names[row.assignee] ?? 'Unassigned'}, '}${row.dueOn}';
 
   void endTask() {
     changed = null;
@@ -498,7 +509,9 @@ class _TasksState extends State<_Tasks> {
       } else if (row is WeeklyChore) {
         taskName.text = row.title;
         taskDue = DateTime.parse(row.dueOn);
-        taskAssignee = names.containsKey(row.assignee) ? row.assignee : null;
+        taskAssignee = mine || names.containsKey(row.assignee)
+            ? row.assignee
+            : null;
       }
     });
   }
@@ -518,7 +531,9 @@ class _TasksState extends State<_Tasks> {
     if (name.isEmpty || weeklyTask && (date == null || taskAssignee == null)) {
       setState(
         () => notice = weeklyTask
-            ? 'Enter a task, date and assignee.'
+            ? mine
+                  ? 'Enter a task and date.'
+                  : 'Enter a task, date and assignee.'
             : 'Enter a task.',
       );
       return;
@@ -643,11 +658,14 @@ class _TasksState extends State<_Tasks> {
 
   void add() {
     final text = label.text.trim();
+    final assignee = mine ? widget.ctx.session.accountId : this.assignee;
     final date = due?.toIso8601String().substring(0, 10);
     if (text.isEmpty || weekly && (assignee == null || date == null)) {
       setState(
         () => notice = weekly
-            ? 'Enter a task, date and assignee.'
+            ? mine
+                  ? 'Enter a task and date.'
+                  : 'Enter a task, date and assignee.'
             : 'Enter a task.',
       );
       return;
@@ -728,6 +746,50 @@ class _TasksState extends State<_Tasks> {
         onChanged: onChanged,
       );
 
+  /// The lists by who sees them, or all together from a server that has no private one.
+  List<DropdownMenuItem<String>> listChoices() {
+    DropdownMenuItem<String> choice(_ListInfo row) =>
+        DropdownMenuItem(value: row.id, child: Text(row.name));
+    DropdownMenuItem<String> heading(String text) => DropdownMenuItem(
+      enabled: false,
+      child: Semantics(
+        header: true,
+        child: Text(text, style: Theme.of(context).textTheme.labelMedium),
+      ),
+    );
+    final own = lists.where(isOwn);
+    final shared = lists.where((row) => !isOwn(row));
+    return [
+      if (own.isNotEmpty) heading('Only you'),
+      ...own.map(choice),
+      if (own.isNotEmpty && shared.isNotEmpty)
+        heading('Shared with the household'),
+      ...shared.map(choice),
+    ];
+  }
+
+  Widget audience(StubeTokens tokens) {
+    // A new list is for the household, whatever list is open.
+    final only = mine && editing == null;
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.space2),
+      child: Row(
+        children: [
+          StubeIcon(only ? 'lock' : 'household'),
+          SizedBox(width: tokens.space2),
+          Expanded(
+            child: Text(
+              only
+                  ? 'Only you can see and edit the tasks in this list.'
+                  : 'Everyone in this household except guests can see and edit '
+                        'this list.',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget conflictNote() => Semantics(liveRegion: true, child: Text(changed!));
 
   Widget taskForm(bool enabled) => Column(
@@ -750,10 +812,11 @@ class _TasksState extends State<_Tasks> {
               ? () => unawaited(pickDue(taskDue, (day) => taskDue = day))
               : null,
         ),
-        assigneePicker(
-          taskAssignee,
-          enabled ? (value) => setState(() => taskAssignee = value) : null,
-        ),
+        if (!mine)
+          assigneePicker(
+            taskAssignee,
+            enabled ? (value) => setState(() => taskAssignee = value) : null,
+          ),
       ],
       Wrap(
         alignment: WrapAlignment.end,
@@ -839,10 +902,7 @@ class _TasksState extends State<_Tasks> {
             value: selected,
             itemHeight: null,
             isExpanded: true,
-            items: [
-              for (final row in lists)
-                DropdownMenuItem(value: row.id, child: Text(row.name)),
-            ],
+            items: listChoices(),
             onChanged: idle
                 ? (id) {
                     if (id == null || id == selected) return;
@@ -856,14 +916,17 @@ class _TasksState extends State<_Tasks> {
           alignment: WrapAlignment.spaceBetween,
           children: [
             if (items != null && !originalApi && editing == null) ...[
-              TextButton(
-                onPressed: idle ? () => beginEdit(_Edit.create) : null,
-                child: const Text('New list'),
-              ),
-              TextButton(
-                onPressed: idle ? () => beginEdit(_Edit.rename) : null,
-                child: Text(corrections ? 'Edit list' : 'Rename'),
-              ),
+              // A guest makes no list for the household.
+              if (lists.any((list) => !isOwn(list)))
+                TextButton(
+                  onPressed: idle ? () => beginEdit(_Edit.create) : null,
+                  child: const Text('New list'),
+                ),
+              if (!mine)
+                TextButton(
+                  onPressed: idle ? () => beginEdit(_Edit.rename) : null,
+                  child: Text(corrections ? 'Edit list' : 'Rename'),
+                ),
             ],
             TextButton(
               onPressed: busy ? null : refresh,
@@ -871,6 +934,7 @@ class _TasksState extends State<_Tasks> {
             ),
           ],
         ),
+        if (items != null && lists.any(isOwn)) audience(tokens),
         if (items != null && editing != null) ...[
           if (changed != null) conflictNote(),
           TextField(
@@ -927,10 +991,11 @@ class _TasksState extends State<_Tasks> {
                   ? () => unawaited(pickDue(due, (day) => due = day))
                   : null,
             ),
-            assigneePicker(
-              assignee,
-              enabled ? (value) => setState(() => assignee = value) : null,
-            ),
+            if (!mine)
+              assigneePicker(
+                assignee,
+                enabled ? (value) => setState(() => assignee = value) : null,
+              ),
           ],
           SizedBox(height: tokens.space2),
           FilledButton(onPressed: idle ? add : null, child: const Text('Add')),
@@ -946,7 +1011,9 @@ class _TasksState extends State<_Tasks> {
                   ListTile(
                     title: Text(chore.title),
                     subtitle: Text(
-                      '${names[chore.assignee] ?? "Unassigned"} · ${chore.dueOn}',
+                      mine
+                          ? chore.dueOn
+                          : '${names[chore.assignee] ?? "Unassigned"} · ${chore.dueOn}',
                     ),
                     trailing: corrections ? more(chore, chore.title) : null,
                   ),
