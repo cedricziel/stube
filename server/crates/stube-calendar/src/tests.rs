@@ -1086,7 +1086,7 @@ async fn query_without_the_calendar_shows_too_little() {
         404
     );
     let listed = store.places().collect::<Vec<_>>();
-    assert_eq!(store.described(&listed).await.unwrap().len(), 2);
+    assert_eq!(store.described(&ctx, &listed).await.unwrap().len(), 2);
     drop(store);
 
     // Everyone else, with every query as it is.
@@ -1494,4 +1494,71 @@ fn phones_get_the_colours_of_the_screens() {
         let edge = format!("#{:06x}", colour.edge());
         assert_eq!(token["$value"]["hex"], edge, "{}", colour.name());
     }
+}
+
+/// While a file travels, a person who could change the calendar can lose that or all of it.
+#[tokio::test]
+async fn long_request_asks_again_what_the_caller_may_do() {
+    let (db, ctx) = setup().await;
+    let home = Households::new(db.db().clone()).create("A").await.unwrap();
+    let anna = joined(&db, home.id, Role::Member).await;
+    let ben = joined(&db, home.id, Role::Member).await;
+    let mut store = Store::open(&ctx, &anna, true).await.unwrap();
+    let club = crate::ADDED.create(&ctx, &mut store.tx, &anna, "Club", &[("colour", "red")]);
+    let club = club.await.unwrap().id;
+    store.commit().await.unwrap();
+    let scope = TxScope::for_job(home.id, "test");
+    for (role, status) in [("editor", None), ("viewer", Some(403)), ("", Some(404))] {
+        let mut tx = db.db().instance_tx().await.unwrap();
+        sqlx::query("DELETE FROM core.authz_tuples WHERE relation IN ('viewer','editor')")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        if !role.is_empty() {
+            let_in(&ctx, &scope, club, role, &ben).await;
+        }
+        let mut store = Store::open(&ctx, &ben, true).await.unwrap();
+        let place = crate::Place::new(club, crate::calendars::CalendarKind::Added, true);
+        let still = store.still(&ctx, &ben, place, "edit").await;
+        assert_eq!(still.err().map(|problem| problem.status().as_u16()), status);
+    }
+}
+
+/// A share that comes at the same moment is seen, or waits for the import.
+#[tokio::test]
+async fn import_waits_for_a_share_before_it_takes_private_events() {
+    let (db, ctx, [anna, bert], _) = exporting().await;
+    let scope = TxScope::for_job(anna.household_id().unwrap(), "calendar.added");
+    let club = club(&ctx, &anna).await;
+    let person = SubjectRef::new("core/account", bert.account_id().unwrap().uuid());
+    let share = TupleKey::new(crate::ADDED.object(club), "viewer", person);
+    let share = [TupleWrite::permanent(share)];
+    let mut sharing = ctx.begin(&scope).await.unwrap();
+    let authz = ctx.authz().unwrap();
+    let written = authz.write_scoped(&mut sharing, &scope, &share, &[]).await;
+    written.unwrap();
+    let args = serde_json::json!({
+        "calendar": format!("stube:calendar:added:{club}"),
+        "ical": PICKUP.replace("BEGIN:VEVENT", "BEGIN:VEVENT\r\nCLASS:PRIVATE"),
+        "dry_run": false,
+    });
+    let calendar = Calendar::default();
+    calendar.start(ctx.clone()).await.unwrap();
+    let caller = call(anna.clone());
+    let import = calendar.call_tool(&caller, "import_events", args);
+    let both = async {
+        tokio::join!(import, async {
+            someone_waits(&db).await;
+            sharing.commit().await.unwrap();
+        })
+    };
+    let (report, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("the import did not wait for the share");
+    let report = report.unwrap();
+    assert_eq!((&report["new"], &report["private"]), (&0.into(), &1.into()));
+    let mut store = Store::open(&ctx, &bert, false).await.unwrap();
+    let place = store.numbered(club).unwrap();
+    assert_eq!(store.described(&ctx, &[place]).await.unwrap()[0].events, 0);
 }

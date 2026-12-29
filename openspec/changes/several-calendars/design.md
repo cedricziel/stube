@@ -222,6 +222,7 @@ for the household lock, so no two of these wait for each other.
 | Restore | household lock, calendar row | `delete`, and deleted less than 30 days ago. Takes the shares away again |
 | Owner leaves or returns | household lock (trigger of the core on memberships) | – |
 | Daily job, and the events about members | household lock, calendar row | who belongs to the household, and who sees the calendar |
+| Import, not the preview | household lock, then the lock for new events of the calendar | who sees the calendar, before it takes events marked private |
 | Take over | household lock, calendar row | that it has no owner, and the caller's role |
 
 REST looks up the object and checks `share` before it has the lock. So a share can be written
@@ -556,6 +557,12 @@ Found while building this change:
   calendar of the whole household. Restoring takes shares away too, because the core checks
   a share before it has the lock.
 - Decision 10: the export asks for each calendar when it reads it.
+- Decision 5: `can_change` follows the scopes of the token too, so nobody is offered what
+  the server refuses. A token that may not read finds only the calendars that its person can
+  change, and learns nothing about the others. `people` leaves out the caller, and is there
+  only while `seen_by` is `people`.
+- Decision 9: the refusal of a phone's save names the privilege that is missing: `bind` for
+  a new event, `write-content` for a change and `unbind` for a deletion.
 - Tasks: groups 8 to 11 are built in another order, see there. The type gets its share roles
   last, so that no state of `main` has sharing without what makes it safe.
 

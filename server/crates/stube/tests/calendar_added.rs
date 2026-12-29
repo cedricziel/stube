@@ -19,7 +19,9 @@ mod phone;
 
 use household::{MARCH, demote, enabled, occurrences, shared_id};
 use parity::{Fixture, Reply};
-use people::{API, Person, audit, count, event, join, publish, reaches, role, set_role, shape};
+use people::{
+    API, Person, audit, count, event, join, let_in, publish, reaches, role, set_role, shape,
+};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -37,10 +39,6 @@ const FULL: &str = "urn:stube:problem:insufficient-storage";
 
 fn last(id: &str) -> &str {
     id.rsplit(':').next().unwrap()
-}
-
-fn yes() -> Value {
-    json!({"action": "accept", "content": {"confirm": true}})
 }
 
 fn fresh() -> String {
@@ -85,33 +83,6 @@ impl Person {
         let restore = if method == "POST" { "/restore" } else { "" };
         let path = format!("/calendars/{}{restore}", last(id));
         self.rest(f, method, &path, "", &Value::Null)
-    }
-
-    /// What the assistant asks before a call, which must have an idempotency key.
-    fn asked(&self, f: &Fixture, name: &str, input: &Value) -> Reply {
-        let name = format!("calendar_{name}");
-        f.mcp_call_as(&self.callers.1, &name, input, &json!({"elicitation": {}}))
-    }
-
-    fn answered(&self, f: &Fixture, name: &str, input: &Value, answer: &Value) -> Reply {
-        let asked = self.asked(f, name, input);
-        let state = &asked.body["result"]["requestState"];
-        if state.is_null() {
-            return asked;
-        }
-        let params = json!({"arguments": input, "requestState": state,
-                            "inputResponses": {"confirm": answer}});
-        let name = format!("calendar_{name}");
-        f.mcp_call_params(&self.callers.1, &name, params, &json!({"elicitation": {}}))
-    }
-
-    /// A call with a yes to its question.
-    fn confirmed(&self, f: &Fixture, name: &str, input: &Value) -> Reply {
-        let mut input = input.clone();
-        if input["idempotency_key"].is_null() {
-            input["idempotency_key"] = fresh().into();
-        }
-        self.answered(f, name, &input, &yes())
     }
 
     /// The same request through REST and MCP, which are refused alike.
@@ -876,6 +847,11 @@ async fn delete_calendar_parity() {
         let fields = calendar.as_object_mut().unwrap();
         let until = fields.remove("restorable_until").unwrap();
         assert!(until.as_str().unwrap().ends_with('Z'), "{until}");
+        // Nothing can be added to it before it is back.
+        assert_eq!(
+            fields.insert("can_change".into(), true.into()),
+            Some(false.into())
+        );
     }
     assert_eq!(deleted, before[2..]);
     assert_eq!(anna.listed(&f), before[..2]);
@@ -935,7 +911,7 @@ async fn standing_approval_cannot_delete_a_calendar() {
         let message = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
         message.as_str().unwrap().to_owned()
     };
-    let asked = question(&anna.asked(&f, "delete_calendar", &input));
+    let asked = question(&anna.asks(&f, "delete_calendar", &input));
     // What is true comes first, and the name that says something false last.
     let words = "Delete a calendar: \"With its 1 event, restorable for 30 days: Added calendar, \
                  seen only by you (Household, seen by all but gue…)\"";
@@ -955,7 +931,7 @@ async fn standing_approval_cannot_delete_a_calendar() {
         SELECT household_id,gen_random_uuid(),n::text,n::text,gen_random_uuid(),payload,true,calendar_id
         FROM m_calendar.events, generate_series(1,19999) n WHERE calendar_id IS NOT NULL"])
         .await;
-    let asked = question(&anna.asked(&f, "delete_calendar", &input));
+    let asked = question(&anna.asks(&f, "delete_calendar", &input));
     assert!(
         asked.contains("all 20000 events") && asked.contains("gue…)\""),
         "{asked}"
@@ -1003,23 +979,6 @@ async fn returning_owner_finds_added_calendars() {
     f.stop().await;
 }
 
-/// Lets someone see or change an added calendar. The core refuses its shares until the
-/// type has share roles.
-async fn let_in(f: &Fixture, calendar: &str, role: &str, person: &Person) {
-    stube_sdk::db::sqlx::query(
-        "INSERT INTO core.authz_tuples (id,household_id,object_type,object_id,relation,
-             subject_type,subject_id,created_at)
-         VALUES (gen_random_uuid(),$1,'calendar/added',$2::uuid,$3,'core/account',$4,now())",
-    )
-    .bind(f.home.uuid())
-    .bind(last(calendar))
-    .bind(role)
-    .bind(person.account.uuid())
-    .execute(&f.admin_pool().await)
-    .await
-    .unwrap();
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deleted_account_leaves_what_others_see() {
     let f = enabled().await;
@@ -1030,7 +989,7 @@ async fn deleted_account_leaves_what_others_see() {
     let (club, alone) = (anna.add(&f, NAME), anna.add(&f, "Diary"));
     let (id, _) = anna.create(&f, &club, SECRET);
     anna.create(&f, &alone, "Alone");
-    let_in(&f, &club, "viewer", &bert).await;
+    let_in(&f, &club, "viewer", Some(&bert)).await;
     assert_eq!(bert.text(&f, &id).status, 200);
     f.leave_home(anna.account).await;
     publish(&f, "account.deleted", anna.account).await;
