@@ -344,6 +344,26 @@ class AddChore {
   };
 }
 
+/// The body of `POST /api/v1/admin/files/mounts`.
+class AddFolder {
+  const AddFolder({
+    required this.label,
+    required this.path,
+    required this.root,
+  });
+
+  factory AddFolder.fromJson(Map<String, dynamic> json) => AddFolder(
+    label: json['label'] as String,
+    path: json['path'] as String,
+    root: json['root'] as String,
+  );
+
+  final String label;
+  final String path;
+  final String root;
+  Map<String, dynamic> toJson() => {'label': label, 'path': path, 'root': root};
+}
+
 class AddShoppingItem {
   const AddShoppingItem({required this.label, this.listId});
 
@@ -427,6 +447,28 @@ class AdminAccounts {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// What only a folder added in the app has.
+class AdminAdded {
+  const AdminAdded({required this.path, required this.root, this.withheld});
+
+  factory AdminAdded.fromJson(Map<String, dynamic> json) => AdminAdded(
+    path: json['path'] as String,
+    root: json['root'] as String,
+    withheld: json['withheld'] == null
+        ? null
+        : Withheld.fromJson(json['withheld'] as String),
+  );
+
+  final String path;
+  final String root;
+  final Withheld? withheld;
+  Map<String, dynamic> toJson() => {
+    'path': path,
+    'root': root,
+    if (withheld != null) 'withheld': withheld!.toJson(),
   };
 }
 
@@ -556,17 +598,23 @@ class AdminJobPage {
 /// A configured mount as an instance admin sees it.
 class AdminMount {
   const AdminMount({
+    this.added,
     required this.adminHouseholds,
     required this.configuredHouseholds,
     required this.effectiveHouseholds,
     required this.id,
+    required this.label,
     required this.overlapsServerFolders,
     required this.path,
     required this.readOnly,
     required this.stateAtStartup,
+    this.etag,
   });
 
   factory AdminMount.fromJson(Map<String, dynamic> json) => AdminMount(
+    added: json['added'] == null
+        ? null
+        : AdminAdded.fromJson(json['added'] as Map<String, dynamic>),
     adminHouseholds: (json['admin_households'] as List<dynamic>)
         .map((item) => item as String)
         .toList(),
@@ -577,25 +625,32 @@ class AdminMount {
         .map((item) => item as String)
         .toList(),
     id: json['id'] as String,
+    label: json['label'] as String,
     overlapsServerFolders: json['overlaps_server_folders'] as bool,
     path: json['path'] as String,
     readOnly: json['read_only'] as bool,
     stateAtStartup: json['state_at_startup'] as String,
+    etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
+  final AdminAdded? added;
   final List<String> adminHouseholds;
   final List<String> configuredHouseholds;
   final List<String> effectiveHouseholds;
   final String id;
+  final String label;
   final bool overlapsServerFolders;
   final String path;
   final bool readOnly;
   final String stateAtStartup;
+  final String? etag;
   Map<String, dynamic> toJson() => {
+    if (added != null) 'added': added!.toJson(),
     'admin_households': adminHouseholds.map((item) => item).toList(),
     'configured_households': configuredHouseholds.map((item) => item).toList(),
     'effective_households': effectiveHouseholds.map((item) => item).toList(),
     'id': id,
+    'label': label,
     'overlaps_server_folders': overlapsServerFolders,
     'path': path,
     'read_only': readOnly,
@@ -605,15 +660,17 @@ class AdminMount {
 
 /// The body of `GET /api/v1/admin/files/mounts`.
 class AdminMounts {
-  const AdminMounts({required this.items});
+  const AdminMounts({required this.items, this.etag});
 
   factory AdminMounts.fromJson(Map<String, dynamic> json) => AdminMounts(
     items: (json['items'] as List<dynamic>)
         .map((item) => AdminMount.fromJson(item as Map<String, dynamic>))
         .toList(),
+    etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
   final List<AdminMount> items;
+  final String? etag;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
   };
@@ -5091,6 +5148,37 @@ class GenreSummary {
   };
 }
 
+/// A folder of the server's disks that can be added or looked into.
+class HostFolder {
+  const HostFolder({required this.name, required this.path});
+
+  factory HostFolder.fromJson(Map<String, dynamic> json) =>
+      HostFolder(name: json['name'] as String, path: json['path'] as String);
+
+  final String name;
+  final String path;
+  Map<String, dynamic> toJson() => {'name': name, 'path': path};
+}
+
+/// The body of `GET /api/v1/admin/files/mount-roots/{root}/folders`.
+class HostFolders {
+  const HostFolders({required this.items, required this.more});
+
+  factory HostFolders.fromJson(Map<String, dynamic> json) => HostFolders(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => HostFolder.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    more: json['more'] as bool,
+  );
+
+  final List<HostFolder> items;
+  final bool more;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'more': more,
+  };
+}
+
 class Household {
   const Household({
     required this.createdAt,
@@ -6311,6 +6399,34 @@ enum MountProblem {
 
   /// Encodes the wire value.
   String toJson() => wire;
+}
+
+/// A top folder of the settings file.
+class MountRoot {
+  const MountRoot({required this.id, required this.path});
+
+  factory MountRoot.fromJson(Map<String, dynamic> json) =>
+      MountRoot(id: json['id'] as String, path: json['path'] as String);
+
+  final String id;
+  final String path;
+  Map<String, dynamic> toJson() => {'id': id, 'path': path};
+}
+
+/// The body of `GET /api/v1/admin/files/mount-roots`.
+class MountRoots {
+  const MountRoots({required this.items});
+
+  factory MountRoots.fromJson(Map<String, dynamic> json) => MountRoots(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => MountRoot.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<MountRoot> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
 }
 
 /// What one scan did, stored as the attachment's `last_scan`.
@@ -8764,6 +8880,17 @@ class ReindexRun {
   Map<String, dynamic> toJson() => {'id': id, 'state': state};
 }
 
+/// The body of `PUT /api/v1/admin/files/mounts/{id}`.
+class RenameFolder {
+  const RenameFolder({required this.label});
+
+  factory RenameFolder.fromJson(Map<String, dynamic> json) =>
+      RenameFolder(label: json['label'] as String);
+
+  final String label;
+  Map<String, dynamic> toJson() => {'label': label};
+}
+
 /// The body of `POST /files/{id}/note-rename`.
 class RenameNote {
   const RenameNote({this.changeLinks, this.dryRun, required this.name});
@@ -10456,4 +10583,24 @@ class WeeklyChore {
     if (revision != null) 'revision': revision!,
     'title': title,
   };
+}
+
+/// Why an added folder is not offered, although nobody removed it.
+enum Withheld {
+  topFolderGone('top_folder_gone'),
+  restored('restored');
+
+  const Withheld(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static Withheld fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown Withheld: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }

@@ -23,6 +23,7 @@ use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
 };
+use stube_sdk::openapi::openapi::header::Header;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::response::Response;
@@ -36,9 +37,13 @@ use stube_sdk::{
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::config::FilesConfig;
+use crate::config::{FilesConfig, MountConfig};
 use crate::events::{self, Verb};
 use crate::names::Name;
+use crate::offered::{
+    MAX_ADDED, MAX_LABEL, MAX_PATH, Offered, Withheld, added, admin_lists, effective_households,
+    spec, withheld,
+};
 use crate::root_look::read_root;
 use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
 
@@ -50,7 +55,8 @@ const MODULE: &str = crate::MODULE_ID;
 pub struct AvailableMount {
     /// The configuration key, never the host path.
     pub config_id: String,
-    /// A label safe to show: the configuration key.
+    /// A label safe to show: what the server admin named an added folder, else the
+    /// configuration key.
     pub label: String,
     /// Whether the household already attached it.
     pub attached: bool,
@@ -226,45 +232,30 @@ pub async fn available(
     principal: &Principal,
 ) -> Result<Vec<AvailableMount>, Problem> {
     let household = managed_household(ctx, principal).await?;
-    let config = config(ctx)?;
-    let admin = admin_households(ctx).await?;
+    let offered = Offered::read(ctx).await?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let attached = attached_ids(&mut tx).await?;
     tx.rollback().await?;
-    Ok(config
-        .external_mounts
+    Ok(offered
         .iter()
-        .filter(|(config_id, mount)| {
-            allows(
-                household,
-                &effective_households(mount, admin.get(*config_id)),
-            )
-        })
-        .map(|(config_id, _)| AvailableMount {
+        .filter(|(config_id, _)| offered.allowed(household, config_id).is_some())
+        .map(|(config_id, mount)| AvailableMount {
             config_id: config_id.clone(),
-            label: config_id.clone(),
+            label: mount.label.clone().unwrap_or_else(|| config_id.clone()),
             attached: attached.iter().any(|id| id == config_id),
         })
         .collect())
 }
 
-/// The configured mount `config_id`, if there is one that `household` may use.
+/// The mount `config_id`, if there is one that `household` may use.
 pub(crate) async fn allowed_spec(
     ctx: &ModuleCtx,
     household: HouseholdId,
     config_id: &str,
-) -> Result<Option<crate::config::MountConfig>, Problem> {
-    let admin = admin_households(ctx).await?;
-    Ok(config(ctx)?
-        .external_mounts
-        .remove(config_id)
-        .filter(|mount| {
-            allows(
-                household,
-                &effective_households(mount, admin.get(config_id)),
-            )
-        }))
+) -> Result<Option<MountConfig>, Problem> {
+    let offered = Offered::read(ctx).await?;
+    Ok(offered.allowed(household, config_id).cloned())
 }
 
 /// Whether the households `households` names admit `household`: `["*"]`, or its UUID.
@@ -273,29 +264,6 @@ pub fn allows(household: HouseholdId, households: &[String]) -> bool {
     households
         .iter()
         .any(|entry| entry == "*" || entry.parse::<Uuid>().is_ok_and(|id| id == household.uuid()))
-}
-
-/// The households allowed to attach `mount`: the configured list together with the admin
-/// list of the instance settings, with `["*"]` in either admitting every household (files
-/// design D25).
-pub(crate) fn effective_households(
-    mount: &crate::config::MountConfig,
-    admin: Option<&Vec<String>>,
-) -> Vec<String> {
-    let admin = admin.map_or(&[][..], Vec::as_slice);
-    if mount
-        .households
-        .iter()
-        .chain(admin)
-        .any(|entry| entry == "*")
-    {
-        return vec!["*".to_owned()];
-    }
-    let mut effective = mount.households.clone();
-    effective.extend(admin.iter().cloned());
-    effective.sort();
-    effective.dedup();
-    effective
 }
 
 /// The index of the first entry of `households` that is neither `*` alone nor a
@@ -311,49 +279,30 @@ fn invalid_household(households: &[String]) -> Option<usize> {
     })
 }
 
-/// The admin-set household lists per mount id, as the module's instance settings hold them.
-async fn admin_households(ctx: &ModuleCtx) -> Result<BTreeMap<String, Vec<String>>, Problem> {
-    let document = ctx.instance_settings()?.get().await?;
-    Ok(admin_lists(&document))
-}
-
-/// The instance-admin household allowlists used by scan workers.
-pub(crate) async fn scan_admin_households(
-    ctx: &ModuleCtx,
-) -> Result<BTreeMap<String, Vec<String>>, Problem> {
-    admin_households(ctx).await
-}
-
-/// [`admin_households`]'s reading of the document.
-fn admin_lists(document: &Value) -> BTreeMap<String, Vec<String>> {
-    document
-        .get("mounts")
-        .and_then(Value::as_object)
-        .map(|mounts| {
-            mounts
-                .iter()
-                .map(|(id, list)| {
-                    let households = list
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect();
-                    (id.clone(), households)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The instance settings document of Files: the households an instance admin allows per
-/// configured mount, on top of the configuration (files design D25).
+/// The instance settings document of Files: the folders a server admin added, and the
+/// households they allow per mount, on top of the configuration (files design D25).
 #[must_use]
 pub fn instance_settings_schema() -> InstanceSettingsSchema {
     InstanceSettingsSchema::new(serde_json::json!({
         "type": "object",
         "properties": {
+            "added": {
+                "type": "object",
+                "default": {},
+                "maxProperties": MAX_ADDED,
+                "propertyNames": {"pattern": "^added-[0-9a-f]{16}$"},
+                "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                        "root": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,23}$"},
+                        "path": {"type": "string", "minLength": 1, "maxLength": MAX_PATH},
+                        "label": {"type": "string", "minLength": 1, "maxLength": MAX_LABEL},
+                        "restore": {"type": "string"}
+                    },
+                    "required": ["root", "path", "label"],
+                    "additionalProperties": false
+                }
+            },
             "mounts": {
                 "type": "object",
                 "default": {},
@@ -382,7 +331,8 @@ pub fn instance_settings_schema() -> InstanceSettingsSchema {
 pub struct AdminMount {
     /// The configuration key.
     pub id: String,
-    /// The configured host path; only instance admins see it.
+    /// The host path; only instance admins see it. Below its top folder when the settings
+    /// file no longer names that.
     pub path: String,
     /// Whether the mount is read-only, which it always is.
     pub read_only: bool,
@@ -392,17 +342,33 @@ pub struct AdminMount {
     pub admin_households: Vec<String>,
     /// Configured and admin-set together; `["*"]` admits everyone.
     pub effective_households: Vec<String>,
-    /// `present` or `missing`, as the configured path was when the module started.
+    /// `present` or `missing`, as the configured path was when the module started; an
+    /// added folder's is as it is now.
     pub state_at_startup: String,
     /// Whether the folder overlaps one the server keeps its own data in, so that it is
     /// never opened and stays unavailable for every household.
     pub overlaps_server_folders: bool,
+    /// What people read: the name given to an added folder, else the configuration key.
+    pub label: String,
+    /// Where a folder that was added in the app lies; null for one of the settings file.
+    pub added: Option<AdminAdded>,
+}
+
+/// What only a folder added in the app has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, stube_sdk::openapi::ToSchema)]
+pub struct AdminAdded {
+    /// The top folder's id in the settings file.
+    pub root: String,
+    /// The folder's path below it.
+    pub path: String,
+    /// Why no household can use it now; null while they can.
+    pub withheld: Option<Withheld>,
 }
 
 /// The body of `GET /api/v1/admin/files/mounts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, stube_sdk::openapi::ToSchema)]
 pub struct AdminMounts {
-    /// The configured mounts.
+    /// The mounts of the settings file, then the added ones.
     pub items: Vec<AdminMount>,
 }
 
@@ -414,15 +380,64 @@ pub struct AdminMounts {
 pub async fn admin_list(ctx: &ModuleCtx) -> Result<(ETag, AdminMounts), Problem> {
     let config = config(ctx)?;
     let stored = ctx.instance_settings()?.current().await?;
-    let admin = admin_lists(&stored.value);
-    let items = config
-        .external_mounts
-        .iter()
-        .map(|(id, mount)| admin_mount(ctx, id, mount, admin.get(id)));
+    let added = added(&stored.value);
+    let ids = config.external_mounts.keys();
+    let ids = ids.chain(
+        added
+            .keys()
+            .filter(|id| !config.external_mounts.contains_key(*id)),
+    );
+    let items = ids.map(|id| admin_mount_of(ctx, id, &stored.value));
+    let items = futures_util::future::try_join_all(items).await?;
     let mounts = AdminMounts {
-        items: futures_util::future::join_all(items).await,
+        items: items.into_iter().flatten().collect(),
     };
     Ok((stored.version, mounts))
+}
+
+/// The mount `id` as the instance settings `document` and the settings file have it.
+pub(crate) async fn admin_mount_of(
+    ctx: &ModuleCtx,
+    id: &str,
+    document: &Value,
+) -> Result<Option<AdminMount>, Problem> {
+    let config = config(ctx)?;
+    let admin = admin_lists(document).remove(id);
+    if let Some(mount) = config.external_mounts.get(id) {
+        return Ok(Some(admin_mount(ctx, id, mount, admin.as_ref()).await));
+    }
+    let Some(folder) = added(document).remove(id) else {
+        return Ok(None);
+    };
+    let restore = ctx.instance_settings()?.last_restore().await?;
+    let withheld = withheld(&config, &folder, restore.as_deref());
+    let spec = spec(&config, &folder);
+    let look = match &spec {
+        Some(spec) => read_root(ctx, spec).await.err(),
+        None => Some(MountProblem::Missing),
+    };
+    let path = spec.map_or_else(|| PathBuf::from(&folder.path), |spec| spec.path);
+    let state = if look == Some(MountProblem::Missing) {
+        "missing"
+    } else {
+        "present"
+    };
+    Ok(Some(AdminMount {
+        id: id.to_owned(),
+        path: path.to_string_lossy().into_owned(),
+        read_only: true,
+        configured_households: Vec::new(),
+        effective_households: effective_households(&[], admin.as_ref()),
+        admin_households: admin.unwrap_or_default(),
+        state_at_startup: state.to_owned(),
+        overlaps_server_folders: look == Some(MountProblem::ServerFolder),
+        label: folder.label,
+        added: Some(AdminAdded {
+            root: folder.root,
+            path: folder.path,
+            withheld,
+        }),
+    }))
 }
 
 /// Whether each configured path existed when the module started, by path. The admin
@@ -455,15 +470,15 @@ fn startup_state(path: &FsPath) -> &'static str {
 }
 
 /// Whether the folder of `mount` overlaps one the server keeps its own data in.
-pub(crate) async fn overlaps(ctx: &ModuleCtx, mount: &crate::config::MountConfig) -> bool {
-    read_root(ctx, &mount.path).await == Err(MountProblem::ServerFolder)
+pub(crate) async fn overlaps(ctx: &ModuleCtx, mount: &MountConfig) -> bool {
+    read_root(ctx, mount).await == Err(MountProblem::ServerFolder)
 }
 
 /// [`AdminMount`] of the configured `mount`.
 async fn admin_mount(
     ctx: &ModuleCtx,
     id: &str,
-    mount: &crate::config::MountConfig,
+    mount: &MountConfig,
     admin: Option<&Vec<String>>,
 ) -> AdminMount {
     AdminMount {
@@ -472,9 +487,11 @@ async fn admin_mount(
         read_only: mount.read_only,
         configured_households: mount.households.clone(),
         admin_households: admin.cloned().unwrap_or_default(),
-        effective_households: effective_households(mount, admin),
+        effective_households: effective_households(&mount.households, admin),
         state_at_startup: startup_state(&mount.path).to_owned(),
         overlaps_server_folders: overlaps(ctx, mount).await,
+        label: id.to_owned(),
+        added: None,
     }
 }
 
@@ -499,11 +516,11 @@ pub async fn admin_set_households(
     households: &[String],
     if_match: &IfMatch,
 ) -> Result<(ETag, AdminMount), Problem> {
-    let config = config(ctx)?;
-    let mount = config
-        .external_mounts
-        .get(id)
-        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let not_found = || Problem::core(CoreProblem::NotFound);
+    let current = ctx.instance_settings()?.current().await?;
+    if !config(ctx)?.external_mounts.contains_key(id) && !added(&current.value).contains_key(id) {
+        return Err(not_found());
+    }
     if let Some(index) = invalid_household(households) {
         return Err(Problem::validation([FieldError::new(
             format!("/households/{index}"),
@@ -521,8 +538,8 @@ pub async fn admin_set_households(
             &InstanceAuditEntry::new("mount.households", id, &HouseholdsSet { households })?,
         )
         .await?;
-    let mount = admin_mount(ctx, id, mount, admin_lists(&stored.value).get(id)).await;
-    Ok((stored.version, mount))
+    let mount = admin_mount_of(ctx, id, &stored.value).await?;
+    Ok((stored.version, mount.ok_or_else(not_found)?))
 }
 
 /// The payload of `files.mount-recover`; the recurring job carries none.
@@ -593,13 +610,12 @@ pub fn recover_schedule() -> RecurringJob {
 /// on a database failure.
 pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usize, Problem> {
     let household = scope.household();
-    let config = config(ctx)?;
     // The cutoff is fixed before the settings are read, so a slow connection or a cache
     // that is almost five seconds old cannot widen it: only an attachment created more
     // than five seconds before this pass read the settings may be revoked. A grant this
     // pass cannot see yet therefore never undoes the attachment it allowed.
     let cutoff = OffsetDateTime::now_utc() - time::Duration::seconds(5);
-    let admin = admin_households(ctx).await?;
+    let offered = Offered::read(ctx).await?;
     let mut tx = ctx.begin(scope).await?;
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, config_id FROM m_files.mounts \
@@ -612,13 +628,7 @@ pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usi
     .map_err(|e| Problem::internal(&e))?;
     let mut changed = 0;
     for (id, config_id) in rows {
-        let effective = config
-            .external_mounts
-            .get(&config_id)
-            .map_or_else(Vec::new, |mount| {
-                effective_households(mount, admin.get(&config_id))
-            });
-        if allows(household, &effective) {
+        if offered.allowed(household, &config_id).is_some() {
             continue;
         }
         let updated = sqlx::query(
@@ -644,16 +654,7 @@ pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usi
     .await
     .map_err(|e| Problem::internal(&e))?;
     for (id, config_id, root_dev, root_ino) in unavailable {
-        let effective = config
-            .external_mounts
-            .get(&config_id)
-            .map_or_else(Vec::new, |mount| {
-                effective_households(mount, admin.get(&config_id))
-            });
-        if !allows(household, &effective) {
-            continue;
-        }
-        let Some(spec) = config.external_mounts.get(&config_id) else {
+        let Some(spec) = offered.allowed(household, &config_id) else {
             continue;
         };
         let stored = root_dev.zip(root_ino);
@@ -677,10 +678,10 @@ pub(crate) async fn revive(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     id: Uuid,
-    spec: &crate::config::MountConfig,
+    spec: &MountConfig,
     stored: Option<(i64, i64)>,
 ) -> Result<Option<stube_sdk::jobs::JobId>, Problem> {
-    let Ok(root) = read_root(ctx, &spec.path).await else {
+    let Ok(root) = read_root(ctx, spec).await else {
         return Ok(None);
     };
     if stored.is_some_and(|stored| !crate::file_id::matches(stored, root.identity)) {
@@ -787,7 +788,7 @@ async fn attach_in(
     parent: Uuid,
     name: Name,
     config_id: &str,
-    mount: &crate::config::MountConfig,
+    mount: &MountConfig,
 ) -> Result<MountItem, Problem> {
     let Some(chain) = Chain::load(tx, parent).await? else {
         return Err(Problem::core(CoreProblem::NotFound));
@@ -808,7 +809,7 @@ async fn attach_in(
     }
     // The configured path is the only place the host tree is consulted, and only for the
     // root's identity; a missing disk still attaches, `unavailable`.
-    let (identity, problem) = match read_root(ctx, &mount.path).await {
+    let (identity, problem) = match read_root(ctx, mount).await {
         Ok(root) => (Some(root.identity), None),
         Err(problem) => (None, Some(problem)),
     };
@@ -1209,7 +1210,7 @@ pub(crate) async fn root_identity_of(
     tx: &mut HouseholdTx,
     mount: Uuid,
 ) -> Result<Option<(i64, i64)>, Problem> {
-    let config = config(ctx)?;
+    let offered = Offered::read(ctx).await?;
     let config_id: Option<String> = sqlx::query_scalar(
         "SELECT config_id FROM m_files.mounts \
          WHERE household_id = core.current_household() AND id = $1",
@@ -1221,13 +1222,10 @@ pub(crate) async fn root_identity_of(
     let Some(config_id) = config_id else {
         return Ok(None);
     };
-    let Some(spec) = config.external_mounts.get(&config_id) else {
+    let Some(spec) = offered.get(&config_id) else {
         return Ok(None);
     };
-    Ok(read_root(ctx, &spec.path)
-        .await
-        .ok()
-        .map(|root| root.identity))
+    Ok(read_root(ctx, spec).await.ok().map(|root| root.identity))
 }
 
 /// The mount folder's `parent` tuple and the mount's `folder` relation.
@@ -1300,7 +1298,7 @@ async fn items(
     only: Option<Uuid>,
 ) -> Result<Vec<MountItem>, Problem> {
     let scope = TxScope::from_principal(principal)?;
-    let admin = admin_households(ctx).await?;
+    let offered = Offered::read(ctx).await?;
     let mut tx = ctx.begin(&scope).await?;
     let rows: Vec<MountRow> = sqlx::query_as(
         "SELECT id, config_id, folder_id, state, held_removals, last_scan_at, \
@@ -1317,15 +1315,9 @@ async fn items(
     .await
     .map_err(|e| Problem::internal(&e))?;
     tx.rollback().await?;
-    let config = config(ctx)?;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
-        let spec = config.external_mounts.get(&row.1).filter(|spec| {
-            allows(
-                scope.household(),
-                &effective_households(spec, admin.get(&row.1)),
-            )
-        });
+        let spec = offered.allowed(scope.household(), &row.1);
         items.push(mount_item(ctx, spec, row).await);
     }
     Ok(items)
@@ -1347,11 +1339,7 @@ type MountRow = (
 
 /// [`MountRow`] as the API shows it; `spec` is its configured mount while the household may
 /// use it.
-async fn mount_item(
-    ctx: &ModuleCtx,
-    spec: Option<&crate::config::MountConfig>,
-    row: MountRow,
-) -> MountItem {
+async fn mount_item(ctx: &ModuleCtx, spec: Option<&MountConfig>, row: MountRow) -> MountItem {
     let (
         id,
         config_id,
@@ -1371,7 +1359,7 @@ async fn mount_item(
     let mut root_changed = false;
     let problem = match (state.as_str(), spec) {
         ("unavailable", None) => Some(MountProblem::NotAllowed),
-        ("unavailable", Some(spec)) => match read_root(ctx, &spec.path).await {
+        ("unavailable", Some(spec)) => match read_root(ctx, spec).await {
             Err(problem) => Some(problem),
             Ok(root) => {
                 root_changed = root_dev
@@ -1676,7 +1664,7 @@ fn admin_list_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .tag("admin")
         .response(
             "200",
-            described(
+            versioned(
                 "Every configured mount with its configured, admin-set and effective households",
                 "AdminMounts",
             ),
@@ -1690,27 +1678,45 @@ fn admin_set_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .operation_id(Some("setAdminMountHouseholds"))
         .tag("admin")
         .parameter(mount_parameter())
+        .parameter(version_parameter())
         .request_body(Some(json_body("HouseholdList")))
         .response(
             "200",
-            described("The mount with its new admin-set households", "AdminMount"),
+            versioned("The mount with its new admin-set households", "AdminMount"),
         )
+        .response("412", changed_since())
         .build()
 }
 
 /// The `{id}` path parameter of the admin routes: a mount's configuration key.
-fn mount_parameter() -> Parameter {
+pub(crate) fn mount_parameter() -> Parameter {
     let mut parameter = Parameter::new("id");
     parameter.parameter_in = ParameterIn::Path;
     parameter.required = Required::True;
-    parameter.description = Some("The mount's configuration key".to_owned());
+    parameter.description = Some("The mount's id".to_owned());
     parameter.schema =
         Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
     parameter
 }
 
+/// The optional `If-Match` header of a change by a server admin.
+pub(crate) fn version_parameter() -> Parameter {
+    let mut parameter = Parameter::new("If-Match");
+    parameter.parameter_in = ParameterIn::Header;
+    parameter.required = Required::False;
+    parameter.description = Some("The `ETag` the mounts were read with".to_owned());
+    parameter.schema =
+        Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
+    parameter
+}
+
+/// The answer to a change with an old [`version_parameter`].
+pub(crate) fn changed_since() -> Response {
+    Response::new("The mounts changed since they were read")
+}
+
 /// A required JSON request body with the schema `name`.
-fn json_body(name: &str) -> RequestBody {
+pub(crate) fn json_body(name: &str) -> RequestBody {
     let mut body = RequestBody::new();
     body.required = Some(Required::True);
     body.content.insert(
@@ -1720,8 +1726,18 @@ fn json_body(name: &str) -> RequestBody {
     body
 }
 
+/// Like [`described`], with the version a [`version_parameter`] names.
+pub(crate) fn versioned(description: &str, name: &str) -> Response {
+    let mut response = described(description, name);
+    let version = Schema::Object(ObjectBuilder::new().schema_type(Type::String).build());
+    response
+        .headers
+        .insert("ETag".to_owned(), Header::new(version).into());
+    response
+}
+
 /// A JSON response carrying the schema `name`.
-fn described(description: &str, name: &str) -> Response {
+pub(crate) fn described(description: &str, name: &str) -> Response {
     let mut response = Response::new(description);
     response.content.insert(
         "application/json".to_owned(),
@@ -1731,7 +1747,7 @@ fn described(description: &str, name: &str) -> Response {
 }
 
 /// The schemas the admin operations reference.
-fn admin_components() -> Components {
+pub(crate) fn admin_components() -> Components {
     use stube_sdk::openapi::PartialSchema as _;
 
     let mut components = Components::new();
@@ -1744,5 +1760,11 @@ fn admin_components() -> Components {
     components
         .schemas
         .insert("HouseholdList".to_owned(), HouseholdList::schema());
+    components
+        .schemas
+        .insert("AdminAdded".to_owned(), AdminAdded::schema());
+    components
+        .schemas
+        .insert("Withheld".to_owned(), Withheld::schema());
     components
 }

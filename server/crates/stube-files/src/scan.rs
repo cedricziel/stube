@@ -29,7 +29,6 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::config::FilesConfig;
 use crate::events::{
     FILE_CREATED, FILE_DELETED, FILE_MOVED, FILE_UPDATED, FOLDER_CREATED, FOLDER_DELETED,
     FOLDER_MOVED, MOUNT_UPDATED,
@@ -37,6 +36,7 @@ use crate::events::{
 use crate::external::{ExternalFs, Identity};
 use crate::file_id::{self, FileId};
 use crate::names::name_key;
+use crate::offered::Offered;
 use crate::tree::{Kind, global_id};
 
 /// The module id, which every problem type and event type belongs to.
@@ -709,25 +709,15 @@ async fn scan_attempt(
     confirmed: Option<u64>,
     accepted: bool,
 ) -> Result<Report, Problem> {
-    let config = ctx
-        .config::<FilesConfig>()
-        .map_err(|error| Problem::internal(&error))?;
     let mut start = dir.map(relative_dir).transpose()?.unwrap_or_default();
     if !start.is_empty() && !known(ctx, scope, mount, &start).await? {
         start.clear();
     }
     let attachment = read_attachment(ctx, scope, mount).await?;
-    let mount_config = config
-        .external_mounts
-        .get(&attachment.config_id)
+    let offered = Offered::read(ctx).await?;
+    let mount_config = offered
+        .allowed(scope.household(), &attachment.config_id)
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-    let admin = crate::mounts::scan_admin_households(ctx).await?;
-    if !crate::mounts::allows(
-        scope.household(),
-        &crate::mounts::effective_households(mount_config, admin.get(&attachment.config_id)),
-    ) {
-        return Err(Problem::core(CoreProblem::NotFound));
-    }
     let full = start.is_empty();
     // Every attempt walks with its own generation: rows a stopped attempt committed stay
     // matched by path (so no second `created` event), while a row whose entry vanished
@@ -780,7 +770,7 @@ async fn scan_attempt(
                 let _span = tracing::warn_span!("mount-scan", %mount).entered();
                 // The root that passed the checks above, and no other.
                 let root = Identity::from_stored(found);
-                let disk = ExternalFs::of_mount(&ctx, &spec.path, root, spec.one_filesystem)
+                let disk = ExternalFs::of_mount(&ctx, &spec, root)
                     .map_err(|error| unreadable("", &error))?;
                 walk(&disk, &start, budget)
             })
@@ -888,9 +878,7 @@ async fn scan_attempt(
 ///
 /// `internal` when the job service or the database fails.
 pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> {
-    let config = ctx
-        .config::<FilesConfig>()
-        .map_err(|error| Problem::internal(&error))?;
+    let offered = Offered::read(ctx).await?;
     let mut tx = ctx.begin(scope).await?;
     let rows: Vec<(Uuid, String, Option<time::OffsetDateTime>)> = sqlx::query_as(
         "SELECT id, config_id, last_scan_at FROM m_files.mounts \
@@ -900,8 +888,7 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
     .await
     .map_err(|error| Problem::internal(&error))?;
     let now = time::OffsetDateTime::now_utc();
-    let intervals: BTreeMap<&str, Duration> = config
-        .external_mounts
+    let intervals: BTreeMap<&str, Duration> = offered
         .iter()
         .map(|(id, mount)| (id.as_str(), mount.scan_interval))
         .collect();
@@ -930,7 +917,7 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
     }
     // Every tick is also the watcher's safety net: an attachment whose watcher could not
     // start (or was never armed on this process) is armed here.
-    crate::watch::arm(ctx, &mut tx).await?;
+    crate::watch::arm(ctx, &mut tx, &offered).await?;
     // Watchers only record directories; a module cannot mint the scope a household's job
     // queue needs, so this household-scoped tick turns them into targeted scans (27.1).
     let watched: Vec<(Uuid, String, u64)> = crate::watch::pending(scope.household())
@@ -1006,10 +993,7 @@ async fn start_scan(
     mount: Uuid,
     full: bool,
 ) -> Result<i64, Problem> {
-    let config = ctx
-        .config::<FilesConfig>()
-        .map_err(|error| Problem::internal(&error))?;
-    let admin = crate::mounts::scan_admin_households(ctx).await?;
+    let offered = Offered::read(ctx).await?;
     let mut tx = ctx.begin(scope).await?;
     // The increment happens in the row, so two attempts starting together get distinct
     // generations instead of both taking the value they read.
@@ -1036,10 +1020,10 @@ async fn start_scan(
         let Some(config_id) = mount_row else {
             return Err(Problem::core(CoreProblem::NotFound));
         };
-        let Some(mount_config) = config.external_mounts.get(&config_id) else {
+        if offered.get(&config_id).is_none() {
             return Err(Problem::core(CoreProblem::NotFound));
-        };
-        crate::mounts::effective_households(mount_config, admin.get(&config_id))
+        }
+        offered.households(&config_id)
     })
     .fetch_optional(tx.conn())
     .await
@@ -1153,7 +1137,7 @@ async fn root_usable(
     config: &crate::config::MountConfig,
     accepted: bool,
 ) -> Result<Option<FileId>, Problem> {
-    let Ok(root) = crate::root_look::read_root(ctx, &config.path).await else {
+    let Ok(root) = crate::root_look::read_root(ctx, config).await else {
         return Ok(None);
     };
     let mut tx = ctx.begin(scope).await?;
@@ -1220,7 +1204,7 @@ async fn root_identity_ok(
     mount: Uuid,
     config: &crate::config::MountConfig,
 ) -> Result<Option<FileId>, Problem> {
-    let Ok(root) = crate::root_look::read_root(ctx, &config.path).await else {
+    let Ok(root) = crate::root_look::read_root(ctx, config).await else {
         return Ok(None);
     };
     let mut tx = ctx.begin(scope).await?;

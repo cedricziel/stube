@@ -1915,3 +1915,15 @@ impl stube_sdk::ServerFolders for ServerFolder {
         rustix::fs::statat(folder, SERVER_FOLDER, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok()
     }
 }
+
+/// An instance administrator: `instance:admin`, an account and no household.
+#[must_use]
+pub fn instance_admin() -> Principal {
+    Principal::mint(
+        PrincipalKind::User,
+        Jti::new("admin"),
+        ["instance:admin"].into_iter().collect(),
+    )
+    .with_account_id(AccountId::new())
+    .with_auth_time(OffsetDateTime::now_utc())
+}
