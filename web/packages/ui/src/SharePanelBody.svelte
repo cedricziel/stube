@@ -491,14 +491,17 @@
     removing = new Set([...removing, id]);
     try {
       await unshare(ctx.api, kind, id, untilClosed);
-      if (created?.id === id) created = null;
     } catch (error) {
-      failed(error, "Access could not be removed");
-      if (leave.signal.aborted) onchange?.();
-      return;
+      // Gone already, as when the person left it themselves: the list says the rest.
+      if (!(error instanceof ProblemError && error.status === 404)) {
+        failed(error, "Access could not be removed");
+        if (leave.signal.aborted) onchange?.();
+        return;
+      }
     } finally {
       removing = new Set([...removing].filter((r) => r !== id));
     }
+    if (created?.id === id) created = null;
     await reload(kind);
     onchange?.();
   }

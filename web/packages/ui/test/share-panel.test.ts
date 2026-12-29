@@ -120,6 +120,34 @@ describe("SharePanel", () => {
     expect(deleted()).toEqual([`DELETE /api/v1/shares/${share.id}`]);
   });
 
+  it("access_that_already_ended_leaves_the_list_without_an_error", async () => {
+    const user = userEvent.setup();
+    let ended = false;
+    const ctx = panel({
+      [`GET /api/v1/shares?object=${object}&limit=200`]: () =>
+        Response.json({ items: ended ? [] : [share], next_cursor: null }),
+      [`DELETE /api/v1/shares/${share.id}`]: () =>
+        Response.json(
+          {
+            type: "urn:stube:problem:not-found",
+            title: "Not Found",
+            status: 404,
+          },
+          { status: 404 },
+        ),
+    });
+    await screen.findByText("Can edit");
+    // Grace left meanwhile.
+    ended = true;
+
+    await user.click(screen.getByRole("button", { name: "Remove access" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("Can edit")).toBeNull();
+    });
+    expect(ctx.calls.toast).toEqual([]);
+  });
+
   it("revokes_a_view_link_by_its_full_id", async () => {
     const user = userEvent.setup();
     const link = "stube:core:link:0190aa00-0000-7000-8000-000000000081";
