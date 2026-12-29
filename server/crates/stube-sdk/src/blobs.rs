@@ -504,6 +504,33 @@ pub trait Blobs: Send + Sync {
         range: ByteRange,
     ) -> BoxFuture<'a, Result<BlobRead, BlobError>>;
 
+    /// Locks every content of `hashes` until the transaction ends, so that two transactions
+    /// which attach and release the same contents wait for each other instead of ending in a
+    /// deadlock. Needed before a transaction that attaches or releases more than one content,
+    /// such as a save, which attaches the new content and releases the old one.
+    ///
+    /// Call it once, with everything the transaction will [`reference`](Self::reference),
+    /// [`keep`](Self::keep), [`retain`](Self::retain) or [`release`](Self::release): after the
+    /// module's own rows and any change of permissions, and before the first of those calls,
+    /// which also lock what an account uses. A second call with further contents brings the
+    /// deadlock back.
+    ///
+    /// It answers nothing about the contents. One that the household does not have is left
+    /// out, and a grant is still checked when the content is attached. The default does
+    /// nothing, for a store without locks.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database fails.
+    fn lock<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        hashes: &'a [BlobHash],
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        let _ = (tx, hashes);
+        Box::pin(async { Ok(()) })
+    }
+
     /// Makes `owner` reference `hash` in the caller's transaction, charging `p`'s account,
     /// with `hint` as the human path in the recovery manifest (cut to 1024 characters).
     /// Repeating it updates only the hint; the account that made the reference keeps

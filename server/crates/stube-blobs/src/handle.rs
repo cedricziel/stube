@@ -279,6 +279,14 @@ impl Blobs for ModuleBlobs {
         })
     }
 
+    fn lock<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        hashes: &'a [BlobHash],
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(refs::lock(tx, hashes))
+    }
+
     fn reference<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

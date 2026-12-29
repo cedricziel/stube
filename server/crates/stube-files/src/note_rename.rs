@@ -429,7 +429,7 @@ async fn rename(
 /// Renames the file and saves the notes. One that has another version by now stays as it is.
 ///
 /// The locks are taken in the order of every other write, or two of them wait for each other:
-/// the folders, the notes, the storage counters, and the list of changes last.
+/// the folders, the notes, their contents, the storage counters, and the list of changes last.
 async fn write(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -450,6 +450,8 @@ async fn write(
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
+    let texts = notes.iter().map(|(.., (meta, _))| meta.hash);
+    crate::history::lock_for_save(ctx, &mut tx, &ids, texts).await?;
     let mut saved_notes = Vec::with_capacity(notes.len());
     for (note, version, (meta, receipt)) in notes {
         let saved =
