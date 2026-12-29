@@ -6,7 +6,7 @@ One group per PR. Write each named failing test first. For every route change ru
 
 Requires: structured-records group 3 ("Typed columns")
 
-- [ ] 1.1 Fail `hidden_and_missing_table_problem_parity`, `disabled_tables_is_unreachable` and `inventory_create_list_get_rename_parity` before registering the module, scopes, routes and tools with shared authorization and retry handling.
+- [ ] 1.1 Fail `missing_scope_hides_tool_and_forbids_route`, `hidden_and_missing_table_problem_parity`, `disabled_tables_is_unreachable` and `inventory_create_list_get_rename_parity` before registering the module, scopes, routes and tools with shared authorization and retry handling.
 - [ ] 1.2 Fail `field_add_rename_parity_denial_and_retry` before exposing stable typed fields through both adapters.
 
 ## 2. Maintain rows

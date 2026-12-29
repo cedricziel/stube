@@ -35,15 +35,20 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 - **THEN** discovery omits the table, both clients clear it on resync and the old link and any retry return the same 404 urn:stube:problem:not-found as a nonexistent table ID
 
 #### Scenario: Hidden table matches a missing ID
-- **WHEN** a member who never had read access or whose access was revoked tries to read, query, export, download, mutate or replay a request against the table
+- **WHEN** a member with the required token scope but no current read grant (never granted or revoked) tries to read, query, export, download, mutate or replay a request against the table
 - **THEN** discovery omits it and REST and MCP each return the identical problem as for a nonexistent ID (404 urn:stube:problem:not-found) without data, cached results or side effects
+- **AND** MCP resources/read maps that problem to JSON-RPC -32602 with data.type urn:stube:problem:not-found for both hidden and missing links
 
 #### Scenario: Wrong household
 - **WHEN** a member supplies an ID belonging to a different household
 - **THEN** both transports return 404 urn:stube:problem:not-found
 
+#### Scenario: Missing token scope
+- **WHEN** a member with table visibility uses a token without the required operation scope
+- **THEN** REST returns 403 urn:stube:problem:forbidden and MCP omits the tool from discovery and returns JSON-RPC -32602 (unknown tool) without dispatch
+
 #### Scenario: Denied access
-- **WHEN** a reader attempts a write, an editor changes grants or schema, or a caller with table visibility lacks the required scope
+- **WHEN** the token has the required scope but a reader attempts a write or an editor changes grants or schema
 - **THEN** the operation fails with 403 urn:stube:problem:forbidden and releases no protected data or changes
 
 #### Scenario: Retry each mutation
