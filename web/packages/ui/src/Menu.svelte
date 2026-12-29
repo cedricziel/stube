@@ -78,7 +78,8 @@
     const { width, height } = node.getBoundingClientRect();
     node.style.left = `${String(Math.max(0, Math.min(point.x, window.innerWidth - width)))}px`;
     node.style.top = `${String(Math.max(0, Math.min(point.y, window.innerHeight - height)))}px`;
-    entries()[0]?.focus({ preventScroll: true });
+    // With nothing to choose yet, the menu itself still hears Escape and the arrow keys.
+    (entries()[0] ?? node).focus({ preventScroll: true });
     const away = (event: Event): void => {
       if (!event.composedPath().includes(node)) close(false);
     };
@@ -206,6 +207,9 @@
     border-radius: var(--radius-md);
     background: var(--surface-raised);
     box-shadow: var(--shadow-overlay);
+  }
+  .menu:focus {
+    outline: none;
   }
   .menu.at {
     position: fixed;

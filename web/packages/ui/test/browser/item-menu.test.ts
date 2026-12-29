@@ -1,7 +1,8 @@
 import { mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cdp, userEvent } from "vitest/browser";
+import { userEvent } from "vitest/browser";
 import ItemMenuHarness from "./ItemMenuHarness.svelte";
+import { finger, middle, session } from "./touch.ts";
 
 let root: ShadowRoot;
 let drop: () => void;
@@ -50,22 +51,6 @@ async function systemMenuAt(selector: string): Promise<boolean> {
   return kept;
 }
 
-interface Session {
-  send: (method: string, params: object) => Promise<unknown>;
-}
-const session = () => cdp() as unknown as Session;
-const finger = (type: string, points: { x: number; y: number }[]) =>
-  session().send("Input.dispatchTouchEvent", { type, touchPoints: points });
-/** The middle of an element as the browser's own input sees it, outside the test's frame. */
-function middle(element: HTMLElement) {
-  const frame = window.frameElement?.getBoundingClientRect();
-  const box = element.getBoundingClientRect();
-  const scale = frame ? frame.width / window.innerWidth : 1;
-  return {
-    x: (frame?.x ?? 0) + (box.x + box.width / 2) * scale,
-    y: (frame?.y ?? 0) + (box.y + box.height / 2) * scale,
-  };
-}
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("The menu of an item", () => {
