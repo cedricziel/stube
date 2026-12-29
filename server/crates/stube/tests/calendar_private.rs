@@ -1150,3 +1150,40 @@ async fn assistant_names_the_calendar_of_an_event_that_it_changes() {
     }
     f.stop().await;
 }
+
+/// A name that is gone, or that only somebody else's calendar has, answers like one that was
+/// never there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_multiget_answers_deleted_and_hidden_names_alike() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let hidden = format!("{PRIVATE}hidden.ics");
+    let gone = format!("{COLLECTION}gone.ics");
+    for path in [&hidden, &gone] {
+        let made = anna.phone.send("PUT", path, &NEW, PICKUP);
+        assert_eq!(made.status, 201, "{}", made.text);
+    }
+    let ask = |who: &Person, folder: &str, name: &str| {
+        let [named, ..] = reports(&format!("{folder}{name}"));
+        let answer = who.phone.send("REPORT", folder, &[], &named);
+        assert_eq!(answer.status, 207, "{}", answer.text);
+        answer.text.replace(name, "")
+    };
+    assert!(ask(&anna, PRIVATE, "hidden.ics").contains("BEGIN:VCALENDAR"));
+    assert!(ask(&ben, COLLECTION, "gone.ics").contains("BEGIN:VCALENDAR"));
+    let tag = anna.phone.send("GET", &gone, &[], "").headers["etag"].clone();
+    let removed = anna.phone.send("DELETE", &gone, &[("If-Match", &tag)], "");
+    assert_eq!(removed.status, 204, "{}", removed.text);
+
+    for (folder, name) in [
+        (PRIVATE, "hidden.ics"),
+        (COLLECTION, "hidden.ics"),
+        (COLLECTION, "gone.ics"),
+    ] {
+        let never = ask(&ben, folder, "never.ics");
+        assert!(never.contains("404 Not Found"), "{never}");
+        assert_eq!(ask(&ben, folder, name), never, "{folder}{name}");
+    }
+    f.stop().await;
+}
