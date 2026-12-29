@@ -2,7 +2,8 @@
 use http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
 use stube_ical::{
-    Change, Date, End, Fault, Fields, Frequency, Point, Refusal, Repeat, Rule, Weekday, day,
+    Change, Date, End, Fault, Fields, Frequency, Point, Refusal, Reminder, Repeat, Rule,
+    WantedReminder, Weekday, day,
 };
 use stube_sdk::{
     CoreProblem, FieldError, Problem,
@@ -90,6 +91,42 @@ pub(crate) struct CalendarRepeat {
     count: Option<u32>,
 }
 
+/// When phones and computers that have the calendar ring for an event. Stube itself does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CalendarReminder {
+    /// Its place in the event, to keep it or give it another time. Leave it out for a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) id: Option<u32>,
+    /// 10 for 10 minutes before the start, and 0 for the start. An all-day event starts at
+    /// midnight: -540 is 9:00 on its first day, and 900 is 9:00 the day before. Null for one
+    /// that another app set in a way that this cannot say. A kept one needs only its `id`.
+    #[serde(default)]
+    #[schema(minimum = -1439, maximum = 40320)]
+    pub(crate) minutes_before_start: Option<i32>,
+}
+
+impl CalendarReminder {
+    pub(crate) fn wanted(list: &[Self]) -> Vec<WantedReminder> {
+        list.iter()
+            .map(|one| WantedReminder {
+                // One that is out of reach is none that the event has.
+                id: one.id.map(|id| usize::try_from(id).unwrap_or(usize::MAX)),
+                minutes_before_start: one.minutes_before_start,
+            })
+            .collect()
+    }
+}
+
+impl From<&Reminder> for CalendarReminder {
+    fn from(reminder: &Reminder) -> Self {
+        Self {
+            id: u32::try_from(reminder.id).ok(),
+            minutes_before_start: reminder.minutes_before_start,
+        }
+    }
+}
+
 /// What a person can say about an event.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -98,7 +135,7 @@ pub(crate) struct CalendarEventFields {
     pub(crate) calendar: String,
     /// 1 to 255 characters.
     title: String,
-    start: CalendarMoment,
+    pub(crate) start: CalendarMoment,
     end: CalendarMoment,
     /// Null for an event that happens once.
     #[schema(required)]
@@ -110,6 +147,9 @@ pub(crate) struct CalendarEventFields {
     #[schema(required)]
     #[serde(default)]
     notes: Option<String>,
+    /// At most 5 new ones, no two at the same time. Missing when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) reminders: Vec<CalendarReminder>,
 }
 
 /// What to change about an event. What is left out stays as it is.
@@ -134,7 +174,7 @@ pub(crate) struct CalendarEventChange {
     title: Option<String>,
     #[serde(deserialize_with = "present")]
     #[schema(value_type = CalendarMoment, required = false)]
-    start: Option<CalendarMoment>,
+    pub(crate) start: Option<CalendarMoment>,
     /// Stays as it is when only `start` is given.
     #[serde(deserialize_with = "present")]
     #[schema(value_type = CalendarMoment, required = false)]
@@ -151,6 +191,12 @@ pub(crate) struct CalendarEventChange {
     #[serde(deserialize_with = "present")]
     #[schema(value_type = Option<String>, required = false)]
     notes: Option<Option<String>>,
+    /// All reminders that it shall have. One with only its `id` stays, and one that is left
+    /// out is removed. All stay when the whole list is left out. A reminder after the start
+    /// needs another time when an all-day event gets a time.
+    #[serde(deserialize_with = "present")]
+    #[schema(value_type = Vec<CalendarReminder>, required = false)]
+    pub(crate) reminders: Option<Vec<CalendarReminder>>,
 }
 
 /// Tells null from a field that is left out.
@@ -177,7 +223,7 @@ impl CalendarEventChange {
             },
             location: text(&self.location),
             notes: text(&self.notes),
-            reminders: None,
+            reminders: self.reminders.as_deref().map(CalendarReminder::wanted),
             discard_changed_days: self.discard_changed_days,
         })
     }
@@ -205,11 +251,12 @@ pub(crate) fn refusal(refusal: Refusal) -> Problem {
 }
 
 /// The schemas that `CalendarEventFields` needs, by name.
-pub(crate) fn schemas() -> [(&'static str, RefOr<Schema>); 5] {
+pub(crate) fn schemas() -> [(&'static str, RefOr<Schema>); 6] {
     [
         ("CalendarEventFields", CalendarEventFields::schema()),
         ("CalendarMoment", CalendarMoment::schema()),
         ("CalendarRepeat", CalendarRepeat::schema()),
+        ("CalendarReminder", CalendarReminder::schema()),
         ("CalendarFrequency", CalendarFrequency::schema()),
         ("CalendarWeekday", CalendarWeekday::schema()),
     ]
@@ -233,7 +280,7 @@ pub(crate) fn faults(faults: Vec<Fault>) -> Problem {
 }
 
 impl CalendarMoment {
-    fn read(&self, field: &str) -> Result<Point, Problem> {
+    pub(crate) fn read(&self, field: &str) -> Result<Point, Problem> {
         match (&self.date, &self.date_time, &self.time_zone) {
             (Some(date), None, None) => Point::day(date),
             (None, Some(clock), zone) => Point::time(clock, zone.as_deref()),
@@ -357,7 +404,7 @@ impl CalendarEventFields {
         })
     }
 
-    pub(crate) fn of(calendar: String, fields: &Fields) -> Self {
+    pub(crate) fn of(calendar: String, fields: &Fields, reminders: &[Reminder]) -> Self {
         Self {
             calendar,
             title: fields.title.clone(),
@@ -366,6 +413,7 @@ impl CalendarEventFields {
             repeat: CalendarRepeat::of(&fields.repeat),
             location: fields.location.clone(),
             notes: fields.notes.clone(),
+            reminders: reminders.iter().map(Into::into).collect(),
         }
     }
 }

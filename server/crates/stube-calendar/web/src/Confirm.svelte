@@ -1,36 +1,28 @@
 <script lang="ts">
-  import { untrack } from "svelte";
-  import { ProblemError, type ModuleContext } from "@stube/sdk";
+  import { ProblemError } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
-  import { idIn, request, type Outcome } from "./api.ts";
+  import type { Outcome } from "./api.ts";
+  import { newKey, type Key } from "./client.ts";
 
   let {
-    ctx,
     title,
     description,
     action,
     danger = false,
-    path,
-    method,
-    etag,
-    body,
+    ask,
     unknown,
     conflict,
     full,
     busy = $bindable(),
     done,
   }: {
-    ctx: ModuleContext;
     title: string;
     description: string;
     /** The words of the button that does it. */
     action: string;
     danger?: boolean;
-    path: string;
-    method: "DELETE" | "POST";
-    /** The revision that the person saw, for what has one. */
-    etag?: string;
-    body?: object;
+    /** Sends the request with the key. A moved event answers with its new ID. */
+    ask: (key: Key) => Promise<{ data?: { id?: string } | undefined }>;
     /** What to say when nobody knows whether it was done. */
     unknown: string;
     /** What a 409 means. */
@@ -47,22 +39,14 @@
   } = $props();
   let failed = $state<string>();
   // One key for every attempt, so that a retry after a lost answer does it once.
-  const init = untrack(() => ({
-    method,
-    headers: {
-      ...(etag === undefined ? {} : { "If-Match": etag }),
-      "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
-      ...(body ? { "Content-Type": "application/json" } : {}),
-    },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  }));
+  const key = newKey();
 
   async function send() {
     busy = true;
     failed = undefined;
     try {
-      const answer = await request(ctx, path, init);
-      void done("done", undefined, await idIn(answer));
+      const { data } = await ask(key);
+      void done("done", undefined, data?.id);
     } catch (error) {
       const problem = error instanceof ProblemError ? error : undefined;
       const status = problem?.status ?? 0;

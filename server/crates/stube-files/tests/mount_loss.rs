@@ -11,14 +11,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use common::{
-    FakeBlobs, RecordedEvents, RecordedJobs, app, call_with, context_with_recorders,
-    context_with_section, home, household, member, migrated,
+    FakeBlobs, RecordedEvents, RecordedJobs, app, call_with, context_with_instance_settings,
+    context_with_recorders, context_with_section, home, household, member, migrated,
 };
 use http::{Method, StatusCode};
 use serde_json::Value;
 use stube_db::testing::TestDb;
 use stube_sdk::scope::TxScope;
-use stube_sdk::{HouseholdId, ModuleCtx, Principal};
+use stube_sdk::{BoxFuture, HouseholdId, ModuleCtx, Principal, Problem};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -376,6 +376,62 @@ async fn root_with_new_identity_waits_for_admin() {
     );
 }
 
+/// The folder starts to overlap the server's own while the server runs, for example by a
+/// bind mount. Nobody can bring it back, and nothing that was known is lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_overlaps_the_servers_own_stays_unavailable() {
+    let world = World::new().await;
+    world.write("a.txt", b"a");
+    world.scan().await;
+    let rows = world.rows().await;
+    std::fs::create_dir(world.host(common::SERVER_FOLDER)).unwrap();
+    world.write("new.txt", b"new");
+
+    world.scan().await;
+
+    assert_eq!(world.state().await, "unavailable");
+    assert_eq!(world.rows().await, rows, "nothing is listed or removed");
+    assert_eq!(world.shown().await["problem"], "server_folder");
+
+    for body in ["{}", r#"{"accept_new_root": true}"#] {
+        let (status, answer) = world.rescan(body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert_eq!(answer["type"], "urn:stube:problem:files:mount-not-ready");
+        assert!(
+            !answer.to_string().contains(&*world.path.to_string_lossy()),
+            "no server path: {answer}"
+        );
+    }
+    world.age().await;
+    stube_files::mounts::recover_attachments(&world.ctx, &world.scope())
+        .await
+        .unwrap();
+    assert_eq!(world.state().await, "unavailable");
+
+    // Whoever attaches it now is told the same.
+    let other = household(world.db.db(), "Other").await;
+    let owner = member(world.db.db(), other, "owner").await;
+    let (_space, root) = home(&world.ctx, &owner).await;
+    let request = stube_files::mounts::AttachRequest {
+        config_id: "media".to_owned(),
+        parent: format!("stube:files:folder:{root}"),
+        name: "Media".to_owned(),
+    };
+    let attached = stube_files::mounts::attach(&world.ctx, &owner, request).await;
+    assert_eq!(
+        attached.unwrap().problem,
+        Some(stube_files::mounts::MountProblem::ServerFolder)
+    );
+
+    // It no longer overlaps: the recovery pass brings it back.
+    std::fs::remove_dir(world.host(common::SERVER_FOLDER)).unwrap();
+    world.age().await;
+    stube_files::mounts::recover_attachments(&world.ctx, &world.scope())
+        .await
+        .unwrap();
+    assert_eq!(world.state().await, "ready");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn returning_root_triggers_full_scan() {
     let world = World::new().await;
@@ -712,4 +768,89 @@ async fn household_removed_from_allow_list_becomes_unavailable() {
         shown.problem,
         Some(stube_files::mounts::MountProblem::NotAllowed)
     );
+}
+
+/// Reads of the settings when a scan starts, before its first batch.
+const READS_AT_THE_START: usize = 2;
+
+/// Admits every household to `media` the first `admitted` times it is asked, and none after
+/// that. Refuses every change.
+struct WithdrawnAfter {
+    admitted: usize,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl WithdrawnAfter {
+    fn new(admitted: usize) -> Arc<Self> {
+        Arc::new(Self {
+            admitted,
+            asked: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+}
+
+impl stube_sdk::InstanceSettings for WithdrawnAfter {
+    fn get(&self) -> BoxFuture<'_, Result<Value, Problem>> {
+        let asked = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let households: &[&str] = if asked < self.admitted { &["*"] } else { &[] };
+        Box::pin(async move { Ok(serde_json::json!({"mounts": {"media": households}})) })
+    }
+
+    fn put<'a>(&'a self, _: &'a Principal, _: &'a Value) -> BoxFuture<'a, Result<Value, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::Forbidden)) })
+    }
+
+    fn patch<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: &'a Value,
+    ) -> BoxFuture<'a, Result<Value, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::Forbidden)) })
+    }
+
+    fn current(&self) -> BoxFuture<'_, Result<stube_sdk::InstanceDocument, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::Forbidden)) })
+    }
+
+    fn change<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: &'a Value,
+        _: &'a stube_sdk::IfMatch,
+        _: &'a stube_sdk::InstanceAuditEntry,
+    ) -> BoxFuture<'a, Result<stube_sdk::InstanceDocument, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::Forbidden)) })
+    }
+
+    fn last_restore(&self) -> BoxFuture<'_, Result<Option<String>, Problem>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_household_withdrawn_during_a_scan_gets_nothing_more() {
+    let world = World::new().await;
+    world.write("a.txt", b"a");
+    let section = serde_json::json!({
+        "external_mounts": {"media": {"path": world.path, "read_only": true, "households": []}}
+    });
+    let withdrawn = WithdrawnAfter::new(READS_AT_THE_START);
+    let ctx = context_with_instance_settings(world.db.db(), section.clone(), withdrawn);
+
+    let scan = stube_files::scan::scan_attachment(&ctx, &world.scope(), world.mount, None).await;
+
+    assert!(scan.is_err(), "{scan:?}");
+    assert!(world.row("a.txt").await.is_none());
+
+    // The refusal above came from the one batch only if a scan that may finish reads once more
+    // than at its start.
+    let admitted = WithdrawnAfter::new(usize::MAX);
+    let ctx = context_with_instance_settings(world.db.db(), section, admitted.clone());
+
+    let scan = stube_files::scan::scan_attachment(&ctx, &world.scope(), world.mount, None).await;
+
+    assert!(scan.is_ok(), "{scan:?}");
+    assert!(world.row("a.txt").await.is_some());
+    let asked = admitted.asked.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(asked, READS_AT_THE_START + 1);
 }

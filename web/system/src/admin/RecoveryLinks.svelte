@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
-  import { call, copyText, explain, listAll } from "../api.ts";
+  import { apiClient, copyText, explain } from "../api.ts";
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { AdminAccount, CreatedRecoveryLink } from "./api.ts";
@@ -29,16 +29,14 @@
     if (created) shown?.querySelector("input")?.focus();
   });
 
-  const pathOf = (account: AdminAccount) =>
-    `/admin/accounts/${encodeURIComponent(account.id)}/recovery-link`;
   const when = (iso: string) => dateTime(ctx.session, iso);
 
   async function load(): Promise<void> {
-    const accounts = await listAll<AdminAccount>(
-      ctx.api,
-      "/admin/accounts",
-      ctx.signal,
-    );
+    const accounts = (
+      await apiClient(ctx.api).GET("/api/v1/admin/accounts", {
+        signal: ctx.signal,
+      })
+    ).data.items;
     people = accounts.filter((a) => a.status === "active");
   }
 
@@ -58,11 +56,9 @@
     busy = true;
     refusal = null;
     try {
-      const { data } = await call<CreatedRecoveryLink>(
-        ctx.api,
-        "POST",
-        pathOf(account),
-        { signal: ctx.signal },
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/admin/accounts/{id}/recovery-link",
+        { params: { path: { id: account.id } }, signal: ctx.signal },
       );
       waiting(account, data.expires_at);
       onmade?.();
@@ -80,7 +76,10 @@
     busy = true;
     failure = null;
     try {
-      await call(ctx.api, "DELETE", pathOf(account), { signal: ctx.signal });
+      await apiClient(ctx.api).DELETE(
+        "/api/v1/admin/accounts/{id}/recovery-link",
+        { params: { path: { id: account.id } }, signal: ctx.signal },
+      );
       waiting(account, null);
       ctx.toast(t.recoveryLinks.revoked(account.display_name));
     } catch (error) {

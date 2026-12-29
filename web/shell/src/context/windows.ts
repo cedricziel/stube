@@ -102,6 +102,8 @@ export class Windows {
     readonly windows: readonly wm.WindowState[];
   } | null = null;
   #replacing = false;
+  /** A phone shows Home over the windows, which stay as they are. */
+  #home = false;
   readonly #changes = new Set<() => void>();
   /** Last reported `[focused, state]` per window, to fire `onStateChange` only on change. */
   readonly #states = new Map<string, string>();
@@ -144,11 +146,22 @@ export class Windows {
     return [...this.#entries.values()];
   }
 
-  /** The window that has focus, if any is not minimised. */
+  /** The window that has focus, if any is not minimised or set aside for Home. */
   focusedEntry(): WindowEntry | undefined {
     this.#track();
-    const top = wm.focused(this.#desktop);
+    const top = this.#front();
     return top && this.#entries.get(top.id);
+  }
+
+  /** Sets the window in front aside on a phone, until a window is opened or focused. */
+  showHome(): void {
+    if (!this.#compact || this.#home) return;
+    this.#home = true;
+    this.#setDesktop(this.#desktop, false);
+  }
+
+  #front(desktop = this.#desktop): wm.WindowState | undefined {
+    return this.#home ? undefined : wm.focused(desktop);
   }
 
   handleState(id: string): { focused: boolean; state: HandleState } {
@@ -158,7 +171,7 @@ export class Windows {
       : window?.snapped?.zone === "maximised"
         ? "maximized"
         : "normal";
-    return { focused: wm.focused(this.#desktop)?.id === id, state };
+    return { focused: this.#front()?.id === id, state };
   }
 
   /**
@@ -206,6 +219,7 @@ export class Windows {
     } else if (opts.route !== undefined) {
       this.#setRoute(result.id, route);
     }
+    this.#home = false;
     this.#setDesktop(result.desktop);
     return result.id;
   }
@@ -282,6 +296,7 @@ export class Windows {
   }
 
   focus(id: string): void {
+    this.#home = false;
     this.#setDesktop(wm.focus(this.#desktop, id));
   }
 
@@ -449,6 +464,7 @@ export class Windows {
 
   setCompact(compact: boolean): void {
     if (compact === this.#compact) return;
+    this.#home = false;
     if (compact && !this.#resizeRestore) {
       this.#resizeRestore = {
         area: this.#desktop.area,
@@ -536,7 +552,7 @@ export class Windows {
     this.#desktop = desktop;
     // Focusing another window ends a keyboard move or resize where it is.
     const adjust = this.#adjust;
-    if (adjust && wm.focused(desktop)?.id !== adjust.id) {
+    if (adjust && this.#front(desktop)?.id !== adjust.id) {
       this.#adjust = null;
       this.#keepAdjusted(adjust);
     }

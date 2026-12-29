@@ -170,24 +170,22 @@ async fn image_embeddings(State(app): State<Arc<App>>, multipart: Multipart) -> 
     .into_response()
 }
 
+fn wire_image_error(error: crate::preprocess::ImageError) -> WireImageError {
+    use crate::preprocess::ImageError;
+    match error {
+        ImageError::TooLarge | ImageError::TooNarrow | ImageError::TooManyBytes => {
+            WireImageError::TooLarge
+        }
+        ImageError::Invalid => WireImageError::Invalid,
+        ImageError::Unsupported | ImageError::InvalidConfig => WireImageError::Unsupported,
+    }
+}
+
 fn map_image_result(output: Result<Vec<f32>, InferenceError>) -> Option<ImageResult> {
     match output {
         Ok(embedding) => Some(ImageResult::Embedding { embedding }),
-        Err(InferenceError::Image(
-            crate::preprocess::ImageError::TooLarge | crate::preprocess::ImageError::TooManyBytes,
-        )) => Some(ImageResult::Failed {
-            error: WireImageError::TooLarge,
-        }),
-        Err(InferenceError::Image(crate::preprocess::ImageError::Invalid)) => {
-            Some(ImageResult::Failed {
-                error: WireImageError::Invalid,
-            })
-        }
-        Err(InferenceError::Image(
-            crate::preprocess::ImageError::InvalidConfig
-            | crate::preprocess::ImageError::Unsupported,
-        )) => Some(ImageResult::Failed {
-            error: WireImageError::Unsupported,
+        Err(InferenceError::Image(error)) => Some(ImageResult::Failed {
+            error: wire_image_error(error),
         }),
         Err(_) => None,
     }
@@ -410,22 +408,8 @@ async fn faces(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
                     height,
                     faces,
                 },
-                Err(crate::faces::FaceError::Image(
-                    crate::preprocess::ImageError::TooLarge
-                    | crate::preprocess::ImageError::TooManyBytes,
-                )) => FaceResult::Failed {
-                    error: WireImageError::TooLarge,
-                },
-                Err(crate::faces::FaceError::Image(crate::preprocess::ImageError::Invalid)) => {
-                    FaceResult::Failed {
-                        error: WireImageError::Invalid,
-                    }
-                }
-                Err(crate::faces::FaceError::Image(
-                    crate::preprocess::ImageError::Unsupported
-                    | crate::preprocess::ImageError::InvalidConfig,
-                )) => FaceResult::Failed {
-                    error: WireImageError::Unsupported,
+                Err(crate::faces::FaceError::Image(error)) => FaceResult::Failed {
+                    error: wire_image_error(error),
                 },
                 Err(crate::faces::FaceError::Unavailable) => return model_unavailable(),
                 Err(crate::faces::FaceError::MemoryLimit) => return memory_limit_problem(),

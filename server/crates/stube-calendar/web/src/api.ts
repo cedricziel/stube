@@ -1,5 +1,6 @@
 import { ProblemError, type ModuleContext, type Route } from "@stube/sdk";
-import { swatches, type Swatch } from "@stube/ui";
+import { swatches } from "@stube/ui";
+import { clientOf, limited, local, type Schemas } from "./client.ts";
 import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
 
@@ -25,29 +26,10 @@ export function linked({ path, query }: Route): Link | undefined {
   };
 }
 
-/** A calendar that this person can use. */
-export interface Calendar {
-  id: string;
-  /** `added`: a person added it. `seen_by` says who sees it. */
-  kind: "shared" | "private" | "added";
-  name: string;
-  /** The one that this person chose for themselves, else the calendar's. */
-  colour: Swatch;
-  /** The calendar's own, only when this person chose one for themselves. */
-  calendar_colour?: Swatch;
+/** A calendar that this person can use, and what this page adds to it. */
+export type Calendar = Omit<Schemas["CalendarInfo"], "hidden"> & {
   /** Whether this person hides it, on every device. A server from before that does not say. */
   hidden?: boolean;
-  /** How many events are in it. */
-  events: number;
-  /** Whether this person can add, change and delete events there. */
-  can_change: boolean;
-  seen_by: "you" | "household" | "people";
-  /** The other people who see it, when they are chosen ones and this person can change it. */
-  people?: string[];
-  /** The account that added it. None for the default ones, and for one whose owner has left. */
-  owner?: string;
-  /** It has no owner, and this person can become it. */
-  can_take_over?: true;
   /** This person added it, so they can share, rename and delete it. */
   mine?: boolean;
   /** The name of its owner, when that is someone else and the name is known. */
@@ -56,9 +38,7 @@ export interface Calendar {
   named?: string[];
   /** The share that names this person, which they can end. */
   share?: string;
-  /** Only for a deleted one: until when it can come back. */
-  restorable_until?: string;
-}
+};
 /** How many events are in it, in words. */
 export const count = ({ events }: Calendar, locale: string) =>
   `${events.toLocaleString(locale)} ${events === 1 ? "event" : "events"}`;
@@ -73,18 +53,18 @@ export function people({ people, named = [] }: Calendar) {
 }
 /** Someone else added it and is still its owner. */
 export const ofOther = ({ owner, mine }: Calendar) =>
-  owner !== undefined && !mine;
+  Boolean(owner) && !mine;
 /** Somebody added it whose account is gone or who left for good. Nobody shares or renames it. */
 export const ownerless = ({ kind, owner }: Calendar) =>
-  kind === "added" && owner === undefined;
+  kind === "added" && !owner;
 /** Adds the names of the people in it, by account ID, and the share with this person, by calendar. */
 export function withPeople(
   place: Calendar,
   names: ReadonlyMap<string, string>,
   shares: ReadonlyMap<string, string>,
 ): Calendar {
-  const { owner = "", people } = place;
-  const whose = ofOther(place) ? names.get(owner) : undefined;
+  const { owner, people } = place;
+  const whose = owner && ofOther(place) ? names.get(owner) : undefined;
   const share = place.mine ? undefined : shares.get(place.id);
   return {
     ...place,
@@ -132,13 +112,12 @@ export async function calendars(
   ctx: ModuleContext,
   deleted = false,
 ): Promise<Calendar[]> {
-  const which = deleted ? "?deleted=true" : "";
-  const answer = await request(ctx, "/api/calendar/v1/calendars" + which);
-  const { items } = (await answer.json()) as { items: Calendar[] };
-  return items
+  const query = deleted ? { deleted } : {};
+  const { data } = await clientOf(ctx).GET("/api/calendar/v1/calendars", { params: { query } });
+  return data.items
     .map((one) => ({
       ...one,
-      mine: one.owner !== undefined && one.owner === ctx.session.accountId,
+      mine: Boolean(one.owner) && one.owner === ctx.session.accountId,
     }))
     .sort((a, b) => order[a.kind] - order[b.kind]);
 }
@@ -155,32 +134,13 @@ export async function lost(ctx: ModuleContext, ...tried: (Calendar | undefined)[
   }
 }
 
-/** The ID in the answer to a change. The change is made, also when nobody can read the answer. */
-export async function idIn(answer: Response) {
-  const body = (await answer.json().catch(() => null)) as { id?: string } | null;
-  return body?.id;
-}
-
 export async function request(
   ctx: ModuleContext,
   path: string,
   init?: RequestInit,
-  wait = 30_000,
+  wait?: number,
 ) {
-  // The page may be locked until the whole answer is there, so that wait has an end.
-  const late = new AbortController();
-  setTimeout(() => {
-    late.abort();
-  }, wait);
-  const signals = [
-    ctx.signal,
-    late.signal,
-    ...(init?.signal ? [init.signal] : []),
-  ];
-  const response = await ctx.api.fetch(path, {
-    ...init,
-    signal: AbortSignal.any(signals),
-  });
+  const response = await limited(ctx, path, init, wait);
   if (!response.ok)
     throw (
       (await ProblemError.fromResponse(response)) ??
@@ -211,19 +171,13 @@ export interface Opened {
   /** None when these fields cannot say what the event is. */
   event: Fields | null;
   has_reminder: boolean;
+  /** How many days of it were changed one by one. */
+  changed: number;
 }
 
 /** Where a request about an event goes, or about the day of it that is open. */
 export const path = ({ id }: Pick<Opened, "id">) =>
   base + "/" + id.slice(EVENT.length);
-export const dayPath = (opened: Pick<Opened, "id" | "recurrence">) =>
-  path(opened) +
-  (opened.recurrence === null
-    ? ""
-    : "?" +
-      new URLSearchParams({
-        recurrence_id: opened.recurrence,
-      }).toString());
 
 type Asked = Pick<
   Opened,
@@ -231,13 +185,20 @@ type Asked = Pick<
 >;
 
 export async function read(ctx: ModuleContext, asked: Asked): Promise<Opened> {
-  const { etag, event, has_reminder } = (await (
-    await request(ctx, dayPath(asked))
-  ).json()) as Pick<Opened, "etag" | "event" | "has_reminder">;
+  const { recurrence } = asked;
+  const { data } = await clientOf(ctx).GET("/api/calendar/v1/events/{id}", {
+    params: {
+      path: { id: local(asked.id) },
+      query: recurrence === null ? {} : { recurrence_id: recurrence },
+    },
+  });
+  const { etag, event, has_reminder, ical } = data;
+  const whole = asked.repeats && recurrence === null;
   const { title } = asked;
   return {
     ...asked,
     ...{ etag, event, has_reminder },
+    changed: whole ? (ical.match(/^RECURRENCE-ID[;:]/gim)?.length ?? 0) : 0,
     title: event?.title === "" ? title : (event?.title ?? title),
   };
 }

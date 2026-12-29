@@ -69,6 +69,8 @@ pub struct ModuleEntry {
     pub version: &'static str,
     /// The client protocols it serves ([`Manifest::protocols`]).
     pub protocols: &'static [&'static str],
+    /// The object types whose content it may read ([`Manifest::content_reads`]).
+    pub content_reads: &'static [&'static str],
     /// Its client surface, when it contributes one.
     pub surface: Option<ClientSurface>,
     /// Whether the instance configuration has it on; off here means off for every
@@ -89,6 +91,7 @@ impl ModuleEntry {
             id: manifest.id,
             version: manifest.version,
             protocols: manifest.protocols,
+            content_reads: manifest.content_reads,
             surface,
             instance_enabled,
         }
@@ -107,6 +110,7 @@ impl ModuleEntry {
             version: self.version,
             enabled,
             protocols: self.protocols,
+            content_reads: self.content_reads,
             surface: enabled.then(|| self.surface.clone()).flatten(),
         }
     }
@@ -132,6 +136,11 @@ pub struct ModuleItem {
     /// The client protocols it serves.
     #[schema(value_type = Vec<String>)]
     pub protocols: &'static [&'static str],
+    /// The object types whose content it may read from other modules, such as `files/file`;
+    /// absent when it reads none.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    #[schema(value_type = Vec<String>, required = false)]
+    pub content_reads: &'static [&'static str],
     /// The client surface; absent while the module is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Object>)]

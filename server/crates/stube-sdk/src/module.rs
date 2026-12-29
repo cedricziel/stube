@@ -10,7 +10,7 @@ use crate::problem::Problem;
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
 /// the first release; changes before that release do not bump it.
-pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 37, 0);
+pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 41, 0);
 
 /// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
 /// capability fails, and declaring one the server does not provide aborts startup.
@@ -311,6 +311,23 @@ pub trait Module: Send + Sync {
         Box::pin(async { None })
     }
 
+    /// Whether this call of `action` needs the person's approval whatever they allowed the app
+    /// to do without asking. Return [`Always`](crate::mcp::CallConfirmation::Always) when the
+    /// call reaches other people in a way that the person must know of first.
+    ///
+    /// The host asks only about tools with
+    /// [`may_always_confirm`](crate::mcp::ToolSpecBuilder::may_always_confirm). Read as the
+    /// caller and change nothing. A module that cannot tell answers `Always`, also for an object
+    /// that is unknown or that the caller may not read, so that the answer says nothing about it.
+    fn call_confirmation<'a>(
+        &'a self,
+        _ctx: &'a dyn crate::mcp::ToolCallCtx,
+        _action: &'a str,
+        _args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, crate::mcp::CallConfirmation> {
+        Box::pin(async { crate::mcp::CallConfirmation::AsTool })
+    }
+
     /// Reads one MCP resource this module owns.
     ///
     /// # Errors
@@ -389,6 +406,14 @@ mod tests {
             scope: TxScope::for_job(household, "test"),
             cancelled: AtomicBool::new(false),
         }
+    }
+
+    #[tokio::test]
+    async fn a_module_without_an_answer_asks_as_its_tool_does() {
+        let answer = Empty
+            .call_confirmation(&context(), "anything", &serde_json::json!({}))
+            .await;
+        assert_eq!(answer, crate::mcp::CallConfirmation::AsTool);
     }
 
     #[tokio::test]

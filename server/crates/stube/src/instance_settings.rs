@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use stube_db::Db;
 use stube_db::instance_settings::InstanceSettingsStore;
-use stube_sdk::{BoxFuture, CoreProblem, Principal, Problem};
+use stube_sdk::{
+    AccountId, BoxFuture, CoreProblem, IfMatch, InstanceAuditEntry, InstanceDocument, Principal,
+    Problem,
+};
 
 /// How long a module's document is reused before it is read again, so a change made by
 /// another process reaches every reader in five seconds.
@@ -95,12 +98,7 @@ impl stube_sdk::InstanceSettings for ModuleInstanceSettings {
         value: &'a Value,
     ) -> BoxFuture<'a, Result<Value, Problem>> {
         Box::pin(async move {
-            if !principal.is_instance_admin() {
-                return Err(Problem::core(CoreProblem::Forbidden));
-            }
-            let updated_by = principal
-                .account_id()
-                .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+            let updated_by = admin(principal)?;
             let stored = self
                 .store
                 .put(&self.db, self.module, value, updated_by)
@@ -117,12 +115,7 @@ impl stube_sdk::InstanceSettings for ModuleInstanceSettings {
         patch: &'a Value,
     ) -> BoxFuture<'a, Result<Value, Problem>> {
         Box::pin(async move {
-            if !principal.is_instance_admin() {
-                return Err(Problem::core(CoreProblem::Forbidden));
-            }
-            let updated_by = principal
-                .account_id()
-                .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+            let updated_by = admin(principal)?;
             let stored = self
                 .store
                 .patch(&self.db, self.module, patch, updated_by)
@@ -131,6 +124,45 @@ impl stube_sdk::InstanceSettings for ModuleInstanceSettings {
             Ok(stored)
         })
     }
+
+    fn current(&self) -> BoxFuture<'_, Result<InstanceDocument, Problem>> {
+        Box::pin(async move {
+            let started = (self.now)();
+            let value = self.store.effective(&self.db, self.module).await?;
+            self.remember(started, &value);
+            Ok(InstanceDocument::new(value))
+        })
+    }
+
+    fn change<'a>(
+        &'a self,
+        principal: &'a Principal,
+        patch: &'a Value,
+        if_match: &'a IfMatch,
+        entry: &'a InstanceAuditEntry,
+    ) -> BoxFuture<'a, Result<InstanceDocument, Problem>> {
+        Box::pin(async move {
+            let updated_by = admin(principal)?;
+            let stored = self
+                .store
+                .change(&self.db, self.module, patch, updated_by, if_match, entry)
+                .await?;
+            self.remember((self.now)(), &stored.value);
+            Ok(stored)
+        })
+    }
+
+    fn last_restore(&self) -> BoxFuture<'_, Result<Option<String>, Problem>> {
+        Box::pin(self.store.last_restore(&self.db))
+    }
+}
+
+/// The account of `principal`, who must be an instance administrator.
+fn admin(principal: &Principal) -> Result<AccountId, Problem> {
+    principal
+        .account_id()
+        .filter(|_| principal.is_instance_admin())
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
 }
 
 #[cfg(test)]

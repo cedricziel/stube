@@ -450,6 +450,126 @@ async fn wait_until_gone(f: &Fixture, token: &str, word: &str) {
     }
 }
 
+/// The paperwork that `token` is shown, with `more` filters: names, and files by year.
+fn paperwork(f: &Fixture, token: &str, more: &str) -> (Vec<String>, Value) {
+    let route = format!(
+        "/api/v1/search?type=files/file&facet.paperwork=yes&facets=paperwork,paperwork_year&limit=100{more}"
+    );
+    let listed = f.rest(token, "GET", &route, None);
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let mut names: Vec<_> = listed.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["title"].as_str().unwrap().to_owned())
+        .collect();
+    names.sort();
+    (names, listed.body["facets"].clone())
+}
+
+async fn wait_for_paperwork(f: &Fixture, token: &str, names: &[&str]) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let (listed, _) = paperwork(f, token, "");
+        if listed == names {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{listed:?} instead of {names:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paperwork_is_listed_by_year() {
+    let f = fixture().await;
+    let (owner, _, new) = bill_in_a_folder(&f);
+    let root = root_of(&f, &owner);
+    let old = upload_pdf(&f, &owner, &root, "Old.pdf");
+    let undated = upload_pdf(&f, &owner, &root, "Undated.pdf");
+    upload_pdf(&f, &owner, &root, "Holiday.pdf");
+    save(&f, &owner, new, &bill());
+    save(&f, &owner, old, &json!({"document_date": "2025-12-31"}));
+    save(&f, &owner, undated, &json!({"supplier": "School"}));
+
+    wait_for_paperwork(&f, &owner, &["Old.pdf", "Scan.pdf", "Undated.pdf"]).await;
+    let (_, counts) = paperwork(&f, &owner, "");
+    let years = counts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|facet| facet["key"] == "paperwork_year")
+        .unwrap()["values"]
+        .to_string();
+    assert!(
+        years.contains("\"2025\"") && years.contains("\"2026\""),
+        "{years}"
+    );
+
+    let agent = f.token("agent", READ, "/mcp", f.home);
+    for (year, name, id) in [("2026", "Scan.pdf", new), ("2025", "Old.pdf", old)] {
+        let (listed, _) = paperwork(&f, &owner, &format!("&facet.paperwork_year={year}"));
+        assert_eq!(listed, [name]);
+        let asked = json!({"type": ["files/file"],
+                           "facet_filters": {"paperwork": ["yes"], "paperwork_year": [year]}});
+        let tool = f.mcp_call(&agent, "core_search", &asked);
+        let items = tool.structured()["items"].as_array().unwrap().clone();
+        assert_eq!(items.len(), 1, "{}", tool.text);
+        assert_eq!(items[0]["id"], json!(gid(id)));
+    }
+    let words = "&facet.paperwork_year=2026&query=Stadtwerke";
+    assert_eq!(paperwork(&f, &owner, words).0, ["Scan.pdf"]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_members_paperwork_is_not_listed_or_counted() {
+    let f = fixture().await;
+    let (owner, _, id) = bill_in_a_folder(&f);
+    save(&f, &owner, id, &bill());
+    let other = f.new_member().await;
+    let theirs = f.token_for(other, "user", SCOPES, "/api");
+    let own = upload_pdf(&f, &theirs, &root_of(&f, &theirs), "Own.pdf");
+    save(&f, &theirs, own, &json!({"document_date": "2024-02-29"}));
+
+    wait_for_paperwork(&f, &owner, &["Scan.pdf"]).await;
+    wait_for_paperwork(&f, &theirs, &["Own.pdf"]).await;
+    let (_, counts) = paperwork(&f, &theirs, "");
+    let counts = counts.to_string();
+    assert!(counts.contains("\"2024\""), "{counts}");
+    assert!(!counts.contains("2026"), "{counts}");
+    assert!(!counts.contains("\"count\":2"), "{counts}");
+    let (listed, counts) = paperwork(&f, &theirs, "&facet.paperwork_year=2026");
+    assert_eq!(listed, Vec::<String>::new());
+    assert!(!counts.to_string().contains("\"count\":1"), "{counts}");
+
+    share(&f, f.account, id, other, true).await;
+    wait_for_paperwork(&f, &theirs, &["Own.pdf", "Scan.pdf"]).await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removed_paperwork_leaves_the_list_and_keeps_the_file() {
+    let f = fixture().await;
+    let (owner, folder, id) = bill_in_a_folder(&f);
+    save(&f, &owner, id, &bill());
+    wait_for_paperwork(&f, &owner, &["Scan.pdf"]).await;
+
+    let removed = f.rest(&owner, "DELETE", &path(id), None);
+    assert!((200..300).contains(&removed.status), "{}", removed.text);
+    wait_for_paperwork(&f, &owner, &[]).await;
+    wait_until_gone(&f, &owner, "Stadtwerke").await;
+    assert_eq!(read(&f, &owner, id).body["paperwork"], Value::Null);
+    assert_eq!(
+        children(&f, &owner, &folder).body["items"][0]["id"],
+        json!(gid(id))
+    );
+    wait_for_name_document(&f, &owner, "Scan.pdf", id).await;
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_corrected_supplier_replaces_the_old_one() {
     let f = fixture().await;

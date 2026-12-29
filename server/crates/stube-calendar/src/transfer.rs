@@ -166,6 +166,8 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     .output_trust(OutputTrust::Trusted)
     .annotations(ToolAnnotations::new(false, true, true, false))
     .always_confirm()
+    // So that a yes counts only if the question said that a reminder rings for others.
+    .may_always_confirm(crate::reminders::ALWAYS_ASKS)
     .transactional_replay()
     .rest_counterpart("POST", PATH)
     .build()

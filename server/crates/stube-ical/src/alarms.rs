@@ -14,6 +14,10 @@ const HOUR: i32 = 60;
 const DAY: i32 = 24 * HOUR;
 /// Four weeks.
 const EARLIEST: i32 = 28 * DAY;
+/// The last minute of the first day. A phone can leave an event with a time such a reminder,
+/// when it had whole days before.
+const LATEST: i32 = 1 - DAY;
+const TOO_LATE: &str = "With this start, the reminder would ring after it. Give it another time, or leave it out of the list.";
 /// Where a fault is, for as many entries as can be named.
 const ENTRIES: [&str; 10] = [
     "reminders/0",
@@ -36,6 +40,35 @@ pub struct Reminder {
     /// How many minutes before the start. An event of whole days starts at midnight, so 9:00 on
     /// its first day is `-540`. `None` when only the stored text says when it rings.
     pub minutes_before_start: Option<i32>,
+}
+
+/// When a reminder of an event with this start rings, for a person: "10 minutes before", or for
+/// whole days "1 day before at 09:00". `None` for one that only the stored text can say.
+#[must_use]
+pub fn reminder_words(minutes_before_start: Option<i32>, start: &Point) -> Option<String> {
+    let minutes = minutes_before_start?;
+    let span = |minutes: i32| {
+        let (count, unit) = match minutes {
+            many if many % DAY == 0 => (many / DAY, "day"),
+            many if many % HOUR == 0 => (many / HOUR, "hour"),
+            many => (many, "minute"),
+        };
+        format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+    };
+    Some(match start {
+        Point::Day(_) => {
+            let clock = (-minutes).rem_euclid(DAY);
+            let days = (minutes + clock) / DAY;
+            let day = match days {
+                0 => "on the day".to_owned(),
+                days => format!("{} before", span(days * DAY)),
+            };
+            format!("{day} at {:02}:{:02}", clock / HOUR, clock % HOUR)
+        }
+        Point::Time(..) if minutes == 0 => "at the start".to_owned(),
+        Point::Time(..) if minutes < 0 => format!("{} after the start", span(-minutes)),
+        Point::Time(..) => format!("{} before", span(minutes)),
+    })
 }
 
 /// A reminder that an event shall have.
@@ -68,11 +101,16 @@ impl Alarm<'_> {
     }
 
     /// Some programs store an alarm that never rings, to say that nobody wants one.
-    fn rings(&self) -> bool {
-        !self.says("ACTION", &["NONE"])
+    pub(crate) fn rings(&self) -> bool {
+        let mut actions = self.named("ACTION").peekable();
+        actions.peek().is_none()
+            || actions.any(|line| {
+                let value = line.value().unwrap_or_default().trim();
+                !value.eq_ignore_ascii_case("NONE")
+            })
     }
 
-    fn minutes(&self, start: &Point) -> Option<i32> {
+    pub(crate) fn minutes(&self) -> Option<i32> {
         let mut triggers = self.named("TRIGGER");
         let (trigger, None) = (triggers.next()?, triggers.next()) else {
             return None;
@@ -92,30 +130,49 @@ impl Alarm<'_> {
         let (days, rest) = length(value)?;
         let seconds = days * 86_400 + rest.as_secs();
         let minutes = i32::try_from(before * seconds / MINUTE).ok()?;
-        (seconds % MINUTE == 0 && allowed(minutes, start)).then_some(minutes)
+        (seconds % MINUTE == 0 && (LATEST..=EARLIEST).contains(&minutes)).then_some(minutes)
     }
 }
 
 fn allowed(minutes: i32, start: &Point) -> bool {
     let latest = match start {
-        // The last minute of the first day.
-        Point::Day(_) => 1 - DAY,
+        Point::Day(_) => LATEST,
         Point::Time(..) => 0,
     };
     (latest..=EARLIEST).contains(&minutes)
 }
 
 /// The alarms that ring, each with its place.
-pub(crate) fn reminders(alarms: &[Alarm<'_>], start: &Point) -> Vec<Reminder> {
+pub(crate) fn reminders(alarms: &[Alarm<'_>]) -> Vec<Reminder> {
     alarms
         .iter()
         .enumerate()
         .filter(|(_, alarm)| alarm.rings())
         .map(|(id, alarm)| Reminder {
             id,
-            minutes_before_start: alarm.minutes(start),
+            minutes_before_start: alarm.minutes(),
         })
         .collect()
+}
+
+/// Whether a reminder of whole days would ring after the start of an event with a time.
+fn too_late(minutes: Option<i32>, start: &Point, new: &Point) -> bool {
+    matches!((start, new), (Point::Day(_), Point::Time(..)))
+        && minutes.is_some_and(|minutes| !allowed(minutes, new))
+}
+
+/// What is wrong when nobody named the reminders. The place is that in the list of the event.
+pub(crate) fn left_behind(alarms: &[Alarm<'_>], start: &Point, new: &Point) -> Vec<Fault> {
+    reminders(alarms)
+        .iter()
+        .enumerate()
+        .filter(|(_, reminder)| too_late(reminder.minutes_before_start, start, new))
+        .map(|(at, _)| fault(entry(at), TOO_LATE))
+        .collect()
+}
+
+fn entry(at: usize) -> &'static str {
+    ENTRIES.get(at).copied().unwrap_or("reminders")
 }
 
 /// What to replace in the source, and the new alarms.
@@ -133,7 +190,7 @@ pub(crate) fn edit(
     start: &Point,
     new: &Point,
 ) -> Result<AlarmEdits, Vec<Fault>> {
-    let present = reminders(alarms, start);
+    let present = reminders(alarms);
     let stored = |entry: &WantedReminder| {
         let id = entry.id?;
         present.iter().find(|reminder| reminder.id == id)
@@ -150,20 +207,23 @@ pub(crate) fn edit(
     let mut edits = AlarmEdits::default();
     let mut faults = Vec::new();
     let mut kept = Vec::new();
-    for (at, entry) in wanted.iter().enumerate() {
+    for (at, wish) in wanted.iter().enumerate() {
         let mut refuse = |detail| {
-            let field = ENTRIES.get(at).copied().unwrap_or("reminders");
-            faults.push(fault(field, detail));
+            faults.push(fault(entry(at), detail));
         };
-        let old = stored(entry);
-        if let Some(id) = entry.id {
+        let old = stored(wish);
+        if let Some(id) = wish.id {
             if old.is_none() || kept.contains(&id) {
                 refuse("The event has no such reminder, or it is named twice.");
                 continue;
             }
             kept.push(id);
         }
-        let Some(minutes) = entry.minutes_before_start else {
+        if times[at].1 && too_late(times[at].0, start, new) {
+            refuse(TOO_LATE);
+            continue;
+        }
+        let Some(minutes) = wish.minutes_before_start else {
             if old.is_none() {
                 refuse("Say how many minutes before the start.");
             }

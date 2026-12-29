@@ -7,15 +7,17 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::extract::FromRequestParts as _;
 use serde_json::{Value, json};
 use stube_db::instance_settings::InstanceSettingsStore;
 use stube_db::testing::TestDb;
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+use stube_sdk::db::sqlx;
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::{
-    AccountId, BoxFuture, CompiledInstanceSettings, HouseholdId, InstanceSettingsSchema, Jti,
-    Manifest, ModuleCtx, Principal, PrincipalKind, Problem,
+    AccountId, BoxFuture, CompiledInstanceSettings, ETag, HouseholdId, IfMatch, InstanceAuditEntry,
+    InstanceSettingsSchema, Jti, Manifest, ModuleCtx, Principal, PrincipalKind, Problem,
 };
 
 /// Who cannot sign or unseal anything; instance settings never do.
@@ -366,4 +368,181 @@ async fn concurrent_patches_keep_every_writer() {
     for index in 0..8 {
         assert_eq!(document["mounts"][format!("m{index}")], json!(["*"]));
     }
+}
+
+/// `put` replaces the whole document, so it must not fall between the read and the write of
+/// a `patch`.
+#[tokio::test]
+async fn put_waits_for_another_writer_of_the_document() {
+    let fixture = Fixture::new().await;
+    let mut writer = fixture.db.instance_tx().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('core.module_instance_settings:notes'))")
+        .execute(writer.conn())
+        .await
+        .unwrap();
+    let document = json!({"limit": 6});
+    let mut put = std::pin::pin!(fixture.store.put(
+        &fixture.db,
+        "notes",
+        &document,
+        AccountId::new()
+    ));
+
+    let blocked = async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+              WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted)",
+        )
+        .fetch_one(writer.conn())
+        .await
+        .unwrap()
+        {}
+    };
+    tokio::select! {
+        done = &mut put => panic!("put did not wait: {done:?}"),
+        () = blocked => {}
+    }
+    writer.commit().await.unwrap();
+
+    assert_eq!(put.await.unwrap()["limit"], 6);
+}
+
+/// The `If-Match` header `value`, or none.
+async fn if_match(value: Option<&ETag>) -> IfMatch {
+    let mut request = axum::http::Request::new(());
+    if let Some(value) = value {
+        request
+            .headers_mut()
+            .insert(axum::http::header::IF_MATCH, value.header_value());
+    }
+    let (mut parts, ()) = request.into_parts();
+    let Ok(if_match) = IfMatch::from_request_parts(&mut parts, &()).await;
+    if_match
+}
+
+fn entry(object_id: &str) -> InstanceAuditEntry {
+    InstanceAuditEntry::new("limit.set", object_id, &json!({"by": "a test"})).unwrap()
+}
+
+impl Fixture {
+    /// The object of each audit entry, newest first.
+    async fn audited(&self) -> Vec<String> {
+        stube_db::instance_audit::list(&self.db, None, 100)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.object_id)
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_change_based_on_an_old_version_is_refused() {
+    let fixture = Fixture::new().await;
+    let notes = fixture.ctx("notes");
+    let settings = notes.instance_settings().unwrap();
+    let admin = instance_admin();
+    let read = if_match(Some(&settings.current().await.unwrap().version)).await;
+
+    let first = settings
+        .change(&admin, &json!({"limit": 6}), &read, &entry("first"))
+        .await
+        .unwrap();
+    let late = settings
+        .change(&admin, &json!({"limit": 7}), &read, &entry("late"))
+        .await
+        .unwrap_err();
+
+    assert_eq!(late.type_uri(), "urn:stube:problem:precondition-failed");
+    assert_eq!(first, settings.current().await.unwrap());
+    assert_eq!(first.value["limit"], 6);
+    assert_eq!(fixture.audited().await, ["first"]);
+
+    // The version a change answers with is good for the next one, and none is needed.
+    let next = if_match(Some(&first.version)).await;
+    settings
+        .change(&admin, &json!({"limit": 7}), &next, &entry("next"))
+        .await
+        .unwrap();
+    settings
+        .change(
+            &admin,
+            &json!({"limit": 8}),
+            &if_match(None).await,
+            &entry("any"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fixture.audited().await, ["any", "next", "first"]);
+}
+
+#[tokio::test]
+async fn a_change_back_to_the_default_answers_with_a_version_good_for_the_next() {
+    let fixture = Fixture::new().await;
+    let notes = fixture.ctx("notes");
+    let settings = notes.instance_settings().unwrap();
+    let admin = instance_admin();
+    let any = if_match(None).await;
+    settings
+        .change(&admin, &json!({"greeting": "hello"}), &any, &entry("set"))
+        .await
+        .unwrap();
+
+    let reset = settings
+        .change(&admin, &json!({"greeting": null}), &any, &entry("reset"))
+        .await
+        .unwrap();
+
+    assert_eq!(reset.value["greeting"], "hi");
+    let next = if_match(Some(&reset.version)).await;
+    settings
+        .change(&admin, &json!({"limit": 7}), &next, &entry("next"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_change_that_fails_leaves_no_audit_entry() {
+    let fixture = Fixture::new().await;
+    let notes = fixture.ctx("notes");
+    let settings = notes.instance_settings().unwrap();
+    let any = if_match(None).await;
+
+    let invalid = settings
+        .change(
+            &instance_admin(),
+            &json!({"limit": "lots"}),
+            &any,
+            &entry("x"),
+        )
+        .await
+        .unwrap_err();
+    let denied = settings
+        .change(&member(), &json!({"limit": 6}), &any, &entry("x"))
+        .await
+        .unwrap_err();
+
+    assert_eq!(invalid.type_uri(), "urn:stube:problem:validation");
+    assert_eq!(denied.type_uri(), "urn:stube:problem:forbidden");
+    assert_eq!(settings.current().await.unwrap().value["limit"], 5);
+    assert_eq!(fixture.audited().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_module_learns_that_the_database_was_restored() {
+    let fixture = Fixture::new().await;
+    let notes = fixture.ctx("notes");
+    let settings = notes.instance_settings().unwrap();
+    assert_eq!(settings.last_restore().await.unwrap(), None);
+
+    let restore = async || {
+        let mut tx = fixture.db.instance_tx().await.unwrap();
+        stube_db::restores::record(tx.conn(), "2026-01-02T03:04:05Z")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        settings.last_restore().await.unwrap().unwrap()
+    };
+    let first = restore().await;
+    assert_ne!(restore().await, first);
 }

@@ -2,10 +2,15 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
   import { untrack } from "svelte";
-  import { asProblem, call, explain, RetryKey, sectionSignal } from "../api.ts";
+  import {
+    apiClient,
+    asProblem,
+    explain,
+    RetryKey,
+    sectionSignal,
+  } from "../api.ts";
   import Export from "../Export.svelte";
   import Loaded from "../Loaded.svelte";
-  import type { Household } from "./api.ts";
   import { adminTexts } from "../texts/admin/index.ts";
 
   const t = adminTexts();
@@ -25,7 +30,7 @@
   const signal = untrack(() => sectionSignal(ctx.signal));
 
   async function load(): Promise<void> {
-    const { data } = await call<Household>(ctx.api, "GET", "/household", {
+    const { data } = await apiClient(ctx.api).GET("/api/v1/household", {
       signal,
     });
     name = data.name;
@@ -36,8 +41,8 @@
     busy = true;
     refusal = null;
     try {
-      await call(ctx.api, "DELETE", "/household", {
-        idempotencyKey: deletion.for(null),
+      await apiClient(ctx.api).DELETE("/api/v1/household", {
+        params: { header: { "Idempotency-Key": deletion.for(null) } },
         signal,
       });
       deletion.settle();

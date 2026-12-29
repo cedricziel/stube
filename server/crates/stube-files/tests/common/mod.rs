@@ -39,6 +39,7 @@ use stube_sdk::{
     ByteStream, Capability, Content, ContentRead, CoreProblem, GlobalId, Grant, HouseholdId,
     Manifest, Module, Principal, Problem, PutReceipt, StorageSpace,
 };
+use stube_testkit::documented::{Documented, Exchange};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -239,6 +240,24 @@ pub fn context_with_section(
     )
 }
 
+/// [`context_with_section`] with the instance settings `instance`.
+#[must_use]
+pub fn context_with_instance_settings(
+    db: &Db,
+    section: serde_json::Value,
+    instance: Arc<dyn stube_sdk::InstanceSettings>,
+) -> ModuleCtx {
+    build_context(
+        db,
+        Arc::new(FakeBlobs::default()),
+        section,
+        Arc::new(FixedSettings::default()),
+        Arc::new(FakeJobs::default()),
+        Arc::new(FakeThumbnails::default()),
+        instance,
+    )
+}
+
 /// [`context_with_section`] with the settings and jobs services a job reads.
 #[must_use]
 pub fn context_with_services(
@@ -255,6 +274,7 @@ pub fn context_with_services(
         settings,
         jobs,
         Arc::new(FakeThumbnails::default()),
+        Arc::new(MemoryInstanceSettings::default()),
     )
 }
 
@@ -272,6 +292,7 @@ pub fn context_with_thumbnails(
         Arc::new(FixedSettings::default()),
         Arc::new(FakeJobs::default()),
         thumbnails,
+        Arc::new(MemoryInstanceSettings::default()),
     )
 }
 
@@ -282,6 +303,7 @@ fn build_context(
     settings: Arc<dyn Settings>,
     jobs: Arc<dyn Jobs>,
     thumbnails: Arc<dyn Thumbnails>,
+    instance: Arc<dyn stube_sdk::InstanceSettings>,
 ) -> ModuleCtx {
     let events = Arc::new(RecordedEvents::default());
     let manifest: Manifest = stube_files::Files::default().manifest();
@@ -320,7 +342,8 @@ fn build_context(
         sealer(),
         Arc::new(AuthzEpoch::new(authz)),
     )))
-    .instance_settings(Arc::new(MemoryInstanceSettings::default()))
+    .instance_settings(instance)
+    .server_folders(Arc::new(ServerFolder))
     .sealer(Arc::new(PlainSealer))
     .household_modules(Arc::new(AllModules))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
@@ -377,6 +400,7 @@ pub fn context_with_recorders(
         Arc::new(AuthzEpoch::new(authz)),
     )))
     .instance_settings(Arc::new(MemoryInstanceSettings::default()))
+    .server_folders(Arc::new(ServerFolder))
     .sealer(Arc::new(PlainSealer))
     .household_modules(Arc::new(AllModules))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
@@ -593,6 +617,10 @@ impl Jobs for RecordedJobs {
 pub struct MemoryInstanceSettings {
     compiled: stube_sdk::CompiledInstanceSettings,
     value: std::sync::Mutex<serde_json::Value>,
+    /// The newest restore of the database.
+    pub restore: std::sync::Mutex<Option<String>>,
+    /// What changes left in the audit log.
+    pub audit: std::sync::Mutex<Vec<stube_sdk::InstanceAuditEntry>>,
 }
 
 impl Default for MemoryInstanceSettings {
@@ -604,6 +632,8 @@ impl Default for MemoryInstanceSettings {
             )
             .unwrap(),
             value: std::sync::Mutex::new(serde_json::Value::Null),
+            restore: std::sync::Mutex::default(),
+            audit: std::sync::Mutex::default(),
         }
     }
 }
@@ -668,6 +698,29 @@ impl stube_sdk::InstanceSettings for MemoryInstanceSettings {
             *self.value.lock().unwrap() = document.clone();
             Ok(document)
         })
+    }
+
+    fn current(&self) -> BoxFuture<'_, Result<stube_sdk::InstanceDocument, Problem>> {
+        Box::pin(async move { Ok(stube_sdk::InstanceDocument::new(self.get().await?)) })
+    }
+
+    fn change<'a>(
+        &'a self,
+        principal: &'a Principal,
+        patch: &'a serde_json::Value,
+        if_match: &'a stube_sdk::IfMatch,
+        entry: &'a stube_sdk::InstanceAuditEntry,
+    ) -> BoxFuture<'a, Result<stube_sdk::InstanceDocument, Problem>> {
+        Box::pin(async move {
+            if_match.check(&self.current().await?.version)?;
+            let stored = self.patch(principal, patch).await?;
+            self.audit.lock().unwrap().push(entry.clone());
+            Ok(stube_sdk::InstanceDocument::new(stored))
+        })
+    }
+
+    fn last_restore(&self) -> BoxFuture<'_, Result<Option<String>, Problem>> {
+        Box::pin(async { Ok(self.restore.lock().unwrap().clone()) })
     }
 }
 
@@ -1435,7 +1488,7 @@ pub async fn call_with(
     use tower::ServiceExt as _;
 
     let mut request = http::Request::builder()
-        .method(method)
+        .method(method.clone())
         .uri(path)
         .header(http::header::AUTHORIZATION, format!("Bearer {token}"));
     if let Some(key) = key {
@@ -1444,12 +1497,10 @@ pub async fn call_with(
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    let body = body.map_or_else(axum::body::Body::empty, |b| {
-        axum::body::Body::from(b.to_owned())
-    });
+    let sent = body.unwrap_or_default().to_owned();
     let request = request
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(body)
+        .body(axum::body::Body::from(sent.clone()))
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
     let status = response.status();
@@ -1463,7 +1514,34 @@ pub async fn call_with(
         serde_json::from_slice(&bytes)
             .unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into()))
     };
+    if let Some(path) = path.strip_prefix("/api/files/v1") {
+        documented().check(Exchange {
+            method: &method,
+            path,
+            request: &serde_json::from_str(&sent).unwrap_or_default(),
+            status,
+            headers: &headers,
+            answer: if value.is_string() {
+                &serde_json::Value::Null
+            } else {
+                &value
+            },
+        });
+    }
     (status, headers, value)
+}
+
+/// What the API document says about the Files routes.
+fn documented() -> &'static Documented {
+    static DOCUMENTED: OnceLock<Documented> = OnceLock::new();
+    DOCUMENTED.get_or_init(|| {
+        Documented::new(
+            contributions()
+                .get::<stube_sdk::RouteSpec>()
+                .filter(|(module, _)| *module == stube_files::MODULE_ID)
+                .map(|(_, route)| route),
+        )
+    })
 }
 
 /// A managed file `name` below `parent`; its blob hash is 32 zero bytes.
@@ -1823,4 +1901,17 @@ pub fn capture() -> (Log, tracing::subscriber::DefaultGuard) {
         .finish();
     let guard = tracing::subscriber::set_default(subscriber);
     (log, guard)
+}
+
+/// The name of a folder that [`ServerFolder`] calls the server's own.
+pub const SERVER_FOLDER: &str = "servers-own";
+
+/// Calls a folder the server's own when it holds an entry [`SERVER_FOLDER`].
+#[derive(Debug)]
+pub struct ServerFolder;
+
+impl stube_sdk::ServerFolders for ServerFolder {
+    fn overlap(&self, folder: &std::fs::File) -> bool {
+        rustix::fs::statat(folder, SERVER_FOLDER, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok()
+    }
 }

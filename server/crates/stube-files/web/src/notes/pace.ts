@@ -4,7 +4,7 @@
 export const PAUSE_MS = 5000;
 /** Somebody who never pauses is saved this often. */
 export const LONGEST_MS = 30_000;
-/** The first new try after a save that got no answer. Each further one waits twice as long. */
+/** The first new try after a save that got no answer or no space. Each further one waits twice as long. */
 const RETRY_MS = 5000;
 
 export class Pace {
@@ -24,7 +24,7 @@ export class Pace {
     this.#in(Math.max(0, Math.min(PAUSE_MS, this.#since + LONGEST_MS - now)));
   }
 
-  /** No answer came: tries again by itself. */
+  /** No answer came, or there was no space: tries again by itself. */
   again(): void {
     this.#in(Math.min(RETRY_MS * 2 ** this.#tries, LONGEST_MS));
     this.#tries += 1;

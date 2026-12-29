@@ -161,7 +161,7 @@ async function noteDetails(
       ...SPACES,
       ...folder(node(HOME, ""), []),
       ...folder(node(FAMILY, "Family"), [file]),
-      "GET /api/v1/household/members?limit=200": {
+      "GET /api/v1/household/members": {
         items: [
           {
             id: `stube:core:account:${ADA}`,

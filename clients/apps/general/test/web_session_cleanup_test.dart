@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
+import 'package:general/texts/en.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -105,15 +106,21 @@ void main() {
     test(
       'the_notice_names_a_pending_clear_and_keeps_any_other_notice',
       () async {
-        expect(cleanup.withNotice(null), isNull);
-        expect(cleanup.withNotice('Sign in again.'), 'Sign in again.');
+        expect(cleanup.withNotice(null, const EnglishHubTexts()), isNull);
+        expect(
+          cleanup.withNotice('Sign in again.', const EnglishHubTexts()),
+          'Sign in again.',
+        );
 
         cookies.failures = 2;
         await cleanup.clear();
 
-        expect(cleanup.withNotice(null), contains("couldn't be removed"));
         expect(
-          cleanup.withNotice('Sign in again.'),
+          cleanup.withNotice(null, const EnglishHubTexts()),
+          contains("couldn't be removed"),
+        );
+        expect(
+          cleanup.withNotice('Sign in again.', const EnglishHubTexts()),
           startsWith('Sign in again. '),
         );
       },

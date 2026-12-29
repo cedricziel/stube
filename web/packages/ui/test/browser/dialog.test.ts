@@ -123,6 +123,7 @@ describe("Dialog", () => {
         height: 700,
         offsetTop: 0,
         scale: 1,
+        width: 390,
       });
       const real = window.visualViewport;
       const show = (height: number, offsetTop: number): void => {
@@ -161,10 +162,10 @@ describe("Dialog", () => {
           );
         }
         // Somebody who looks closer moves the window on purpose.
-        Object.assign(seen, { scale: 2 });
+        Object.assign(seen, { scale: 2, width: 195 });
         show(200, 0);
         expect(last.getBoundingClientRect().bottom).toBeGreaterThan(200);
-        Object.assign(seen, { scale: 1 });
+        Object.assign(seen, { scale: 1, width: 390 });
         show(700, 0);
         await expect
           .poll(() => dialog.getBoundingClientRect().top)
@@ -183,6 +184,7 @@ describe("Dialog", () => {
       height: 338,
       offsetTop: 0,
       scale: 1,
+      width: 750,
     });
     const real = window.visualViewport;
     Object.defineProperty(window, "visualViewport", {

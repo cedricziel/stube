@@ -1,7 +1,7 @@
 // Notifications (change notifications-and-outbound, design D13). The calling module is
 // implicit in the host call context: it may send only kinds with its own prefix, which it
 // declares as `notification-kind` contributions. The household transaction is implicit too.
-package stube:core@1.37.0;
+package stube:core@1.41.0;
 
 interface notify-types {
   // Plain text. `title` and `body` name no object and no person. `recipient` and `actor`

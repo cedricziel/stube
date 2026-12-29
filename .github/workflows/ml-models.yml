@@ -1,0 +1,31 @@
+# The photo worker with its published default model, compared with vectors of the upstream
+# library (`server/crates/stube-ml/tests/golden.rs`). It downloads 610 MiB of model files, so
+# only a change to the worker or to Cargo.lock runs it, through ci.yml, and once a week main does.
+name: ml-models
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  golden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MODELS: ${{ github.workspace }}/ml-models
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # Nothing is cached: 750 MB for a job that runs this seldom would push out what the other
+      # jobs store. The command checks the size and SHA-256 of every file.
+      - run: STUBE_ML_MODELS=clip-xlmr-b32@1 STUBE_ML_MODEL_DIR="$MODELS" cargo run --locked -p stube-ml -- fetch-models
+      - run: STUBE_ML_MODELS_DIR="$MODELS" cargo test --locked -p stube-ml --test golden -- --ignored

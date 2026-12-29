@@ -1,5 +1,6 @@
 //! The node shape the REST routes return (files design D7, `files-tree` spec).
 
+use stube_sdk::openapi::ToSchema;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::serde::rfc3339;
 use uuid::Uuid;
@@ -7,60 +8,76 @@ use uuid::Uuid;
 use crate::tree::{Kind, global_id};
 
 /// One folder or file as `/api/files/v1` returns it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ToSchema)]
+#[schema(as = FilesNode)]
 pub struct NodeItem {
     /// The node's global ID.
     pub id: String,
     /// `folder` or `file`.
+    #[schema(value_type = String)]
     pub kind: &'static str,
     /// The space the node belongs to.
+    #[schema(value_type = String, format = "uuid")]
     pub space: Uuid,
     /// The parent folder's global ID; `null` when it is invisible or the node is a root.
+    #[schema(required)]
     pub parent: Option<String>,
     /// The name.
     pub name: String,
     /// The size in bytes; `null` for folders.
+    #[schema(required)]
     pub size: Option<i64>,
     /// The media type, when known.
+    #[schema(required)]
     pub media_type: Option<String>,
     /// When the row was created.
     #[serde(with = "rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
     /// When the row last changed.
     #[serde(with = "rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
     pub modified_at: OffsetDateTime,
     /// The account of the last change.
+    #[schema(required, value_type = Option<String>, format = "uuid")]
     pub modified_by: Option<Uuid>,
     /// The row version (metadata `ETag`).
     pub version: i64,
     /// The content version (content `ETag`).
     pub content_version: i64,
     /// `managed` or `external`.
+    #[schema(value_type = String)]
     pub origin: &'static str,
     /// The BLAKE3 hash in hex; `null` for external files.
+    #[schema(required)]
     pub blake3: Option<String>,
     /// Whether the bytes are readable now (an unavailable mount is not).
     pub available: bool,
     /// What a folder holds; only a folder listing sets it.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub child_count: Option<ChildCount>,
     /// Whether the words on a scan were read; only a listing and `POST /nodes/stat` set it.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub scan_text: Option<crate::scan_text::Reading>,
     /// Supplier, date and amount, when a person wrote them; only a listing and
     /// `POST /nodes/stat` set it, and never for a share link.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub paperwork: Option<crate::paperwork::Paperwork>,
 }
 
-/// The live entries of a folder, each number stopping at [`ChildCount::CAP`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+/// The live entries of a folder, each number stopping at 1000.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, ToSchema)]
+#[schema(as = FilesChildCount)]
 pub struct ChildCount {
     /// Entries whose name does not start with a dot.
     pub shown: u32,
     /// Entries whose name starts with a dot. Left out once `shown` is at the cap: the total
     /// is "that many or more" whatever they add, and counting them reads the whole folder.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub hidden: Option<u32>,
 }
 

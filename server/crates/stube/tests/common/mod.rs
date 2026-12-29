@@ -53,8 +53,8 @@ pub(crate) fn spawn(listen: &str, database_url: Option<&str>, connect_timeout: &
 
 /// Kills the server and removes its data directory when dropped.
 pub(crate) struct Killed {
-    child: Child,
-    _data_dir: TempDir,
+    pub(crate) child: Child,
+    pub(crate) _data_dir: TempDir,
 }
 
 impl Killed {

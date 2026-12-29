@@ -460,6 +460,38 @@ describe("the screens the guides show", () => {
     await save(page, "files/add-paperwork-phone.png");
   });
 
+  it("paper-letters.md: the paperwork of a year on a phone", async () => {
+    const page = await open([], { ...PHONE, height: 700 });
+    const bills = [
+      ["Electricity November.pdf", "Stadtwerke", "2026-11-03", 8420],
+      ["Dentist.pdf", "Dr. Example", "2026-06-30", 14600],
+      ["Water bill 2026.pdf", "Waterworks", "2026-02-14", 23310],
+    ].map(([name, supplier, document_date, amount_minor], n) => ({
+      id: `stube:files:file:0190aa00-0000-7000-8000-00000000090${String(n)}`,
+      kind: "file",
+      name,
+      version: 1,
+      paperwork: { supplier, document_date, amount_minor, currency: "EUR" },
+    }));
+    await page.route("**/api/v1/search?*", (route) =>
+      route.fulfill({
+        json: {
+          items: bills.map(({ id }) => ({ id })),
+          facets: [{ key: "paperwork_year", values: [{ value: "2026", count: 3 }] }],
+          facets_exact: true,
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.route("**/api/files/v1/nodes/stat", (route) => route.fulfill({ json: { items: bills, not_found: [] } }));
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Paperwork", exact: true }).click();
+    await page.getByRole("combobox", { name: "Year" }).click();
+    await page.getByRole("option", { name: "2026" }).click();
+    await page.getByText("€233.10").filter({ visible: true }).waitFor();
+    await save(page, "files/paperwork-list-phone.png");
+  });
+
   it("offline-directions.md: the note editor", async () => {
     const page = await open([TRIP.name]);
     await option(page, NOTE.name).click();

@@ -1,17 +1,19 @@
 //! Renaming a note together with the links that lead to it (notes-app D6), in one
 //! transaction: either the note and its links have the new name, or nothing changed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Extension, Json};
-use http::Method;
+use bytes::Bytes;
+use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stube_sdk::authz::ObjectRef;
+use stube_sdk::blobs::{BATCH_BYTES, BATCH_COUNT};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::mcp::{
@@ -35,13 +37,16 @@ use crate::note_index::{self, Stored};
 use crate::note_links::{Target, place, resolve, sources, targets, viewable};
 use crate::note_marks::{self, Link};
 use crate::notebooks::{answer, member};
+use crate::resolvers::by_others;
 use crate::scan::problem_response;
 use crate::tree::{Chain, Kind, OnConflict, global_id};
 
 const PATH: &str = "/files/{id}/note-rename";
 
-/// The most notes whose links one rename changes. The rest stays as it is and is counted.
-const LIMIT: usize = 500;
+/// The most notes whose links one rename changes. With more it is refused: whoever saves one of
+/// these notes meanwhile waits for the rename. On a slow disk that is about 5 seconds for 200
+/// notes and 10 for 500, as long as an app waits for an answer.
+const LIMIT: usize = 200;
 /// The most bytes of text one rename reads and writes.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// The notes read first, so that a link saved a moment ago is known.
@@ -61,6 +66,15 @@ pub struct RenameNote {
     /// Only answer how many notes would change.
     #[serde(default)]
     pub dry_run: bool,
+    /// Whether the links to the note get the new name too. With `false` only the note is
+    /// renamed, however many notes link to it.
+    #[serde(default = "yes")]
+    #[schema(default = true)]
+    pub change_links: bool,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 /// What a rename did, or would do.
@@ -75,20 +89,42 @@ pub struct RenamedNote {
     /// How many notes keep a link to the old name: the caller may not change them, somebody
     /// saved them meanwhile, or there were too many for one request.
     pub not_changed: usize,
-    /// Whether links to the note were looked for. `false` when the caller may not view the
-    /// whole notebook, or the note is in none; the two are not told apart.
+    /// Whether links to the note were looked for. `false` when the caller did not want them
+    /// changed or may not view the whole notebook, or the note is in none; the last two are
+    /// not told apart.
     pub links_checked: bool,
+    /// Whether more notes link here than one rename can change. Only `dry_run` says so, with
+    /// their number in `not_changed`: the rename itself is refused unless `change_links` is
+    /// `false`.
+    pub too_many_links: bool,
 }
 
 fn missing() -> Problem {
     Problem::core(CoreProblem::NotFound)
 }
 
+/// `409 files:too-many-links`: nothing was changed.
+fn too_many(notes: usize) -> Problem {
+    Problem::module(
+        "files",
+        "too-many-links",
+        StatusCode::CONFLICT,
+        "Too many notes link to this note",
+    )
+    .with_detail(format!(
+        "{notes} notes link to this note, and one rename can change at most {LIMIT}. \
+         Nothing was renamed. You can rename only the note. Links to the old name then stop \
+         working."
+    ))
+    .with_extension("notes", notes)
+    .with_extension("limit", LIMIT)
+}
+
 /// The new text of a note that links to the renamed one.
 struct Change {
     id: Uuid,
     version: i64,
-    text: String,
+    text: Bytes,
 }
 
 /// What a rename has to do.
@@ -98,6 +134,7 @@ struct Plan {
     changes: Vec<Change>,
     not_changed: usize,
     links_checked: bool,
+    too_many: bool,
 }
 
 /// The new file name, with the ending of `old`.
@@ -200,22 +237,43 @@ async fn renamable(
     Ok((chain, name))
 }
 
+/// Those of `notes` the caller may edit, in one order for everybody, so that two renames never
+/// wait for each other.
+async fn editable(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    notes: impl Iterator<Item = &Uuid>,
+) -> Result<Vec<Uuid>, Problem> {
+    let objects = notes
+        .map(|id| ObjectRef::new(Kind::File.type_name(), *id))
+        .collect();
+    let may = crate::note_links::allowed(ctx, tx, principal, "edit", objects).await?;
+    let mut ids: Vec<Uuid> = may.into_iter().map(|object| object.id).collect();
+    ids.sort_unstable();
+    Ok(ids)
+}
+
 /// Finds the links that mean the note now, and what they become.
 async fn plan(
     ctx: &ModuleCtx,
     scope: &TxScope,
     principal: &Principal,
     id: Uuid,
-    wanted: &str,
+    request: &RenameNote,
 ) -> Result<Plan, Problem> {
     let mut tx = ctx.begin(scope).await?;
-    let (chain, name) = renamable(ctx, &mut tx, principal, id, wanted).await?;
+    let (chain, name) = renamable(ctx, &mut tx, principal, id, &request.name).await?;
     let mut plan = Plan {
         name: name.as_str().to_owned(),
         changes: Vec::new(),
         not_changed: 0,
         links_checked: false,
+        too_many: false,
     };
+    if !request.change_links {
+        return Ok(plan);
+    }
     let old_key = note_marks::key(&chain.node().name);
     let new = note_marks::stem(name.as_str());
     let new_key = note_marks::key(name.as_str());
@@ -246,16 +304,16 @@ async fn plan(
         .filter(|source| resolve(&now, &source.text, source.folder) == Some(id))
         .map(|source| (source.id, source.folder))
         .collect();
-    let objects: Vec<ObjectRef> = from
-        .keys()
-        .map(|id| ObjectRef::new(Kind::File.type_name(), *id))
-        .collect();
-    let may = crate::note_links::allowed(ctx, &mut tx, principal, "edit", objects).await?;
-    let may: HashSet<Uuid> = may.into_iter().map(|object| object.id).collect();
-    let mut ids: Vec<Uuid> = may.iter().copied().collect();
-    // One order for everybody, so that two renames never wait for each other.
-    ids.sort_unstable();
-    let mut notes: Vec<Stored> = sqlx::query_as(
+    let ids = editable(ctx, &mut tx, principal, from.keys()).await?;
+    if ids.len() > LIMIT {
+        if !request.dry_run {
+            return Err(too_many(from.len()));
+        }
+        plan.not_changed = from.len();
+        plan.too_many = true;
+        return Ok(plan);
+    }
+    let notes: Vec<Stored> = sqlx::query_as(
         "SELECT id, content_version, blob_hash, size FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = ANY($1) \
            AND blob_hash IS NOT NULL ORDER BY id",
@@ -265,7 +323,6 @@ async fn plan(
     .await
     .map_err(|e| Problem::internal(&e))?;
     tx.commit().await?;
-    notes.truncate(LIMIT);
     plan.not_changed = from.len() - notes.len();
     let mut bytes = 0;
     for stored in notes {
@@ -292,7 +349,7 @@ async fn plan(
                 plan.changes.push(Change {
                     id: stored.id,
                     version: stored.content_version,
-                    text,
+                    text: text.into(),
                 });
             }
             None => plan.not_changed += 1,
@@ -339,17 +396,18 @@ async fn rename(
     renamable(ctx, &mut tx, principal, id, &request.name).await?;
     tx.commit().await?;
     for _ in 0..FRESH_RUNS {
-        if !note_index::run(ctx, &scope, FRESH).await? {
+        if !request.change_links || !note_index::run(ctx, &scope, FRESH).await? {
             break;
         }
     }
-    let plan = plan(ctx, &scope, principal, id, &request.name).await?;
+    let plan = plan(ctx, &scope, principal, id, request).await?;
     let answer = RenamedNote {
         id: global_id(Kind::File, id),
         name: plan.name,
         changed: plan.changes.len(),
         not_changed: plan.not_changed,
         links_checked: plan.links_checked,
+        too_many_links: plan.too_many,
     };
     if request.dry_run {
         let mut tx = ctx.begin(&scope).await?;
@@ -358,23 +416,46 @@ async fn rename(
         return Ok(answer);
     }
     let mut stored = Vec::with_capacity(plan.changes.len());
-    for change in plan.changes {
-        let body = futures_util::stream::iter([Ok(change.text.into())]);
-        let blob = ctx
-            .blobs()
-            .map_err(|e| Problem::internal(&e))?
-            .put(&scope, Box::pin(body), None, None)
-            .await
-            .map_err(Problem::from)?;
-        stored.push((change.id, change.version, blob));
+    for group in groups(plan.changes) {
+        let texts = group.iter().map(|change| change.text.clone()).collect();
+        let blobs = ctx.blobs().map_err(|e| Problem::internal(&e))?;
+        // One refused, as when the storage is full, ends the rename before it changed anything.
+        // What was stored by then has no owner, and the clean-up of blobs removes it.
+        let kept = blobs.put_all(&scope, texts, None).await?;
+        stored.extend(
+            group
+                .iter()
+                .zip(kept)
+                .map(|(change, blob)| (change.id, change.version, blob)),
+        );
     }
     write(ctx, &scope, principal, id, answer, &stored, keep).await
+}
+
+/// `changes` in their order, in parts that [`stube_sdk::Blobs::put_all`] takes at once.
+fn groups(changes: Vec<Change>) -> Vec<Vec<Change>> {
+    let mut groups: Vec<Vec<Change>> = Vec::new();
+    let mut bytes = 0;
+    for change in changes {
+        let size = change.text.len() as u64;
+        match groups.last_mut() {
+            Some(group) if group.len() < BATCH_COUNT && bytes + size <= BATCH_BYTES => {
+                group.push(change);
+                bytes += size;
+            }
+            _ => {
+                groups.push(vec![change]);
+                bytes = size;
+            }
+        }
+    }
+    groups
 }
 
 /// Renames the file and saves the notes. One that has another version by now stays as it is.
 ///
 /// The locks are taken in the order of every other write, or two of them wait for each other:
-/// the folders, the notes, the storage counters, and the list of changes last.
+/// the folders, the notes, their contents, the storage counters, and the list of changes last.
 async fn write(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -395,6 +476,8 @@ async fn write(
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
+    let texts = notes.iter().map(|(.., (meta, _))| meta.hash);
+    crate::history::lock_for_save(ctx, &mut tx, &ids, texts).await?;
     let mut saved_notes = Vec::with_capacity(notes.len());
     for (note, version, (meta, receipt)) in notes {
         let saved =
@@ -443,7 +526,7 @@ async fn route(
     Path(id): Path<Uuid>,
     completion: Option<Extension<IdempotencyCompletion>>,
     replay: Option<Extension<StoredResponse>>,
-    body: axum::body::Bytes,
+    body: Bytes,
 ) -> Result<Response, Problem> {
     let request: RenameNote = serde_json::from_slice(&body)
         .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
@@ -471,8 +554,10 @@ pub(crate) fn spec() -> RouteSpec {
             "Renames a note and, when the caller may view its whole notebook, puts the new name \
              into the `[[links]]` that lead to it, in every note there the caller may edit. Each \
              of those notes keeps its earlier version. Notes with a link that stay as they are \
-             are counted. Otherwise only the note is renamed and `links_checked` is false. \
-             `dry_run` only counts.",
+             are counted. Otherwise, or with `change_links` false, only the note is renamed and \
+             `links_checked` is false. When more than 200 notes would change, nothing is renamed \
+             and the answer is `files:too-many-links` with their number in `notes`. `dry_run` \
+             only counts, and says so in `too_many_links`.",
         ))
         .request_body(Some(
             RequestBody::builder()
@@ -486,7 +571,12 @@ pub(crate) fn spec() -> RouteSpec {
         .response("200", answer("What was renamed", "RenamedNote"))
         .response("403", problem_response("The caller may only view the note"))
         .response("404", problem_response("No such note"))
-        .response("409", problem_response("The name is taken"))
+        .response(
+            "409",
+            problem_response(
+                "The name is taken, or too many notes link to this one (`files:too-many-links`)",
+            ),
+        )
         .build();
     RouteSpec::new(1, Method::POST, PATH, post(route), operation)
         .with_components(components)
@@ -501,13 +591,14 @@ pub(crate) fn spec() -> RouteSpec {
 pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "rename_note",
-        "Rename note and links to it",
-        "Renames a note and the [[links]] to it in the notes of its notebook that you may edit. dry_run only counts those notes. When links_checked is false, no links were changed: tell the person.",
+        "Rename note",
+        "Renames a note and the [[links]] to it in the notes of its notebook that you may edit. dry_run only counts those notes. When too_many_links is true, the rename is refused: ask the person whether to rename only the note, with change_links false. Links to the old name then stop working. When links_checked is false, no links were changed: tell the person.",
     )
     .input_schema(json!({"type":"object","required":["id","name"],"additionalProperties":false,
         "properties":{"id":{"type":"string","description":"The note's global file ID"},
         "name":{"type":"string","description":"The new name; .md is added"},
-        "dry_run":{"type":"boolean"}}}))
+        "dry_run":{"type":"boolean"},
+        "change_links":{"type":"boolean","default":true,"description":"false renames only the note"}}}))
     .output_schema(json!(RenamedNote::schema()))
     .extra_scopes(["core:write"])
     .transactional_replay()
@@ -515,6 +606,36 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("POST", PATH)
     .build()
+}
+
+/// What the person is asked to agree to: which of the two renames, then the note's name
+/// when the caller may view it.
+pub(crate) async fn target(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> String {
+    let what = if args["change_links"] == false {
+        "Only this note, links to it stop working"
+    } else {
+        "This note and the links to it in other notes"
+    };
+    match called(ctx, principal, &args["id"]).await {
+        Ok((name, true)) => format!("{what} (added or changed by someone else): {name}"),
+        Ok((name, false)) => format!("{what}: {name}"),
+        Err(_) => what.to_owned(),
+    }
+}
+
+/// The name of the note `id`, and whether somebody else added or last changed it.
+async fn called(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: &Value,
+) -> Result<(String, bool), Problem> {
+    let id = crate::nodes::node_id(id.as_str().unwrap_or_default())?;
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let note = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+    let others = by_others(&mut tx, &scope, &[id]).await?;
+    tx.commit().await?;
+    Ok((note.name, others.contains(&id)))
 }
 
 pub(crate) async fn call(
@@ -548,6 +669,27 @@ mod tests {
         let new = |most| replace(text, most, |_| Some("Shoes".into()));
         assert_eq!(new(23).as_deref(), Some("[[Shoes]] [[Shoes]] end"));
         assert_eq!(new(22), None);
+    }
+
+    #[test]
+    fn the_texts_are_stored_in_parts_that_fit() {
+        let parts = |sizes: &[usize]| -> Vec<Vec<usize>> {
+            let changes = sizes.iter().map(|size| Change {
+                id: Uuid::nil(),
+                version: 1,
+                text: vec![b'a'; *size].into(),
+            });
+            let size = |change: &Change| change.text.len();
+            let groups = groups(changes.collect());
+            groups
+                .iter()
+                .map(|group| group.iter().map(size).collect())
+                .collect()
+        };
+        assert_eq!(parts(&[]), Vec::<Vec<usize>>::new());
+        assert_eq!(parts(&[1; 51]), [vec![1; 50], vec![1]]);
+        let most = usize::try_from(BATCH_BYTES).unwrap();
+        assert_eq!(parts(&[most - 1, 1, 1]), [vec![most - 1, 1], vec![1]]);
     }
 
     #[test]

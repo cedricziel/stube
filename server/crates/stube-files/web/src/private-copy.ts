@@ -1,6 +1,7 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
 import { INSUFFICIENT_STORAGE, noSpaceMessage } from "@stube/upload";
-import { childrenNamed, appendUpload, startUpload, pathId, post, send, type FileNode } from "./api.ts";
+import { childrenNamed, appendUpload, startUpload, pathId, type FileNode } from "./api.ts";
+import { clientOf } from "./client.ts";
 import { hashInWorker } from "./hash.ts";
 import { inspect, manifest, type Preview, type Source } from "./nextcloud.ts";
 
@@ -46,12 +47,14 @@ export async function copyPrivate(
   signal: AbortSignal,
   progress: (index: number) => void,
 ) {
+  const client = clientOf(api);
   async function check(id: string) {
-    const response = await send(api, `/api/files/v1/nodes/${pathId(id)}?private_home_only=true`, {
+    const { data, response } = await client.GET("/api/files/v1/nodes/{id}", {
+      params: { path: { id: pathId(id) }, query: { private_home_only: true } },
       signal,
-      cache: "no-store",
+      init: { cache: "no-store" },
     });
-    const item = (await response.json()) as FileNode;
+    const item = data as FileNode;
     if (response.headers.get("Stube-Private-Home") !== "true" || item.id !== id)
       throw new Error("Unconfirmed access");
     return item;
@@ -60,14 +63,7 @@ export async function copyPrivate(
   const home = trial.home;
   if (manifest(await inspect(preview.root, signal)) !== manifest(preview)) throw new Error("Source changed");
   async function identity() {
-    const response = await send(api, "/api/v1/me/session", {
-      signal,
-      cache: "no-store",
-    });
-    const session = (await response.json()) as {
-      account_id: string;
-      household_id: string;
-    };
+    const { data: session } = await client.GET("/api/v1/me/session", { signal, init: { cache: "no-store" } });
     if (session.account_id !== trial.account || session.household_id !== trial.household)
       throw new Error("Session changed");
   }
@@ -129,22 +125,20 @@ export async function copyPrivate(
         if (elapsed < 0 || elapsed >= 23 * 3600000) throw new Error("Expired retry");
         save();
         const data = { name, parent, private_home_only: true };
-        const response = await post(
-          api,
-          `/api/files/v1/${file ? "files" : "folders"}`,
-          file
-            ? {
+        const params = { header: { "Idempotency-Key": row.key } };
+        const made = file
+          ? await client.POST("/api/files/v1/files", {
+              params,
+              body: {
                 ...data,
-                blob: row.blob,
+                blob: row.blob ?? "",
                 on_conflict: "fail",
                 modified_at: new Date(file.lastModified).toISOString(),
-              }
-            : data,
-          signal,
-          "POST",
-          { "Idempotency-Key": row.key },
-        );
-        const { id } = (await response.json()) as FileNode;
+              },
+              signal,
+            })
+          : await client.POST("/api/files/v1/folders", { params, body: data, signal });
+        const { id } = made.data;
         if (!/^stube:files:(file|folder):[0-9a-f-]{36}$/u.test(id)) throw new Error("Missing identity");
         row.id = id;
         save();

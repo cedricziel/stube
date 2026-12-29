@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, RadioGroup } from "@stube/ui";
-  import { asProblem, call, formMessage } from "../api.ts";
+  import { apiClient, asProblem, formMessage } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { Me } from "./api.ts";
   import type { SettingsContext } from "./appearance.ts";
@@ -23,7 +23,7 @@
     { value: "de-x-formal", label: t.language.formalGerman },
   ];
 
-  let etag: string | null = null;
+  let etag = "";
   let saved = $state<Choice>("device");
   let choice = $state<Choice>("device");
   let problem: ProblemError | null = $state(null);
@@ -37,12 +37,14 @@
 
   function show(me: Me, tag: string | null): void {
     saved = known(me.language);
-    etag = tag;
+    etag = tag ?? "";
   }
 
   async function load(): Promise<Me> {
-    const reply = await call<Me>(ctx.api, "GET", "/me", { signal: ctx.signal });
-    show(reply.data, reply.etag);
+    const reply = await apiClient(ctx.api).GET("/api/v1/me", {
+      signal: ctx.signal,
+    });
+    show(reply.data, reply.response.headers.get("ETag"));
     return reply.data;
   }
 
@@ -53,12 +55,12 @@
     problem = null;
     later = false;
     try {
-      const reply = await call<Me>(ctx.api, "PATCH", "/me", {
+      const reply = await apiClient(ctx.api).PATCH("/api/v1/me", {
+        params: { header: { "If-Match": etag } },
         body: { language: choice === "device" ? null : choice },
-        headers: etag ? { "If-Match": etag } : {},
         signal: ctx.signal,
       });
-      show(reply.data, reply.etag);
+      show(reply.data, reply.response.headers.get("ETag"));
       later = !(await (ctx as SettingsContext).account?.restart());
     } catch (error) {
       problem = asProblem(error);

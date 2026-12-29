@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
-  import { dayPath, type Calendar, type Opened, type Outcome } from "./api.ts";
+  import type { Calendar, Opened, Outcome } from "./api.ts";
+  import { clientOf, local, type Key } from "./client.ts";
   import Confirm from "./Confirm.svelte";
 
   let {
@@ -32,7 +33,6 @@
 </script>
 
 <Confirm
-  {ctx}
   title={one
     ? `Delete “${opened.title}” on ${day}?`
     : `Delete “${opened.title}”?`}
@@ -41,9 +41,14 @@
     : `This deletes the event${opened.repeats ? " with all its days," : ""} ${where}.`}
   action={one ? "Delete this day" : "Delete event"}
   danger
-  path={dayPath(opened)}
-  method="DELETE"
-  etag={opened.etag}
+  ask={(key: Key) =>
+    clientOf(ctx).DELETE("/api/calendar/v1/events/{id}", {
+      params: {
+        path: { id: local(opened.id) },
+        query: opened.recurrence === null ? {} : { recurrence_id: opened.recurrence },
+        header: { ...key, "If-Match": opened.etag },
+      },
+    })}
   unknown="The server did not answer, so it is not known whether it was deleted. Try again: it is deleted only once."
   bind:busy
   done={(result: Outcome, denied?: ProblemError) =>
