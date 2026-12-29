@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { ListView, type Point } from "../../src/index.ts";
+  import { untrack } from "svelte";
+  import {
+    ListView,
+    provideUiTexts,
+    type Point,
+    type UiTexts,
+  } from "../../src/index.ts";
 
   let {
     count = 100,
@@ -12,6 +18,10 @@
     dragSource,
     scrollTop = 0,
     initialActiveKey,
+    more,
+    onmore,
+    onselectall,
+    texts,
   }: {
     count?: number;
     names?: readonly string[];
@@ -23,11 +33,18 @@
     dragSource?: (el: HTMLElement, item: string) => void;
     scrollTop?: number;
     initialActiveKey?: string;
+    more?: "idle" | "loading" | "failed" | undefined;
+    onmore?: () => void;
+    onselectall?: () => void;
+    texts?: UiTexts;
   } = $props();
 
   const items = $derived(
     names ?? Array.from({ length: count }, (_, i) => `File ${String(i + 1)}`),
   );
+  untrack(() => {
+    if (texts) provideUiTexts(texts);
+  });
   let selected: readonly string[] = $state([]);
 </script>
 
@@ -47,6 +64,9 @@
     {dragSource}
     {scrollTop}
     {initialActiveKey}
+    {more}
+    {onmore}
+    {onselectall}
   >
     {#snippet row(item)}<span>{item}</span>{/snippet}
     {#snippet empty()}<p>Nothing here</p>{/snippet}

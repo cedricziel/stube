@@ -1,0 +1,62 @@
+# Spec Delta: files-long-folders (web)
+
+## ADDED Requirements
+
+### Requirement: A long folder opens with its first page
+
+The Files window and the window of a view link SHALL show a folder when its first page has arrived, SHALL request the next page only when the person nears the end of the loaded rows, and SHALL have at most one page request running for a folder. Leaving the folder or changing the sort SHALL cancel it. A page whose rows are all hidden SHALL NOT stop loading.
+
+#### Scenario: Open and do nothing
+
+- **WHEN** a member opens a folder with 20,000 files and does not scroll
+- **THEN** the window makes one listing request and shows its rows
+
+#### Scenario: A page fails
+
+- **WHEN** the next page cannot be loaded
+- **THEN** the loaded rows stay and the end of the list offers **Try again**
+
+### Requirement: The server sorts a long folder
+
+The window SHALL ask the server for a new first page when the sort of a folder of more than one page changes, and SHALL show the list from its top. If that fails, the rows and the shown sort SHALL stay as they were.
+
+#### Scenario: Smallest file
+
+- **WHEN** a member sorts a folder with 1,000 files by size and the smallest is not loaded
+- **THEN** the smallest file is the first row
+
+### Requirement: A refresh reads only what was loaded
+
+After an upload, a new folder or a change by someone else, the window SHALL read at most as many pages as were loaded and keep the scroll position and the selection of items that are still listed.
+
+#### Scenario: Upload into a long folder
+
+- **WHEN** a member has loaded two pages of a long folder and an upload finishes
+- **THEN** the window reads two pages
+
+### Requirement: Going back returns to the place
+
+The window SHALL return to a folder at the scroll position it was left at when that position is within the first 1,000 rows, loading as many pages as it needs for it and at most five.
+
+#### Scenario: Back from another folder
+
+- **WHEN** a member scrolls to row 300 of a long folder, opens a folder or a file and goes back
+- **THEN** row 300 is in view again
+
+### Requirement: A long selection is sent a few at a time
+
+Moving a selection, also to the trash, SHALL send at most four requests at once, SHALL not send an item again while it is on its way, SHALL wait and go on when the server answers that there are too many requests, and SHALL say at the end how many items moved and how many did not.
+
+#### Scenario: Whole folder to the trash
+
+- **WHEN** a member selects all of a folder with 1,000 files and deletes them
+- **THEN** no more than four requests run at a time and the message says that 1,000 items moved to the trash
+
+### Requirement: Select all means the whole folder
+
+**Select all** in a folder that is not fully loaded SHALL load the rest first, show the number of items loaded so far and offer **Cancel**. It SHALL select nothing until every row is loaded.
+
+#### Scenario: Cancelled
+
+- **WHEN** a member cancels while the rest loads
+- **THEN** nothing is selected and the loaded rows stay
