@@ -628,7 +628,7 @@ base class PhotosBackup {
           deviceId,
           itemKey,
           // As saved now: what was just unticked is not wanted.
-          (await readBackupSetup(durable, scope))?.sharedAlbums,
+          (await readBackupSetup(durable, scope))?.coveredShared,
         );
     void requireCurrent() {
       if (_closed || !_isCurrent()) throw const OnboardingSessionChanged();
@@ -911,7 +911,7 @@ base class PhotosBackup {
           since: setup.since,
           includeVideos: setup.policy.includeVideos,
           albums: setup.albums,
-          sharedAlbums: setup.sharedAlbums,
+          sharedAlbums: setup.coveredShared,
         ),
       );
       return _selected = count > 0 ? count : null;
@@ -944,7 +944,7 @@ base class PhotosBackup {
           _source,
           since: setup.since,
           albums: setup.albums,
-          sharedAlbums: setup.sharedAlbums,
+          sharedAlbums: setup.coveredShared,
         ),
         ledger,
         deviceId,
@@ -1022,7 +1022,7 @@ base class PhotosBackup {
             includeVideos: setup.policy.includeVideos,
             since: setup.since,
             albums: setup.albums,
-            sharedAlbums: setup.sharedAlbums,
+            sharedAlbums: setup.coveredShared,
           ),
         );
       } finally {
@@ -1290,7 +1290,7 @@ base class PhotosBackup {
     final started = _openedAt = _clock();
     final source = _source;
     final library = source is ChangeStampSource
-        ? await source.changeStamp({...?setup.albums, ...?setup.sharedAlbums})
+        ? await source.changeStamp({...?setup.albums, ...?setup.coveredShared})
         : null;
     final stamp = library == null ? null : OpenCheck.stampOf(setup, library);
     final check = OpenCheck(_durable);

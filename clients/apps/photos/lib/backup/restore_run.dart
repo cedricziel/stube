@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
@@ -122,9 +123,21 @@ Future<PhoneContents> readPhoneContents(
   if (access != LibraryAccess.full && access != LibraryAccess.limited) {
     throw const LibraryPlatformFailed('NoLibraryAccess');
   }
-  final ticked = sharedAlbums ?? const <String>{};
+  var ticked = sharedAlbums ?? const <String>{};
   final shared = <String>{};
   final unread = <String>{};
+  if (setEquals(ticked, everySharedAlbum)) {
+    try {
+      // Without full access the phone names none, which does not say there are none.
+      if (source is SharedAlbumSource && access != LibraryAccess.full) {
+        throw const LibraryPlatformFailed('SharedAlbumsUnreadable');
+      }
+      ticked = await sharedAlbumIds(source, ticked);
+    } on LibraryPlatformFailed {
+      ticked = const {};
+      unread.addAll(everySharedAlbum);
+    }
+  }
   for (final album in ticked) {
     try {
       shared.addAll(await assetsOfSharedAlbums(source, {album}));
