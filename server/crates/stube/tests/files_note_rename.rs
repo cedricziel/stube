@@ -12,6 +12,7 @@ mod notes;
 mod parity;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use notes::{Notes, local};
 use parity::Reply;
@@ -20,7 +21,10 @@ use serde_json::{Value, json};
 impl Notes {
     fn rename(&self, token: &str, id: &str, body: Value) -> Reply {
         let path = format!("/api/files/v1/files/{}/note-rename", local(&json!(id)));
-        self.f.rest(token, "POST", &path, Some(body))
+        // Longer than the server's own limit: on a slow disk its answer counts, not the wait.
+        let patience = Duration::from_secs(40);
+        self.f
+            .rest_within(patience, token, "POST", &path, Some(body))
     }
 
     /// Renames as the owner; how many notes changed, and how many did not.
@@ -205,7 +209,7 @@ async fn a_person_who_sees_only_a_part_renames_only_the_file() {
         json!({"id": list, "name": "Boots", "dry_run": true, "idempotency_key": "count"});
     let counted = n.f.mcp_call(&other_agent, "files_rename_note", &args);
     let wanted = json!({"id": list, "name": "Boots.md", "changed": 0, "not_changed": 0,
-        "links_checked": false});
+        "links_checked": false, "too_many_links": false});
     assert_eq!(counted.structured(), &wanted);
     args["dry_run"] = json!(false);
     args["idempotency_key"] = json!("rename");
@@ -371,7 +375,7 @@ async fn the_limits_count_what_is_read() {
     ])
     .await;
     // A debug build reads the 16 MB slowly, and more so on a busy machine.
-    let patience = std::time::Duration::from_secs(60);
+    let patience = Duration::from_secs(60);
     let path = format!("/api/files/v1/files/{}/note-rename", local(&json!(list)));
     let dry = |name: &str| {
         let body = json!({"name": name, "dry_run": true});
@@ -434,6 +438,137 @@ async fn a_note_saved_before_the_write_stays() {
     assert_eq!(n.name(&list), "Shoes.md");
     assert_eq!(n.text(&saved), "[[List]] saved");
     assert_eq!(n.text(&trip), "[[Shoes]]");
+    n.f.stop().await;
+}
+
+/// The request takes longer than it may: 20 notes at 2 seconds each, with 30 seconds to spend.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rename_that_is_cut_off_changes_nothing() {
+    use std::io::{Read as _, Write as _};
+
+    let n = Notes::new().await;
+    let book = n.book();
+    let list = n.note(&book, "List.md", "Shoes");
+    let trips: Vec<String> = (0..20)
+        .map(|number| {
+            n.note(
+                &book,
+                &format!("Trip {number:02}.md"),
+                &format!("[[List]] {number}"),
+            )
+        })
+        .collect();
+    let dry = json!({"name": "Shoes", "dry_run": true});
+    assert_eq!(counts(&n.rename(&n.user, &list, dry)), (20, 0));
+    n.f.admin_sql(&[
+        "CREATE FUNCTION m_files.wait_long() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN PERFORM pg_sleep(2); RETURN NEW; END $$",
+        "CREATE TRIGGER wait_long BEFORE UPDATE OF blob_hash ON m_files.nodes FOR EACH ROW \
+         EXECUTE FUNCTION m_files.wait_long()",
+    ])
+    .await;
+    let state = || {
+        let texts: Vec<Value> = trips.iter().map(|id| n.read(id)).collect();
+        (n.name(&list), texts)
+    };
+    let before = state();
+
+    let path = format!("/api/files/v1/files/{}/note-rename", local(&json!(list)));
+    let body = json!({"name": "Shoes"}).to_string();
+    let mut cut = std::net::TcpStream::connect(&n.f.addr).unwrap();
+    cut.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    write!(
+        cut,
+        "POST {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n\
+         Content-Type: application/json\r\nIdempotency-Key: \"cut\"\r\n\
+         Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        n.f.addr,
+        n.user,
+        body.len(),
+    )
+    .unwrap();
+    let mut answer = String::new();
+    cut.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 500"), "{answer}");
+
+    assert_eq!(state(), before);
+    // The rename had written this note and held it. It is free as soon as the statement that
+    // was running is over.
+    let started = std::time::Instant::now();
+    let saved = n.f.mcp_call(
+        &n.agent,
+        "files_replace",
+        &json!({"id": trips[0], "content": "[[List]] by hand",
+            "if_match": before.1[0]["content_etag"], "idempotency_key": "by hand"}),
+    );
+    assert_eq!(saved.structured()["name"], "Trip 00.md", "{}", saved.text);
+    assert!(started.elapsed() < Duration::from_secs(8));
+    n.f.admin_sql(&["DROP TRIGGER wait_long ON m_files.nodes"])
+        .await;
+    let again = n.f.rest_with_idempotency(
+        &n.user,
+        "POST",
+        &path,
+        Some(json!({"name": "Shoes"})),
+        "cut",
+    );
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(counts(&again), (20, 0));
+    assert_eq!(n.text(&trips[0]), "[[Shoes]] by hand");
+    n.f.stop().await;
+}
+
+/// More notes link here than one request can change in time.
+#[tokio::test(flavor = "multi_thread")]
+async fn too_many_links_are_refused_before_anything_changes() {
+    let n = Notes::new().await;
+    let book = n.book();
+    let list = n.note(&book, "List.md", "Shoes");
+    let trip = n.note(&book, "Trip.md", "[[List]]");
+    let dry = json!({"name": "Shoes", "dry_run": true});
+    assert_eq!(counts(&n.rename(&n.user, &list, dry.clone())), (1, 0));
+    // The same note 75 times more, already read for links.
+    n.f.admin_sql(&[
+        "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
+           'id', gen_random_uuid(), 'name', 'Trip ' || g || '.md', \
+           'name_key', 'trip ' || g || '.md'))).* \
+         FROM m_files.nodes n, generate_series(1, 75) g WHERE n.name = 'Trip.md'",
+        "INSERT INTO core.authz_tuples SELECT (jsonb_populate_record(t, jsonb_build_object( \
+           'id', gen_random_uuid(), 'object_id', copy.id))).* \
+         FROM core.authz_tuples t \
+         JOIN m_files.nodes n ON n.id = t.object_id AND n.name = 'Trip.md' \
+         JOIN m_files.nodes copy ON copy.name LIKE 'Trip %'",
+        "INSERT INTO m_files.note_marks (household_id, note_id, kind, text, key) \
+         SELECT household_id, id, 'link', 'List', 'list' FROM m_files.nodes \
+         WHERE name LIKE 'Trip %'",
+        "INSERT INTO m_files.note_index (household_id, note_id, content_version, rules) \
+         SELECT household_id, id, content_version, 1000 FROM m_files.nodes \
+         WHERE name LIKE 'Trip %'",
+    ])
+    .await;
+    let asked = n.rename(&n.user, &list, dry);
+    assert_eq!(counts(&asked), (0, 76));
+    assert_eq!(asked.body["too_many_links"], true);
+    let refused = n.rename(&n.user, &list, json!({"name": "Shoes"}));
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert_eq!(
+        refused.body["type"],
+        "urn:stube:problem:files:too-many-links"
+    );
+    assert_eq!(refused.body["notes"], 76);
+    assert_eq!(refused.body["limit"], 75);
+    let args = json!({"id": list, "name": "Shoes", "idempotency_key": "many"});
+    let refused = n.f.mcp_call(&n.agent, "files_rename_note", &args);
+    assert_eq!(refused.tool_problem()["notes"], 76);
+    assert_eq!(n.name(&list), "List.md");
+
+    let alone = json!({"name": "Shoes", "change_links": false});
+    let done = n.rename(&n.user, &list, alone);
+    assert_eq!(done.status, 200, "{}", done.text);
+    assert_eq!(counts(&done), (0, 0));
+    assert_eq!(done.body["links_checked"], false);
+    assert_eq!(n.name(&list), "Shoes.md");
+    assert_eq!(n.text(&trip), "[[List]]");
     n.f.stop().await;
 }
 

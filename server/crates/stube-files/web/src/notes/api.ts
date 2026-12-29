@@ -168,13 +168,19 @@ export interface Renamed {
   readonly not_changed: number;
   /** Whether links were looked for: only when the person may open the whole notebook. */
   readonly links_checked: boolean;
+  /** More notes link here than one rename can change. `not_changed` is their number. */
+  readonly too_many_links: boolean;
 }
 
 /** Renames a note and the links to it, or only counts them. */
 export async function renameNote(
   api: ApiAccess,
   note: string,
-  body: { readonly name: string; readonly dry_run?: true },
+  body: {
+    readonly name: string;
+    readonly dry_run?: true;
+    readonly change_links?: false;
+  },
   key: string,
   signal: AbortSignal,
 ): Promise<Renamed> {

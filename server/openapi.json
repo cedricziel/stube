@@ -8092,6 +8092,11 @@
         "additionalProperties": false,
         "description": "The body of `POST /files/{id}/note-rename`.",
         "properties": {
+          "change_links": {
+            "default": true,
+            "description": "Whether the links to the note get the new name too. With `false` only the note is\nrenamed, however many notes link to it.",
+            "type": "boolean"
+          },
           "dry_run": {
             "description": "Only answer how many notes would change.",
             "type": "boolean"
@@ -8155,7 +8160,7 @@
             "type": "string"
           },
           "links_checked": {
-            "description": "Whether links to the note were looked for. `false` when the caller may not view the\nwhole notebook, or the note is in none; the two are not told apart.",
+            "description": "Whether links to the note were looked for. `false` when the caller did not want them\nchanged or may not view the whole notebook, or the note is in none; the last two are\nnot told apart.",
             "type": "boolean"
           },
           "name": {
@@ -8166,6 +8171,10 @@
             "description": "How many notes keep a link to the old name: the caller may not change them, somebody\nsaved them meanwhile, or there were too many for one request.",
             "minimum": 0,
             "type": "integer"
+          },
+          "too_many_links": {
+            "description": "Whether more notes link here than one rename can change. Only `dry_run` says so, with\ntheir number in `not_changed`: the rename itself is refused unless `change_links` is\n`false`.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -8173,7 +8182,8 @@
           "name",
           "changed",
           "not_changed",
-          "links_checked"
+          "links_checked",
+          "too_many_links"
         ],
         "type": "object"
       },
@@ -13182,7 +13192,7 @@
     },
     "/api/files/v1/files/{id}/note-rename": {
       "post": {
-        "description": "Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise only the note is renamed and `links_checked` is false. `dry_run` only counts.",
+        "description": "Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise, or with `change_links` false, only the note is renamed and `links_checked` is false. When more than 75 notes would change, nothing is renamed and the answer is `files:too-many-links` with their number in `notes`. `dry_run` only counts, and says so in `too_many_links`.",
         "operationId": "renameNote",
         "parameters": [
           {
@@ -13263,7 +13273,7 @@
                 }
               }
             },
-            "description": "The name is taken"
+            "description": "The name is taken, or too many notes link to this one (`files:too-many-links`)"
           },
           "422": {
             "content": {
