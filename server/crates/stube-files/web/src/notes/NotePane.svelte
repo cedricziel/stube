@@ -15,6 +15,7 @@
     Spinner,
   } from "@stube/ui";
   import { onDestroy, onMount, tick, untrack } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { fileContentUrl, toProblem } from "../api.ts";
   import { Asking } from "../asking.svelte.ts";
   import { type MayLeave, inTime } from "../leave.ts";
@@ -26,11 +27,13 @@
   import { type Read, Ticks } from "../note-tick.ts";
   import { type NotePart, holdsPicture } from "../note-parts.ts";
   import NoteView from "../NoteView.svelte";
+  import { pictureOf } from "../previews.ts";
+  import { type Coming, isPicture, named as pictureNamed } from "./adding.svelte.ts";
   import { type Entry, listNotes } from "./api.ts";
   import type { NoteLink } from "../note-marks.ts";
   import { type Desk, join } from "./desk.ts";
   import LinkedFrom from "./LinkedFrom.svelte";
-  import { firstLine, nameOf } from "./names.ts";
+  import { dayOf, firstLine, nameOf } from "./names.ts";
   import { Pace } from "./pace.ts";
   import Rename from "./Rename.svelte";
   import { Tree, keyOf, titleOf } from "./tree.ts";
@@ -136,7 +139,13 @@
   let offline = $state(false);
   let loud = $state(false);
   let area:
-    | { goTo: (heading: string) => void; onFirstLine: () => boolean }
+    | {
+        goTo: (heading: string) => void;
+        onFirstLine: () => boolean;
+        insertPicture: (coming: Coming, link: string) => void;
+        addFiles: (files: readonly File[], at?: number) => void;
+        choosePictures: () => void;
+      }
     | undefined = $state();
   let page: HTMLElement | undefined = $state();
   let gone = false;
@@ -223,7 +232,10 @@
   });
 
   /** The pictures of the notebook, read when the note shows one. */
-  let pictures = $state.raw<Tree>();
+  let listed = $state.raw<readonly Entry[]>();
+  /** Those added here since. */
+  let mine = $state.raw<readonly Entry[]>([]);
+  const pictures = $derived(book && listed ? new Tree(book, [...listed, ...mine]) : undefined);
   const pictured = $derived(
     writing ? text.includes("![") : parts != null && holdsPicture(parts),
   );
@@ -231,13 +243,16 @@
     if (!tree || !book || !pictured) return;
     void listNotes(ctx.api, book, ctx.signal, { show: "pictures" }).then(
       ({ entries }) => {
-        pictures = new Tree(book, entries);
+        listed = entries;
+        mine = mine.filter(({ id }) => !entries.some((one) => one.id === id));
       },
       // The note shows the name of a picture that is not there, so it does here.
       () => undefined,
     );
   });
-  const known = $derived({ tree, pictures });
+  /** Pictures few browsers can draw, as the server made them; null where it could not. */
+  const made = new SvelteMap<string, string | null>();
+  const known = $derived({ tree, pictures, made: [...made.values()] });
   function pictureAt(
     what: { readonly name: string } | { readonly path: string },
   ): string | undefined {
@@ -245,7 +260,86 @@
       "name" in what
         ? pictures?.resolve(what.name, place)
         : pictures?.at(what.path, place);
-    return found && fileContentUrl(ctx.api, found.id, true);
+    if (!found) return undefined;
+    return /\.hei[cf]$/i.test(found.name)
+      ? madeOf(found)
+      : fileContentUrl(ctx.api, found.id, true);
+  }
+  const making: Record<string, true> = {};
+  /** The picture the server makes of `file`, asked for once. */
+  function madeOf(file: Entry): string | undefined {
+    const { id, modified_at: version } = file;
+    if (!making[id]) {
+      making[id] = true;
+      void pictureOf(ctx.api, { id, version }, leaving.signal).then(
+        (blob) => made.set(id, blob && URL.createObjectURL(blob)),
+        () => undefined,
+      );
+    }
+    return made.get(id) ?? undefined;
+  }
+  const leaving = new AbortController();
+  onDestroy(() => {
+    leaving.abort();
+    for (const url of made.values()) if (url) URL.revokeObjectURL(url);
+  });
+
+  /** The pictures on their way into this note. Files shows no pictures, so it takes none. */
+  const adding = bare
+    ? undefined
+    : untrack(() =>
+        desk.addingTo(id, (words) => {
+          ctx.toast(words, { kind: "error" });
+        }),
+      );
+  $effect(() => {
+    const page = area;
+    if (!adding || !page) return;
+    untrack(() => {
+      adding.enter(
+        {
+          insert: page.insertPicture,
+          added: (file) => {
+            const entry = { id: file.id, name: file.name, parent: file.parent ?? place, kind: "file" as const, modified_at: file.modified_at };
+            mine = [...mine, entry];
+          },
+        },
+        text,
+      );
+    });
+    return () => {
+      adding.leave(asNote(), untrack(() => text));
+    };
+  });
+  /** What the pictures have to know about the note, also after it was left. */
+  function asNote() {
+    return untrack(() => {
+      const [from, { book, folder, within }] = [entry, origin];
+      const title = from ? titleOf(from.name) : titleOf(named ?? nameOf(text));
+      const parent = from?.parent ?? folder;
+      const inside = from ? undefined : within;
+      return {
+        title,
+        parent: parent ?? "",
+        within: inside,
+        draft: { book, parent, ...(inside && { within: inside }), name: from?.name ?? named ?? `${title}.md` },
+        file: () => base?.file ?? from?.id,
+      };
+    });
+  }
+  function addPictures(files: readonly File[], at: number, own: boolean): void {
+    const pictures = files.filter(isPicture);
+    const others = files.filter((file) => !isPicture(file)).map(({ name }) => name);
+    if (others.length)
+      ctx.toast(`${others.join(", ")}: this kind of file can't be shown in a note. Add it in Files.`, { kind: "error" });
+    if (!adding || !pictures.length) return;
+    const note = asNote();
+    adding.add(
+      pictures.map((file) => pictureNamed(file, note.title, dayOf(new Date()))),
+      at,
+      own,
+      note,
+    );
   }
 
   onMount(() => {
@@ -633,6 +727,15 @@
   });
 
   const items = $derived<readonly MenuItem[]>([
+    ...(bare
+      ? []
+      : [
+          {
+            id: "picture",
+            label: "Add a picture",
+            onselect: () => area?.choosePictures(),
+          },
+        ]),
     ...(entry
       ? [
           {
@@ -723,6 +826,7 @@
     <p class="low" role="status">{status}</p>
   {/if}
   {#if fresh && !lost}<p class="who">{who}</p>{/if}
+  {#if adding}<p class="unseen" role="status">{adding.said}</p>{/if}
   <!-- Focusable where nothing in it is, so the keyboard can scroll a long note. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
@@ -733,6 +837,15 @@
     bind:this={page}
     {@attach aboveKeyboard}
     {onscroll}
+    ondragover={(event) => {
+      if (area && adding && event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    }}
+    ondrop={(event) => {
+      // Beside the text, which takes what is dropped on it itself.
+      if (event.defaultPrevented || !area || !adding || !event.dataTransfer?.files.length) return;
+      event.preventDefault();
+      area.addFiles([...event.dataTransfer.files], Infinity);
+    }}
     onfocusin={() => {
       inside = true;
     }}
@@ -802,6 +915,7 @@
           bare || !name || tree?.resolve(name, place) !== undefined}
         {...bare ? {} : { findPicture: (words: string) => pictures?.offers(words, place) ?? [] }}
         picture={pictureAt}
+        {...adding && { adding, onpictures: addPictures }}
         notes={known}
         onfollow={(link: NoteLink) => {
           if (link.name) onfollow(link, place);
@@ -912,6 +1026,7 @@
     flex: 0 10 auto;
     min-inline-size: 30%;
   }
+  .unseen,
   .path.scrolled {
     position: absolute;
     inline-size: 1px;

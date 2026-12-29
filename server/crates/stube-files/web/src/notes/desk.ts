@@ -7,6 +7,7 @@ import { SvelteMap } from "svelte/reactivity";
 import type { Base, Report } from "../note-save.ts";
 import { save, saveCopy } from "../note-save.ts";
 import type { Ticks } from "../note-tick.ts";
+import { Adding } from "./adding.svelte.ts";
 
 export interface Draft {
   /** The version it replaces; unset for a note that has no file yet. */
@@ -45,8 +46,25 @@ export class Desk {
   /** The ticks of the notes opened here, which may still be on their way. */
   readonly #ticks = new SvelteMap<string, Ticks>();
 
+  /** The pictures on their way into the notes opened here. */
+  readonly #adding = new SvelteMap<string, Adding>();
+
   constructor(api: ApiAccess) {
     this.#api = api;
+  }
+
+  /** The pictures on their way into note `id`; `say` tells what happens when nobody has it open. */
+  addingTo(id: string, say: (words: string) => void): Adding {
+    const known = this.#adding.get(id);
+    if (known) return known;
+    const adding = new Adding(this.#api, this, id, say);
+    this.#adding.set(id, adding);
+    return adding;
+  }
+
+  /** Whether some picture is not in its note yet. */
+  get adding(): boolean {
+    return [...this.#adding.values()].some(({ items }) => items.length > 0);
   }
 
   /** Whether some text is not confirmed yet. */

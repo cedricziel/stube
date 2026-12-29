@@ -302,7 +302,7 @@ export function notesServer() {
         version: 1,
       });
       return Response.json(
-        { id, kind: "file", name, parent: body.parent },
+        { id, kind: "file", name, parent: body.parent, modified_at: "2026-12-02T10:00:01Z" },
         { status: 201 },
       );
     }
