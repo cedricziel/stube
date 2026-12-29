@@ -191,6 +191,10 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 
 `Player.svelte` holds the window's one audio element until background surfaces exist. Set `src` and call `play()` inside the click handler, or the browser may refuse to start. Tests that check layout import `tokens.css`. Prettier skips module web folders (`.prettierignore`); format them with `--ignore-path /dev/null`.
 
+## Paper letters in Files
+
+**Add paperwork** (`AddPaperwork.svelte`) makes the PDF on the device in `letter-pdf.ts`. Keep only what draws a picture and never copy a segment you do not know: a shared letter must not tell where somebody was. The folder line says who can see it before anything is sent. The start of Files is close to its limit of 60 KB, so open rarely used windows through `lazily` in `App.svelte`. Run `make web`, `pnpm exec vitest run --project files` and `pnpm exec vitest run --project module-host-page-e2e files-paperwork`.
+
 ## Mac pairings in Files
 
 Folder details list a Home folder's Macs under **Check desktop sync** (`SyncPairings.svelte`, rendered by `SyncReport.svelte`). Hub hosts the same bundle, so never add a second screen for it. Name a Mac as Hub for Mac does, such as **Work Mac · DEF456**: the preset, then the last six characters of the pairing ID in capitals, or the full ID when two match. A refused stop (including 404 or 405 from an older server) must never read as requested. Never preselect a Mac. Clear rows before every read and when the window's signal ends. Keep a stop's `Idempotency-Key` through an uncertain reply and drop it after a refusal. Run `pnpm exec vitest run --project files`, then `make web` and `pnpm exec vitest run clients/packages/stube_module/web/e2e/files-pairings.test.ts`.

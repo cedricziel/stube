@@ -107,7 +107,7 @@ describe("The Files frame", () => {
     expect(ui.queryByRole("button", { name: "New folder" })).toBeNull();
     expect(ui.queryByRole("button", { name: "Upload" })).toBeNull();
     expect(ui.queryByRole("button", { name: "Search files" })).toBeNull();
-    expect(menuItems(el, "Add")).toEqual(["New folder", "New note", "Upload files", "Upload folder"]);
+    expect(menuItems(el, "Add")).toEqual(["New folder", "New note", "Upload files", "Upload folder", "Add paperwork"]);
     const more = menuItems(el, "More");
     for (const label of ["Search files", "Show as grid", "Details", "File requests", "Private bills"])
       expect(more).toContain(label);
