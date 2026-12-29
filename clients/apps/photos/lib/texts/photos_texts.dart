@@ -289,4 +289,87 @@ abstract class PhotosTexts {
 
   /// Sign-out: how many items are not backed up.
   String signOutWaiting(int count);
+
+  // Backup settings.
+
+  /// Backup settings.
+  String get backupSettings;
+
+  /// Share new photos question.
+  String get shareNewPhotosQuestion;
+
+  /// Sharing unknown.
+  String get sharingUnknown;
+
+  /// Your household.
+  String get yourHousehold;
+
+  /// People.
+  String people(int count);
+
+  /// Album shared with.
+  String albumSharedWith(String album, String audience);
+
+  /// New phone album photos shared.
+  String get newPhoneAlbumPhotosShared;
+
+  /// New album photos shared.
+  String get newAlbumPhotosShared;
+
+  /// Sharing unchecked.
+  String get sharingUnchecked;
+
+  /// Turn on.
+  String get turnOn;
+
+  /// Turn off.
+  String get turnOff;
+
+  /// Turn off backup question.
+  String get turnOffBackupQuestion;
+
+  /// Turn off backup meaning.
+  String get turnOffBackupMeaning;
+
+  /// Settings unreadable.
+  String get settingsUnreadable;
+
+  /// Reading settings.
+  String get readingSettings;
+
+  /// Saved.
+  String get saved;
+
+  /// May still finish.
+  String get mayStillFinish;
+
+  /// Save failed.
+  String get saveFailed;
+
+  /// Schedule failed.
+  String get scheduleFailed;
+
+  /// Cancel schedule failed.
+  String get cancelScheduleFailed;
+
+  /// Backup off.
+  String get backupOff;
+
+  /// Turn backup on.
+  String get turnBackupOn;
+
+  /// Albums in stube.
+  String get albumsInStube;
+
+  /// Create phone albums.
+  String get createPhoneAlbums;
+
+  /// Only added.
+  String get onlyAdded;
+
+  /// Turn off backup.
+  String get turnOffBackup;
+
+  /// Backed up stays.
+  String get backedUpStays;
 }

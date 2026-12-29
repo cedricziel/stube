@@ -27,6 +27,7 @@ import 'photos_backup_settings_page.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_controller.dart';
 import 'photos_backup_status_screen.dart';
+import 'texts/photos_texts.dart';
 
 /// The Backup screen of one account on this phone, with its lifecycle (mobile-apps 18.1c).
 ///
@@ -683,7 +684,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (backup == null) return;
     await _openOver(
       name: 'photos.backup.setup',
-      title: 'Set up backup',
+      title: (_) => 'Set up backup',
       body: (leave) => PhotosBackupOnboarding(
         scope: backup.scope,
         ports: backup.ports,
@@ -695,22 +696,28 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
 
   Future<void> _openOver({
     required String name,
-    required String title,
+    required String Function(BuildContext context) title,
     required Widget Function(VoidCallback leave) body,
+    bool translated = false,
   }) async {
     final navigator = Navigator.of(context);
     if (_setupRoute != null) return;
     late final Route<void> route;
     route = MaterialPageRoute<void>(
       settings: RouteSettings(name: name),
-      builder: (context) => Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: SafeArea(
-          child: body(() {
-            if (route.isActive) navigator.pop();
-          }),
-        ),
-      ),
+      builder: (context) {
+        final page = Builder(
+          builder: (context) => Scaffold(
+            appBar: AppBar(title: Text(title(context))),
+            body: SafeArea(
+              child: body(() {
+                if (route.isActive) navigator.pop();
+              }),
+            ),
+          ),
+        );
+        return translated ? StubeTranslated(child: page) : page;
+      },
     );
     _setupRoute = route;
     _setupNavigator = navigator;
@@ -728,7 +735,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (settings == null) return;
     await _openOver(
       name: 'photos.backup.settings',
-      title: 'Backup settings',
+      title: (context) => PhotosTexts.of(context).backupSettings,
+      translated: true,
       body: (_) => PhotosBackupSettingsPage(settings: settings),
     );
     if (mounted) setState(() => _settingsVisits++);
@@ -783,7 +791,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         TextButton(
           onPressed: () => _openOver(
             name: 'photos.backup.reports',
-            title: 'Phone backups',
+            title: (_) => 'Phone backups',
             body: (_) =>
                 PhoneReports(read: read, now: widget.now, localId: _deviceId),
           ),

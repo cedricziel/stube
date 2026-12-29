@@ -34,6 +34,7 @@ void main() {
     Future<List<SharedPhoneAlbum>> Function()? sharedWith,
     bool off = false,
     Future<List<SharedPhoneAlbum>> Function()? wouldShare,
+    StubeLanguage language = StubeLanguage.english,
   }) async {
     tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
@@ -41,6 +42,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         home: Scaffold(
           body: PhotosBackupSettingsPage(
             settings: PhotosBackupSettings(
@@ -305,6 +308,43 @@ void main() {
 
     expect(find.textContaining('couldn’t check'), findsOneWidget);
     expect(choices, isEmpty);
+  });
+
+  testWidgets('the_settings_and_their_questions_are_in_german', (tester) async {
+    await show(
+      tester,
+      phoneAlbums: false,
+      language: StubeLanguage.german,
+      wouldShare: () async => const [
+        (title: 'Holiday', people: 0, household: true),
+      ],
+    );
+    for (final words in [
+      'Alben in Stube',
+      'Meine Telefonalben in Stube anlegen',
+      'Sicherung ausschalten',
+      'Was schon gesichert ist, bleibt',
+    ]) {
+      expect(find.text(words), findsOneWidget, reason: words);
+    }
+
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pumpAndSettle();
+    expect(find.text('Auch neue Fotos teilen?'), findsOneWidget);
+    expect(
+      find.textContaining('„Holiday“ wird mit deinem Haushalt geteilt.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Abbrechen'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Sicherung ausschalten'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sicherung ausschalten?'), findsOneWidget);
+    await tester.tap(find.text('Ausschalten'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Die Sicherung ist aus.'), findsOneWidget);
+    expect(find.text('Sicherung einschalten'), findsOneWidget);
   });
 }
 
