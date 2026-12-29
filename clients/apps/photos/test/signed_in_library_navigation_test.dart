@@ -2395,9 +2395,8 @@ void main() {
 
       expect(
         find.text(
-          'Anything you shared to Stube Photos that is still being added stops. '
-          'The originals stay where they are, and files already added stay '
-          'in your library.',
+          'Shared items still being added stop, and you’d need to share them '
+          'again. The originals stay where they are.',
         ),
         findsOneWidget,
       );

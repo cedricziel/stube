@@ -244,7 +244,10 @@ void main() {
       await tester.tap(text('Abmelden'));
       await tester.pumpAndSettle();
       expect(text('Von Stube Photos abmelden?'), findsOneWidget);
-      expect(find.textContaining('Verlauf Ihres Backups'), findsOneWidget);
+      expect(
+        find.textContaining('Wenn Sie sich wieder anmelden'),
+        findsOneWidget,
+      );
       semantics.dispose();
     });
 

@@ -24,7 +24,7 @@ Each group is one PR. Start with the named failing tests. Extend Rust, WIT and t
 
 ## 5. Query inventory
 
-- [ ] 5.1 Fail `equal_prices_page_once`, `reject_unknown_filter_and_excess_limit` and `cursor_cannot_cross_query_or_grant` before adding bounded filters, sorting and continuation.
+- [x] 5.1 Fail `equal_prices_page_once`, `reject_unknown_filter_and_excess_limit` and `cursor_cannot_cross_query_or_grant` before adding bounded filters, sorting and continuation.
 
 ## 6. Portable snapshot
 

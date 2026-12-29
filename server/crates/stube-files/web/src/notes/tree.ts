@@ -47,7 +47,7 @@ export interface Offer extends Found {
  * Names that a link cannot hold, or that the reader of a note would take apart: the signs of a
  * link, and what Markdown reads as code, emphasis or an address.
  */
-const UNWRITABLE =
+export const UNWRITABLE =
   /[[\]|#\\`<>*~]|(?:^|[\s/])_|_(?:$|[\s/])|&#?\w+;|\S@\S|www\./i;
 
 interface Known extends Found {

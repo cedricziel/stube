@@ -131,4 +131,32 @@ describe("Notes in Hub", () => {
     expect(box.y).toBeGreaterThan(0);
     expect(box.y + box.height).toBeLessThanOrEqual(420);
   });
+
+  it("a_chosen_picture_comes_into_the_note", async () => {
+    await page.setViewportSize({ width: 390, height: 760 });
+    await go(steps().findLast((path) => !path.includes(uuid(2)))!);
+    await page.getByRole("treeitem", { name: "Garden" }).waitFor();
+    const stored = await noteStore(page, uuid(2), TEXT);
+    const map = await page.screenshot({ clip: { x: 0, y: 0, width: 60, height: 40 } });
+    const made: string[] = [];
+    await page.route("**/api/files/v1/files", (route) => {
+      const { name, parent } = route.request().postDataJSON() as { name: string; parent: string };
+      made.push(name);
+      return route.fulfill({ status: 201, json: { id: `stube:files:file:${uuid(9)}`, kind: "file", name, parent } });
+    });
+    await page.route(`**/files/${uuid(9)}/content*`, (route) => route.fulfill({ body: map, contentType: "image/png" }));
+    await page.getByRole("treeitem", { name: "Garden" }).tap();
+    await page.getByText("last frost").tap();
+    const button = page.getByRole("toolbar", { name: "Format" }).getByRole("button", { name: "Picture" });
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button.tap()]);
+    expect(chooser.isMultiple()).toBe(true);
+    await chooser.setFiles({ name: "Beds.png", mimeType: "image/png", buffer: map });
+    await page.getByRole("img", { name: "Beds.png" }).waitFor();
+    await page.keyboard.press("Control+s");
+    await expect.poll(() => stored.text).toContain("![[Beds.png]]");
+    expect(made).toEqual(["Beds.png"]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(errors).toEqual([]);
+  });
 });

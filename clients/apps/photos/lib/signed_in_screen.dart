@@ -7,9 +7,10 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'backup_pill.dart' show BackupSummary;
+import 'backup_pill.dart' show BackupSummary, WaitingToBackUp;
 import 'photos_library_navigation.dart';
 import 'photos_settings_page.dart';
+import 'photos_sign_out.dart';
 import 'texts/photos_texts.dart';
 
 /// A saved account that Settings offers to switch to.
@@ -51,6 +52,8 @@ class SignedInScreen extends StatefulWidget {
     this.backupSummary,
     this.backupRunning,
     this.backupChanges,
+    this.waitingToBackUp,
+    this.sharedStillAdding,
     this.importsOffered,
     this.onImports,
     this.aboveNavigation,
@@ -134,6 +137,13 @@ class SignedInScreen extends StatefulWidget {
 
   /// Changes when a run started or ended.
   final Listenable? backupChanges;
+
+  /// How many items wait to be backed up, for the sign-out question; null when it cannot say.
+  final Future<WaitingToBackUp?> Function(AccountSession session)?
+  waitingToBackUp;
+
+  /// Whether shared items are still being added; null when it cannot say.
+  final Future<bool?> Function(AccountSession session)? sharedStillAdding;
 
   /// Whether [session] has imports to show; null, or a listenable that is false, offers none.
   final ValueListenable<bool>? Function(AccountSession session)? importsOffered;
@@ -530,39 +540,24 @@ class _SignedInScreenState extends State<SignedInScreen> {
     // Over Settings, only from that very page.
     if (!identical(_settingsRoute, settings)) return;
     final navigator = Navigator.of(context, rootNavigator: true);
+    // Read while the question is up: it starts with what is true either way.
+    final waiting = widget.waitingToBackUp?.call(capturedSession);
+    final sharing = widget.sharedStillAdding?.call(capturedSession);
     late final DialogRoute<bool> route;
     route = DialogRoute<bool>(
       context: context,
       builder: (context) => StubeTranslated(
-        child: AlertDialog(
-          scrollable: true,
-          title: Text(PhotosTexts.of(context).signOutQuestion),
-          content: Builder(
-            builder: (context) {
-              final tokens = Theme.of(context).extension<StubeTokens>();
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(PhotosTexts.of(context).signOutMeaning),
-                  SizedBox(height: tokens?.space3 ?? 0),
-                  Text(PhotosTexts.of(context).signOutStopsImports),
-                ],
-              );
-            },
+        child: Builder(
+          builder: (context) => StubeConfirmDialog(
+            title: PhotosTexts.of(context).signOutQuestion,
+            body: PhotosSignOutWords(waiting: waiting, sharing: sharing),
+            cancelLabel: StubeTexts.of(context).cancel,
+            confirmLabel: StubeTexts.of(context).signOut,
+            onCancel: () =>
+                _completeSignOutConfirmation(route, navigator, false),
+            onConfirm: () =>
+                _completeSignOutConfirmation(route, navigator, true),
           ),
-          actions: [
-            TextButton(
-              onPressed: () =>
-                  _completeSignOutConfirmation(route, navigator, false),
-              child: Text(StubeTexts.of(context).cancel),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  _completeSignOutConfirmation(route, navigator, true),
-              child: Text(StubeTexts.of(context).signOut),
-            ),
-          ],
         ),
       ),
       themes: InheritedTheme.capture(from: context, to: navigator.context),

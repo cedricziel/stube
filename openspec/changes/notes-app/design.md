@@ -66,6 +66,8 @@ The forms, everywhere outside code:
 - A link to a missing note in a missing folder, such as `[[Trips/New]]`, makes the folder together with the note when it is first saved, so the link works afterwards. A link to a name that begins with a dot makes no note, because the list would hide it.
 - A name that no link can hold, with `#`, `|`, `[` or `]` in it, is not suggested.
 - Pictures by name show in Notes only. The list of notes names them on request (`show=pictures`), so a window without such a picture never asks. Files shows `![[map.png]]` as its words.
+- A picture that somebody adds goes into the folder of the note. There is no setting for another folder. Its place while it uploads is only drawn over the text, so no save can hold a link to a file that is not there. `notes/adding.svelte.ts` keeps it for the window, so it outlives the pane: a note left meanwhile is read again, joined and saved with the link.
+- A name that no link can hold gets a relative address in place of `![[name]]`.
 - The web reader (`note-tree.ts`) and the server use the same table of cases, a JSON file both test suites read, so they cannot drift apart.
 
 ## D5. The index lives in Files and follows its events

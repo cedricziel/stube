@@ -32,6 +32,8 @@ export interface UploadRequest {
   readonly parent: string;
   /** Folders below `parent` to create first, outermost first, for a dropped folder tree. */
   readonly path?: readonly string[];
+  /** Whoever asked for it says where it went, so no Files window does. */
+  readonly quiet?: true;
 }
 
 /** Whether the claim has ended; an end that cannot be read counts as ended. */
@@ -135,6 +137,7 @@ function refusal(error: unknown, subject: string, name: string): unknown {
     ? new Final(`The ${subject} “${name}” ${field.detail}. Rename it and add it again.`)
     : error;
 }
+const TOO_LARGE = "urn:stube:problem:payload-too-large";
 const EXPIRED = "The shared file expired. Share it to Files again.";
 const GONE = "The shared file is no longer available. Share it to Files again.";
 
@@ -448,6 +451,10 @@ export class UploadQueue {
         item.error = error.message;
         item.final = true;
       }
+      if (problem?.type === TOO_LARGE) {
+        item.error = "The file is larger than this server takes.";
+        item.final = true;
+      }
       item.full = problem?.type === INSUFFICIENT_STORAGE;
       if (problem && item.full) item.error = noSpaceMessage(problem);
       if (item.full) this.#pause(`Uploads paused: ${item.error}`);
@@ -463,6 +470,7 @@ export class UploadQueue {
     if (item.state !== "uploading") return;
     item.state = "done";
     if (saved) item.completed?.(saved);
+    if (!claimed(item.request) && item.request.quiet) return;
     const renamedTo = saved?.name === nameOf(item.request) ? undefined : saved?.name;
     if (item.source && this.#windows.get(item.source)?.(parent, renamedTo)) return;
     for (const [source, notify] of this.#windows) {
