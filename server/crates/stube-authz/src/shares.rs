@@ -235,8 +235,9 @@ pub(crate) async fn create_grant(
     let object = parse_object(&request.object)?;
     let scope = TxScope::from_principal(principal)?;
     if replay.is_some() {
-        if !matches!(object.type_name.as_str(), "files/file" | "files/folder")
-            || request.subject.parse::<AccountId>().is_err()
+        let known = ToolType::of(&object).ok_or_else(subject_invalid)?;
+        let subject = parse_subject_with_audience(&request.subject, household, request.audience)?;
+        if !known.takes(&subject)
             || !matches!(request.role.as_str(), "viewer" | "editor")
             || request.expires_at.is_some()
         {
@@ -433,7 +434,7 @@ pub async fn list(
         (Some(object), None, None) => {
             let object = parse_object(object)?;
             if principal.kind() == PrincipalKind::Agent {
-                require_files_read(&mut tx, household, principal, &object).await?;
+                require_tool_read(&mut tx, household, principal, &object).await?;
             }
             if !module_enabled(ctx, household, &object).await? {
                 return Err(Problem::core(CoreProblem::NotFound));
@@ -492,22 +493,61 @@ pub async fn list(
     Ok(SharesPage { items, next_cursor })
 }
 
-/// The account grant named by an MCP confirmation.
+/// What the core's tools can share. Everything else is shared only over REST.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolType {
+    /// With one account.
+    Accounts,
+    /// With one account or all members but guests.
+    AccountsAndMembers,
+}
+
+impl ToolType {
+    fn of(object: &ObjectRef) -> Option<Self> {
+        match object.type_name.as_str() {
+            "files/file" | "files/folder" => Some(Self::Accounts),
+            "calendar/added" => Some(Self::AccountsAndMembers),
+            _ => None,
+        }
+    }
+
+    fn takes(self, subject: &ShareSubject) -> bool {
+        match subject {
+            ShareSubject::Account(_) => true,
+            ShareSubject::Household {
+                audience: Audience::Members,
+            } => self == Self::AccountsAndMembers,
+            ShareSubject::Household { .. } | ShareSubject::Group(_) => false,
+        }
+    }
+}
+
+/// The grant named by an MCP confirmation.
 #[derive(Debug, Deserialize)]
 pub struct DirectGrant {
     pub(crate) id: String,
     object: GlobalId,
-    subject: AccountId,
+    subject: String,
+    #[serde(default)]
+    audience: Option<Audience>,
     role: String,
     etag: String,
 }
 
 impl DirectGrant {
-    fn check(&self, row: &ShareRow) -> Result<(), Problem> {
-        if row.subject_type != "core/account"
-            || row.subject_relation.is_some()
-            || row.key().object != ObjectRef::from(&self.object)
-            || row.subject_id != self.subject.uuid()
+    /// Who has the grant, if the tools can share the object with them.
+    fn subject(&self, household: HouseholdId) -> Result<ShareSubject, Problem> {
+        let subject = parse_subject_with_audience(&self.subject, household, self.audience)?;
+        ToolType::of(&ObjectRef::from(&self.object))
+            .is_some_and(|known| known.takes(&subject))
+            .then_some(subject)
+            .ok_or_else(subject_invalid)
+    }
+
+    fn check(&self, row: &ShareRow, household: HouseholdId) -> Result<(), Problem> {
+        let key = row.key();
+        if key.object != ObjectRef::from(&self.object)
+            || key.subject != self.subject(household)?.as_ref(household)
         {
             return Err(Problem::core(CoreProblem::NotFound));
         }
@@ -558,9 +598,7 @@ pub(crate) async fn revoke_grant(
         let object = ObjectRef::from(&grant.object);
         crate::links::require_share_write(tx.conn(), household, principal, &object, "core_unshare")
             .await?;
-        if !matches!(object.type_name.as_str(), "files/file" | "files/folder")
-            || !module_enabled(ctx, household, &object).await?
-        {
+        if ToolType::of(&object).is_none() || !module_enabled(ctx, household, &object).await? {
             return Err(missing());
         }
         guard_object_writes(&mut tx, &object);
@@ -574,7 +612,7 @@ pub(crate) async fn revoke_grant(
     let object = ObjectRef::new(row.object_type.clone(), row.object_id);
     let account = row.subject_type == "core/account" && row.subject_relation.is_none();
     if let Some((grant, _)) = confirmed {
-        grant.check(&row)?;
+        grant.check(&row, household)?;
     } else if !account || principal.account_id().map(|a| a.uuid()) != Some(row.subject_id) {
         require_share(&mut tx, api, principal, &object).await?;
     }
@@ -602,20 +640,21 @@ pub(crate) async fn revoke_grant(
     }
     let mut result = serde_json::Value::Null;
     if let Some((grant, replay)) = confirmed {
-        let objects = std::slice::from_ref(&object);
-        let view = api
-            .engine()
-            .check_batch_as(&mut tx, grant.subject, "view", objects)
-            .await?;
-        let edit = api
-            .engine()
-            .check_batch_as(&mut tx, grant.subject, "edit", objects)
-            .await?;
-        result = serde_json::json!({
-            "revoked": true,
-            "can_view_at_revocation": view[0],
-            "can_edit_at_revocation": edit[0],
-        });
+        result = serde_json::json!({"revoked": true});
+        // What is left differs between the members, so only one account gets an answer.
+        if let ShareSubject::Account(account) = grant.subject(household)? {
+            let objects = std::slice::from_ref(&object);
+            for (permission, field) in [
+                ("view", "can_view_at_revocation"),
+                ("edit", "can_edit_at_revocation"),
+            ] {
+                let left = api
+                    .engine()
+                    .check_batch_as(&mut tx, account, permission, objects)
+                    .await?;
+                result[field] = left[0].into();
+            }
+        }
         replay.complete(&mut tx, &result).await?;
     }
     tx.commit().await?;
@@ -634,28 +673,33 @@ async fn require_share(
         .require()
 }
 
-// The core tool snapshot alone cannot authorize reading Files with an old token.
-async fn require_files_read(
+// The core tool snapshot alone cannot authorize reading a module with an old token.
+async fn require_tool_read(
     tx: &mut HouseholdTx,
     household: HouseholdId,
     principal: &Principal,
     object: &ObjectRef,
 ) -> Result<(), Problem> {
     let forbidden = || Problem::core(CoreProblem::Forbidden);
-    let scopes = principal.scopes();
-    if !matches!(object.type_name.as_str(), "files/file" | "files/folder")
-        || !(scopes.has("files:read") || scopes.has("files:write"))
-    {
+    let (module, _) = object.type_name.split_once('/').ok_or_else(forbidden)?;
+    let either = [format!("{module}:read"), format!("{module}:write")];
+    if ToolType::of(object).is_none() || !either.iter().any(|scope| principal.scopes().has(scope)) {
         return Err(forbidden());
     }
-    sqlx::query("SELECT 1 FROM core.mcp_approvals
+    sqlx::query(
+        "SELECT 1 FROM core.mcp_approvals
         WHERE household_id = $1 AND account_id = $2 AND client_id = $3
         AND revoked_at IS NULL AND 'core_list_shares' = ANY(tool_snapshot)
-        AND scopes && ARRAY['core:read','core:write'] AND scopes && ARRAY['files:read','files:write']")
-        .bind(household).bind(principal.account_id().ok_or_else(forbidden)?.uuid())
-        .bind(principal.client_id().ok_or_else(forbidden)?.as_str())
-        .fetch_optional(tx.conn()).await.map_err(|error| Problem::internal(&error))?
-        .ok_or_else(forbidden)?;
+        AND scopes && ARRAY['core:read','core:write'] AND scopes && $4",
+    )
+    .bind(household)
+    .bind(principal.account_id().ok_or_else(forbidden)?.uuid())
+    .bind(principal.client_id().ok_or_else(forbidden)?.as_str())
+    .bind(either.as_slice())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .ok_or_else(forbidden)?;
     Ok(())
 }
 
@@ -1417,7 +1461,10 @@ pub(crate) mod tests {
     use time::OffsetDateTime;
     use uuid::Uuid;
 
-    use super::{Audience, ShareObjects, ShareQuery, ShareRequest, create, list, revoke};
+    use super::{
+        Audience, ShareObjects, ShareQuery, ShareRequest, ShareSubject, ToolType, create, list,
+        revoke,
+    };
     use crate::engine::Engine;
     use crate::http::{Api, ApiHandle};
     use crate::test_support::{Fixture, context, test_schema};
@@ -1584,6 +1631,29 @@ pub(crate) mod tests {
         let owner = fx.member(household, "owner").await;
         grant(fx, household, &owner, &owner, object, "owner").await;
         owner
+    }
+
+    #[test]
+    fn tools_share_files_with_accounts_and_calendars_with_members_too() {
+        let account = ShareSubject::Account(stube_sdk::AccountId::new());
+        let household = |audience| ShareSubject::Household { audience };
+        let members = household(Audience::Members);
+        let never = [
+            household(Audience::Everyone),
+            ShareSubject::Group(Uuid::now_v7()),
+        ];
+        for (object, to_account, to_members) in [
+            ("files/file", true, false),
+            ("files/folder", true, false),
+            ("calendar/added", true, true),
+            ("calendar/calendar", false, false),
+            ("photos/album", false, false),
+        ] {
+            let known = ToolType::of(&ObjectRef::new(object, Uuid::now_v7()));
+            let takes = |subject| known.is_some_and(|known| known.takes(subject));
+            assert_eq!((takes(&account), takes(&members)), (to_account, to_members));
+            assert!(!never.iter().any(takes), "{object}");
+        }
     }
 
     #[tokio::test]

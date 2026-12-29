@@ -418,7 +418,7 @@ For Files account grants, `core_share` is create-only. It SHALL return 409 `urn:
 
 ### Requirement: Exposing tools require confirmation
 
-`core_share`, `core_update_share`, `core_unshare` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message. Confirmation protects honest clients from model mistakes, not against a malicious client.
+`core_share`, `core_update_share`, `core_unshare` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message, except the name of a person who gains access as described below. Confirmation protects honest clients from model mistakes, not against a malicious client.
 
 #### Scenario: Stop guest access without revealing the link
 
@@ -441,6 +441,17 @@ For Files account grants, `core_share` is create-only. It SHALL return 409 `urn:
 
 - **WHEN** an agent calls `core_share` on album A
 - **THEN** no share exists until the user confirms, and the confirmation names the object by global ID, not by title
+
+#### Scenario: The module says what a share gives
+
+- **WHEN** an agent with write scope for the object's module calls `core_share`, or `core_update_share` with a larger role, and that module answers what can be seen or changed after it
+- **THEN** the confirmation opens with that answer, in fixed words without a title, then says the role and the object by global ID, and ends with who gains access: "everyone in the household except guests", or the account's ID and after it the person's name in quotes, cut to 60 characters and without quotes, line breaks, control or direction characters of its own
+- **AND** the module is not asked when the agent lacks its write scope, and the confirmation then tells nothing about the object
+
+#### Scenario: The module says nothing
+
+- **WHEN** the object's module gives no answer, as for every file and folder, or nobody gains anything because a share ends or its role gets smaller
+- **THEN** the confirmation names only IDs and roles, byte for byte as without this rule, and no call is refused for it
 
 #### Scenario: Missing idempotency key
 

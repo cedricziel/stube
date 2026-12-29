@@ -189,12 +189,17 @@ roles. For a calendar the server adds what the screen says, in this order:
    later see them. When the number cannot be read, it says "all its events". A smaller
    role or the end of a share needs none of this, and its question stays as for Files.
 2. Who gains it. For the household that is the fixed sentence "everyone in the household
-   except guests". For a person it is the ID, which the server has checked, then the name
-   that belongs to it, in quotes and with the words "a name that this person chose".
+   except guests". For a person it is the ID, then "a person who chose the name" and the
+   name of the member with that ID, in quotes. Without such a member only the ID stands
+   there, and the call is refused after a yes.
 
 Everything that a person wrote stands after the fixed text, so an app that cuts a question
 still shows the consequences. The name is cleaned and cut as other names in questions are.
 The title of the calendar is not in the question.
+
+Calendar writes the consequences, because only it can count. The core asks the module of
+the object, through the hook that names what a call changes, and only when the app has that
+module's write scope. A module that does not answer leaves the question as it is.
 
 A display name can read like an instruction. It is therefore shown as somebody's words and
 never as part of the question.

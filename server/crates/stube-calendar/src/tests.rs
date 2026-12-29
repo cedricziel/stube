@@ -1617,3 +1617,100 @@ async fn share_during_a_deletion_ends_with_it() {
         assert_eq!(all(&ctx, home, shares).await, Vec::<String>::new());
     }
 }
+
+/// How the core's question before a share opens. It never has the calendar's name, and a
+/// number that the caller may not have is not hidden from them either.
+#[tokio::test]
+async fn share_question_without_a_count_says_all_its_events() {
+    let (_db, ctx, [anna, bert], _) = exporting().await;
+    let [(one, _), (two, _)] = two_clubs(&ctx, &anna).await;
+    let mut store = Store::open(&ctx, &anna, true).await.unwrap();
+    let place = store.numbered(two).unwrap();
+    let other = PICKUP.replace("UID:", "UID:second-");
+    let second = store.put(place, Uuid::now_v7(), None, &other).await;
+    second.unwrap();
+    store.commit().await.unwrap();
+    let empty = club(&ctx, &anna).await;
+    let calendar = Calendar::default();
+    calendar.start(ctx.clone()).await.unwrap();
+    let person = format!("stube:core:account:{}", bert.account_id().unwrap().uuid());
+    let home = format!(
+        "stube:core:household:{}",
+        anna.household_id().unwrap().uuid()
+    );
+    let reader = Principal::mint(
+        PrincipalKind::Agent,
+        Jti::new("app"),
+        Scopes::from_iter(["calendar:read"]),
+    )
+    .with_account_id(anna.account_id().unwrap())
+    .with_household_id(anna.household_id().unwrap())
+    .with_membership_role(Role::Member);
+    let ask = async |caller: &Principal, club: Uuid, subject: &str, role: &str| {
+        let args = serde_json::json!({
+            "object": format!("stube:calendar:added:{club}"), "subject": subject, "role": role,
+        });
+        let call = call(caller.clone());
+        calendar
+            .call_target(&call, "core_share", &args)
+            .await
+            .unwrap()
+    };
+    let end = "also those marked private";
+    let later = format!("{end}, and by people who join later");
+    for (caller, club, subject, role, start) in [
+        (&anna, one, &person, "viewer", "Its 1 event can be seen"),
+        (
+            &anna,
+            two,
+            &person,
+            "editor",
+            "All 2 events can be seen and changed",
+        ),
+        (&anna, two, &home, "viewer", "All 2 events can be seen"),
+        (
+            &anna,
+            two,
+            &home,
+            "editor",
+            "All 2 events can be seen and changed",
+        ),
+        (
+            &anna,
+            empty,
+            &person,
+            "viewer",
+            "All its events can be seen",
+        ),
+        // Someone else's, one that does not exist, and an app without the scope: the same.
+        (&bert, two, &person, "viewer", "All its events can be seen"),
+        (
+            &anna,
+            Uuid::now_v7(),
+            &home,
+            "viewer",
+            "All its events can be seen",
+        ),
+        (
+            &reader,
+            two,
+            &person,
+            "viewer",
+            "All its events can be seen",
+        ),
+    ] {
+        let end = if subject == &home { &later } else { end };
+        let said = ask(caller, club, subject, role).await;
+        assert_eq!(said, format!("{start}, {end}"));
+        // The core cuts a longer answer, and then the end is missing.
+        assert!(said.len() + "000000".len() <= 120);
+    }
+    let raised = serde_json::json!({
+        "object": format!("stube:calendar:added:{two}"),
+        "subject": person, "role": "viewer", "new_role": "editor",
+    });
+    let call = call(anna.clone());
+    let said = calendar.call_target(&call, "core_update_share", &raised);
+    let changed = format!("All 2 events can be seen and changed, {end}");
+    assert_eq!(said.await, Some(changed));
+}

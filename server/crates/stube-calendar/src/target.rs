@@ -2,7 +2,7 @@
 use crate::{Store, api::named, calendars::short, deleted, manage};
 use serde_json::Value;
 use stube_ical::{Repeat, Resource, details, first_day};
-use stube_sdk::{ModuleCtx, Principal};
+use stube_sdk::{ModuleCtx, Principal, Problem};
 
 /// Where a new event goes or an old one moves, then how much of which event the call
 /// changes and where it is. The title comes last, so that it can neither imitate the rest
@@ -34,8 +34,41 @@ pub(crate) async fn target(
         }
         "delete_calendar" => Some(deleted::question(ctx, principal, args).await),
         "update_calendar" => Some(manage::changed_calendar(ctx, principal, args).await),
+        "core_share" | "core_update_share" => Some(gained(ctx, principal, args).await),
         _ => None,
     }
+}
+
+/// What someone can see or change after a share, without the calendar's name: it stands
+/// before everything else in the question.
+async fn gained(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> String {
+    let known = async {
+        let mut store = manage::open(ctx, principal).await?;
+        let place = store.named(args["object"].as_str().unwrap_or_default())?;
+        let known = manage::describe(ctx, &mut store, place).await?;
+        store.commit().await?;
+        Ok::<_, Problem>(known.events)
+    };
+    let events = match known.await {
+        Ok(1) => "Its 1 event".to_owned(),
+        Ok(events) if events > 1 => format!("All {events} events"),
+        // An empty one gets events later, and a number that cannot be read is not hidden.
+        _ => "All its events".to_owned(),
+    };
+    let role = args["new_role"].as_str().or(args["role"].as_str());
+    let can = match role {
+        Some("viewer") => "seen",
+        _ => "seen and changed",
+    };
+    let household = args["subject"]
+        .as_str()
+        .is_some_and(|subject| subject.starts_with("stube:core:household:"));
+    let later = if household {
+        ", and by people who join later"
+    } else {
+        ""
+    };
+    format!("{events} can be {can}, also those marked private{later}")
 }
 
 /// The calendar that a call names, if the caller may change it.
