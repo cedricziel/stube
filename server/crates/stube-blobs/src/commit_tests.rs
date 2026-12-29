@@ -25,9 +25,9 @@ use crate::testing::{Fixture, append_headers};
 
 /// Objects in memory whose every write waits for the test to say whether it works.
 #[derive(Debug)]
-struct Asking {
-    inner: InMemory,
-    writes: mpsc::UnboundedSender<oneshot::Sender<bool>>,
+pub(crate) struct Asking {
+    pub(crate) inner: InMemory,
+    pub(crate) writes: mpsc::UnboundedSender<oneshot::Sender<bool>>,
 }
 
 impl fmt::Display for Asking {
@@ -111,15 +111,15 @@ const REFUSE_COMPLETION: &str = "CREATE FUNCTION core.refuse() RETURNS trigger L
 /// What the household holds: its blob rows' states, its claims and charges, and the used
 /// bytes of the household and the account.
 #[derive(Debug, PartialEq, Eq)]
-struct Holdings {
-    blobs: Vec<String>,
-    claims: i64,
-    charges: i64,
-    used: Vec<i64>,
+pub(crate) struct Holdings {
+    pub(crate) blobs: Vec<String>,
+    pub(crate) claims: i64,
+    pub(crate) charges: i64,
+    pub(crate) used: Vec<i64>,
 }
 
 impl Fixture {
-    async fn holdings(&self) -> Holdings {
+    pub(crate) async fn holdings(&self) -> Holdings {
         let mut tx = self.tx(self.household).await;
         let blobs = sqlx::query_scalar("SELECT state FROM core.blobs ORDER BY hash")
             .fetch_all(tx.conn())

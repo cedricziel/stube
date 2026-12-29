@@ -5,6 +5,9 @@
 pub mod api;
 pub mod append;
 pub mod backend;
+mod batch;
+#[cfg(test)]
+mod batch_tests;
 pub mod check;
 #[cfg(test)]
 mod commit_tests;
