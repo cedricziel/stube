@@ -19,7 +19,8 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 
 - [x] 1c.1 Start with `test_hub_watch_release_signing`. Include the Watch product and profile in Release, select both profiles in Fastlane and check the SDK on signing runners.
 - [x] 1c.2 Start with `test_watch_distribution_identity`. Reject missing or mismatched companions in the exported IPA before upload.
-- [ ] 1c.3 Verify read-only profile retrieval and a signed archive without uploading. Run signing tests, spec-check, verify and applicable CI.
+- [x] 1c.3 Verify read-only profile retrieval and a signed archive without uploading. On the MacBook Air, `fastlane ios general` exported the IPA at `7b38fd87f`. Both app signatures, embedded profiles, entitlements and the companion association passed inspection.
+- [ ] 1c.4 Run signing tests, spec-check, verify and applicable CI.
 
 ## 2. Finish shopping on the Watch
 
