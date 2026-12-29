@@ -169,7 +169,7 @@ A 507 `urn:stube:problem:insufficient-storage` SHALL pause backup and name the e
 
 - **WHEN** creating an upload for a 70 GiB video answers 413 `urn:stube:problem:payload-too-large`
 - **THEN** that item is skipped and the run continues
-- **AND** it is named, however many other items wait, under "Too large for Stube" with "Only on this phone. Stube can't take files this large, so don't delete it.", with no retry
+- **AND** it is named, however many other items wait, under "Too large for Stube" with "Stube can't take files this large, so don't delete it from this phone.", with no retry
 - **AND** it is counted in no "keep them until they are" sentence, and with only such items left the card still does not say everything is backed up
 
 ### Requirement: Battery and network policies
@@ -427,6 +427,29 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 
 - **WHEN** the refresh token was rejected during a background run a day ago
 - **THEN** the person receives one notification "Sign in to continue backup", and the backup screen shows the same message
+
+### Requirement: Backup counts library items
+Every number backup shows or reports SHALL count one photo or video of the library once: a Live Photo and a RAW+JPEG pair are one item. An item SHALL stand as its worst part does: failed, else waiting or sent and not confirmed, else too large, else backed up. With videos off a Live Photo's unsent video SHALL NOT count against its photo, and a retry SHALL leave it as it is.
+
+#### Scenario: One half of a Live Photo failed
+- **WHEN** the video of a Live Photo failed and its photo is on Stube
+- **THEN** one failed item named "Live Photo" says the video part could not be backed up and the photo is on Stube
+- **AND** "Retry 1 item" sends the failed part again
+
+#### Scenario: One half of a Live Photo is too large
+- **WHEN** the video of a Live Photo is too large and its photo is on Stube
+- **THEN** it is one item under "Too large for Stube", never backed up, saying "The photo is on Stube. The video part is too large." under the advice not to delete it
+
+#### Scenario: Videos off
+
+- **WHEN** videos are off and the card says photos or items are backed up, also for selected albums or from a start date
+- **THEN** it says on an iPhone "Videos aren't included, and neither is the video part of Live Photos. Keep them on this iPhone." (an iPad says iPad), and on Android "Videos aren't included. Keep them on this phone."
+- **AND** the headline does not say "videos"
+- **AND** "Retry N items" leaves a failed Live Photo video as it is and does not count it
+
+#### Scenario: A mixed library
+- **WHEN** Live Photos, RAW+JPEG pairs and single files stand in different states
+- **THEN** the card, the list headings, the retry button, the Library's pill, the lock screen, the notification and the phone report agree on the number of items in each state
 
 ### Requirement: Only one backup run at a time
 

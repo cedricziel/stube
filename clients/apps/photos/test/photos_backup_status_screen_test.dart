@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_start.dart';
 import 'package:photos/backup/restore_check.dart';
+import 'package:photos/device_word.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -857,6 +858,8 @@ void main() {
         int? notRecorded = 0,
         bool counting = false,
         PhotosBackupRange? range = const PhotosBackupRange(),
+        BackupStart start = const BackupStartsAllTime(),
+        PhotosBackupSelection? selection,
       }) async {
         status.value = PhotosBackupStatus(
           phase: PhotosBackupPhase.idle,
@@ -873,6 +876,8 @@ void main() {
               notRecorded: notRecorded,
               counting: counting,
               range: range,
+              start: start,
+              selection: selection,
               now: () => _now,
             ),
           ),
@@ -911,8 +916,71 @@ void main() {
         await idle(tester, range: const PhotosBackupRange(videosLeftOut: true));
 
         expect(find.text('All photos backed up'), findsOneWidget);
-        expect(find.text('Videos aren’t included.'), findsOneWidget);
+        expect(
+          find.text('Videos aren’t included. Keep them on this phone.'),
+          findsOneWidget,
+        );
         expect(mark, findsNothing);
+      });
+
+      const onIos =
+          'Videos aren’t included, and neither is the video part of Live '
+          'Photos. Keep them on this ';
+      for (final (name, range, start, headline) in [
+        (
+          'all time',
+          const PhotosBackupRange(videosLeftOut: true),
+          const BackupStartsAllTime() as BackupStart,
+          'All photos backed up',
+        ),
+        (
+          'selected albums',
+          const PhotosBackupRange(selectedAlbums: true, videosLeftOut: true),
+          const BackupStartsAllTime(),
+          'Photos in your selected albums are backed up',
+        ),
+        (
+          'a start date',
+          const PhotosBackupRange(videosLeftOut: true),
+          BackupStartsOn(DateTime(2026, 3, 1)),
+          'Up to date from ${photosBackupDay(DateTime(2026, 3, 1))}',
+        ),
+      ]) {
+        testWidgets('videos left out are said on an iPad: $name', (
+          tester,
+        ) async {
+          final before = debugTablet;
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          debugTablet = true;
+          try {
+            await idle(tester, range: range, start: start);
+
+            expect(find.text(headline), findsOneWidget);
+            expect(find.text('${onIos}iPad.'), findsOneWidget);
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+            debugTablet = before;
+          }
+        });
+      }
+
+      testWidgets('a selection with videos left out names no videos', (
+        tester,
+      ) async {
+        await idle(
+          tester,
+          range: const PhotosBackupRange(videosLeftOut: true),
+          selection: const PhotosBackupSelection(null),
+        );
+
+        expect(
+          find.text('The photos you selected are backed up'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Videos aren’t included. Keep them on this phone.'),
+          findsOneWidget,
+        );
       });
 
       for (final (name, range) in const [
@@ -1059,8 +1127,8 @@ void main() {
       expect(find.text('Too large for Stube · 1'), findsOneWidget);
       expect(
         find.text(
-          'Only on this phone. Stube can’t take files this large, so don’t '
-          'delete it.',
+          'Stube can’t take files this large, so don’t delete it from this '
+          'phone.',
         ),
         findsOneWidget,
       );
@@ -1085,8 +1153,8 @@ void main() {
       expect(find.text('Too large for Stube · 2'), findsOneWidget);
       expect(
         find.text(
-          'Only on this phone. Stube can’t take files this large, so don’t '
-          'delete them.',
+          'Stube can’t take files this large, so don’t delete them from this '
+          'phone.',
         ),
         findsOneWidget,
       );

@@ -3,12 +3,13 @@ import 'package:drift/drift.dart';
 import 'backup_ledger.dart';
 import 'ledger_database.dart';
 import 'ledger_upload_state_store.dart' show ItemKeyCodec;
+import 'library_items.dart';
 
 /// What the ledger knows about one device's backup, read in one transaction (mobile-apps 18.1b).
 ///
-/// Counts are of ledger resources (a live photo is a photo and a paired video), the unit the
-/// engine itself counts in. The row lists are the newest ones only, at most the requested
-/// limit; the counts are of everything.
+/// Counts and lists are of items, one per photo or video of the library (see [LibraryItems]):
+/// a Live Photo is one. The lists hold the newest items only, at most the requested limit, each
+/// as the part that decides its state; the counts are of everything.
 final class LedgerStatusSnapshot {
   /// A snapshot.
   const LedgerStatusSnapshot({
@@ -25,30 +26,34 @@ final class LedgerStatusSnapshot {
     this.unreadShared = 0,
     this.tooLarge = 0,
     this.tooLargeRows = const [],
+    this.parts = const {},
   });
 
   /// Items of shared albums that wait because they could not be read.
   final int unreadShared;
 
-  /// Every resource the ledger holds for the device.
+  /// Every part of the listed items, by library id.
+  final Map<String, List<AssetRow>> parts;
+
+  /// Every item the ledger holds for the device.
   final int total;
 
-  /// Resources that are backed up.
+  /// Items that are backed up.
   final int done;
 
-  /// Resources that failed and wait for a manual retry.
+  /// Items with a part that failed and waits for a manual retry.
   final int failed;
 
-  /// Resources that will be sent: `pending`, or in flight in a run that is no longer going.
+  /// Items that will be sent: a part is `pending`, or in flight in a run that is no longer going.
   final int queued;
 
-  /// Resources the engine left out (`skipped`) and will not send by itself.
+  /// Items with a part the engine left out (`skipped`) and will not send by itself.
   final int leftOut;
 
-  /// The newest failed rows, at most the requested limit.
+  /// The newest failed items, at most the requested limit.
   final List<AssetRow> failedRows;
 
-  /// The newest rows that are neither `done` nor `failed`, at most the requested limit.
+  /// The newest items that wait or were left out, too large ones apart, at most the requested limit.
   final List<AssetRow> openRows;
 
   /// When the last run that ran to its end finished (an earlier success stays a fact even when a
@@ -71,11 +76,9 @@ final class LedgerStatusSnapshot {
   /// The newest of them, at most the requested limit; [openRows] leaves them out.
   final List<AssetRow> tooLargeRows;
 
-  /// Resources that are not backed up.
+  /// Items that are not backed up.
   int get notBackedUp => queued + leftOut;
 }
-
-const _open = ['pending', 'hashing', 'uploading', 'linking', 'skipped'];
 
 /// The most rows one list may hold, whatever the caller asks for.
 const photosBackupMaxListRows = 500;
@@ -88,49 +91,57 @@ extension BackupLedgerStatus on BackupLedger {
   Future<LedgerStatusSnapshot> readStatus(
     String deviceId, {
     required int listLimit,
+    required bool includeVideos,
   }) => _guard(
     (type) => LedgerReadFailed(causeType: type),
     () => database.transaction(() async {
       final db = database;
       await _requireDevice(db, deviceId);
       final limit = listLimit.clamp(0, photosBackupMaxListRows);
-      final counts = await _counts(db, deviceId);
-      final newestFirst = <OrderingTerm Function($AssetsTable)>[
-        (a) => OrderingTerm.desc(coalesce([a.takenAt, a.modifiedAt])),
-        (a) => OrderingTerm.asc(a.localId),
-        (a) => OrderingTerm.asc(a.resource),
+      final counts = await db.countItems(
+        deviceId,
+        includeVideos: includeVideos,
+      );
+      final listed = <Set<PartState>, List<String>>{};
+      for (final states in const [
+        {PartState.failed},
+        {PartState.waiting, PartState.leftOut},
+        // Their own limit: however much else waits, these are named.
+        {PartState.tooLarge},
+      ]) {
+        listed[states] = await db.newestItems(
+          deviceId,
+          states,
+          limit: limit,
+          includeVideos: includeVideos,
+        );
+      }
+      final unread = await unreadSharedIds(deviceId);
+      final parts = await db.itemParts(deviceId, {
+        for (final ids in listed.values) ...ids,
+        ...unread,
+      });
+      // One that also has a failed part is counted there.
+      final unreadWaiting = unread.where(
+        (id) => !parts[id]!.any(
+          (row) =>
+              partState(row, includeVideos: includeVideos) == PartState.failed,
+        ),
+      );
+      // Each listed item as the first part that stands as the item does.
+      List<AssetRow> rows(List<String> ids) => [
+        for (final id in ids)
+          parts[id]!.reduce(
+            (worst, row) =>
+                partState(row, includeVideos: includeVideos).index >
+                    partState(worst, includeVideos: includeVideos).index
+                ? row
+                : worst,
+          ),
       ];
-      final failedRows =
-          await (db.select(db.assets)
-                ..where(
-                  (a) =>
-                      a.deviceId.equals(deviceId) & a.status.equals('failed'),
-                )
-                ..orderBy(newestFirst)
-                ..limit(limit))
-              .get();
-      Expression<bool> tooLarge($AssetsTable a) =>
-          a.status.equals('skipped') &
-          a.lastProblem.isNotNull() &
-          a.lastProblem.equals('payload-too-large');
-      final openRows =
-          await (db.select(db.assets)
-                ..where(
-                  (a) =>
-                      a.deviceId.equals(deviceId) &
-                      a.status.isIn(_open) &
-                      tooLarge(a).not(),
-                )
-                ..orderBy(newestFirst)
-                ..limit(limit))
-              .get();
-      // Their own limit: however much else waits, these are named.
-      final tooLargeRows =
-          await (db.select(db.assets)
-                ..where((a) => a.deviceId.equals(deviceId) & tooLarge(a))
-                ..orderBy(newestFirst)
-                ..limit(limit))
-              .get();
+      final [failedRows, openRows, tooLargeRows] = listed.values
+          .map(rows)
+          .toList();
       final single = (await db.select(db.devices).get()).length == 1;
       final latest = single
           ? await (db.select(db.runs)
@@ -145,16 +156,16 @@ extension BackupLedgerStatus on BackupLedger {
                   ..limit(1))
                 .getSingleOrNull()
           : null;
+      int of(PartState state) => counts[state] ?? 0;
       return LedgerStatusSnapshot(
         total: counts.values.fold(0, (a, b) => a + b),
-        done: counts['done'] ?? 0,
-        failed: counts['failed'] ?? 0,
-        leftOut: counts['skipped'] ?? 0,
-        queued: _open
-            .where((s) => s != 'skipped')
-            .fold(0, (sum, s) => sum + (counts[s] ?? 0)),
+        done: of(PartState.backedUp),
+        failed: of(PartState.failed),
+        leftOut: of(PartState.leftOut) + of(PartState.tooLarge),
+        queued: of(PartState.waiting),
         failedRows: failedRows,
         openRows: openRows,
+        parts: parts,
         lastCompletedRun: lastGood == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(lastGood.endedAt!),
@@ -163,13 +174,23 @@ extension BackupLedgerStatus on BackupLedger {
             latest.endedAt != null &&
             latest.stopReason == null,
         storagePause: await storagePause(deviceId),
-        unreadShared: (await unreadSharedIds(deviceId)).length,
-        tooLarge: await db.assets
-            .count(where: (a) => a.deviceId.equals(deviceId) & tooLarge(a))
-            .getSingle(),
+        unreadShared: unreadWaiting.length,
+        tooLarge: of(PartState.tooLarge),
         tooLargeRows: tooLargeRows,
       );
     }),
+  );
+
+  /// How many items only wait for the [delivered] parts to be confirmed.
+  Future<int> sentItems(
+    String deviceId,
+    Iterable<String> delivered, {
+    required bool includeVideos,
+  }) => _guard(
+    (type) => LedgerReadFailed(causeType: type),
+    () => database.countDelivered(deviceId, {
+      for (final key in delivered) ItemKeyCodec.decode(key),
+    }, includeVideos: includeVideos),
   );
 
   /// The size in bytes of each resource of [deviceId] that [itemKeys] name and the ledger knows
@@ -227,41 +248,42 @@ extension BackupLedgerStatus on BackupLedger {
     }),
   );
 
-  /// Puts the failed rows of [deviceId] back to `pending` with a fresh attempt count and no
-  /// problem, in one statement, and returns how many it moved.
+  /// Puts every failed part of [deviceId] back to `pending` with a fresh attempt count and no
+  /// problem, and returns how many items had one. With videos off a Live Photo's video is not
+  /// sent, so it counts for nothing and is left as it is.
   ///
   /// Only rows that are `failed` at that moment: a row that was edited, sent or retried since
   /// the screen was drawn is not `failed` and is left alone, so a stale or repeated call moves
   /// nothing. Nothing else about a row changes (its hash, upload, Files link, any wait and
   /// every other device's rows stay), and no folder, privacy or storage state is touched.
-  Future<int> retryFailed(String deviceId) => _guard(
-    (type) => LedgerWriteFailed(causeType: type),
-    () => database.transaction(() async {
-      final db = database;
-      await _requireDevice(db, deviceId);
-      return (db.update(db.assets)..where(
-            (a) => a.deviceId.equals(deviceId) & a.status.equals('failed'),
-          ))
-          .write(
+  Future<int> retryFailed(String deviceId, {required bool includeVideos}) =>
+      _guard(
+        (type) => LedgerWriteFailed(causeType: type),
+        () => database.transaction(() async {
+          final db = database;
+          await _requireDevice(db, deviceId);
+          Expression<bool> failed($AssetsTable a) {
+            final any = a.deviceId.equals(deviceId) & a.status.equals('failed');
+            return includeVideos
+                ? any
+                : any & a.resource.equals('paired_video').not();
+          }
+
+          final items =
+              await (db.selectOnly(db.assets, distinct: true)
+                    ..addColumns([db.assets.localId])
+                    ..where(failed(db.assets)))
+                  .get();
+          await (db.update(db.assets)..where(failed)).write(
             const AssetsCompanion(
               status: Value('pending'),
               attempts: Value(0),
               lastProblem: Value(null),
             ),
           );
-    }),
-  );
-}
-
-Future<Map<String, int>> _counts(LedgerDatabase db, String deviceId) async {
-  final count = db.assets.localId.count();
-  final rows =
-      await (db.selectOnly(db.assets)
-            ..addColumns([db.assets.status, count])
-            ..where(db.assets.deviceId.equals(deviceId))
-            ..groupBy([db.assets.status]))
-          .get();
-  return {for (final r in rows) r.read(db.assets.status)!: r.read(count)!};
+          return items.length;
+        }),
+      );
 }
 
 Future<void> _requireDevice(LedgerDatabase db, String deviceId) async {
