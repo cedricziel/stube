@@ -10,9 +10,9 @@ struct StubeTV: App {
             Group {
                 if let api = connection.api {
                     TabView {
-                        Library(api: api, route: .albums, title: "Photos and videos")
+                        Library(api: api, listing: .albums, title: "Photos and videos")
                             .tabItem { Label("Photos and videos", systemImage: "photo.on.rectangle") }
-                        Library(api: api, route: .tracks, title: "Music")
+                        Library(api: api, listing: .tracks, title: "Music")
                             .tabItem { Label("Music", systemImage: "music.note") }
                         Button("Disconnect") { connection.disconnect() }
                             .tabItem { Label("Account", systemImage: "person.circle") }
@@ -65,12 +65,12 @@ struct Connect: View {
 
 struct Library: View {
     let api: Media
-    let route: Route
+    let listing: Listing
     let title: String
 
     var body: some View {
         NavigationStack {
-            Shelf(api: api, route: route).navigationTitle(title)
+            Shelf(api: api, listing: listing).navigationTitle(title)
         }
     }
 }
@@ -78,7 +78,7 @@ struct Library: View {
 struct Shelf: View {
     @Environment(Connection.self) private var connection
     let api: Media
-    let route: Route
+    let listing: Listing
     @State private var items: [Entry] = []
     @State private var cursor: String?
     @State private var attempt = 0
@@ -88,9 +88,9 @@ struct Shelf: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [.init(.adaptive(minimum: route == .tracks ? 600 : 360))], spacing: 48) {
+            LazyVGrid(columns: [.init(.adaptive(minimum: listing == .tracks ? 600 : 360))], spacing: 48) {
                 ForEach(items) { entry in
-                    if route == .tracks {
+                    if listing == .tracks {
                         NavigationLink {
                             Playback(
                                 stream: Stream(api: api, route: .track(entry.id), connection: connection),
@@ -98,7 +98,7 @@ struct Shelf: View {
                         } label: {
                             VStack(alignment: .leading) {
                                 Text(entry.title ?? "Untitled")
-                                Text(entry.artists?.map(\.name).joined(separator: ", ") ?? "")
+                                Text(entry.artists.joined(separator: ", "))
                                     .font(.caption)
                             }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -113,7 +113,7 @@ struct Shelf: View {
                 if failed { Text("Couldn’t load this page.") }
                 Button(failed ? "Try again" : "Load more") { attempt += 1 }
             } else if items.isEmpty {
-                Text(route == .tracks ? "No tracks" : route == .albums ? "No albums" : "This album is empty")
+                Text(listing == .tracks ? "No tracks" : listing == .albums ? "No albums" : "This album is empty")
             }
         }
         .task(id: attempt) {
@@ -121,8 +121,7 @@ struct Shelf: View {
             loading = true
             failed = false
             do {
-                let (data, _) = try await api.read(route, cursor: cursor)
-                let page = try JSONDecoder().decode(Page.self, from: data)
+                let page = try await api.page(listing, cursor: cursor)
                 try Task.checkCancellation()
                 var seen = Set(items.map(\.id))
                 items += page.items.filter { seen.insert($0.id).inserted }
@@ -139,12 +138,12 @@ struct Shelf: View {
     }
 
     private func tile(_ entry: Entry) -> some View {
-        let album = route == .albums
+        let album = listing == .albums
         let video = entry.kind == "video"
         let label = entry.title ?? "\(video ? "Video" : "Photo") · \(entry.takenLocal?.prefix(10) ?? "")"
         return NavigationLink {
             if album {
-                Shelf(api: api, route: .contents(entry.id)).navigationTitle(label)
+                Shelf(api: api, listing: .contents(entry.id)).navigationTitle(label)
             } else if video {
                 Playback(stream: Stream(api: api, route: .video(entry.id), connection: connection), title: label)
             } else {
