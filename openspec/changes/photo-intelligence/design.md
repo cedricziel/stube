@@ -548,7 +548,7 @@ It uses `PhotosStore` for everything else: `preview` (D9, D11 thumbnails), `asse
 
 ### D19. Container image
 
-`server/crates/stube-ml/Dockerfile`, built by distribution's release pipeline from this context with the same version tag as the server image:
+`server/crates/stube-ml/Dockerfile`, built from the repository root and published as `ghcr.io/cedricziel/stube-ml` with the tags `edge` and `sha-<commit>`, like the server image. After CI passes on main, the image is built only when something that goes into it changed since the commit in the published image's revision label; otherwise the published image gets the new `sha-` tag:
 
 - Stages: `build` (Rust image at the `rust-toolchain.toml` version, by digest; `cargo build --release --locked -p stube-ml`; ONNX Runtime 1.28.0 for the CPU, which `ort-sys` downloads, checks against the SHA-256 in its own source and links into the binary) and `runtime` (`debian:trixie-slim` by digest, `ca-certificates` for `fetch-models`, the binary, `/licenses/*` with the licence and notices of ONNX Runtime; a model's licence is installed beside the model).
 - `useradd -u 10001`, `USER 10001:10001`; `/models` exists, is owned by that user and is empty; no `.onnx` file anywhere in the image; works with a read-only root filesystem (`fetch-models` writes only under `/models`, `serve` writes nothing).

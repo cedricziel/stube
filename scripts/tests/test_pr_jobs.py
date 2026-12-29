@@ -84,6 +84,8 @@ class PullRequestJobs(unittest.TestCase):
             "server/crates/stube-ml/tests/golden.rs": "rust machete ml-models ml-image",
             ".github/workflows/ml-models.yml": "architecture ml-models ml-image",
             ".github/workflows/ml-image.yml": "architecture ml-models ml-image",
+            "rust-toolchain.toml": "rust architecture api image deny semver ml-models ml-image",
+            "Cargo.toml": "rust architecture api image deny semver machete ml-models ml-image",
             "deploy/tests/ml_image_test.sh": "image architecture restore-drill ml-models ml-image",
             "server/crates/stube-ml/Dockerfile": "rust architecture api machete image ml-models ml-image",
             "server/crates/stube-photos/src/albums.rs": "rust architecture api machete image",

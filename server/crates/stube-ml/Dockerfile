@@ -9,7 +9,8 @@ ARG CARGO_AUDITABLE_VERSION=0.7.8
 ENV RUSTUP_TOOLCHAIN=1.100.1
 RUN cargo install cargo-auditable --locked --version "${CARGO_AUDITABLE_VERSION}"
 WORKDIR /src
-COPY . .
+COPY Cargo.toml Cargo.lock ./
+COPY server/crates server/crates
 # `ort-sys` downloads ONNX Runtime 1.28.0 for the CPU, checks it against the SHA-256 in its own
 # source, which Cargo.lock pins, and links it into the binary.
 RUN cargo auditable build --release --locked -p stube-ml \
