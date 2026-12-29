@@ -1,28 +1,48 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { colours, type Calendar } from "./api.ts";
   import { bars, blocks, DAY } from "./layout.ts";
-  import { clockMinutes, dateFormat, timeWords, type Occurrence } from "./month.ts";
+  import {
+    addDays,
+    clockMinutes,
+    dateFormat,
+    dayWords,
+    timeWords,
+    weekday,
+    type Occurrence,
+  } from "./month.ts";
 
   let {
     days,
+    selected,
     today,
     locale,
     zone,
     events,
+    incomplete,
     places,
+    choose,
+    enter,
     open,
     list,
   }: {
+    /** One day, or those of a week. */
     days: string[];
+    /** The chosen day. In a work week it can be on the weekend. */
+    selected: string;
     today: string;
     locale: string;
     zone: string;
     /** What happens on each day. `undefined` while it is not known. */
     events: Map<string, Occurrence[]> | undefined;
+    /** Events are missing, so that a number is not a fact. */
+    incomplete: boolean;
     /** The calendars of this person, for the colour and the name. */
     places: Calendar[];
+    choose: (day: string) => void;
+    /** Shows a day of the week alone. */
+    enter: (day: string) => void;
     /** Opens an event to read, change or delete it. */
     open: (event: Occurrence) => void;
     /** Shows everything on a day as a list. */
@@ -38,7 +58,12 @@
   let scroller: HTMLElement;
   let now = $state(clockMinutes(Date.now(), "UTC"));
   const long = $derived(dateFormat(locale, { dateStyle: "full" }));
+  const short = $derived(dateFormat(locale, { weekday: "short" }));
+  const number = $derived(dateFormat(locale, { day: "numeric" }));
+  const named = $derived(dayWords(locale));
   const when = $derived(timeWords(locale, zone));
+  /** The day that Tab reaches. */
+  const stop = $derived(days.includes(selected) ? selected : days[0]);
   const hour = $derived.by(() => {
     const format = new Intl.DateTimeFormat(locale, {
       hour: "numeric",
@@ -76,13 +101,50 @@
       .filter(Boolean)
       .join(", ");
   }
+  /** The days are one tab stop, as in the month. */
+  function target(key: string) {
+    const shown = days.map(weekday);
+    const next = (by: number) => {
+      let day = addDays(selected, by);
+      while (!shown.includes(weekday(day))) day = addDays(day, by);
+      return day;
+    };
+    switch (key) {
+      case "ArrowLeft":
+        return next(-1);
+      case "ArrowRight":
+        return next(1);
+      case "Home":
+        return days[0];
+      case "End":
+        return days.at(-1);
+      case "PageUp":
+        return addDays(selected, -7);
+      case "PageDown":
+        return addDays(selected, 7);
+      default:
+        return undefined;
+    }
+  }
+
+  async function onkeydown(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
+    const day = target(event.key);
+    if (!day) return;
+    event.preventDefault();
+    choose(day);
+    await tick();
+    scroller.querySelector<HTMLElement>('[data-day][tabindex="0"]')?.focus();
+  }
+
   const key = (event: Occurrence) =>
     `${event.id} ${event.recurrence_id ?? ""}`;
 
   onMount(() => {
-    const tick = () => (now = clockMinutes(Date.now(), zone));
-    tick();
-    const timer = setInterval(tick, 30_000);
+    const move = () => (now = clockMinutes(Date.now(), zone));
+    move();
+    const timer = setInterval(move, 30_000);
     return () => {
       clearInterval(timer);
     };
@@ -102,15 +164,15 @@
   });
 </script>
 
-{#snippet face(event: Occurrence, day: string, short: boolean)}
+{#snippet face(event: Occurrence, day: string, height: number)}
   {@const where = place(event)}
-  <span class="text" class:short>
+  <span class="text" class:short={height < 50}>
     <span class="title">
       {#if where?.kind === "private"}<Icon name="lock" size="sm" />{/if}
       {event.title || "Untitled"}
     </span>
     <span>{when(event, day)}</span>
-    {#if where && !short}<span>{where.name}</span>{/if}
+    {#if where && height >= (days.length === 1 ? 50 : 120)}<span>{where.name}</span>{/if}
   </span>
 {/snippet}
 
@@ -126,6 +188,7 @@
   style:--lines={above.lines}
 >
   <div class="clock" aria-hidden="true">
+    {#if days.length > 1}<div class="head"></div>{/if}
     <div class="above"></div>
     <div class="day">
       {#each { length: 23 }, n (n)}
@@ -134,7 +197,28 @@
     </div>
   </div>
   {#each columns as { day, bars, more, hours }, n (n)}
-    <div class="column" class:today={day === today}>
+    <div class="column">
+      {#if days.length > 1}
+        <div class="head">
+          <button
+            type="button"
+            class="name"
+            class:today={day === today}
+            class:selected={day === selected}
+            data-day={day}
+            tabindex={day === stop ? 0 : -1}
+            aria-label={named(day, today, events, incomplete)}
+            aria-current={day === today ? "date" : undefined}
+            {onkeydown}
+            onclick={() => {
+              enter(day);
+            }}
+          >
+            <span class="number">{number(day)}</span>
+          </button>
+          <span class="weekday" aria-hidden="true">{short(day)}</span>
+        </div>
+      {/if}
       <div role="list" aria-label={long(day)}>
         <div class="above">
           {#each bars as { event, line, span, before, after } (key(event))}
@@ -198,7 +282,7 @@
                   open(event);
                 }}
               >
-                {@render face(event, day, height < 50)}
+                {@render face(event, day, height)}
               </button>
             </div>
           {/each}
@@ -236,6 +320,7 @@
   .hours {
     --hour: 3rem;
     --line-height: 1.75rem;
+    --head: 3.25rem;
     display: flex;
     /* The columns are as high as a day, so that the row above the hours stays in view. */
     align-items: flex-start;
@@ -260,13 +345,23 @@
     min-width: 0;
     border-inline-start: 1px solid var(--line);
   }
+  .single {
+    --head: 0rem;
+  }
+  .head,
   .above {
     position: sticky;
     z-index: 2;
+    background: var(--surface);
+  }
+  .head {
     top: 0;
+    height: var(--head);
+  }
+  .above {
+    top: var(--head);
     height: calc(var(--lines) * var(--line-height));
     border-bottom: 1px solid var(--line);
-    background: var(--surface);
   }
   .day {
     position: relative;
@@ -332,18 +427,65 @@
     outline: none;
     box-shadow: var(--focus-ring);
   }
+  .name {
+    display: grid;
+    justify-items: center;
+    align-content: end;
+    padding: 0 0 var(--space-1);
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .name:hover {
+    background: var(--surface-hover);
+    box-shadow: none;
+  }
+  .name.selected {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  .name:focus-visible {
+    box-shadow: var(--focus-ring);
+  }
+  .weekday {
+    position: absolute;
+    inset: var(--space-1) 0 auto;
+    color: var(--ink-muted);
+    text-align: center;
+    pointer-events: none;
+  }
+  .number {
+    min-width: var(--space-6);
+    border-radius: var(--radius-full);
+    color: var(--ink);
+    font: var(--type-label);
+    text-align: center;
+  }
+  .today .number {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
   .text {
     display: grid;
     min-width: 0;
     padding-block: 2px;
     overflow-wrap: anywhere;
   }
-  /* No room for a second line. */
-  .short {
-    display: flex;
-    gap: var(--space-2);
-    padding-block: 0;
+  .text > span + span {
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* No room for a second line. */
+  .text.short {
+    display: block;
+    padding-block: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .short > span + span {
+    margin-inline-start: var(--space-2);
   }
   .title {
     font: var(--type-label);
@@ -360,6 +502,7 @@
   .over {
     position: absolute;
     z-index: 1;
+    inset-block-start: 0;
     inset-inline-start: var(--space-2);
     width: calc(100% * var(--span) - var(--space-3));
     overflow: hidden;
@@ -404,6 +547,18 @@
     inset-inline: 0;
     border-block-start: 2px solid var(--danger);
     pointer-events: none;
+  }
+  /* A column is as wide as a finger here. Its day, opened, says the titles. */
+  @container calendar (inline-size < 560px) {
+    .hours:not(.single) {
+      .clock {
+        width: 2.75rem;
+      }
+      .text,
+      .over {
+        display: none;
+      }
+    }
   }
   /* The least block is half an hour: 44 pixels for a finger. */
   @media (pointer: coarse) {
