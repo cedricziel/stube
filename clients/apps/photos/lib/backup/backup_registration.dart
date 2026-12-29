@@ -387,6 +387,16 @@ Future<BackupSetup?> readBackupSetup(
   }
 }
 
+/// Whether the backup in [durable] sends videos, on or off; true while nothing says otherwise.
+Future<bool> backupIncludesVideos(Directory durable, AccountScope scope) async {
+  try {
+    return (await readBackupSetup(durable, scope))?.policy.includeVideos ??
+        true;
+  } on BackupSetupUnreadable {
+    return true;
+  }
+}
+
 /// The backup policy saved in the setup record of [scope] in [durable], read now: `null` when
 /// there is no record, it cannot be read (nothing is then known about what the person chose) or
 /// backup is turned off.

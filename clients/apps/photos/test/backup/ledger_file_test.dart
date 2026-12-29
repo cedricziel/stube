@@ -147,7 +147,11 @@ void main() {
     await ledger.close();
 
     final again = await openExistingBackupLedger(file, _scope);
-    final status = await again.readStatus('dev-1', listLimit: 10);
+    final status = await again.readStatus(
+      'dev-1',
+      listLimit: 10,
+      includeVideos: true,
+    );
     await again.close();
     expect(status.failed, 0);
     expect(status.queued, 2);

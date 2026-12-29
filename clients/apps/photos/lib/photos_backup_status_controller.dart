@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'backup/backup_ledger.dart';
 import 'backup/backup_problem.dart' show StorageScope;
 import 'backup/backup_status_reader.dart';
+import 'backup/library_items.dart';
 import 'backup/media_store_content.dart' show OriginalWait;
 import 'backup/run_progress.dart';
 import 'device_word.dart';
@@ -34,17 +35,21 @@ class PhotosBackupStatusController {
     required this._ledger,
     required this._deviceId,
     this.listLimit = photosBackupListLimit,
-    String Function(AssetRow row)? describe,
+    String Function(AssetRow row, [List<AssetRow>? parts])? describe,
     this._now = DateTime.now,
     this._sentConfirming,
+    this._includeVideos,
     this.readEvery = const Duration(seconds: 2),
   }) : _describe = describe ?? photosBackupItemName;
 
   final BackupLedger _ledger;
   final String _deviceId;
-  final String Function(AssetRow row) _describe;
+  final String Function(AssetRow row, [List<AssetRow>? parts]) _describe;
   final DateTime Function() _now;
   final Future<int?> Function()? _sentConfirming;
+
+  /// Whether the backup sends videos; asked at each read, as the settings can change it.
+  final Future<bool> Function()? _includeVideos;
 
   /// How soon after an item of a run moved the ledger is read again.
   final Duration readEvery;
@@ -175,11 +180,15 @@ class PhotosBackupStatusController {
     final ticket = ++_reads;
     PhotosBackupStatus next;
     try {
+      final asks = _includeVideos;
+      // With nobody to ask, the ledger is read at once.
+      final videos = asks == null || await asks();
       final snapshot = await _ledger.readStatus(
         _deviceId,
         listLimit: listLimit,
+        includeVideos: videos,
       );
-      next = _statusOf(snapshot, await _sent());
+      next = _statusOf(snapshot, await _sent(), videos);
     } on Object {
       if (keepOnFailure) return;
       next = PhotosBackupStatus(phase: PhotosBackupPhase.unreadable);
@@ -413,7 +422,12 @@ class PhotosBackupStatusController {
     }
   }
 
-  PhotosBackupStatus _statusOf(LedgerStatusSnapshot snapshot, int sent) {
+  PhotosBackupStatus _statusOf(
+    LedgerStatusSnapshot snapshot,
+    int sent,
+    bool videos,
+  ) {
+    List<AssetRow> parts(AssetRow row) => snapshot.parts[row.localId] ?? [row];
     final now = _now();
     final pause = snapshot.storagePause;
     // A pause holds until its recheck time; at that moment a run may try again.
@@ -433,25 +447,39 @@ class PhotosBackupStatusController {
         for (final row in snapshot.failedRows)
           PhotosBackupFailedItem(
             id: _idOf(row),
-            name: _describe(row),
-            reason: photosBackupFailureReason(
-              row.lastProblem,
-              resource: row.resource,
+            name: _describe(row, parts(row)),
+            reason: photosBackupItemFailure(
+              row,
+              parts(row),
+              includeVideos: videos,
             ),
           ),
       ],
       waitingCount: snapshot.notBackedUp,
-      waiting: [for (final row in snapshot.openRows) _waitingItem(row, now)],
+      waiting: [
+        for (final row in snapshot.openRows) _waitingItem(row, parts(row), now),
+      ],
       sentCount: sent,
       unreadSharedCount: snapshot.unreadShared,
       tooLargeCount: snapshot.tooLarge,
       tooLarge: [
-        for (final row in snapshot.tooLargeRows) _waitingItem(row, now),
+        for (final row in snapshot.tooLargeRows)
+          _waitingItem(
+            row,
+            parts(row),
+            now,
+            detail: photosBackupTooLargePart(row, parts(row)),
+          ),
       ],
     );
   }
 
-  PhotosBackupWaitingItem _waitingItem(AssetRow row, DateTime now) {
+  PhotosBackupWaitingItem _waitingItem(
+    AssetRow row,
+    List<AssetRow> parts,
+    DateTime now, {
+    String? detail,
+  }) {
     final until = row.retryNotBefore;
     final wait = until == null
         ? null
@@ -460,7 +488,8 @@ class PhotosBackupStatusController {
     final active = wait != null && now.isBefore(wait);
     return PhotosBackupWaitingItem(
       id: _idOf(row),
-      name: _describe(row),
+      name: _describe(row, parts),
+      detail: detail,
       // A shared item's wait is for iCloud, not for the server.
       hold: row.lastProblem == BackupLedger.sharedUnreadable
           ? PhotosBackupHold.unreadableShared
@@ -500,15 +529,20 @@ PhotosBackupHold _holdOf(AssetRow row) {
       : PhotosBackupHold.queued;
 }
 
-/// What a list row calls [row]: its kind and the day it was taken (else last changed), because
-/// the ledger holds no file name for an item that was not sent yet.
-String photosBackupItemName(AssetRow row) {
-  final kind = switch (row.resource) {
-    'photo' => 'Photo',
-    'video' => 'Video',
-    'paired_video' => 'Live Photo (video)',
-    _ => 'Other version',
+/// What a list row calls the item of [parts] (else of [row] alone): its kind and the day it was
+/// taken (else last changed), because the ledger holds no file name for an item that was not
+/// sent yet.
+String photosBackupItemName(AssetRow row, [List<AssetRow>? parts]) {
+  final resources = {
+    for (final part in parts ?? [row]) part.resource,
   };
+  final kind = resources.contains('paired_video')
+      ? 'Live Photo'
+      : resources.contains('photo')
+      ? 'Photo'
+      : resources.contains('video')
+      ? 'Video'
+      : 'Other version';
   final day = DateTime.fromMillisecondsSinceEpoch(
     row.takenAt ?? row.modifiedAt,
   );
@@ -523,24 +557,91 @@ String photosBackupFailureReason(
   String? code, {
   required String resource,
   TargetPlatform? platform,
+  String? part,
 }) {
+  // [part] names the one half of an item that failed, the video of a Live Photo say.
   final kind = switch (resource) {
     'video' => 'video',
     'paired_video' => 'Live Photo',
     _ => 'photo',
   };
+  final it = part == null ? 'this $kind' : 'the $part';
+  final start = '${it[0].toUpperCase()}${it.substring(1)}';
   return switch (code) {
     // "Photos" is Apple's app: on Android it could be read as ours.
     'read-failed' =>
       (platform ?? defaultTargetPlatform) == TargetPlatform.android
-          ? 'Your ${deviceWord(platform)} couldn’t read this $kind. Check that '
+          ? 'Your ${deviceWord(platform)} couldn’t read $it. Check that '
                 'it opens on your ${deviceWord(platform)}, then retry.'
-          : 'Your ${deviceWord(platform)} couldn’t read this $kind. '
+          : 'Your ${deviceWord(platform)} couldn’t read $it. '
                 'Open it once in Photos, then retry.',
-    'source-changed' => 'This $kind changed while it was being sent.',
-    'digest-mismatch' =>
-      'This $kind arrived damaged, so Stube did not keep it.',
-    'claim-lost' => 'Stube couldn’t finish saving this $kind.',
-    _ => 'This $kind couldn’t be backed up.',
+    'source-changed' => '$start changed while it was being sent.',
+    'digest-mismatch' => '$start arrived damaged, so Stube did not keep it.',
+    'claim-lost' => 'Stube couldn’t finish saving $it.',
+    _ => '$start couldn’t be backed up.',
   };
+}
+
+/// What the parts of an item are called in a sentence about one of them; null where they are
+/// not told apart (a single part).
+({String photo, String other})? _halves(List<AssetRow> parts) {
+  final resources = {for (final part in parts) part.resource};
+  if (!resources.contains('photo') || resources.length < 2) return null;
+  return (
+    photo: 'photo',
+    other: resources.contains('paired_video') ? 'video part' : 'other version',
+  );
+}
+
+/// Why the failed item of [parts] failed; with one half failed it says which, and that the
+/// other one is on Stube when it is.
+String photosBackupItemFailure(
+  AssetRow row,
+  List<AssetRow> parts, {
+  required bool includeVideos,
+  TargetPlatform? platform,
+}) {
+  final names = _halves(parts);
+  final failed = [
+    for (final part in parts)
+      if (partState(part, includeVideos: includeVideos) == PartState.failed)
+        part,
+  ];
+  if (names == null || failed.length != 1) {
+    return photosBackupFailureReason(
+      row.lastProblem,
+      resource: parts.any((part) => part.resource == 'paired_video')
+          ? 'paired_video'
+          : parts.first.resource,
+      platform: platform,
+    );
+  }
+  final still = row.resource == 'photo';
+  final other = parts.firstWhere((part) => (part.resource == 'photo') != still);
+  final rest = still ? names.other : names.photo;
+  final reason = photosBackupFailureReason(
+    row.lastProblem,
+    resource: row.resource,
+    platform: platform,
+    part: still ? names.photo : names.other,
+  );
+  return switch (other.status) {
+    'done' => '$reason The $rest is on Stube.',
+    'skipped' when other.lastProblem == PhotosBackupHold.tooLarge.code =>
+      '$reason The $rest is too large.',
+    _ => reason,
+  };
+}
+
+/// For an item with one half too large and the other on Stube, which is which; null otherwise.
+String? photosBackupTooLargePart(AssetRow row, List<AssetRow> parts) {
+  final names = _halves(parts);
+  if (names == null) return null;
+  final still = row.resource == 'photo';
+  final other = parts.firstWhere((part) => (part.resource == 'photo') != still);
+  if (other.status != 'done') return null;
+  final (there, here) = still
+      ? (names.other, names.photo)
+      : (names.photo, names.other);
+  return 'The $there is on Stube. The $here is too large.';
 }

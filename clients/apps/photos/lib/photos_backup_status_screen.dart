@@ -315,7 +315,7 @@ class _Body extends StatelessWidget {
                       count: status.tooLargeCount,
                       rows: [
                         for (final item in status.tooLarge)
-                          ('waiting-${item.id}', item.name, null),
+                          ('waiting-${item.id}', item.name, item.detail),
                       ],
                       moreKey: 'too-large',
                     ),

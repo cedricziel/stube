@@ -402,6 +402,9 @@ base class PhotosBackup {
     );
   }
 
+  /// Whether the backup of this account sends videos, which decides how its items count.
+  Future<bool> includesVideos() => backupIncludesVideos(_durable, scope);
+
   /// How many items the system has delivered whole and this app has not confirmed yet: the last
   /// chunk of the item was accepted (`2xx`) and is still in the system's journal, so neither the
   /// offset nor the Files link was looked at. Null where there is no system uploader. Never
@@ -419,10 +422,10 @@ base class PhotosBackup {
       }
       if (reach.isEmpty) return 0;
       final sizes = await ledger.sizesOf(deviceId, reach.keys);
-      return [
+      return await ledger.sentItems(deviceId, [
         for (final MapEntry(:key, value: end) in reach.entries)
           if (sizes[key] case final size? when end >= size) key,
-      ].length;
+      ], includeVideos: await includesVideos());
     } on Object {
       return 0;
     }
@@ -1346,6 +1349,7 @@ base class PhotosBackup {
       final status = await found.ledger.readStatus(
         found.deviceId,
         listLimit: 0,
+        includeVideos: await includesVideos(),
       );
       return status.queued == 0;
     } finally {

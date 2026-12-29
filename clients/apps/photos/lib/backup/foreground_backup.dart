@@ -569,7 +569,11 @@ final class ForegroundBackup {
           final uploaded = await ledger.uploadedHashes(deviceId);
           earlier = uploaded.keys.toSet();
           if (continuing != null || uploaded.isEmpty) return;
-          final status = await ledger.readStatus(deviceId, listLimit: 0);
+          final status = await ledger.readStatus(
+            deviceId,
+            listLimit: 0,
+            includeVideos: policy().includeVideos,
+          );
           if (status.lastRunCompleted || !await _mayAsk(origin)) return;
           await appear(uploaded, () => told || !isCurrent(), stop);
         } on Object {
@@ -655,7 +659,11 @@ final class ForegroundBackup {
       final device = (await ledger.devices()).singleWhere(
         (d) => d.id == deviceId,
       );
-      final status = await ledger.readStatus(deviceId, listLimit: 0);
+      final status = await ledger.readStatus(
+        deviceId,
+        listLimit: 0,
+        includeVideos: policy().includeVideos,
+      );
       if (origin == RunOrigin.scheduled &&
           !await AutomaticBackupSwitch(
             durable,
