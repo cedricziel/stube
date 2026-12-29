@@ -192,7 +192,8 @@ of the shared collection under its ID. Summaries are required: open the collecti
 caller's access and read the item again, since the core checks no single item. Raise the
 revision when an item changes its collection. Call `Search::remove_audience` in the
 transaction that deletes a collection, also when it can come back, and after
-`restore_audience` index its items again.
+`restore_audience` index its items again. When one request can write thousands of items, mark
+them and tell search from a job, as Calendar does after an import (`Store::search_later`).
 GET /events and `calendar_list_events` list the shared calendar. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP. `Store::delete` serves
 REST, `calendar_delete_event` and CalDAV `DELETE`, always with the current revision. `Store::scan` serves

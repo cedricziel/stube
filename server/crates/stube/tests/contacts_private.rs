@@ -647,6 +647,24 @@ async fn switch(f: &Fixture, module: &'static str, on: bool) {
     .await
     .unwrap();
     pool.close().await;
+    // The server keeps for 5 seconds what a job asked before this, and a real switch would
+    // have told it.
+    let token = f.token("user", "core:read", "/api", f.home);
+    let mut tries = 0;
+    loop {
+        let modules = f.rest(&token, "GET", "/api/v1/household/modules", None);
+        // Someone who does not belong there any more cannot ask.
+        let Some(items) = modules.body["items"].as_array() else {
+            return;
+        };
+        let is_on = |item: &Value| item["id"] == module && item["enabled"] == true;
+        if items.iter().any(is_on) == on {
+            return;
+        }
+        tries += 1;
+        assert!(tries < 120, "the server never saw the switch of {module}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 /// Both modules handle the same membership events, each with its own data.

@@ -236,42 +236,6 @@ async fn one_scope_alone_adds_and_changes_nothing() {
     f.stop().await;
 }
 
-/// Sharing comes later. Until then the core refuses it, also for the owner.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn owner_cannot_share_an_added_calendar_yet() {
-    const RELATIONS: &str = "SELECT count(*) FROM core.authz_tuples
-        WHERE object_type='calendar/added'";
-    let f = enabled().await;
-    let anna = Person::new(&f, f.new_member().await).await;
-    let ben = Person::new(&f, f.new_member().await).await;
-    let club = anna.add(&f, NAME);
-    assert_eq!(count(&f, RELATIONS).await, 1);
-    let person = format!("stube:core:account:{}", ben.account.uuid());
-    let household = format!("stube:core:household:{}", f.home.uuid());
-    for subject in [&person, &household] {
-        for role in ["viewer", "editor", "owner"] {
-            let share = json!({"object": club, "subject": subject, "role": role});
-            let rest = f.rest(
-                &anna.callers.0,
-                "POST",
-                "/api/v1/shares",
-                Some(share.clone()),
-            );
-            let tool = f.mcp_call(&anna.callers.1, "core_share", &share);
-            for answer in [rest, tool] {
-                assert!(
-                    answer.text.contains("urn:stube:problem:validation"),
-                    "{share}: {}",
-                    answer.text
-                );
-            }
-        }
-    }
-    assert_eq!(count(&f, RELATIONS).await, 1);
-    assert_eq!(ben.listed(&f).len(), 2);
-    f.stop().await;
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn twenty_first_calendar_is_refused() {
     let f = enabled().await;
@@ -636,7 +600,8 @@ async fn added_calendar_leaves_no_name_in_audit_events_or_logs() {
     assert_eq!(anna.rest(&f, "PATCH", &path, "", &bad).status, 400);
     anna.create(&f, &id, SECRET);
     f.rest(&anna.callers.0, "GET", &format!("{API}{path}/export"), None);
-    assert_eq!(count(&f, TRACES).await, before);
+    // The document by which its owner finds the event.
+    reaches(&f, TRACES, before + 1).await;
 
     let after = audit(&f, f.account);
     assert_eq!(after.len(), entries + 1);

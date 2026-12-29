@@ -293,6 +293,11 @@ pub trait Module: Send + Sync {
     /// person must not miss, such as which part changes. A global ID in the argument `id`
     /// is taken for the same object and stands beside the text. Global IDs elsewhere in
     /// `args` never replace it.
+    ///
+    /// The host also asks the module of a shared object, with the action `core_share` or
+    /// `core_update_share` and the arguments of that tool, what someone can see or change
+    /// after the call: "All 212 events can be seen". The answer opens the question, without
+    /// quotes, so put no text in it that a person wrote. `None` asks with IDs and roles only.
     fn call_target<'a>(
         &'a self,
         _ctx: &'a dyn crate::mcp::ToolCallCtx,

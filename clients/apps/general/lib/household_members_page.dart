@@ -390,6 +390,8 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
                     'cannot open them. Unless you join again, your private '
                     'calendar, calendars that only you can see and your '
                     'private contacts are deleted after 30 days. '
+                    'Calendars that you share stay for the people who can '
+                    'see them. '
                     'What you shared with others stays shared. Stube Hub '
                     'signs you out; sign in again to use another household.'
               : '$name loses access to $house at once, and their app '
@@ -398,6 +400,8 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
                     'members cannot open them. Unless they join again, their '
                     'private calendar, any calendars that only they can see '
                     'and their private contacts are deleted after 30 days. '
+                    'Any calendars that they share stay for the people who '
+                    'can see them. '
                     'What they shared with others stays shared.',
           failure: _removeFailure,
           busy: _removeBusy,

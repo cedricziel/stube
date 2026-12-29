@@ -88,7 +88,8 @@ void main() {
       find.textContaining(
         'Unless they join again, their private calendar, any calendars that '
         'only they can see and their private contacts are deleted after 30 '
-        'days.',
+        'days. Any calendars that they share stay for the people who can see '
+        'them.',
       ),
       findsOneWidget,
     );
@@ -192,7 +193,8 @@ void main() {
     expect(
       find.textContaining(
         'Unless you join again, your private calendar, calendars that only '
-        'you can see and your private contacts are deleted after 30 days.',
+        'you can see and your private contacts are deleted after 30 days. '
+        'Calendars that you share stay for the people who can see them.',
       ),
       findsOneWidget,
     );

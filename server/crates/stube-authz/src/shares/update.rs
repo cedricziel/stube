@@ -21,7 +21,7 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use super::{
-    Audience, DirectGrant, ShareItem, ShareRow, ShareSubject, audience, described,
+    Audience, DirectGrant, ShareItem, ShareRow, ShareSubject, ToolType, audience, described,
     guard_object_writes, is_share, member_role, parse_expiry, parse_share_id, reference,
     refuse_link, require_share, resolve_for_share, share_item, validate_subject,
 };
@@ -157,7 +157,7 @@ pub async fn update(
     update_grant(ctx, api, principal, id, Version::Rest(if_match), change).await
 }
 
-/// A confirmed change to the role of one direct Files grant.
+/// A confirmed change to the role of one direct grant.
 #[derive(Debug, Deserialize)]
 pub struct RoleChange {
     #[serde(flatten)]
@@ -208,7 +208,7 @@ impl Version<'_> {
                 .map(|row| row.key().object),
             Version::Confirmed(grant, _) => {
                 let object = ObjectRef::from(&grant.object);
-                if !matches!(object.type_name.as_str(), "files/file" | "files/folder") {
+                if ToolType::of(&object).is_none() {
                     return Err(not_found());
                 }
                 crate::links::require_share_write(
@@ -269,14 +269,14 @@ async fn update_grant(
         let item: ShareItem =
             serde_json::from_value(value.clone()).map_err(|error| Problem::internal(&error))?;
         require_role(&mut tx, api, principal, &object, &item.role).await?;
-        validate_subject(&mut tx, household, &ShareSubject::Account(grant.subject)).await?;
+        validate_subject(&mut tx, household, &grant.subject(household)?).await?;
         tx.commit().await?;
         return Ok(item);
     }
     let before = stored(&mut tx, api, household, id).await?;
     match version {
         Version::Rest(if_match) => if_match.check(&before.etag())?,
-        Version::Confirmed(grant, _) => grant.check(&before)?,
+        Version::Confirmed(grant, _) => grant.check(&before, household)?,
     }
     let after = changed(&before, household, change)?;
     require_role(&mut tx, api, principal, &object, &after.key.relation).await?;

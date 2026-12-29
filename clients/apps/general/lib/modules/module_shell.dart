@@ -1169,6 +1169,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         // The server's words end with the address book, Private or Household.
         return ['Contacts', ?item.subtitle].join(' · ');
       }
+      if (item.type_ == 'calendar/event' &&
+          _hostsCalendar &&
+          eventPath(item.id, item.deepLink) != null) {
+        // The next day of the event, and its calendar.
+        return ['Calendar', ?item.subtitle].join(' · ');
+      }
       return null;
     }
 
@@ -1207,6 +1213,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             case 'contacts':
               navigator.pop();
               unawaited(_showWebRoute('contacts', contactPath(item.id)!));
+              return true;
+            case 'calendar':
+              navigator.pop();
+              unawaited(
+                _showWebRoute('calendar', eventPath(item.id, item.deepLink)!),
+              );
               return true;
             default:
               final error = await _filesLinkOpener(
@@ -1573,6 +1585,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _hostsMusic ? musicTrackPath(text, widget.session.server.origin) : null;
 
   bool get _hostsContacts => _hostsWeb('contacts');
+
+  bool get _hostsCalendar => _hostsWeb('calendar');
 
   bool get _hostsFiles => _hostsWeb(_filesId);
 
@@ -2067,6 +2081,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (_hostsPhotos) 'Photos',
       if (_hostsMusic) 'Music',
       if (_hostsTasks) 'Tasks',
+      if (_hostsCalendar) 'Calendar',
       if (_hostsContacts) 'Contacts',
     ];
     final hasAppAddress = modules.any(

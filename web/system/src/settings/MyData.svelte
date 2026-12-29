@@ -96,7 +96,8 @@
 >
   <p>
     Your private calendar, calendars that only you can see and your private
-    contacts are deleted at once, in every household.
+    contacts are deleted at once, in every household. Calendars that you share
+    stay for the people who can see them.
   </p>
   <TextField label="Type {username} to confirm" bind:value={typed} />
   {#if refusal}

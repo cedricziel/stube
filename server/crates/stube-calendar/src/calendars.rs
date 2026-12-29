@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use stube_sdk::{
-    CoreProblem, ModuleCtx, Principal, Problem, RouteSpec,
+    CoreProblem, GlobalId, ModuleCtx, Principal, Problem, RouteSpec,
     authz::ObjectRef,
     collections::Collections,
     db::sqlx,
@@ -89,7 +89,7 @@ impl Place {
         (self.kind != CalendarKind::Shared).then_some(self.id)
     }
 
-    fn object(self) -> ObjectRef {
+    pub(crate) fn object(self) -> ObjectRef {
         match self.kind {
             CalendarKind::Added => ADDED.object(self.id),
             _ => ObjectRef::new("calendar/calendar", self.id),
@@ -97,11 +97,19 @@ impl Place {
     }
 
     pub(crate) fn global(self) -> String {
-        let kind = match self.kind {
+        format!("stube:calendar:{}:{}", self.type_name(), self.id)
+    }
+
+    pub(crate) fn global_id(self) -> Result<GlobalId, Problem> {
+        GlobalId::from_parts("calendar", self.type_name(), self.id)
+            .map_err(|error| Problem::internal(&error))
+    }
+
+    fn type_name(self) -> &'static str {
+        match self.kind {
             CalendarKind::Added => ADDED.name,
             _ => "calendar",
-        };
-        format!("stube:calendar:{kind}:{}", self.id)
+        }
     }
 }
 
@@ -205,10 +213,13 @@ pub(crate) struct CalendarInfo {
     pub(crate) events: i64,
     /// Whether the caller can change its events, with the scopes that they have here.
     can_change: bool,
-    seen_by: CalendarSeenBy,
+    pub(crate) seen_by: CalendarSeenBy,
     /// Only for one that a person added: the account whose it is. Missing once that is gone.
     #[serde(skip_serializing_if = "Option::is_none")]
     owner: Option<String>,
+    /// Only for one without an owner, and only when true: the caller can become its owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_take_over: Option<bool>,
     /// The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
     /// who can change it, because they publish there.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -433,6 +444,11 @@ impl Store {
             let count = counts.iter().find(|(id, _)| *id == place.column());
             let until = self.row(place).and_then(Row::kept_until);
             let until = until.map(|until| until.format(&Rfc3339)).transpose();
+            let abandoned = self.row(place).is_some_and(|row| row.owner.is_none());
+            let takes = abandoned && {
+                let refusal = ADDED.take_over_refusal(ctx, &mut self.tx, place.id, self.caller);
+                refusal.await?.is_none()
+            };
             described.push(CalendarInfo {
                 id: place.global(),
                 kind: place.kind,
@@ -442,6 +458,7 @@ impl Store {
                 can_change: place.edits,
                 seen_by,
                 owner: self.row(place).and_then(|row| row.owner).map(person),
+                can_take_over: takes.then_some(true),
                 people: named.then(|| others.into_iter().map(person).collect()),
                 restorable_until: until.map_err(|error| Problem::internal(&error))?,
             });
@@ -560,7 +577,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_calendars",
         "List calendars",
-        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. With deleted it lists what calendar_restore_calendar can bring back.",
+        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. One that a person added and that has no owner any more can be taken over when can_take_over is true. With deleted it lists what calendar_restore_calendar can bring back.",
     )
     .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(crate::api::inline(

@@ -302,4 +302,16 @@ void main() {
     expect(declared, filesRoutes);
     expect(declared, containsAll(['/files/folder/{id}', '/files/file/{id}']));
   });
+
+  test('an_event_path_takes_only_an_id_and_a_day', () {
+    const uuid = '0190aa00-0000-7000-8000-00000000000c';
+    const id = 'stube:calendar:event:$uuid';
+    expect(eventPath(id, '/calendar/event/x'), '/event/$uuid');
+    expect(
+      eventPath(id, '/calendar/event/x?day=2027-03-23&next=//evil.example'),
+      '/event/$uuid',
+    );
+    expect(eventPath('$id/../form', ''), isNull);
+    expect(eventPath('stube:calendar:calendar:$uuid', ''), isNull);
+  });
 }

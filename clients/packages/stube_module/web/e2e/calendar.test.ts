@@ -121,8 +121,8 @@ test.skipIf(
         return {
           body: {
             items: [
-              { id: shared, kind: "shared", name: "Household", colour: "blue", events: 7 },
-              { id: own, kind: "private", name: "Private", colour: "teal", events: 2 },
+              { id: shared, kind: "shared", can_change: true, seen_by: "household", name: "Household", colour: "blue", events: 7 },
+              { id: own, kind: "private", can_change: true, seen_by: "you", name: "Private", colour: "teal", events: 2 },
             ],
           },
         };
