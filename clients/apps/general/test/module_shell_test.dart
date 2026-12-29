@@ -18,6 +18,14 @@ import 'support/fixture.dart';
 import 'support/home.dart';
 import 'support/household_server.dart' show accessFor;
 
+Map<String, Object?> backupUpdateReport(String? outcome, {String? reason}) => {
+  'backup': null,
+  'alert': null,
+  'last_update': outcome == null
+      ? null
+      : {'at': '2026-01-20T09:00:00Z', 'outcome': outcome, 'reason': reason},
+};
+
 void main() {
   late Phone phone;
   late AccountSession session;
@@ -798,6 +806,100 @@ void main() {
     expect(find.textContaining('Last good backup'), findsNothing);
     expect(find.textContaining('empty replacement'), findsNothing);
   });
+
+  final backupUpdateCases = [
+    (
+      StubeLanguage.english,
+      'Check again',
+      (
+        title: 'Last update: ',
+        copied: 'with a copy of the database made first.',
+        noDestination: 'ran without a copy of the database, because no backup destination is set up.',
+        noStep: 'ran without the copy step, so no copy of the database was made first. The backup guide describes how to get one.',
+        warning: 'Warning: the last update (',
+        reason: 'the backup destination is full',
+        noReason: 'no reason recorded',
+      ),
+    ),
+    (
+      StubeLanguage.german,
+      'Erneut prüfen',
+      (
+        title: 'Letztes Update: ',
+        copied: 'Vorher wurde eine Kopie der Datenbank gemacht.',
+        noDestination: 'lief ohne Kopie der Datenbank, weil kein Ziel für Backups eingerichtet ist.',
+        noStep: 'ohne den Schritt, der vorher eine Kopie der Datenbank macht',
+        warning: 'Achtung: Das letzte Update (',
+        reason: 'voller Speicher',
+        noReason: 'kein Grund verzeichnet',
+      ),
+    ),
+    (
+      StubeLanguage.germanFormal,
+      'Erneut prüfen',
+      (
+        title: 'Letztes Update: ',
+        copied: 'Vorher wurde eine Kopie der Datenbank gemacht.',
+        noDestination: 'lief ohne Kopie der Datenbank, weil kein Ziel für Backups eingerichtet ist.',
+        noStep: 'ohne den Schritt, der vorher eine Kopie der Datenbank macht',
+        warning: 'Achtung: Das letzte Update (',
+        reason: 'voller Speicher',
+        noReason: 'kein Grund verzeichnet',
+      ),
+    ),
+  ];
+
+  for (final (language, checkAgain, expected) in backupUpdateCases) {
+    testWidgets('backup_update_copy_status_in_${language.name}', (
+      tester,
+    ) async {
+      list.instanceAdmin = true;
+      list.backupReport = backupUpdateReport('copied');
+      await open(tester, language: language);
+      await chooseSettings(tester);
+      await tester.pumpAndSettle();
+
+      Future<void> recheck(Map<String, Object?> report) async {
+        list.backupReport = report;
+        await tester.ensureVisible(find.text(checkAgain));
+        await tester.tap(find.text(checkAgain));
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.textContaining(expected.title), findsOneWidget);
+      expect(find.textContaining(expected.copied), findsOneWidget);
+
+      await recheck(backupUpdateReport('no_destination'));
+      expect(find.textContaining(expected.noDestination), findsOneWidget);
+
+      await recheck(
+        backupUpdateReport('without_copy', reason: expected.reason),
+      );
+      expect(find.textContaining(expected.warning), findsOneWidget);
+      expect(find.textContaining(expected.reason), findsOneWidget);
+      expect(find.textContaining(expected.noReason), findsNothing);
+
+      await recheck(backupUpdateReport('without_copy'));
+      expect(find.textContaining(expected.warning), findsOneWidget);
+      expect(find.textContaining(expected.noReason), findsOneWidget);
+
+      await recheck(backupUpdateReport('no_step'));
+      expect(find.textContaining(expected.noStep), findsOneWidget);
+
+      await recheck(backupUpdateReport(null));
+      expect(find.textContaining(expected.title), findsNothing);
+      expect(find.textContaining(expected.warning), findsNothing);
+
+      await recheck(backupUpdateReport('copied'));
+      expect(find.textContaining(expected.title), findsOneWidget);
+      list.instanceAdmin = false;
+      await tester.ensureVisible(find.text(checkAgain));
+      await tester.tap(find.text(checkAgain));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(expected.title), findsNothing);
+      expect(find.textContaining(expected.copied), findsNothing);
+    });
+  }
 
   testWidgets('the backup report says "Sie" when chosen', (tester) async {
     list.instanceAdmin = true;

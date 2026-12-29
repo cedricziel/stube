@@ -126,7 +126,13 @@ Going back SHALL consist of stopping the stack, restoring the newest `pre-upgrad
 
 ### Requirement: An instance admin sees whether the last update had a copy
 
-`stube upgrade` SHALL leave what became of an update that changes the schema in `update.json` next to the master key file, and `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return it as `last_update`, `null` when there is none. It SHALL NOT be a value of `alert`, which shipped clients decode strictly.
+`stube upgrade` SHALL leave what became of an update that changes the schema in `update.json` next to the master key file, and `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return it as `last_update`, `null` when there is none. It SHALL NOT be a value of `alert`, which shipped clients decode strictly. Web Admin and Hub Settings SHALL show it with its time, outcome and any recorded reason.
+
+#### Scenario: The admin sees the last update in both clients
+
+- **WHEN** an instance admin opens the backup overview in web Admin or Hub Settings
+- **THEN** each shows whether the last update copied the database, had no destination, ran without the copy step, or could not make the copy, with its reason when recorded or that none was recorded
+- **AND** a missing record shows no update line, and a refused read clears the previous update line with the report
 
 #### Scenario: What the record holds
 
