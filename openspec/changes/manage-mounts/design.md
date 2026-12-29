@@ -88,7 +88,7 @@ A mount must not equal, contain or lie in a folder the server keeps its own data
 - For a file, only a folder that contains it overlaps. Refusing everything beside `/srv/stube.toml` would take away folders that hold nothing of the server.
 - Known limit: a network share mounted twice over two connections looks like two filesystems.
 
-The cross-cutting concern is privacy: a module that offers folders of the server's disks must not offer the server's own, whoever wrote the module. Files uses it first. The addition is a minor version of the module contract (1.30). In WIT it takes a `wasi:filesystem` descriptor.
+The cross-cutting concern is privacy: a module that offers folders of the server's disks must not offer the server's own, whoever wrote the module. Files uses it first. The addition is a minor version of the module contract (1.31). In WIT it takes a `wasi:filesystem` descriptor.
 
 The overlaps found at start today go on stopping the server. An overlap that only this check finds makes that one folder unavailable, with a warning in the log and in Admin → Storage that says what to change: an update must not take away a household's calendar and photos because of one folder. The folder is never opened while it overlaps.
 
