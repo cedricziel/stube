@@ -7449,6 +7449,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "kind": {
+            "description": "shared: everyone in the household except guests reads and changes the list. private: only the caller does. Treat others as unknown.",
+            "type": "string"
+          },
           "legacy": {
             "type": [
               "string",
@@ -7460,6 +7464,11 @@
             "type": "string"
           },
           "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tasks": {
+            "description": "Number of tasks in the list, completed ones too.",
             "format": "int64",
             "type": "integer"
           }
@@ -18529,7 +18538,7 @@
                 }
               }
             },
-            "description": "Shared task lists"
+            "description": "The task lists that the caller can use, the household's first"
           },
           "401": {
             "content": {

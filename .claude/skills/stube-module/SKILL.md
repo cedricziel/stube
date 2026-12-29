@@ -172,6 +172,8 @@ For one shared collection and a private one for each member, use `stube_sdk::col
 (module contract 1.27), as Calendar does. Never copy it: it decides who reads private data. Give
 it your module, object type and table with `Collections::new`, and register its `authz_type` and
 `contribute`. Its documentation names the columns that the table needs and the capabilities.
+A module whose household part is many objects, as the lists of Tasks are, adds `private_only()`
+(module contract 1.32) and gives a view of its private rows as the table.
 A collection decides who reads its items, and items get
 no tuples. `Collections::open` returns the ones the caller may use, and makes what is missing
 for every member at once: one for the caller alone would tell the readers of the audit who
