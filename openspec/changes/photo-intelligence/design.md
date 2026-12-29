@@ -50,7 +50,7 @@ The user decided to build the search part first, without faces. This section say
 | Download | 640 MB: `visual.onnx` 351,781,430 bytes, `textual.onnx` 279,104,527, `tokenizer.json` 9,096,718, licence and notice. The `default` profile also brings the two face models (39 MB), which nothing asks for until faces are built |
 | Verification | size and SHA-256 of every file are pinned in `models.lock`, which is compiled into the worker. They are checked while downloading and again at every start; a file that differs is not used (D6) |
 
-**On by default, and what that means.** The household setting `semantic_search` is `true`, for new households and for those that exist when the server is updated. It has an effect where a worker is configured. Starting the worker is the operator's step (Compose profile `ml`), because it needs memory and a download that an update must not take by itself. A server without a worker starts and searches as before: it reads no photo, waits for nothing and shows no notice.
+**On by default, and what that means.** The household setting `semantic_search` is `true`, for new households and for those that exist when the server is updated. It has an effect where a worker is configured. Starting the worker is the operator's step (Compose profile `ml`), because it needs memory and a download that an update must not take by itself. A server without a worker starts and searches as before: it reads no photo, waits for nothing and shows members no notice.
 
 **Limits on a small home server.**
 
@@ -72,6 +72,8 @@ A server with less than 4 GB of memory should not run the worker; the guide says
 
 **"Still reading".** A person who finds no dog in the first hour would think the search is broken. Until the household's first reading is complete, the results say: "Your photos are still being read. Some may be missing here." There is no count. The mark is one row per household; photos added later do not bring the line back, because that would tell one person that another is uploading, and photos that cannot be read count as done.
 
+**An admin learns why nothing is found.** While the setting is on, a person with `manage` on the household sees one line in System → Search with a link to the guide's step when no worker is configured, or when the worker has not answered for 10 minutes. The Photos status carries the same state (`worker.state`: `not-configured`, `ready`, `degraded`, `unreachable`) for them alone, over REST and MCP. Members get neither the line nor the member: they cannot do anything about it.
+
 **Who finds what.** Vectors go through the same search as words: the query stays inside the household by RLS, and the source's permission on `photos/asset` (`library`) is checked on each photo before anything is returned. A photo shared only through an album is therefore not found by the person it was shared with, as today. Denied cases are proven over REST and MCP with the real engine, and in the web launcher and the Photos app with the two accounts of a real server: another household, a guest, another member's private photo, an ended share.
 
 **Not in this release:** faces and people (13 to 20 in part), changing the model (11, 12.3, 25.3), the `quality` model (its photo part was exported for one picture at a time while the worker sends up to 16), videos (only photos are read; the paired clip of a Live Photo is not a photo of its own), a search field in Photos on the web.
@@ -79,7 +81,7 @@ A server with less than 4 GB of memory should not run the worker; the guide says
 | step | tasks | what it leaves behind |
 | --- | --- | --- |
 | 1 | 25.1, 25.2 | search answers with words when the worker is missing or slow |
-| 2 | 24.1 to 24.5 | worker image, token, limits, server settings in Compose |
+| 2 | 24.1 to 24.6 | worker image, token, limits, server settings in Compose, the guide's step for starting it |
 | 3 | 8.1a, 8.2, 9.1, 9.3 | tables, connection, check of the model version |
 | 4 | 10.0, 10.1, 10.3, 10.4, 19.3a | new photos are read; deleted with the photo |
 | 5 | 10.2, 10.5, 19.5 | the library is read within the limits; the switch and its deletion |

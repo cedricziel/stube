@@ -18,7 +18,7 @@ The ML worker SHALL run as its own process (`stube-ml serve`), separate from the
 #### Scenario: Worker down does not fail server readiness
 
 - **WHEN** the worker is not running and the server starts
-- **THEN** the server's `/readyz` reports ready, and the `intelligence` section of `GET /api/photos/v1/status` reports `worker.state` `unreachable`
+- **THEN** the server's `/readyz` reports ready, and the `intelligence` section of `GET /api/photos/v1/status` reports `worker.state` `unreachable` to an admin
 
 ### Requirement: Every inference request is authenticated
 

@@ -5,7 +5,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 **First release (design D0): find photos by what they show, without faces.** Its tasks, in the order of their PRs, each stacked on the one before:
 
 1. 25.1, 25.2
-2. 24.1 to 24.5
+2. 24.1 to 24.6
 3. 8.1a, 8.2, 9.1, 9.3
 4. 10.0, 10.1, 10.3, 10.4, 19.3a
 5. 10.2, 10.5, 19.5
@@ -175,11 +175,11 @@ Requires: photos group 5 ("Ingestion subscriber and asset lifecycle"); photos gr
 
 Requires: photos group 16 ("Search source, facade and status"); photos group 18 ("MCP tools, resources and parity"); mcp-host group 1 ("Contribution contract in stube-sdk"); mcp-host group 6 ("Core tools and parity harness"); mcp-host group 9 ("Confirmation of destructive tools"); mcp-host group 10 ("Idempotency over MCP").
 
-- [ ] 20.1a Add `GET /api/photos/v1/status` and `photos_status` with `intelligence.semantic` (`enabled`, `reading`) and nothing else yet; prove with failing tests `tests/ml_api.rs::status_says_reading_until_the_library_is_read`, `::status_without_a_worker_is_not_reading`, `::status_of_a_non_member_is_refused`, `::status_rest_and_mcp_match`
+- [ ] 20.1a Add `GET /api/photos/v1/status` and `photos_status` with `intelligence.semantic` (`enabled`, `reading`) and, for household `manage` only, `intelligence.worker.state`; nothing else yet; prove with failing tests `tests/ml_api.rs::status_says_reading_until_the_library_is_read`, `::status_without_a_worker_is_not_reading`, `::status_of_a_non_member_is_refused`, `::admin_learns_that_no_worker_is_configured`, `::worker_is_unreachable_after_ten_minutes`, `::member_status_has_no_worker_state`, `::status_rest_and_mcp_match`
 - [ ] 20.1 Implement the rest of `PhotoIntelligence::status` filling the `intelligence` section of Photos' `GET /status` and `photos_status` (counts only for `manage`, 2 s probe); prove with failing tests `tests/ml_api.rs::member_status_has_no_counts`, `tests/ml_api.rs::admin_status_has_counts`, `tests/ml_api.rs::status_rest_and_mcp_match`, `tests/ml_api.rs::worker_down_status_unreachable`
 - [ ] 20.2 Add the read-only tools `photos_list_persons`, `photos_get_person`, `photos_list_person_faces`, `photos_list_asset_faces` with parity cases; prove with failing test `tests/ml_mcp.rs::read_tools_match_rest`
 - [ ] 20.3 Add `photos_update_person`, `photos_split_person`, `photos_assign_face`, and the destructive `photos_merge_persons` and `photos_delete_person` (`DeletesData`); prove with failing tests `tests/ml_mcp.rs::write_tools_match_rest`, `tests/ml_mcp.rs::delete_person_needs_confirmation`, `tests/ml_mcp.rs::merge_needs_confirmation`, `tests/ml_mcp.rs::retried_tool_call_runs_once`
-- [ ] 20.5 On the web, add the switch "Find photos by what they show" to System → Search for people who manage the household, with a question before switching off that says what is deleted, and the "still reading" line to photo results in the launcher (German and English); prove with failing tests in `web/system` `the_switch_is_missing_for_a_member`, `switching_off_asks_first`, `a_refused_change_goes_back`, and in `web/shell` `photo_results_say_that_photos_are_still_read`, `no_line_when_the_reading_is_done`
+- [ ] 20.5 On the web, add the switch "Find photos by what they show" to System → Search for people who manage the household, with a question before switching off that says what is deleted, the line for admins when no worker is set up or answers, and the "still reading" line to photo results in the launcher (German and English); prove with failing tests in `web/system` `the_switch_is_missing_for_a_member`, `switching_off_asks_first`, `a_refused_change_goes_back`, `an_admin_reads_that_no_worker_is_set_up`, `no_worker_line_when_switched_off`, and in `web/shell` `photo_results_say_that_photos_are_still_read`, `no_line_when_the_reading_is_done`
 - [ ] 20.6 Let photo search in `stube_core` stop asking for `mode=lexical`, and show the line in the Photos app and Hub; prove with failing tests `photos_search_client_test.dart::asks_for_the_servers_default_mode`, `photos_search_screen_test.dart::says_that_photos_are_still_read`, `::shows_only_what_the_server_returned`
 
 ## 21. Performance gate (`photos`, `ml`)
@@ -211,6 +211,7 @@ Tasks 24.1 to 24.5 also cover distribution 12.1, 3.4 (the token) and the ML part
 - [ ] 24.2 Make `serve` reach readiness from a pre-seeded `/models` on a network without egress, and `fetch-models` write only under `/models`; prove with failing tests `deploy/tests/ml_image_test.sh::serve_reaches_ready_without_egress` and `deploy/tests/ml_image_test.sh::fetch_models_writes_only_models_dir`
 - [ ] 24.3 Add the CI job building the image on changes under `server/crates/stube-ml*` and running `deploy/tests/ml_image_test.sh` (actions pinned to full SHAs); prove by a scratch commit adding a `.onnx` file to the image, which fails the job
 - [ ] 24.4 Wire the Compose profile `ml`: limits of D0 changeable in `.env`, `ml_url` and token for the server, publishing of the image beside the server's; measure memory and time per photo inside the limits with 500 synthetic or freely licensed photos and correct D0 if they differ; prove with failing tests `scripts/tests/test_check_deploy.py::test_ml_has_the_stated_limits`, `::test_ml_is_off_without_its_profile`, `::test_stube_and_ml_read_the_same_token_file`
+- [ ] 24.6 Write the guide's step for starting the worker, for this repository's Compose files and for a plain Compose file without `.env` or profiles: the services, volumes, networks, limits, server settings and token to add; prove with failing test `scripts/tests/test_check_deploy.py::test_plain_compose_example_of_the_guide_matches_the_stack`
 - [ ] 24.5 Create `/keys/ml/token` in `provision.sh` when it is missing or too short and never replace a good one; prove with failing test `deploy/tests/ml_token_test.sh::created_once_and_kept`
 
 ## 25. Search degradation amendment

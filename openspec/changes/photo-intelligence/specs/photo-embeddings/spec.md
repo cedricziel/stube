@@ -150,6 +150,35 @@ While a household's first reading is not complete, the Photos app and the web la
 - **WHEN** a person who is not a member of the household asks for its Photos status
 - **THEN** the request is refused as every other request to that household's photos, and says nothing about the reading
 
+### Requirement: Admins learn that no worker reads the photos
+
+While `semantic_search` is `true` and no worker is configured, or the configured worker has not answered for 10 minutes, System → Search SHALL show a person with `manage` on `core/household` one line that says so, with a link to the guide's step. For these persons only, the Photos status SHALL carry the worker's state over REST and MCP.
+
+#### Scenario: No worker configured
+
+- **WHEN** Alice, a household admin, opens System → Search on a server without a worker
+- **THEN** she reads that photos cannot be found by what they show because the photo worker is not set up, with a link to the guide's step, and `GET /api/photos/v1/status` and `photos_status` report `worker.state` `not-configured` to her
+
+#### Scenario: Worker gone for a while
+
+- **WHEN** the configured worker has not answered for 11 minutes
+- **THEN** Alice sees the line for a worker that does not answer, and the status reports `unreachable` to her
+
+#### Scenario: Short interruption
+
+- **WHEN** the worker restarts and answers again within a minute
+- **THEN** no line appears
+
+#### Scenario: Member sees nothing of it
+
+- **WHEN** Bob, a member without `manage`, uses search or reads the Photos status over REST or MCP on a server without a worker
+- **THEN** he sees no notice, and the answers carry no `worker` member
+
+#### Scenario: Switched off on purpose
+
+- **WHEN** `semantic_search` is `false` and no worker is configured
+- **THEN** Alice sees no such line
+
 ### Requirement: Model version tracking and re-embedding
 
 Every stored image embedding SHALL record its model key. When the instance switches `clip_model` (or the catalog bumps the model's version), the photos module SHALL re-embed every asset of every household with the new model in the background, replace the asset's embedding in its search document when the new one is written, and delete embeddings of other models. Semantic search SHALL query only the active model's space.
@@ -268,12 +297,12 @@ Image embeddings SHALL be rebuildable from the photos and the models alone. They
 
 ### Requirement: Intelligence section of the Photos status
 
-Photo-intelligence SHALL fill the `intelligence` section of Photos' `GET /api/photos/v1/status` (and its MCP counterpart `photos_status`) through the intelligence hook: semantic availability and model key, face recognition state and model key, and the worker state (`ready`, `degraded`, `unreachable`). Only principals with `manage` on `core/household` SHALL also see processed, pending and failed counts and the active re-cluster run. Photo-intelligence SHALL add no status endpoint of its own.
+Photo-intelligence SHALL fill the `intelligence` section of Photos' `GET /api/photos/v1/status` (and its MCP counterpart `photos_status`) through the intelligence hook: semantic availability and model key, and face recognition state and model key. Only principals with `manage` on `core/household` SHALL also see the worker state, processed, pending and failed counts and the active re-cluster run. Photo-intelligence SHALL add no status endpoint of its own.
 
 #### Scenario: Member view
 
 - **WHEN** Bob, a member, reads `GET /api/photos/v1/status`
-- **THEN** its `intelligence` section has `semantic.enabled`, `semantic.model`, `semantic.reading`, `faces.enabled`, `worker.state` and no `processed`, `pending` or `failed` members
+- **THEN** its `intelligence` section has `semantic.enabled`, `semantic.model`, `semantic.reading`, `faces.enabled` and no `worker`, `processed`, `pending` or `failed` members
 
 #### Scenario: Admin view
 
@@ -293,7 +322,7 @@ Photo-intelligence SHALL fill the `intelligence` section of Photos' `GET /api/ph
 #### Scenario: Worker down
 
 - **WHEN** the worker does not answer within 2 seconds while the status is read
-- **THEN** the status is 200 with `worker.state` `unreachable`
+- **THEN** the status is 200 for everybody, and an admin's carries `worker.state` `unreachable` once the worker has not answered for 10 minutes
 
 ### Requirement: Reprocessing on request
 
