@@ -272,6 +272,13 @@ it("a folder in a place the admin cannot open can still be managed", async () =>
   await button("Detach: Media");
 });
 
+it("the page offers no list or grid view, which it does not have", async () => {
+  const { el } = open(() => [mountItem({ folder: MEDIA.id })]);
+  await button("Scan again: Media");
+  expect(el.querySelector('[aria-label="Search files"]')).not.toBeNull();
+  expect(el.querySelector('[aria-label^="Show as"]')).toBeNull();
+});
+
 it("nothing offered says who offers folders", async () => {
   const { el } = open(() => []);
   await waitFor(() => {

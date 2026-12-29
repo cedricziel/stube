@@ -1588,6 +1588,8 @@
     ["modified", "Sort by date modified", "oldest first", "newest first"],
     ["size", "Sort by size", "smallest first", "largest first"],
   ];
+  /** The Mounts page is no listing, so it has no list or grid view. */
+  const onMounts = $derived(view.kind === "place" && view.key === "mounts");
   const moreItems = $derived<MenuItem[]>([
     ...(alone ? places : []).map((place) => ({
       id: `place-${place.key}`,
@@ -1598,14 +1600,18 @@
       },
     })),
     { id: "search", label: "Search files", icon: "search", onselect: openSearch },
-    {
-      id: "view",
-      label: mode === "list" ? "Show as grid" : "Show as list",
-      icon: mode === "list" ? "grid" : "list",
-      onselect: () => {
-        show(mode === "list" ? "grid" : "list");
-      },
-    },
+    ...(onMounts
+      ? []
+      : [
+          {
+            id: "view",
+            label: mode === "list" ? "Show as grid" : "Show as list",
+            icon: mode === "list" ? ("grid" as const) : ("list" as const),
+            onselect: () => {
+              show(mode === "list" ? "grid" : "list");
+            },
+          },
+        ]),
     ...(view.kind === "folder"
       ? SORTS.map(([key, label, up, down]) => ({
           id: `sort-${key}`,
@@ -1806,18 +1812,20 @@
           </Button>
         {/if}
         <Toolbar label="View">
-          <span class="switch">
-            {#each ["list", "grid"] as const as choice (choice)}
-              <IconButton
-                label="Show as {choice}"
-                icon={choice}
-                aria-pressed={mode === choice}
-                onclick={() => {
-                  show(choice);
-                }}
-              />
-            {/each}
-          </span>
+          {#if !onMounts}
+            <span class="switch">
+              {#each ["list", "grid"] as const as choice (choice)}
+                <IconButton
+                  label="Show as {choice}"
+                  icon={choice}
+                  aria-pressed={mode === choice}
+                  onclick={() => {
+                    show(choice);
+                  }}
+                />
+              {/each}
+            </span>
+          {/if}
           <Tooltip text="Search files">
             {#snippet trigger(props)}
               <IconButton {...props} label="Search files" icon="search" onclick={openSearch} />
