@@ -35,6 +35,8 @@ jobs:
       matrix:
         platform: ${{ fromJSON(inputs.platforms) }}
     runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    # Takes about 15 minutes. A build that hangs would hold up all later ones.
+    timeout-minutes: 45
     steps:
       - if: inputs.push && inputs.tags == ''
         run: echo "::error::images.yml needs tags when it pushes" && exit 1
