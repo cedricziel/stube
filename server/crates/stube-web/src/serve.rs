@@ -28,10 +28,8 @@ const X_CONTENT_TYPE_OPTIONS: HeaderName = HeaderName::from_static("x-content-ty
 #[derive(Debug)]
 pub(crate) struct ShellState {
     pub(crate) shell: Shell,
-    /// The share page's Content-Security-Policy, computed once at startup.
+    /// The Content-Security-Policy of both documents, computed once at startup.
     pub(crate) csp: HeaderValue,
-    /// The desktop's ([`desktop_policy`]).
-    pub(crate) desktop_csp: HeaderValue,
 }
 
 /// The shell document's Content-Security-Policy: same-origin scripts plus the import map's
@@ -56,12 +54,6 @@ pub(crate) fn content_security_policy(import_map: Option<&str>, dev: &[String]) 
         scripts.join(" "),
         connect.join(" ")
     )
-}
-
-/// The desktop's policy: `strict`, but it may frame a blob, which is how Files shows a PDF.
-/// A blob page inherits this policy. The share page and the General app's host page frame nothing.
-pub(crate) fn desktop_policy(strict: &str) -> String {
-    strict.replace("frame-src 'none'", "frame-src blob:")
 }
 
 pub(crate) fn router(state: Arc<ShellState>) -> Router {
@@ -94,7 +86,7 @@ async fn share(State(state): State<Arc<ShellState>>) -> Response {
 }
 
 async fn index(State(state): State<Arc<ShellState>>) -> Response {
-    document(state.shell.index(), &state.desktop_csp)
+    document(state.shell.index(), &state.csp)
 }
 
 /// One of the shell's two HTML documents with the headers both carry.
@@ -195,7 +187,6 @@ mod tests {
         let csp = content_security_policy(shell.import_map_source().as_deref(), dev);
         router(Arc::new(ShellState {
             shell,
-            desktop_csp: HeaderValue::from_str(&desktop_policy(&csp)).unwrap(),
             csp: HeaderValue::from_str(&csp).unwrap(),
         }))
     }
@@ -295,18 +286,21 @@ mod tests {
         }
     }
 
-    /// Only the desktop frames anything: a PDF its own code made into a blob.
+    /// Files draws PDFs itself, so no document needs a frame, a plugin or evaluated code.
     #[tokio::test]
-    async fn only_the_desktop_may_frame_a_blob() {
-        let (_, shell, _) = get(app(&[]), "/app").await;
-        let (_, share, _) = get(app(&[]), "/s/").await;
-        let shell = header(&shell, "content-security-policy");
-        let share = header(&share, "content-security-policy");
-        assert!(shell.contains("; frame-src blob:; "), "{shell}");
-        assert!(share.contains("; frame-src 'none'; "), "{share}");
-        assert_eq!(shell.replace("frame-src blob:", "frame-src 'none'"), share);
-        for directive in ["frame-ancestors 'none'", "object-src 'none'"] {
-            assert!(shell.contains(directive), "{directive}: {shell}");
+    async fn no_document_may_frame_anything() {
+        for path in ["/", "/app", "/app/files/file/x", "/s/"] {
+            let (_, headers, _) = get(app(&[]), path).await;
+            let csp = header(&headers, "content-security-policy");
+            for directive in [
+                "; frame-src 'none'; ",
+                "; frame-ancestors 'none'; ",
+                "; worker-src 'self'; ",
+                "; object-src 'none'",
+            ] {
+                assert!(csp.contains(directive), "{path} {directive}: {csp}");
+            }
+            assert!(!csp.contains("unsafe-eval"), "{path}: {csp}");
         }
     }
 

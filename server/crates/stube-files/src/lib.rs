@@ -19,6 +19,7 @@ mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+pub mod notebooks;
 mod notices;
 pub mod page_reader;
 mod path_ids;
@@ -151,6 +152,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "link_uploads",
         sql: include_str!("../migrations/0018_link_uploads.sql"),
     },
+    Migration {
+        version: 19,
+        name: "notebooks",
+        sql: include_str!("../migrations/0019_notebooks.sql"),
+    },
 ];
 
 /// The Files module.
@@ -231,6 +237,7 @@ impl Module for Files {
         }
         add_history(contributions)?;
         add_sync_report(contributions)?;
+        add_notebooks(contributions)?;
         for route in uploads::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -326,6 +333,9 @@ impl Module for Files {
                 "stop_sync_pairing" => sync_pairings::stop::call(module, ctx, args).await,
                 "sync_pairings" => sync_pairings::call(module, ctx.principal(), args).await,
                 "sync_report" => sync_report::call(module, ctx.principal(), args).await,
+                "list_notebooks" | "create_notebook" | "remove_notebook" | "list_notes" => {
+                    notebooks::call(module, ctx, action, args).await
+                }
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
@@ -374,6 +384,16 @@ fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError>
     contributions.add(sync_pairings::stop::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_pairings::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
+    Ok(())
+}
+
+fn add_notebooks(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    for route in notebooks::routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    for tool in notebooks::tools().map_err(|error| ModuleError(error.to_string()))? {
+        contributions.add(tool);
+    }
     Ok(())
 }
 

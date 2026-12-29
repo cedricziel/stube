@@ -9,7 +9,8 @@ A household keeps photos from phones, PDFs, letters, spreadsheets and recordings
 Who benefits: every signed-in member who opens a file. The smallest usable outcome is group 1: an iPhone photo, a CSV or a JSON file opens in the browser and in Hub. The proof is a folder of synthetic household files, each opened on the web and in Hub.
 
 - **Web and Hub:** iPhone photos (HEIC) open as a picture, first small, then sharp. Tables, code and other plain text open as text. A recording the browser cannot play says so and offers the download.
-- **Hub on iPhone, iPad and Mac:** **Open** shows PDFs, office documents and other types the device knows in the system's own viewer, from a private temporary copy.
+- **Web and Hub:** Files draws the pages of a PDF itself, the same in every browser and in Hub.
+- **Hub on iPhone, iPad and Mac:** **Open** shows office documents and other types the device knows in the system's own viewer, from a private temporary copy.
 - **Web:** the text of word-processor files, spreadsheets and presentations can be read. The layout is not reproduced.
 - **Lists:** PDFs show their first page and videos a picture.
 - **Guests:** nothing changes for a share link in groups 1 to 9. Group 10 adds HEIC pictures for guests, which is approved, after group 4.
@@ -22,7 +23,7 @@ Who benefits: every signed-in member who opens a file. The smallest usable outco
 | --- | --- | --- | --- | --- |
 | JPEG, PNG, GIF, WebP, AVIF | opens, small picture | opens | opens, up to 64 MB; icon | stay |
 | HEIC and HEIF photos | download, small picture | download | download | open as a picture (1, 4); guests (10) |
-| PDF | opens where the browser has a PDF viewer; icon | download: the page allows no frames | download | system viewer in Hub (2, 3); first page in lists (8) |
+| PDF | opens where the browser has a PDF viewer; icon | download: the page allows no frames | download | opens (1); first page in lists (8) |
 | Word processor: DOCX, ODT | download | download | download | system viewer in Hub (2, 3); text on the web (5, 6) |
 | Spreadsheet: XLSX, ODS | download | download | download | system viewer in Hub (2, 3); tables on the web (7) |
 | Presentation: PPTX, ODP | download | download | download | system viewer in Hub (2, 3); text on the web (7) |

@@ -9,12 +9,14 @@ A member opens an iPhone photo, a CSV or a settings file in the browser and in H
 - [x] 1.1 Show HEIC and HEIF through the existing preview route, with its waiting, missing and denied answers, for members only; prove with `web/test/known-types.test.ts` `an_iphone_photo_opens_as_a_picture`, `a_picture_still_being_made_is_asked_for_again`, `without_access_there_is_no_picture` and `a_guest_still_gets_the_download`.
 - [x] 1.2 Choose text formats by extension, then type, and show them as text up to 1 MiB; prove with `a_csv_with_a_spreadsheet_type_opens_as_text`, `a_typescript_file_is_no_video`, `markup_in_json_is_shown_as_typed` and `svg_and_html_stay_downloads`.
 - [x] 1.3 Tell a recording the browser cannot decode from a lost connection; prove with `an_undecodable_film_offers_the_download` and `a_lost_connection_offers_a_retry`.
-- [ ] 1.4 Open a two-page PDF in Safari on the iPhone simulator, and in Safari and Firefox on a computer. Where pages are missing, offer the download; prove with `a_browser_that_shows_one_page_gets_the_download` and record the versions checked in the pull request.
+- [x] 1.4 Draw PDFs in Files with PDF.js, on the web and in Hub, and allow no frames in any document again (design D8); prove with `web/test/pdf-preview.test.ts`, `no_document_may_frame_anything` in `stube-web`, and in Chromium under both policies `clients/packages/stube_module/web/e2e/files-pdf.test.ts` `opens_with_space_shows_its_pages_and_closes_with_space`, `a_scan_and_text_without_its_font_are_shown`, `a_harmful_pdf_runs_nothing_and_leads_nowhere_by_itself`, `says_why_it_cannot_show_it`, `shows_nothing_of_a_pdf_after_access_ended`, `keeps_only_the_pages_near_the_view`, `is_sharp_fits_the_width_and_zooms_on_a_phone`, `lets_words_be_selected_where_they_are_drawn` and `a_busy_pdf_ends_and_leaves_the_window_usable`.
 - [x] 1.5 Update `docs/files-previews.md` and its picture, amend `files` "Open with", and run the Files web tests and the `verify` skill.
+
+- [ ] 1.6 Open the PDFs of `node clients/packages/stube_module/web/e2e/pdf-check.ts` in Safari on a Mac and an iPhone, and in Firefox, and record the versions checked in the pull request or in [#2317](https://github.com/cedricziel/stube/issues/2317).
 
 ## 2. Open files in the system viewer on iPhone and iPad (scope `app-files`)
 
-A member reads a PDF or a letter inside Hub.
+A member reads a letter or a spreadsheet inside Hub. PDFs open in Files already (1.4), so this group is for office files and other types Files does not show.
 
 - [ ] 2.1 Add the optional `objects.preview` to the web contract (1.6.0), the bridge and the host page, with one request at a time; prove with `clients/packages/stube_module/test/module_bridge_preview_test.dart` `preview_passes_only_a_global_id`, `preview_is_absent_without_a_viewer` and the contract's conformance and version tests.
 - [ ] 2.2 Read the file into a private directory, refuse types outside the host's list and delete the copy in every case, sharing the code of `ObjectSaver`; prove with `object_previewer_test.dart` beside it: `closing_the_viewer_deletes_the_copy`, `revoked_access_opens_no_viewer`, `an_html_file_is_refused_unread`, `signing_out_closes_the_viewer` and `a_leftover_copy_is_deleted_at_start`.
