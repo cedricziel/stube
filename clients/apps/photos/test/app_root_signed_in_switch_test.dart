@@ -328,7 +328,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('backup history stays'), findsOneWidget);
+    expect(find.textContaining('aren’t sent twice'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await tester.pumpAndSettle();
   }
@@ -1878,7 +1878,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('backup history stays'), findsOneWidget);
+      expect(find.textContaining('aren’t sent twice'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
       await tester.pump();
       await settle(
@@ -1966,7 +1966,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
       await tester.pumpAndSettle();
-      final backup = find.textContaining('stay in your library.');
+      final backup = find.textContaining('aren’t sent twice.');
       expect(backup, findsOneWidget);
       final dialogScroll = find.descendant(
         of: find.byType(AlertDialog),

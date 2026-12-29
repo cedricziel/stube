@@ -1244,6 +1244,31 @@ void main() {
       );
     }
 
+    testWidgets('the sign-out question counts what is not backed up', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await tester.runAsync(() => enrol(alex, failed: 2));
+      await start(tester, silentNetwork(), production: true);
+
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
+      await tester.pumpAndSettle();
+      await settleOrFail(
+        tester,
+        done: () => find
+            .textContaining('2 items aren’t backed up yet')
+            .evaluate()
+            .isNotEmpty,
+        what: 'the count of what waits',
+      );
+      expect(
+        find.textContaining('Shared items still being added'),
+        findsNothing,
+      );
+    });
+
     testWidgets('another account on the same phone starts with no ledger', (
       tester,
     ) async {

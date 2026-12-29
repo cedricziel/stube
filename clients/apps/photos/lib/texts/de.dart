@@ -136,10 +136,10 @@ class GermanPhotosTexts extends PhotosTexts {
       'Melde dich wieder an, um deine Fotos zu sehen';
   @override
   String get signInAgainForBackup =>
-      'Melde dich wieder an, um das Backup fortzusetzen';
+      'Melde dich wieder an, um die Sicherung fortzusetzen';
   @override
   String otherAccountForBackup(String name) =>
-      'Das war ein anderes Konto. Melde dich als $name an, um das Backup dieses Geräts fortzusetzen.';
+      'Das war ein anderes Konto. Melde dich als $name an, um die Sicherung dieses Geräts fortzusetzen.';
   @override
   String get cancelSignIn => 'Anmeldung abbrechen';
   @override
@@ -163,12 +163,6 @@ class GermanPhotosTexts extends PhotosTexts {
       '$who${email == null ? '' : ' ($email)'} öffnen (schon auf $server angemeldet)';
   @override
   String get signOutQuestion => 'Von Stube Photos abmelden?';
-  @override
-  String get signOutMeaning =>
-      'Stube Photos meldet dieses Gerät ab und beendet die Sitzung auf dem Server, wenn er erreichbar ist. Die Anmeldung und die Kopien zum Ansehen werden von diesem Gerät entfernt. Der Verlauf deines Backups bleibt. Wenn du dich wieder anmeldest, werden dieselben Fotos und Videos deshalb nicht noch einmal gesendet.';
-  @override
-  String get signOutStopsImports =>
-      'Was du mit Stube Photos geteilt hast, aber noch nicht fertig hinzugefügt ist, wird abgebrochen. Die Originale bleiben, wo sie sind, und schon hinzugefügte Dateien bleiben in deiner Bibliothek.';
   @override
   String get settings => 'Einstellungen';
 
@@ -213,8 +207,11 @@ class GermanPhotosTexts extends PhotosTexts {
   String get backupProblem => 'Problem bei der Sicherung';
 
   @override
-  String backingUp(int count) =>
-      count > 0 ? '$count werden gesichert' : 'Wird gesichert';
+  String backingUp(int count) => switch (count) {
+    0 => 'Wird gesichert',
+    1 => '1 wird gesichert',
+    _ => '$count werden gesichert',
+  };
 
   @override
   String get backupNeedsYou => 'Sicherung braucht dich';
@@ -248,6 +245,23 @@ class GermanPhotosTexts extends PhotosTexts {
 
   @override
   String dateAt(String date, String time) => 'am $date um $time';
+
+  @override
+  String get signOutStopsBackup =>
+      'Solange du abgemeldet bist, wird nichts gesichert.';
+
+  @override
+  String get signOutKeeps =>
+      'Fotos, die schon in Stube sind, bleiben dort. Wenn du dich wieder anmeldest, werden sie nicht noch einmal gesendet.';
+
+  @override
+  String get signOutStopsShares =>
+      'Geteiltes, das noch hinzugefügt wird, bricht ab, und du musst es noch einmal teilen. Die Originale bleiben, wo sie sind.';
+
+  @override
+  String signOutWaiting(int count) => count == 1
+      ? '1 Objekt ist noch nicht gesichert. Beim Abmelden wird es nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.'
+      : '$count Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.';
 }
 
 /// Photos in German with "Sie": only the texts that differ.
@@ -348,10 +362,10 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
       'Melden Sie sich wieder an, um Ihre Fotos zu sehen';
   @override
   String get signInAgainForBackup =>
-      'Melden Sie sich wieder an, um das Backup fortzusetzen';
+      'Melden Sie sich wieder an, um die Sicherung fortzusetzen';
   @override
   String otherAccountForBackup(String name) =>
-      'Das war ein anderes Konto. Melden Sie sich als $name an, um das Backup dieses Geräts fortzusetzen.';
+      'Das war ein anderes Konto. Melden Sie sich als $name an, um die Sicherung dieses Geräts fortzusetzen.';
   @override
   String get signOutUnchecked =>
       'Stube hat diese Sitzung beendet, aber Stube Photos konnte einen Teil der gespeicherten Anmeldung auf diesem Gerät nicht prüfen oder entfernen. Wählen Sie ein Konto oder melden Sie sich wieder an.';
@@ -365,13 +379,24 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
     SignOutRecoveryStatus.pending || SignOutRecoveryStatus.interrupted => 'Die Abmeldung wurde vielleicht nicht fertig. Wählen Sie ein Konto oder melden Sie sich wieder an.',
     SignOutRecoveryStatus.secret => 'Das Konto ist vielleicht noch angemeldet. Wählen Sie es, um sich noch einmal abzumelden, oder wählen Sie ein anderes Konto.',
   };
-  @override
-  String get signOutMeaning =>
-      'Stube Photos meldet dieses Gerät ab und beendet die Sitzung auf dem Server, wenn er erreichbar ist. Die Anmeldung und die Kopien zum Ansehen werden von diesem Gerät entfernt. Der Verlauf Ihres Backups bleibt. Wenn Sie sich wieder anmelden, werden dieselben Fotos und Videos deshalb nicht noch einmal gesendet.';
-  @override
-  String get signOutStopsImports =>
-      'Was Sie mit Stube Photos geteilt haben, aber noch nicht fertig hinzugefügt ist, wird abgebrochen. Die Originale bleiben, wo sie sind, und schon hinzugefügte Dateien bleiben in Ihrer Bibliothek.';
 
   @override
   String get backupNeedsYou => 'Sicherung braucht Sie';
+
+  @override
+  String get signOutStopsBackup =>
+      'Solange Sie abgemeldet sind, wird nichts gesichert.';
+
+  @override
+  String get signOutKeeps =>
+      'Fotos, die schon in Stube sind, bleiben dort. Wenn Sie sich wieder anmelden, werden sie nicht noch einmal gesendet.';
+
+  @override
+  String get signOutStopsShares =>
+      'Geteiltes, das noch hinzugefügt wird, bricht ab, und Sie müssen es noch einmal teilen. Die Originale bleiben, wo sie sind.';
+
+  @override
+  String signOutWaiting(int count) => count == 1
+      ? '1 Objekt ist noch nicht gesichert. Beim Abmelden wird es nicht gelöscht, und solange Sie abgemeldet sind, wird nichts gesichert.'
+      : '$count Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange Sie abgemeldet sind, wird nichts gesichert.';
 }
