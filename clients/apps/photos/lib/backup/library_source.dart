@@ -299,6 +299,13 @@ List<LibraryResource> resourcesOf(LibraryAsset asset) => [
   if (asset.alternateName case final name?) LibraryResource('alternate', name),
 ];
 
+/// Whether what PhotoKit calls an edited item's current resource is no rendition: the
+/// adjustment data, or nothing. Then there is no edited version to copy.
+bool namesNoRendition(String currentName) {
+  final name = currentName.toLowerCase();
+  return name.isEmpty || name.endsWith('.plist') || name.endsWith('.aae');
+}
+
 String _currentName(String originalName, String? renditionName) {
   final extension = renditionName == null ? null : _extensionOf(renditionName);
   if (extension == null) return originalName;

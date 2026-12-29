@@ -648,6 +648,7 @@ final class BackupLedger {
     AssetKey key, {
     required String blake3,
     required int size,
+    bool originalOnly = false,
   }) => _tx(() async {
     final row = await _require(key);
     if (row.status != 'hashing') {
@@ -664,6 +665,7 @@ final class BackupLedger {
         retryNotBefore: waited ? const Value(null) : const Value.absent(),
         blake3: Value(blake3),
         size: Value(size),
+        originalOnly: Value(originalOnly),
         uploadUrl: sameUpload ? const Value.absent() : const Value(null),
         idemKey: sameUpload ? const Value.absent() : const Value(null),
         uploadBlake3: sameUpload ? const Value.absent() : const Value(null),
@@ -671,6 +673,30 @@ final class BackupLedger {
       ),
     );
   });
+
+  /// The edit of an item backed up without it can be read now: the `done` row goes back to
+  /// `hashing` with its Files link, to be hashed and sent like any later edit.
+  Future<void> reopenForEdit(AssetKey key) => _tx(() async {
+    final row = await _require(key);
+    if (row.status != 'done' || row.originalOnly != true) {
+      throw LedgerInvalidTransition(from: row.status, to: 'hashing');
+    }
+    await _update(
+      key,
+      const AssetsCompanion(
+        status: Value('hashing'),
+        blake3: Value(null),
+        size: Value(null),
+        attempts: Value(0),
+        lastProblem: Value(null),
+      ),
+    );
+  });
+
+  /// The edited version turned out to hold exactly what is linked: nothing is missing.
+  Future<void> editIncluded(AssetKey key) => _tx(
+    () => _update(key, const AssetsCompanion(originalOnly: Value(false))),
+  );
 
   /// `hashing` to `uploading`; the content must have been hashed.
   ///

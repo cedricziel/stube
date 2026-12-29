@@ -907,6 +907,32 @@ void main() {
       });
     });
 
+    test('an item backed up without its edit is counted and named', () async {
+      await scan(['A', 'B']);
+      for (final (id, originalOnly) in [('A', true), ('B', false)]) {
+        await ledger.markHashing(_key(id));
+        await ledger.recordHash(
+          _key(id),
+          blake3: 'a' * 64,
+          size: 1,
+          originalOnly: originalOnly,
+        );
+        await ledger.markLinking(_key(id));
+        await ledger.markDone(
+          _key(id),
+          fileId: 'stube:files:file:$id',
+          fileName: '$id.jpg',
+        );
+      }
+
+      final status = await readAt(at);
+
+      expect(status.withoutEditCount, 1);
+      expect(status.withoutEdit.single.id, 'A|photo');
+      expect(status.waiting, isEmpty);
+      expect(status.failed, isEmpty);
+    });
+
     test('Retry failed leaves the pause and every wait as they are', () async {
       await scan(['A', 'B']);
       await fail('B');

@@ -299,8 +299,15 @@ Future<StagePassOutcome> stageBackup({
         );
         final row = await ledger.asset(key);
         if (row == null) continue;
-        if (row.status != 'pending' && row.status != 'hashing') continue;
-        turn = key;
+        // Backed up without its edit: the edit is tried again, and until it can be read the
+        // row stays as it is.
+        final missingEdit = row.status == 'done' && (row.originalOnly ?? false);
+        if (!missingEdit &&
+            row.status != 'pending' &&
+            row.status != 'hashing') {
+          continue;
+        }
+        if (!missingEdit) turn = key;
         final notBefore = row.retryNotBefore;
         if (asset.shared &&
             !retrySharedNow &&
@@ -322,6 +329,7 @@ Future<StagePassOutcome> stageBackup({
             : source.namedAsset(asset);
         final resource = _resourceOf(await named, kind);
         if (resource == null) {
+          if (missingEdit) continue;
           if (asset.shared) {
             await hold(key);
             continue;
@@ -340,24 +348,51 @@ Future<StagePassOutcome> stageBackup({
           await ledger.markHashing(key);
         }
 
-        final StageResult result;
+        Future<StageResult> read(String name) => stageResource(
+          open: () {
+            final bytes = source.open(asset.localId, name);
+            // A download reports as it goes, but that is not proven for every item,
+            // and without it a video is one long silence.
+            return _givingUp(
+              bytes,
+              kind == 'video' || kind == 'paired_video'
+                  ? videoReadTimeout
+                  : readTimeout,
+            );
+          },
+          directory: directory,
+          freeBytes: freeBytes,
+          cancel: signal.forResource(),
+        );
+
+        var originalOnly = false;
+        StageResult result;
         try {
-          result = await stageResource(
-            open: () {
-              final bytes = source.open(asset.localId, resource.resource);
-              // A download reports as it goes, but that is not proven for every item,
-              // and without it a video is one long silence.
-              return _givingUp(
-                bytes,
-                kind == 'video' || kind == 'paired_video'
-                    ? videoReadTimeout
-                    : readTimeout,
-              );
-            },
-            directory: directory,
-            freeBytes: freeBytes,
-            cancel: signal.forResource(),
-          );
+          if (missingEdit) {
+            try {
+              result = await read(resource.resource);
+            } on LedgerException {
+              rethrow;
+            } on StagingSpaceFailure {
+              return stopped(StageStopReason.waitingForSpace);
+            } on Object {
+              continue;
+            }
+          } else {
+            try {
+              result = await read(resource.resource);
+            } on LibraryOriginalUnavailable catch (waiting) {
+              // Only where there is no edited version at all. A shared item and a Live
+              // Photo's video have no untouched resource to ask for.
+              if (!waiting.noRender ||
+                  asset.shared ||
+                  (kind != 'photo' && kind != 'video')) {
+                rethrow;
+              }
+              originalOnly = true;
+              result = await read('$uneditedResource${resource.resource}');
+            }
+          }
         } on LibraryOpenUnsupported {
           return stopped(StageStopReason.cannotOpen);
         } on LibraryIdentityNotCurrent {
@@ -403,11 +438,32 @@ Future<StagePassOutcome> stageBackup({
           case Staged(resource: final staged):
             final AssetRow fresh;
             final UploadPlan plan;
+            // An original that is not what is linked would go up as a newer edit.
+            if (originalOnly &&
+                row.fileId != null &&
+                staged.blake3 != row.fileBlake3) {
+              await staged.discard();
+              await waitForOriginal(
+                key,
+                const LibraryOriginalUnavailable(OriginalWait.edit),
+              );
+              continue;
+            }
+            if (missingEdit) {
+              if (staged.blake3 == row.fileBlake3) {
+                await staged.discard();
+                await ledger.editIncluded(key);
+                continue;
+              }
+              await ledger.reopenForEdit(key);
+              turn = key;
+            }
             try {
               await ledger.recordHash(
                 key,
                 blake3: staged.blake3,
                 size: staged.size,
+                originalOnly: originalOnly,
               );
               fresh = (await ledger.asset(key))!;
               plan = uploadPlanFor(fresh, resource);

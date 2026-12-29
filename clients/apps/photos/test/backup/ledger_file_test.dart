@@ -413,7 +413,7 @@ void main() {
 
       expect(device.id, 'dev-1');
       expect(columns(), contains('storage_scope'));
-      expect(columns().last, 'v3');
+      expect(columns().last, 'v4');
     });
   });
 
@@ -550,7 +550,7 @@ void main() {
     await ledger.close();
 
     expect(device.id, 'dev-1');
-    expect(version, 3);
+    expect(version, 4);
     expect(retried, 1);
   });
 

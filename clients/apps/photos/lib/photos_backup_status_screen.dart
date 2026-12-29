@@ -319,6 +319,26 @@ class _Body extends StatelessWidget {
                       ],
                       moreKey: 'failed',
                     ),
+                  if (status.withoutEditCount > 0)
+                    ..._group(
+                      context,
+                      title: status.withoutEditCount == 1
+                          ? '1 item is backed up without your edit'
+                          : '${status.withoutEditCount} items are backed up '
+                                'without your edits',
+                      note:
+                          '${status.withoutEditCount == 1 ? 'The original is' : 'The originals are'} '
+                          'backed up. Edits or slow motion made on this '
+                          '${deviceWord()} are not included yet.',
+                      icon: Icons.info_outline,
+                      color: scheme.onSurfaceVariant,
+                      count: status.withoutEditCount,
+                      rows: [
+                        for (final item in status.withoutEdit)
+                          ('original-${item.id}', item.name, null, null),
+                      ],
+                      moreKey: 'without-edit',
+                    ),
                   if (status.tooLargeCount > 0)
                     ..._group(
                       context,
@@ -415,6 +435,8 @@ class _Headline extends StatelessWidget {
     // What the last backup took is not known to be what is chosen now, so nothing is said of
     // it until the count is in.
     if (counting) return _checking;
+    // An item without its edit: nothing is left to send, and "all" would claim too much.
+    if (status.withoutEditCount > 0 && notRecorded == 0) return _backedUp;
     if (selection != null && !selection!.known) return nothing;
     final unrecorded = notRecorded;
     if (unrecorded == null) return nothing;
@@ -459,6 +481,7 @@ class _Headline extends StatelessWidget {
     final allBackedUp =
         status.phase == PhotosBackupPhase.idle &&
         status.isAllConfirmed &&
+        status.withoutEditCount == 0 &&
         !counting &&
         notRecorded == 0 &&
         selection == null &&

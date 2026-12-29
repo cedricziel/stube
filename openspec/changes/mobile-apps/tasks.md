@@ -653,3 +653,4 @@ Requires: photos-album-leave-household group 1
 ## 62. Photos app: an item the backup cannot read (issue #2837, scope `app-photos`)
 
 - [x] 62.1 Keep why an item's bytes were not handed out and say it on its row. Failing tests in `clients/apps/photos/test/backup/device_library_source_test.dart` (`why_an_item_could_not_be_read_is_kept_for_*`) and `a row keeps why it could not be read, and an unknown code` in `clients/apps/photos/test/photos_backup_status_controller_test.dart`.
+- [x] 62.2 Back up the original of an edit that has no rendered version, say so, and try the edit later. Failing tests in `clients/apps/photos/test/backup/device_library_source_test.dart` (group `an edited item with no rendered version`) and `an_item_without_its_edit_is_named_beside_backed_up` in `clients/apps/photos/test/photos_backup_status_screen_test.dart`.
