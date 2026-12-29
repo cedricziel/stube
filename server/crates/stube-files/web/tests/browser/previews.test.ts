@@ -105,4 +105,14 @@ it.each([
   expect(boxes()).toEqual(before);
   expect(el.querySelector(`[data-node="${BROKEN.id}"] img`)).toBeNull();
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  for (const item of PICTURES) {
+    const row = el.querySelector(`[data-node="${item.id}"]`);
+    const type = row?.querySelector(".type")?.getBoundingClientRect();
+    const image = row?.querySelector("img")?.getBoundingClientRect();
+    const name = row?.querySelector(".name")?.getBoundingClientRect();
+    if (!type || !image || !name) throw new Error("no type on the picture");
+    const hidden = (image.right - type.left) * (image.bottom - type.top);
+    expect(hidden / (image.width * image.height)).toBeLessThan(0.2);
+    expect(view === "list" ? type.right <= name.left : type.bottom <= name.top).toBe(true);
+  }
 });

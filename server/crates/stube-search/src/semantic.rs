@@ -3,16 +3,21 @@ use stube_sdk::search::EmbeddingSpace;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::audience::visible_to_caller;
 use crate::query::{Candidate, Filters};
 
-const SEMANTIC_SQL: &str = "\
+/// `$11`/`$12` are the audiences.
+const SEMANTIC_SQL: &str = concat!(
+    "\
   WITH candidates AS ( \
     SELECT d.object_id, d.kind, d.updated_at, \
            e.embedding::vector(DIMENSION) <=> $3::vector(DIMENSION) AS distance \
     FROM core.search_embeddings e \
     JOIN core.search_documents d USING (household_id, object_id) \
     WHERE e.household_id = $1 AND e.space = $2 \
-      AND ($4::uuid[] IS NULL OR d.object_id = ANY($4)) \
+      AND ",
+    visible_to_caller!("$4", "$11", "$12"),
+    " \
       AND (cardinality($5::text[]) = 0 OR d.kind = ANY($5)) \
       AND NOT EXISTS ( \
             SELECT 1 FROM jsonb_each($6::jsonb) AS f(key, values) \
@@ -26,7 +31,8 @@ const SEMANTIC_SQL: &str = "\
   ) \
   SELECT object_id, kind, updated_at FROM candidates \
   WHERE distance <= $9 \
-  ORDER BY distance, updated_at DESC, object_id DESC";
+  ORDER BY distance, updated_at DESC, object_id DESC"
+);
 
 type Row = (Uuid, String, OffsetDateTime);
 
@@ -39,7 +45,7 @@ pub(crate) async fn semantic(
     exact_scan_max: u64,
     limit: usize,
 ) -> Result<Vec<Candidate>, sqlx::Error> {
-    if visible.is_some_and(<[Uuid]>::is_empty) || query_vector.is_empty() {
+    if filters.audiences.finds_nothing(visible) || query_vector.is_empty() {
         return Ok(Vec::new());
     }
     let vector = vector_literal(query_vector);
@@ -88,6 +94,8 @@ pub(crate) async fn semantic(
         .bind(filters.updated_before)
         .bind(space.max_distance)
         .bind(crate::query::scan_limit(limit))
+        .bind(&filters.audiences.sources)
+        .bind(&filters.audiences.visible)
         .fetch_all(tx.conn())
         .await?;
     if let Some(previous) = previous_indexscan {

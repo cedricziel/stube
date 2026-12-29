@@ -48,6 +48,7 @@ Traits return `BoxFuture` (R24). Public structs are `#[non_exhaustive]` with con
     pub facets: Vec<Facet>,              // <= 32 keys, <= 64 values each, value <= 256 B
     pub created_at: Timestamp, pub updated_at: Timestamp,
     pub embeddings: Vec<Embedding>,
+    pub audience: Option<GlobalId>,      // the collection that decides who finds it (search-everywhere D1)
 }
 #[non_exhaustive] pub struct Facet { pub key: String, pub values: Vec<String> }   // key [a-z][a-z0-9_-]*
 #[non_exhaustive] pub struct Embedding { pub space: String, pub vector: Vec<f32> }
@@ -56,6 +57,8 @@ Traits return `BoxFuture` (R24). Public structs are `#[non_exhaustive]` with con
 pub trait Search: Send + Sync {
     fn index<'a>(&'a self, tx: &'a mut HouseholdTx, doc: IndexDocument) -> BoxFuture<'a, Result<(), SearchError>>;
     fn remove<'a>(&'a self, tx: &'a mut HouseholdTx, id: &'a GlobalId, revision: i64) -> BoxFuture<'a, Result<(), SearchError>>;
+    fn remove_audience<'a>(&'a self, tx: &'a mut HouseholdTx, collection: &'a GlobalId) -> BoxFuture<'a, Result<(), SearchError>>;
+    fn restore_audience<'a>(&'a self, tx: &'a mut HouseholdTx, collection: &'a GlobalId) -> BoxFuture<'a, Result<(), SearchError>>;
     fn query<'a>(&'a self, p: &'a Principal, q: SearchQuery) -> BoxFuture<'a, Result<SearchPage, Problem>>;
 }
 pub enum SearchError { Capability, InvalidDocument(String), UnknownSpace(String), Storage(String) }
@@ -66,6 +69,7 @@ pub enum SearchError { Capability, InvalidDocument(String), UnknownSpace(String)
     pub permission: String,              // default "view" (R8)
     pub spaces: Vec<EmbeddingSpace>,
     pub documents: Arc<dyn DocumentSource>,
+    pub audience: Vec<String>,           // collection types that decide who finds a document; empty: each object has its own rule
 }
 pub trait DocumentSource: Send + Sync {  // pages all current documents for reindex
     fn page<'a>(&'a self, scope: &'a TxScope, cursor: Option<String>) -> BoxFuture<'a, Result<DocumentPage, Problem>>;
@@ -286,6 +290,8 @@ A query runs in one `HouseholdTx` minted from the principal (R21). The set of so
   - Ranks are assigned to the visible survivors only.
   - The response is padded to `[search] post_filter_floor_ms` (250 ms), so check time does not reveal the match count.
   - Residual limit: a visible document ranked below `scan_window` unfiltered matches is unreachable. This only affects callers who can see more than 20,000 objects, who see nearly everything anyway, and is accepted.
+
+**Sources with an audience** (`search-everywhere` D2) take neither path. Their objects have no access rule, so `list_objects` and `check_batch` are not asked about them. Instead the core lists the collections that the caller may view, and one condition in every statement compares each document with them. Other members' documents therefore take no place in `scan_window` or `check_budget` and are in no facet. The same condition refuses a document of such a source that names no collection. A source is left out when the engine fails, answers "all" or lists more than 1,000 collections.
 
 **Lists and ranking:**
 

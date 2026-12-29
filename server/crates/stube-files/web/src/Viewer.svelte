@@ -18,6 +18,7 @@
     toProblem,
   } from "./api.ts";
   import { Formats, iconOf } from "./format.ts";
+  import type { Leaving, MayLeave } from "./leave.ts";
   import { isNote, readNote } from "./note-read.ts";
   import type { NotePart } from "./note-tree.ts";
   import {
@@ -29,6 +30,7 @@
   } from "./open.ts";
   import { pictureOf } from "./previews.ts";
   import { saveBlob, saveUrl } from "./save.ts";
+  import SourceText from "./SourceText.svelte";
 
   let {
     ctx,
@@ -89,6 +91,10 @@
   let mediaRetry = $state(0);
   /** A note's text as typed instead of formatted. */
   let source = $state(false);
+  let tools = $state.raw<Leaving | null>();
+  export function mayLeave(): MayLeave {
+    return tools?.mayLeave() ?? true;
+  }
   /** Raised to read a note again that was saved from its page. */
   let reads = $state(0);
 
@@ -180,9 +186,9 @@
         if (next && !signal.aborted) shown = next;
       },
       (error: unknown) => {
+        if (signal.aborted) return;
         if (again) console.error(error);
-        else if (!signal.aborted)
-          shown = { kind: "failed", problem: toProblem(error) };
+        else shown = { kind: "failed", problem: toProblem(error) };
       },
     );
     return () => {
@@ -317,7 +323,7 @@
       {#if !signed && preview === "text" && isNote(node)}
         {#key node.id}
           {#await import("./NoteTools.svelte") then { default: NoteTools }}
-            <NoteTools {ctx} {node} {formats} onsaved={() => { reads += 1; }} />
+            <NoteTools bind:this={tools} {ctx} {node} {formats} onsaved={() => { reads += 1; }} />
           {:catch}
             <!-- Reading works without them. -->
           {/await}
@@ -358,14 +364,14 @@
         {:then { default: NoteView }}
           <NoteView tree={note} />
         {:catch}
-          <pre>{body}</pre>
+          <SourceText text={body ?? ""} />
         {/await}
       {:else if preview === "text"}
         <div class="text">
           {#if note === null}
             <p class="plain">This note is too long or too complex to format. This is its text as typed.</p>
           {/if}
-          <pre>{body}</pre>
+          <SourceText text={body ?? ""} />
         </div>
       {:else if preview === "picture" && !url}
         <div class="center waiting">
@@ -483,13 +489,6 @@
     margin: 0;
     padding: var(--space-3) var(--space-3) 0;
     color: var(--ink-muted);
-  }
-  pre {
-    place-self: stretch;
-    margin: 0;
-    padding: var(--space-3);
-    white-space: pre-wrap;
-    font: var(--type-code);
   }
   img,
   video {

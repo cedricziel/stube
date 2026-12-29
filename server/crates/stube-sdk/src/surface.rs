@@ -23,6 +23,66 @@ pub struct ClientSurface {
     pub open_with: Vec<MimeRoute>,
     /// Routes that accept shared content of a MIME type.
     pub share_targets: Vec<MimeRoute>,
+    /// Further apps of the module, each with an icon of its own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<AppEntry>,
+}
+
+/// An app a module offers beside its own navigation entry (notes-app design D1). Clients
+/// show it like a module of its own, with the module's web bundle; it is on exactly when
+/// the module is, and reading the module is what it takes to open it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct AppEntry {
+    /// The app's id, unique among modules and apps; the bundle finds it in `ctx.module.id`.
+    pub id: &'static str,
+    /// Its navigation entry.
+    pub nav: NavEntry,
+    /// Its deep-link route patterns, `/<id>` or below it.
+    pub routes: Vec<&'static str>,
+}
+
+impl AppEntry {
+    /// The app `id`, shown as `name` with `icon` from the shared icon set.
+    #[must_use]
+    pub const fn new(id: &'static str, name: &'static str, icon: &'static str) -> Self {
+        Self {
+            id,
+            nav: NavEntry { name, icon },
+            routes: Vec::new(),
+        }
+    }
+
+    /// Adds a deep-link route pattern.
+    #[must_use]
+    pub fn route(mut self, pattern: &'static str) -> Self {
+        self.routes.push(pattern);
+        self
+    }
+
+    /// Every problem with the app by itself.
+    fn problems(&self) -> Vec<String> {
+        let mut problems: Vec<String> = self.nav.problems().collect();
+        if let Err(error) = crate::registry::check_id(self.id) {
+            problems.push(error.to_string());
+        }
+        for route in &self.routes {
+            if let Err(reason) = check_route(route) {
+                problems.push(format!("route `{route}` {reason}"));
+            }
+            if !route
+                .strip_prefix('/')
+                .and_then(|rest| rest.strip_prefix(self.id))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            {
+                problems.push(format!("route `{route}` is not below `/{}`", self.id));
+            }
+        }
+        problems
+            .into_iter()
+            .map(|problem| format!("app `{}`: {problem}", self.id))
+            .collect()
+    }
 }
 
 /// A navigation entry.
@@ -33,6 +93,20 @@ pub struct NavEntry {
     /// An icon name from the shared icon set, [`crate::icons::NAMES`]; the
     /// `ClientSurface` validator refuses any other name at startup.
     pub icon: &'static str,
+}
+
+impl NavEntry {
+    /// Every problem with the entry.
+    fn problems(&self) -> impl Iterator<Item = String> {
+        let name = self
+            .name
+            .trim()
+            .is_empty()
+            .then(|| "the navigation entry has no name".to_owned());
+        let icon = (!crate::icons::contains(self.icon))
+            .then(|| format!("icon `{}` is not in the shared icon set", self.icon));
+        name.into_iter().chain(icon)
+    }
 }
 
 /// A route that handles a MIME type; `type/*` matches every subtype.
@@ -79,17 +153,18 @@ impl ClientSurface {
         self
     }
 
+    /// Adds a further app of the module.
+    #[must_use]
+    pub fn app(mut self, app: AppEntry) -> Self {
+        self.apps.push(app);
+        self
+    }
+
     /// Every problem with the surface.
     fn problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
-        if let Some(nav) = &self.nav {
-            if nav.name.trim().is_empty() {
-                problems.push("the navigation entry has no name".into());
-            }
-            if !crate::icons::contains(nav.icon) {
-                problems.push(format!("icon `{}` is not in the shared icon set", nav.icon));
-            }
-        }
+        problems.extend(self.nav.iter().flat_map(NavEntry::problems));
+        problems.extend(self.apps.iter().flat_map(AppEntry::problems));
         let handlers = self.open_with.iter().chain(&self.share_targets);
         for route in self
             .routes
@@ -173,9 +248,17 @@ impl ContributionValidator for ClientSurfaceValidator {
         let mut errors = Vec::new();
         let mut per_module: BTreeMap<&'static str, usize> = BTreeMap::new();
         let mut route_owners: BTreeMap<&'static str, BTreeSet<&'static str>> = BTreeMap::new();
+        let mut app_owners: BTreeMap<&'static str, Vec<&'static str>> = BTreeMap::new();
         for (module, surface) in all.get::<ClientSurface>() {
             *per_module.entry(module).or_default() += 1;
-            for route in &surface.routes {
+            for app in &surface.apps {
+                app_owners.entry(app.id).or_default().push(module);
+            }
+            for route in surface
+                .routes
+                .iter()
+                .chain(surface.apps.iter().flat_map(|app| &app.routes))
+            {
                 route_owners.entry(route).or_default().insert(module);
             }
             errors.extend(
@@ -212,6 +295,126 @@ impl ContributionValidator for ClientSurfaceValidator {
                     reason: "several modules declare this deep-link route".into(),
                 }),
         );
+        let modules: BTreeSet<&'static str> = all.modules().collect();
+        errors.extend(
+            app_owners
+                .into_iter()
+                .filter(|(app, owners)| owners.len() > 1 || modules.contains(app))
+                .map(|(app, owners)| ContributionError {
+                    modules: owners,
+                    kind: ClientSurface::KIND,
+                    item: app.to_owned(),
+                    reason: "a module or another app already has this id".into(),
+                }),
+        );
         into_result(errors)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contributions::{Contributions, Validators, collect};
+    use crate::{Manifest, Module, ModuleError, ModulesConfig, Registry};
+
+    struct Shows(&'static str, ClientSurface);
+
+    impl Module for Shows {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0").contract("^1")
+        }
+
+        fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+            contributions.add(self.1.clone());
+            Ok(())
+        }
+    }
+
+    /// What startup says about modules with these surfaces; empty when it accepts them.
+    fn refusal(modules: Vec<(&'static str, ClientSurface)>) -> String {
+        let mut registry = Registry::default();
+        for (id, surface) in modules {
+            registry.register(Box::new(Shows(id, surface))).unwrap();
+        }
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        collect(&order, &Validators::new())
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    fn with(app: AppEntry) -> ClientSurface {
+        ClientSurface::new().nav("Files", "folder").app(app)
+    }
+
+    fn notes() -> AppEntry {
+        AppEntry::new("notes", "Notes", "file-text")
+            .route("/notes")
+            .route("/notes/note/{id}")
+    }
+
+    #[test]
+    fn an_app_of_its_own_is_accepted() {
+        assert_eq!(refusal(vec![("files", with(notes()))]), "");
+    }
+
+    #[test]
+    fn an_app_with_a_taken_id_is_refused() {
+        let taken = "already has this id";
+        let module = refusal(vec![
+            ("files", with(notes())),
+            ("notes", ClientSurface::new().nav("Notes", "file-text")),
+        ]);
+        assert!(module.contains(taken), "{module}");
+        let app = refusal(vec![
+            ("files", with(AppEntry::new("notes", "Notes", "file-text"))),
+            ("photos", with(AppEntry::new("notes", "Notes", "file-text"))),
+        ]);
+        assert!(app.contains(taken), "{app}");
+        let own = refusal(vec![(
+            "files",
+            with(AppEntry::new("files", "Files", "file-text")),
+        )]);
+        assert!(own.contains(taken), "{own}");
+        let core = refusal(vec![(
+            "files",
+            with(AppEntry::new("search", "Search", "file-text")),
+        )]);
+        assert!(core.contains("reserved"), "{core}");
+    }
+
+    #[test]
+    fn an_app_route_outside_its_id_is_refused() {
+        for route in ["/files/notes", "/notes-old", "/notesx/{id}"] {
+            let error = refusal(vec![("files", with(notes().route(route)))]);
+            assert!(error.contains("is not below `/notes`"), "{route}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_app_icon_is_refused() {
+        let error = refusal(vec![(
+            "files",
+            with(AppEntry::new("notes", "Notes", "no-such-icon")),
+        )]);
+        assert!(error.contains("app `notes`"), "{error}");
+        assert!(error.contains("not in the shared icon set"), "{error}");
+    }
+
+    #[test]
+    fn a_surface_without_apps_is_published_as_before() {
+        let json = |surface: ClientSurface| serde_json::to_value(surface).unwrap();
+        assert_eq!(json(ClientSurface::new()).get("apps"), None);
+        assert_eq!(
+            json(with(notes()))["apps"],
+            serde_json::json!([{
+                "id": "notes",
+                "nav": {"name": "Notes", "icon": "file-text"},
+                "routes": ["/notes", "/notes/note/{id}"],
+            }])
+        );
     }
 }

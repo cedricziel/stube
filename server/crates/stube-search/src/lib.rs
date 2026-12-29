@@ -5,7 +5,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/search`, applied after `core/jobs`.
-const MIGRATIONS: [Migration; 7] = [
+const MIGRATIONS: [Migration; 8] = [
     Migration {
         version: 1,
         name: "search_activity",
@@ -40,6 +40,11 @@ const MIGRATIONS: [Migration; 7] = [
         version: 7,
         name: "search_fuzzy_titles",
         sql: include_str!("../migrations/0007_search_fuzzy_titles.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "search_audience",
+        sql: include_str!("../migrations/0008_search_audience.sql"),
     },
 ];
 
@@ -79,6 +84,7 @@ pub fn migrations() -> MigrationSource {
 
 mod activity;
 mod aggregate;
+mod audience;
 mod authz;
 pub mod config;
 mod cursor;

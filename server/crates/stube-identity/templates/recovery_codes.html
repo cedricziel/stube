@@ -1,14 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Recovery codes{% endblock %}
-{% block head %}<script src="/static/codes.js" defer></script>{% endblock %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ t.recovery.title }}{% endblock %}
+{% block head %}<script src="/static/codes.js" data-copied="{{ t.recovery.copied }}" data-failed="{{ t.recovery.copy_failed }}" defer></script>{% endblock %}
 {% block content %}
-<h1>Save these recovery codes</h1>
-<p class="intro">Keep these somewhere safe. Each code works once. They are shown only now{% if replaced %}; your old codes no longer work{% endif %}.</p>
+<h1>{{ t.recovery.heading }}</h1>
+<p class="intro">{% if replaced %}{{ t.recovery.intro_replaced }}{% else %}{{ t.recovery.intro }}{% endif %}</p>
 <ol class="codes">
 {% for code in codes %}<li><code>{{ code }}</code></li>
 {% endfor %}</ol>
-<button type="button" id="copy-codes" hidden>Copy codes</button>
+<button type="button" id="copy-codes" hidden>{{ t.recovery.copy }}</button>
 <p id="copy-status" role="status"></p>
-<a class="button" download="stube-recovery-codes.txt" href="{{ download }}">Download codes</a>
-<a class="button primary" href="{{ next }}">I saved them</a>
+<a class="button" download="stube-recovery-codes.txt" href="{{ download }}">{{ t.recovery.download }}</a>
+<a class="button primary" href="{{ next }}">{{ t.recovery.saved }}</a>
 {% endblock %}
