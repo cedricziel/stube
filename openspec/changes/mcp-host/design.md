@@ -168,6 +168,10 @@ interface mcp-handler {   // exported by the guest; contributions are added via 
 
 _Alternative rejected:_ passing handler closures to `add_tool`. Closures cannot be expressed in WIT.
 
+**Output schemas clients see.** A client may keep the tool list for longer than its 5 minutes and check answers against it, so one added answer field made a connected assistant refuse `core_whoami` (#2612). `published::output` therefore drops `additionalProperties: false` and `unevaluatedProperties: false` from every output schema before `tools/list` sends it, and turns `oneOf` into `anyOf`, because two opened branches can both accept one answer. The host still checks each answer against the schema as the tool declared it. Many tools declare theirs open, so the test harness closes the schema itself and compares every answer it reads (`tests/parity/answers.rs`).
+
+The server does not declare `tools.listChanged`. Its tool list changes with a restart, which ends every session and stream that could carry the notification, or when a household switches a module on or off, which a client sees after the 5 minutes. A client that keeps the list for longer learns of a new tool when it reads the list again; open answers mean that nothing breaks until then. Removing a field, or giving one a new type or a new fixed value, still breaks such a client.
+
 ### D4. Storage (schema `core`, forward-only migrations, R23)
 
 | Table                    | Purpose                                                                      |

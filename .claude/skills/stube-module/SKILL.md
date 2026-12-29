@@ -145,6 +145,8 @@ shows it first, whatever IDs the other arguments hold. Use it too when the call 
 only a part of the object: say the part first and the name last, as Calendar does with
 "Only 9 March 2027: Choir". The host shows the ID in the argument `id` beside the text.
 
+Name every field a tool answers in its output schema and refuse undeclared arguments in its input schema. The host publishes the output schema open, so a field you add later breaks no connected client; removing or retyping one does. A test that calls the tool fails on a field the schema does not name.
+
 Use `ToolSpecBuilder::always_confirm()` (module contract 1.22) when a person
 must approve the exact arguments even after allowing unattended writes.
 Stube refuses the call if the client cannot ask. Keep annotations and

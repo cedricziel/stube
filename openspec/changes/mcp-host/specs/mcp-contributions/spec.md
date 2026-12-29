@@ -71,6 +71,25 @@ Every tool SHALL declare an `inputSchema` and an `outputSchema`, both valid JSON
 - **WHEN** a module contributes a tool whose input schema defines `idempotency_key`
 - **THEN** startup fails with an error naming the tool and the reserved property
 
+### Requirement: A new answer field breaks no connected client
+
+The published output schema of a tool SHALL allow fields it does not name, at every depth, also where the tool declares a closed one. A field the tool names SHALL keep its declared type, and required fields SHALL stay required. The published input schema SHALL refuse arguments it does not name. The server's tests SHALL compare every tool answer they read with a form of the declared schema that allows no undeclared field.
+
+#### Scenario: Client with an older tool list
+
+- **WHEN** a client keeps the output schema of `core_whoami`, and an updated server answers `core_whoami` with one more field
+- **THEN** the answer is valid against the schema the client kept
+
+#### Scenario: Every tool is checked
+
+- **WHEN** a module adds a tool whose published output schema refuses new fields, or whose input schema accepts undeclared arguments
+- **THEN** a test over the tool list of a server with all modules fails and names the tool
+
+#### Scenario: Undeclared field is found by a test
+
+- **WHEN** a tool answers a test with a field its output schema does not name
+- **THEN** the test fails and names the tool and the field
+
 ### Requirement: Extra scopes on tools
 
 A tool MAY declare extra scopes, with the same meaning as `extra_scopes` on REST routes. A tool whose REST counterpart declares extra scopes SHALL declare the same ones. The parity check SHALL fail when the two differ.
