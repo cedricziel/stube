@@ -10,6 +10,9 @@
     passkeysSupported,
     type RegistrationStart,
   } from "./webauthn.ts";
+  import { texts } from "../../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -35,7 +38,7 @@
   /** What the alert says about a refused registration, beyond the name field. */
   function refused(error: unknown): string | null {
     if (error instanceof DOMException && error.name === "InvalidStateError")
-      return "This device already has a passkey for your account.";
+      return t.passkeys.exists;
     const p = asProblem(error);
     problem = p;
     if (p.errors.length === 0) return describe(p);
@@ -59,7 +62,7 @@
     adding = true;
     failure = null;
     problem = null;
-    const label = name.trim() || "Passkey";
+    const label = name.trim() || t.passkeys.unnamed;
     try {
       const { data: start } = await call<RegistrationStart>(
         ctx.api,
@@ -72,7 +75,7 @@
         ctx.signal,
       );
       if (!credential) {
-        failure = "No passkey was added.";
+        failure = t.passkeys.notAdded;
         return;
       }
       const { data } = await call<{ id: string; name: string }>(
@@ -95,7 +98,7 @@
         },
       ];
       name = "";
-      ctx.toast("Passkey added.");
+      ctx.toast(t.passkeys.added);
     } catch (error) {
       failure = refused(error);
     } finally {
@@ -115,7 +118,7 @@
         { signal: ctx.signal },
       );
       passkeys = passkeys.filter((p) => p.id !== passkey.id);
-      ctx.toast(`${passkey.name} was removed.`);
+      ctx.toast(t.passkeys.removed(passkey.name));
     } catch (error) {
       failure = explain(error);
     } finally {
@@ -125,10 +128,10 @@
 </script>
 
 <section class="card" aria-labelledby="passkeys-heading">
-  <h3 id="passkeys-heading" class="type-heading">Passkeys</h3>
+  <h3 id="passkeys-heading" class="type-heading">{t.passkeys.title}</h3>
   <Loaded {load}>
     {#if passkeys.length === 0}
-      <p class="muted">No passkeys yet.</p>
+      <p class="muted">{t.passkeys.none}</p>
     {:else}
       <ul class="list">
         {#each passkeys as passkey (passkey.id)}
@@ -137,28 +140,29 @@
               <span class="type-body-strong">{passkey.name}</span>
               <span class="type-meta muted">
                 {[
-                  `added ${dateTime(ctx.session, passkey.created_at)}`,
+                  t.passkeys.addedAt(dateTime(ctx.session, passkey.created_at)),
                   passkey.last_used_at &&
-                    `last used ${dateTime(ctx.session, passkey.last_used_at)}`,
+                    t.access.lastUsed(
+                      dateTime(ctx.session, passkey.last_used_at),
+                    ),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
               {#if passkey.possibly_cloned}
                 <span class="type-meta warning">
-                  This passkey may have been copied. Remove it unless you copied
-                  it yourself.
+                  {t.passkeys.maybeCopied}
                 </span>
               {/if}
             </div>
             <Button
               loading={removing.has(passkey.id)}
-              aria-label="Remove passkey {passkey.name}"
+              aria-label={t.passkeys.removeOne(passkey.name)}
               onclick={() => {
                 confirming = passkey;
               }}
             >
-              Remove
+              {t.passkeys.remove}
             </Button>
           </li>
         {/each}
@@ -168,19 +172,19 @@
   {#if supported}
     <form class="add" onsubmit={add}>
       <TextField
-        label="Passkey name"
+        label={t.passkeys.name}
         bind:value={name}
         pointer="/name"
         {problem}
-        placeholder="Passkey"
-        description="Helps you tell your passkeys apart, such as “Phone”."
+        placeholder={t.passkeys.unnamed}
+        description={t.passkeys.nameAdvice}
       />
       <div>
-        <Button type="submit" loading={adding}>Add passkey</Button>
+        <Button type="submit" loading={adding}>{t.passkeys.add}</Button>
       </div>
     </form>
   {:else}
-    <p class="muted">This browser cannot create passkeys.</p>
+    <p class="muted">{t.passkeys.unsupported}</p>
   {/if}
   {#if failure}
     <p class="error" role="alert">{failure}</p>
@@ -194,8 +198,8 @@
       if (!open) confirming = null;
     }
   }
-  title="Remove passkey {confirming?.name ?? ''}?"
-  description="It no longer signs you in."
+  title={t.passkeys.removeQuestion(confirming?.name ?? "")}
+  description={t.passkeys.removeEffect}
 >
   {#snippet actions()}
     <Button
@@ -203,7 +207,7 @@
         confirming = null;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button
       variant="danger"
@@ -213,7 +217,7 @@
         if (passkey) void remove(passkey);
       }}
     >
-      Remove
+      {t.passkeys.remove}
     </Button>
   {/snippet}
 </Dialog>

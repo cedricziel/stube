@@ -15,6 +15,7 @@ const TRANSLATED = [
   "web/packages/ui/src/**",
   "web/system/src",
   "web/system/src/settings",
+  "web/system/src/settings/security",
 ].flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.ts`]);
 /**
  * The catalogues, the pages that open before the desktop or without an account, and what only
