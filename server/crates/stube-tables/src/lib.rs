@@ -13,8 +13,8 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use stube_sdk::{
-    BoxFuture, Capability, Contributions, CoreProblem, IdempotencyCompletion, Manifest, Module,
-    ModuleCtx, ModuleError, Principal, Problem, StoredResponse,
+    BoxFuture, Capability, Contributions, CoreProblem, IdempotencyCompletion, Manifest, Migration,
+    Module, ModuleCtx, ModuleError, Principal, Problem, StoredResponse,
     http::{HouseholdPrincipal, Json},
     mcp::{ToolCallCtx, ToolReplay},
     records::{Collection, FieldKind, Role, SchemaChange},
@@ -32,7 +32,15 @@ impl Module for Tables {
         Manifest::new("tables", env!("CARGO_PKG_VERSION"))
             .contract("^1.36")
             .default_enabled(false)
-            .capabilities(&[Capability::Records, Capability::Mcp])
+            .capabilities(&[Capability::Records, Capability::Mcp, Capability::Db])
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        &[Migration {
+            version: 1,
+            name: "apps",
+            sql: include_str!("../migrations/0001_apps.sql"),
+        }]
     }
 
     fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
