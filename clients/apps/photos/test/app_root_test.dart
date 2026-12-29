@@ -310,7 +310,7 @@ void main() {
 
   group('account storage is gated on the backup exclusion', () {
     const refusal =
-        "Can't keep your account private on this device right now. Try again.";
+        "Can't keep your account private on this phone right now. Try again.";
 
     /// Records every construction and builds the real sessions.
     List<Directory> spyOn() => [];
@@ -449,7 +449,7 @@ void main() {
       );
 
       expect(
-        text("Photos can't use this phone's storage. Try again."),
+        text("Stube Photos can't use this phone's storage. Try again."),
         findsOneWidget,
       );
       expect(
@@ -556,7 +556,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(
         text(
-          "Can't keep your account private on this device right now. "
+          "Can't keep your account private on this phone right now. "
           'Try again.',
         ),
         findsOneWidget,

@@ -13,7 +13,8 @@ enum PartEnd {
   /// Left out.
   skipped,
 
-  /// Not this run's work after all: left for a later run, replaced or unreadable.
+  /// Not this run's work after all: left for a later run, also after a failed attempt,
+  /// replaced or unreadable.
   left,
 
   /// Failed.
@@ -59,6 +60,22 @@ final class ItemTally {
     (_ended[localId] ??= {})[resource] = end;
     if (open.isNotEmpty) return;
     _open.remove(localId);
+    _settle(localId);
+  }
+
+  /// The failed parts were put back to be sent: their items count as open again, as the Backup
+  /// screen says, whether or not this run still gives them a turn.
+  void retried() {
+    for (final MapEntry(key: localId, value: ends) in _ended.entries) {
+      if (!ends.containsValue(PartEnd.failed)) continue;
+      final over = _closed.containsKey(localId);
+      _reopen(localId);
+      ends.updateAll((_, end) => end == PartEnd.failed ? PartEnd.left : end);
+      if (over) _settle(localId);
+    }
+  }
+
+  void _settle(String localId) {
     final worst = _ended[localId]!.values.reduce(
       (a, b) => a.index > b.index ? a : b,
     );

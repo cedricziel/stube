@@ -517,7 +517,7 @@ void main() {
         await remove(tester);
         await said(
           tester,
-          'Photos is busy with this account, so nothing was removed. Try again in a moment.',
+          'Stube Photos is busy with this account, so nothing was removed. Try again in a moment.',
         );
 
         expect(_files(stagingOf(alex)), staged);

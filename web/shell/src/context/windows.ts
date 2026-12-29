@@ -9,6 +9,7 @@ import type {
   WindowState as HandleState,
 } from "@stube/sdk";
 import { toModulePath, toQualifiedPath } from "@stube/sdk";
+import { untrack } from "svelte";
 import { createSubscriber } from "svelte/reactivity";
 import type { ManifestModule } from "../boot/types.ts";
 import type { Places } from "../desktop/places.ts";
@@ -546,8 +547,14 @@ export class Windows {
     this.#emit();
   }
 
+  /**
+   * Tells the shell's listeners. They read the windows, so without `untrack` a module's effect
+   * that sets its title would run again on every change of any window: two of them never settle.
+   */
   #emit(): void {
-    for (const cb of this.#changes) cb();
+    untrack(() => {
+      for (const cb of this.#changes) cb();
+    });
   }
 }
 

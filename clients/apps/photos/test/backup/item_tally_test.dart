@@ -44,4 +44,21 @@ void main() {
       ..close('big', 'photo', PartEnd.left);
     expect(tally.ended(PartEnd.skipped), 0);
   });
+
+  test('a_retry_makes_the_failed_open_again_and_nothing_else', () {
+    final tally = ItemTally()
+      ..open('over', 'photo')
+      ..close('over', 'photo', PartEnd.failed)
+      ..stands('half', 'paired_video', PartEnd.failed)
+      ..open('half', 'photo')
+      ..open('done', 'photo')
+      ..close('done', 'photo', PartEnd.uploaded);
+
+    tally.retried();
+
+    expect((tally.left, tally.over, tally.ended(PartEnd.failed)), (1, 2, 0));
+    // Its other half is still to be sent, so it is not done yet.
+    tally.close('half', 'photo', PartEnd.uploaded);
+    expect((tally.over, tally.ended(PartEnd.uploaded)), (3, 1));
+  });
 }

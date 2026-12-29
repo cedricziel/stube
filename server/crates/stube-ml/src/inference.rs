@@ -10,7 +10,7 @@ use axum::body::Bytes;
 use ort::session::Session;
 use ort::value::Tensor;
 use stube_ml_proto::catalog::{CatalogEntry, CropMode, ModelKey, ResizeMode, Task};
-use tokenizers::Tokenizer;
+use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
 
 use crate::batch::{BatchError, BatchQueue};
 use crate::preprocess::{
@@ -48,6 +48,8 @@ struct ImageTextModel {
     image_output: String,
     text_inputs: Vec<String>,
     text_output: String,
+    lowercase: bool,
+    attend_padding: bool,
 }
 
 /// Loaded model sessions, keyed by their complete catalog key.
@@ -579,6 +581,8 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<ImageTextModel, 
         .commit_from_file(text_path)
         .map_err(|_| InferenceError::Runtime)?;
     let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(|_| InferenceError::Tokenizer)?;
+    let context_length = entry.context_length.ok_or(InferenceError::Catalog)?;
+    let tokenizer = fixed_length(tokenizer, context_length)?;
     let text_inputs: Vec<String> = textual
         .inputs()
         .iter()
@@ -598,7 +602,6 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<ImageTextModel, 
     {
         return Err(InferenceError::Runtime);
     }
-    let context_length = entry.context_length.ok_or(InferenceError::Catalog)?;
     let resize = match entry.resize.ok_or(InferenceError::Catalog)? {
         ResizeMode::Exact => DecodeResize::Exact,
         ResizeMode::ShortestEdge => DecodeResize::ShortestEdge,
@@ -628,7 +631,63 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<ImageTextModel, 
         image_output,
         text_inputs,
         text_output,
+        lowercase: entry.lowercase,
+        attend_padding: entry.attend_padding,
     })
+}
+
+/// The tokenizer, set to return exactly `length` tokens.
+///
+/// The padding token is the one the model was trained with, so it comes from the tokenizer
+/// file: its padding section, or its `<pad>` token. Text filled with another token still gives
+/// a vector, but one that finds the wrong photos.
+fn fixed_length(mut tokenizer: Tokenizer, length: usize) -> Result<Tokenizer, InferenceError> {
+    let (pad_id, pad_token) = match tokenizer.get_padding() {
+        Some(padding) => (padding.pad_id, padding.pad_token.clone()),
+        None => (
+            tokenizer
+                .token_to_id("<pad>")
+                .ok_or(InferenceError::Padding)?,
+            "<pad>".to_owned(),
+        ),
+    };
+    tokenizer
+        .with_truncation(Some(TruncationParams {
+            max_length: length,
+            ..TruncationParams::default()
+        }))
+        .map_err(|_| InferenceError::Tokenizer)?
+        .with_padding(Some(PaddingParams {
+            strategy: PaddingStrategy::Fixed(length),
+            pad_id,
+            pad_token,
+            ..PaddingParams::default()
+        }));
+    Ok(tokenizer)
+}
+
+/// The token ids of `text` and which of them the model may look at.
+fn tokenize(
+    tokenizer: &Tokenizer,
+    text: &str,
+    lowercase: bool,
+    attend_padding: bool,
+) -> Result<(Vec<i64>, Vec<i64>), InferenceError> {
+    let lowered = lowercase.then(|| text.to_lowercase());
+    let encoding = tokenizer
+        .encode(lowered.as_deref().unwrap_or(text), true)
+        .map_err(|_| InferenceError::Tokenizer)?;
+    let ids: Vec<i64> = encoding.get_ids().iter().map(|id| i64::from(*id)).collect();
+    let mask = if attend_padding {
+        vec![1; ids.len()]
+    } else {
+        encoding
+            .get_attention_mask()
+            .iter()
+            .map(|value| i64::from(*value))
+            .collect()
+    };
+    Ok((ids, mask))
 }
 
 fn load_visual(path: &Path) -> Result<(Session, String, String), InferenceError> {
@@ -715,41 +774,22 @@ fn infer_text_batch(
     model: &ImageTextModel,
     texts: &[String],
 ) -> Vec<Result<Vec<f32>, InferenceError>> {
-    match embed_texts(model, texts) {
-        Ok(embeddings) => embeddings.into_iter().map(Ok).collect(),
-        Err(error) => (0..texts.len()).map(|_| Err(error.clone())).collect(),
-    }
+    // One run per text: the towers are quantised with one scale per run, so a text in a batch
+    // would get a vector that depends on its neighbours.
+    texts.iter().map(|text| embed_text(model, text)).collect()
 }
 
-fn embed_texts(model: &ImageTextModel, texts: &[String]) -> Result<Vec<Vec<f32>>, InferenceError> {
-    let mut ids = Vec::with_capacity(texts.len() * model.context_length);
-    let mut attention = Vec::with_capacity(texts.len() * model.context_length);
-    for text in texts {
-        let encoding = model
-            .tokenizer
-            .encode(text.as_str(), true)
-            .map_err(|_| InferenceError::Tokenizer)?;
-        let mut row: Vec<i64> = encoding
-            .get_ids()
-            .iter()
-            .take(model.context_length)
-            .map(|id| i64::from(*id))
-            .collect();
-        let mut mask: Vec<i64> = encoding
-            .get_attention_mask()
-            .iter()
-            .take(model.context_length)
-            .map(|value| i64::from(*value))
-            .collect();
-        row.resize(model.context_length, 0);
-        mask.resize(model.context_length, 0);
-        ids.extend(row);
-        attention.extend(mask);
-    }
-    let input = Tensor::from_array(([texts.len(), model.context_length], ids))
+fn embed_text(model: &ImageTextModel, text: &str) -> Result<Vec<f32>, InferenceError> {
+    let (ids, attention) = tokenize(
+        &model.tokenizer,
+        text,
+        model.lowercase,
+        model.attend_padding,
+    )?;
+    let input = Tensor::from_array(([1, model.context_length], ids))
         .map_err(|_| InferenceError::Runtime)?;
     let mut session = model.textual.lock().unwrap_or_else(PoisonError::into_inner);
-    let mask = Tensor::from_array(([texts.len(), model.context_length], attention))
+    let mask = Tensor::from_array(([1, model.context_length], attention))
         .map_err(|_| InferenceError::Runtime)?;
     let mut inputs = Vec::with_capacity(model.text_inputs.len());
     if let Some(name) = model
@@ -775,13 +815,7 @@ fn embed_texts(model: &ImageTextModel, texts: &[String]) -> Result<Vec<Vec<f32>>
         .ok_or(InferenceError::Runtime)?
         .try_extract_tensor::<f32>()
         .map_err(|_| InferenceError::Runtime)?;
-    if values.len() != texts.len() * model.dimension {
-        return Err(InferenceError::Runtime);
-    }
-    values
-        .chunks_exact(model.dimension)
-        .map(|vector| normalize(vector, model.dimension))
-        .collect()
+    normalize(values, model.dimension)
 }
 
 fn infer_image_batch(
@@ -876,6 +910,9 @@ pub enum InferenceError {
     /// Tokenizer could not encode text.
     #[error("model tokenizer failed")]
     Tokenizer,
+    /// Tokenizer file names no padding token.
+    #[error("model tokenizer names no padding token")]
+    Padding,
     /// Required model metadata is absent.
     #[error("image-text model catalog metadata is incomplete")]
     Catalog,
@@ -946,6 +983,66 @@ mod tests {
                 .unwrap()[0]
                 .is_ok()
         );
+    }
+
+    /// A word tokenizer whose start token is 0 and whose padding token is 1, as in
+    /// `clip-xlmr-b32@1`. Its file has no padding section either.
+    fn start_is_zero_tokenizer(padding_token: &str) -> Tokenizer {
+        serde_json::json!({
+            "version": "1.0",
+            "added_tokens": [],
+            "normalizer": null,
+            "pre_tokenizer": {"type": "Whitespace"},
+            "post_processor": {
+                "type": "BertProcessing", "cls": ["<s>", 0], "sep": ["</s>", 2]
+            },
+            "decoder": null,
+            "model": {
+                "type": "WordLevel",
+                "vocab": {"<s>": 0, padding_token: 1, "</s>": 2, "<unk>": 3, "ein": 4, "hund": 5},
+                "unk_token": "<unk>"
+            }
+        })
+        .to_string()
+        .parse()
+        .unwrap()
+    }
+
+    #[test]
+    fn short_text_is_filled_with_the_padding_token_of_the_tokenizer() {
+        let tokenizer = fixed_length(start_is_zero_tokenizer("<pad>"), 6).unwrap();
+
+        let (ids, mask) = tokenize(&tokenizer, "ein hund", false, false).unwrap();
+
+        assert_eq!(ids, [0, 4, 5, 2, 1, 1]);
+        assert_eq!(mask, [1, 1, 1, 1, 0, 0]);
+    }
+
+    #[test]
+    fn long_text_keeps_its_end_token() {
+        let tokenizer = fixed_length(start_is_zero_tokenizer("<pad>"), 4).unwrap();
+
+        let (ids, _) = tokenize(&tokenizer, "ein hund ein hund ein", false, false).unwrap();
+
+        assert_eq!(ids, [0, 4, 5, 2]);
+    }
+
+    #[test]
+    fn a_model_trained_on_lowercase_text_that_reads_its_padding_gets_both() {
+        let tokenizer = fixed_length(start_is_zero_tokenizer("<pad>"), 6).unwrap();
+
+        let (ids, mask) = tokenize(&tokenizer, "Ein HUND", true, true).unwrap();
+
+        assert_eq!(ids, [0, 4, 5, 2, 1, 1]);
+        assert_eq!(mask, [1; 6]);
+    }
+
+    #[test]
+    fn a_tokenizer_without_a_padding_token_is_refused() {
+        assert!(matches!(
+            fixed_length(start_is_zero_tokenizer("filler"), 6),
+            Err(InferenceError::Padding)
+        ));
     }
 
     #[test]

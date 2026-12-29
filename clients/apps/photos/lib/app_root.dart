@@ -1920,8 +1920,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _tellShare(switch (outcome) {
         ImportRecoveryOutcome.cleared => 'Unfinished imports removed.',
         ImportRecoveryOutcome.notNeeded => 'There was nothing to remove.',
-        ImportRecoveryOutcome.inUse => 'Photos is busy with this account, so nothing was removed. Try again in a moment.',
-        ImportRecoveryOutcome.cannotCheck => 'Photos could not check this account, so nothing was removed. Try again later.',
+        ImportRecoveryOutcome.inUse => 'Stube Photos is busy with this account, so nothing was removed. Try again in a moment.',
+        ImportRecoveryOutcome.cannotCheck => 'Stube Photos could not check this account, so nothing was removed. Try again later.',
         ImportRecoveryOutcome.changed =>
           'Something changed for this account, so nothing was removed.',
         ImportRecoveryOutcome.failed =>
@@ -2068,7 +2068,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     } on Object {
       _show(
         turn,
-        const _TryAgain("Photos can't use this phone's storage. Try again."),
+        _TryAgain(
+          "Stube Photos can't use this ${deviceWord()}'s storage. Try again.",
+        ),
       );
       return;
     }
@@ -2080,8 +2082,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     } on Object {
       _show(
         turn,
-        const _TryAgain(
-          "Couldn't read your saved sign-in from this phone. Try again.",
+        _TryAgain(
+          "Couldn't read your saved sign-in from this ${deviceWord()}. Try again.",
         ),
       );
       return;
@@ -2285,7 +2287,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       barrierDismissible: false,
       builder: (context) => ServerSwitchDialog(
         proposal: proposal,
-        enteredLabel: 'Saved on this phone:',
+        enteredLabel: 'Saved on this ${deviceWord()}:',
         advertisedLabel: 'The server claims it is now at:',
         keepLabel: 'Keep $old',
         claim:
@@ -2374,7 +2376,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// The server answered but this phone could not keep it: asking again can fix it, and so can
   /// another address.
   static _TryAgain _notSaved(Uri name, Server server) => _TryAgain(
-    "Couldn't save $name on this phone. Try again.",
+    "Couldn't save $name on this ${deviceWord()}. Try again.",
     refresh: server,
   );
 
@@ -2499,7 +2501,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                     _serverOf(record, registry),
                     'You were signed out. Sign in again.',
                   ) ??
-                  const _Connect(_serverUnknown))
+                  _Connect(_serverUnknown))
               .withOpenable(open);
         }
       }
@@ -2535,8 +2537,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           'Another task is using your saved accounts. Try again in a moment.',
         );
       case RestoreStorage.unreadable:
-        return const _TryAgain(
-          "Couldn't read your saved accounts from this phone. Try again.",
+        return _TryAgain(
+          "Couldn't read your saved accounts from this ${deviceWord()}. Try again.",
         );
       case RestoreStorage.ok:
         break;
@@ -2551,19 +2553,19 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ]) ??
         _firstOf(<_Page?>[
           for (final entry in result.unavailable) _other(entry, registry),
-          for (final _ in result.signedOut) const _Connect(_serverUnknown),
+          for (final _ in result.signedOut) _Connect(_serverUnknown),
         ]) ??
         (result.unreadableEntries > 0
-            ? const _Connect(
-                "Some saved account data on this phone couldn't be read.",
+            ? _Connect(
+                "Some saved account data on this ${deviceWord()} couldn't be read.",
               )
             : registry.servers.isEmpty && !_followsStored
             ? const _Connect.firstLaunch()
             : const _Connect());
   }
 
-  static const _serverUnknown =
-      "This account's server isn't saved on this phone. "
+  static String get _serverUnknown =>
+      "This account's server isn't saved on this ${deviceWord()}. "
       'Enter its address to sign in again.';
   static const _setupChanged =
       "This server's sign-in setup is not the one you signed in to, so "
@@ -2611,32 +2613,30 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final server = _serverOf(entry.record, registry);
     switch (entry.reason) {
       case UnavailableReason.serverNotConfigured:
-        return server == null
-            ? const _Connect(_serverUnknown)
-            : _unchecked(server);
+        return server == null ? _Connect(_serverUnknown) : _unchecked(server);
       case UnavailableReason.recordInvalid:
-        return const _Connect(
-          "A saved account on this phone can't be used. "
+        return _Connect(
+          "A saved account on this ${deviceWord()} can't be used. "
           'Enter your server address to sign in again.',
         );
       case UnavailableReason.issuerMismatch:
       case UnavailableReason.endpointMismatch:
         return const _Connect(_setupChanged);
       case UnavailableReason.pendingAdopt:
-        return const _Connect(
+        return _Connect(
           "Your last sign-in didn't finish, and its server isn't saved on "
-          'this phone. Enter its address to sign in again.',
+          'this ${deviceWord()}. Enter its address to sign in again.',
         );
       case UnavailableReason.accountLocked:
         return const _TryAgain(_accountInUse);
       case UnavailableReason.lockUnavailable:
       case UnavailableReason.keystoreUnavailable:
-        return const _TryAgain(
-          "Couldn't read your saved sign-in from this phone. Try again.",
+        return _TryAgain(
+          "Couldn't read your saved sign-in from this ${deviceWord()}. Try again.",
         );
       case UnavailableReason.storageUnavailable:
-        return const _TryAgain(
-          "Couldn't read your saved accounts from this phone. Try again.",
+        return _TryAgain(
+          "Couldn't read your saved accounts from this ${deviceWord()}. Try again.",
         );
     }
   }
@@ -4044,7 +4044,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               session,
               notice: switch (outcome.reason) {
                 SignOutBlock.accountLocked => 'This account is busy. It is still signed in; try signing out again.',
-                SignOutBlock.lockUnavailable => "Photos couldn't verify this account's sign-out state. It is still signed in; try again.",
+                SignOutBlock.lockUnavailable => "Stube Photos couldn't verify this account's sign-out state. It is still signed in; try again.",
               },
             ),
           );
@@ -4065,7 +4065,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               turn,
               _signedIn(
                 session,
-                notice: "This account is still signed in. Photos couldn't safely remove its sign-out token; try again.",
+                notice: 'This account is still signed in. Stube Photos couldn’t safely remove the saved sign-in; try again.',
               ),
             );
           }
@@ -4195,7 +4195,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         turn,
         _SignIn(
           page.server,
-          "Couldn't save your choice on this phone. Try again.",
+          "Couldn't save your choice on this ${deviceWord()}. Try again.",
           page.openable,
           page.pending,
         ),
@@ -4364,9 +4364,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _keepSchedule(page);
     _backUpAfterFirstFrame(page);
     return switch (page) {
-      _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
+      _Opening() => const Scaffold(
+        body: StubeLoading(label: 'Opening Stube Photos'),
+      ),
       _NotPrivate() => _Message(
-        message: "Can't keep your account private on this device right now. Try again.",
+        message:
+            "Can't keep your account private on this ${deviceWord()} right now. Try again.",
         onRetry: () => _start(retryGrant: true),
       ),
       _TryAgain(:final message, :final refresh, :final canRetry) => _Message(

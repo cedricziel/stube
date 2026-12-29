@@ -54,6 +54,18 @@ describe("createApiClient", () => {
     expect(sent).toEqual([]);
   });
 
+  it("keeps_a_global_id_readable_in_a_path", async () => {
+    const { client, sent } = clientOf(
+      () => new Response(null, { status: 204 }),
+    );
+    await client.DELETE("/api/v1/household/join-rules/{id}", {
+      params: { path: { id: "stube:core:rule:1" } },
+    });
+    expect(sent.map((request) => request.path)).toEqual([
+      "/api/v1/household/join-rules/stube:core:rule:1",
+    ]);
+  });
+
   it("validation_problem_becomes_problem_error_with_pointer", async () => {
     const { client } = clientOf(
       problem(422, {

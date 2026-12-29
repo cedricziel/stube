@@ -445,6 +445,15 @@ Every number backup shows or reports SHALL count one photo or video of the libra
 - **THEN** the run counts that item as failed, not as done
 - **AND** until then the lock screen and the notification count it among the items left, as it still has a part to send
 
+#### Scenario: An attempt that is tried again
+- **WHEN** an item's first or second attempt fails in a run
+- **THEN** the run does not count it as failed, on its screen, the lock screen or the notification, as the card says it waits
+- **AND** it says failed only after the last attempt, when the item waits for the person
+
+#### Scenario: Retry while a run goes
+- **WHEN** the person retries failed items while a run goes
+- **THEN** that run no longer counts them as failed
+
 #### Scenario: Videos off
 
 - **WHEN** videos are off and the card says photos or items are backed up, also for selected albums or from a start date
@@ -704,6 +713,30 @@ Saving a new choice, or turning backup off, SHALL apply to work under way: a run
 
 - **WHEN** an iPhone holds chunks of items that are now outside the choice, or backup is turned off
 - **THEN** those transfers are cancelled and their chunk files removed, and the next launch does not record or send them
+
+### Requirement: One item never holds up the backup or waits without a reason
+
+An item whose original the phone does not hand out SHALL be skipped, SHALL be named on the Backup screen with the reason and what to do, and SHALL be tried again by the next run. A read that reports nothing for 2 minutes, or 15 for a video, SHALL be given up in this way, for the person's own library as for shared albums. The other items SHALL be backed up and put into their albums in the same run.
+
+#### Scenario: A video iCloud does not deliver
+
+- **WHEN** reading one video of the person's own library never ends
+- **THEN** the run gives it up, backs up everything else, fills the albums, and the row says that it could not be read from this iPhone or iCloud, to open it once in Photos and to press "Back up now"
+
+#### Scenario: The phone lists an item and says nothing more about it
+
+- **WHEN** a listed item has no name or no resource when its turn comes
+- **THEN** it waits with that same reason, and the run does not end as if everything were backed up
+
+#### Scenario: An item gone before it was sent
+
+- **WHEN** a waiting item that was never sent is no longer in the library, the app has full access and the whole listing was read
+- **THEN** the next run removes it from what waits, and one that appears again is backed up as new
+
+#### Scenario: The library was not read as a whole
+
+- **WHEN** access is limited, a shared album could not be listed, videos are left out and the item is a video, the item is from before the start day, or a continued backup is not finished yet
+- **THEN** the item keeps waiting
 
 ### Requirement: Backup settings can be changed and backup turned off
 

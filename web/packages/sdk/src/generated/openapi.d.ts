@@ -4877,6 +4877,7 @@ export interface components {
             instance_admin: boolean;
             /** @description A language tag, such as `de`; `null` for each device's own */
             language: string | null;
+            password_sign_in?: boolean;
             username: string;
         };
         MeChange: {

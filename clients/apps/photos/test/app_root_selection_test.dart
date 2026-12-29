@@ -399,7 +399,7 @@ void main() {
 
       expect(
         text(
-          "Can't keep your account private on this device right now. Try again.",
+          "Can't keep your account private on this phone right now. Try again.",
         ),
         findsOneWidget,
       );

@@ -9,8 +9,10 @@ on:
     branches: [main]
 
 # Queued, not cancelled: a cancelled run would leave pushed digests untagged.
+# Only one run can wait, so a run that builds nothing stays out of the queue. Otherwise every
+# cancelled CI run on main would replace the waiting build of a commit that passed.
 concurrency:
-  group: edge
+  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && 'edge' || format('edge-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions:

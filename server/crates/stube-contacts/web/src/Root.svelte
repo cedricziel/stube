@@ -462,7 +462,9 @@
       ? "Everyone in your household except guests sees these contacts."
       : visible.length === 1
         ? "Only you see these contacts in Stube."
-        : "Only you see the contacts marked Private. Everyone in your household except guests sees the others.",
+        : beside
+          ? "Only you see the contacts marked Private. Everyone in your household except guests sees the others."
+          : "Only you see contacts marked Private.",
   );
 
   /** Settings owns app passwords, so this window never handles one. */
@@ -765,7 +767,12 @@
     flex-direction: column;
     gap: var(--space-3);
   }
+  /* Large text needs more room than a phone has above the list. */
+  .people {
+    overflow: hidden auto;
+  }
   .person {
+    container: person / inline-size;
     overflow: auto;
     /* Keeps the field with the focus above the buttons of the form. */
     scroll-padding-block-end: 5rem;
@@ -785,6 +792,7 @@
   }
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
   }

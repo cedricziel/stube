@@ -5,6 +5,9 @@
   import Loaded from "../Loaded.svelte";
   import type { SessionItem } from "./api.ts";
   import type { SettingsContext } from "./appearance.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: SettingsContext } = $props();
 
@@ -29,9 +32,9 @@
     return [
       session.household,
       session.ip,
-      `signed in ${dateTime(ctx.session, session.created_at)}`,
+      t.sessions.signedIn(dateTime(ctx.session, session.created_at)),
       session.last_used_at &&
-        `last used ${dateTime(ctx.session, session.last_used_at)}`,
+        t.sessions.lastUsed(dateTime(ctx.session, session.last_used_at)),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -49,7 +52,7 @@
         { signal: ctx.signal },
       );
       sessions = sessions.filter((s) => s.id !== session.id);
-      ctx.toast(`${session.client} was signed out.`);
+      ctx.toast(t.sessions.signedOut(session.client));
     } catch (error) {
       failure = asProblem(error).title;
     } finally {
@@ -80,7 +83,7 @@
         await ctx.account?.signOut();
         return;
       }
-      ctx.toast("Your other devices were signed out.");
+      ctx.toast(t.sessions.othersSignedOut);
       sessions = sessions.filter((s) => s.current);
     } catch (error) {
       refusal = asProblem(error).title;
@@ -90,8 +93,8 @@
   }
 </script>
 
-<h2 class="type-title">Sessions and devices</h2>
-<p class="intro type-body">Where you are signed in right now.</p>
+<h2 class="type-title">{t.settings.sections.sessions}</h2>
+<p class="intro type-body">{t.sessions.intro}</p>
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
@@ -102,7 +105,7 @@
         <div class="text">
           <span class="type-body-strong">{session.client}</span>
           {#if session.current}
-            <span class="badge type-label">This device</span>
+            <span class="badge type-label">{t.sessions.thisDevice}</span>
           {/if}
           <span class="type-meta muted">
             {details(session)}
@@ -111,12 +114,12 @@
         {#if !session.current}
           <Button
             loading={ending.has(session.id)}
-            aria-label="Sign out {session.client}"
+            aria-label={t.sessions.signOutOf(session.client)}
             onclick={() => {
               selected = session;
             }}
           >
-            Sign out
+            {t.sessions.signOut}
           </Button>
         {/if}
       </li>
@@ -124,11 +127,10 @@
   </ul>
   <div class="card">
     <p class="type-body">
-      Sign out your other devices at once. You choose whether this one stays
-      signed in.
+      {t.sessions.everywhereAdvice}
     </p>
     <div>
-      <Button onclick={ask}>Sign out everywhere</Button>
+      <Button onclick={ask}>{t.sessions.everywhere}</Button>
     </div>
   </div>
 </Loaded>
@@ -137,7 +139,7 @@
   {@const session = selected}
   <Dialog
     open
-    title={`Sign out ${session.client}?`}
+    title={t.sessions.signOutQuestion(session.client)}
     description={details(session)}
     onclose={() => {
       selected = null;
@@ -149,10 +151,10 @@
           selected = null;
         }}
       >
-        Cancel
+        {t.common.cancel}
       </Button>
       <Button variant="danger" onclick={() => void end(session)}>
-        Sign out
+        {t.sessions.signOut}
       </Button>
     {/snippet}
   </Dialog>
@@ -160,14 +162,14 @@
 
 <Dialog
   bind:open={asking}
-  title="Sign out everywhere?"
-  description="Browsers, apps, phone backup and connected assistants have to sign in again."
+  title={t.sessions.everywhereQuestion}
+  description={t.sessions.everywhereEffect}
 >
   <div class="choices">
-    <Checkbox label="Keep this device signed in" bind:checked={keepCurrent} />
+    <Checkbox label={t.sessions.keepThis} bind:checked={keepCurrent} />
     <Checkbox
-      label="Also revoke app passwords and access tokens"
-      description="Otherwise they keep working."
+      label={t.sessions.revokeToo}
+      description={t.sessions.revokeTooAdvice}
       bind:checked={revokeCredentials}
     />
     {#if refusal}
@@ -180,10 +182,10 @@
         asking = false;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button variant="danger" loading={busy} onclick={() => void endAll()}>
-      Sign out
+      {t.sessions.signOut}
     </Button>
   {/snippet}
 </Dialog>

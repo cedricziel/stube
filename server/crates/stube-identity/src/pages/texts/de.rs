@@ -93,7 +93,7 @@ pub(super) const DE: Texts = Texts {
         your_name: "Dein Name",
         with_passkey: "Passkey erstellen und beitreten",
         or_password: "Oder mit Passwort",
-        add_key: "Füge diesen Schlüssel in deiner Authenticator-App hinzu. Gib dann den Code ein, den sie zeigt.",
+        add_key: "Öffne deine Authenticator-App und scanne den QR-Code oder gib den Schlüssel von Hand ein. Gib dann die 6-stellige Zahl ein, die die App zeigt.",
         key: "Schlüssel",
         open_authenticator: "In der Authenticator-App öffnen",
         qr_name: "QR-Code für deine Authenticator-App",

@@ -370,6 +370,29 @@ test("a failed load behind the form keeps it", async () => {
   expect(denied.view.queryByRole("form")).toBeNull();
 });
 
+test("cancel_asks_when_something_was_typed", async () => {
+  const { fake, view, press, type, value } = await open("new");
+  await type("First name", "Cy");
+  await press("Cancel");
+  await view.findByRole("dialog", { name: "Discard what you entered?" });
+  await press("Keep editing");
+  expect(value("First name")).toBe("Cy");
+  await press("Cancel");
+  await press("Discard");
+  await waitFor(() => {
+    expect(view.queryByRole("form")).toBeNull();
+  });
+  expect(fake.ctx.route.path).toBe("/");
+  expect(fake.sent("POST")).toEqual([]);
+
+  await press("New contact");
+  await press("Cancel");
+  await waitFor(() => {
+    expect(view.queryByRole("form")).toBeNull();
+  });
+  expect(view.queryByRole("dialog")).toBeNull();
+});
+
 test("a new contact is no contact of the list", async () => {
   const { view, press, choose } = await open("edit", 900);
   const chosen = () =>

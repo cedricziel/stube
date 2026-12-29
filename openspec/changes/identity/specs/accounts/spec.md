@@ -13,7 +13,7 @@ The system SHALL model each person as one instance-wide account with a global ID
 #### Scenario: Read own account
 
 - **WHEN** an authenticated account calls `GET /api/v1/me`
-- **THEN** the response is 200 with its global ID, username, display name, email, email_verified and instance_admin flag
+- **THEN** the response is 200 with its global ID, username, display name, email, email_verified, instance_admin flag and `password_sign_in`, which says whether a password signs this account in
 
 #### Scenario: Unauthenticated read
 

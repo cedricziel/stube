@@ -136,7 +136,7 @@
     <div class="seen">
       <p><b>{names[book.kind]}.</b> {audience[book.kind]}</p>
       {#if action}
-        <Button size="sm" onclick={action.onselect}>{action.label}</Button>
+        <Button onclick={action.onselect}>{action.label}</Button>
       {/if}
     </div>
   {/if}
@@ -314,6 +314,7 @@
     background: var(--surface-raised);
   }
   dl > div {
+    position: relative;
     display: grid;
     gap: var(--space-1);
     padding: var(--space-3) var(--space-4);
@@ -332,6 +333,12 @@
   }
   a {
     color: var(--accent-ink);
+  }
+  /* The whole row calls or writes, not only the digits. */
+  a::after {
+    position: absolute;
+    inset: 0;
+    content: "";
   }
   a:focus-visible {
     outline: none;

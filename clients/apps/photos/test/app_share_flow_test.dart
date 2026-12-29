@@ -1158,9 +1158,9 @@ void main() {
 
   group('another engine of the app owns the account', () {
     const waiting =
-        'Photos is busy with this account. The shared items are waiting.';
+        'Stube Photos is busy with this account. The shared items are waiting.';
     const gaveUp =
-        'Photos is still busy with this account. Nothing was sent. Share the '
+        'Stube Photos is still busy with this account. Nothing was sent. Share the '
         'items again in a moment.';
     late OtherEngine other;
 

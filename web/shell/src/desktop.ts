@@ -4,23 +4,38 @@
  */
 import { CONTRACT_VERSION } from "@stube/sdk";
 import shared from "@stube/sdk/shared-specifiers.json";
+import { loadUiTexts } from "@stube/ui";
 import { mount, unmount } from "svelte";
 import App from "./App.svelte";
 import type { Booted } from "./boot/boot.ts";
+import { inLanguage } from "./boot/names.ts";
 import type { ShellTheme } from "./context/services.ts";
+import { deviceLocale, localeFor } from "./context/locale.ts";
 import { createShell } from "./context/shell.ts";
 import { COMPACT_AREA, COMPACT_MEDIA } from "./desktop/compact.ts";
 import { ManifestWatch } from "./desktop/updates.ts";
 import { uuidv7 } from "./context/uuid.ts";
 import { initialArea } from "./wm/index.ts";
 import { importModule } from "./system.ts";
+import { loadTexts } from "./texts/index.ts";
 
 export async function startDesktop(
   target: HTMLElement,
-  booted: Booted,
+  { session, manifest }: Booted,
   theme: ShellTheme,
   signal: AbortSignal,
 ): Promise<void> {
+  const device = deviceLocale(navigator.languages);
+  const locale = localeFor(session.language, device);
+  const [language, uiTexts] = await Promise.all([
+    loadTexts(locale),
+    loadUiTexts(locale),
+  ]);
+  document.documentElement.lang = language;
+  const booted = {
+    session,
+    manifest: language === "en" ? manifest : inLanguage(manifest, locale),
+  };
   const shell = createShell(booted, {
     origin: location.origin,
     fetch: (input, init) => fetch(input, init),
@@ -48,7 +63,7 @@ export async function startDesktop(
     area: window.matchMedia(COMPACT_MEDIA).matches
       ? COMPACT_AREA
       : initialArea({ width: innerWidth, height: innerHeight }),
-    locale: navigator.language,
+    locale: device,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     document,
   });
@@ -70,7 +85,7 @@ export async function startDesktop(
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   const view = mount(App, {
     target,
-    props: { booted, shell, desktop, loaderOptions, apple },
+    props: { booted, shell, desktop, loaderOptions, uiTexts, apple },
   });
   signal.addEventListener(
     "abort",

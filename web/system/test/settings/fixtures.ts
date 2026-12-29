@@ -19,6 +19,7 @@ export const me = {
   email_verified: true,
   instance_admin: false,
   language: null,
+  password_sign_in: false,
 };
 
 /** Mounts Settings into a fresh element attached to the document. */

@@ -344,7 +344,10 @@ final class ForegroundRun {
       final steps = lockSteps;
       // A refusal before any work leaves no run row, and no trace of this run.
       if (steps?.before case final before?) await before();
-      final result = await session.start();
+      final retries = backupRetries.listen((id) {
+        if (id == deviceId) session.retried();
+      });
+      final result = await session.start().whenComplete(retries.cancel);
       if (result is RunEnded && steps?.after != null) {
         await steps!.after!(
           result,
@@ -624,6 +627,11 @@ final class _Session {
       storageFull: reason == 'storage-full' ? _storage : null,
       retryNotBefore: retryNotBefore,
     );
+  }
+
+  void retried() {
+    _tally.retried();
+    _emit();
   }
 
   void _fail(Object error, StackTrace stack) {
@@ -985,6 +993,11 @@ final class _Session {
         freeBytes: run.freeBytes,
         cancel: _halt.future,
         continued: _continued,
+        covers: (row) =>
+            !sharedUnlisted &&
+            (_withVideos ||
+                (row.resource != 'video' && row.resource != 'paired_video')) &&
+            isOnOrAfter(run.since, row.takenAt ?? row.modifiedAt),
         sharedStillThere: shared == null
             ? null
             : () => assetsStillShared(run.source, shared),
@@ -1010,6 +1023,7 @@ final class _Session {
           _already = already;
           _emit();
         },
+        onFailed: (key) => _pass(key, PartEnd.failed),
         onUploading: (key) async {
           final row = await run.ledger.asset(key);
           if (row != null) {
@@ -1618,9 +1632,13 @@ final class _Session {
           _stopWith('access-denied');
         case ItemPaused(:final reason):
           _stopWith(reason);
-        case ItemFailed():
+        case ItemFailed(:final row):
           _failed++;
-          _endTurn(item, PartEnd.failed);
+          // Until its last attempt it is tried again by itself, and waits as on the screen.
+          _endTurn(
+            item,
+            row.status == 'failed' ? PartEnd.failed : PartEnd.left,
+          );
         case ItemRestage() || ItemStale() || ItemNotReady():
           // Not this run's work any more (replaced, released, not there).
           _unplan(item);

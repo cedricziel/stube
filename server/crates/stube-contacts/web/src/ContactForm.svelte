@@ -398,6 +398,40 @@
     error={problems[field]}
   />
 {/snippet}
+{#snippet picture()}
+  <section class="photo" aria-label="Photo">
+    <Avatar name={card?.contact.name ?? ""} {photo} large />
+    <div class="choice">
+      <input
+        bind:this={picker}
+        type="file"
+        accept="image/*"
+        aria-label="Photo file"
+        hidden
+        onchange={choose}
+      />
+      <Button
+        disabled={locked}
+        loading={scaling}
+        onclick={() => picker?.click()}
+      >
+        {photo ? "Change photo" : "Choose photo"}
+      </Button>
+      {#if photo}
+        <Button
+          variant="quiet"
+          disabled={locked || scaling}
+          onclick={removePhoto}
+        >
+          Remove photo
+        </Button>
+      {/if}
+      {#if problems["photo"]}
+        <p class="failed" role="alert">{problems["photo"]}</p>
+      {/if}
+    </div>
+  </section>
+{/snippet}
 {#snippet entered(words: [string, string][])}
   {#if words.length}
     <p>You had entered:</p>
@@ -455,38 +489,11 @@
           bind:value={chosen}
         />
       {/if}
-      <section class="photo" aria-label="Photo">
-        <Avatar name={card?.contact.name ?? ""} {photo} large />
-        <div class="choice">
-          <input
-            bind:this={picker}
-            type="file"
-            accept="image/*"
-            aria-label="Photo file"
-            hidden
-            onchange={choose}
-          />
-          <Button
-            disabled={locked}
-            loading={scaling}
-            onclick={() => picker?.click()}
-          >
-            {photo ? "Change photo" : "Choose photo"}
-          </Button>
-          {#if photo}
-            <Button
-              variant="quiet"
-              disabled={locked || scaling}
-              onclick={removePhoto}
-            >
-              Remove photo
-            </Button>
-          {/if}
-          {#if problems["photo"]}
-            <p class="failed" role="alert">{problems["photo"]}</p>
-          {/if}
-        </div>
-      </section>
+      <p class="hint">
+        <b>{names[kind]}.</b>
+        {audience[kind]}
+      </p>
+      {#if card}{@render picture()}{/if}
       <section aria-label="Name">
         <h3>Name</h3>
         <div class="pair">
@@ -547,6 +554,8 @@
           </span>
         {/if}
       </section>
+      <!-- The name of a new contact is in reach without scrolling. -->
+      {#if !card}{@render picture()}{/if}
       <Rows
         title="Phone"
         one="Number"
@@ -717,18 +726,13 @@
     {/if}
     <Button
       disabled={sending}
-      onclick={() => {
-        done(gone ? "gone" : "closed");
+      onclick={async () => {
+        if (gone) done("gone");
+        else if (await mayLeave()) done("closed");
       }}
     >
       {gone || (unconfirmed && !sending) ? "Close" : "Cancel"}
     </Button>
-    {#if !gone}
-      <p class="hint audience">
-        <b>{names[kind]}.</b>
-        {audience[kind]}
-      </p>
-    {/if}
   </div>
 </form>
 {#if leaving}
@@ -805,6 +809,12 @@
     align-items: center;
     gap: var(--space-4);
   }
+  @container person (inline-size < 560px) {
+    .photo {
+      --avatar: var(--space-12);
+      --avatar-font: var(--type-title);
+    }
+  }
   .choice {
     display: flex;
     flex-wrap: wrap;
@@ -821,7 +831,7 @@
   }
   .date {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(5.5rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(5.8em, 100%), 1fr));
     align-items: start;
     gap: var(--space-3);
   }
@@ -859,9 +869,6 @@
   }
   .failed {
     color: var(--danger);
-  }
-  .audience {
-    flex: 1 1 9rem;
   }
   .actions {
     display: flex;

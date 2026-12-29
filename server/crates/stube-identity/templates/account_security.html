@@ -40,7 +40,7 @@
 <h2 id="password-heading">{% if has_password %}Change password{% else %}Password and authenticator{% endif %}</h2>
 <p>A password always comes with an authenticator app.</p>
 {% if !restricted %}<a class="button" href="/app/system:settings/security">{% if has_password %}Change password{% else %}Set up a password{% endif %} in Settings</a>
-{% elif let Some(key) = authenticator %}<p>Add this key to your authenticator app, then enter the code it shows.</p>
+{% elif let Some(key) = authenticator %}<p>Open your authenticator app and scan the QR code, or add the key by hand. Then enter the 6-digit number the app shows.</p>
 <div class="authenticator">
 <div class="qr" role="img" aria-label="QR code for your authenticator app">{{ key.qr|safe }}</div>
 <p class="open-app"><a href="{{ key.uri }}">Open in authenticator app</a></p>

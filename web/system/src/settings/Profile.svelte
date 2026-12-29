@@ -4,6 +4,9 @@
   import { asProblem, call, formMessage } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { Me } from "./api.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -51,7 +54,7 @@
         signal: ctx.signal,
       });
       show(reply.data, reply.etag);
-      ctx.toast("Profile saved.");
+      ctx.toast(t.profile.saved);
     } catch (error) {
       problem = asProblem(error);
       // Changed elsewhere: take the new version, keep the edits, and let the person save again.
@@ -63,20 +66,20 @@
   }
 </script>
 
-<h2 class="type-title">Profile</h2>
-<p class="intro type-body">How your household sees you.</p>
+<h2 class="type-title">{t.settings.sections.profile}</h2>
+<p class="intro type-body">{t.profile.intro}</p>
 <Loaded {load}>
   {#snippet children(me: Me)}
     <form class="form card" onsubmit={save}>
       <TextField
-        label="Display name"
+        label={t.profile.displayName}
         bind:value={displayName}
         pointer="/display_name"
         {problem}
         required
       />
       <TextField
-        label="Username"
+        label={t.profile.username}
         bind:value={username}
         pointer="/username"
         {problem}
@@ -84,19 +87,21 @@
         autocomplete="username"
       />
       <TextField
-        label="Email"
+        label={t.profile.email}
         type="email"
         value={me.email ?? ""}
         readonly
         description={me.email_verified
-          ? "Verified."
-          : "Not verified. Your household admin can change it."}
+          ? t.profile.verified
+          : t.profile.unverified}
       />
       {#if general}
         <p class="error" role="alert">{general}</p>
       {/if}
       <div>
-        <Button type="submit" variant="primary" loading={saving}>Save</Button>
+        <Button type="submit" variant="primary" loading={saving}>
+          {t.common.save}
+        </Button>
       </div>
     </form>
   {/snippet}

@@ -3570,6 +3570,82 @@ void main() {
       },
     );
 
+    test('a_first_failed_attempt_waits_in_progress_as_on_the_card', () async {
+      library.assetList = [photo(1)];
+      server.intercept = (r) =>
+          r.method == 'PATCH' && r.headers['upload-complete'] == '?1'
+          ? http.StreamedResponse(
+              Stream.value(
+                utf8.encode(
+                  jsonEncode({
+                    'upload_id': r.path.split('/').last,
+                    'blake3': 'ff' * 32,
+                    'sha256': 'aa' * 32,
+                    'size': 10,
+                    'media_type': null,
+                    'claim_expires_at': '2031-01-01T00:00:00Z',
+                  }),
+                ),
+              ),
+              201,
+              headers: {
+                'content-type': 'application/json',
+                'location': r.path,
+                'upload-offset': '10',
+                'upload-complete': '?1',
+              },
+            )
+          : null;
+
+      final ended = await runOnce(with_: watched());
+
+      final row = await ledger.asset(key('p1'));
+      expect((ended.failed, row!.status, row.attempts), (1, 'pending', 1));
+      final last = events.last;
+      expect((last.itemsFailed, last.itemsDone, last.itemsOver), (0, 0, 1));
+      expect(events.map((e) => e.itemsFailed), everyElement(0));
+    });
+
+    test('a_read_that_fails_for_the_last_time_is_failed_in_progress', () async {
+      library
+        ..assetList = [photo(1)]
+        ..failOpen.add('p1');
+      await ledger.recordScan('dev-1', [
+        ScannedResource(
+          localId: 'p1',
+          resource: 'photo',
+          modifiedAt: library.assetList.single.modifiedAt,
+          takenAt: library.assetList.single.takenAt,
+        ),
+      ]);
+      for (var i = 1; i < BackupLedger.maxAttempts; i++) {
+        await ledger.markHashing(key('p1'));
+        await ledger.recordFailure(key('p1'), problem: 'read-failed');
+      }
+
+      await runOnce(with_: watched());
+
+      expect((await ledger.asset(key('p1')))!.status, 'failed');
+      expect((events.last.itemsFailed, events.last.itemsOver), (1, 1));
+    });
+
+    test('a_retry_during_a_run_takes_the_item_out_of_the_failed', () async {
+      library.assetList = [photo(2, paired: 'IMG_2.MOV'), photo(1)];
+      await failedEarlier(2, 'paired_video');
+      final before = <int>[];
+      linker.hold = (request) async {
+        if (before.isNotEmpty) return;
+        before.add(events.last.itemsFailed);
+        await ledger.retryFailed('dev-1', includeVideos: true);
+      };
+
+      await runOnce(with_: watched());
+
+      final last = events.last;
+      expect(last.itemsFailed, 0);
+      expect((last.itemsOver, last.itemsLeft), (2, 0));
+    });
+
     test('every_place_says_the_same_number_of_one_state', () async {
       // p3 is a Live Photo whose video failed before, p2 a Live Photo and p1 a still.
       library.assetList = [
@@ -3977,7 +4053,9 @@ void main() {
         // The read of what stands against an item: the statuses, and in no order.
         gate.failSelect = (sql) {
           final it =
-              sql.contains('"status" IN (?, ?)') && !sql.contains('ORDER BY');
+              sql.contains('"status" IN (?, ?)') &&
+              !sql.contains('ORDER BY') &&
+              !sql.contains('"upload_url" IS NULL');
           if (it) failed++;
           return it;
         };

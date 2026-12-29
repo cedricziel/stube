@@ -185,6 +185,13 @@ pub struct CatalogEntry {
     /// RGB standard deviations for image-text models.
     #[serde(default)]
     pub std: Option<[f32; 3]>,
+    /// Whether an image-text model was trained on lowercase text only.
+    #[serde(default)]
+    pub lowercase: bool,
+    /// Whether the text tower of an image-text model reads its padding tokens, because it was
+    /// trained without an attention mask.
+    #[serde(default)]
+    pub attend_padding: bool,
     /// Its SPDX licence.
     pub licence: String,
     /// Rough resident memory when loaded.
@@ -293,6 +300,8 @@ impl Catalog {
                         || model.crop.is_some()
                         || model.mean.is_some()
                         || model.std.is_some()
+                        || model.lowercase
+                        || model.attend_padding
                     {
                         errors.push(format!(
                             "{key}: face models cannot have image-text metadata"
@@ -421,6 +430,8 @@ mod tests {
             crop: (task == Task::ImageText).then_some(CropMode::None),
             mean: (task == Task::ImageText).then_some([0.5; 3]),
             std: (task == Task::ImageText).then_some([0.5; 3]),
+            lowercase: false,
+            attend_padding: false,
             licence: licence.to_owned(),
             memory_estimate_mib: 1,
             profiles: vec!["default".to_owned()],
@@ -461,6 +472,25 @@ mod tests {
                 .profile("default")
                 .iter()
                 .any(|model| model.key.id() == "clip-xlmr-b32")
+        );
+    }
+
+    #[test]
+    fn a_face_model_cannot_state_how_text_is_prepared() {
+        let mut face = entry(
+            Task::Face,
+            "MIT",
+            "https://github.com/cedricziel/stube/releases/download/models-2027.1/a.onnx",
+        );
+        face.lowercase = true;
+
+        let found = errors(vec![face]);
+
+        assert!(
+            found
+                .iter()
+                .any(|error| error.contains("image-text metadata")),
+            "{found:?}"
         );
     }
 

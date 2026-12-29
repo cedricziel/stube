@@ -152,9 +152,9 @@ void main() {
       await mount(tester, make('a', shares));
 
       final opened = find.text(
-        'If you leave Photos, this continues when you open it again.',
+        'If you leave Stube Photos, this continues when you open it again.',
       );
-      final leaves = find.text('This goes on when you leave Photos.');
+      final leaves = find.text('This goes on when you leave Stube Photos.');
       // Android goes on with a share by itself, a waiting one too; an iPhone when it is opened.
       final android = defaultTargetPlatform == TargetPlatform.android;
       for (final id in ['going', 'wifi']) {

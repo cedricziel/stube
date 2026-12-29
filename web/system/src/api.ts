@@ -4,6 +4,7 @@
  */
 import { type ApiAccess, type ModuleContext, ProblemError } from "@stube/sdk";
 import { onDestroy } from "svelte";
+import { texts } from "./texts/index.ts";
 
 export interface CallOptions {
   /** Sent as JSON. */
@@ -48,7 +49,7 @@ export async function call<T = undefined>(
   if (!response.ok)
     throw (
       (await ProblemError.fromResponse(response)) ??
-      problem(`The server answered ${String(response.status)}`, response)
+      problem(texts().problems.answered(response.status), response)
     );
   const text = await response.text();
   return {
@@ -75,7 +76,7 @@ export async function readDiscovery(
 ): Promise<Discovery> {
   const response = await api.fetch("/.well-known/stube", { signal });
   if (!response.ok)
-    throw problem(`The server answered ${String(response.status)}`, response);
+    throw problem(texts().problems.answered(response.status), response);
   return (await response.json()) as Discovery;
 }
 
@@ -133,8 +134,8 @@ export function asProblem(error: unknown): ProblemError {
   if (error instanceof ProblemError) return error;
   return problem(
     error instanceof TypeError
-      ? "Stube could not be reached"
-      : "Something went wrong",
+      ? texts().problems.unreachable
+      : texts().problems.unknown,
     Response.error(),
   );
 }

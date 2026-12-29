@@ -1,8 +1,9 @@
 import { screen, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
+import jsQR from "jsqr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../axe.ts";
-import { json, openSettings, problem } from "./fixtures.ts";
+import { json, openSettings, problem, me } from "./fixtures.ts";
 
 const passkey = {
   id: "p1",
@@ -49,9 +50,7 @@ afterEach(() => {
 });
 
 const setUp = async (user: ReturnType<typeof userEvent.setup>) =>
-  user.click(
-    await screen.findByRole("button", { name: "Set up authenticator app" }),
-  );
+  user.click(await screen.findByRole("button", { name: "Set up a password" }));
 
 /** Everything a page could give the key away with: fields, links and text. */
 const keyInPage = (el: HTMLElement) =>
@@ -69,6 +68,30 @@ const openSecurity = (api: Record<string, unknown> = {}) =>
       ...api,
     },
   });
+
+/** What a camera reads from the drawn code, whose dark squares are one path. */
+const scan = (svg: Element): string | undefined => {
+  const size = Number(svg.getAttribute("viewBox")?.split(" ")[2]);
+  const dots = 4;
+  const side = size * dots;
+  const pixels = new Uint8ClampedArray(side * side * 4).fill(255);
+  const path = svg.querySelector("path")?.getAttribute("d") ?? "";
+  for (const [, x, y] of path.matchAll(/M(\d+) (\d+)h1v1h-1z/g))
+    for (let dy = 0; dy < dots; dy++)
+      for (let dx = 0; dx < dots; dx++) {
+        const at = ((Number(y) * dots + dy) * side + Number(x) * dots + dx) * 4;
+        pixels.set([0, 0, 0], at);
+      }
+  return jsQR(pixels, side, side)?.data;
+};
+
+/** The key as the page shows it, in groups. */
+const shownKey = () =>
+  screen.getByRole("group", { name: "Setup key" }).querySelector("code")
+    ?.textContent ?? "";
+const noKeyShown = () => {
+  expect(screen.queryByRole("group", { name: "Setup key" })).toBeNull();
+};
 
 describe("Settings: security", () => {
   it("passkey_registration_needs_step_up_then_succeeds", async () => {
@@ -222,9 +245,9 @@ describe("Settings: security", () => {
   it("authenticator_key_shows_only_after_the_button_and_not_after_leaving", async () => {
     const user = userEvent.setup();
     const first = openSecurity();
-    await screen.findByRole("button", { name: "Set up authenticator app" });
+    await screen.findByRole("button", { name: "Set up a password" });
     expect(keyInPage(first.el)).toBe(false);
-    expect(screen.queryByRole("textbox", { name: "Setup key" })).toBeNull();
+    noKeyShown();
 
     await setUp(user);
     expect(keyInPage(first.el)).toBe(true);
@@ -232,8 +255,45 @@ describe("Settings: security", () => {
 
     await first.handle.unmount();
     const again = openSecurity();
-    await screen.findByRole("button", { name: "Set up authenticator app" });
+    await screen.findByRole("button", { name: "Set up a password" });
     expect(keyInPage(again.el)).toBe(false);
+  });
+
+  it("account_with_a_password_offers_to_change_it", async () => {
+    openSecurity({
+      "GET /api/v1/me": json({ ...me, password_sign_in: true }, 200),
+    });
+    expect(
+      await screen.findByRole("button", { name: "Change password" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Set up a password" }),
+    ).toBeNull();
+  });
+
+  it("shown_key_is_a_code_to_scan_and_can_be_copied", async () => {
+    const user = userEvent.setup();
+    const { el, ctx } = openSecurity();
+    await screen.findByRole("button", { name: "Set up a password" });
+    expect(
+      screen.queryByRole("img", { name: "QR code for your authenticator app" }),
+    ).toBeNull();
+    await setUp(user);
+
+    const code = await screen.findByRole("img", {
+      name: "QR code for your authenticator app",
+    });
+    const link = screen
+      .getByRole("link", { name: "Open in an authenticator app" })
+      .getAttribute("href");
+    expect(scan(code)).toBe(link);
+    const key = shownKey();
+    expect(code.getAttribute("aria-label")).not.toContain(key.slice(0, 4));
+
+    await user.click(screen.getByRole("button", { name: "Copy key" }));
+    expect(await navigator.clipboard.readText()).toBe(key.replace(/\s/g, ""));
+    expect(ctx.calls.toast.map((t) => t.message)).toContain("Key copied.");
+    expect(await axeViolations(el)).toEqual([]);
   });
 
   it("password_sends_shown_totp_secret_and_code", async () => {
@@ -245,17 +305,17 @@ describe("Settings: security", () => {
         sent.push(body);
         return sent.length === 1
           ? problem(422, "urn:stube:problem:validation", "Invalid request", {
-              errors: [{ pointer: "/totp_code", detail: "That code is wrong" }],
+              errors: [
+                { pointer: "/totp_code", detail: "That code is wrong" },
+                { pointer: "/totp_secret", detail: "That key is not usable" },
+              ],
             })
           : json(undefined, 204);
       },
     });
     await setUp(user);
-    const secret = (
-      await screen.findByRole<HTMLInputElement>("textbox", {
-        name: "Setup key",
-      })
-    ).value.replace(/\s/g, "");
+    await screen.findByRole("group", { name: "Setup key" });
+    const secret = shownKey().replace(/\s/g, "");
     expect(secret).toMatch(/^[A-Z2-7]{32}$/);
     await vi.waitFor(() => {
       expect(
@@ -279,6 +339,11 @@ describe("Settings: security", () => {
     const save = screen.getByRole("button", { name: "Set password" });
     await user.click(save);
     expect(await screen.findByText("That code is wrong")).toBeTruthy();
+    expect(
+      within(screen.getByRole("group", { name: "Setup key" })).getByRole(
+        "alert",
+      ).textContent,
+    ).toContain("That key is not usable");
     expect(sent[0]).toEqual({
       password: "correct horse battery",
       totp_secret: secret,
@@ -295,11 +360,9 @@ describe("Settings: security", () => {
     });
     expect(sent[1]?.["totp_secret"]).toBe(secret);
     // The saved key is not offered again; a new change starts with a new one.
-    expect(screen.queryByRole("textbox", { name: "Setup key" })).toBeNull();
-    await setUp(user);
-    const next = screen.getByRole<HTMLInputElement>("textbox", {
-      name: "Setup key",
-    }).value;
+    noKeyShown();
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    const next = shownKey();
     expect(next.replace(/\s/g, "")).not.toBe(secret);
     expect(screen.getByLabelText<HTMLInputElement>("New password").value).toBe(
       "",

@@ -405,7 +405,7 @@ void main() {
     }
 
     const refusal =
-        "Can't keep your account private on this device right now. Try again.";
+        "Can't keep your account private on this iPhone right now. Try again.";
 
     testWidgets('a_refused_launch_checks_once_and_does_not_retry_on_its_own', (
       tester,

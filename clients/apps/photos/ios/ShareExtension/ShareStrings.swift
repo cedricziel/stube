@@ -1,9 +1,15 @@
 import Foundation
+import UIKit
 
 /// Every word the sheet shows. A line ending in `// flutter` is copied literally from the app's own
 /// share sheet (`lib/import/share_sheet.dart`); `share_sheet_strings_test.dart` fails when the two
 /// drift apart. Interpolations stand for the same placeholder on both sides.
 enum ShareStrings {
+  /// What the person calls the device in their hand, as the app's own sheet does.
+  private static var device: String {
+    UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+  }
+
   static let title = "Add to Stube Photos"  // flutter
   static let cancel = "Cancel"  // flutter
   static let close = "Close"  // flutter
@@ -95,7 +101,7 @@ enum ShareStrings {
     let list = listed(names)
     let n = names.count
     return n == 1
-      ? "Not enough space on this phone for 1 item: \(list)"  // flutter
-      : "Not enough space on this phone for \(n) items: \(list)"  // flutter
+      ? "Not enough space on this \(device) for 1 item: \(list)"  // flutter
+      : "Not enough space on this \(device) for \(n) items: \(list)"  // flutter
   }
 }

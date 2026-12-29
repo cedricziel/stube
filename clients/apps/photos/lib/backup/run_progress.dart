@@ -34,7 +34,7 @@ enum RunPhase {
 /// unreadable, skipped, failed, or left for a later run. It counts what the listing showed, so an
 /// edit or a deletion during the run can still correct it.
 ///
-/// Every item is counted once in [itemsDone], [itemsSkipped] or [itemsFailed], when its turn
+/// An item is counted once, in [itemsDone], [itemsSkipped] or [itemsFailed], when its turn
 /// ends that way; a wait and its retry, content the server already held and two transfers at
 /// once change nothing about that. [itemsWaiting] are those a wait was asked for (the
 /// server's `Retry-After` or the backoff) and not yet over, also the ones left for a later
@@ -103,7 +103,10 @@ final class RunProgress {
       itemsTotal != null &&
       itemsActive == 0 &&
       itemsWaiting > 0 &&
-      itemsFound - itemsDone - itemsSkipped - itemsFailed == itemsWaiting;
+      // A waiting item can have had its turn (left for a later run), and an item can be over
+      // without being done, skipped or failed: either count may be the one that says it.
+      (itemsFound - itemsDone - itemsSkipped - itemsFailed == itemsWaiting ||
+          itemsLeft == itemsWaiting);
 
   /// Items made done, by sending them or by linking content the server held.
   final int itemsDone;

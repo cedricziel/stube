@@ -334,6 +334,24 @@ test("Back closes the form, and asks when something was typed", async () => {
   expect(fake.ctx.route.path).toBe("/");
 });
 
+test("cancel_asks_when_something_was_typed", async () => {
+  const { fake, view, press, type, value } = await open("new");
+  await type("Title", "Dentist");
+  await press("Cancel");
+  await view.findByRole("dialog", { name: "Discard what you entered?" });
+  await press("Keep editing");
+  expect(value("Title")).toBe("Dentist");
+  await press("Cancel");
+  await press("Discard");
+  await view.findByRole("grid");
+  expect(fake.ctx.route.path).toBe("/");
+
+  await newEvent(view);
+  await press("Cancel");
+  await view.findByRole("grid");
+  expect(view.queryByRole("dialog")).toBeNull();
+});
+
 test("closing a form replaces its route with the one behind it", async () => {
   const { fake, view, press } = await open("new");
   await press("Cancel");

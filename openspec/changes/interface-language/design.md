@@ -75,6 +75,10 @@ each one would reload the page.
 `@stube/eslint-plugin` gets the rule `no-literal-text`, turned on for each package once it
 is translated, so new English texts cannot slip in there.
 
+The page says which language the desktop is in (`lang`), and the element around an app says
+English, so that a screen reader reads both correctly. A translated app sets `lang` on its own
+elements.
+
 ### D5. Apps
 
 `stube_ui`, `stube_photos` and each app have their own catalogue. The apps add

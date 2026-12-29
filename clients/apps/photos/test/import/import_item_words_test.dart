@@ -137,7 +137,7 @@ void main() {
     test('a_file_that_is_too_large_does_not_name_a_limit_it_does_not_know', () {
       final r = read('skipped', reason: 'too_large');
       expect(r.status, 'Too large');
-      expect(r.detail, 'The server does not take files this big.');
+      expect(r.detail, 'Stube does not take files this big.');
       expect(r.detail, isNot(contains(RegExp(r'\d'))));
     });
 
@@ -171,10 +171,7 @@ void main() {
 
     test('a_storage_reason_with_a_scope_reads_as_the_storage_reason', () {
       final r = read('held', reason: 'insufficient_storage:household');
-      expect(
-        r.detail,
-        'Not enough space on the server. Free some, then retry.',
-      );
+      expect(r.detail, 'Not enough space in Stube. Free some, then retry.');
     });
 
     test('a_reason_the_app_does_not_know_never_shows_its_code', () {
@@ -191,7 +188,7 @@ void main() {
       }
       expect(
         read('held', reason: 'unconfirmed').detail,
-        'The server did not confirm the result.',
+        'Stube did not confirm the result.',
       );
     });
   });
@@ -229,13 +226,13 @@ void main() {
       for (final s in ['uploading', 'linking']) {
         final r = read(s, reason: 'blob_missing');
         expect(r.status, 'Waiting', reason: s);
-        expect(r.detail, 'The server lost an upload. Sending it again.');
+        expect(r.detail, 'Stube lost an upload. Sending it again.');
         expect(r.needsPerson, isFalse, reason: s);
         expect(r.waits, isTrue, reason: s);
       }
       final held = read('held', reason: 'blob_missing');
       expect(held.status, 'Needs you');
-      expect(held.detail, 'The server lost an upload. Retry to send it again.');
+      expect(held.detail, 'Stube lost an upload. Retry to send it again.');
     });
 
     test('a_wait_the_engine_ends_by_itself_stays_a_wait', () {

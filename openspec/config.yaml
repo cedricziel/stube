@@ -7,6 +7,7 @@ context: |
   First-party modules are statically linked crates behind Cargo features. The `Module` trait must stay expressible as a WIT interface so modules can later run as WASM components.
   Every user-facing capability is exposed both as REST (OpenAPI 3.1, generated from code) and as MCP tools/resources, and both paths go through the same authorization check.
   Core household and administration workflows require REST, MCP, web and in-app completion. See docs/roadmap.md for priorities and evidence.
+  Changes to public protocol behavior update docs/compatibility.yaml and regenerate docs/compatibility.md. Separate server tests from versioned client evidence.
   Standards first: OAuth 2.1/OIDC with PKCE, passkeys, RFC 9457 errors, UUIDv7 IDs, CloudEvents, JMAP-style change cursors for sync, IETF resumable uploads, XMP sidecars for photo metadata. No OCS or other vendor dialect in the core; compatibility layers are separate, removable adapter modules.
   User data must stay readable without Stube: plain files plus standard metadata on disk.
   Clients: one Flutter workspace in `clients/`; apps share `stube_core` (auth, sync), `stube_ui` (design system) and a Dart API client generated from the server's OpenAPI document.

@@ -792,6 +792,24 @@ void main() {
     });
   });
 
+  test('an_item_that_waits_does_not_keep_others_out_of_albums', () async {
+    final (backup, settings) = await setUpPhone();
+    w.source.items = [...w.source.items, backupWorldPhoto('stuck')];
+    w.source.members = {
+      'camera': {'a', 'stuck'},
+    };
+    w.source.unreadable.add('stuck');
+    await settings.save(const PhotosBackupChoices(albums: {'camera'}));
+
+    await backup.backUpNow();
+    final ended = await ends(backup);
+
+    expect(ended.stopReason, 'waiting-for-original');
+    expect(w.albums, {
+      'camera': {BackupWorld.assetOf(backupWorldHash('a'))},
+    });
+  });
+
   test('a switched off setting is kept and makes no album', () async {
     final (backup, settings) = await setUpPhone();
     w.source.members = {

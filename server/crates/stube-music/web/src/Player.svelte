@@ -14,6 +14,7 @@
   const current = $derived(queue[index]);
 
   const path = (track: Playable) =>
+    // eslint-disable-next-line stube/generated-client -- the media element's address, and its HEAD check
     "/api/music/v1/tracks/" + track.id + "/stream";
 
   export function play(tracks: Playable[], start: number) {

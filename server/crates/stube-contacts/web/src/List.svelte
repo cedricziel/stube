@@ -5,6 +5,9 @@
   import { letterOf } from "./words.ts";
 
   const ROW = 60;
+  /** What two lines of text need. More than a row has when the text is large. */
+  let lines = $state(0);
+  const rowHeight = $derived(Math.max(ROW, lines + 16));
   let {
     rows,
     own,
@@ -48,7 +51,7 @@
   // Two books can hold the same name.
   const key = ({ book, href }: Ref) => `${book ?? ""} ${href}`;
   $effect(() => {
-    if (height && scrollTop + 3 * height > rows.length * ROW) more();
+    if (height && scrollTop + 3 * height > rows.length * rowHeight) more();
   });
 </script>
 
@@ -59,10 +62,13 @@
   onkeydowncapture={() => (keyed = true)}
   onpointerdowncapture={() => (keyed = false)}
 >
+  <span class="lines text" bind:clientHeight={lines} aria-hidden="true">
+    <span>&nbsp;</span><span class="about">&nbsp;</span>
+  </span>
   <ListView
     label="Contacts"
     {items}
-    rowHeight={ROW}
+    {rowHeight}
     bind:scrollTop
     {key}
     textOf={(row: Shown) => row.name}
@@ -98,8 +104,13 @@
 
 <style>
   .list {
-    flex: 1;
+    position: relative;
+    flex: 1 0 12rem;
     min-block-size: 0;
+  }
+  .lines {
+    position: absolute;
+    visibility: hidden;
   }
   .letter {
     flex: none;
