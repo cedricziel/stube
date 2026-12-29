@@ -11,7 +11,7 @@ mod parity;
 
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
-use stube_sdk::{AccountId, db::sqlx};
+use stube_sdk::{AccountId, GlobalId, db::sqlx, events::NewEvent};
 use uuid::Uuid;
 
 const SCOPES: &str = "core:read core:write tasks:read tasks:write";
@@ -517,5 +517,78 @@ async fn private_task_leaves_no_search_document_or_log() {
     anna.send(&f, "POST", &path, Value::Null);
     assert_eq!(count(&f, TRACES).await, before);
     assert_eq!(count(&f, jobs).await, 0);
+    f.stop().await;
+}
+
+async fn publish(f: &Fixture, type_: &str, account: AccountId) {
+    let subject = GlobalId::from_parts("core", "account", account.uuid()).unwrap();
+    let data = json!({"account": subject.to_string()}).to_string();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let event = NewEvent::new(format!("dev.stube.core.{type_}"), subject, data);
+    stube_jobs::events::publish_instance(&mut tx, f.home, event)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Waits until the query answers with the number.
+async fn becomes(f: &Fixture, query: &'static str, wanted: i64) {
+    for _ in 0..200 {
+        if count(f, query).await == wanted {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(count(f, query).await, wanted, "{query}");
+}
+
+const LEFT: &str = "SELECT count(*) FROM m_tasks.lists WHERE left_at IS NOT NULL";
+const TASKS: &str = "SELECT (SELECT count(*) FROM m_tasks.shopping_items)
+    + (SELECT count(*) FROM m_tasks.chores)";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn returning_member_finds_their_tasks() {
+    let f = setup().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let owner = Person::new(&f, f.account).await;
+    let (list, item, chore) = anna.fill(&f);
+    f.leave_home(anna.account).await;
+    publish(&f, "membership.removed", anna.account).await;
+    becomes(&f, LEFT, 1).await;
+    let own = format!("/shopping?list_id={}", text(&list));
+    let denied = anna.rest(&f, "GET", &own, None);
+    assert!(matches!(denied.status, 401 | 403), "{}", denied.text);
+    assert_eq!(owner.rest(&f, "GET", &own, None).status, 404);
+
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id,account_id,role,created_at)
+         VALUES ($1,$2,'member',now())",
+    )
+    .bind(f.home)
+    .bind(anna.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    publish(&f, "membership.created", anna.account).await;
+    becomes(&f, LEFT, 0).await;
+    assert_eq!(anna.private(&f)["id"], list);
+    let items = anna.send(&f, "GET", &own, Value::Null);
+    assert_eq!(items["items"], json!([item]));
+    let weekly = anna.send(&f, "GET", &own.replace("shopping", "chores"), Value::Null);
+    assert_eq!(weekly["items"], json!([chore]));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleted_account_leaves_no_private_task() {
+    let f = setup().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    anna.fill(&f);
+    anna.send(&f, "POST", "/shopping", json!({"label": "Milk"}));
+    f.leave_home(anna.account).await;
+    publish(&f, "account.deleted", anna.account).await;
+    becomes(&f, TASKS, 1).await;
     f.stop().await;
 }

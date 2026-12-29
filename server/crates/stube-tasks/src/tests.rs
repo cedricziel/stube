@@ -117,6 +117,7 @@ fn context(db: &TestDb) -> ModuleCtx {
     ))
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<()>(Capability::Jobs, Arc::new(()))
+    .service::<()>(Capability::Events, Arc::new(()))
     .service::<()>(Capability::Search, Arc::new(()))
     .service::<dyn Authz>(
         Capability::Authz,
@@ -194,13 +195,14 @@ async fn mixed_shopping_resolution_hides_denials() {
 }
 
 #[derive(Default)]
-struct Archive(Vec<u8>, Vec<u8>, Vec<u8>);
+struct Archive(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 impl ExportSink for Archive {
     fn file<'a>(&'a mut self, path: &'a str) -> BoxFuture<'a, Result<FileWriter<'a>, Problem>> {
         let bytes = match path {
             "tasks/shopping.json" => &mut self.0,
             "tasks/lists.json" => &mut self.2,
             "tasks/chores.json" => &mut self.1,
+            "tasks/private.txt" => &mut self.3,
             _ => panic!("unexpected archive entry"),
         };
         Box::pin(async move { Ok(FileWriter::new(bytes)) })
@@ -555,3 +557,4 @@ async fn shopping_cursor_is_personal() {
 }
 
 mod chores;
+mod private;

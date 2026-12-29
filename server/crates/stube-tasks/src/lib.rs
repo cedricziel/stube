@@ -31,6 +31,10 @@ use store::{HOUSEHOLD, PRIVATE};
 #[cfg(test)]
 mod tests;
 
+/// The same in every household, so that it does not tell whether anyone has a private task.
+const NOTE: &str = "Private task lists are not part of a household export. \
+Each member can export their own under their account.\n";
+
 /// The household Tasks module.
 #[derive(Debug, Default)]
 pub struct Tasks(Arc<OnceLock<ModuleCtx>>);
@@ -50,6 +54,7 @@ impl Module for Tasks {
                 Capability::Db,
                 Capability::Authz,
                 Capability::Jobs,
+                Capability::Events,
                 Capability::Mcp,
                 Capability::Search,
             ])
@@ -135,6 +140,7 @@ impl Module for Tasks {
         contributions.add(item_type());
         contributions.add(lists::list_type());
         contributions.add(PRIVATE.authz_type());
+        PRIVATE.contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(lists::Resolver));
         contributions.add(chores::chore_type());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(chores::Resolver));
@@ -219,26 +225,47 @@ impl Exporter for Tasks {
         out: &'a mut dyn ExportSink,
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move {
-            if target != ExportTarget::Household {
-                return Ok(());
-            }
             let mut tx = ctx.begin(scope).await?;
+            let (own, tasks, lists) = match target {
+                ExportTarget::Household => {
+                    let mut note = out.file("tasks/private.txt").await?;
+                    note.write_all(NOTE.as_bytes())?;
+                    (
+                        None,
+                        HOUSEHOLD.to_owned(),
+                        "id IN (SELECT id FROM household_lists)".to_owned(),
+                    )
+                }
+                ExportTarget::Account(account) => {
+                    let Some(id) = PRIVATE.private_of(ctx, &mut tx, account).await? else {
+                        return Ok(());
+                    };
+                    (
+                        Some(account),
+                        format!("list_id='{id}'"),
+                        format!("id='{id}'"),
+                    )
+                }
+                _ => return Ok(()),
+            };
             // Lists are read last and cannot be deleted meanwhile, so every exported
             // task has its list.
             lists::hold_for_export(&mut tx).await?;
-            chores::export(ctx, &mut tx, out).await?;
+            chores::export(ctx, &mut tx, own, &tasks, out).await?;
             for (path, sql) in [
                 (
                     "tasks/shopping.json",
                     format!(
                         "SELECT json_build_object('id', id, 'label', label,
                          'checked', checked, 'revision', revision, 'list_id', list_id)::text
-                 FROM shopping_items WHERE deleted_at IS NULL AND {HOUSEHOLD} ORDER BY id"
+                 FROM shopping_items WHERE deleted_at IS NULL AND {tasks} ORDER BY id"
                     ),
                 ),
                 (
                     "tasks/lists.json",
-                    "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM household_lists WHERE deleted_at IS NULL ORDER BY id".to_owned(),
+                    format!(
+                        "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM lists WHERE deleted_at IS NULL AND {lists} ORDER BY id"
+                    ),
                 ),
             ] {
                 let mut file = out.file(path).await?;

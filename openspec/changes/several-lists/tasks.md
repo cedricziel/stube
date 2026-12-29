@@ -17,7 +17,7 @@ else finds. Unblocks group 2.
 - [x] 1.1 Start with `foreign_list_reaches_no_task`, which puts a list that the caller cannot use into the table and tries every route, tool, undo, resolver, search and export. Take every statement of Tasks through the lists that the caller may use. Nobody notices a change.
 - [x] 1.2 Start with `private_only_makes_no_shared_collection` in the SDK's tests. Add the option.
 - [x] 1.3 Start with `private_list_parity`, `owner_and_admin_find_no_private_task`, `guest_keeps_their_private_list_only`, `existing_lists_and_tasks_are_unchanged`, `private_task_leaves_no_search_document_or_log`, `weekly_task_in_private_is_mine` and `retried_task_in_private_is_added_once`. Add the migration, the private list, `kind` and `tasks` in the list.
-- [ ] 1.4 Start with `private_list_is_deleted_after_30_days`, `returning_member_finds_their_tasks`, `account_export_holds_my_private_list` and `household_export_says_private_is_left_out`.
+- [x] 1.4 Start with `private_list_is_deleted_after_30_days`, `returning_member_finds_their_tasks`, `account_export_holds_my_private_list` and `household_export_says_private_is_left_out`.
 
 ## 2. See your private list
 

@@ -362,18 +362,24 @@ impl ObjectResolver for Resolver {
     }
 }
 
+/// Writes the chores that `filter` names. `own` is whose private list it is, if it is one.
 pub(super) async fn export(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
+    own: Option<stube_sdk::AccountId>,
+    filter: &str,
     out: &mut dyn ExportSink,
 ) -> Result<(), Problem> {
-    let allowed: Vec<_> = editors(ctx, tx).await?.into_iter().collect();
+    let allowed: Vec<_> = match own {
+        Some(account) => vec![account.uuid()],
+        None => editors(ctx, tx).await?.into_iter().collect(),
+    };
     let mut file = out.file("tasks/chores.json").await?;
     file.write_all(b"[")?;
     let mut rows = sqlx::query_scalar::<_, String>(AssertSqlSafe(format!(
         "SELECT json_build_object('id',id,'list_id',list_id,'title',title,'due_on',due_on,'frequency','weekly',
  'assignee',CASE WHEN assignee = ANY($1) THEN assignee END)::text
- FROM chores WHERE deleted_at IS NULL AND {HOUSEHOLD} ORDER BY id"
+ FROM chores WHERE deleted_at IS NULL AND {filter} ORDER BY id"
     )))
     .bind(allowed)
     .fetch(tx.conn());

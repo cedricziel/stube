@@ -1,0 +1,170 @@
+use super::*;
+use crate::{PRIVATE, Store, deletions::Kind};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct Files(BTreeMap<String, Vec<u8>>);
+
+impl ExportSink for Files {
+    fn file<'a>(&'a mut self, path: &'a str) -> BoxFuture<'a, Result<FileWriter<'a>, Problem>> {
+        let bytes = self.0.entry(path.to_owned()).or_default();
+        Box::pin(async move { Ok(FileWriter::new(bytes)) })
+    }
+}
+
+async fn exported(ctx: &ModuleCtx, scope: &TxScope, target: ExportTarget) -> Vec<(String, String)> {
+    let mut files = Files::default();
+    Tasks::default()
+        .export(ctx, scope, target, &mut files)
+        .await
+        .unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    files.0.into_iter().map(|(k, v)| (k, text(v))).collect()
+}
+
+/// A member, with an item and a weekly task named after them in their private list.
+async fn person(db: &TestDb, ctx: &ModuleCtx, scope: &TxScope, name: &str) -> Principal {
+    let id = chores::member(db, scope, "member").await;
+    let who = Principal::mint(
+        PrincipalKind::User,
+        Jti::new("test"),
+        ["tasks:write"].into_iter().collect(),
+    )
+    .with_account_id(AccountId::from_uuid(id).unwrap())
+    .with_household_id(scope.household())
+    .with_membership_role(Role::Member);
+    let mut store = Store::open(ctx, &who).await.unwrap();
+    let list = store.private;
+    store.add_item_to(name, list).await.unwrap();
+    let day = "2026-12-29";
+    store.add_chore_to(ctx, name, day, id, list).await.unwrap();
+    store.into_transaction().commit().await.unwrap();
+    who
+}
+
+#[tokio::test]
+async fn household_export_says_private_is_left_out() {
+    let (db, a, b) = fixture().await;
+    let ctx = context(&db);
+    person(&db, &ctx, &a, "Present").await;
+    insert(&ctx, &a).await;
+    let files = exported(&ctx, &a, ExportTarget::Household).await;
+    let names: Vec<_> = files.iter().map(|(name, _)| name.as_str()).collect();
+    let note = "tasks/private.txt";
+    assert_eq!(
+        names,
+        [
+            "tasks/chores.json",
+            "tasks/lists.json",
+            note,
+            "tasks/shopping.json"
+        ]
+    );
+    assert!(files[3].1.contains("Milk"));
+    assert!(files.iter().all(|(_, text)| !text.contains("Present")));
+    assert_eq!(files[1].1, "[]");
+    // The same words where nobody has a private task.
+    let empty = exported(&ctx, &b, ExportTarget::Household).await;
+    assert_eq!(empty[2], files[2]);
+}
+
+#[tokio::test]
+async fn account_export_holds_my_private_list() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let anna = person(&db, &ctx, &a, "Present").await;
+    let bert = person(&db, &ctx, &a, "Practice").await;
+    insert(&ctx, &a).await;
+    for (who, own, other) in [
+        (&anna, "Present", "Practice"),
+        (&bert, "Practice", "Present"),
+    ] {
+        let account = who.account_id().unwrap();
+        let files = exported(&ctx, &a, ExportTarget::Account(account)).await;
+        let read = |at: usize| serde_json::from_str::<Value>(&files[at].1).unwrap();
+        assert_eq!(files.len(), 3);
+        let (weekly, lists, items) = (read(0), read(1), read(2));
+        assert_eq!(weekly.as_array().unwrap().len(), 1);
+        assert_eq!(weekly[0]["title"], own);
+        assert_eq!(weekly[0]["assignee"], json!(account.uuid()));
+        assert_eq!(items.as_array().unwrap().len(), 1);
+        assert_eq!(items[0]["label"], own);
+        assert_eq!(lists.as_array().unwrap().len(), 1);
+        assert_eq!(lists[0]["id"], items[0]["list_id"]);
+        assert_eq!(lists[0]["name"], "Private");
+        for hidden in [other, "Milk"] {
+            assert!(files.iter().all(|(_, text)| !text.contains(hidden)));
+        }
+    }
+    // An export that was asked for before its owner left.
+    membership(
+        &db,
+        &a,
+        &anna,
+        "DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2",
+    )
+    .await;
+    let account = anna.account_id().unwrap();
+    assert_eq!(exported(&ctx, &a, ExportTarget::Account(account)).await, []);
+}
+
+async fn membership(db: &TestDb, scope: &TxScope, who: &Principal, statement: &'static str) {
+    let mut tx = db.db().instance_tx().await.unwrap();
+    let query = sqlx::query(statement).bind(scope.household());
+    let query = query.bind(who.account_id().unwrap());
+    query.execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn private_list_is_deleted_after_30_days() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let anna = person(&db, &ctx, &a, "Present").await;
+    // What she deleted goes with the list, too.
+    let mut store = Store::open(&ctx, &anna).await.unwrap();
+    let list = store.private;
+    let cake = store.add_item_to("Cake", list).await.unwrap().id;
+    crate::deletions::delete(&mut store, Kind::Item, cake, 0)
+        .await
+        .unwrap();
+    store.into_transaction().commit().await.unwrap();
+    person(&db, &ctx, &a, "Practice").await;
+    insert(&ctx, &a).await;
+    let ago = async |days: i32| {
+        let mut tx = ctx.begin(&a).await.unwrap();
+        let query =
+            "UPDATE lists SET left_at=now()-make_interval(days=>$1) WHERE left_at IS NOT NULL";
+        let done = sqlx::query(query).bind(days).execute(tx.conn()).await;
+        tx.commit().await.unwrap();
+        done.unwrap().rows_affected()
+    };
+    membership(
+        &db,
+        &a,
+        &anna,
+        "DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2",
+    )
+    .await;
+    // No event arrived: the job sees for itself who left, and the days begin then.
+    PRIVATE.tidy(&ctx, &a).await.unwrap();
+    assert_eq!(ago(29).await, 1);
+    PRIVATE.tidy(&ctx, &a).await.unwrap();
+    assert_eq!(ago(31).await, 1);
+    PRIVATE.tidy(&ctx, &a).await.unwrap();
+    assert_eq!(ago(31).await, 0);
+    let mut tx = ctx.begin(&a).await.unwrap();
+    let left: Vec<String> = sqlx::query_scalar(
+        "SELECT label FROM shopping_items UNION ALL SELECT title FROM chores ORDER BY 1",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(left, ["Milk", "Practice", "Practice"]);
+    let lists: i64 = sqlx::query_scalar("SELECT count(*) FROM lists WHERE account_id=$1")
+        .bind(anna.account_id().unwrap())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(lists, 0);
+}
