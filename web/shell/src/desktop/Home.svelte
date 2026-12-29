@@ -104,7 +104,7 @@
         description={t.desktop.noAppsMember}
       />
     {/if}
-    {@render parts?.()}
+    {#if parts}<div class="parts">{@render parts()}</div>{/if}
   </div>
 </div>
 
@@ -126,6 +126,14 @@
     margin-inline: auto;
     padding: var(--space-8) var(--space-4);
     overflow-wrap: anywhere;
+  }
+
+  /* Beside each other where there is room; one alone stays at the start. */
+  .parts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-6);
   }
 
   h1 {

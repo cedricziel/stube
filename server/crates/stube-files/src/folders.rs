@@ -11,10 +11,9 @@ use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
-use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder, Parameter, ParameterIn};
-use stube_sdk::openapi::openapi::{
-    Components, Content, Ref, RefOr, Required, Response as ApiResponse, Schema,
-};
+use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder, Parameter};
+use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Response as ApiResponse};
+use stube_sdk::openapi::{PartialSchema as _, ToSchema};
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
@@ -23,12 +22,15 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::describe::{answer, body, exchanged, paging, query, required_query, schemas};
 use crate::items::{ChildCount, NODE_COLUMNS, NodeItem, NodeRow};
 use crate::names::Name;
+use crate::scan::problem_response;
 use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, resolve_name};
 
 /// How children are ordered within the folders and the files.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[schema(as = FilesSort)]
 #[serde(rename_all = "snake_case")]
 pub enum Sort {
     /// By name without case, numbers by their value (the default).
@@ -41,7 +43,8 @@ pub enum Sort {
 }
 
 /// The direction of [`Sort`]; folders still come before files.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[schema(as = FilesOrder)]
 #[serde(rename_all = "snake_case")]
 pub enum Order {
     /// Smallest or oldest first (the default).
@@ -356,12 +359,14 @@ fn seal_cursor(
     ctx.cursors().seal(principal, &op(id), query_fp, &keyset)
 }
 
-/// A folder's page and the space's change state at the time of the listing (D11).
-#[derive(Debug, Serialize)]
+/// A folder's page and the space's change state at the time of the listing.
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = FilesChildren)]
 struct ChildrenBody {
     /// The live children, folders first.
     items: Vec<NodeItem>,
-    /// The cursor of the next page.
+    /// The cursor of the next page; `null` on the last page.
+    #[schema(required)]
     next_cursor: Option<String>,
     /// The space's current state, to pass to `GET /spaces/{id}/changes`.
     state: String,
@@ -515,17 +520,24 @@ async fn placed_route(
     Ok(Json(PlacedBody { items }))
 }
 
+/// The `sort` and `order` of a listing.
+fn ordering() -> [Parameter; 2] {
+    [
+        query(
+            "sort",
+            "The sort of the listing; `name` without it",
+            Sort::schema(),
+        ),
+        query(
+            "order",
+            "The order of the listing; `asc` without it",
+            Order::schema(),
+        ),
+    ]
+}
+
 /// The `placeFolderChildren` operation.
 fn placed_operation() -> Operation {
-    let query = |name: &str, required: Required, description: &str, schema: serde_json::Value| {
-        Parameter::builder()
-            .name(name)
-            .parameter_in(ParameterIn::Query)
-            .required(required)
-            .description(Some(description))
-            .schema(serde_json::from_value::<RefOr<Schema>>(schema).ok())
-            .build()
-    };
     OperationBuilder::new()
         .operation_id(Some("placeFolderChildren"))
         .description(Some(
@@ -535,24 +547,12 @@ fn placed_operation() -> Operation {
              known, and the client lists again. An ID that is not in this folder is left out.",
         ))
         .tag("files")
-        .parameter(query(
+        .parameter(required_query(
             "ids",
-            Required::True,
             "Bare node IDs, separated by commas",
-            serde_json::json!({ "type": "string" }),
+            String::schema(),
         ))
-        .parameter(query(
-            "sort",
-            Required::False,
-            "The sort of the listing; `name` without it",
-            serde_json::json!({ "type": "string", "enum": ["name", "modified", "size"] }),
-        ))
-        .parameter(query(
-            "order",
-            Required::False,
-            "The order of the listing; `asc` without it",
-            serde_json::json!({ "type": "string", "enum": ["asc", "desc"] }),
-        ))
+        .parameters(Some(ordering()))
         .response(
             "200",
             ApiResponse::builder()
@@ -567,35 +567,21 @@ fn placed_operation() -> Operation {
         )
         .response(
             "400",
-            crate::scan::problem_response("`validation`: more than 100 IDs, or one that is none"),
+            problem_response("`validation`: more than 100 IDs, or one that is none"),
         )
         .build()
 }
 
-/// The schemas [`placed_operation`] references, besides `FilesNode`.
+/// The schemas [`placed_operation`] references.
 fn placed_components() -> Components {
     let value = serde_json::json!({
         "schemas": {
-            "FilesChildCount": {
-                "type": "object",
-                "required": ["shown"],
-                "properties": {
-                    "shown": { "type": "integer", "format": "int32" },
-                    "hidden": { "type": "integer", "format": "int32" }
-                }
-            },
-            "FilesScanReading": {
-                "type": "string",
-                "enum": crate::scan_text::Reading::ALL
-            },
             "FilesPlacedChild": {
                 "allOf": [
                     { "$ref": "#/components/schemas/FilesNode" },
                     {
                         "type": "object",
                         "properties": {
-                            "child_count": { "$ref": "#/components/schemas/FilesChildCount" },
-                            "scan_text": { "$ref": "#/components/schemas/FilesScanReading" },
                             "previous": { "type": ["string", "null"] }
                         }
                     }
@@ -613,7 +599,9 @@ fn placed_components() -> Components {
             }
         }
     });
-    serde_json::from_value(value).unwrap_or_default()
+    let mut components: Components = serde_json::from_value(value).unwrap_or_default();
+    components.schemas.extend(schemas::<NodeItem>().schemas);
+    components
 }
 
 /// The folder routes of `/api/files/v1`.
@@ -632,6 +620,26 @@ pub fn routes() -> Vec<RouteSpec> {
              `off`. `name` finds only the child with that name, whatever its case.",
         ))
         .tag("files")
+        .parameters(Some(paging()))
+        .parameters(Some(ordering()))
+        .parameter(query(
+            "name",
+            "Only the child with this name, whatever its case",
+            String::schema(),
+        ))
+        .response(
+            "200",
+            answer::<ChildrenBody>("One page of the children, folders first"),
+        )
+        .response(
+            "400",
+            problem_response("`validation`: the cursor is from another listing"),
+        )
+        .response(
+            "404",
+            problem_response("No such folder, or the caller may not view it"),
+        )
+        .response("409", problem_response("`files:not-a-folder`: it is a file"))
         .build();
     vec![
         RouteSpec::new(
@@ -640,7 +648,8 @@ pub fn routes() -> Vec<RouteSpec> {
             "/folders/{id}/children",
             get(children_route),
             op,
-        ),
+        )
+        .with_components(schemas::<ChildrenBody>()),
         RouteSpec::new(
             1,
             Method::GET,
@@ -658,13 +667,28 @@ pub fn routes() -> Vec<RouteSpec> {
                 .operation_id(Some("createFolder"))
                 .description(Some("Set private_home_only to true to require a fresh folder under the caller’s private Home. Incompatible with ensure."))
                 .tag("files")
+                .request_body(Some(body::<NewFolder>()))
+                .response(
+                    "200",
+                    answer::<NodeItem>("With `ensure`, the last folder of the path, new or not"),
+                )
+                .response("201", answer::<NodeItem>("The new folder"))
+                .response("403", problem_response("The caller may not add to the folder"))
+                .response("404", problem_response("No such parent folder or space"))
+                .response(
+                    "409",
+                    problem_response("The name is taken, the parent is a file, or the path is too deep"),
+                )
                 .build(),
-        ).with_meta(stube_sdk::RouteMeta::rest(&Method::POST).with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized)),
+        )
+        .with_components(exchanged::<NewFolder, NodeItem>())
+        .with_meta(stube_sdk::RouteMeta::rest(&Method::POST).with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized)),
     ]
 }
 
 /// The body of `POST /folders`: either `{parent, name}` or `{space, path, ensure}`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = FilesNewFolder)]
 #[serde(deny_unknown_fields)]
 pub struct NewFolder {
     /// Require a fresh creation in the caller's private Home.

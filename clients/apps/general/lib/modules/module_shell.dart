@@ -1842,7 +1842,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   String? _leftNotice;
 
   Future<void> _leftHousehold(AccountSession session, String household) {
-    _leftNotice = HubTexts.of(context).leftHousehold(household);
+    _leftNotice = HubTexts.signedOutOf(context).leftHousehold(household);
     return _endSession(session);
   }
 

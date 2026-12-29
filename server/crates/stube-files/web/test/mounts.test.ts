@@ -47,6 +47,7 @@ function open(
         Response.json({
           items: offers.map((config_id) => ({
             config_id,
+            label: config_id === "added-1" ? "Films of 2019" : config_id,
             attached: mounts().some((each) => each.config_id === config_id),
           })),
         }),
@@ -305,4 +306,11 @@ it("a member who opens the page sees no controls", async () => {
     expect(el.querySelector("[role=alert]")?.textContent).toContain("Not allowed");
   });
   expect(el.querySelector("[data-mount], [data-offer]")).toBeNull();
+});
+
+it("offers an added folder under the name the server admin gave it", async () => {
+  open(() => [], { offers: ["added-1"] });
+  fireEvent.click(await button("Attach: Films of 2019"));
+  const dialog = (await button("Attach")).closest("dialog") as HTMLElement;
+  expect(inside(dialog, "input").value).toBe("Films of 2019");
 });

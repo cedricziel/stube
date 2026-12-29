@@ -362,10 +362,8 @@ impl BlobStore {
                     Err(e) => Err(BlobError::Backend(e.to_string())),
                 }
             }
-            Some("pending") => {
-                record_hash(conn, commit).await?;
-                Ok(Decision::Publish)
-            }
+            // For a `pending` row the time starts again, so that a leftover of an earlier
+            // commit is not given up as old while this one writes it.
             Some(_) => {
                 set_pending(conn, household, &hash).await?;
                 record_hash(conn, commit).await?;
@@ -539,45 +537,7 @@ impl BlobStore {
             .execute(&mut *conn)
             .await
             .map_err(backend)?;
-        sqlx::query(
-            "WITH gone AS ( \
-               DELETE FROM core.blobs b \
-                WHERE b.household_id = $1 AND b.hash = $2 AND b.state = 'pending' \
-                  AND NOT EXISTS (SELECT 1 FROM core.blob_refs r \
-                                   WHERE r.household_id = $1 AND r.hash = $2) \
-                  AND NOT EXISTS (SELECT 1 FROM core.blob_claims c \
-                                   WHERE c.household_id = $1 AND c.hash = $2) \
-                  AND NOT EXISTS (SELECT 1 FROM core.blob_charges c \
-                                   WHERE c.household_id = $1 AND c.hash = $2) \
-                  AND NOT EXISTS (SELECT 1 FROM core.uploads u \
-                                   WHERE u.household_id = $1 AND u.result_hash = $2 \
-                                     AND u.state = 'committing' \
-                                     AND u.id IS DISTINCT FROM $3) \
-               RETURNING b.size) \
-             UPDATE core.storage_usage u \
-                SET used_bytes = greatest(u.used_bytes - gone.size, 0) \
-               FROM gone WHERE u.household_id = $1 AND u.account_id IS NULL",
-        )
-        .bind(household.uuid())
-        .bind(hash.as_bytes().as_slice())
-        .bind(upload)
-        .execute(&mut *conn)
-        .await
-        .map_err(backend)?;
-        sqlx::query(
-            "UPDATE core.blobs SET state = 'missing', pending_since = NULL \
-             WHERE household_id = $1 AND hash = $2 AND state = 'pending' \
-               AND NOT EXISTS (SELECT 1 FROM core.uploads u \
-                                WHERE u.household_id = $1 AND u.result_hash = $2 \
-                                  AND u.state = 'committing' \
-                                  AND u.id IS DISTINCT FROM $3)",
-        )
-        .bind(household.uuid())
-        .bind(hash.as_bytes().as_slice())
-        .bind(upload)
-        .execute(&mut *conn)
-        .await
-        .map_err(backend)?;
+        release_pending(conn, household, hash, upload).await?;
         tx.commit().await.map_err(problem)
     }
 
@@ -668,6 +628,57 @@ impl BlobStore {
         }
         Ok(Some(completion))
     }
+}
+
+/// Deletes the `pending` row of `hash` with its household bytes unless something holds the
+/// blob or an upload other than `upload` is committing it; a held one becomes `missing`.
+/// Whether the row went. The caller holds the blob's advisory lock.
+pub(crate) async fn release_pending(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    hash: &BlobHash,
+    upload: Option<uuid::Uuid>,
+) -> Result<bool, BlobError> {
+    let gone = sqlx::query(
+        "WITH gone AS ( \
+           DELETE FROM core.blobs b \
+            WHERE b.household_id = $1 AND b.hash = $2 AND b.state = 'pending' \
+              AND NOT EXISTS (SELECT 1 FROM core.blob_refs r \
+                               WHERE r.household_id = $1 AND r.hash = $2) \
+              AND NOT EXISTS (SELECT 1 FROM core.blob_claims c \
+                               WHERE c.household_id = $1 AND c.hash = $2) \
+              AND NOT EXISTS (SELECT 1 FROM core.blob_charges c \
+                               WHERE c.household_id = $1 AND c.hash = $2) \
+              AND NOT EXISTS (SELECT 1 FROM core.uploads u \
+                               WHERE u.household_id = $1 AND u.result_hash = $2 \
+                                 AND u.state = 'committing' \
+                                 AND u.id IS DISTINCT FROM $3) \
+           RETURNING b.size) \
+         UPDATE core.storage_usage u \
+            SET used_bytes = greatest(u.used_bytes - gone.size, 0) \
+           FROM gone WHERE u.household_id = $1 AND u.account_id IS NULL",
+    )
+    .bind(household.uuid())
+    .bind(hash.as_bytes().as_slice())
+    .bind(upload)
+    .execute(&mut *conn)
+    .await
+    .map_err(backend)?;
+    sqlx::query(
+        "UPDATE core.blobs SET state = 'missing', pending_since = NULL \
+         WHERE household_id = $1 AND hash = $2 AND state = 'pending' \
+           AND NOT EXISTS (SELECT 1 FROM core.uploads u \
+                            WHERE u.household_id = $1 AND u.result_hash = $2 \
+                              AND u.state = 'committing' \
+                              AND u.id IS DISTINCT FROM $3)",
+    )
+    .bind(household.uuid())
+    .bind(hash.as_bytes().as_slice())
+    .bind(upload)
+    .execute(&mut *conn)
+    .await
+    .map_err(backend)?;
+    Ok(gone.rows_affected() > 0)
 }
 
 /// Records on the commit's upload which blob it is about to publish.
@@ -772,7 +783,7 @@ pub(crate) async fn charge(
 }
 
 /// Adds `bytes` to one level's used bytes, creating its usage row if needed.
-async fn add_used(
+pub(crate) async fn add_used(
     conn: &mut PgConnection,
     household: HouseholdId,
     account: Option<AccountId>,

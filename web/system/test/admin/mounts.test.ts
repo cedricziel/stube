@@ -9,6 +9,10 @@ const LAKE = "0190aa00-0000-7000-8000-000000000002";
 const PATH = "/srv/example/media";
 const PUT = "PUT /api/v1/admin/files/mounts/media/households";
 const LIST = "GET /api/v1/admin/files/mounts";
+const ROOTS = "GET /api/v1/admin/files/mount-roots";
+const DISK = "GET /api/v1/admin/files/mount-roots/disk/folders";
+const STALE = "urn:stube:problem:precondition-failed";
+const ADDED = "added-0123456789abcdef";
 
 const folder = (more: object = {}) => ({
   id: "media",
@@ -19,14 +23,34 @@ const folder = (more: object = {}) => ({
   effective_households: [],
   state_at_startup: "present",
   overlaps_server_folders: false,
+  label: "media",
+  added: null,
   ...more,
 });
 
-const api = (mounts: object[] = [folder()]) => ({
+const films = (more: object = {}, withheld: string | null = null) =>
+  folder({
+    id: ADDED,
+    path: "/srv/example/disk/films",
+    label: "Films",
+    added: { root: "disk", path: "films", withheld },
+    ...more,
+  });
+
+const api = (
+  mounts: object[] = [folder()],
+  roots: object[] = [{ id: "disk", path: "/srv/example/disk" }],
+) => ({
   ...storage,
   "GET /api/v1/me": { instance_admin: true },
   "GET /api/v1/system/backup": { backup: null, alert: null },
   [LIST]: { items: mounts },
+  [ROOTS]: { items: roots },
+  [`${DISK}?path=`]: {
+    items: ["films", "series"].map((name) => ({ name, path: name })),
+    more: false,
+  },
+  [`${DISK}?path=films`]: { items: [], more: false },
   "GET /api/v1/admin/households": {
     items: [
       { id: `stube:core:household:${HOME}`, name: "Example family" },
@@ -89,6 +113,82 @@ describe("Admin: folders on the server's disks", () => {
     ).toBeTruthy();
   });
 
+  it("two_admins_do_not_undo_each_other", async () => {
+    const user = userEvent.setup();
+    const sent: unknown[] = [];
+    let reads = 0;
+    openAdmin({
+      route: "/storage",
+      api: {
+        ...api(),
+        [LIST]: () =>
+          ++reads === 1
+            ? json({ items: [folder()] }, 200, { etag: '"v1"' })
+            : json({ items: [folder({ admin_households: [HOME] })] }, 200, {
+                etag: '"v2"',
+              }),
+        [PUT]: async (request: Request) => {
+          const { households } = (await request.json()) as {
+            households: string[];
+          };
+          sent.push([request.headers.get("If-Match"), households]);
+          return sent.length === 1
+            ? problem(412, STALE, "The settings changed meanwhile")
+            : json(folder({ admin_households: households }), 200, {
+                etag: '"v3"',
+              });
+        },
+      },
+    });
+    const dialog = await choose(user);
+    await user.click(dialog.getByRole("checkbox", { name: "Lake house" }));
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+
+    expect((await dialog.findByRole("alert")).textContent).toContain(
+      "Someone else made a change",
+    );
+    const box = (name: string) =>
+      dialog.getByRole<HTMLInputElement>("checkbox", { name });
+    expect(box("Example family").checked).toBe(true);
+    expect(box("Lake house").checked).toBe(false);
+
+    await user.click(box("Lake house"));
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByText("Example family and Lake house"),
+    ).toBeTruthy();
+    expect(sent).toEqual([
+      ['"v1"', [LAKE]],
+      ['"v2"', [HOME, LAKE]],
+    ]);
+  });
+
+  it("a_folder_someone_else_removed_leaves_the_list", async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    const { ctx } = openAdmin({
+      route: "/storage",
+      api: {
+        ...api(),
+        [LIST]: () => json({ items: ++reads === 1 ? [films()] : [] }),
+        [`DELETE /api/v1/admin/files/mounts/${ADDED}`]: () =>
+          problem(412, STALE, "The settings changed meanwhile"),
+      },
+    });
+    const list = await show(user);
+    await user.click(list.getByRole("button", { name: "More for Films" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove…", hidden: true }),
+    );
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+
+    expect(await screen.findByText(/No folder is offered yet/)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(ctx.calls.toast.at(-1)).toMatchObject({
+      message: "Someone else has removed Films.",
+    });
+  });
+
   it("every_household_replaces_the_single_ones", async () => {
     const user = userEvent.setup();
     const sent: unknown[] = [];
@@ -117,6 +217,7 @@ describe("Admin: folders on the server's disks", () => {
         folder({ configured_households: [HOME] }),
         folder({
           id: "archive",
+          label: "archive",
           configured_households: ["*"],
           state_at_startup: "missing",
         }),
@@ -187,10 +288,165 @@ describe("Admin: folders on the server's disks", () => {
 
   it("no_folder_in_the_settings_file_says_so", async () => {
     const user = userEvent.setup();
-    openAdmin({ route: "/storage", api: api([]) });
+    openAdmin({ route: "/storage", api: api([], []) });
     await user.click(
       await screen.findByRole("button", { name: "Show folders" }),
     );
     expect(await screen.findByText(/names no folders yet/)).toBeTruthy();
+  });
+
+  it("adds_a_folder_and_then_asks_who_may_use_it", async () => {
+    const user = userEvent.setup();
+    const sent: unknown[] = [];
+    const { el } = openAdmin({
+      route: "/storage",
+      api: {
+        ...api(),
+        [LIST]: () => json({ items: sent.length === 0 ? [] : [films()] }),
+        "POST /api/v1/admin/files/mounts": async (request: Request) => {
+          sent.push(await request.json());
+          expect(request.headers.get("Idempotency-Key")).toBeTruthy();
+          return json(films(), 201);
+        },
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Show folders" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Add a folder…" }),
+    );
+    const dialog = within(screen.getByRole("dialog", { name: "Add a folder" }));
+    // The top folder itself is not one to add.
+    const add = await dialog.findByRole<HTMLButtonElement>("button", {
+      name: "Add folder",
+    });
+    expect(add.disabled).toBe(true);
+    await user.click(await dialog.findByRole("button", { name: "films" }));
+    expect(await dialog.findByText("No folders inside.")).toBeTruthy();
+    expect(dialog.getByText("/srv/example/disk/films")).toBeTruthy();
+    expect(await axeViolations(el)).toEqual([]);
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Films");
+    await user.click(dialog.getByRole("button", { name: "Add films" }));
+
+    expect(
+      await screen.findByRole("dialog", { name: "Who may use Films?" }),
+    ).toBeTruthy();
+    expect(sent).toEqual([{ root: "disk", path: "films", label: "Films" }]);
+  });
+
+  it("says_why_a_folder_was_not_added", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/storage",
+      api: {
+        ...api([]),
+        "POST /api/v1/admin/files/mounts": () =>
+          problem(
+            409,
+            "urn:stube:problem:files:folder-added",
+            "This folder was added already",
+          ),
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Show folders" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Add a folder…" }),
+    );
+    const dialog = within(screen.getByRole("dialog", { name: "Add a folder" }));
+    await user.click(await dialog.findByRole("button", { name: "films" }));
+    await user.click(await dialog.findByRole("button", { name: "Add films" }));
+    expect((await dialog.findByRole("alert")).textContent).toContain(
+      "added already",
+    );
+    await user.click(dialog.getByRole("button", { name: "Up" }));
+    expect(await dialog.findByRole("button", { name: "series" })).toBeTruthy();
+  });
+
+  it("without_a_top_folder_nothing_can_be_added", async () => {
+    const user = userEvent.setup();
+    openAdmin({ route: "/storage", api: api([folder()], []) });
+    const list = await show(user);
+    expect(screen.queryByRole("button", { name: "Add a folder…" })).toBeNull();
+    expect(list.queryByRole("button", { name: "More for media" })).toBeNull();
+  });
+
+  it("removing_names_who_loses_the_folder", async () => {
+    const user = userEvent.setup();
+    let items = [films({ admin_households: [HOME, LAKE] })];
+    const { ctx } = openAdmin({
+      route: "/storage",
+      api: {
+        ...api(),
+        [LIST]: () => json({ items }),
+        [`DELETE /api/v1/admin/files/mounts/${ADDED}`]: () => {
+          items = [];
+          return new Response(null, { status: 204 });
+        },
+      },
+    });
+    const list = await show(user);
+    await user.click(list.getByRole("button", { name: "More for Films" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove…", hidden: true }),
+    );
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Remove Films?" }),
+    );
+    expect(
+      dialog.getByText(/May use it now: Example family and Lake house\./),
+    ).toBeTruthy();
+    expect(dialog.getByText(/shares and links do not come back/)).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Remove" }));
+    expect(await screen.findByText(/No folder is offered yet/)).toBeTruthy();
+    expect(ctx.calls.api).toContain(
+      `DELETE /api/v1/admin/files/mounts/${ADDED}`,
+    );
+  });
+
+  it("renames_an_added_folder", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/storage",
+      api: {
+        ...api([films()]),
+        [`PUT /api/v1/admin/files/mounts/${ADDED}`]: async (request: Request) =>
+          json(films((await request.json()) as object)),
+      },
+    });
+    const list = await show(user);
+    await user.click(list.getByRole("button", { name: "More for Films" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Rename…", hidden: true }),
+    );
+    const dialog = within(screen.getByRole("dialog", { name: "Rename Films" }));
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Old films");
+    await user.click(dialog.getByRole("button", { name: "Rename" }));
+    expect(await screen.findByText("Old films")).toBeTruthy();
+  });
+
+  it("after_a_restore_the_folder_is_used_once_it_is_confirmed", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/storage",
+      api: {
+        ...api([films({}, "restored")]),
+        [`POST /api/v1/admin/files/mounts/${ADDED}/confirm`]: films(),
+      },
+    });
+    const list = await show(user);
+    expect(list.getByText(/restored from a backup/)).toBeTruthy();
+    await user.click(
+      list.getByRole("button", { name: "Use this folder: Films" }),
+    );
+    await expect
+      .poll(() => screen.queryByText(/restored from a backup/))
+      .toBeNull();
   });
 });

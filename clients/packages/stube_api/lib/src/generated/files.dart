@@ -55,10 +55,20 @@ class FilesApi {
   );
 
   /// createFile
-  Future<void> createFile() => _client.post<void>('/api/files/v1/files');
+  Future<FilesNode> createFile({required FilesNewFile body}) =>
+      _client.post<FilesNode>(
+        '/api/files/v1/files',
+        body: body.toJson(),
+        decode: (json) => FilesNode.fromJson(json as Map<String, dynamic>),
+      );
 
   /// createFolder
-  Future<void> createFolder() => _client.post<void>('/api/files/v1/folders');
+  Future<FilesNode> createFolder({required FilesNewFolder body}) =>
+      _client.post<FilesNode>(
+        '/api/files/v1/folders',
+        body: body.toJson(),
+        decode: (json) => FilesNode.fromJson(json as Map<String, dynamic>),
+      );
 
   /// createNotebook
   Future<Notebook> createNotebook({required NewNotebook body}) =>
@@ -69,7 +79,12 @@ class FilesApi {
       );
 
   /// createSpace
-  Future<void> createSpace() => _client.post<void>('/api/files/v1/spaces');
+  Future<FilesSpace> createSpace({required FilesNewSpace body}) =>
+      _client.post<FilesSpace>(
+        '/api/files/v1/spaces',
+        body: body.toJson(),
+        decode: (json) => FilesSpace.fromJson(json as Map<String, dynamic>),
+      );
 
   /// deleteSpace
   Future<void> deleteSpace({required String id}) =>
@@ -90,21 +105,19 @@ class FilesApi {
       );
 
   /// downloadFile
-  Future<void> downloadFile({required String id}) =>
-      _client.get<void>('/api/files/v1/files/${id}/content');
+  Future<Stream<List<int>>> downloadFile({
+    required String id,
+    String? disposition,
+  }) => _client.getStream(
+    '/api/files/v1/files/${id}/content',
+    query: {'disposition': disposition?.toString()},
+  );
 
   /// emptyTrash
   Future<PurgeAccepted> emptyTrash({required String id}) =>
       _client.delete<PurgeAccepted>(
         '/api/files/v1/spaces/${id}/trash',
         decode: (json) => PurgeAccepted.fromJson(json as Map<String, dynamic>),
-      );
-
-  /// fileThumbnail
-  Future<void> fileThumbnail({required String id, String? size}) =>
-      _client.get<void>(
-        '/api/files/v1/files/${id}/thumbnail',
-        query: {'size': size?.toString()},
       );
 
   /// getFolderSyncReport
@@ -166,8 +179,44 @@ class FilesApi {
   );
 
   /// listFolderChildren
-  Future<void> listFolderChildren({required String id}) =>
-      _client.get<void>('/api/files/v1/folders/${id}/children');
+  Future<FilesChildren> listFolderChildren({
+    required String id,
+    String? cursor,
+    int? limit,
+    String? sort,
+    String? order,
+    String? name,
+  }) => _client.get<FilesChildren>(
+    '/api/files/v1/folders/${id}/children',
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'sort': sort?.toString(),
+      'order': order?.toString(),
+      'name': name?.toString(),
+    },
+    decode: (json) => FilesChildren.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listFolderChildren, all pages.
+  Stream<FilesNode> listFolderChildrenAll({
+    required String id,
+    String? cursor,
+    int? limit,
+    String? sort,
+    String? order,
+    String? name,
+  }) => _client.pages(
+    '/api/files/v1/folders/${id}/children',
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'sort': sort?.toString(),
+      'order': order?.toString(),
+      'name': name?.toString(),
+    },
+    item: (json) => FilesNode.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listMounts
   Future<AttachedMounts> listMounts() => _client.get<AttachedMounts>(
@@ -224,11 +273,21 @@ class FilesApi {
   );
 
   /// listSpaceChanges
-  Future<void> listSpaceChanges({required String id}) =>
-      _client.get<void>('/api/files/v1/spaces/${id}/changes');
+  Future<FilesChanges> listSpaceChanges({
+    required String id,
+    required String since,
+    int? maxChanges,
+  }) => _client.get<FilesChanges>(
+    '/api/files/v1/spaces/${id}/changes',
+    query: {'since': since.toString(), 'max_changes': maxChanges?.toString()},
+    decode: (json) => FilesChanges.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listSpaces
-  Future<void> listSpaces() => _client.get<void>('/api/files/v1/spaces');
+  Future<FilesSpaces> listSpaces() => _client.get<FilesSpaces>(
+    '/api/files/v1/spaces',
+    decode: (json) => FilesSpaces.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listSyncPairings
   Future<SyncPairings> listSyncPairings({required String id}) =>
@@ -238,12 +297,32 @@ class FilesApi {
       );
 
   /// listTrash
-  Future<void> listTrash({required String id}) =>
-      _client.get<void>('/api/files/v1/spaces/${id}/trash');
+  Future<FilesTrashPage> listTrash({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.get<FilesTrashPage>(
+    '/api/files/v1/spaces/${id}/trash',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) => FilesTrashPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listTrash, all pages.
+  Stream<FilesTrashItem> listTrashAll({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/files/v1/spaces/${id}/trash',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) => FilesTrashItem.fromJson(json as Map<String, dynamic>),
+  );
 
   /// nodePath
-  Future<void> nodePath({required String id}) =>
-      _client.get<void>('/api/files/v1/nodes/${id}/path');
+  Future<FilesPath> nodePath({required String id}) => _client.get<FilesPath>(
+    '/api/files/v1/nodes/${id}/path',
+    decode: (json) => FilesPath.fromJson(json as Map<String, dynamic>),
+  );
 
   /// nodesExist
   Future<FilesNodesExist> nodesExist({required FilesNodeIds body}) =>
@@ -296,8 +375,14 @@ class FilesApi {
   );
 
   /// renameSpace
-  Future<void> renameSpace({required String id}) =>
-      _client.patch<void>('/api/files/v1/spaces/${id}');
+  Future<FilesSpace> renameSpace({
+    required String id,
+    required FilesRenameSpace body,
+  }) => _client.patch<FilesSpace>(
+    '/api/files/v1/spaces/${id}',
+    body: body.toJson(),
+    decode: (json) => FilesSpace.fromJson(json as Map<String, dynamic>),
+  );
 
   /// replaceFileContent
   Future<void> replaceFileContent({
@@ -341,8 +426,14 @@ class FilesApi {
   );
 
   /// restoreNode
-  Future<void> restoreNode({required String id}) =>
-      _client.post<void>('/api/files/v1/trash/${id}/restore');
+  Future<FilesNode> restoreNode({
+    required String id,
+    required FilesRestoreNode body,
+  }) => _client.post<FilesNode>(
+    '/api/files/v1/trash/${id}/restore',
+    body: body.toJson(),
+    decode: (json) => FilesNode.fromJson(json as Map<String, dynamic>),
+  );
 
   /// searchFiles
   Future<FilesSearchResponse> searchFiles({
@@ -392,8 +483,12 @@ class FilesApi {
   );
 
   /// statNode
-  Future<void> statNode({required String id}) =>
-      _client.get<void>('/api/files/v1/nodes/${id}');
+  Future<FilesNode> statNode({required String id, bool? privateHomeOnly}) =>
+      _client.get<FilesNode>(
+        '/api/files/v1/nodes/${id}',
+        query: {'private_home_only': privateHomeOnly?.toString()},
+        decode: (json) => FilesNode.fromJson(json as Map<String, dynamic>),
+      );
 
   /// stopSyncPairing
   Future<SyncPairingStop> stopSyncPairing({

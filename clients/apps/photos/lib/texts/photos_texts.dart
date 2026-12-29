@@ -6,18 +6,26 @@ import 'de.dart';
 import 'en.dart';
 
 /// What Photos says itself; the shared screens have their own in `StubeTexts` (interface-language
-/// design D5). Only the pages before signing in and the renewed sign-in are translated so far.
+/// design D5). So far the pages before signing in, the renewed sign-in and the account menu are
+/// translated.
 abstract class PhotosTexts {
   /// For the languages.
   const PhotosTexts();
 
   /// The texts in the language around [context].
   static PhotosTexts of(BuildContext context) =>
-      switch (StubeLanguageScope.of(context)) {
-        StubeLanguage.english => const EnglishPhotosTexts(),
-        StubeLanguage.german => const GermanPhotosTexts(),
-        StubeLanguage.germanFormal => const FormalGermanPhotosTexts(),
-      };
+      _in(StubeLanguageScope.of(context));
+
+  /// The texts for a page that is shown while nobody is signed in: in the phone's language,
+  /// also when a signed-in screen around [context] words them.
+  static PhotosTexts signedOutOf(BuildContext context) =>
+      _in(StubeLanguageScope.deviceOf(context));
+
+  static PhotosTexts _in(StubeLanguage language) => switch (language) {
+    StubeLanguage.english => const EnglishPhotosTexts(),
+    StubeLanguage.german => const GermanPhotosTexts(),
+    StubeLanguage.germanFormal => const FormalGermanPhotosTexts(),
+  };
 
   /// What the app is for, on the first page.
   String get welcome;
@@ -145,6 +153,21 @@ abstract class PhotosTexts {
   /// Two saved accounts have the same label.
   String get accountLooksAlike;
 
+  /// A saved account in the menu, with [email] only where the name is not enough.
+  String accountOn(String who, String server, String? email);
+
+  /// A saved account that cannot be opened for now.
+  String get accountUnavailable;
+
+  /// The way to the backup of this device.
+  String get backup;
+
+  /// The way to what was shared to the app.
+  String get imports;
+
+  /// The way to remove copies the app can no longer add.
+  String get removeUnfinishedImports;
+
   /// Above a sign-in the library asks for.
   String get signInAgainForLibrary;
 
@@ -168,4 +191,13 @@ abstract class PhotosTexts {
 
   /// Like [open], where another sign-in to [server] is on screen.
   String openSignedIn(String who, String server, String? email);
+
+  /// Asks before signing out.
+  String get signOutQuestion;
+
+  /// What signing out does.
+  String get signOutMeaning;
+
+  /// What it does to shared items that are still on their way.
+  String get signOutStopsImports;
 }

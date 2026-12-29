@@ -3,7 +3,7 @@
  * (change `photos-library-import`, design D12). It only reads.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
-import { send } from "@stube/upload";
+import { clientOf, type Schemas } from "./client.ts";
 import { type Folder, isPrivate, isSignedOut, listNames, uuid } from "./library-destination.ts";
 
 export interface Copy {
@@ -30,13 +30,6 @@ export interface Asking {
   readonly onAsked: (done: number, total: number) => void;
 }
 
-interface Node {
-  readonly id: string;
-  readonly parent: string | null;
-  readonly name: string;
-  readonly blake3: string | null;
-}
-
 /** What `POST /nodes/stat` takes. */
 const STAT_MAX = 100;
 /** After so many failures each further question is asked once only. */
@@ -44,17 +37,16 @@ const PATIENCE = 10;
 /** Where Photos takes a time from when the picture states none. */
 const GUESSED = new Set(["file-name", "file-time"]);
 
-interface Asset {
-  readonly kind: string;
-  readonly taken_at: string;
-  readonly sources?: { readonly taken: string };
-  readonly source?: { readonly file: string };
-  readonly seen_by_others?: boolean;
-}
+type Asset = Schemas["PhotosAsset"];
+type Node = Schemas["FilesNode"];
 
 async function readAsset(api: ApiAccess, asset: string, signal: AbortSignal): Promise<Asset> {
-  const response = await send(api, `/api/photos/v1/assets/${uuid(asset)}`, { signal, cache: "no-store" });
-  return (await response.json()) as Asset;
+  const { data } = await clientOf(api).GET("/api/photos/v1/assets/{id}", {
+    params: { path: { id: uuid(asset) } },
+    signal,
+    init: { cache: "no-store" },
+  });
+  return data;
 }
 
 /** An older server cannot say who sees a picture, which counts as someone. */
@@ -96,13 +88,8 @@ export async function findCopies(
   for (let at = 0; at < ids.length; at += STAT_MAX) {
     const part = ids.slice(at, at + STAT_MAX);
     const items = await answered(async () => {
-      const response = await send(api, "/api/files/v1/nodes/stat", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ids: part }),
-        signal,
-      });
-      return ((await response.json()) as { items: readonly Node[] }).items;
+      const { data } = await clientOf(api).POST("/api/files/v1/nodes/stat", { body: { ids: part }, signal });
+      return data.items;
     });
     if (typeof items === "string") for (const id of part) nodes.set(id, "unanswered");
     else for (const node of items) nodes.set(node.id, node);
@@ -127,7 +114,7 @@ export async function findCopies(
     if (seen(asset) || node.parent === null) return "seen";
     const folder = await folderOf(node.parent);
     if (typeof folder === "string") return folder;
-    const dated = !GUESSED.has(asset.sources?.taken ?? "");
+    const dated = !GUESSED.has(asset.sources.taken);
     return { folder, name: node.name, taken: Date.parse(asset.taken_at), dated };
   };
   const copies = new Map<string, Copy | NoCopy>();

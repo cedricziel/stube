@@ -214,6 +214,23 @@ pub(crate) async fn retain(
     Ok(crate::store::BlobStore::metadata_in(tx, hash).await?.0)
 }
 
+/// Locks the rows of `hashes` in hash order (see [`stube_sdk::Blobs::lock`]). `FOR UPDATE`,
+/// as [`release`] takes: a weaker lock would have to grow there, and two transactions that
+/// both hold it would wait for each other.
+pub(crate) async fn lock(tx: &mut HouseholdTx, hashes: &[BlobHash]) -> Result<(), BlobError> {
+    let hashes: Vec<&[u8]> = hashes.iter().map(|h| h.as_bytes().as_slice()).collect();
+    sqlx::query(
+        "SELECT FROM core.blobs WHERE household_id = $1 AND hash = ANY($2) \
+         ORDER BY hash FOR UPDATE",
+    )
+    .bind(tx.household().uuid())
+    .bind(hashes)
+    .execute(tx.conn())
+    .await
+    .map_err(backend)?;
+    Ok(())
+}
+
 /// Locks the blob row first, so neither GC nor a release can pull it away while the
 /// grant is checked. `NO KEY UPDATE` rather than `SHARE`: two attaches that both
 /// un-mark the row would otherwise deadlock upgrading their shared locks. `None` when

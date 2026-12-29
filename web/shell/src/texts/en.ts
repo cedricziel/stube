@@ -15,6 +15,13 @@ export const en = {
   },
   systemApps: { search: "Search", settings: "Settings", admin: "Admin" },
   home: {
+    photos: {
+      from: (from: string) => `New photos from ${from}`,
+      title: "New photos",
+      line: (count: number, album: string) =>
+        `${String(count)} new in ${album}`,
+      open: "Open album",
+    },
     recent: "Pick up where you left off",
     changed: (age: string) => `Changed ${age}`,
     age: {

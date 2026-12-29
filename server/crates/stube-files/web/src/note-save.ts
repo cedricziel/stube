@@ -4,11 +4,11 @@
  * Loaded apart from the Files window, which only needs {@link Base}.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
-import { appendUpload, createUpload, INSUFFICIENT_STORAGE, send, transient } from "@stube/upload";
+import { appendUpload, createUpload, INSUFFICIENT_STORAGE, transient } from "@stube/upload";
 import { createFile, ensureFolder, fileContent, listSpaces, newKey, pathId, type FileNode } from "./api.ts";
+import { clientOf } from "./client.ts";
 
 export const NOTE_LIMIT = 1024 * 1024;
-const FILES = "/api/files/v1/files";
 
 /** The version a draft's text is based on, and the text of that version when it is known. */
 export interface Base {
@@ -204,13 +204,12 @@ async function put(
   key: string,
   signal: AbortSignal,
 ): Promise<{ item: FileNode; etag: string | null }> {
-  const response = await send(api, `${FILES}/${pathId(file)}/content`, {
-    method: "PUT",
-    headers: { "content-type": "application/json", "If-Match": etag, "Idempotency-Key": key },
-    body: JSON.stringify({ blob, media_type: "text/markdown" }),
+  const { data, response } = await clientOf(api).PUT("/api/files/v1/files/{id}/content", {
+    params: { path: { id: pathId(file) }, header: { "If-Match": etag, "Idempotency-Key": key } },
+    body: { blob, media_type: "text/markdown" },
     signal,
   });
-  return { item: (await response.json()) as FileNode, etag: response.headers.get("etag") };
+  return { item: data as FileNode, etag: response.headers.get("etag") };
 }
 
 async function write(

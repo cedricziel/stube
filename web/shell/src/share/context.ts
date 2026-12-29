@@ -124,7 +124,7 @@ export function createLinkContext(
   const save =
     module.id === "files"
       ? linkSave(
-          (path) => api.fetch(path, { signal }),
+          { fetch: (path, init) => api.fetch(path, { ...init, signal }) },
           () => link.token(),
         )
       : undefined;

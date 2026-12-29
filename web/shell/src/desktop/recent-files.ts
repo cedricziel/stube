@@ -3,6 +3,7 @@ import type { ModuleContext } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { paths } from "@stube/sdk/openapi";
 import { ICON_NAMES, type IconName } from "@stube/tokens/icons";
+import { stillIn } from "./household.ts";
 
 export interface RecentFile {
   readonly id: string;
@@ -38,12 +39,7 @@ export async function recentFiles(
     },
     signal,
   });
-  // Asked after the files, so that a switch in another tab between the two is seen.
-  const { data: households } = await client.GET("/api/v1/me/households", {
-    signal,
-  });
-  const current = households.items.find((item) => item.current)?.id;
-  if (current !== household) return [];
+  if (!(await stillIn(client, household, signal))) return [];
   return data.items.slice(0, 4).flatMap((item) => {
     const changedAt = new Date(item.updated_at);
     if (item.type !== "files/file" || Number.isNaN(changedAt.getTime()))

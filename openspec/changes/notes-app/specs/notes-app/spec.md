@@ -219,7 +219,7 @@ Renaming a note in Notes SHALL change the links to it in the notes of the notebo
 
 #### Scenario: Too many links
 
-- **WHEN** more than 75 notes that the person may edit link to the note
+- **WHEN** more than 200 notes that the person may edit link to the note
 - **THEN** the answer is `409` `urn:stube:problem:files:too-many-links` with their number, and neither the note nor any link changes
 - **AND** the question before the rename gives the number and says that links to the old name stop working when only the note is renamed
 - **AND** when the person chooses that (`change_links` false), only the note is renamed

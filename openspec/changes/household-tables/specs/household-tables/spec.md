@@ -45,7 +45,8 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 
 #### Scenario: Missing token scope
 - **WHEN** a member with table visibility uses a token without the required operation scope
-- **THEN** REST returns 403 urn:stube:problem:forbidden and MCP omits the tool from discovery and returns JSON-RPC -32602 (unknown tool) without dispatch
+- **THEN** REST returns 403 urn:stube:problem:forbidden and MCP omits the tool from discovery
+- **AND** a direct MCP call to an approved tool without its required scope returns HTTP 403 urn:stube:problem:forbidden with a WWW-Authenticate insufficient_scope challenge naming the missing scope, without dispatch
 
 #### Scenario: Denied access
 - **WHEN** the token has the required scope but a reader attempts a write or an editor changes grants or schema

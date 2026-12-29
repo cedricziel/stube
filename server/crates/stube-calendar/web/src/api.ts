@@ -1,6 +1,6 @@
 import { ProblemError, type ModuleContext, type Route } from "@stube/sdk";
 import { swatches } from "@stube/ui";
-import { clientOf, limited, type Schemas } from "./client.ts";
+import { clientOf, limited, local, type Schemas } from "./client.ts";
 import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
 
@@ -134,12 +134,6 @@ export async function lost(ctx: ModuleContext, ...tried: (Calendar | undefined)[
   }
 }
 
-/** The ID in the answer to a change. The change is made, also when nobody can read the answer. */
-export async function idIn(answer: Response) {
-  const body = (await answer.json().catch(() => null)) as { id?: string } | null;
-  return body?.id;
-}
-
 export async function request(
   ctx: ModuleContext,
   path: string,
@@ -177,19 +171,13 @@ export interface Opened {
   /** None when these fields cannot say what the event is. */
   event: Fields | null;
   has_reminder: boolean;
+  /** How many days of it were changed one by one. */
+  changed: number;
 }
 
 /** Where a request about an event goes, or about the day of it that is open. */
 export const path = ({ id }: Pick<Opened, "id">) =>
   base + "/" + id.slice(EVENT.length);
-export const dayPath = (opened: Pick<Opened, "id" | "recurrence">) =>
-  path(opened) +
-  (opened.recurrence === null
-    ? ""
-    : "?" +
-      new URLSearchParams({
-        recurrence_id: opened.recurrence,
-      }).toString());
 
 type Asked = Pick<
   Opened,
@@ -197,13 +185,20 @@ type Asked = Pick<
 >;
 
 export async function read(ctx: ModuleContext, asked: Asked): Promise<Opened> {
-  const { etag, event, has_reminder } = (await (
-    await request(ctx, dayPath(asked))
-  ).json()) as Pick<Opened, "etag" | "event" | "has_reminder">;
+  const { recurrence } = asked;
+  const { data } = await clientOf(ctx).GET("/api/calendar/v1/events/{id}", {
+    params: {
+      path: { id: local(asked.id) },
+      query: recurrence === null ? {} : { recurrence_id: recurrence },
+    },
+  });
+  const { etag, event, has_reminder, ical } = data;
+  const whole = asked.repeats && recurrence === null;
   const { title } = asked;
   return {
     ...asked,
     ...{ etag, event, has_reminder },
+    changed: whole ? (ical.match(/^RECURRENCE-ID[;:]/gim)?.length ?? 0) : 0,
     title: event?.title === "" ? title : (event?.title ?? title),
   };
 }

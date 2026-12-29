@@ -10,9 +10,9 @@ import {
   deleteUpload,
   INSUFFICIENT_STORAGE,
   noSpaceMessage,
-  send,
   uploadOffset,
 } from "@stube/upload";
+import { clientOf } from "./client.ts";
 import { addToAlbum, retriesWithSameKey } from "./albums.ts";
 import {
   accepted,
@@ -547,16 +547,11 @@ export class UploadQueue {
   ): Promise<Record<string, string>> {
     const all: Record<string, string> = {};
     for (let at = 0; at < hashes.length; at += LOOKUP_MAX) {
-      const response = await send(api, "/api/photos/v1/assets/lookup", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ blake3: hashes.slice(at, at + LOOKUP_MAX) }),
+      const { data } = await clientOf(api).POST("/api/photos/v1/assets/lookup", {
+        body: { blake3: hashes.slice(at, at + LOOKUP_MAX) },
         signal,
       });
-      const { found } = (await response.json()) as {
-        found: Record<string, string>;
-      };
-      Object.assign(all, found);
+      Object.assign(all, data.found);
     }
     return all;
   }
@@ -605,20 +600,16 @@ export class UploadQueue {
       item.createKey = `"${crypto.randomUUID()}"`;
     item.parent = parent;
     try {
-      await send(api, "/api/files/v1/files", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "idempotency-key": item.createKey,
-        },
-        body: JSON.stringify({
+      await clientOf(api).POST("/api/files/v1/files", {
+        params: { header: { "Idempotency-Key": item.createKey } },
+        body: {
           parent,
           name: file.name,
           blob: item.blob,
           ...(file.type ? { media_type: file.type } : {}),
           on_conflict: "rename",
           modified_at: new Date(file.lastModified).toISOString(),
-        }),
+        },
         signal,
       });
     } catch (error) {

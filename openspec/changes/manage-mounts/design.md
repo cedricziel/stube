@@ -53,11 +53,12 @@ The settings file names the top folders the app may offer, once: `[modules.files
 | `POST /admin/files/mounts` | adds a folder (`root`, `path`, `label`), with `Idempotency-Key`; the server makes the ID |
 | `PUT /admin/files/mounts/{id}` | changes the label, with `If-Match` |
 | `PUT /admin/files/mounts/{id}/households` | the existing route; it serves added folders too and stays the only way to set the list |
+| `POST /admin/files/mounts/{id}/confirm` | vouches for an added folder after a restore, with `If-Match` |
 | `DELETE /admin/files/mounts/{id}` | removes an added folder; one from the settings file answers 409 |
 
 Adding a folder that overlaps the server's own is refused. The answer says only that the folder overlaps the server's own data, never which folder or file of the server it is.
 
-The path of an added folder never changes, because shares, links and rights in the households hang on its files. Another path is another folder. Removing a folder makes it unavailable in the households that attached it; the question names their number first and says that adding the same path again makes a new folder, whose old attachments, shares and links do not come back. Files on the disk stay.
+The path of an added folder never changes, because shares, links and rights in the households hang on its files. Another path is another folder. Removing a folder makes it unavailable in the households that attached it; the question says first which households may use it, and that adding the same path again makes a new folder, whose old attachments, shares and links do not come back. Files on the disk stay. Files cannot count the attachments of all households, because each transaction acts in one, so the question names the households the folder is offered to.
 
 A listing waits two seconds at most and two run at once, so a disk that hangs holds few threads.
 

@@ -21,3 +21,7 @@ export type IdentityProvider = Schemas["IdentityProvider"];
 export type AdminHousehold = Schemas["AdminHousehold"];
 /** Its households are UUIDs, or `["*"]` for every household. */
 export type AdminMount = Schemas["AdminMount"];
+/** Where folders can be added. */
+export type MountRoot = Schemas["MountRoot"];
+export type HostFolder = Schemas["HostFolder"];
+export type HostFolders = Schemas["HostFolders"];

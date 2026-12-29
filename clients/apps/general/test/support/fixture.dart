@@ -249,8 +249,12 @@ class FakeServer {
   /// The notices `GET /api/v1/notifications` lists. Null is a server without the list.
   List<Map<String, Object?>>? notifications;
 
+  /// The language of the account; null is a server that cannot be asked.
+  String? language;
+
   /// The browser whose last request holds the `nonce` the ID token must echo.
-  late FakeBrowser browser;
+  set browser(FakeBrowser value) => _browser = value;
+  FakeBrowser? _browser;
 
   /// Every path the app asked of the server, in order.
   final paths = <String>[];
@@ -298,6 +302,16 @@ class FakeServer {
         });
       case '/oauth/token':
         return _json(_tokens());
+      case '/api/v1/me/session' when language != null:
+        return _json({
+          'kind': 'user',
+          'account_id': 'stube:identity:account:alex',
+          'client_id': 'stube-app',
+          'household_id': 'stube:identity:household:h1',
+          'language': language,
+          'role': 'member',
+          'scopes': ['core:read'],
+        });
       case '/api/v1/me/households':
         return _json({
           'items': [
@@ -336,13 +350,14 @@ class FakeServer {
   });
 
   Map<String, Object?> _tokens() {
-    final nonce = browser.opened.last.queryParameters['nonce'];
-    final idToken = signedIdToken(key, nonce: nonce);
+    // A renewal has no browser and gets no ID token.
+    final nonce = _browser?.opened.last.queryParameters['nonce'];
+    final idToken = _browser == null ? null : signedIdToken(key, nonce: nonce);
     return {
       'access_token':
           'e30.${_segment({'sub': subject, 'sid': 'session-1', 'hh': 'stube:identity:household:h1'})}.sig',
       'refresh_token': refreshToken,
-      'id_token': idToken,
+      'id_token': ?idToken,
       'token_type': 'Bearer',
       'expires_in': 3600,
       'scope': 'openid profile offline_access core:read core:write',

@@ -9,14 +9,18 @@
 //!
 //! 1. folders, from the space's root down, by ID where they are equally deep,
 //! 2. the files in them that it changes, by ID when there are several,
-//! 3. stored contents, then the storage counters,
-//! 4. the space's list of changes, last.
+//! 3. permissions, when it changes any,
+//! 4. stored contents by hash, all in one call of [`stube_sdk::Blobs::lock`] before the first
+//!    is attached or released, then the storage counters, which those calls lock,
+//! 5. the space's list of changes, last.
 //!
 //! A write that starts with a file must not lock its folder afterwards. The foreign key does
 //! that unseen: a second update of a row in one transaction checks the key again and locks the
 //! folder. Such a write updates the row once.
 //!
 //! `lock_nodes` locks any set of files and folders like this.
+//!
+//! Some background paths do not follow this order yet (issue #2764).
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -24,6 +28,7 @@ use std::collections::HashSet;
 use http::StatusCode;
 use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::db::sqlx;
+use stube_sdk::openapi::ToSchema;
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{BoxFuture, CoreProblem, Principal, Problem};
 use uuid::Uuid;
@@ -377,8 +382,9 @@ impl ViewCheck for AuthzView<'_> {
     }
 }
 
-/// What to do when a live sibling has the requested name (D4).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+/// What to do when a live sibling has the requested name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, ToSchema)]
+#[schema(as = FilesOnConflict)]
 #[serde(rename_all = "snake_case")]
 pub enum OnConflict {
     /// Refuse with `409 files:name-conflict`.

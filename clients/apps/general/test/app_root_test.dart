@@ -7,7 +7,8 @@ import 'package:general/main.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
-import 'package:stube_ui/stube_ui.dart' show StubeScaffold;
+import 'package:stube_ui/stube_ui.dart'
+    show StubeLanguage, StubeLanguageScope, StubeScaffold;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
@@ -33,9 +34,11 @@ void main() {
     Future<AppStorage> Function()? openStorage,
     List<Map<String, Object?>>? notifications,
     Future<bool> Function(Uri url)? openInBrowser,
+    String? language,
   }) async {
     final server = FakeServer(JsonWebKey.generate('RS256', keyBitLength: 2048))
-      ..notifications = notifications;
+      ..notifications = notifications
+      ..language = language;
     // A household with a module has the tabs and their top bar.
     if (notifications != null) server.modules = [module('files')];
     await tester.pumpWidget(
@@ -370,6 +373,75 @@ void main() {
     device.localesTestValue = const [Locale('en', 'GB')];
     await tester.pumpAndSettle();
     expect(find.text('Connect to your Stube'), findsOneWidget);
+  });
+
+  Future<void> askToSignOut(WidgetTester tester) async {
+    await leaveHome(tester);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> choiceShown(WidgetTester tester, StubeLanguage choice) =>
+      settleOrFail(
+        tester,
+        done: () =>
+            tester
+                .widget<StubeLanguageScope>(find.byType(StubeLanguageScope))
+                .language ==
+            choice,
+        what: 'the choice to apply',
+      );
+
+  testWidgets("uses the account's choice after sign-in", (tester) async {
+    platform(TargetPlatform.android);
+    await real(tester, phone.seed);
+    await launch(
+      tester,
+      waitFor: find.byType(StubeScaffold),
+      what: 'the signed-in shell',
+      language: 'de-x-formal',
+    );
+    await choiceShown(tester, StubeLanguage.germanFormal);
+
+    await askToSignOut(tester);
+    expect(find.text('Von https://home.example.org abmelden?'), findsOneWidget);
+    expect(find.textContaining('Ihre Daten bleiben'), findsOneWidget);
+
+    await tester.tap(find.text('Abmelden'));
+    await settleOrFail(
+      tester,
+      done: () => find
+          .text('Sign in to https://home.example.org')
+          .evaluate()
+          .isNotEmpty,
+      what: "the sign-in page in the phone's language",
+    );
+    expect(
+      phone.files().keys.where((path) => path.endsWith('/language')),
+      isEmpty,
+      reason: 'signing out removes the choice from the phone',
+    );
+  });
+
+  testWidgets('starts offline in the chosen language', (tester) async {
+    platform(TargetPlatform.android);
+    await real(tester, phone.seed);
+    await launch(
+      tester,
+      waitFor: find.byType(StubeScaffold),
+      what: 'the signed-in shell',
+      language: 'de',
+    );
+    await choiceShown(tester, StubeLanguage.german);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await launch(
+      tester,
+      waitFor: find.byType(StubeScaffold),
+      what: 'the signed-in shell without an answer',
+    );
+    await askToSignOut(tester);
+    expect(find.text('Von https://home.example.org abmelden?'), findsOneWidget);
   });
 
   testWidgets('asks to sign in again in German', (tester) async {

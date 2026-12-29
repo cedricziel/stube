@@ -49,7 +49,10 @@
         ? `${people(to)} will see this.${loss}`
       : from?.seen_by !== "you"
         ? `The others will no longer see it. ${refresh}`
-        : "Only you see it there, as now.")}
+        : "Only you see it there, as now.") +
+    (opened.has_reminder && to.seen_by !== "you"
+      ? " Its reminder will ring for them too."
+      : "")}
   action={`Move to ${name}`}
   ask={(key: Key) =>
     clientOf(ctx).POST("/api/calendar/v1/events/{id}/move", {
