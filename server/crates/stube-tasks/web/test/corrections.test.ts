@@ -94,7 +94,8 @@ function household() {
     if (server.status) {
       const { status, problem: type } = server;
       server.status = 0;
-      return Response.json({ type }, { status });
+      const headers = { "Content-Type": "application/problem+json" };
+      return Response.json({ type }, { status, headers });
     }
     const key = new Headers(init?.headers).get("Idempotency-Key") ?? "";
     let reply = replies.get(key);

@@ -32,7 +32,7 @@ async function start(more: object[] = []) {
   });
   const fetch = (url: string, init?: RequestInit) => {
     const path = url.replace("/api/tasks/v1", "");
-    if (init?.method) {
+    if (init?.method && init.method !== "GET") {
       writes.push(init.method + " " + path);
       const id = /\/(\w+)(\?|\/|$)/.exec(path.slice(1))?.[1];
       for (const rows of [items, lists] as { id: string }[][]) {

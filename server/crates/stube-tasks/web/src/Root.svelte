@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import type { ModuleContext } from "@stube/sdk";
+  import { ProblemError, type ModuleContext } from "@stube/sdk";
+  import { createApiClient, type ApiAnswer } from "@stube/sdk/client";
+  import type { components, paths } from "@stube/sdk/openapi";
   import {
     Button,
     TextField,
@@ -15,37 +17,26 @@
   import TaskEditor from "./TaskEditor.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
-  interface Item {
-    id: string;
-    label: string;
-    checked: boolean;
-    revision: number;
-  }
-  interface Chore {
-    id: string;
-    title: string;
-    due_on: string;
-    assignee: string | null;
-    revision: number;
-  }
-  interface Member {
-    id: string;
-    display_name: string;
-    username: string;
-    role: string;
-  }
+  type Schemas = components["schemas"];
+  type Item = Schemas["ShoppingItem"];
+  type Chore = Schemas["WeeklyChore"];
+  type Member = Schemas["HouseholdMember"];
   type Row = Item | Chore;
+  /** A retry with the same key is the same request. */
+  interface Once {
+    "Idempotency-Key": string;
+  }
   interface Write {
-    path: string;
-    init: RequestInit;
+    /** Sends it; what it answers applies the reply, and is true when nothing is left to refresh. */
+    send: () => Promise<() => boolean | undefined>;
     /** The task as it was when the change was made, to recognise a conflict. */
     item?: Row | undefined;
-    /** Applies a confirmed reply. Returns true when nothing is left to refresh. */
-    done?: ((reply: unknown) => boolean | undefined) | undefined;
     /** What to say when the thing to change is gone. */
     gone?: string | undefined;
     /** An edit: a conflict keeps its form and what was typed. */
     keep?: boolean | undefined;
+    /** It changes a list, not a task. */
+    list?: boolean | undefined;
     /** Selects what to focus once the change is confirmed and read back. */
     focus?: string | undefined;
   }
@@ -59,16 +50,8 @@
     list?: string | undefined;
     undo?: { label: string; deletion: string } | undefined;
   }
-  interface List {
-    id: string;
-    name: string;
-    legacy: string | null;
-    revision: number;
-    deletable?: boolean;
-    /** Who sees it. Older servers have only lists of the household and send none. */
-    kind?: "shared" | "private";
-  }
-  const api = "/api/tasks/v1/";
+  type List = Schemas["TaskList"];
+  const client = untrack(() => createApiClient<paths>(ctx.api));
   const gone = "That task was already removed.";
   let route = $state(untrack(() => ctx.route.path));
   let lists = $state<List[]>([]);
@@ -184,44 +167,42 @@
     reset();
     retry = undefined;
   }
-  interface Failure {
-    status: number;
-    type?: string | undefined;
-  }
-  async function request(path: string, init?: RequestInit, read?: number) {
-    const response = await ctx.api.fetch(path, { ...init, signal: ctx.signal });
-    if (read !== undefined && read !== generation)
-      throw new Error("Superseded read");
-    const { status } = response;
-    // A missing task or list is not lost access; only the lists themselves are.
-    if (status === 401 || status === 403) clear();
-    else if (status === 404 && path.startsWith(api + "lists") && !init) clear();
-    if (!response.ok) {
-      const problem = (await response.json().catch(() => ({}))) as {
-        type?: string;
-      };
-      const failure: Failure = { status, type: problem.type };
-      throw new Error(response.statusText, { cause: failure });
+  /** What was answered. `read` is the generation of a read; an older one says nothing. */
+  async function answered<T>(
+    asked: Promise<ApiAnswer<T>>,
+    read?: number,
+    ofLists = false,
+  ) {
+    const superseded = () => read !== undefined && read !== generation;
+    try {
+      const { data } = await asked;
+      if (superseded()) throw new Error("Superseded read");
+      return data;
+    } catch (error) {
+      if (superseded()) throw new Error("Superseded read", { cause: error });
+      const status = error instanceof ProblemError ? error.status : 0;
+      // A missing task or list is not lost access; only the lists themselves are.
+      if ([401, 403].includes(status) || (status === 404 && ofLists)) clear();
+      throw error;
     }
-    return response;
   }
-  async function pages<T>(base: string, current: number) {
+  async function pages<T>(
+    read: (
+      after: { cursor?: string },
+    ) => Promise<ApiAnswer<{ items: T[]; next_cursor: string | null }>>,
+    current: number,
+    ofLists = false,
+  ) {
     const items: T[] = [];
-    let path = base;
-    while (path) {
-      const response = await request(path, undefined, current);
-      const page = (await response.json()) as {
-        items: T[];
-        next_cursor: string | null;
-      };
-      if (current !== generation) throw new Error("Superseded read");
+    let after: { cursor?: string } | undefined = {};
+    while (after) {
+      const page: { items: T[]; next_cursor: string | null } = await answered(
+        read(after),
+        current,
+        ofLists,
+      );
       items.push(...page.items);
-      path = page.next_cursor
-        ? base +
-          (base.includes("?") ? "&" : "?") +
-          "cursor=" +
-          encodeURIComponent(page.next_cursor)
-        : "";
+      after = page.next_cursor ? { cursor: page.next_cursor } : undefined;
     }
     return items;
   }
@@ -230,7 +211,13 @@
     const current = ++generation;
     reading = true;
     try {
-      const loaded = await pages<List>(api + "lists", current);
+      const { signal } = ctx;
+      const loaded = await pages(
+        (query) =>
+          client.GET("/api/tasks/v1/lists", { params: { query }, signal }),
+        current,
+        true,
+      );
       if (current !== generation) return;
       lists = loaded;
       if (!selected) {
@@ -239,17 +226,30 @@
         return;
       }
       // The most rows the server gives at once.
-      const filter =
-        "?list_id=" + encodeURIComponent(selected.id) + "&limit=200";
+      const query = { list_id: selected.id, limit: 200 };
       const [simple, recurring, roster] = await Promise.all([
-        pages<Item>(api + "shopping" + filter, current),
-        pages<Chore>(api + "chores" + filter, current),
+        pages(
+          (after) =>
+            client.GET("/api/tasks/v1/shopping", {
+              params: { query: { ...query, ...after } },
+              signal,
+            }),
+          current,
+        ),
+        pages(
+          (after) =>
+            client.GET("/api/tasks/v1/chores", {
+              params: { query: { ...query, ...after } },
+              signal,
+            }),
+          current,
+        ),
         // Nobody else can do a task in a list that only its owner sees.
         mine
           ? { items: [] }
-          : request("/api/v1/household/members", undefined, current).then(
-              async (response) =>
-                (await response.json()) as { items: Member[] },
+          : answered(
+              client.GET("/api/v1/household/members", { signal }),
+              current,
             ),
       ]);
       if (current !== generation) return;
@@ -284,48 +284,72 @@
   }
   function submit(item?: Row) {
     if (blocked || !selected) return;
-    const base =
-      api + ((item ? "title" in item : weekly) ? "chores" : "shopping");
-    const person = mine ? ctx.session.accountId : assignee;
-    if (!item && (!label.trim() || (weekly && (!due || !person)))) return;
-    const purchase = item && "checked" in item;
-    let body;
-    if (item) {
-      body =
-        "checked" in item
-          ? { checked: !item.checked, revision: item.revision }
-          : { due_on: item.due_on, take_over: item.assignee === null };
-    } else {
-      body = weekly
-        ? {
-            title: label.trim(),
-            due_on: due,
-            assignee: person,
-            list_id: selected.id,
-          }
-        : { label: label.trim(), list_id: selected.id };
-    }
-    if (item)
+    const { signal } = ctx;
+    const list_id = selected.id;
+    if (item && "checked" in item) {
+      const body = { checked: !item.checked, revision: item.revision };
       send(
-        base + "/" + item.id + (purchase ? "/checked" : "/complete"),
-        purchase ? "PUT" : "POST",
-        body,
+        (header) =>
+          client.PUT("/api/tasks/v1/shopping/{id}/checked", {
+            params: { path: { id: item.id }, header },
+            body,
+            signal,
+          }),
         { item, gone },
       );
-    else
-      send(base, "POST", body, {
-        gone: "That list was removed.",
-        done: () => {
-          weekly = false;
-          label = "";
-          due = "";
-          assignee = undefined;
-          return false;
-        },
-      });
+      return;
+    }
+    if (item) {
+      const body = { due_on: item.due_on, take_over: item.assignee === null };
+      send(
+        (header) =>
+          client.POST("/api/tasks/v1/chores/{id}/complete", {
+            params: { path: { id: item.id }, header },
+            body,
+            signal,
+          }),
+        { item, gone },
+      );
+      return;
+    }
+    const text = label.trim();
+    const person = mine ? ctx.session.accountId : assignee;
+    if (!text) return;
+    const write = {
+      gone: "That list was removed.",
+      done: () => {
+        weekly = false;
+        label = "";
+        due = "";
+        assignee = undefined;
+        return false;
+      },
+    };
+    if (!weekly) {
+      const body = { label: text, list_id };
+      send(
+        (header) =>
+          client.POST("/api/tasks/v1/shopping", {
+            params: { header },
+            body,
+            signal,
+          }),
+        write,
+      );
+      return;
+    }
+    if (!due || !person) return;
+    const body = { title: text, due_on: due, assignee: person, list_id };
+    send(
+      (header) =>
+        client.POST("/api/tasks/v1/chores", {
+          params: { header },
+          body,
+          signal,
+        }),
+      write,
+    );
   }
-  const taskPath = (row: Row) =>
-    api + ("title" in row ? "chores/" : "shopping/") + row.id;
   const taskName = (row: Row) => ("title" in row ? row.title : row.label);
   async function closeEditor() {
     const id = edited?.id;
@@ -334,17 +358,10 @@
     root?.querySelector<HTMLElement>(`[data-edit="${id ?? ""}"]`)?.focus();
   }
   function saveTask(row: Row, draft: Draft) {
-    const revision = row.revision;
-    const body =
-      "title" in row
-        ? {
-            title: draft.name,
-            due_on: draft.due,
-            assignee: draft.assignee,
-            revision,
-          }
-        : { label: draft.name, revision };
-    send(taskPath(row), "PUT", body, {
+    const { signal } = ctx;
+    const revision = row.revision ?? 0;
+    const params = { path: { id: row.id } };
+    const write = {
       item: row,
       gone,
       keep: true,
@@ -353,7 +370,36 @@
         edited = undefined;
         return false;
       },
-    });
+    };
+    if ("title" in row) {
+      const body = {
+        title: draft.name,
+        due_on: draft.due,
+        // Only a list that nobody else sees has a form without this field.
+        assignee: draft.assignee ?? ctx.session.accountId ?? "",
+        revision,
+      };
+      send(
+        (header) =>
+          client.PUT("/api/tasks/v1/chores/{id}", {
+            params: { ...params, header },
+            body,
+            signal,
+          }),
+        write,
+      );
+    } else {
+      const body = { label: draft.name, revision };
+      send(
+        (header) =>
+          client.PUT("/api/tasks/v1/shopping/{id}", {
+            params: { ...params, header },
+            body,
+            signal,
+          }),
+        write,
+      );
+    }
   }
   function removed(
     text: string,
@@ -361,8 +407,7 @@
     list: string,
     gone: (row: Row) => boolean,
   ) {
-    return (reply: unknown) => {
-      const { deletion_id } = reply as { deletion_id: string };
+    return ({ deletion_id }: Schemas["TaskDeletion"]) => {
       edited = undefined;
       rows = rows?.filter((row) => !gone(row));
       notice = { text, list, undo: { label, deletion: deletion_id } };
@@ -371,8 +416,22 @@
   }
   function deleteTask(row: Row) {
     if (!selected) return;
-    const path = taskPath(row) + "?revision=" + String(row.revision);
-    send(path, "DELETE", undefined, {
+    const { signal } = ctx;
+    const params = {
+      path: { id: row.id },
+      query: { revision: row.revision ?? 0 },
+    };
+    const remove = (header: Once) =>
+      "title" in row
+        ? client.DELETE("/api/tasks/v1/chores/{id}", {
+            params: { ...params, header },
+            signal,
+          })
+        : client.DELETE("/api/tasks/v1/shopping/{id}", {
+            params: { ...params, header },
+            signal,
+          });
+    send(remove, {
       item: row,
       gone,
       focus: "[data-undo]",
@@ -399,15 +458,18 @@
     if (!selected) return;
     const list = selected.id;
     send(
-      api + "shopping/clear-completed",
-      "POST",
-      { list_id: list },
+      (header) =>
+        client.POST("/api/tasks/v1/shopping/clear-completed", {
+          params: { header },
+          body: { list_id: list },
+          signal: ctx.signal,
+        }),
       {
         gone: "That list was removed.",
         focus: "[data-undo]",
         done: (reply) => {
           // Others may have changed the list since this screen read it.
-          const { count } = reply as { count: number };
+          const { count } = reply;
           if (!count) {
             notice = { text: "There was nothing left to clear.", list };
             return false;
@@ -427,14 +489,25 @@
     );
   }
   function undo(deletion: string) {
-    send(api + "deletions/" + deletion + "/restore", "POST", undefined, {
+    const restore = (header: Once) =>
+      client.POST("/api/tasks/v1/deletions/{id}/restore", {
+        params: { path: { id: deletion }, header },
+        signal: ctx.signal,
+      });
+    send(restore, {
       gone: "Undo is no longer possible.",
       done: () => false,
     });
   }
   function deleteList(list: List) {
-    const path = api + "lists/" + list.id + "?revision=";
-    send(path + String(list.revision), "DELETE", undefined, {
+    const { id, revision } = list;
+    const remove = (header: Once) =>
+      client.DELETE("/api/tasks/v1/lists/{id}", {
+        params: { path: { id }, query: { revision }, header },
+        signal: ctx.signal,
+      });
+    send(remove, {
+      list: true,
       gone: "That list was already removed.",
       done: () => {
         editing = undefined;
@@ -450,22 +523,30 @@
     const name = title.trim();
     if (editing === "new")
       send(
-        api + "lists",
-        "POST",
-        { name },
+        (header) =>
+          client.POST("/api/tasks/v1/lists", {
+            params: { header },
+            body: { name },
+            signal: ctx.signal,
+          }),
         {
-          done: (reply) => {
-            openList((reply as List).id);
+          done: (made) => {
+            openList(made.id);
             return true;
           },
         },
       );
-    else
+    else {
+      const { id, revision } = editing;
       send(
-        api + "lists/" + editing.id,
-        "PUT",
-        { name, revision: editing.revision },
+        (header) =>
+          client.PUT("/api/tasks/v1/lists/{id}", {
+            params: { path: { id }, header },
+            body: { name, revision },
+            signal: ctx.signal,
+          }),
         {
+          list: true,
           gone: "That list was already removed.",
           keep: true,
           done: () => {
@@ -474,25 +555,26 @@
           },
         },
       );
+    }
   }
-  function send(
-    path: string,
-    method: string,
-    body: unknown,
-    write: Omit<Write, "path" | "init">,
+  function send<T>(
+    ask: (header: Once) => Promise<ApiAnswer<T>>,
+    {
+      done,
+      ...write
+    }: Omit<Write, "send"> & {
+      /** Applies a confirmed reply. Returns true when nothing is left to refresh. */
+      done?: (reply: ApiAnswer<T>["data"]) => boolean | undefined;
+    },
   ) {
     notice = undefined;
     focusNext = undefined;
+    const header = { "Idempotency-Key": '"' + crypto.randomUUID() + '"' };
     void save({
       ...write,
-      path,
-      init: {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": '"' + crypto.randomUUID() + '"',
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      send: async () => {
+        const reply = await answered(ask(header));
+        return () => done?.(reply);
       },
     });
   }
@@ -504,14 +586,12 @@
     invalid = false;
     message = "";
     changed = "";
-    let reply: unknown;
+    let apply: () => boolean | undefined;
     try {
-      const response = await request(write.path, write.init);
-      if (write.done) reply = await response.json();
+      apply = await write.send();
     } catch (error) {
       if (denied) return;
-      const failure =
-        error instanceof Error ? (error.cause as Failure | undefined) : null;
+      const failure = error instanceof ProblemError ? error : undefined;
       const status = failure?.status;
       if (status === 404 && write.gone) {
         message = write.gone;
@@ -537,8 +617,7 @@
         await refresh();
         return;
       }
-      const list = write.path.startsWith(api + "lists/");
-      if ((!write.item && !list) || status !== 409) {
+      if ((!write.item && !write.list) || status !== 409) {
         retry = write;
         return;
       }
@@ -601,7 +680,7 @@
     }
     if (denied) return;
     focusNext = write.focus;
-    if (write.done?.(reply)) return;
+    if (apply()) return;
     await refresh();
   }
   onMount(() => {
