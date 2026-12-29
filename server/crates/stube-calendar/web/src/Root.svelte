@@ -8,6 +8,7 @@
     IconButton,
     MenuButton,
     ProblemView,
+    RadioGroup,
     Spinner,
   } from "@stube/ui";
   import {
@@ -26,6 +27,7 @@
   import DeleteCalendar from "./DeleteCalendar.svelte";
   import Deleted from "./Deleted.svelte";
   import EventForm from "./EventForm.svelte";
+  import Hours from "./Hours.svelte";
   import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
   import Month from "./Month.svelte";
@@ -41,6 +43,7 @@
   } from "./month.ts";
   import Naming from "./Naming.svelte";
   import { save } from "./save.ts";
+  import { lastView, keepView, VIEWS, type View } from "./view.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -50,8 +53,16 @@
   let zone = $state(deviceZone());
   let today = $state(todayIn(deviceZone()));
   let selected = $state(todayIn(deviceZone()));
+  // svelte-ignore state_referenced_locally
+  let view = $state<View>(lastView(ctx.session) ?? "month");
+  /** The days that are shown. */
+  const days = $derived(
+    view === "day" ? [selected] : weeks(selected, firstDay).flat(),
+  );
   const name = $derived(
-    dateFormat(locale, { month: "long", year: "numeric" })(selected),
+    view === "day"
+      ? dateFormat(locale, { dateStyle: "full" })(selected)
+      : dateFormat(locale, { month: "long", year: "numeric" })(selected),
   );
 
   /** The calendars that this person can use. */
@@ -67,8 +78,9 @@
     const shown = found.items.filter((item) => !hidden.includes(item.calendar));
     return byDay(shown, found.from, found.to);
   });
-  /** The first day in view that `events` is about. */
+  /** The first and last day that `events` is about. */
   let loaded = $state<string>();
+  const range = $derived(`${days[0] ?? ""} ${days.at(-1) ?? ""}`);
   let incomplete = $state(false);
   let problem = $state.raw<ProblemError>();
   /** The form is open, for a new event or for this one, or the import of a file. */
@@ -77,6 +89,8 @@
   const isOpen = () => form !== undefined;
   /** A repeating event that was chosen: one day of it, or all? */
   let choosing = $state.raw<Occurrence>();
+  /** The day whose events are listed, when not all fit on its hours. */
+  let listing = $state<string>();
   /** A calendar gets a name: a new one, or this one. */
   let naming = $state.raw<{ calendar?: Calendar }>();
   /** The calendar that they are asked about before it is deleted. */
@@ -103,6 +117,7 @@
     incomplete = false;
     form = undefined;
     choosing = undefined;
+    listing = undefined;
     naming = undefined;
     deleting = undefined;
     restoring = false;
@@ -114,7 +129,7 @@
     const items: Occurrence[] = [];
     let missing = false;
     let cursor: string | null = null;
-    // Six weeks with more days than this are not readable anyway.
+    // More than this is not readable anyway, also in six weeks.
     for (let page = 0; page < 20; page++) {
       const query = new URLSearchParams({
         from,
@@ -141,7 +156,7 @@
     };
   }
 
-  /** Loads the month of the chosen day. What was loaded before stays until the answer. */
+  /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
     if (form || naming || deleting || restoring || ctx.signal.aborted) return;
@@ -152,25 +167,25 @@
     }
     today = todayIn(zone);
     const current = ++generation;
-    const view = weeks(selected, firstDay).flat();
-    const from = view[0] ?? selected;
-    if (from !== loaded) found = undefined;
+    const wanted = range;
+    const from = days[0] ?? selected;
+    if (wanted !== loaded) found = undefined;
     problem = undefined;
     notice = undefined;
     try {
       const [mine, answer] = await Promise.all([
         calendars(ctx),
-        load(from, addDays(view.at(-1) ?? from, 1)),
+        load(from, addDays(days.at(-1) ?? from, 1)),
       ]);
       if (current !== generation) return;
       places = mine;
       found = answer.found;
-      loaded = from;
+      loaded = wanted;
       incomplete = answer.missing;
     } catch (error) {
       if (current !== generation) return;
       const status = error instanceof ProblemError ? error.status : 0;
-      // What was typed outlives a lost connection. The month loads again afterwards.
+      // What was typed outlives a lost connection. The days load again afterwards.
       if (isOpen() && (signedOut(error) || ![403, 404].includes(status))) {
         out = signedOut(error);
         return;
@@ -204,7 +219,7 @@
     naming = undefined;
     if (denied && !(calendar && denied.status === 404)) {
       clear();
-      show(denied);
+      refuse(denied);
       return;
     }
     if (!saved && !denied) return;
@@ -218,7 +233,7 @@
     deleting = undefined;
     if (denied) {
       clear();
-      show(denied);
+      refuse(denied);
     } else if (result === "done") {
       await refresh();
       if (!problem) ctx.toast("Calendar deleted");
@@ -229,7 +244,7 @@
     restoring = false;
     if (denied) {
       clear();
-      show(denied);
+      refuse(denied);
     } else if (calendar) {
       hidden = hidden.filter((other) => other !== calendar.id);
       await refresh();
@@ -245,9 +260,27 @@
   }
 
   function choose(day: string) {
-    const moved = day.slice(0, 7) !== selected.slice(0, 7);
+    const before = range;
     selected = day;
-    if (moved) void refresh();
+    if (range !== before) void refresh();
+  }
+
+  function show(as: View) {
+    const before = range;
+    view = as;
+    keepView(ctx.session, as);
+    if (range !== before) void refresh();
+  }
+
+  const step = (by: 1 | -1) =>
+    view === "day" ? addDays(selected, by) : addMonths(selected, by);
+
+  function pick(event: Occurrence) {
+    listing = undefined;
+    // Too many days to name one, or only one there is.
+    if (event.repeats && !event.too_often && event.recurrence_id)
+      choosing = event;
+    else void open(event, event.too_often);
   }
 
   async function open(row: Occurrence, whole: boolean) {
@@ -263,7 +296,7 @@
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem && [401, 403].includes(problem.status)) {
         clear();
-        show(problem);
+        refuse(problem);
       } else if (problem?.status === 404) {
         await refresh();
         notice = gone(asked(row, whole));
@@ -295,7 +328,7 @@
     ctx.navigate(home, { replace: true });
   }
 
-  const show = (denied: ProblemError) => (problem = denied);
+  const refuse = (denied: ProblemError) => (problem = denied);
   const gone = ({ title, recurrence }: Pick<Opened, "title" | "recurrence">) =>
     recurrence === null
       ? `“${title}” is not in the calendar any more.`
@@ -312,7 +345,9 @@
           (row) => named(row) === `${opened.id} ${opened.recurrence ?? ""}`,
         ) ??
         rows.find((row) => named(row).startsWith(opened.id + " ")) ??
-        root?.querySelector<HTMLElement>('[role="gridcell"] [tabindex="0"]'))
+        root?.querySelector<HTMLElement>(
+          '[role="gridcell"] [tabindex="0"], [role="region"]',
+        ))
       : root?.querySelector<HTMLElement>(
           importing ? "[data-import] button" : "[data-new] button",
         );
@@ -323,7 +358,7 @@
     const { opened, importing } = form ?? {};
     if (about instanceof ProblemError) {
       clear();
-      show(about);
+      refuse(about);
       return;
     }
     if (about) selected = about;
@@ -377,6 +412,18 @@
     if (!document.hidden) void refresh();
   }}
 />
+{#snippet rows(day: string)}
+  <Day
+    {day}
+    {locale}
+    {zone}
+    {incomplete}
+    places={places ?? []}
+    hiding={hidden.length > 0}
+    events={events?.get(day) ?? []}
+    open={pick}
+  />
+{/snippet}
 <section bind:this={root} aria-label="Calendar">
   {#if form?.importing}
     <Import
@@ -402,9 +449,9 @@
       <div class="actions">
         <IconButton
           icon="chevron-left"
-          label="Previous month"
+          label={`Previous ${view}`}
           onclick={() => {
-            choose(addMonths(selected, -1));
+            choose(step(-1));
           }}
         />
         <Button
@@ -417,14 +464,21 @@
         </Button>
         <IconButton
           icon="chevron-right"
-          label="Next month"
+          label={`Next ${view}`}
           onclick={() => {
-            choose(addMonths(selected, 1));
+            choose(step(1));
           }}
         />
       </div>
       <div class="actions">
         {#if !problem}
+          <RadioGroup
+            legend="View"
+            variant="chips"
+            options={VIEWS}
+            value={view}
+            onchange={show}
+          />
           <span data-import>
             <Button
               variant="quiet"
@@ -542,43 +596,48 @@
       {#if incomplete}
         <p role="status">
           Some events are missing here. They need too much work or cannot be
-          read. Nothing in the calendar was changed.
+          read. {places && places.length > 1
+            ? "Hiding a calendar can help."
+            : ""} Nothing in the calendar was changed.
         </p>
       {/if}
-      <div class="view" aria-busy={!events}>
-        <Month
-          {selected}
+      {#if view === "day"}
+        {#if opening}<Spinner label="Opening event" />{/if}
+        {#if !events}<Spinner label="Loading calendar" />{/if}
+        <Hours
+          {days}
           {today}
-          {firstDay}
           {locale}
+          {zone}
           {events}
           places={places ?? []}
-          {choose}
-          label={name}
+          open={pick}
+          list={(day: string) => (listing = day)}
         />
-        <div class="day">
-          <h3>{dateFormat(locale, { dateStyle: "full" })(selected)}</h3>
-          {#if opening}<Spinner label="Opening event" />{/if}
-          {#if !events}
-            <Spinner label="Loading calendar" />
-          {:else}
-            <Day
-              day={selected}
-              {locale}
-              {zone}
-              places={places ?? []}
-              hiding={hidden.length > 0}
-              events={events.get(selected) ?? []}
-              open={(event: Occurrence) => {
-                // Too many days to name one, or only one there is.
-                if (event.repeats && !event.too_often && event.recurrence_id)
-                  choosing = event;
-                else void open(event, event.too_often);
-              }}
-            />
-          {/if}
+      {:else}
+        <div class="view" aria-busy={!events}>
+          <Month
+            {selected}
+            {today}
+            {firstDay}
+            {locale}
+            {events}
+            {incomplete}
+            places={places ?? []}
+            {choose}
+            label={name}
+          />
+          <div class="day">
+            <h3>{dateFormat(locale, { dateStyle: "full" })(selected)}</h3>
+            {#if opening}<Spinner label="Opening event" />{/if}
+            {#if !events}
+              <Spinner label="Loading calendar" />
+            {:else}
+              {@render rows(selected)}
+            {/if}
+          </div>
         </div>
-      </div>
+      {/if}
     {/if}
   {/if}
   {#if naming}
@@ -599,6 +658,23 @@
       done={(calendar?: Calendar, denied?: ProblemError) =>
         void restored(calendar, denied)}
     />
+  {/if}
+  {#if listing}
+    {@const day = listing}
+    <Dialog
+      bind:open={
+        () => true,
+        (open) => {
+          if (!open) listing = undefined;
+        }
+      }
+      title={dateFormat(locale, { dateStyle: "full" })(day)}
+    >
+      {@render rows(day)}
+      {#snippet actions()}
+        <Button onclick={() => (listing = undefined)}>Close</Button>
+      {/snippet}
+    </Dialog>
   {/if}
   {#if choosing}
     {@const event = choosing}
@@ -626,6 +702,8 @@
 <style>
   section {
     container: calendar / inline-size;
+    display: flex;
+    flex-direction: column;
     box-sizing: border-box;
     height: 100%;
     overflow: auto;

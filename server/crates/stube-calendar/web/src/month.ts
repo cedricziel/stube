@@ -160,3 +160,17 @@ export function timeWords(locale: string, zone: string) {
       : `${moment(event.start, day)} – ${moment(event.end, day)}`;
   };
 }
+
+/** The minutes since midnight by the clock of a time zone. */
+export function clockMinutes(at: number, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone,
+    numberingSystem: "latn",
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).formatToParts(at);
+  const part = (type: string) =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return part("hour") * 60 + part("minute");
+}

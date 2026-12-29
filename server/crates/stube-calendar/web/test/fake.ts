@@ -121,6 +121,8 @@ export class Fake {
     });
   }
 
+  /** The browser keeps the last view for each person. No other test is this one. */
+  private readonly accountId = crypto.randomUUID();
   /** What the page asks of its host, once opened. */
   ctx = createTestContext();
 
@@ -132,7 +134,9 @@ export class Fake {
   }
 
   open(locale = "en-GB") {
-    const base = createTestContext({ session: { locale, timeZone: zone } });
+    const base = createTestContext({
+      session: { locale, timeZone: zone, accountId: this.accountId },
+    });
     this.ctx = Object.defineProperties(
       {},
       {
