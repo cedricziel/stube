@@ -275,7 +275,7 @@ describe("Sharing", () => {
       });
     });
     await waitFor(() => {
-      expect(button(sharing, "Remove access")).toBeDefined();
+      expect(button(sharing, "Remove access for Grace")).toBeDefined();
     });
   });
 
@@ -386,11 +386,11 @@ describe("Sharing", () => {
     });
     expect(reads).toBe(2);
     expect(share.getAttribute("aria-busy")).toBe("true");
-    expect(button(sharing, "Remove access")).toBeUndefined();
+    expect(button(sharing, "Remove access for Grace")).toBeUndefined();
 
     release?.();
     await waitFor(() => {
-      expect(button(sharing, "Remove access")).toBeDefined();
+      expect(button(sharing, "Remove access for Grace")).toBeDefined();
     });
     // Grace has a share now, so she is no longer offered.
     expect(button(sharing, "Share")).toBeUndefined();

@@ -101,7 +101,7 @@
       asked.about === "share"
         ? picker?.querySelector<HTMLElement>(":scope > button")
         : list?.querySelector<HTMLElement>(
-            `[data-share="${asked.id}"] ${asked.about === "raise" ? '[role="combobox"]' : 'button[aria-label="Remove access"]'}`,
+            `[data-share="${asked.id}"] ${asked.about === "raise" ? '[role="combobox"]' : "> :last-child"}`,
           );
     control?.focus();
   }
@@ -651,7 +651,7 @@
                     <span class="meta">{more} through “{EVERYONE}”</span>
                   {/if}
                   <IconButton
-                    label="Remove access"
+                    label={`Remove access for ${who}`}
                     icon="close"
                     size="sm"
                     disabled={removing.has(share.id) || wanted.has(share.id)}
