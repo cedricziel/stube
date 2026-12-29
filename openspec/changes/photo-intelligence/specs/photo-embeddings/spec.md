@@ -379,12 +379,17 @@ When a query embedder returns an error or takes longer than 2 seconds, search in
 
 ### Requirement: A slow worker holds up no other request
 
-An omitted search mode SHALL behave as `hybrid` where a query embedder exists. The search text SHALL be embedded before the search opens its database transaction.
+An omitted search mode SHALL behave as `hybrid` where a query embedder exists. The search text SHALL be embedded before the search opens its database transaction, and only when a searched type has vectors. `semantic` SHALL be `true` exactly when vectors took part in the search.
 
 #### Scenario: Files search without a mode while the worker is down
 
 - **WHEN** the worker is stopped and a member searches for a file name without naming a mode
 - **THEN** the response is 200 with the file within 3 seconds
+
+#### Scenario: Search in Files only
+
+- **WHEN** the worker hangs and a member searches with `type=files/file`
+- **THEN** the worker is not asked, and the answer carries `semantic: false`
 
 #### Scenario: Many searches while the worker hangs
 

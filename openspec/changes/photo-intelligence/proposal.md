@@ -19,7 +19,7 @@ The first release finds photos by what they show and leaves out faces. A member 
 - **Storage**: pgvector tables in `m_photos` (image embeddings as `halfvec`, face embeddings with per-model HNSW indexes); HNSW chosen over IVFFlat and sized for ~200k photos per household.
 - **Privacy**: faces opt-in per household (setting `face_recognition`, default off); turning it off stops processing and `DELETE /faces` (REST only) deletes all face data; per-person delete suppresses re-detection; embeddings are derived data, rebuildable, never exported, and purged with the module.
 
-Placement: module. Everything server-side lives in the `photos` module crate and the new `stube-ml` binary with its pure helper crate `stube-ml-proto`. The SDK gains one method, `Search::refresh` (design D1), and `stube-search` changes how it treats a missing worker and looks behind other people's photos (D20). Otherwise the change uses `SearchSource`, `QueryEmbedder`, `JobKind`, `RecurringJob`, `EventSubscriber`, `AuthzTypeDef`, `ObjectResolver`, `ToolSpec` and `RouteSpec` as the core changes define them.
+Placement: module. Everything server-side lives in the `photos` module crate and the new `stube-ml` binary with its pure helper crate `stube-ml-proto`. The SDK gains the method `Search::refresh` and the field `SearchPage::semantic` (design D1), and `stube-search` changes how it treats a missing worker and looks behind other people's photos (D20). Otherwise the change uses `SearchSource`, `QueryEmbedder`, `JobKind`, `RecurringJob`, `EventSubscriber`, `AuthzTypeDef`, `ObjectResolver`, `ToolSpec` and `RouteSpec` as the core changes define them.
 
 REST endpoints added (all under `/api/photos/v1`):
 
