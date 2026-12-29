@@ -144,11 +144,6 @@
       "count": 2
     }
   },
-  "web/packages/ui/src/sharing.ts": {
-    "stube/generated-client": {
-      "count": 12
-    }
-  },
   "web/packages/upload/src/resumable.ts": {
     "stube/generated-client": {
       "count": 1
