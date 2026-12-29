@@ -777,6 +777,10 @@ fn blocked_syscalls() -> Vec<i64> {
         nix::libc::SYS_setsid,
         nix::libc::SYS_setpgid,
         nix::libc::SYS_pidfd_send_signal,
+        // No decoder needs these.
+        nix::libc::SYS_io_uring_setup,
+        nix::libc::SYS_io_uring_enter,
+        nix::libc::SYS_io_uring_register,
     ];
     blocked
 }
