@@ -67,6 +67,7 @@ impl Module for Calendar {
         c.add(COLLECTIONS.authz_type());
         c.add(ADDED.authz_type());
         COLLECTIONS.contribute(c, self.0.clone());
+        ADDED.contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
             c.add(tool);

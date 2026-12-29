@@ -147,6 +147,22 @@ pub(crate) async fn publish(f: &Fixture, type_: &str, account: AccountId) {
     tx.commit().await.unwrap();
 }
 
+pub(crate) async fn join(f: &Fixture, account: AccountId, role: &str) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id,account_id,role,created_at)
+         VALUES ($1,$2,$3,now())",
+    )
+    .bind(f.home)
+    .bind(account)
+    .bind(role)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    publish(f, "membership.created", account).await;
+}
+
 /// Waits until the query answers with the number.
 pub(crate) async fn reaches(f: &Fixture, query: &'static str, wanted: i64) {
     for _ in 0..200 {

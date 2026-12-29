@@ -19,7 +19,7 @@ mod phone;
 
 use household::{MARCH, demote, enable, enabled, occurrences, shared_id};
 use parity::{Fixture, Reply};
-use people::{API, Person, audit, count, event, publish, reaches, role, set_role, shape};
+use people::{API, Person, audit, count, event, join, publish, reaches, role, set_role, shape};
 use phone::Phone;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -356,22 +356,6 @@ async fn put_creates_only_in_a_named_calendar() {
         assert_eq!(anna.text(&f, &id).body["event"]["calendar"], private);
     }
     f.stop().await;
-}
-
-async fn join(f: &Fixture, account: AccountId, role: &str) {
-    let mut tx = f.db().instance_tx().await.unwrap();
-    sqlx::query(
-        "INSERT INTO core.memberships (household_id,account_id,role,created_at)
-         VALUES ($1,$2,$3,now())",
-    )
-    .bind(f.home)
-    .bind(account)
-    .bind(role)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    publish(f, "membership.created", account).await;
 }
 
 const LEFT: &str = "SELECT count(*) FROM m_calendar.calendars WHERE left_at IS NOT NULL";
