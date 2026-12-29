@@ -55,7 +55,7 @@ async fn resolve_pdf_returns_title_mime_and_deep_link() {
         summary.deep_link,
         format!("/files/file/stube:files:file:{file}")
     );
-    assert_eq!(summary.icon, "file-text");
+    assert_eq!(summary.icon, "file-pdf");
     assert_eq!(summary.subtitle.as_deref(), Some("Home"));
 }
 

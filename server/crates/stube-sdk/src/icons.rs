@@ -22,6 +22,7 @@ pub const NAMES: &[&str] = &[
     "error",
     "favourite",
     "file",
+    "file-pdf",
     "file-text",
     "files",
     "folder",

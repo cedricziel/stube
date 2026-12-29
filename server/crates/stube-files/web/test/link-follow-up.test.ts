@@ -160,9 +160,17 @@ describe("Back", () => {
 });
 
 describe("icons", () => {
-  it("shows a video as a video", () => {
-    expect(
-      iconOf(node(fileId(5), "speech.mp4", { media_type: "video/mp4" })),
-    ).toBe("video");
+  it.each([
+    ["Letter.pdf", "application/pdf", "file-pdf"],
+    ["Shopping.txt", "text/plain", "file-text"],
+    ["Directions.md", "text/markdown", "file-text"],
+    ["Beach.jpg", "image/jpeg", "photos"],
+    ["song.mp3", "audio/mpeg", "music"],
+    ["speech.mp4", "video/mp4", "video"],
+    ["Old papers.zip", "application/zip", "archive"],
+    ["Budget.ods", "application/vnd.oasis.opendocument.spreadsheet", "file"],
+    ["unknown", null, "file"],
+  ])("tells what %s is", (name, media_type, icon) => {
+    expect(iconOf(node(fileId(5), name, { media_type }))).toBe(icon);
   });
 });
