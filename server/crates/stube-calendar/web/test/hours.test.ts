@@ -351,7 +351,7 @@ test.each([360, 860])("Week fits %s pixels", async (width) => {
     expect(box.scrollWidth).toBeLessThanOrEqual(box.clientWidth);
   }
   // Without room for a title, a block still says it.
-  const dentist = view.getByRole("button", { name: /^Dentist/ });
+  const dentist = view.getByRole("button", { name: /^Dentist, / });
   expect(dentist.innerText.trim() !== "").toBe(width > 560);
   for (const scheme of ["light", "dark"]) {
     document.documentElement.dataset["scheme"] = scheme;

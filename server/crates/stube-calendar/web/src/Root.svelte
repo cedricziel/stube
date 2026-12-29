@@ -111,6 +111,8 @@
       : shortRange(locale, today)(days[0] ?? selected, days.at(-1) ?? selected),
   );
 
+  const fullDay = $derived(dateFormat(locale, { dateStyle: "full" }));
+
   /** The calendars that this person can use. */
   let listed = $state.raw<Calendar[]>();
   /** The people of the household, once a calendar is about more than this person. */
@@ -594,6 +596,21 @@
     root?.querySelector<HTMLElement>('[role="region"]')?.focus();
   }
 
+  /** The columns of a week have no room for titles, so the chosen day is a list below them. */
+  const below = $derived(narrow && (view === "week" || view === "work"));
+  /** Chooses the day of what was pointed at in the hours, and marks it in the list. */
+  async function point(event: Occurrence | undefined, day: string) {
+    unlink();
+    selected = day;
+    chosen = event && keyOf(event);
+    await tick();
+    const row = root?.querySelector<HTMLElement>(
+      `[data-list] [data-event]${event ? '[aria-current="true"]' : ""}`,
+    );
+    row?.focus({ preventScroll: true });
+    row?.closest("li")?.scrollIntoView({ block: "nearest" });
+  }
+
   function pick(event: Occurrence) {
     listing = undefined;
     // Too many days to name one, or only one there is.
@@ -738,9 +755,10 @@
 
   /** Back to where the person came from: the event, New event, or the chosen day. */
   function focusOn(opened: Opened | undefined, importing = false) {
-    const rows = [
-      ...(root?.querySelectorAll<HTMLElement>("[data-event]") ?? []),
-    ];
+    // The list below a week comes first, because an event was opened there.
+    const rows = ["[data-list] [data-event]", "[data-event]"].flatMap((rows) => [
+      ...(root?.querySelectorAll<HTMLElement>(rows) ?? []),
+    ]);
     const named = (row: HTMLElement) => row.dataset["event"] ?? "";
     const target = opened
       ? (rows.find(
@@ -1071,10 +1089,19 @@
             {chosen}
             {choose}
             enter={(day: string) => void enter(day)}
-            open={pick}
-            list={(day: string) => (listing = day)}
+            open={below ? point : pick}
+            list={(day: string) => {
+              if (below) void point(undefined, day);
+              else listing = day;
+            }}
             add={writable ? addOn : undefined}
           />
+          {#if below && events}
+            <div class="list" data-list>
+              <h3>{fullDay(selected)}</h3>
+              {@render rows(selected)}
+            </div>
+          {/if}
         {:else}
           <div class="view" aria-busy={!events}>
             <Month
@@ -1089,7 +1116,7 @@
               label={name}
             />
             <div class="day">
-              <h3>{dateFormat(locale, { dateStyle: "full" })(selected)}</h3>
+              <h3>{fullDay(selected)}</h3>
               {#if opening}<Spinner label="Opening event" />{/if}
               {#if !events}
                 <Spinner label="Loading calendar" />
@@ -1298,6 +1325,9 @@
   /* Holds the menus. The view inside is laid out as if it were not there. */
   .items {
     display: contents;
+  }
+  .list {
+    margin-top: var(--space-4);
   }
   .view {
     display: grid;

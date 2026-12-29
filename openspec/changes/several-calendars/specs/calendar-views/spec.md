@@ -115,6 +115,7 @@ are, until they choose **Today**.
 
 - **WHEN** a member opens Day at 14:20
 - **THEN** the hours start at 13:20, and the next day starts in the morning
+- **AND** a line marks the present time without crossing the words of an event
 
 #### Scenario: Back after hours
 
@@ -183,3 +184,14 @@ without sideways scrolling of the page.
 
 - **WHEN** a member with several calendars makes a new event
 - **THEN** the calendar is chosen right below the times, and the page says there who sees the event
+
+#### Scenario: Week on a phone
+
+- **WHEN** a member taps an event in Week or Work week at 360 pixels
+- **THEN** its day is chosen, the list of that day is below the hours with the event marked and in view, and choosing it there opens it
+- **AND** an event over several days shows its title in the grid
+
+#### Scenario: Whose events in Month
+
+- **WHEN** a day in Month at 360 pixels has events of four calendars
+- **THEN** three dots in their colours are beside the number of events, and a screen reader hears the names of all four
