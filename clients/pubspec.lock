@@ -189,10 +189,10 @@ packages:
     dependency: transitive
     description:
       name: convertlib
-      sha256: b72174ed3c76de0899cf75a9a7160b0e161ca6222d05bf6a7c34cb273dc92313
+      sha256: "57c9536bb6d413ce0724494e0aa8cadeae564b4dc3524b8df583689f897beaf2"
       url: "https://pub.dev"
     source: hosted
-    version: "4.4.3"
+    version: "4.4.4"
   coverage:
     dependency: transitive
     description:
@@ -467,10 +467,10 @@ packages:
     dependency: transitive
     description:
       name: hashlib
-      sha256: "84e3a9cd69190fd696105a4201028056f7ea0d5cdaeeb9e22bdbc3b9ef792069"
+      sha256: e994998fcd22683958cdfb84b62e289e7de288a39bb7bb39611df89eb96b500b
       url: "https://pub.dev"
     source: hosted
-    version: "4.2.4"
+    version: "4.2.6"
   hooks:
     dependency: transitive
     description:
