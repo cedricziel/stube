@@ -25,6 +25,7 @@ const PAIRING_RECOVERY_SUBSCRIBER: &str = "photos.sidecar.pairing.recovery.v1";
 const IDENTIFY_RECOVERY_SUBSCRIBER: &str = "photos.identify.recovery.v1";
 const ETAG_RECOVERY_SUBSCRIBER: &str = "photos.etag.recovery.v1";
 const HEIF_SIZE_RECOVERY_SUBSCRIBER: &str = "photos.heif.size.recovery.v1";
+const HEIC_DECODE_RECOVERY_SUBSCRIBER: &str = "photos.heic.decode.recovery.v1";
 const HOME_SPACE_SUBSCRIBER: &str = "photos.space.accounts.v1";
 const SPACE_HYDRATION_SUBSCRIBER: &str = "photos.space.hydration.v1";
 const SPACE_HYDRATION_RESTORE_SUBSCRIBER: &str = "photos.space.hydration.restore.v1";
@@ -53,6 +54,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     contributions.add(identify_recovery_subscriber(Arc::clone(&context)));
     contributions.add(etag_recovery_subscriber(Arc::clone(&context)));
     contributions.add(heif_size_recovery_subscriber(Arc::clone(&context)));
+    contributions.add(heic_decode_recovery_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_subscriber(Arc::clone(&context)));
     contributions.add(home_space_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_restore_subscriber(Arc::clone(&context)));
@@ -134,6 +136,17 @@ fn heif_size_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubs
     .backfill()
 }
 
+pub(crate) fn heic_decode_recovery_subscriber(
+    context: Arc<OnceLock<ModuleCtx>>,
+) -> EventSubscriber {
+    EventSubscriber::new(
+        HEIC_DECODE_RECOVERY_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(HeicDecodeRecovery(context)),
+    )
+    .backfill()
+}
+
 /// Extracts again, once, each photo that failed with `unsupported-format` and has no stored
 /// size. Before the size of a HEIF image was read from its container, one without EXIF pixel
 /// tags ended there although the file decodes; extraction now finds the size. The lane runs
@@ -185,6 +198,64 @@ impl EventHandler for HeifSizeRecovery {
             .map_err(|error| storage_error(&error))?;
             if let Some((asset, content_version)) = revived {
                 crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Makes the pictures again, once, of each HEIC or HEIF photo that failed with
+/// `decode-failed`. Large ones failed although the file decodes, because the decoder ran out
+/// of address space. Their metadata is stored already, so only the derivation runs again.
+/// The lane runs once per file snapshot and stores its place together with the job, so a
+/// photo that is broken fails once more and then rests.
+#[derive(Debug)]
+struct HeicDecodeRecovery(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for HeicDecodeRecovery {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let content_version = event
+                .data
+                .get("content_version")
+                .and_then(serde_json::Value::as_i64)
+                .or(event.subject_version)
+                .ok_or_else(|| error_code("invalid-event"))?;
+            let revived: Option<(Uuid, i64)> = sqlx::query_as(
+                "UPDATE m_photos.assets SET state = 'pending' \
+                 WHERE household_id = $1 AND file_id = $2 AND content_version IN ($3, $4) \
+                   AND kind = 'photo' AND media_type IN ('image/heic', 'image/heif') \
+                   AND state = 'failed' AND error_code = 'decode-failed' \
+                   AND trashed_at IS NULL \
+                 RETURNING id, content_version",
+            )
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .bind(content_version)
+            .bind(event.subject_version)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            if let Some((asset, content_version)) = revived {
+                crate::derive::enqueue_derive_again(ctx, tx, asset, content_version).await?;
             }
             Ok(())
         })
@@ -1638,7 +1709,8 @@ pub(crate) mod tests {
     use super::{
         FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_MOVED,
         FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, etag_recovery_subscriber, file_subscriber,
-        heif_size_recovery_subscriber, identify_recovery_subscriber, pairing_recovery_subscriber,
+        heic_decode_recovery_subscriber, heif_size_recovery_subscriber,
+        identify_recovery_subscriber, pairing_recovery_subscriber,
         space_hydration_restore_subscriber, space_hydration_subscriber,
     };
     use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
@@ -5048,6 +5120,154 @@ pub(crate) mod tests {
         assert_eq!(extract_jobs_since(&jobs, 0), [mine]);
     }
 
+    fn heic_decode_recovery(
+        enabled: bool,
+        jobs: Arc<JobsRecorder>,
+    ) -> Arc<dyn super::EventHandler> {
+        let context = Arc::new(OnceLock::new());
+        context
+            .set(test_context(
+                enabled,
+                Arc::new(EventRecorder::default()),
+                jobs,
+            ))
+            .unwrap();
+        heic_decode_recovery_subscriber(context).handler
+    }
+
+    const FAILED_TO_DECODE: &str = "UPDATE m_photos.assets \
+         SET state = 'failed', error_code = 'decode-failed' \
+         WHERE household_id = $1 AND id = $2";
+
+    /// The kind and the payload of every job in `jobs`.
+    fn queued(jobs: &JobsRecorder) -> Vec<(String, serde_json::Value)> {
+        jobs.0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| {
+                (
+                    request.kind.clone(),
+                    serde_json::from_str(&request.payload).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn heic_decode_recovery_has_its_own_snapshot_backfill_lane() {
+        let subscriber = heic_decode_recovery_subscriber(Arc::new(OnceLock::new()));
+
+        assert_eq!(subscriber.name, "photos.heic.decode.recovery.v1");
+        assert!(subscriber.backfill);
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
+    }
+
+    #[tokio::test]
+    async fn heic_decode_recovery_derives_a_failed_photo_once() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = heic_decode_recovery(true, Arc::clone(&jobs));
+        let file = new_file();
+        let asset = seed_ready(db, home, &file, "IMG_1.HEIC", Some(FAILED_TO_DECODE)).await;
+        let event = identify_snapshot(home, &file, "IMG_1.HEIC");
+        let job = (
+            "photos.derive.again".to_owned(),
+            json!({"asset": asset, "content_version": 1}),
+        );
+
+        deliver(db, recovery.as_ref(), &event).await;
+
+        assert_eq!(state_of(db, home, asset).await, "pending");
+        assert_eq!(queued(&jobs), std::slice::from_ref(&job));
+
+        deliver(db, recovery.as_ref(), &event).await;
+
+        assert_eq!(state_of(db, home, asset).await, "pending");
+        assert_eq!(queued(&jobs), [job], "a second delivery");
+    }
+
+    #[tokio::test]
+    async fn heic_decode_recovery_leaves_every_other_photo_alone() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = heic_decode_recovery(true, Arc::clone(&jobs));
+        let cases: [(&str, &str, &'static str, &str); 7] = [
+            ("a JPEG", "IMG_1.JPG", FAILED_TO_DECODE, "failed"),
+            (
+                "failed for another reason",
+                "IMG_2.HEIC",
+                "UPDATE m_photos.assets SET state = 'failed', error_code = 'unsupported-format' \
+                 WHERE household_id = $1 AND id = $2",
+                "failed",
+            ),
+            ("ready", "IMG_3.HEIC", "SELECT $1, $2", "ready"),
+            (
+                "pending",
+                "IMG_4.HEIC",
+                "UPDATE m_photos.assets SET state = 'pending', error_code = 'decode-failed' \
+                 WHERE household_id = $1 AND id = $2",
+                "pending",
+            ),
+            (
+                "trashed",
+                "IMG_5.HEIC",
+                "UPDATE m_photos.assets SET state = 'failed', error_code = 'decode-failed', \
+                 trashed_at = now() WHERE household_id = $1 AND id = $2",
+                "failed",
+            ),
+            ("a video", "IMG_6.MOV", FAILED_TO_DECODE, "failed"),
+            (
+                "another version of the file",
+                "IMG_7.HEIC",
+                "UPDATE m_photos.assets SET state = 'failed', error_code = 'decode-failed', \
+                 content_version = 5 WHERE household_id = $1 AND id = $2",
+                "failed",
+            ),
+        ];
+
+        for (why, name, adjust, state) in cases {
+            let file = new_file();
+            let asset = seed_ready(db, home, &file, name, Some(adjust)).await;
+
+            deliver(db, recovery.as_ref(), &identify_snapshot(home, &file, name)).await;
+
+            assert_eq!(state_of(db, home, asset).await, state, "{why}");
+        }
+        assert!(jobs.0.lock().unwrap().is_empty(), "no job for any of them");
+    }
+
+    #[tokio::test]
+    async fn heic_decode_recovery_does_nothing_for_a_household_without_photos_or_another_one() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (home, other) = (household(db, "Home").await, household(db, "Other").await);
+        let file = new_file();
+        let mine = seed_ready(db, home, &file, "IMG_1.HEIC", Some(FAILED_TO_DECODE)).await;
+        let theirs = seed_ready(db, other, &file, "IMG_1.HEIC", Some(FAILED_TO_DECODE)).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let event = identify_snapshot(home, &file, "IMG_1.HEIC");
+
+        let off = heic_decode_recovery(false, Arc::clone(&jobs));
+        deliver(db, off.as_ref(), &event).await;
+        assert_eq!(state_of(db, home, mine).await, "failed", "module off");
+
+        let on = heic_decode_recovery(true, Arc::clone(&jobs));
+        deliver(db, on.as_ref(), &event).await;
+
+        assert_eq!(state_of(db, home, mine).await, "pending");
+        assert_eq!(
+            state_of(db, other, theirs).await,
+            "failed",
+            "another household"
+        );
+        assert_eq!(queued(&jobs).len(), 1);
+    }
+
     fn identify_recovery(enabled: bool, jobs: Arc<JobsRecorder>) -> Arc<dyn super::EventHandler> {
         let context = Arc::new(OnceLock::new());
         context
@@ -5124,7 +5344,7 @@ pub(crate) mod tests {
         (identify, others)
     }
 
-    fn identify_snapshot(
+    pub(crate) fn identify_snapshot(
         home: stube_sdk::HouseholdId,
         file: &GlobalId,
         name: &str,

@@ -9,24 +9,20 @@ use stube_sdk::jobs::{EnqueueRequest, Jobs as _};
 use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
 use stube_sdk::{
     BlobError, BlobHash, Blobs, BoxFuture, ByteRange, CORE_ID, ContentGrant, GlobalId, Problem,
-    QuotaScope, Thumbnail, Thumbnails,
+    QuotaScope, Thumbnail, ThumbnailSize, Thumbnails,
 };
 use uuid::Uuid;
 
+use crate::decode::output_limit;
 use crate::job::{Payload, RENDER_JOB, ThumbnailsHandle, kind};
-
-/// The one preview size: the longer side in pixels.
-const SIZE: i16 = 512;
-/// The most bytes of an offered preview, as many as the decoder may write.
-const LIMIT: usize = 1 << 20;
 
 /// The most previews waiting to be made for one account, and on the whole server. The
 /// first cap is per account so that reaching it says nothing about what others do.
 const PER_ACCOUNT: i64 = 200;
 const ON_SERVER: i64 = 1000;
 
-/// The files previews are made of: pictures, and the first page of a PDF.
-const MEDIA_TYPES: [&str; 8] = [
+/// The files previews are made of: pictures, the first page of a PDF, and a frame of a video.
+const MEDIA_TYPES: [&str; 14] = [
     "image/jpeg",
     "image/png",
     "image/webp",
@@ -35,6 +31,12 @@ const MEDIA_TYPES: [&str; 8] = [
     "image/heic",
     "image/heif",
     "application/pdf",
+    "video/mp4",
+    "video/quicktime",
+    "video/x-m4v",
+    "video/3gpp",
+    "video/webm",
+    "video/x-matroska",
 ];
 
 /// The [`Thumbnails`] service as one module sees it.
@@ -65,14 +67,20 @@ struct Row {
     job_id: Option<Uuid>,
 }
 
-/// `preview` without metadata and its size, when it is a WebP image small enough to keep.
+/// `size` as the table names it.
+fn column(size: ThumbnailSize) -> i32 {
+    size.pixels().into()
+}
+
+/// `preview` without metadata and its size, when it is a WebP image small enough to keep
+/// as the small preview.
 fn offered(preview: &[u8]) -> Option<(Vec<u8>, (i32, i32))> {
-    if preview.len() > LIMIT {
+    if preview.len() as u64 > output_limit(ThumbnailSize::Small) {
         return None;
     }
     let image = stube_image_size::webp::without_metadata(preview)?;
     let (width, height) = stube_image_size::size(&image)?;
-    let largest = u32::from(SIZE.unsigned_abs());
+    let largest = u32::from(ThumbnailSize::Small.pixels());
     if width > largest || height > largest {
         return None;
     }
@@ -113,6 +121,7 @@ impl ModuleThumbnails {
         owner: &GlobalId,
         hash: &BlobHash,
         media_type: &str,
+        size: ThumbnailSize,
     ) -> Result<Thumbnail, BlobError> {
         if owner.module() != self.module {
             return Err(BlobError::ForeignOwner);
@@ -149,7 +158,7 @@ impl ModuleThumbnails {
         .bind(owner.type_name())
         .bind(owner.uuid())
         .bind(hash.as_bytes().as_slice())
-        .bind(SIZE)
+        .bind(column(size))
         .bind(account)
         .fetch_one(tx.conn())
         .await
@@ -213,7 +222,7 @@ impl ModuleThumbnails {
         .bind(owner.type_name())
         .bind(owner.uuid())
         .bind(hash.as_bytes().as_slice())
-        .bind(SIZE)
+        .bind(column(ThumbnailSize::Small))
         .bind(meta.hash.as_bytes().as_slice())
         .bind(width)
         .bind(height)
@@ -406,7 +415,18 @@ impl Thumbnails for ModuleThumbnails {
         hash: &'a BlobHash,
         media_type: &'a str,
     ) -> BoxFuture<'a, Result<Thumbnail, BlobError>> {
-        Box::pin(self.answer(scope, owner, hash, media_type))
+        self.request_sized(scope, owner, hash, media_type, ThumbnailSize::Small)
+    }
+
+    fn request_sized<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        owner: &'a GlobalId,
+        hash: &'a BlobHash,
+        media_type: &'a str,
+        size: ThumbnailSize,
+    ) -> BoxFuture<'a, Result<Thumbnail, BlobError>> {
+        Box::pin(self.answer(scope, owner, hash, media_type, size))
     }
 
     fn offer<'a>(

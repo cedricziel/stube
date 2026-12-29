@@ -1,18 +1,22 @@
 // Previews of a module's files (change shared-thumbnails). The calling module, the
 // household and the principal are implicit in the host call context.
-package stube:core@1.33.0;
+package stube:core@1.34.0;
 
 interface thumbnails-types {
   record thumbnail-image { hash: string, width: u32, height: u32, data: list<u8> }
+  // The longer side: 512 or 2048 pixels.
+  enum thumbnail-size { small, large }
   variant thumbnail { ready(thumbnail-image), pending, unavailable }
 }
 
 interface thumbnails {              // host import; needs the `thumbnails` capability
   use blobs-types.{blob-hash, blob-error};
-  use thumbnails-types.{thumbnail};
+  use thumbnails-types.{thumbnail, thumbnail-size};
   use content-types.{content-grant};
   // `owner` is an object of the calling module that references `hash`.
   request: func(owner: string, hash: blob-hash, media-type: string) -> result<thumbnail, blob-error>;
+  // The same for a picture of `size`; `request` answers the small one.
+  request-sized: func(owner: string, hash: blob-hash, media-type: string, size: thumbnail-size) -> result<thumbnail, blob-error>;
   // A preview the module made of content it read; job and event scopes only.
   offer: func(grant: borrow<content-grant>, preview: list<u8>) -> result<_, blob-error>;
 }

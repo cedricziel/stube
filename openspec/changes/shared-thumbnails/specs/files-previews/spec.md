@@ -25,9 +25,9 @@
 
 The route SHALL answer `404` `urn:stube:problem:files:no-preview` for a type without previews, a file in a mounted folder and a remembered failure, and `507` `urn:stube:problem:insufficient-storage` when the disk is too full to make one.
 
-#### Scenario: A video
+#### Scenario: A song
 
-- **WHEN** a viewer asks for the preview of a video
+- **WHEN** a viewer asks for the preview of a song
 - **THEN** the answer is `no-preview` and nothing is queued
 
 ### Requirement: The web asks gently
@@ -51,7 +51,7 @@ The web client SHALL have at most 12 pictures waiting for a preview, top of the 
 
 ### Requirement: Pictures in the web list and grid
 
-The web list and grid SHALL show the preview in place of the icon for pictures and PDFs in view, ask only for rows in view, keep the icon until the preview is there or when there is none, and stop asking for rows that left the view. Rows SHALL NOT change size.
+The web list and grid SHALL show the preview in place of the icon for pictures, PDFs and videos in view, ask only for rows in view, keep the icon until the preview is there or when there is none, and stop asking for rows that left the view. Rows SHALL NOT change size.
 
 #### Scenario: A folder of pictures
 
