@@ -55,7 +55,11 @@ const CHILDREN = new Map([
   [TRIP.id, [NOTE, TICKETS, ...PICTURES]],
   [PAPERS.id, [INSURANCE, MOVING]],
 ]);
-const NODES = [HOME, ...[...CHILDREN.values()].flat()];
+const FAMILY = node(4, "", null, 0, "2026-12-01T10:00:00Z");
+const MEDIA = { ...node(5, "Media", null, 0, "2026-12-01T10:00:00Z"), origin: "external" };
+const SCANS = { ...node(6, "Old scans", null, 0, "2026-12-01T10:00:00Z"), origin: "external" };
+CHILDREN.set(FAMILY.id, [MEDIA, SCANS]);
+const NODES = [HOME, FAMILY, ...[...CHILDREN.values()].flat()];
 const parent = (id: string) => NODES.find((n) => CHILDREN.get(n.id)?.some((child) => child.id === id));
 
 const TEXT = `# To the holiday house
@@ -93,15 +97,40 @@ const landscape = (at: number): string => {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" width="320" height="240"><rect width="160" height="120" fill="${sky}"/><circle cx="118" cy="${at === 3 ? "62" : "26"}" r="13" fill="${sun}"/><path d="${ridge}" fill="${far}"/><path d="M0 98Q60 82 160 100V120H0Z" fill="${near}"/></svg>`;
 };
 
+const MOUNT = {
+  id: `stube:files:mount:${uuid(50)}`,
+  config_id: "media",
+  folder: MEDIA.id,
+  state: "ready",
+  held_removals: null,
+  root_changed: false,
+  last_scan_at: "2026-12-27T18:30:00Z",
+  problem: null,
+  entries: 1204,
+  last_scan: { skipped_symlinks: 3, skipped_special: 0, skipped_other_filesystems: 0, skipped_invalid_names: 0, skipped_too_deep: 0 },
+};
+const MOUNTS = [
+  MOUNT,
+  { ...MOUNT, id: `stube:files:mount:${uuid(51)}`, config_id: "scans", folder: SCANS.id, state: "unavailable", problem: "empty", entries: 318, last_scan: null },
+];
+
 /** The first page of a drawn letter, as the server makes it for a PDF. */
 const firstPage = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 297" width="362" height="512"><rect width="210" height="297" fill="#fff"/><path d="M24 40H104" stroke="#1f5f7a" stroke-width="12"/><path d="M24 66H84M24 78H72" stroke="#8b9db0" stroke-width="5"/><path d="M24 112H186M24 126H186M24 140H178M24 154H186M24 168H128" stroke="#5c6670" stroke-width="5"/><path d="M24 196H186V244H24ZM24 220H186M96 196V244" fill="none" stroke="#1f5f7a" stroke-width="3"/></svg>`;
 
 const page_ = (items: unknown[]) => ({ body: { items, next_cursor: null, state: "s1" } });
 
+/** Whether the household also has a shared space, which only the guide on mounted folders shows. */
+let mounted = false;
 const files: Api = ({ path }) => {
   const { pathname, searchParams } = new URL(path, "http://stube.test");
   if (pathname === "/api/files/v1/spaces")
-    return page_([{ id: "sp_home", kind: "home", name: null, root: HOME.id, state: "s1" }]);
+    return page_([
+      { id: "sp_home", kind: "home", name: null, root: HOME.id, state: "s1" },
+      ...(mounted ? [{ id: "sp_family", kind: "shared", name: "Family", root: FAMILY.id, state: "s1" }] : []),
+    ]);
+  if (pathname === "/api/files/v1/mounts") return page_(MOUNTS);
+  if (pathname === "/api/files/v1/mounts/available")
+    return page_(["media", "scans", "music-archive"].map((config_id) => ({ config_id, label: config_id, attached: config_id !== "music-archive" })));
   const [, kind, id, rest] = /^\/api\/files\/v1\/(nodes|folders|files)\/([^/]+)(?:\/(.+))?$/.exec(pathname) ?? [];
   const target = NODES.find((n) => n.id.endsWith(`:${id ?? ""}`));
   if (target && kind === "folders" && rest === "children") return page_(CHILDREN.get(target.id) ?? []);
@@ -312,6 +341,43 @@ describe("the screens the guides show", () => {
     await page.getByRole("button", { name: "Close preview" }).click();
     await page.getByRole("button", { name: "Leave without saving" }).waitFor();
     await save(page, "files/note-leave.png");
+  });
+
+  const mounts = async (size: typeof WIDE): Promise<{ page: Page; close: () => Promise<void> }> => {
+    mounted = true;
+    const own = await startBackend({ hostPage: filesHostPage({ route: "/mounts" }), api: files });
+    const { page } = await openFilesHost(browser, own, { ...size, timezoneId: "Europe/Berlin" });
+    await page.getByText("1,204 items").waitFor();
+    return {
+      page,
+      close: async () => {
+        mounted = false;
+        await own.close();
+      },
+    };
+  };
+
+  it("files-mounts.md: the Mounts page", async () => {
+    const { page, close } = await mounts({ ...WIDE, height: 624 });
+    try {
+      await page.getByRole("button", { name: "Check again: Old scans" }).waitFor();
+      await save(page, "files/mounts.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("files-mounts.md: attaching on a phone", async () => {
+    const { page, close } = await mounts({ width: 390, height: 700 });
+    try {
+      await page.getByRole("button", { name: "Attach: Music archive" }).click();
+      const dialog = page.getByRole("dialog", { name: "Attach Music archive" });
+      await dialog.getByRole("button", { name: "Family" }).click();
+      await dialog.getByText("Everyone who can open Family sees these files.").waitFor();
+      await save(page, "files/mount-attach-phone.png");
+    } finally {
+      await close();
+    }
   });
 
   it("files-search.md: a hit inside a PDF", async () => {
