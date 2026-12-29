@@ -17,7 +17,7 @@ const counts = {
   filled: 0,
   converted: 0,
 };
-const note = (line: number, name: string, reason: string): Note => ({
+const note = (line: number, name: string, reason: Note["reason"]): Note => ({
   line,
   name,
   reason,
@@ -29,6 +29,8 @@ const report = (
   lists: Partial<Omit<Report, "counts">> = {},
 ) => {
   const all: Report = {
+    book: "stube:contacts:book:mine",
+    dry_run: true,
     counts: { ...counts, ...numbers },
     left_out: [],
     filled: [],

@@ -5,8 +5,8 @@
 
 export interface Sized {
   readonly taken_local: string;
-  readonly w: number | null;
-  readonly h: number | null;
+  readonly w?: number | null;
+  readonly h?: number | null;
 }
 
 export interface RowOptions {

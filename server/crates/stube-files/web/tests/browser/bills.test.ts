@@ -33,6 +33,14 @@ const content = (n: number) =>
   `GET /api/files/v1/files/${pathId(fileId(n))}/content`;
 const bytes = new Uint8Array([255, 216, 255, 1, 2, 3]);
 
+/** Opens Private bills. Its code loads on first use, which can take over a second on a
+ *  busy machine. */
+async function openBills() {
+  (await screen.findByRole("button", { name: "More" })).click();
+  (await screen.findByText("Private bills")).click();
+  return screen.findByLabelText("Bill key", {}, { timeout: 10_000 });
+}
+
 async function search(
   {
     denied = false,
@@ -78,9 +86,7 @@ async function search(
   document.body.append(el);
   const app = mount(el, ctx);
   cleanup.push(() => app.unmount());
-  (await screen.findByRole("button", { name: "More" })).click();
-  (await screen.findByText("Private bills")).click();
-  const input = await screen.findByLabelText("Bill key");
+  const input = await openBills();
   const transfer = new DataTransfer();
   transfer.items.add(new File(["private"], "key.age"));
   const ordinaryDrop = vi.fn();
@@ -187,8 +193,7 @@ it("requires confirmation and reselection of a generated key", async () => {
     filesContext({ api: { ...SPACES, ...folder(node(HOME, ""), []) } }),
   );
   cleanup.push(() => app.unmount());
-  (await screen.findByRole("button", { name: "More" })).click();
-  (await screen.findByText("Private bills")).click();
+  await openBills();
   const blob = vi.spyOn(URL, "createObjectURL");
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
     () => undefined,

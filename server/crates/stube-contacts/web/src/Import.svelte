@@ -84,6 +84,7 @@
     const id = book.id.slice(book.id.lastIndexOf(":") + 1);
     const answer = await request(
       ctx,
+      // eslint-disable-next-line stube/generated-client -- the body is a file, not JSON
       `/api/contacts/v1/books/${id}/import?${new URLSearchParams(query).toString()}`,
       {
         method: "POST",
@@ -303,8 +304,7 @@
                 {
                   value: "replace",
                   label: "Replace with the file",
-                  description:
-                    "Details that only Stube has for them are lost.",
+                  description: "Details that only Stube has for them are lost.",
                 },
               ]}
               bind:value={choice}

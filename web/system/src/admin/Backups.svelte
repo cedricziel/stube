@@ -5,6 +5,9 @@
   import { age } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import { isInstanceAdmin } from "./instance.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   interface Backup {
     readonly last_success_at: string | null;
@@ -44,13 +47,13 @@
     const when = age(ctx.session, update.at);
     switch (update.outcome) {
       case "copied":
-        return `Last update: ${when}, with a copy of the database made first.`;
+        return t.backups.update.copied(when);
       case "no_destination":
-        return `The last update (${when}) ran without a copy of the database, because no backup destination is set up.`;
+        return t.backups.update.noDestination(when);
       case "no_step":
-        return `The last update (${when}) ran without the copy step, so no copy of the database was made first. The backup guide describes how to get one.`;
+        return t.backups.update.noStep(when);
       default:
-        return `Warning: the last update (${when}) ran without a copy of the database, because it could not be made: ${update.reason ?? "no reason recorded"}.`;
+        return t.backups.update.withoutCopy(when, update.reason);
     }
   }
 </script>
@@ -58,40 +61,36 @@
 {#await isInstanceAdmin(ctx) then admin}
   {#if admin}
     <section>
-      <h3 class="type-heading">Backups</h3>
+      <h3 class="type-heading">{t.backups.title}</h3>
       {#key attempt}
         <Loaded {load}>
           {#snippet children({ backup, alert, last_update }: Report)}
             {#if !backup}
-              <p>No backup recorded yet</p>
+              <p>{t.backups.none}</p>
               <p>
-                Check that scheduled backups are enabled and separate storage is
-                connected.
+                {t.backups.noneAdvice}
               </p>
             {:else}
               {#if backup.last_success_at}
                 <p>
-                  Last good backup: {age(ctx.session, backup.last_success_at)}
+                  {t.backups.lastGood(age(ctx.session, backup.last_success_at))}
                 </p>
               {:else}
-                <p>No successful backup recorded.</p>
+                <p>{t.backups.noSuccess}</p>
               {/if}
               {#if alert === "stopped"}
                 <p class="error">
-                  Backups have stopped. Check the schedule and reconnect the
-                  original storage.
+                  {t.backups.stopped}
                 </p>
               {/if}
               {#if backup.last_outcome === "full"}
                 <p class="error">
-                  The backup destination is full. Free space there or choose
-                  another destination.
+                  {t.backups.full}
                 </p>
               {:else if backup.last_outcome === "failed"}
-                <p class="error">The last attempt failed.</p>
+                <p class="error">{t.backups.failed}</p>
                 <p>
-                  Check the backup service log and reconnect the original
-                  storage before the next retry.
+                  {t.backups.failedAdvice}
                 </p>
               {/if}
             {/if}
@@ -100,22 +99,12 @@
                 {updateLine(last_update)}
               </p>
             {/if}
-            <div><Button onclick={recheck}>Check again</Button></div>
+            <div><Button onclick={recheck}>{t.backups.checkAgain}</Button></div>
             <details>
-              <summary>How to recover</summary>
-              <p>
-                A recorded success cannot confirm the copy still exists. Keep
-                the old host offline. Have the operator run deep verification on
-                a trusted copy on an empty replacement before restoring with the
-                separately saved key. If either step fails, keep the replacement
-                offline.
-              </p>
-              <p>
-                Later changes will be lost. Reconnect external media separately.
-                Review members, shares and sign-in methods. Revoke restored
-                sessions and app passwords that should no longer work before
-                reopening access.
-              </p>
+              <summary>{t.backups.recover}</summary>
+              {#each t.backups.recoverSteps as step (step)}
+                <p>{step}</p>
+              {/each}
             </details>
           {/snippet}
         </Loaded>

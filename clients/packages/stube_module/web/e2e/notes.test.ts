@@ -94,16 +94,41 @@ describe("Notes in Hub", () => {
     expect(errors).toEqual([]);
   });
 
+  it("a_finger_ticks_the_box_it_is_on", async () => {
+    await page.getByRole("treeitem", { name: "Garden" }).tap();
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    const beans = page.getByRole("checkbox", { name: "Order beans" });
+    const frame = page.getByRole("checkbox", { name: "Build the frame" });
+    const [upper, lower] = [(await beans.boundingBox())!, (await frame.boundingBox())!];
+    const middle = (box: typeof upper) => box.y + box.height / 2;
+    expect(middle(lower) - middle(upper)).toBeGreaterThanOrEqual(44);
+    const [before, was] = [await beans.isChecked(), await frame.isChecked()];
+    // A little inside each side of the line between the two rows.
+    const between = (middle(upper) + middle(lower)) / 2;
+    const x = upper.x + upper.width / 2;
+    await page.touchscreen.tap(x, between - 4);
+    expect([await beans.isChecked(), await frame.isChecked()]).toEqual([!before, was]);
+    await page.touchscreen.tap(x, between + 4);
+    expect([await beans.isChecked(), await frame.isChecked()]).toEqual([!before, !was]);
+    // Beside the box a tap puts the cursor there, and brings the bar above the keyboard.
+    await page.getByText("Order beans").tap();
+    expect([await beans.isChecked(), await frame.isChecked()]).toEqual([!before, !was]);
+    const bold = page.getByRole("toolbar", { name: "Format" }).getByRole("button", { name: "Bold" });
+    expect((await bold.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await go(steps().findLast((path) => !path.includes(uuid(2)))!);
+    await page.getByRole("treeitem", { name: "Garden" }).waitFor();
+  });
+
   it("the_keyboard_leaves_the_text_in_view", async () => {
     await page.getByRole("treeitem", { name: "Garden" }).tap();
-    await page.getByRole("button", { name: "Edit" }).tap();
     // A keyboard on a phone takes the lower part of the page away.
     await page.setViewportSize({ width: 390, height: 420 });
     const text = page.getByRole("textbox", { name: "Text of Garden" });
-    await text.waitFor();
-    const box = (await text.boundingBox())!;
-    expect(box.height).toBeGreaterThan(120);
+    await text.tap();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type("Last words");
+    const box = (await text.getByText("Last words").boundingBox())!;
+    expect(box.y).toBeGreaterThan(0);
     expect(box.y + box.height).toBeLessThanOrEqual(420);
-    expect(await page.getByRole("button", { name: "Done" }).isVisible()).toBe(true);
   });
 });

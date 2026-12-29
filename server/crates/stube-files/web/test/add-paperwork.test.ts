@@ -9,6 +9,7 @@ import {
   HOME,
   SPACES,
   SPACES_PATH,
+  fileId,
   filesContext,
   folder,
   folderId,
@@ -21,6 +22,7 @@ import { jpeg, picture } from "./letter-pictures.ts";
 import { type FakeServer, fakeServer } from "./upload-server.ts";
 
 const TODAY = "2026-12-28";
+const LETTER = fileId(9);
 const PAPERWORK = node(folderId(7), "Paperwork");
 
 const cleanup: (() => unknown)[] = [];
@@ -62,6 +64,7 @@ function files(
       if (/^\/api\/v1\/(shares|share-links)\?/.test(path) && !(`GET ${path}` in api))
         return Response.json({ items: [], next_cursor: null });
       return path.startsWith("/api/v1/uploads") ||
+        path.endsWith("/paperwork") ||
         (init?.method === "POST" && path.startsWith("/api/files/v1/f"))
         ? server.api.fetch(path, init)
         : base.api.fetch(path, init);
@@ -319,5 +322,86 @@ it("a_retry_after_a_lost_answer_makes_one_file", async () => {
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBeTruthy();
   expect(keys[1]).toBe(keys[0]);
+  expect(server.files).toHaveLength(1);
+});
+
+/** Answers the paperwork route of the uploaded letter with `status`. */
+function noting(server: FakeServer, status = 200): { etag: string | null; body: unknown }[] {
+  const noted: { etag: string | null; body: unknown }[] = [];
+  const fetch = server.api.fetch.bind(server.api);
+  server.api.fetch = async (path, init) => {
+    if (path === "/api/files/v1/files" && init?.method === "POST") {
+      const made = await fetch(path, init);
+      const body = (await made.json()) as object;
+      return Response.json({ ...body, id: LETTER, version: 7 }, { status: made.status });
+    }
+    if (!path.endsWith("/paperwork")) return fetch(path, init);
+    noted.push({ etag: new Headers(init?.headers).get("if-match"), body: JSON.parse(init?.body as string) });
+    return status === 200
+      ? Response.json({ paperwork: null, etag: '"8"', can_edit: true })
+      : problem(status, "urn:stube:problem:forbidden");
+  };
+  return noted;
+}
+const fill = (label: string, value: string): void => {
+  const field = [...dialog().querySelectorAll("label")].find((l) => l.textContent.trim() === label);
+  const input = dialog().querySelector(`#${CSS.escape(field?.htmlFor ?? "")}`);
+  if (!input) throw new Error(`no ${label}`);
+  fireEvent.input(input, { target: { value } });
+  fireEvent.blur(input);
+};
+
+it("a_letter_is_added_with_its_sender_date_and_amount", async () => {
+  const server = fakeServer();
+  const noted = noting(server);
+  files({}, { server });
+  await openDialog();
+  await addPages(1);
+  fill("Sender", "Stadtwerke");
+  fill("Date on it", "2026-11-03");
+  fill("Amount", "abc");
+  await says("Enter an amount such as €84.20.");
+  expect((named("Add letter") as HTMLButtonElement).disabled).toBe(true);
+  expect(await axeViolations(dialog())).toEqual([]);
+  fill("Amount", "84,20");
+  await click("Add letter");
+  await waitFor(() => {
+    expect(noted).toEqual([
+      {
+        etag: '"7"',
+        body: { supplier: "Stadtwerke", document_date: "2026-11-03", amount_minor: 8420, currency: "EUR" },
+      },
+    ]);
+  });
+});
+
+it("a_letter_without_values_is_paperwork_too", async () => {
+  const server = fakeServer();
+  const noted = noting(server);
+  files({}, { server });
+  await openDialog();
+  await addPages(1);
+  await click("Add letter");
+  await waitFor(() => {
+    expect(noted.map(({ body }) => body)).toEqual([
+      { supplier: null, document_date: null, amount_minor: null, currency: null },
+    ]);
+  });
+});
+
+it("a_letter_is_kept_when_its_values_are_not_saved", async () => {
+  const server = fakeServer();
+  noting(server, 403);
+  const { ctx } = files({}, { server });
+  await openDialog();
+  await addPages(1);
+  fill("Sender", "Stadtwerke");
+  await click("Add letter");
+  await waitFor(() => {
+    expect(ctx.calls.toast).toContainEqual({
+      message: `Letter ${TODAY}.pdf is saved, but not its sender, date and amount. Add them in Details.`,
+      opts: { kind: "error" },
+    });
+  });
   expect(server.files).toHaveLength(1);
 });

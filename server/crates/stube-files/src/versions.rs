@@ -52,6 +52,8 @@ macro_rules! shown {
 #[derive(Serialize, ToSchema)]
 struct FileVersions {
     content_etag: String,
+    /// The present contents, which are no earlier save yet.
+    current: CurrentSave,
     /// The newest save shown, for clients that read only one.
     previous: Option<PreviousSave>,
     items: Vec<SavedVersion>,
@@ -72,6 +74,14 @@ struct SavedVersion {
 }
 
 #[derive(Serialize, ToSchema)]
+struct CurrentSave {
+    size: i64,
+    saved_at: String,
+    /// The account that saved them, when known.
+    saved_by: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
 struct PreviousSave {
     version: i64,
     size: i64,
@@ -80,6 +90,30 @@ struct PreviousSave {
 
 fn missing() -> Problem {
     Problem::core(CoreProblem::NotFound)
+}
+
+/// When, how large and by whom the present contents were saved, as `history::keep` records it.
+type Present = (i64, OffsetDateTime, Option<Uuid>);
+
+async fn present(tx: &mut HouseholdTx, id: Uuid) -> Result<CurrentSave, Problem> {
+    let (size, saved_at, saved_by): Present = sqlx::query_as(
+        "SELECT coalesce(size, 0), coalesce(content_modified_at, modified_at), content_modified_by \
+         FROM m_files.nodes WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(CurrentSave {
+        size,
+        saved_at: rfc3339(saved_at)?,
+        saved_by: saved_by.map(|account| account.to_string()),
+    })
+}
+
+fn rfc3339(at: OffsetDateTime) -> Result<String, Problem> {
+    at.format(&time::format_description::well_known::Rfc3339)
+        .map_err(|e| Problem::internal(&e))
 }
 
 /// What a caller may see of a file's history.
@@ -179,17 +213,13 @@ async fn saves(
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    let time = |at: OffsetDateTime| {
-        at.format(&time::format_description::well_known::Rfc3339)
-            .map_err(|e| Problem::internal(&e))
-    };
     rows.into_iter()
         .map(|(version, size, replaced_at, saved_at, saved_by)| {
             Ok(SavedVersion {
                 version,
                 size,
-                replaced_at: time(replaced_at)?,
-                saved_at: saved_at.map(time).transpose()?,
+                replaced_at: rfc3339(replaced_at)?,
+                saved_at: saved_at.map(rfc3339).transpose()?,
                 saved_by: saved_by.map(|account| account.to_string()),
             })
         })
@@ -242,6 +272,7 @@ async fn read(
     };
     Ok(FileVersions {
         content_etag: format!("\"{}\"", access.content_version),
+        current: present(tx, id).await?,
         previous,
         items,
         next_cursor,
@@ -313,6 +344,9 @@ pub(crate) fn route() -> RouteSpec {
         .insert("FileVersions".into(), FileVersions::schema());
     components
         .schemas
+        .insert("CurrentSave".into(), CurrentSave::schema());
+    components
+        .schemas
         .insert("PreviousSave".into(), PreviousSave::schema());
     components
         .schemas
@@ -348,6 +382,7 @@ fn output() -> Value {
     let mut schema = json!(FileVersions::schema());
     schema["properties"]["previous"] = json!({"anyOf":[PreviousSave::schema(),{"type":"null"}]});
     // A tool's schema stands alone, so it cannot point at the document's components.
+    schema["properties"]["current"] = json!(CurrentSave::schema());
     schema["properties"]["items"] = json!({"type":"array","items":SavedVersion::schema()});
     schema
 }
@@ -356,7 +391,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "versions",
         "Earlier saves",
-        "Lists earlier saves of a file, newest first, with the current content tag. Every save of a Markdown note is kept; other files in your Home keep one. Pass next_cursor as cursor to continue.",
+        "Lists earlier saves of a file, newest first, with the current content tag and who saved the present contents. Every save of a Markdown note is kept; other files in your Home keep one. Pass next_cursor as cursor to continue.",
     )
     .input_schema(json!({
         "type": "object",
@@ -477,27 +512,16 @@ async fn swap(
     authz
         .write(tx, p, &[TupleWrite::permanent(key.clone())], &[])
         .await?;
-    crate::uploads::attach(
-        ctx,
-        tx,
-        p,
-        id,
-        &hash,
-        Grant::Via(&source),
-        &file.hint,
-        None,
-        Some((previous, media_type.as_deref())),
-    )
-    .await?;
+    let grant = Grant::Via(&source);
+    crate::uploads::refer(ctx, tx, p, id, &hash, grant, &file.hint, Some(previous)).await?;
     authz.write(tx, p, &[], &[key]).await?;
-    sqlx::query("UPDATE m_files.nodes SET size=$2,media_type=$3,written_by=$4 WHERE id=$1")
-        .bind(id)
-        .bind(size)
-        .bind(media_type)
-        .bind(writer)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
+    let content = crate::uploads::Settled {
+        hash: &hash,
+        size,
+        media_type: media_type.as_deref(),
+        written_by: writer,
+    };
+    crate::uploads::put_settled(tx, p, id, content).await?;
     crate::uploads::published(ctx, tx, p, id, crate::events::Verb::Updated).await?;
     let access = Access {
         content_version: access.content_version + 1,

@@ -197,6 +197,43 @@ export async function listChildren(
   return { items, state: first.state };
 }
 
+/**
+ * The folders in a folder, by name. Folders come first, so this stops at the first page that
+ * holds a file.
+ */
+export async function listFolders(
+  api: ApiAccess,
+  folder: string,
+  signal: AbortSignal,
+): Promise<readonly FileNode[]> {
+  const folders: FileNode[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await listPage(
+      api,
+      folder,
+      { sort: "name", descending: false },
+      cursor,
+      signal,
+    );
+    const found = page.items.filter(({ kind }) => kind === "folder");
+    folders.push(...found);
+    cursor = found.length < page.items.length ? null : page.next_cursor;
+  } while (cursor !== null);
+  return folders;
+}
+
+/** The children of a folder that the server takes for `name`, whatever its case. */
+export async function childrenNamed(
+  api: ApiAccess,
+  folder: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<readonly FileNode[]> {
+  const path = `${childrenOf(folder, "name", false)}&name=${encodeURIComponent(name)}`;
+  return (await readPage<Page<FileNode>>(api, path, null, signal)).items;
+}
+
 /** What changed in a space since a state (spec `files-sync`), as global ids. */
 export interface Changes {
   readonly created: readonly string[];
@@ -440,16 +477,14 @@ export interface TrashedNode extends FileNode {
   readonly purge_at: string;
 }
 
-export function listTrash(
+/** One page of a space's trash, what was trashed last first. */
+export function trashPage(
   api: ApiAccess,
   space: string,
+  cursor: string | null,
   signal: AbortSignal,
-): Promise<TrashedNode[]> {
-  return listAll<Paged<TrashedNode>>(
-    api,
-    `${BASE}/spaces/${pathId(space)}/trash`,
-    signal,
-  ).then(({ items }) => items);
+): Promise<Paged<TrashedNode>> {
+  return readPage(api, `${BASE}/spaces/${pathId(space)}/trash`, cursor, signal);
 }
 
 /** An ActivityStreams activity as the core's feed renders it. */
@@ -715,6 +750,8 @@ export interface SavedVersion {
 
 export interface FileVersions {
   readonly content_etag: string;
+  /** The present contents. Absent from a server that does not say who saved them. */
+  readonly current?: Pick<SavedVersion, "size" | "saved_at" | "saved_by">;
   readonly previous: SavedVersion | null;
   /** Newest first. Absent from a server that keeps one previous save only. */
   readonly items?: readonly SavedVersion[];
@@ -729,8 +766,8 @@ export function versions(
   signal: AbortSignal,
   cursor?: string,
 ): Promise<FileVersions> {
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-  return get(api, `${BASE}/files/${pathId(id)}/versions${query}`, signal);
+  const query = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+  return get(api, `${BASE}/files/${pathId(id)}/versions?limit=200${query}`, signal);
 }
 
 export async function restoreVersion(

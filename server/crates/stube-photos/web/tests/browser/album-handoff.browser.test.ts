@@ -22,7 +22,7 @@ const decoy = album(1, {
 const action = (name: string) => screen.findByRole("button", { name });
 async function press(name: string): Promise<void> {
   // On a narrow window the suggestion is in the title line's menu.
-  if (name === review) {
+  if (name === review || name === "Download album") {
     await waitFor(() => {
       expect(
         screen.queryByRole("button", { name }) ?? screen.queryByRole("button", { name: "More album actions" }),
@@ -109,7 +109,7 @@ it("web_review_opens_only_confirmed_album", async () => {
   }
   expect(app.ctx.calls.navigate).toEqual([]);
   await press("Open album");
-  await action("Download album");
+  await action("More album actions");
   expect(app.reads()).toBe(2);
   expect(app.ctx.calls.navigate).toEqual([{ path: albumPath(target.id), replace: false }]);
   expect(app.detailRequests()).toEqual(Array(2).fill("/api/photos/v1/albums/" + target.id.slice(-36)));
@@ -129,7 +129,7 @@ it("web_confirmed_album_zip_matches_selection", async () => {
   });
   await press(review);
   await press("Open album");
-  await action("Download album");
+  await action("More album actions");
   expect(app.plans).toEqual([]);
   expect(handedOff).toEqual([]);
   await press("Download album");

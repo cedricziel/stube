@@ -10,6 +10,7 @@ import {
   listAlbumAssets,
   parseAlbumRoute,
   retriesWithSameKey,
+  type AddResult,
 } from "../src/albums.ts";
 
 const UUID = "00000000-0000-7000-8000-000000000001";
@@ -148,7 +149,7 @@ describe("addToAlbum", () => {
     const [path, init] = access.fetch.mock.calls[0] ?? [];
     expect(path).toBe(`/api/photos/v1/albums/${UUID}/assets`);
     expect(init?.method).toBe("POST");
-    expect((init?.headers as Record<string, string>)["idempotency-key"]).toBe('"k1"');
+    expect(new Headers(init?.headers).get("idempotency-key")).toBe('"k1"');
     expect(sentBody(init)).toEqual({ assets: [asset(1), asset(2)] });
     expect(result).toEqual({ added: [asset(1)], skipped: [] });
   });
@@ -222,8 +223,8 @@ describe("an add and its retry", () => {
   function adder(...answers: (Response | Error)[]) {
     const requests: { readonly key: string; readonly body: string }[] = [];
     const fetch = vi.fn((_path: string, init?: RequestInit) => {
-      const headers = init?.headers as Record<string, string>;
-      requests.push({ key: headers["idempotency-key"] ?? "", body: typeof init?.body === "string" ? init.body : "" });
+      const headers = new Headers(init?.headers);
+      requests.push({ key: headers.get("idempotency-key") ?? "", body: typeof init?.body === "string" ? init.body : "" });
       const answer = answers[requests.length - 1] ?? reply({ added: [], skipped: [] });
       return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
     });
@@ -286,7 +287,7 @@ describe("an add and its retry", () => {
 });
 
 describe("addSummary", () => {
-  const skipped = (n: number, reason: string) => ({ id: asset(n), reason });
+  const skipped = (n: number, reason: AddResult["skipped"][number]["reason"]) => ({ id: asset(n), reason });
 
   it("add_summary_counts_added_photos", () => {
     expect(addSummary({ added: [asset(1)], skipped: [] })).toBe("Added 1 photo.");

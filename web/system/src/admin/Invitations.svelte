@@ -6,15 +6,18 @@
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { CreatedInvitation, Invitation } from "./api.ts";
-  import { ROLE_LABELS, type Role, roleOptions } from "./roles.ts";
+  import { type Role, roleOptions } from "./roles.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
-  const roles = $derived(roleOptions(ctx.session.role));
+  const roles = $derived(roleOptions(ctx.session.role, t.roles));
   const VALIDITY = [
-    { value: "1", label: "1 day" },
-    { value: "7", label: "7 days" },
-    { value: "30", label: "30 days" },
+    { value: "1", label: t.invitations.days(1) },
+    { value: "7", label: t.invitations.days(7) },
+    { value: "30", label: t.invitations.days(30) },
   ] as const;
 
   let invitations: Invitation[] = $state([]);
@@ -78,8 +81,8 @@
 
   const copy = (url: string) =>
     copyText(ctx, url, {
-      copied: "Link copied.",
-      failed: "The link could not be copied. Select it and copy it.",
+      copied: t.invitations.copied,
+      failed: t.invitations.copyFailed,
     });
 
   async function revoke(invitation: Invitation): Promise<void> {
@@ -94,7 +97,7 @@
       );
       invitations = invitations.filter((i) => i.id !== invitation.id);
       if (created?.id === invitation.id) created = null;
-      ctx.toast("Invitation revoked.");
+      ctx.toast(t.invitations.revoked);
     } catch (error) {
       failure = asProblem(error).title;
     } finally {
@@ -103,36 +106,40 @@
   }
 </script>
 
-<h2 class="type-title">Invitations</h2>
+<h2 class="type-title">{t.admin.sections.invitations}</h2>
 <Loaded {load}>
   {#if created}
     <div class="created">
       <TextField
-        label="Invitation link"
+        label={t.invitations.link}
         value={created.url}
         readonly
-        description="Shown only now. Send it to the person you invite."
+        description={t.invitations.once}
       />
       <div class="actions">
         <Button variant="primary" onclick={() => void copy(created?.url ?? "")}>
-          Copy link
+          {t.invitations.copy}
         </Button>
         <Button
           onclick={() => {
             created = null;
           }}
         >
-          Done
+          {t.common.done}
         </Button>
       </div>
     </div>
   {:else}
     <form class="form" onsubmit={create}>
-      <Select label="Role" options={roles} bind:value={role} />
-      <Select label="Valid for" options={VALIDITY} bind:value={days} />
+      <Select label={t.invitations.role} options={roles} bind:value={role} />
+      <Select
+        label={t.invitations.validFor}
+        options={VALIDITY}
+        bind:value={days}
+      />
       <div>
         <Button type="submit" variant="primary" loading={creating}>
-          Create link
+          {t.invitations.create}
         </Button>
       </div>
     </form>
@@ -141,31 +148,32 @@
     <p class="error" role="alert">{failure}</p>
   {/if}
 
-  <h3 class="type-heading">Pending</h3>
+  <h3 class="type-heading">{t.invitations.pending}</h3>
   {#if invitations.length === 0}
-    <p class="muted">No pending invitations.</p>
+    <p class="muted">{t.invitations.none}</p>
   {:else}
-    <ul class="list" aria-label="Pending invitations">
+    <ul class="list" aria-label={t.invitations.list}>
       {#each invitations as invitation (invitation.id)}
         <li class="row">
           <div class="text">
-            <span class="type-body-strong">{ROLE_LABELS[invitation.role]}</span>
+            <span class="type-body-strong">{t.roles[invitation.role]}</span>
             <span class="type-meta muted">
-              Expires {dateTime(ctx.session, invitation.expires_at)} · used {invitation.uses}
-              of {invitation.max_uses}
+              {t.invitations.state(
+                dateTime(ctx.session, invitation.expires_at),
+                invitation.uses,
+                invitation.max_uses,
+              )}
             </span>
           </div>
           <Button
             loading={revoking.has(invitation.id)}
-            aria-label="Revoke {ROLE_LABELS[
-              invitation.role
-            ]} invitation, expires {dateTime(
-              ctx.session,
-              invitation.expires_at,
-            )}"
+            aria-label={t.invitations.revokeOne(
+              t.roles[invitation.role],
+              dateTime(ctx.session, invitation.expires_at),
+            )}
             onclick={() => void revoke(invitation)}
           >
-            Revoke
+            {t.invitations.revoke}
           </Button>
         </li>
       {/each}

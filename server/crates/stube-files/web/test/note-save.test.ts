@@ -16,6 +16,7 @@ import {
   problem,
 } from "./fixtures.ts";
 import { DOCS, NOTE, notes } from "./note-server.ts";
+import { textOf, write } from "./writing.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -50,12 +51,12 @@ async function edit(server = notes()) {
   const win = open(server);
   fireEvent.click(await win.ui.findByText("Route.MD"));
   fireEvent.click(await win.ui.findByRole("button", { name: "Edit note" }));
-  const editor = await win.ui.findByDisplayValue("# Start");
+  const editor = await win.ui.findByRole("textbox", { name: /^Text of/ });
   const type = (value: string): void => {
-    fireEvent.input(editor, { target: { value } });
+    write(editor, value);
   };
   const save = (): HTMLElement => win.ui.getByRole("button", { name: "Save note" });
-  return { ...win, editor: editor as HTMLTextAreaElement, type, save };
+  return { ...win, editor, type, save };
 }
 
 const note = (server: ReturnType<typeof notes>) => server.files.get(pathId(NOTE));
@@ -84,7 +85,7 @@ describe("Saving a note in place", () => {
     await ui.findByText("Saved Route.MD.");
     fireEvent.click(ui.getByRole("button", { name: "Close" }));
     await waitFor(() => {
-      expect(ui.queryByRole("textbox", { name: "Markdown" })).toBeNull();
+      expect(ui.queryByRole("textbox", { name: /^Text of/ })).toBeNull();
     });
     expect(ui.queryByRole("button", { name: "Resume note" })).toBeNull();
   });
@@ -107,7 +108,7 @@ describe("Saving a note in place", () => {
     // Everything is in the folder, so closing leaves no draft behind.
     fireEvent.click(ui.getByRole("button", { name: "Close" }));
     await waitFor(() => {
-      expect(ui.queryByRole("textbox", { name: "Markdown" })).toBeNull();
+      expect(ui.queryByRole("textbox", { name: /^Text of/ })).toBeNull();
     });
     expect(ui.queryByRole("button", { name: "Resume note" })).toBeNull();
   });
@@ -159,7 +160,7 @@ describe("Saving a note in place", () => {
     expect(texts(server)).toEqual([["Route.MD", "# Start"]]);
     fireEvent.click(ui.getByRole("button", { name: "Close" }));
     fireEvent.click(await ui.findByRole("button", { name: "Resume note" }));
-    expect(await ui.findByDisplayValue("# Kept")).toBeTruthy();
+    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Kept");
   });
 
   it("saves_a_copy_on_purpose", async () => {
@@ -198,17 +199,17 @@ describe("Saving a note in place", () => {
     const field = await ui.findByLabelText("Name");
     fireEvent.input(field, { target: { value: "Shopping" } });
     fireEvent.submit(field);
-    const editor = await ui.findByRole("textbox", { name: "Markdown" });
-    fireEvent.input(editor, { target: { value: "Milk" } });
+    const editor = await ui.findByRole("textbox", { name: /^Text of/ });
+    write(editor, "Milk");
     uploads.pause();
     fireEvent.click(ui.getByRole("button", { name: "Create note" }));
     fireEvent.click(within(el).getByRole("button", { name: "New note" }));
-    const again = await ui.findByRole("textbox", { name: "Markdown" });
+    const again = await ui.findByRole("textbox", { name: /^Text of/ });
     uploads.resume();
     expect(
       await ui.findByText("Shopping.md was created in Docs. Save note now updates it."),
     ).toBeTruthy();
-    fireEvent.input(again, { target: { value: "Milk and eggs" } });
+    write(again, "Milk and eggs");
     fireEvent.click(ui.getByRole("button", { name: "Save note" }));
     expect(await ui.findByText("Saved Shopping.md.")).toBeTruthy();
     expect(texts(server)).toEqual([["Route.MD", "# Start"], ["Shopping.md", "Milk and eggs"]]);

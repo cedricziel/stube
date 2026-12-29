@@ -1,8 +1,9 @@
-import { fireEvent, waitFor } from "@testing-library/dom";
+import { fireEvent } from "@testing-library/dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { dayOf } from "../src/notes/names.ts";
 import { type NotesServer, filled, openNotes } from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
+import { saveNow, write } from "./writing.ts";
 
 beforeAll(parseInPage);
 const cleanup: (() => unknown)[] = [];
@@ -32,8 +33,9 @@ describe("The note for today", () => {
     today();
     const area = await ui.findByRole("textbox");
     expect(server.folders.size).toBe(1);
-    fireEvent.input(area, { target: { value: "Called the roofer" } });
-    fireEvent.click(ui.getByRole("button", { name: "Done" }));
+    write(area, "Called the roofer");
+    saveNow(area);
+    await ui.findByText("Saved");
     await ui.findByText("Called the roofer");
     const name = `${dayOf(new Date())}.md`;
     expect(daily(server).map((file) => file.name)).toEqual([name]);
@@ -51,10 +53,8 @@ describe("The note for today", () => {
     await ui.findByRole("tree");
     fireEvent.click(ui.getByRole("button", { name: "Today" }));
     await ui.findByRole("textbox");
-    fireEvent.click(ui.getByRole("button", { name: "Done" }));
-    await waitFor(() => {
-      expect(ui.queryByRole("textbox")).toBeNull();
-    });
+    fireEvent.click(ui.getByText("Garden"));
+    await ui.findByText("Beans in May");
     expect(server.folders.size).toBe(1);
     expect(server.files.size).toBe(3);
   });

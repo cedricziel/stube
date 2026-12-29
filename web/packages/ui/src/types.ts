@@ -124,6 +124,8 @@ export interface CollectionProps<T> {
   dragSource?: ((el: HTMLElement, item: T) => unknown) | undefined;
   /** The item keyboard focus starts on, such as the one a person came back from. */
   initialActiveKey?: string | undefined;
+  /** An item to focus and scroll to as soon as it is among `items`, once for each key. */
+  revealKey?: string | undefined;
   row: Snippet<[T, { selected: boolean; active: boolean }]>;
   /** Shown instead of the list when `items` is empty; usually an `EmptyState`. */
   empty?: Snippet | undefined;

@@ -116,6 +116,13 @@ class FilesApi {
     decode: (json) => MountItem.fromJson(json as Map<String, dynamic>),
   );
 
+  /// getPaperwork
+  Future<FilePaperwork> getPaperwork({required String id}) =>
+      _client.get<FilePaperwork>(
+        '/api/files/v1/nodes/${id}/paperwork',
+        decode: (json) => FilePaperwork.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getSyncPairing
   Future<SyncPairing> getSyncPairing({
     required String id,
@@ -269,6 +276,10 @@ class FilesApi {
   Future<void> removeNotebook({required String id}) =>
       _client.delete<void>('/api/files/v1/notebooks/${id}');
 
+  /// removePaperwork
+  Future<void> removePaperwork({required String id}) =>
+      _client.delete<void>('/api/files/v1/nodes/${id}/paperwork');
+
   /// renameNote
   Future<RenamedNote> renameNote({
     required String id,
@@ -361,6 +372,18 @@ class FilesApi {
       'cursor': cursor?.toString(),
     },
     item: (json) => FilesSearchItem.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// setPaperwork
+  Future<FilePaperwork> setPaperwork({
+    required String id,
+    String? ifMatch,
+    required Paperwork body,
+  }) => _client.put<FilePaperwork>(
+    '/api/files/v1/nodes/${id}/paperwork',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => FilePaperwork.fromJson(json as Map<String, dynamic>),
   );
 
   /// statNode

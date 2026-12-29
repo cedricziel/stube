@@ -28,11 +28,11 @@ test("asks before deleting", async () => {
   await press("Delete contact");
   await waitFor(() => {
     expect(view.queryByRole("option", { name: /Ada/ })).toBeNull();
+    expect(document.activeElement?.getAttribute("role")).toBe("listbox");
   });
   expect(fake.cards.has("ada.vcf")).toBe(false);
   expect(fake.ctx.route.path).toBe("/");
   expect(fake.ctx.calls.navigate.at(-1)?.replace).toBe(true);
-  expect(document.activeElement?.getAttribute("role")).toBe("listbox");
   expect(fake.ctx.calls.toast[0]?.message).toBe("Contact deleted");
 });
 

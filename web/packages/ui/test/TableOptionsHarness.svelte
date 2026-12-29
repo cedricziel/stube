@@ -28,7 +28,7 @@
   {sort}
   onSortChange={(value: TableSort) => (sort = value)}
   rowKey={(row: Row) => row.key}
-  summary={{ scope: "Total of 1 loaded", cells: { name: "Alpha" } }}
+  summary={{ scope: "Total of 1 loaded", cells: {} }}
   {cell}
   {actions}
   actionHeader="Manage"

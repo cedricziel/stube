@@ -6,6 +6,7 @@
 
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
+  import { Asking } from "./asking.svelte.ts";
   import type { Note, Snapshot } from "./device-draft.ts";
   import { inTime, type MayLeave } from "./leave.ts";
   import type { ModuleContext, ProblemError } from "@stube/sdk";
@@ -20,8 +21,10 @@
     type Report,
   } from "./note-save.ts";
   import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
+  import LeaveQuestion from "./LeaveQuestion.svelte";
   import { previewOf } from "./open.ts";
   import { uploads } from "./upload.ts";
+  import Writer from "./write/Writer.svelte";
 
   let {
     open = $bindable(),
@@ -84,16 +87,14 @@
   /** A text that needs no save here: it is queued as a copy, or the person gave it up. */
   let settled = $state<string>();
   let notice = $state("");
-  // A textarea hands back LF only; a note written with CRLF keeps it.
-  let crlf = $state(false);
-  const typed = $derived(crlf ? text.replace(/\r?\n/g, "\r\n") : text);
+  let markdown = $state(false);
   /** The note has changes that closing or leaving saves; a new note has none until it exists. */
   // A function: a save that ends after the editor is gone still asks, and a derived value is stale.
   const unsaved = (): boolean =>
     name !== "" &&
     (base !== undefined || source !== undefined) &&
-    typed !== savedText &&
-    typed !== settled;
+    text !== savedText &&
+    text !== settled;
   let snapshot = $state.raw<Snapshot>();
   let reading = $state(false);
   let map = $state.raw<File>();
@@ -129,9 +130,8 @@
       }
       if (signal.aborted) return;
       await read(new File([found.bytes], item.name));
-      crlf = text.includes("\r\n");
       if (!name) return;
-      savedText = typed;
+      savedText = text;
       if (found.etag) base = { file: item.id, etag: found.etag, text };
     } catch (failure) {
       if (!signal.aborted) problem = toProblem(failure);
@@ -149,7 +149,7 @@
     }
     reading = true;
     try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
         await file.arrayBuffer(),
       );
       name = file.name;
@@ -175,7 +175,7 @@
   function save(quiet = false): Promise<void> {
     return (running = running.then(async () => {
       const from = base;
-      const sent = typed;
+      const sent = text;
       if (!unsaved()) return;
       notice = error = "";
       const refused = !sent
@@ -192,49 +192,23 @@
 
   function copy(): Promise<void> {
     return (running = running.then(async () => {
-      const sent = typed;
+      const sent = text;
       saving = true;
       notice = error = "";
       finish(await saveCopy(ctx.api, { parent: folder, name, text: sent }), sent);
     }));
   }
 
-  /** What stays unsaved when the person leaves, while they are asked about it. */
-  let question = $state<string>();
-  let answer: (leave: boolean) => void = () => undefined;
-  let leaving: Promise<boolean> | undefined;
-
+  const asking = new Asking();
   /** Saves what is unsaved, and asks before text goes that could not be saved. */
   export function mayLeave(): MayLeave {
     if (!unsaved() && !saving) return true;
-    return (leaving ??= leave().finally(() => {
-      leaving = undefined;
-      question = undefined;
-    }));
+    return leave();
   }
 
   async function leave(): Promise<boolean> {
-    const answered = new Promise<boolean>((resolve) => {
-      answer = resolve;
-    });
-    const slow = setTimeout(() => {
-      question = `${name} is still being saved.`;
-    }, 1000);
-    let over = false;
-    const attempt = async (): Promise<void> => {
-      await save(true);
-      if (over) return;
-      // Words typed while an older text was saved have no refusal to tell: they are saved next.
-      if (unsaved() && !error) return attempt();
-      clearTimeout(slow);
-      if (unsaved()) question = error;
-      else answer(true);
-    };
-    void attempt();
-    const yes = await answered;
-    over = true;
-    clearTimeout(slow);
-    if (yes) settled = typed;
+    const yes = await asking.leave({ name, unsaved, save: () => save(true), why: () => error });
+    if (yes) settled = text;
     else if (unsaved()) open = true;
     return yes;
   }
@@ -263,7 +237,7 @@
     ctx.toast(written ? message : `${name}: ${message}`, {
       kind: written ? "success" : "error",
     });
-    if (written && typed === sent) discard();
+    if (written && text === sent) discard();
   }
 
   /** A note that was just created is saved in place from now on, once its version is known. */
@@ -305,7 +279,7 @@
       uploadSource,
       created ? completed : undefined,
     );
-    settled = typed;
+    settled = text;
     open = false;
   }
 </script>
@@ -328,7 +302,7 @@
     confirming = false;
     if (!name && (source || !reading)) discard();
     else if (created && (!text || text === inFolder)) discard();
-    else if (typed === savedText) discard();
+    else if (text === savedText) discard();
     else if (unsaved()) void save();
   }}
   bind:open
@@ -338,14 +312,30 @@
 >
   <div class="editor">
     {#if name}
-      <textarea
-        aria-label="Markdown"
-        readonly={busy}
-        bind:value={text}
-        oninput={() => {
-          notice = "";
-        }}
-      ></textarea>
+      <div class="page">
+        <Writer
+          label={`Text of ${name}`}
+          placeholder="Write, or type / for more"
+          focused={created !== undefined}
+          source={markdown}
+          readonly={busy}
+          bind:text
+          oninput={() => {
+            notice = "";
+          }}
+        />
+      </div>
+      <div>
+        <Button
+          variant="quiet"
+          size="sm"
+          onclick={() => {
+            markdown = !markdown;
+          }}
+        >
+          {markdown ? "Show finished text" : "Show Markdown"}
+        </Button>
+      </div>
       <label>
         Map or photo<input
           type="file"
@@ -395,10 +385,9 @@
       {#await recovery then module}
         {#if module}
           {@const DraftCopy = module.default}
-          <DraftCopy {ctx} {parent} {name} text={typed} {base} bind:busy bind:snapshot restore={(note: Note) => {
+          <DraftCopy {ctx} {parent} {name} {text} {base} bind:busy bind:snapshot restore={(note: Note) => {
             name = note.name;
             text = note.text;
-            crlf = note.text.includes("\r\n");
             base = note.base;
             error = "";
           }} />
@@ -435,7 +424,7 @@
         <Button
           variant="danger"
           onclick={() => {
-            settled = typed;
+            settled = text;
             open = false;
             discard();
           }}
@@ -468,7 +457,7 @@
       </Button>
       <Button
         variant="primary"
-        disabled={busy || saving || !text || typed === base.text}
+        disabled={busy || saving || !text || text === base.text}
         onclick={() => void save()}
       >
         Save note
@@ -485,36 +474,7 @@
   {/snippet}
 </Dialog>
 
-{#if question !== undefined}
-  <Dialog
-    bind:open={
-      () => true,
-      (open) => {
-        if (!open) answer(false);
-      }
-    }
-    title="Leave without saving?"
-    description={`${name}: ${question}`}
-  >
-    {#snippet actions()}
-      <Button
-        onclick={() => {
-          answer(false);
-        }}
-      >
-        Keep editing
-      </Button>
-      <Button
-        variant="danger"
-        onclick={() => {
-          answer(true);
-        }}
-      >
-        Leave without saving
-      </Button>
-    {/snippet}
-  </Dialog>
-{/if}
+<LeaveQuestion {asking} />
 
 <style>
   .editor {
@@ -523,16 +483,16 @@
     gap: var(--space-3);
     block-size: 100%;
   }
-  textarea {
+  .page {
     flex: 1;
     min-block-size: calc(var(--space-16) * 3);
-    font: var(--type-code);
-    padding: var(--space-2);
+    overflow-y: auto;
+    display: grid;
     background: var(--surface);
     color: var(--ink);
     border: 1px solid var(--line);
   }
-  textarea:focus-visible,
+  .page:focus-within,
   input:focus-visible {
     box-shadow: var(--focus-ring);
   }

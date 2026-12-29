@@ -31,7 +31,7 @@ use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, resol
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sort {
-    /// By case-folded name (the default).
+    /// By name without case, numbers by their value (the default).
     #[default]
     Name,
     /// By modification time.
@@ -170,6 +170,7 @@ async fn visible_items(
     count_children(tx, &mut items).await?;
     let mut items: Vec<NodeItem> = items.into_iter().map(|(_, item)| item).collect();
     crate::scan_text::describe(tx, principal, &mut items).await?;
+    crate::paperwork::describe(tx, principal, &mut items).await?;
     Ok(items)
 }
 
@@ -229,7 +230,7 @@ async fn count_children(
 const fn order_by(sort: Sort, order: Order) -> (&'static str, &'static str) {
     (
         match sort {
-            Sort::Name => "name_key",
+            Sort::Name => "name_key COLLATE m_files.natural_names",
             Sort::Modified => "modified_at",
             Sort::Size => "size",
         },
@@ -248,7 +249,8 @@ async fn page_rows(
     id: Uuid,
     query: &ChildrenQuery,
 ) -> Result<(Vec<NodeRow>, Option<String>), Problem> {
-    let query_fp = query_fingerprint(&(id, query.sort, query.order, &query.name))?;
+    // "natural": a cursor from before names were ordered so would skip or repeat rows.
+    let query_fp = query_fingerprint(&(id, query.sort, query.order, &query.name, "natural"))?;
     let after = query
         .page
         .cursor

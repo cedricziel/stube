@@ -259,7 +259,15 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
         signal,
       });
       return windows.get(windowId)?.module.id === "system:settings"
-        ? Object.assign(ctx, { appearance, account })
+        ? Object.assign(ctx, {
+            appearance,
+            account,
+            appNames: Object.fromEntries(
+              modules().flatMap(({ id, surface }) =>
+                surface.nav ? [[id, surface.nav.name]] : [],
+              ),
+            ),
+          })
         : ctx;
     },
     async loadDesktop() {

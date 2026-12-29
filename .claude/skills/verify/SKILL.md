@@ -521,9 +521,14 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 # Importing a contacts file needs one too.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: text/vcard' -d 'BEGIN:VCARD' "http://127.0.0.1:$port/api/contacts/v1/books/0190aa00-0000-7000-8000-000000000001/import" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# So do supplier, date and amount of a file.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/files/v1/nodes/0190aa00-0000-7000-8000-000000000001/paperwork" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
+
+For supplier, date and amount of a file, run `cargo test -p stube-files --test paperwork` and `cargo test -p stube --test paperwork` against the throwaway test database.
 
 For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export` against the throwaway test database. This checks both address books alongside CardDAV, including guest denial and a private contact that nobody else finds.
 

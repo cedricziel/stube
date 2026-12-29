@@ -37,6 +37,7 @@
     selection?: readonly string[];
     onSelectionChange?: (keys: readonly string[]) => void;
     rowKey?: (row: T) => string;
+    /** The totals; `scope` takes the place of the first column. */
     summary?: { scope: string; cells: Readonly<Record<string, string>> };
     loading?: boolean;
     empty?: Snippet;
@@ -58,6 +59,10 @@
   );
   const detailColumns = $derived(
     columns.filter((column) => (column.priority ?? 99) !== 1),
+  );
+  /** The totals of the columns that a narrow window hides, without those that have none. */
+  const summaryDetails = $derived(
+    detailColumns.filter((column) => summary?.cells[column.id] !== ""),
   );
   const span = $derived(
     columns.length + (selectable ? 1 : 0) + (actions ? 1 : 0),
@@ -224,12 +229,27 @@
           <tr>
             <th scope="row" colspan={selectable ? 2 : 1}>
               {summary.scope}
-            </th>{#each columns as column (column.id)}<td
+            </th>{#each columns.slice(1) as column (column.id)}<td
+                data-priority={column.priority ?? 99}
                 class="align-{column.align ?? 'start'}"
               >
                 {summary.cells[column.id] ?? "0"}
               </td>{/each}{#if actions}<td></td>{/if}
           </tr>
+          {#if summaryDetails.length}
+            <tr class="detail">
+              <td colspan={span}>
+                <dl>
+                  {#each summaryDetails as column (column.id)}
+                    <div>
+                      <dt>{column.header}</dt>
+                      <dd>{summary.cells[column.id] ?? "0"}</dd>
+                    </div>
+                  {/each}
+                </dl>
+              </td>
+            </tr>
+          {/if}
         </tfoot>{/if}
     </table>
   </div>

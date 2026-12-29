@@ -50,18 +50,27 @@ CREATE TABLE m_files.paperwork (
   FOREIGN KEY … REFERENCES nodes ON DELETE CASCADE)
 ```
 
-A row says that the file is paperwork. Each value may be empty, so a school letter needs no amount. An amount needs a currency. The amount is a whole number of the smallest unit and never a floating point number. The digits after the point follow the currency. Zero and negative amounts are allowed, for a credit note.
+A row says that the file is paperwork. Each value may be empty, so a school letter needs no amount. An amount needs a currency, and a currency an amount. The amount is a whole number of the smallest unit and never a floating point number, up to 9007199254740991 on either side of zero, which every client reads exactly. The digits after the point follow the currency. Zero and negative amounts are allowed, for a credit note.
 
-- To read the values a caller needs `view` on the file, to write or remove them `edit`. The bearer of a share link never gets them.
-- `PUT` replaces all three, takes `If-Match` with the file's `ETag`, as renaming does, and raises the version of the file but not of its content. So two people cannot overwrite each other unnoticed, sync does not download the file again, and clients learn of it as of a rename. A repeated request with the same `Idempotency-Key` changes nothing more.
+- To read the values a caller needs `view` on the file, to write or remove them `edit`. The bearer of a share link never gets them: these routes answer `403` `urn:stube:problem:forbidden`, and a listing leaves the values out. A guest of the household who was given the file reads them as any other viewer.
+- `GET` and `PUT` answer `paperwork` (the four fields, or `null` when the file is no paperwork), the `etag` of the file and whether the caller may change the values, `can_edit`.
+- `PUT` replaces all three, needs `If-Match` with the file's `ETag` (without it the answer is `412`), and raises the version of the file but not of its content. So two people cannot overwrite each other unnoticed, sync does not download the file again, and clients learn of it as of a rename. A repeated request with the same `Idempotency-Key` changes nothing more, and its answer needs the access of a new one.
+- An assistant asks before it saves or removes the values, because a person typed them, `PUT` replaces all of them and no version keeps the old ones. Somebody who lets an assistant fill in many letters can allow it once for all.
+- An error names the field that is wrong and never repeats what was sent.
 - A renamed, moved, shared, restored or edited file keeps its values. A copy starts without them, because it may become another letter. A permanent deletion removes them.
 - Files on a mounted disk are refused with `403` `urn:stube:problem:files:read-only`, as other changes there.
+
+**The form** is the same in **Add paperwork** and in Details. A letter added there is paperwork from the start, also without values, so that the list in group 3 has it. The letter is kept when its values cannot be saved, and the page says so.
+
+- An amount is read as people write it: `84,20`, `84.20`, `1.234,50`, `84,-`. One point or comma before exactly three digits groups thousands, except in a currency with three digits, and the form shows how it read such an amount. An amount with more digits than its currency is refused. The page builds the whole number from the digits and never calculates with a fraction.
+- The page has the same table of currencies as the server, checked by a test, because browsers differ from ISO 4217 for some. The currency used last on this device is proposed, and the euro before that.
+- When somebody else changed the values meanwhile, the form keeps what was typed, says what is saved now, and replaces it only after another **Save**. A rename in between, or an answer that was lost, needs no decision.
 
 The files themselves are never changed. Values inside a PDF would change the original and its checksum. See "Portability" for how the values leave Stube.
 
 ### D4. Search finds the values
 
-The search document of the file gets the supplier, the date as `2026-11-03` and `03.11.2026`, and the amount as `84.20` and `84,20`, in front of its text. It gets the facet `paperwork=yes`, and `paperwork_year` when there is a date. All else, including who may find it, stays the rule for the file.
+The search document of the file gets the supplier, the date as `2026-11-03` and `03.11.2026`, and the amount as `84.20` and `84,20`, in front of its text. A credit note is found by its amount without the minus sign, because a search reads that sign as "without". When text and values together are longer than a document may be, the end of the text makes room, at a whole word. It gets the facet `paperwork=yes`, and `paperwork_year` when there is a date. All else, including who may find it, stays the rule for the file.
 
 **Document versions.** The document version of Files is 2 today. `notes-daily-use` group 3 raises it to the next number. This change raises none, in any group: no file has values before the update, and saving values or reading an office document gives only that file a higher revision, as reading a PDF does today. So the two changes can land in any order. Whoever has to raise the version later takes the next free number, and none is used twice.
 
@@ -109,7 +118,7 @@ On the web, a phone's browser offers its camera by itself.
 
 New: the table `m_files.paperwork`, with row-level security. The migration only adds it. Going back means restoring the backup made before the upgrade with the previous image; the values written since are then lost and the files are not.
 
-No new CloudEvent. Saving values sends the event for a changed file, with IDs only. Logs, events and activity hold no supplier, date or amount.
+No new CloudEvent. Saving values sends the event for a changed file, which says that `paperwork` changed and not to what. Logs, events, errors and activity hold no supplier, date or amount. Besides the table and the search document, one other place holds them: the stored answer to a REST request with an `Idempotency-Key`, for 24 hours. The answer to an assistant is stored sealed. It is given out again only to somebody who may still edit the file.
 
 On disk a letter is a PDF in its folder. The values leave Stube through **Download list** and `GET …/paperwork`. When the household export of Files is built (`files` design, `files/index.json`), it adds the three values to a file's entry.
 

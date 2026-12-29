@@ -321,6 +321,10 @@ another app stored it, including reminders.
 
 - **Days changed one by one:** a new start or repeat for all days replaces them. The page
   says how many there are and asks first. A new title, place, note or end keeps them.
+- **Another end of the repeat**, under **Stops**, keeps every changed and left-out day that still
+  belongs to the event. A day counts by the date it had at first: one from before the new end
+  that you moved to after it stays, and one from after the end that you moved to before it goes.
+  The page asks only when a changed day would go, and says how many.
 - **A repeat that the form cannot show**, such as the first Friday of a month, is named
   **By its own rule, as before** and stays. Moving such an event to another date needs a
   new repeat. So does a new time, if the rule itself names times.
@@ -428,7 +432,8 @@ To change an event, send the fields that differ with PATCH to
 `calendar_update_event`. Everything else that a phone saved stays as it is. Add
 `recurrence_id`, as the list below returns it, to change one day only. A new start or
 repeat does not fit days that were changed one by one. The server then answers 409 with
-their number until the request has `"discard_changed_days": true`.
+their number until the request has `"discard_changed_days": true`. When only `until` or `count`
+differs, it does so only for changed days after the new end, and the others stay.
 
 To delete an event with all its days, send DELETE to the same address with the
 current `etag` as If-Match. Add `?recurrence_id=` to delete one day. A repeated request

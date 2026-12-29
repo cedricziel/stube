@@ -14,7 +14,9 @@ The size sort was not measured at 100,000 rows. With the rights of the rows alre
 
 ## D2. Who sorts
 
-The window sorts a folder of one page by the person's language and by the numbers in names. It cannot do that for rows it does not have, so a longer folder keeps the server's order. The server compares names byte by byte, so `Scan 10` comes before `Scan 2` in a long folder. Task 4.1 removes that difference on the server.
+The window sorts a folder of one page by the person's language and by the numbers in names. It cannot do that for rows it does not have, so a longer folder keeps the server's order. The server orders names with an ICU collation that reads numbers by their value and compares letters as Unicode does (`m_files.natural_names`, locale `und-u-kn`). On a mixed sample of 17 names it gave the same order as the browser. A language that orders letters in its own way, such as Swedish with `ä` after `z`, can still differ between a short and a long folder.
+
+The collation has no index: on 100,000 bare rows a first page took 24 ms instead of 17 ms, far below the rights check. Without an index, a new ICU version in the database image cannot leave a stale one; PostgreSQL then only warns about the changed version. Cursors of the old order are refused, because they would skip or repeat rows.
 
 ## D3. One read at a time
 
@@ -37,3 +39,14 @@ The route has a `ParityExemption`: it exists to update a list on a screen, and `
 ## D5. Rows of folders that were left
 
 The window keeps the rows, the cursor and the change state of the last eight folders. On the way back it reads the folder and its path first, shows the rows only when both answered, and asks for the changes since that state. When the state expired or rights changed, the server answers 410 and the window reads the pages again. A folder whose space is not known cannot be followed, so its pages are read again before it shows. The rows are in memory only, and a window belongs to one account and household.
+
+## D6. Questions about rows that are not loaded
+
+What the window must know about a folder it asks the server, in place of looking at the loaded rows or reading every page:
+
+- A folder with a certain name, a copied file and the note behind a link are found with the `name` filter.
+- A folder picker reads pages up to the first file, because folders come first.
+- Items dropped or pasted into the shown folder are first looked up by ID with `placed`. The server takes a move into the same folder as a change and gives the item a new date, so items that are there already are left out. When the lookup fails, nothing moves.
+- A search hit is looked up by ID before pages are read for it. The list then scrolls to it.
+
+Export reads every page, as it needs every file.

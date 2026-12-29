@@ -20,9 +20,13 @@ One PR per group, commit scope `files`. Each task names the test that proves it.
 
 ## 3. Checks that need every row
 
-- [ ] 3.1 Name checks, folder pickers, search hits and note links are right for rows that are not loaded.
-- [ ] 3.2 Prove the whole with 20,000 files in a browser: requests, time to the first row, scrolling to the end, select all, one upload.
+- [x] 3.1 Name checks, folder pickers, search hits and note links are right for rows that are not loaded.
+- [x] 3.2 Prove the whole with 20,000 files in a browser: requests, time to the first row, scrolling to the end, select all, one upload.
 
 ## 4. Follow-up
 
-- [ ] 4.1 The server sorts names by the numbers in them, so long and short folders agree. Try an ICU collation with numeric order and an index first.
+- [x] 4.1 The server sorts names by the numbers in them, so long and short folders agree; prove with `folders.rs` `names_are_listed_as_people_count_across_pages`.
+
+## 5. The trash
+
+- [x] 5.1 The trash loads page by page; prove with `places.test.ts` `shows_its_first_page_and_reads_the_next_near_the_end`, `a_page_that_failed_keeps_the_rows_and_offers_to_try_again`, `a_page_of_hidden_rows_does_not_end_the_list` and `leaving_it_drops_a_page_that_is_on_its_way`.

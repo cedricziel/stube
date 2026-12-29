@@ -168,7 +168,7 @@ test.skipIf(!contactsBuilt)("moves a contact to the private book inside Hub", as
     await question.getByRole("button", { name: "Move to Private" }).click();
     await page.getByRole("button", { name: "Move to Household" }).waitFor({ timeout: 5000 });
     await page.getByText(/Only you see this contact/).waitFor();
-    expect(moves).toEqual([{ path: `${CARDS}/ada.vcf/move?book=${shared}`, body: { to: own } }]);
+    expect(moves).toEqual([{ path: `${CARDS}/ada.vcf/move?book=${encodeURIComponent(shared)}`, body: { to: own } }]);
     // Back leads to the list, not to the name that the contact no longer has.
     const paths = posted.filter((call) => call.method === "navigate").map((call) => [call.args["path"], call.args["replace"] ?? false]);
     expect(paths).toEqual([["/contact/0000/ada.vcf", false], ["/contact/1111/new.vcf", true]]);

@@ -6,6 +6,9 @@
   import type { Me } from "../api.ts";
   import QrCode from "./QrCode.svelte";
   import { grouped, newSecret, otpauthUri } from "./totp.ts";
+  import { texts } from "../../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
   const id = $props.id();
@@ -54,7 +57,7 @@
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (saving || !secret) return;
-    mismatch = password === repeat ? undefined : "The passwords differ.";
+    mismatch = password === repeat ? undefined : t.password.differ;
     if (mismatch) return;
     saving = true;
     problem = null;
@@ -67,7 +70,7 @@
       secret = null;
       done = true;
       hasPassword = true;
-      ctx.toast("Password and authenticator saved.");
+      ctx.toast(t.password.saved);
     } catch (error) {
       problem = asProblem(error);
     } finally {
@@ -77,26 +80,25 @@
 </script>
 
 <section class="card" aria-labelledby="password-heading">
-  <h3 id="password-heading" class="type-heading">Password and authenticator</h3>
+  <h3 id="password-heading" class="type-heading">{t.password.title}</h3>
   <p class="muted">
-    A password always comes with a code from an authenticator app. Setting one
-    replaces the password and authenticator you had.
+    {t.password.intro}
   </p>
   {#if !secret}
     {#if done}
-      <p>Your password and authenticator are set.</p>
+      <p>{t.password.done}</p>
     {/if}
     {#if hasPassword !== undefined}
       <div>
         <Button onclick={setUp}>
-          {hasPassword ? "Change password" : "Set up a password"}
+          {hasPassword ? t.password.change : t.password.setUp}
         </Button>
       </div>
     {/if}
   {:else}
     <form class="form" bind:this={form} onsubmit={save}>
       <TextField
-        label="New password"
+        label={t.password.new}
         type="password"
         bind:value={password}
         pointer="/password"
@@ -105,7 +107,7 @@
         required
       />
       <TextField
-        label="Repeat password"
+        label={t.password.repeat}
         type="password"
         bind:value={repeat}
         error={mismatch}
@@ -113,17 +115,16 @@
         required
       />
       <p>
-        Open your authenticator app and scan the QR code, or add the key by
-        hand. Then enter the 6-digit number the app shows.
+        {t.password.scan}
       </p>
       <div class="authenticator">
         <QrCode text={otpauthUri(account, secret)} />
         <a class="link" href={otpauthUri(account, secret)}>
-          Open in an authenticator app
+          {t.password.openApp}
         </a>
         <!-- Text, not a field: a field would cut the key off on a phone. -->
         <div role="group" aria-labelledby="{id}-key">
-          <span id="{id}-key" class="type-label">Setup key</span>
+          <span id="{id}-key" class="type-label">{t.password.key}</span>
           <code class="key">{grouped(secret)}</code>
           {#if keyProblem}
             <p class="error" role="alert">{keyProblem}</p>
@@ -134,16 +135,16 @@
             variant="quiet"
             onclick={() =>
               copyText(ctx, secret ?? "", {
-                copied: "Key copied.",
-                failed: "Could not copy. Select the key instead.",
+                copied: t.password.keyCopied,
+                failed: t.password.keyCopyFailed,
               })}
           >
-            Copy key
+            {t.password.copyKey}
           </Button>
         </div>
       </div>
       <TextField
-        label="Code from the app"
+        label={t.password.code}
         bind:value={code}
         pointer="/totp_code"
         {problem}
@@ -155,7 +156,7 @@
         <p class="error" role="alert">{general}</p>
       {/if}
       <div>
-        <Button type="submit" loading={saving}>Set password</Button>
+        <Button type="submit" loading={saving}>{t.password.set}</Button>
       </div>
     </form>
   {/if}

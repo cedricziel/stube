@@ -37,7 +37,7 @@ it("an_admin_invitation_asks_for_a_sign_in_and_then_shows_the_link", async () =>
       ["/api/v1/household/invitations", { role: "admin", expires_in_days: 7 }],
     ]);
   } finally {
-    await handle.unmount();
+    await (await handle).unmount();
   }
 });
 
@@ -59,7 +59,7 @@ it("a_cancelled_sign_in_keeps_the_form_and_can_be_tried_again", async () => {
       .element(page.getByRole("textbox", { name: "Invitation link" }))
       .toHaveValue(LINK);
   } finally {
-    await handle.unmount();
+    await (await handle).unmount();
   }
 });
 
@@ -73,6 +73,6 @@ it("a_member_invitation_asks_for_nothing", async () => {
     expect(asked).toEqual([]);
     expect(sent).toHaveLength(1);
   } finally {
-    await handle.unmount();
+    await (await handle).unmount();
   }
 });

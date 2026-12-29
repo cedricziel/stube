@@ -16,6 +16,20 @@ The Files window and the window of a view link SHALL show a folder when its firs
 - **WHEN** the next page cannot be loaded
 - **THEN** the loaded rows stay and the end of the list offers **Try again**
 
+### Requirement: A long trash opens with its first page
+
+The Files window SHALL show a space's trash when its first page has arrived, what was trashed last first, and SHALL request the next page only when the person nears the end of the loaded rows, one at a time. Leaving the trash SHALL drop a page that is on its way. A page whose rows are all hidden SHALL NOT stop loading.
+
+#### Scenario: Open and do nothing
+
+- **WHEN** a member opens a trash with 1,000 files and does not scroll
+- **THEN** the window makes one trash request and shows its rows
+
+#### Scenario: A page of the trash fails
+
+- **WHEN** the next page of the trash cannot be loaded
+- **THEN** the loaded rows stay and the end of the list offers **Try again**
+
 ### Requirement: The server sorts a long folder
 
 The window SHALL ask the server for a new first page when the sort of a folder of more than one page changes, and SHALL show the list from its top. If that fails, the rows and the shown sort SHALL stay as they were.
@@ -70,3 +84,22 @@ Moving a selection, also to the trash, SHALL send at most four requests at once,
 
 - **WHEN** a member cancels while the rest loads
 - **THEN** nothing is selected and the loaded rows stay
+
+### Requirement: Rows that are not loaded count
+
+A question about a folder that is not fully loaded SHALL be answered for the whole folder: whether an item to move is already there, whether a name exists, which note a link means, and whether a search hit is in it. The window SHALL ask the server for this without reading every page. When it cannot find out whether items are already in the folder, it SHALL move nothing and say why.
+
+#### Scenario: Pasted back
+
+- **WHEN** a member cuts a file and pastes it into the long folder it is in, where its row is not loaded
+- **THEN** the window says that it is already in this folder and moves nothing
+
+#### Scenario: Search hit further down
+
+- **WHEN** a member shows a search hit in its folder and its row is not on the first page
+- **THEN** the pages up to the hit load, the hit is selected and the list scrolls to it
+
+#### Scenario: Hit that moved away
+
+- **WHEN** a member shows a search hit in a folder that no longer holds it
+- **THEN** the folder shows its first page and nothing more is read

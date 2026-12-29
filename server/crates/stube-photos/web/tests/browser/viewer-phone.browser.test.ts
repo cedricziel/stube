@@ -27,6 +27,7 @@ async function openViewer(width: number, height: number): Promise<HTMLElement> {
             file_name: "IMG_0002.HEIC",
             taken_local: "2026-09-24 10:49:13.520108",
             tz_offset_min: 120,
+            sources: { taken: "exif" },
             camera: { make: "Maker", model: "Phone", lens: null, f_number: 1.8, exposure_s: 0.01, iso: 100, focal_mm: 6 },
             description: null,
             width: 4032,

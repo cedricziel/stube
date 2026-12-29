@@ -5,7 +5,7 @@
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, EmptyState, ProblemView, Spinner } from "@stube/ui";
   import FootLine from "./FootLine.svelte";
-  import { throwProblem } from "./timeline.ts";
+  import { clientOf, type Schemas } from "./client.ts";
 
   let {
     api,
@@ -29,17 +29,7 @@
     readonly attention: boolean;
   }
 
-  interface Report {
-    device_id: string;
-    observed_ms: number;
-    last_completed_ms?: number | null;
-    completed: boolean;
-    done: number;
-    failed: number;
-    queued: number;
-    skipped: number;
-    unread_shared: number;
-  }
+  type Report = Schemas["PhotosPhoneBackup"];
 
   let open = $state(false);
   let refresh = $state(0);
@@ -80,9 +70,11 @@
   }
 
   async function read(request: AbortSignal): Promise<Report[]> {
-    const response = await api.fetch("/api/photos/v1/phone-backups", { signal: request });
-    if (!response.ok) return throwProblem(response, title);
-    return ((await response.json()) as { reports: Report[] }).reports;
+    const { data } = await clientOf(api).GET("/api/photos/v1/phone-backups", {
+      signal: request,
+      failure: title,
+    });
+    return data.reports;
   }
 
   onMount(() => {

@@ -1,6 +1,15 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { names, path, type Book, type Card, type Outcome } from "./api.ts";
+  import {
+    at,
+    clientOf,
+    names,
+    within,
+    type Book,
+    type Card,
+    type Once,
+    type Outcome,
+  } from "./api.ts";
   import Confirm from "./Confirm.svelte";
 
   let {
@@ -23,9 +32,17 @@
 <Confirm
   {ctx}
   {card}
-  path={path(card, "/move")}
-  method="POST"
-  body={{ to: to.id }}
+  request={async (header: Once) => {
+    const { data } = await clientOf(ctx).POST(
+      "/api/contacts/v1/cards/{name}/move",
+      {
+        params: { ...at(card), header },
+        body: { to: to.id },
+        signal: within(ctx),
+      },
+    );
+    return data;
+  }}
   title={`Move “${card.contact.name}” to ${name}?`}
   description={to.kind === "shared"
     ? "Everyone in your household except guests will see and can change this contact."

@@ -1,33 +1,33 @@
-<script lang="ts" module>
-  import { ProblemError } from "@stube/sdk";
-
-  // Members may read the member list, so the server would not refuse the first request; the
-  // server still refuses every change they could send.
-  const forbidden = new ProblemError(
-    {
-      type: "urn:stube:problem:forbidden",
-      title: "Only household owners and admins can use Admin",
-    },
-    new Response(null, { status: 403 }),
-  );
-</script>
-
 <script lang="ts">
-  import type { ModuleContext } from "@stube/sdk";
-  import { ProblemView } from "@stube/ui";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
+  import { ProblemView, provideUiTexts, type UiTexts } from "@stube/ui";
+  import { untrack } from "svelte";
   import Sectioned from "../Sectioned.svelte";
   import Backups from "./Backups.svelte";
   import { isInstanceAdmin } from "./instance.ts";
   import MountHouseholds from "./MountHouseholds.svelte";
   import RecoveryLinks from "./RecoveryLinks.svelte";
   import { canAdmin } from "./roles.ts";
-  import { SECTIONS } from "./sections.ts";
+  import { adminSections } from "./sections.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  const t = adminTexts();
+
+  let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts } = $props();
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
+
+  // Members may read the member list, so the server would not refuse the first request; the
+  // server still refuses every change they could send.
+  const forbidden = new ProblemError(
+    { type: "urn:stube:problem:forbidden", title: t.admin.forbidden },
+    new Response(null, { status: 403 }),
+  );
 </script>
 
 {#if canAdmin(ctx.session.role)}
-  <Sectioned {ctx} label="Admin" sections={SECTIONS} />
+  <Sectioned {ctx} label={t.admin.label} sections={adminSections()} />
 {:else}
   {#await isInstanceAdmin(ctx) then instanceAdmin}
     <!-- Who runs the server without managing this household still hears of backups and

@@ -1,6 +1,7 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
 import { saveOriginal } from "./save-original.ts";
-import { throwProblem, type TimelineAsset } from "./timeline.ts";
+import { clientOf, type Schemas } from "./client.ts";
+import type { TimelineAsset } from "./timeline.ts";
 
 /**
  * What to download: the photos a selection holds, by id, or one album. A selection of exactly one
@@ -15,12 +16,7 @@ export type Target =
   | { readonly album: string };
 
 /** What `POST /downloads` answers: where to get the ZIP, and what is in it. */
-export interface Made {
-  readonly download: string;
-  readonly name: string;
-  readonly items: number;
-  readonly bytes: number;
-}
+export type Made = Schemas["PhotosDownload"];
 
 export type Outcome =
   /** The server made an address for no photo at all; nothing was opened. */
@@ -57,20 +53,16 @@ export function comingText(items: number, bytes: number, locale?: string): strin
   return `${count}, about ${sizeText(bytes, locale)}`;
 }
 
-const PATH = "/api/photos/v1/downloads";
-
 /** Asks for an address; a problem of the server is thrown as a `ProblemError`. */
 export async function ask(api: ApiAccess, target: Target, signal: AbortSignal): Promise<Made> {
   const body =
-    "album" in target ? { album: target.album } : { assets: target.assets };
-  const response = await api.fetch(PATH, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
+    "album" in target ? { album: target.album } : { assets: [...target.assets] };
+  const { data } = await clientOf(api).POST("/api/photos/v1/downloads", {
+    body,
     signal,
+    failure: "The download could not be made",
   });
-  if (!response.ok) return await throwProblem(response, "The download could not be made");
-  return (await response.json()) as Made;
+  return data;
 }
 
 /**

@@ -1,0 +1,89 @@
+import { deFormal as shared } from "../de-formal.ts";
+import { de } from "./de.ts";
+import type { AdminTexts } from "./index.ts";
+
+/** German with "Sie": only the texts that differ from `de.ts`. */
+export const deFormal: AdminTexts = {
+  ...de,
+  common: shared.common,
+  roles: shared.roles,
+  overview: { ...de.overview, yourRole: (role) => `Ihre Rolle: ${role}` },
+  invitations: {
+    ...de.invitations,
+    once: "Der Link ist nur jetzt zu sehen. Schicken Sie ihn der Person, die Sie einladen.",
+    copyFailed:
+      "Der Link konnte nicht kopiert werden. Markieren Sie ihn und kopieren Sie ihn.",
+  },
+  recoveryLinks: {
+    ...de.recoveryLinks,
+    intro:
+      "Wenn sich jemand nicht mehr anmelden kann, erstellen Sie einen Link zur Wiederherstellung und geben Sie ihn der Person vertraulich.",
+    runsServer:
+      "Betreibt diesen Server. Erstellen Sie den Link auf dem Server selbst.",
+    madeAdvice: (until, person) =>
+      `Funktioniert einmal und gilt bis ${until}. Wer ihn öffnet, kann das Konto übernehmen. Geben Sie ihn deshalb nur an ${person}.`,
+    copyFailed:
+      "Der Link konnte nicht kopiert werden. Markieren Sie ihn und kopieren Sie ihn.",
+  },
+  apps: {
+    ...de.apps,
+    deleteEffect:
+      "Alles, was der Haushalt in dieser App gespeichert hat, wird endgültig gelöscht. Exportieren Sie vorher, was Sie behalten möchten.",
+    typeToConfirm: (app) => `Geben Sie zur Bestätigung ${app} ein`,
+  },
+  data: {
+    ...de.data,
+    exportAdvice:
+      "Ein ZIP-Archiv mit allem, was der Haushalt gespeichert hat. Es ist ohne Stube lesbar. Sie können es 7 Tage lang herunterladen.",
+    deleteEffect:
+      "Löscht den Haushalt und alles darin, für alle Mitglieder. Exportieren Sie ihn vorher, wenn Sie etwas behalten möchten.",
+    typeToConfirm: (household) => `Geben Sie zur Bestätigung ${household} ein`,
+  },
+  storage: {
+    ...de.storage,
+    invalid: (example) =>
+      `Geben Sie eine Zahl in Gigabyte ein, etwa 50 oder ${example}.`,
+  },
+  search: {
+    ...de.search,
+    languageAdvice:
+      "„Automatisch“ findet deutsche und englische Wortformen und Umlaute in jeder Schreibweise. Eine einzelne Sprache findet nur ihre eigenen Wortformen. Wenn Sie sie ändern, wird der Suchindex neu aufgebaut.",
+    failed:
+      "Der Suchindex konnte nicht neu aufgebaut werden. Versuchen Sie es später noch einmal.",
+  },
+  providers: {
+    ...de.providers,
+    added: (provider) =>
+      `${provider} wurde hinzugefügt. Verknüpfen Sie Ihr eigenes Konto unter „Account security“.`,
+    redirect: "Tragen Sie diese Weiterleitungs-URL beim Anbieter ein:",
+    redirectCopyFailed:
+      "Kopieren ging nicht. Markieren Sie stattdessen die Weiterleitungs-URL.",
+    keepSecret: "Lassen Sie das Feld leer, um das bisherige zu behalten.",
+  },
+  serverFolders: {
+    ...de.serverFolders,
+    intro:
+      "Wählen Sie, welche Haushalte einen Ordner in Dateien zeigen dürfen. Haushaltsleitung und Admins binden ihn dann dort unter „Mounts“ ein. Stube ändert die Dateien darin nie.",
+    missing:
+      "Dieser Ordner war beim Start von Stube nicht da. Prüfen Sie die Festplatte.",
+    overlaps:
+      "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube die eigenen Daten hat. Tragen Sie in der Einstellungsdatei einen anderen Ordner ein und starten Sie Stube dann neu.",
+    effect:
+      "Ein Haushalt, den Sie abwählen, kann den Ordner nicht mehr verwenden. Die Dateien auf der Festplatte bleiben.",
+  },
+  backups: {
+    ...de.backups,
+    noneAdvice:
+      "Prüfen Sie, ob geplante Backups eingeschaltet sind und ein getrennter Speicher angeschlossen ist.",
+    stopped:
+      "Es werden keine Backups mehr gemacht. Prüfen Sie den Zeitplan und schließen Sie den bisherigen Speicher wieder an.",
+    full: "Das Ziel für Backups ist voll. Schaffen Sie dort Platz oder wählen Sie ein anderes Ziel.",
+    failedAdvice:
+      "Sehen Sie im Protokoll des Backup-Dienstes nach und schließen Sie den bisherigen Speicher vor dem nächsten Versuch wieder an.",
+    recover: "So stellen Sie Stube wieder her",
+    recoverSteps: [
+      "Auch wenn ein Backup als gelungen verzeichnet ist, kann die Kopie inzwischen fehlen. Lassen Sie den alten Server ausgeschaltet. Wer den Server betreibt, prüft zuerst auf einem leeren Ersatzserver eine vertrauenswürdige Kopie vollständig und stellt sie dann mit dem getrennt aufbewahrten Schlüssel wieder her. Wenn einer der Schritte fehlschlägt, bleibt der Ersatzserver vom Netz.",
+      "Spätere Änderungen gehen verloren. Schließen Sie externe Medien getrennt wieder an. Prüfen Sie Mitglieder, Freigaben und Anmeldungen. Widerrufen Sie wiederhergestellte Sitzungen und App-Passwörter, die nicht mehr gelten sollen, bevor Sie den Zugang wieder öffnen.",
+    ],
+  },
+};

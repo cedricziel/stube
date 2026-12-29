@@ -100,7 +100,7 @@ describe("createRemoveKeyHolder", () => {
 });
 
 describe("removeSummary", () => {
-  const skipped = (n: number) => ({ id: P(n), reason: "not-found" });
+  const skipped = (n: number) => ({ id: P(n), reason: "not-found" as const });
 
   it("is_made_only_from_what_the_server_answered", () => {
     expect(removeSummary({ removed: [P(1)], skipped: [] })).toBe(

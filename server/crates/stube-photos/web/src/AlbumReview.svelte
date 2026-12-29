@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import type { ModuleContext } from "@stube/sdk";
+  import { clientOf, type Schemas } from "./client.ts";
   import { Button, Dialog, MenuButton } from "@stube/ui";
   import { albumPath, getAlbum, parseAlbumRoute } from "./albums.ts";
 
@@ -14,10 +15,7 @@
     onnavigate: (path: string) => void;
   } = $props();
 
-  interface Suggestion {
-    album: string;
-    expires_at: string;
-  }
+  type Suggestion = Schemas["PhotosAlbumSuggestion"];
   type Review = Suggestion & { title: string };
   let open = $state(false);
   let review = $state.raw<Review>();
@@ -75,13 +73,11 @@
     checking = true;
     try {
       if (!current()) throw new Error();
-      const response = await ctx.api.fetch("/api/photos/v1/album-handoff", {
+      const { data } = await clientOf(ctx.api).GET("/api/photos/v1/album-handoff", {
         signal: pending,
-        cache: "no-store",
-        redirect: "error",
+        init: { cache: "no-store", redirect: "error" },
       });
-      if (!response.ok) throw new Error();
-      const { album, expires_at } = (await response.json()) as Suggestion;
+      const { album, expires_at } = data;
       pending.throwIfAborted();
       if (
         !current() ||

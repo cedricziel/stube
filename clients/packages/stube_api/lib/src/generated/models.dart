@@ -3501,6 +3501,25 @@ class CreatedServiceAccount {
   };
 }
 
+class CurrentSave {
+  const CurrentSave({required this.savedAt, this.savedBy, required this.size});
+
+  factory CurrentSave.fromJson(Map<String, dynamic> json) => CurrentSave(
+    savedAt: json['saved_at'] as String,
+    savedBy: json['saved_by'] == null ? null : json['saved_by'] as String,
+    size: json['size'] as int,
+  );
+
+  final String savedAt;
+  final String? savedBy;
+  final int size;
+  Map<String, dynamic> toJson() => {
+    'saved_at': savedAt,
+    if (savedBy != null) 'saved_by': savedBy!,
+    'size': size,
+  };
+}
+
 class DeletedTaskList {
   const DeletedTaskList({required this.id});
 
@@ -3743,9 +3762,36 @@ class FailedIndex {
   Map<String, dynamic> toJson() => {'code': code, 'count': count};
 }
 
+/// The values of a file, and what is needed to change them.
+class FilePaperwork {
+  const FilePaperwork({
+    required this.canEdit,
+    required this.etag,
+    this.paperwork,
+  });
+
+  factory FilePaperwork.fromJson(Map<String, dynamic> json) => FilePaperwork(
+    canEdit: json['can_edit'] as bool,
+    etag: json['etag'] as String,
+    paperwork: json['paperwork'] == null
+        ? null
+        : Paperwork.fromJson(json['paperwork'] as Map<String, dynamic>),
+  );
+
+  final bool canEdit;
+  final String etag;
+  final Paperwork? paperwork;
+  Map<String, dynamic> toJson() => {
+    'can_edit': canEdit,
+    'etag': etag,
+    if (paperwork != null) 'paperwork': paperwork!.toJson(),
+  };
+}
+
 class FileVersions {
   const FileVersions({
     required this.contentEtag,
+    required this.current,
     required this.items,
     required this.keepsAll,
     this.nextCursor,
@@ -3755,6 +3801,7 @@ class FileVersions {
 
   factory FileVersions.fromJson(Map<String, dynamic> json) => FileVersions(
     contentEtag: json['content_etag'] as String,
+    current: CurrentSave.fromJson(json['current'] as Map<String, dynamic>),
     items: (json['items'] as List<dynamic>)
         .map((item) => SavedVersion.fromJson(item as Map<String, dynamic>))
         .toList(),
@@ -3769,6 +3816,7 @@ class FileVersions {
   );
 
   final String contentEtag;
+  final CurrentSave current;
   final List<SavedVersion> items;
   final bool keepsAll;
   final String? nextCursor;
@@ -3776,6 +3824,7 @@ class FileVersions {
   final String? etag;
   Map<String, dynamic> toJson() => {
     'content_etag': contentEtag,
+    'current': current.toJson(),
     'items': items.map((item) => item.toJson()).toList(),
     'keeps_all': keepsAll,
     if (nextCursor != null) 'next_cursor': nextCursor!,
@@ -5509,6 +5558,7 @@ class ModuleItem {
     required this.enabled,
     required this.id,
     this.name,
+    this.names,
     required this.protocols,
     this.surface,
     required this.version,
@@ -5518,6 +5568,11 @@ class ModuleItem {
     enabled: json['enabled'] as bool,
     id: json['id'] as String,
     name: json['name'] == null ? null : json['name'] as String,
+    names: json['names'] == null
+        ? null
+        : (json['names'] as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as String),
+          ),
     protocols: (json['protocols'] as List<dynamic>)
         .map((item) => item as String)
         .toList(),
@@ -5532,6 +5587,7 @@ class ModuleItem {
   final bool enabled;
   final String id;
   final String? name;
+  final Map<String, String>? names;
   final List<String> protocols;
   final Map<String, Object?>? surface;
   final String version;
@@ -5539,6 +5595,7 @@ class ModuleItem {
     'enabled': enabled,
     'id': id,
     if (name != null) 'name': name!,
+    if (names != null) 'names': names!.map((key, item) => MapEntry(key, item)),
     'protocols': protocols.map((item) => item).toList(),
     if (surface != null)
       'surface': surface!.map((key, item) => MapEntry(key, item)),
@@ -6377,6 +6434,38 @@ class ObjectDto {
     'type': type_,
     'updated_at': updatedAt,
     if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
+/// What a person wrote about a letter. Each value may be missing.
+class Paperwork {
+  const Paperwork({
+    this.amountMinor,
+    this.currency,
+    this.documentDate,
+    this.supplier,
+  });
+
+  factory Paperwork.fromJson(Map<String, dynamic> json) => Paperwork(
+    amountMinor: json['amount_minor'] == null
+        ? null
+        : json['amount_minor'] as int,
+    currency: json['currency'] == null ? null : json['currency'] as String,
+    documentDate: json['document_date'] == null
+        ? null
+        : json['document_date'] as String,
+    supplier: json['supplier'] == null ? null : json['supplier'] as String,
+  );
+
+  final int? amountMinor;
+  final String? currency;
+  final String? documentDate;
+  final String? supplier;
+  Map<String, dynamic> toJson() => {
+    if (amountMinor != null) 'amount_minor': amountMinor!,
+    if (currency != null) 'currency': currency!,
+    if (documentDate != null) 'document_date': documentDate!,
+    if (supplier != null) 'supplier': supplier!,
   };
 }
 

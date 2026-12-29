@@ -57,9 +57,9 @@ test("named lists mix tasks and survive rename", async () => {
       ? lists
       : path.endsWith("/members")
         ? [sam]
-        : path.endsWith("shopping?list_id=two")
+        : path.includes("shopping?list_id=two&")
           ? tasks
-          : path.endsWith("chores?list_id=two")
+          : path.includes("chores?list_id=two&")
             ? weekly
             : [];
     return Response.json({ items, next_cursor: null });

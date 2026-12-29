@@ -2,6 +2,9 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
   import { call, copyText, explain } from "../../api.ts";
+  import { texts } from "../../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -48,44 +51,42 @@
 
   const copy = (text: string) =>
     copyText(ctx, text, {
-      copied: "Codes copied.",
-      failed: "The codes could not be copied. Select them and copy them.",
+      copied: t.recoveryCodes.copied,
+      failed: t.recoveryCodes.copyFailed,
     });
 </script>
 
 <section class="card" aria-labelledby="recovery-heading">
-  <h3 id="recovery-heading" class="type-heading">Recovery codes</h3>
+  <h3 id="recovery-heading" class="type-heading">{t.recoveryCodes.title}</h3>
   {#if codes}
     {@const text = codes.join("\n")}
     <p class="muted">
-      Shown only now. Keep them somewhere safe; each one signs you in once.
+      {t.recoveryCodes.once}
     </p>
-    <ul class="codes" aria-label="Recovery codes">
+    <ul class="codes" aria-label={t.recoveryCodes.title}>
       {#each codes as code (code)}
         <li class="type-code">{code}</li>
       {/each}
     </ul>
     <div class="actions">
       <Button variant="primary" onclick={() => void copy(text)}>
-        Copy codes
+        {t.recoveryCodes.copy}
       </Button>
       <Button
         onclick={() => {
           codes = null;
         }}
       >
-        Done
+        {t.common.done}
       </Button>
     </div>
   {:else}
     <p class="muted">
-      Recovery codes sign you in when you have no passkey or authenticator at
-      hand.
+      {t.recoveryCodes.intro}
     </p>
     {#if none}
       <p>
-        You have no recovery codes. Without them, a lost passkey or
-        authenticator can leave you locked out.
+        {t.recoveryCodes.none}
       </p>
     {/if}
     <div>
@@ -97,7 +98,7 @@
         }}
         loading={creating && !confirming}
       >
-        {none ? "Create recovery codes" : "Create new recovery codes"}
+        {none ? t.recoveryCodes.create : t.recoveryCodes.createNew}
       </Button>
     </div>
   {/if}
@@ -108,8 +109,8 @@
 
 <Dialog
   bind:open={confirming}
-  title="Create new recovery codes?"
-  description="Your current recovery codes stop working."
+  title={t.recoveryCodes.createQuestion}
+  description={t.recoveryCodes.createEffect}
 >
   {#snippet actions()}
     <Button
@@ -117,10 +118,10 @@
         confirming = false;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button variant="primary" loading={creating} onclick={() => void create()}>
-      Create codes
+      {t.recoveryCodes.createCodes}
     </Button>
   {/snippet}
 </Dialog>

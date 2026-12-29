@@ -24,13 +24,36 @@ pub(crate) fn contribute(
     Ok(())
 }
 
+/// Every field of a [`crate::items::NodeItem`] that every answer carries.
+fn node_schema() -> Value {
+    json!({"type":"object","required":["id","kind","name","size","blake3"],"properties":{
+        "id":{"type":"string"},
+        "kind":{"enum":["folder","file"]},
+        "space":{"type":"string"},
+        "parent":{"type":["string","null"],"description":"Null at the top of a space and when you cannot see the folder."},
+        "name":{"type":"string"},
+        "size":{"type":["integer","null"]},
+        "media_type":{"type":["string","null"]},
+        "created_at":{"type":"string"},
+        "modified_at":{"type":"string"},
+        "modified_by":{"type":["string","null"]},
+        "version":{"type":"integer"},
+        "content_version":{"type":"integer"},
+        "origin":{"enum":["managed","external"]},
+        "blake3":{"type":["string","null"]},
+        "available":{"type":"boolean","description":"Whether the content can be read now."}}})
+}
+
 fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
-    let node = json!({"type":"object","required":["id","kind","name","size","blake3"],
-        "properties":{"id":{"type":"string"},"kind":{"enum":["folder","file"]},
-        "name":{"type":"string"},"size":{"type":["integer","null"]},"blake3":{"type":["string","null"]}}});
+    let node = node_schema();
     let mut listed = node.clone();
+    let entries = json!({"type":"integer","description":"Stops at 1000, which then means that many or more."});
+    listed["properties"]["child_count"] = json!({"type":"object","required":["shown"],"properties":{"shown":entries,"hidden":entries},
+        "description":"Only on a folder: its entries, without and with a leading dot in the name."});
     listed["properties"]["scan_text"] = json!({"enum":Reading::ALL,
         "description":"Only on a PDF without a text layer: whether its printed words were read. Search finds the words of read and partial."});
+    listed["properties"]["paperwork"] = json!({"type":"object","properties":crate::paperwork::properties(),
+        "description":"Only on a file with supplier, date or amount."});
     let string = json!({"type":"string"});
     let guard = json!({"type":"boolean","description":"Require a fresh name in your Home with no other reader."});
     let list = ToolSpec::builder("list","List folder","Lists visible children of a Files folder by global ID. Pass next_cursor as cursor to continue. scan_text says whether a scanned PDF was read.")

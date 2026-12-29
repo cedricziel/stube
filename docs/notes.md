@@ -16,17 +16,29 @@ On a phone, the list and the note take turns. The arrow at the top brings you ba
 ## Write a note
 
 1. Select **+** (**New note**) and start typing. The first line becomes the name, so `# Shopping` makes a note called Shopping.
-2. Select **Done**, or just open another note. Both save.
+2. Press Enter and go on writing. Notes saves by itself.
 
 An empty note leaves nothing behind. If the name is taken, the new note gets a number, such as Shopping (1).
 
-To change a note, open it and select **Edit**. Notes saves when you select **Done**, open another note, switch to another tab or close the window. If a save fails, your text stays in the window and Notes tells you. Reloading or closing the browser tab loses text that is not saved yet, so your browser asks first.
+To change a note, open it, click or tap where you want to write, and type. The note looks finished while you write. The Markdown signs show only around the words your cursor is in.
 
-To tick something off, select its box while you read. You do not need **Edit** for that, and nothing else in the note changes. If the box goes back, Notes tells you why.
+Notes saves by itself: shortly after you stop typing, at least every 30 seconds while you go on, and when you leave the note. The words at the top of the note say **Saving…** or **Saved**. To save at once, press Ctrl+S, or Cmd+S on a Mac.
 
-If someone else changed the text you are editing meanwhile, both texts are kept. Theirs stays in the note, and yours goes into a new note beside it.
+If the connection is lost, the top says **Not saved: no connection**. Go on writing. Notes saves your text once the connection is back. Until then, keep the window open: reloading or closing the browser tab loses text that is not saved yet, so your browser asks first. If somebody else changed other lines at the same time, the note gets the changes of both of you. If you both changed the same place, both texts are kept, and yours is in a note of its own beside it.
 
-You can write with Markdown: `#` for a heading, `-` for a list, `- [ ]` for a checkbox and `**bold**` for bold text.
+A new note gets its name from its first line, when you go to the next line or leave the note.
+
+To tick something off, select its box. Nothing else in the note changes. If the box goes back, Notes tells you why.
+
+Type `/` to insert a heading, a list, a checkbox, a table, a quote, code, a picture, a link or the date of today. Keep typing to narrow the choices, such as `/ta` for a table. To make words bold or italic or to link them, select them and use the bar beside them. On a phone, the bar is at the bottom while you write.
+
+In a table, press Tab for the next cell and Enter for the row below. At the end of the table, both add a row.
+
+If the note begins with a heading, that is its title. The file keeps its own name, which you see at the top and in the list. To use the title for the file too, select **More** and **Name the file**. A note without a heading shows its file name as the title. Select that title to rename the note.
+
+You can write with Markdown: `#` for a heading, `-` for a list, `- [ ]` for a checkbox and `**bold**` for bold text. To see all signs of a note, select **More** and **Show Markdown**.
+
+To follow a link, click it and select **Open** beside it, or hold Ctrl, or Cmd on a Mac, while you click. If you may only read the notebook, a click is enough.
 
 ## Find a note by its name
 
@@ -58,9 +70,19 @@ The links work in Files too, when you open the note there.
 
 ![The note Bread with a tag. Below it, Linked from names Packing list in Trips](images/notes/linked.png)
 
+## Go back to an earlier text
+
+Every save stays a version, for as long as the note exists. Versions use storage of the person who saved.
+
+1. Open the note in **Files** and select **Details**.
+2. Under **Versions**, find the time you want. The saves of one person with less than 30 minutes between them are one line, such as "Today, 10:40 – 11:05, Anna · 60 saves".
+3. Select **Restore** to get the last text of that time. To choose a single save, or the text from before, select the line to open it.
+
+The text you replace becomes a version too, so you can go back again.
+
 ## Rename a note
 
-Open the note and select **Rename**. While you type, Notes says how many notes link here and will get the new name. If the notebook is shared, that includes notes other people wrote.
+Open the note and select **More** and **Rename**. While you type, Notes says how many notes link here and will get the new name. If the notebook is shared, that includes notes other people wrote.
 
 ![Renaming Bread: one note links here and will get the new name](images/notes/rename.png)
 

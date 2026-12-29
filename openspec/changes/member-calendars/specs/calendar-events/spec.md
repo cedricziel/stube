@@ -199,6 +199,13 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 - **THEN** the answer is 409 `urn:stube:problem:calendar:changed-days` with their number, and repeating it with `discard_changed_days` true makes the change
 - **AND** a new title, place, note or end keeps those days without asking
 
+#### Scenario: Another end of the repeat
+
+- **WHEN** a member changes only when a series stops, by a date, a number of times or not at all
+- **THEN** every changed day that the series still has by its original date stays byte for byte, and left-out days stay left out
+- **AND** the answer is 409 with the number of changed days after the new end, if there are any, and those alone go with `discard_changed_days` true
+- **AND** an end that leaves no day at all is refused with 400 `urn:stube:problem:validation`
+
 #### Scenario: A rule that belongs to its date
 
 - **WHEN** a member moves an event with a `custom` repeat to another date without choosing a new repeat

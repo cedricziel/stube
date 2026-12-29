@@ -411,7 +411,8 @@ async fn a_new_note_saved_during_the_search_counts() {
     n.f.stop().await;
 }
 
-/// The save arrives after the texts were read and before they are written.
+/// The save arrives after the texts were read, while the new ones are stored, and before the
+/// notes are locked.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_note_saved_before_the_write_stays() {
     let n = Notes::new().await;
@@ -423,8 +424,7 @@ async fn a_note_saved_before_the_write_stays() {
         "CREATE FUNCTION m_files.saved_meanwhile() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
          UPDATE m_files.nodes SET content_version = content_version + 1 \
          WHERE household_id = NEW.household_id AND name = 'Saved.md'; RETURN NULL; END $$",
-        "CREATE TRIGGER saved_meanwhile AFTER UPDATE OF name ON m_files.nodes FOR EACH ROW \
-         WHEN (OLD.name = 'List.md' AND NEW.name = 'Shoes.md') \
+        "CREATE TRIGGER saved_meanwhile AFTER INSERT ON core.blobs FOR EACH ROW \
          EXECUTE FUNCTION m_files.saved_meanwhile()",
     ])
     .await;

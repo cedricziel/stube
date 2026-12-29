@@ -1,6 +1,19 @@
 /** The account a phone syncs with. */
 type Account = "CalDAV" | "CardDAV";
 
+/** A translation's way to say what the server says in English. */
+interface ServerProblems {
+  /**
+   * By the last part of the problem's `type`: texts that say it all. Without `detail`, the
+   * server's own detail follows.
+   */
+  readonly known: Readonly<Record<string, { title: string; detail?: string }>>;
+  /** Any other problem, with the server's title. */
+  failed(words: string): string;
+  /** The server's detail on a problem or a field. */
+  says(words: string): string;
+}
+
 /** The texts of Settings in English, grouped by section. */
 export const en = {
   /** Said the same way in several places. */
@@ -17,6 +30,8 @@ export const en = {
     answered: (status: number) => `The server answered ${String(status)}`,
     unreachable: "Stube could not be reached",
     unknown: "Something went wrong",
+    /** Null in the server's own language. */
+    server: null as ServerProblems | null,
   },
   settings: {
     label: "Settings",
@@ -61,6 +76,66 @@ export const en = {
     revokeToo: "Also revoke app passwords and access tokens",
     revokeTooAdvice: "Otherwise they keep working.",
     othersSignedOut: "Your other devices were signed out.",
+  },
+  security: {
+    intro: "What proves that it is you when you sign in.",
+  },
+  passkeys: {
+    title: "Passkeys",
+    none: "No passkeys yet.",
+    addedAt: (when: string) => `added ${when}`,
+    maybeCopied:
+      "This passkey may have been copied. Remove it unless you copied it yourself.",
+    name: "Passkey name",
+    nameAdvice: "Helps you tell your passkeys apart, such as “Phone”.",
+    /** The name of a passkey that got none. */
+    unnamed: "Passkey",
+    add: "Add passkey",
+    added: "Passkey added.",
+    notAdded: "No passkey was added.",
+    exists: "This device already has a passkey for your account.",
+    unsupported: "This browser cannot create passkeys.",
+    remove: "Remove",
+    removeOne: (name: string) => `Remove passkey ${name}`,
+    removeQuestion: (name: string) => `Remove passkey ${name}?`,
+    removeEffect: "It no longer signs you in.",
+    removed: (name: string) => `${name} was removed.`,
+  },
+  password: {
+    title: "Password and authenticator",
+    intro:
+      "A password always comes with a code from an authenticator app. Setting one replaces the password and authenticator you had.",
+    done: "Your password and authenticator are set.",
+    change: "Change password",
+    setUp: "Set up a password",
+    new: "New password",
+    repeat: "Repeat password",
+    differ: "The passwords differ.",
+    scan: "Open your authenticator app and scan the QR code, or add the key by hand. Then enter the 6-digit number the app shows.",
+    qrCode: "QR code for your authenticator app",
+    openApp: "Open in an authenticator app",
+    key: "Setup key",
+    copyKey: "Copy key",
+    keyCopied: "Key copied.",
+    keyCopyFailed: "Could not copy. Select the key instead.",
+    code: "Code from the app",
+    set: "Set password",
+    saved: "Password and authenticator saved.",
+  },
+  recoveryCodes: {
+    title: "Recovery codes",
+    intro:
+      "Recovery codes sign you in when you have no passkey or authenticator at hand.",
+    none: "You have no recovery codes. Without them, a lost passkey or authenticator can leave you locked out.",
+    once: "Shown only now. Keep them somewhere safe; each one signs you in once.",
+    copy: "Copy codes",
+    copied: "Codes copied.",
+    copyFailed: "The codes could not be copied. Select them and copy them.",
+    create: "Create recovery codes",
+    createNew: "Create new recovery codes",
+    createQuestion: "Create new recovery codes?",
+    createEffect: "Your current recovery codes stop working.",
+    createCodes: "Create codes",
   },
   /** App passwords and access tokens. */
   access: {
@@ -213,6 +288,14 @@ export const en = {
     continue: "Continue",
     replaceAndContinue: "Replace and continue",
   },
+  roles: {
+    owner: "Owner",
+    admin: "Admin",
+    member: "Member",
+    guest: "Guest",
+    /** The person's own role in a list of members. */
+    yours: (role: string) => `${role} (you)`,
+  },
   households: {
     intro: "The homes you belong to.",
     list: "Your households",
@@ -294,7 +377,7 @@ export const en = {
     german: "Deutsch (du)",
     formalGerman: "Deutsch (Sie)",
     progress:
-      "The desktop is in German too. Settings, Admin and the apps are still in English, and follow with later updates.",
+      "The desktop, Settings and Admin are in German too. The apps are still in English, and follow with later updates.",
     later: "Saved. Stube uses it the next time you load the page.",
   },
   data: {

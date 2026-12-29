@@ -18,6 +18,12 @@ export default defineProject({
       "mdast-util-from-markdown",
       "mdast-util-gfm",
       "micromark-extension-gfm",
+      "@codemirror/commands",
+      "@codemirror/lang-markdown",
+      "@codemirror/language",
+      "@codemirror/state",
+      "@codemirror/view",
+      "@lezer/markdown",
     ],
   },
   test: {

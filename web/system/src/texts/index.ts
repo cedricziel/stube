@@ -1,7 +1,11 @@
+import { catalogue } from "./catalogue.ts";
 import { en } from "./en.ts";
 
-/** Every text of Settings and Admin in one language. */
+/** Every text of Settings in one language. */
 export type Texts = typeof en;
 
-/** The texts of Settings and Admin; read them when they are shown, never while a file loads. */
-export const texts = (): Texts => en;
+export const { texts, load: loadTexts } = catalogue<Texts>(
+  en,
+  () => import("./de.ts").then((m) => m.de),
+  () => import("./de-formal.ts").then((m) => m.deFormal),
+);

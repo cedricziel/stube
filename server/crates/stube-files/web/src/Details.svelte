@@ -10,6 +10,7 @@
     label,
     formats,
     loadActivity,
+    paperwork,
     archive,
     history,
     link,
@@ -25,6 +26,7 @@
       object: string,
       signal: AbortSignal,
     ) => Promise<readonly Activity[]>;
+    paperwork?: Snippet<[FileNode]> | undefined;
     archive?: Snippet<[FileNode]> | undefined;
     history?: Snippet<[FileNode]> | undefined;
     /** The node's signed-in link section, below its facts. */
@@ -67,6 +69,7 @@
       <dd>Unavailable</dd>
     {/if}
   </dl>
+  {@render paperwork?.(node)}
   {@render archive?.(node)}
   {@render history?.(node)}
   {@render link?.(node)}

@@ -56,7 +56,7 @@ export default defineConfig(
     ...config,
   })),
   {
-    files: ["**/*.svelte"],
+    files: ["**/*.svelte", "**/*.svelte.ts"],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
   },
   ...stube.configs.styles,

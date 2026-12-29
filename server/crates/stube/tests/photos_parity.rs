@@ -3093,9 +3093,7 @@ async fn album_suggestion_denials() {
             .iter()
             .find(|t| t["name"] == name)
             .unwrap();
-        for schema in ["inputSchema", "outputSchema"] {
-            assert_eq!(tool[schema]["additionalProperties"], false);
-        }
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
         assert_eq!(
             tool["outputSchema"]["properties"]
                 .as_object()

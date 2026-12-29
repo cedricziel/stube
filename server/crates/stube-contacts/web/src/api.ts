@@ -1,6 +1,9 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
+import type { components, paths } from "@stube/sdk/openapi";
 
-export const base = "/api/contacts/v1/cards";
+export type Schemas = components["schemas"];
+
 /** Which contact: its book and its name there. Without a book it is the shared one. */
 export interface Ref {
   book?: string | undefined;
@@ -8,15 +11,20 @@ export interface Ref {
 }
 /** Whether a link names the contact by its global ID, as a search result does. */
 export const isId = (href: string) => href.startsWith("stube:contacts:card:");
-/** Where a request about a contact goes, or about the part of it at `end`. */
-export const path = ({ book, href }: Ref, end = "") =>
-  `${base}/${encodeURIComponent(href)}${end}` + (book ? `?book=${book}` : "");
+/** The parameters of a request about a contact. */
+export const at = ({ book, href }: Ref) => ({
+  path: { name: href },
+  query: book ? { book } : {},
+});
+
+/** What a change of a contact carries. Every try has the same, so that it is made once. */
+export interface Once {
+  "If-Match": string;
+  "Idempotency-Key": string;
+}
 
 /** An address book that this person can use. */
-export interface Book {
-  id: string;
-  kind: "shared" | "private";
-}
+export type Book = Schemas["ContactBook"];
 export const names = { private: "Private", shared: "Household" };
 /** Who sees a contact there. */
 export const audience = {
@@ -26,67 +34,30 @@ export const audience = {
     "Everyone in your household except guests can see and change this contact.",
 };
 
-/** A contact in the list. */
-export interface Row {
-  /** The address book that it is in. */
-  book: string;
-  href: string;
-  revision: string;
-  name: string;
-  /** The name without its title. The list is in this order. */
-  sort_name: string;
-  phone: string | null;
-  phones: string[];
-  emails: string[];
-  company: string | null;
-  has_photo: boolean;
-}
-
-export interface Entry {
-  id: number;
-  value: string;
-  label: string | null;
-  readable: boolean;
-}
-export interface Address {
-  id: number;
-  label: string | null;
-  po_box: string;
-  extended: string;
-  street: string;
-  city: string;
-  region: string;
-  postal_code: string;
-  country: string;
-  readable: boolean;
-}
-export interface Fields {
-  name: string;
-  prefix: string;
-  first_name: string;
-  middle_name: string;
-  last_name: string;
-  suffix: string;
-  phones: Entry[];
-  emails: Entry[];
-  addresses: Address[];
-  birthday: string | null;
-  company: string | null;
-  job_title: string | null;
-  notes: string | null;
-  has_photo: boolean;
-  extras: { kind: string; label: string | null; value: string }[];
-  unreadable: string[];
-}
+/** A contact in the list, which is in the order of `sort_name`. */
+export type Row =
+  paths["/api/contacts/v1/cards"]["get"]["responses"][200]["content"]["application/json"]["items"][number];
+export type Entry = Schemas["ContactEntry"];
+export type Address = Schemas["ContactAddress"];
+export type Fields = Schemas["ContactFields"];
 /** A whole contact in one revision. */
-export interface Card {
-  book: string;
-  href: string;
-  revision: string;
-  contact: Fields;
-}
+export type Card = Schemas["ContactCard"];
 
-/** Every request ends, so that no view waits for ever. */
+export const clientOf = (ctx: ModuleContext) => createApiClient<paths>(ctx.api);
+
+/** Every request ends, so that no view waits for ever. `wait` is in milliseconds. */
+export const within = (
+  ctx: ModuleContext,
+  signal?: AbortSignal,
+  wait = 30_000,
+) =>
+  AbortSignal.any([
+    ctx.signal,
+    AbortSignal.timeout(wait),
+    ...(signal ? [signal] : []),
+  ]);
+
+/** Sends or reads a whole file; the client of the API document takes JSON only. */
 export async function request(
   ctx: ModuleContext,
   path: string,
@@ -94,11 +65,9 @@ export async function request(
   /** The longest time for all of it, in milliseconds. */
   wait = 30_000,
 ) {
-  const ends = [ctx.signal, AbortSignal.timeout(wait)];
-  if (init?.signal) ends.push(init.signal);
   const response = await ctx.api.fetch(path, {
     ...init,
-    signal: AbortSignal.any(ends),
+    signal: within(ctx, init?.signal ?? undefined, wait),
   });
   if (!response.ok)
     throw (
@@ -110,13 +79,19 @@ export async function request(
 
 /** Their own book comes first: a new contact starts there. */
 export async function books(ctx: ModuleContext) {
-  const answer = await request(ctx, "/api/contacts/v1/books");
-  const { items } = (await answer.json()) as { items: Book[] };
-  return items.sort((a, b) => a.kind.localeCompare(b.kind));
+  const { data } = await clientOf(ctx).GET("/api/contacts/v1/books", {
+    signal: within(ctx),
+  });
+  return data.items.sort((a, b) => a.kind.localeCompare(b.kind));
 }
 
-export const read = async (ctx: ModuleContext, contact: Ref) =>
-  (await (await request(ctx, path(contact))).json()) as Card;
+export async function read(ctx: ModuleContext, contact: Ref): Promise<Card> {
+  const { data } = await clientOf(ctx).GET("/api/contacts/v1/cards/{name}", {
+    params: at(contact),
+    signal: within(ctx),
+  });
+  return data;
+}
 
 /** Where the picture is. The revision only makes the address change with it. */
 export const photoOf = (
@@ -124,7 +99,10 @@ export const photoOf = (
   row: Pick<Row, "book" | "href" | "revision" | "has_photo">,
 ) =>
   row.has_photo
-    ? ctx.api.mediaUrl(`${path(row, "/photo")}&revision=${row.revision}`)
+    ? ctx.api.mediaUrl(
+        // eslint-disable-next-line stube/generated-client -- the address of a picture
+        `/api/contacts/v1/cards/${encodeURIComponent(row.href)}/photo?book=${row.book}&revision=${row.revision}`,
+      )
     : undefined;
 
 /** What to show for a failure, also when no answer came. */
@@ -150,5 +128,5 @@ export type Outcome =
   | { result: "cancelled" }
   | { result: "changed" }
   | { result: "gone" }
-  | { result: "done"; answer: Response }
+  | { result: "done"; moved?: Schemas["ContactMoved"] }
   | { result: "denied"; problem: ProblemError };

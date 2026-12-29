@@ -123,5 +123,5 @@ it.skipIf(!file)("a person with a German phone joins in German", async () => {
   await phone.getByRole("link", { name: "Ich habe sie gesichert" }).click();
   await phone.getByRole("heading", { name: "Weiter als Jonas" }).waitFor();
   await phone.getByRole("button", { name: "Weiter", exact: true }).click();
-  await phone.getByRole("button", { name: "Open launcher" }).waitFor();
+  await phone.getByRole("button", { name: "Startmenü öffnen" }).waitFor();
 });

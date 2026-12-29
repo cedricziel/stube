@@ -253,6 +253,7 @@ pub async fn batch_stat(
         }
     }
     crate::scan_text::describe(&mut tx, principal, &mut items).await?;
+    crate::paperwork::describe(&mut tx, principal, &mut items).await?;
     tx.commit().await?;
     crate::scan_text::apply_switch(ctx, &scope, &mut items).await?;
     Ok(StatBody { items, not_found })
@@ -972,7 +973,8 @@ pub fn routes() -> Vec<RouteSpec> {
             op("batchStatNodes")
                 .description(Some(
                     "Up to 100 files and folders by ID. A PDF without a text layer carries \
-                     `scan_text`, as in a folder listing. An ID the caller may not view is in \
+                     `scan_text`, and a file with supplier, date or amount `paperwork`, as in \
+                     a folder listing. An ID the caller may not view is in \
                      `not_found`, like one that does not exist.",
                 ))
                 .build(),

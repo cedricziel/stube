@@ -500,6 +500,16 @@ async fn shared_note_versions_deny_viewers_and_outsiders() {
     for denied in [&viewer, &outsider, &stranger] {
         world.assert_denied(denied, id, 1).await;
     }
+    // Who saved the present contents is said like the earlier ones, on both surfaces.
+    let (_, page) = world.listed(&world.alice, id, "").await;
+    let by = |p: &Principal| p.account_id().unwrap().uuid().to_string();
+    assert_eq!(page["current"]["saved_by"], by(&world.bob));
+    assert_eq!(page["items"][0]["saved_by"], by(&world.alice));
+    assert_eq!(page["current"]["size"], 6);
+    assert!(page["current"]["saved_at"].is_string(), "{page}");
+    let args = serde_json::json!({"id": format!("stube:files:file:{id}")});
+    let told = world.tool(&world.alice, "versions", args).await.unwrap();
+    assert_eq!(told["current"], page["current"]);
     assert_eq!(world.restore(&world.bob, id, 1).await, StatusCode::OK);
     assert_eq!(world.text(id).await, b"by alice");
     assert_eq!(world.shown(&world.alice, id).await, [2, 1]);
