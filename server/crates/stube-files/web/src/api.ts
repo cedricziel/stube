@@ -128,9 +128,24 @@ export function getNode(
   return get(api, `${BASE}/nodes/${pathId(id)}`, signal);
 }
 
+/** How a listing is asked for: 200 rows a page, folders first. */
+const childrenOf = (folder: string, sort: string, descending: boolean): string =>
+  `${BASE}/folders/${pathId(folder)}/children?sort=${sort}&order=${descending ? "desc" : "asc"}`;
+
+/** One page of a folder in the server's order, from its start without a `cursor`. */
+export function listPage(
+  api: ApiAccess,
+  folder: string,
+  { sort, descending }: { readonly sort: string; readonly descending: boolean },
+  cursor: string | null,
+  signal: AbortSignal,
+): Promise<Page<FileNode>> {
+  return readPage(api, childrenOf(folder, sort, descending), cursor, signal);
+}
+
 /**
  * Every child of a folder, folders first, by name, following the cursor to the last page, with
- * the space's change state when the first page was read.
+ * the space's change state when the first page was read. A screen shows a `Listing` instead.
  */
 export async function listChildren(
   api: ApiAccess,
@@ -139,7 +154,7 @@ export async function listChildren(
 ): Promise<{ items: FileNode[]; state: string }> {
   const { items, first } = await listAll<Page<FileNode>>(
     api,
-    `${BASE}/folders/${pathId(folder)}/children?sort=name&order=asc`,
+    childrenOf(folder, "name", false),
     signal,
   );
   return { items, state: first.state };
@@ -343,23 +358,26 @@ interface Paged<T> {
   readonly next_cursor: string | null;
 }
 
+function readPage<P>(
+  api: ApiAccess,
+  path: string,
+  cursor: string | null,
+  signal: AbortSignal,
+): Promise<P> {
+  const from = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
+  return get(api, `${path}${path.includes("?") ? "&" : "?"}limit=200${from}`, signal);
+}
+
 /** Every page of a listing that pages by `next_cursor`, 200 at a time, and its first page. */
 async function listAll<P extends Paged<unknown>>(
   api: ApiAccess,
   path: string,
   signal: AbortSignal,
 ): Promise<{ items: P["items"][number][]; first: P }> {
-  const join = path.includes("?") ? "&" : "?";
-  const read = (cursor: string | null): Promise<P> =>
-    get(
-      api,
-      `${path}${join}limit=200${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`,
-      signal,
-    );
-  const first = await read(null);
+  const first = await readPage<P>(api, path, null, signal);
   const items = [...first.items];
   for (let cursor = first.next_cursor; cursor !== null; ) {
-    const page = await read(cursor);
+    const page = await readPage<P>(api, path, cursor, signal);
     items.push(...page.items);
     cursor = page.next_cursor;
   }

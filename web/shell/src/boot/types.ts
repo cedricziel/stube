@@ -24,6 +24,8 @@ export interface Session {
 export interface NavEntry {
   readonly name: string;
   readonly icon: string;
+  /** The name in other languages, by tag such as `de`. */
+  readonly names?: Readonly<Record<string, string>>;
 }
 
 export interface ClientSurface {

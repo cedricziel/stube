@@ -6,7 +6,7 @@
   const status = document.getElementById("copy-status");
   button.hidden = false;
   button.addEventListener("click", async () => {
-    const codes = [...document.querySelectorAll(".codes code")].map((code) => code.textContent);
+    const codes = [...document.querySelectorAll(texts.from || ".codes code")].map((code) => code.textContent);
     try {
       await navigator.clipboard.writeText(codes.join("\n"));
       status.textContent = texts.copied;

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/household_search_page.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_modules.dart';
 import 'package:general/web_session_cleanup.dart';
@@ -11,6 +13,7 @@ import 'package:stube_module/module_web_view.dart' show HostPageAssets;
 import 'package:stube_ui/stube_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart' show WebViewPlatform;
 
+import 'support/bundled_font.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/home.dart';
@@ -61,13 +64,22 @@ void main() {
   tearDown(() => phone.dispose());
 
   HostPageAssets? assets;
-  Future<void> open(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(390, 844);
+  Future<void> open(
+    WidgetTester tester, {
+    Size size = const Size(390, 844),
+    double textScale = 1,
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (context, child) => MediaQuery.withClampedTextScaling(
+          minScaleFactor: textScale,
+          maxScaleFactor: textScale,
+          child: child!,
+        ),
         home: ModuleShell(
           session: session,
           sessions: sessions,
@@ -128,6 +140,100 @@ void main() {
     }
     await settle(tester);
   }
+
+  final search = find.byTooltip('Search household');
+
+  /// The whole target that a finger can hit.
+  Rect target(WidgetTester tester, Finder tooltip) => tester.getRect(
+    find.ancestor(of: tooltip, matching: find.byType(IconButton)),
+  );
+
+  Future<void> show(WidgetTester tester, String app) async {
+    await tester.tap(
+      find.descendant(of: find.byType(NavigationBar), matching: find.text(app)),
+    );
+    await settle(tester);
+  }
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.macOS]) {
+    testWidgets(
+      'every_app_has_the_search_beside_the_bell',
+      variant: TargetPlatformVariant.only(platform),
+      (tester) async {
+        households.modules[homeId] = [
+          navModule('files', 'Files', icon: 'folder'),
+          navModule('photos', 'Photos', icon: 'photos'),
+        ];
+        await open(tester);
+        await waitFor(tester, bell());
+        for (final app in ['Files', 'Photos', 'Settings']) {
+          await show(tester, app);
+          await waitFor(tester, search);
+          expect(
+            target(tester, search).right,
+            lessThanOrEqualTo(target(tester, bell()).left),
+          );
+          await tester.tap(search);
+          await waitFor(tester, find.byType(HouseholdSearchPage));
+          await settle(tester);
+          await tester.pageBack();
+          await settleOrFail(
+            tester,
+            done: () => find.byType(HouseholdSearchPage).evaluate().isEmpty,
+            what: '$app again',
+          );
+          expect(search, findsOneWidget, reason: app);
+        }
+        await show(tester, 'Home');
+        expect(search, findsNothing, reason: 'Home has a tile for it');
+      },
+    );
+  }
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('the_search_leaves_room_for_the_title_at_$scale', (
+      tester,
+    ) async {
+      // The letters of the test font are twice as wide as real ones.
+      await tester.runAsync(loadBundledFont);
+      households.modules[homeId] = [
+        navModule('files', 'Files', icon: 'folder'),
+        navModule('photos', 'Photos', icon: 'photos'),
+      ];
+      await open(tester, size: const Size(320, 640), textScale: scale);
+      await waitFor(tester, bell());
+      // The apps have no title in this bar.
+      const app = 'Settings';
+      await show(tester, app);
+      await waitFor(tester, search);
+      for (final button in [search, bell()]) {
+        final box = target(tester, button);
+        expect(box.width, greaterThanOrEqualTo(48));
+        expect(box.height, greaterThanOrEqualTo(48));
+        expect(box.right, lessThanOrEqualTo(320));
+      }
+      final title = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text(app),
+      );
+      expect(title, findsOneWidget);
+      expect(
+        tester.getRect(title).right,
+        lessThanOrEqualTo(target(tester, search).left),
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+        isFalse,
+      );
+    });
+  }
+
+  testWidgets('no_search_when_nothing_can_be_searched', (tester) async {
+    households.modules[homeId] = [navModule('notes', 'Notes')];
+    await open(tester);
+    await waitFor(tester, bell());
+    expect(search, findsNothing);
+  });
 
   testWidgets('the_bell_is_hidden_without_the_object', (tester) async {
     server.notifications = false;

@@ -14,7 +14,7 @@
     type FileNode,
     getNode,
     getPath,
-    listChildren,
+    listPage,
     toProblem,
   } from "./api.ts";
   import {
@@ -25,8 +25,10 @@
     sortItems,
     sortNodes,
   } from "./format.ts";
+  import { type Listed, Listing } from "./listing.ts";
   import FolderDownload from "./FolderDownload.svelte";
   import { NOT_FROM_LINK, mounted } from "./open.ts";
+  import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
 
   /**
@@ -62,13 +64,16 @@
         readonly kind: "failed";
         readonly problem: ReturnType<typeof toProblem>;
       }
-    | {
+    | (Listed & {
         readonly kind: "folder";
         readonly self: FileNode;
         /** From the link's root down to `self`. */
         readonly trail: readonly FileNode[];
-        readonly items: readonly FileNode[];
-      };
+        /** The rows of the first page. */
+        readonly first: readonly FileNode[];
+      });
+  let listing: Listing | undefined;
+  let scrollTop = $state(0);
   let shown = $state.raw<Shown>({ kind: "loading" });
   let attempt = $state(0);
   let mode = $state<"list" | "grid">("list");
@@ -86,18 +91,31 @@
     const signal = AbortSignal.any([ctx.signal, leave.signal]);
     shown = { kind: "loading" };
     selected = [];
+    scrollTop = 0;
+    const pages = new Listing(
+      ctx.api,
+      id,
+      untrack(() => ({ sort, descending })),
+      signal,
+      (listed) => {
+        if (listing === pages && shown.kind === "folder")
+          shown = { ...shown, ...listed };
+      },
+    );
+    listing = pages;
     void Promise.all([
       getNode(ctx.api, id, signal),
       id === root ? [] : getPath(ctx.api, id, signal),
-      listChildren(ctx.api, id, signal),
+      pages.start(),
     ]).then(
-      ([self, ancestors, { items }]) => {
+      ([self, ancestors]) => {
         ctx.window.setTitle(self.name);
         // The server's path stops at the link; anything above it is cut, and everything if the
         // answer does not name the link's root.
         const start = ancestors.findIndex((node) => node.id === root);
         const trail = [...(start === -1 ? [] : ancestors.slice(start)), self];
-        shown = { kind: "folder", self, trail, items };
+        const { listed } = pages;
+        shown = { kind: "folder", self, trail, first: listed.items, ...listed };
       },
       (error: unknown) => {
         if (!signal.aborted)
@@ -109,16 +127,11 @@
     };
   });
 
-  const items = $derived(
-    shown.kind === "folder"
-      ? sortNodes(
-          shown.items.filter((item) => !item.name.startsWith(".")),
-          sort,
-          descending,
-          formats.collator,
-        )
-      : [],
-  );
+  const items = $derived.by(() => {
+    if (shown.kind !== "folder") return [];
+    const seen = shown.items.filter((item) => !item.name.startsWith("."));
+    return shown.whole ? sortNodes(seen, sort, descending, formats.collator) : seen;
+  });
   const trail = $derived(shown.kind === "folder" ? shown.trail : []);
   const crumbs: BreadcrumbItem[] = $derived(
     crumbsOf(
@@ -135,23 +148,37 @@
   /** A download was started from the shown folder. */
   let started = $state(false);
 
+  /** The next page does not start this again: folders come first, and only they can be mounted. */
+  const first = $derived(shown.kind === "folder" ? shown.first : undefined);
+  /** A page that ends with a folder may be followed by more of them. */
+  const moreFolders = (page: readonly FileNode[], last: boolean): boolean =>
+    !last && page.at(-1)?.kind === "folder";
+
   $effect(() => {
-    if (shown.kind !== "folder" || shown.items.some(mounted)) return;
+    if (!first || first.some(mounted)) return;
     const leave = new AbortController();
     const signal = AbortSignal.any([ctx.signal, leave.signal]);
-    const waiting = shown.items.filter(holding);
+    const waiting = first.filter(holding);
+    let unsure = moreFolders(first, untrack(() => listing?.listed.more === undefined));
     void (async () => {
       for (let looked = 0; looked < LOOK; looked += 1) {
         const next = waiting.shift();
         if (!next) break;
-        const { items } = await listChildren(ctx.api, next.id, signal);
+        const { items, next_cursor } = await listPage(
+          ctx.api,
+          next.id,
+          { sort: "name", descending: false },
+          null,
+          signal,
+        );
+        unsure ||= moreFolders(items, next_cursor === null);
         if (items.some(mounted)) {
           below = "mounted";
           return;
         }
         waiting.push(...items.filter(holding));
       }
-      below = waiting.length > 0 ? "unsure" : "clear";
+      below = unsure || waiting.length > 0 ? "unsure" : "clear";
     })().catch((error: unknown) => {
       if (signal.aborted) return;
       console.error(error);
@@ -192,6 +219,22 @@
 
   function onsort(key: SortKey): void {
     ({ sort, descending } = nextSort({ sort, descending }, key));
+    const pages = listing;
+    if (!pages) return;
+    pages.reorder({ sort, descending }).then(
+      (again) => {
+        if (!again || listing !== pages || shown.kind !== "folder") return;
+        shown = { ...shown, ...pages.listed };
+        scrollTop = 0;
+        selected = [];
+      },
+      (error: unknown) => {
+        if (ctx.signal.aborted || listing !== pages) return;
+        console.error(error);
+        ({ sort, descending } = pages.order);
+        ctx.toast("The folder could not be sorted.", { kind: "error" });
+      },
+    );
   }
 
   /** Below it the list has one column, as `Items.svelte` says, and names the active sort alone. */
@@ -268,6 +311,9 @@
             : undefined}
         {formats}
         {came}
+        bind:scrollTop
+        more={shown.more}
+        onmore={() => void listing?.more()}
       />
     {/if}
   </div>

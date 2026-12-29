@@ -49,9 +49,16 @@ impl AppEntry {
     pub const fn new(id: &'static str, name: &'static str, icon: &'static str) -> Self {
         Self {
             id,
-            nav: NavEntry { name, icon },
+            nav: NavEntry::new(name, icon),
             routes: Vec::new(),
         }
+    }
+
+    /// Gives the app a name in another language, as [`NavEntry::named`] does.
+    #[must_use]
+    pub fn named(mut self, language: &'static str, name: &'static str) -> Self {
+        self.nav = self.nav.named(language, name);
+        self
     }
 
     /// Adds a deep-link route pattern.
@@ -88,15 +95,37 @@ impl AppEntry {
 
 /// A navigation entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[non_exhaustive]
 pub struct NavEntry {
-    /// The label.
+    /// The label, in English and in every language without a name of its own.
     pub name: &'static str,
     /// An icon name from the shared icon set, [`crate::icons::NAMES`]; the
     /// `ClientSurface` validator refuses any other name at startup.
     pub icon: &'static str,
+    /// The label in other languages, by BCP 47 tag such as `de`. A client that uses one of
+    /// them shows its name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<&'static str, &'static str>,
 }
 
 impl NavEntry {
+    /// The entry `name` with `icon` from the shared icon set.
+    #[must_use]
+    pub const fn new(name: &'static str, icon: &'static str) -> Self {
+        Self {
+            name,
+            icon,
+            names: BTreeMap::new(),
+        }
+    }
+
+    /// Gives the entry a name in `language`, a BCP 47 tag such as `de`.
+    #[must_use]
+    pub fn named(mut self, language: &'static str, name: &'static str) -> Self {
+        self.names.insert(language, name);
+        self
+    }
+
     /// Every problem with the entry.
     fn problems(&self) -> impl Iterator<Item = String> {
         let name = self
@@ -106,7 +135,16 @@ impl NavEntry {
             .then(|| "the navigation entry has no name".to_owned());
         let icon = (!crate::icons::contains(self.icon))
             .then(|| format!("icon `{}` is not in the shared icon set", self.icon));
-        name.into_iter().chain(icon)
+        let names = self.names.iter().filter_map(|(language, name)| {
+            if !is_language(language) {
+                Some(format!("`{language}` is not a language tag"))
+            } else if name.trim().is_empty() {
+                Some(format!("the navigation entry has no name in `{language}`"))
+            } else {
+                None
+            }
+        });
+        name.into_iter().chain(icon).chain(names)
     }
 }
 
@@ -128,8 +166,14 @@ impl ClientSurface {
 
     /// Sets the navigation entry.
     #[must_use]
-    pub fn nav(mut self, name: &'static str, icon: &'static str) -> Self {
-        self.nav = Some(NavEntry { name, icon });
+    pub fn nav(self, name: &'static str, icon: &'static str) -> Self {
+        self.nav_entry(NavEntry::new(name, icon))
+    }
+
+    /// Sets the navigation entry, for one with names in other languages.
+    #[must_use]
+    pub fn nav_entry(mut self, entry: NavEntry) -> Self {
+        self.nav = Some(entry);
         self
     }
 
@@ -218,6 +262,16 @@ fn check_route(pattern: &str) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+/// A BCP 47 tag as clients compare it: a lowercase language, then further subtags.
+fn is_language(tag: &str) -> bool {
+    let mut parts = tag.split('-');
+    parts.next().is_some_and(|language| {
+        (2..=3).contains(&language.len()) && language.bytes().all(|b| b.is_ascii_lowercase())
+    }) && parts.all(|part| {
+        (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
 }
 
 /// A lowercase `type/subtype` with RFC 6838 restricted names; the subtype
@@ -417,5 +471,21 @@ mod tests {
                 "routes": ["/notes", "/notes/note/{id}"],
             }])
         );
+    }
+
+    #[test]
+    fn a_name_in_another_language_needs_a_tag_and_words() {
+        let error = |language, name| refusal(vec![("files", with(notes().named(language, name)))]);
+        assert_eq!(error("de", "Notizen"), "");
+        assert_eq!(error("de-AT", "Notizen"), "");
+        assert!(error("de", " ").contains("no name in `de`"));
+        for tag in ["", "German", "de_AT", "de-"] {
+            assert!(
+                error(tag, "Notizen").contains("not a language tag"),
+                "{tag}"
+            );
+        }
+        let own = ClientSurface::new().nav_entry(NavEntry::new("Files", "folder").named("de", ""));
+        assert!(refusal(vec![("files", own)]).contains("no name in `de`"));
     }
 }

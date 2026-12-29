@@ -36,7 +36,7 @@ pub struct Calendar(Arc<OnceLock<ModuleCtx>>, import::Slots);
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
-            .contract("^1.28")
+            .contract("^1.35")
             .default_enabled(false)
             .protocols(&["caldav"])
             .capabilities(&[
@@ -53,7 +53,10 @@ impl Module for Calendar {
         c.add(stube_web_embed::bundle!("web/dist"));
         c.add(
             stube_sdk::surface::ClientSurface::new()
-                .nav("Calendar", "calendar")
+                .nav_entry(
+                    stube_sdk::surface::NavEntry::new("Calendar", "calendar")
+                        .named("de", "Kalender"),
+                )
                 .route("/calendar/agenda")
                 .route("/calendar/event/{id}"),
         );

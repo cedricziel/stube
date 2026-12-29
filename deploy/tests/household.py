@@ -67,6 +67,11 @@ class Browser:
         if path == "/setup":
             self.form(path, **fields)
             page = self.request("/account/security").decode()
+            # A newer server shows the authenticator key only when asked for it.
+            if 'data-form="authenticator"' in page:
+                csrf = field(page.split('data-form="authenticator"')[1], "csrf")
+                page = self.request("/account/security/authenticator", "POST", urlencode({"csrf": csrf}),
+                                    {"Content-Type": "application/x-www-form-urlencoded"}).decode()
             path = "/account/security/password"
             fields = {"csrf": field(page.split('data-form="password"')[1], "csrf")}
         else:

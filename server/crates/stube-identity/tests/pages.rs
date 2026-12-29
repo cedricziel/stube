@@ -671,42 +671,12 @@ async fn stale_full_session_reauthenticates() {
         .await
         .unwrap();
     let cookie = session_cookie(&response);
-    let page = pages
-        .clone()
-        .oneshot(with_cookie(
-            request(Method::GET, "/account/security")
-                .body(Body::empty())
-                .unwrap(),
-            &cookie,
-        ))
-        .await
-        .unwrap();
-    let html = body(page).await;
-    let field = |name: &str| {
-        let marker = format!(r#"name="{name}" value=""#);
-        html.split(&marker)
-            .nth(1)
-            .and_then(|rest| rest.split('"').next())
-            .unwrap()
-            .to_owned()
-    };
-    let csrf = html
-        .split(r#"data-form="password" name="csrf" value=""#)
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .unwrap()
-        .to_owned();
-    let sealed = field("enrolment");
+    let csrf = security_csrf(&pages, &cookie, "recovery-codes").await;
 
     fx.clock.advance_secs(30 * 60);
     let response = pages
         .oneshot(with_cookie(
-            post_form(
-                "/account/security/password",
-                &format!(
-                    "csrf={csrf}&enrolment={sealed}&password=another+long+password&code=000000"
-                ),
-            ),
+            post_form("/account/security/recovery-codes", &format!("csrf={csrf}")),
             &cookie,
         ))
         .await
@@ -725,9 +695,8 @@ async fn stale_full_session_reauthenticates() {
 }
 
 #[tokio::test]
-async fn full_session_sets_password_with_totp() {
+async fn a_full_session_never_gets_the_authenticator_key() {
     use stube_identity::accounts::{Accounts, NewAccount};
-    use stube_identity::clock::Clock;
     let fx = Fixture::new().await;
     let pages = fx.pages();
     let passkeys = fx.passkeys();
@@ -765,68 +734,91 @@ async fn full_session_sets_password_with_totp() {
         .unwrap();
     let cookie = session_cookie(&finished);
 
-    let page = pages
+    let html = body(get_page(&pages, "/account/security", &cookie).await).await;
+    assert_no_key(&html);
+    assert!(
+        html.contains(r#"href="/app/system:settings/security""#),
+        "{html}"
+    );
+    assert!(!html.contains("Set up authenticator app"), "{html}");
+
+    // Asking the way the button does gets the way to Settings, not a key.
+    let csrf = security_csrf(&pages, &cookie, "logout").await;
+    let asked = pages
         .clone()
         .oneshot(with_cookie(
-            request(Method::GET, "/account/security")
-                .body(Body::empty())
-                .unwrap(),
+            post_form("/account/security/authenticator", &format!("csrf={csrf}")),
             &cookie,
         ))
         .await
         .unwrap();
-    let html = body(page).await;
-    let field = |name: &str| {
-        let marker = format!(r#"name="{name}" value=""#);
-        html.split(&marker)
-            .nth(1)
-            .and_then(|rest| rest.split('"').next())
-            .unwrap()
-            .to_owned()
-    };
-    let secret_b32 = html
-        .split(r#"<code id="totp-secret">"#)
-        .nth(1)
-        .and_then(|rest| rest.split('<').next())
-        .unwrap()
-        .to_owned();
-    let secret = stube_identity::authn::totp::TotpSecret::from_base32(&secret_b32).unwrap();
-    let code = secret.code_at(fx.clock.now_unix());
-    let csrf = security_csrf(&pages, &cookie, "password").await;
-    let response = pages
+    assert_eq!(asked.status(), StatusCode::FORBIDDEN);
+    assert_no_key(&body(asked).await);
+}
+
+/// No authenticator key in any of the forms a page carries one.
+fn assert_no_key(html: &str) {
+    for leak in ["totp-secret", "otpauth:", "<svg", r#"name="enrolment""#] {
+        assert!(!html.contains(leak), "{leak}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn the_authenticator_key_shows_only_after_the_button() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let cookie = new_account_session(&fx).await;
+
+    let before = body(get_page(&pages, "/account/security", &cookie).await).await;
+    assert_no_key(&before);
+    assert!(before.contains("Set up authenticator app"), "{before}");
+    let forged = pages
+        .clone()
         .oneshot(with_cookie(
-            post_form(
-                "/account/security/password",
-                &format!(
-                    "csrf={}&enrolment={}&password=a+brand+new+password&code={code}",
-                    csrf,
-                    field("enrolment")
-                ),
-            ),
+            post_form("/account/security/authenticator", "csrf=x"),
             &cookie,
         ))
         .await
         .unwrap();
-    assert_eq!(
-        response.status(),
-        StatusCode::SEE_OTHER,
-        "{}",
-        body(response).await
-    );
-    fx.clock.advance_secs(30);
-    let code = secret.code_at(fx.clock.now_unix());
-    assert_eq!(
-        fx.login()
-            .password(
-                "alice",
-                "a brand new password",
-                &code,
-                "192.0.2.1".parse().unwrap()
-            )
-            .await
-            .unwrap(),
-        alice
-    );
+    assert_eq!(forged.status(), StatusCode::FORBIDDEN);
+    assert_no_key(&body(forged).await);
+
+    let asked = ask_for_key(&pages, &cookie).await;
+    assert_eq!(asked.status(), StatusCode::OK);
+    assert_eq!(asked.headers()[header::CACHE_CONTROL], "no-store");
+    let shown = body(asked).await;
+    assert!(shown.contains(r#"<code id="totp-secret">"#), "{shown}");
+    assert!(shown.contains("otpauth:"), "{shown}");
+    // The code holds the same link, and its name says what it is, not the key.
+    let link = shown
+        .split(r#"href="otpauth:"#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .map(|rest| format!("otpauth:{rest}").replace("&#38;", "&"))
+        .expect("the page links to the authenticator app");
+    let drawn = shown
+        .split(r#"role="img" aria-label="QR code for your authenticator app">"#)
+        .nth(1)
+        .and_then(|rest| rest.split("</div>").next())
+        .expect("the page draws a QR code");
+    assert_eq!(common::qr::scan(drawn), link);
+    assert!(shown.contains(">Copy key</button>"), "{shown}");
+
+    // Leaving the page and coming back shows none again.
+    assert_no_key(&body(get_page(&pages, "/account/security", &cookie).await).await);
+}
+
+/// Presses "Set up authenticator app".
+async fn ask_for_key(pages: &axum::Router, cookies: &str) -> axum::response::Response {
+    let csrf = security_csrf(pages, cookies, "authenticator").await;
+    pages
+        .clone()
+        .oneshot(with_cookie(
+            post_form("/account/security/authenticator", &format!("csrf={csrf}")),
+            cookies,
+        ))
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -894,7 +886,7 @@ async fn set_first_password(
     cookies: &str,
 ) -> axum::response::Response {
     use stube_identity::clock::Clock;
-    let html = body(get_page(pages, "/account/security", cookies).await).await;
+    let html = body(ask_for_key(pages, cookies).await).await;
     let between = |start: &str, end: char| {
         html.split(start)
             .nth(1)
