@@ -1,4 +1,4 @@
--- core/db migration 11: what server admins changed for the whole server
+-- core/db migration 12: what server admins changed for the whole server
 -- (manage-mounts design D6). Household owners and admins cannot read it, so its details
 -- may name a folder of the server.
 -- Rollback (R23): `DROP TABLE core.instance_audit; DROP FUNCTION

@@ -422,6 +422,13 @@ collection, which carries the ACL epoch, so an old one answers the standard
 days, as long as the change log. The module's change filter lets every ID of a
 collection through, because the caller has just been checked on that collection.
 
+Before that comes `getctag` (group 16a), a vendor extension from
+`http://calendarserver.org/ns/` that many clients read. It costs no migration: it is a hash
+over the names and ETags that the caller can list, in the order of the names, with their
+account. A phone lists again only when it differs. It is no WebDAV standard, so it stays in
+Calendar and Contacts, and the shared DAV code does not know it. `sync-collection` follows
+after the trial on real devices (#1829).
+
 ## Data
 
 Schema `m_calendar`, one schema-only migration for each group that needs it:

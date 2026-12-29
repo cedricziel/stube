@@ -7,6 +7,9 @@
   import AppPasswords from "./AppPasswords.svelte";
   import { phoneApp } from "./phone.ts";
   import Tokens from "./Tokens.svelte";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -24,9 +27,9 @@
 </script>
 
 {#snippet everything()}
-  <h2 class="type-title">App passwords and tokens</h2>
+  <h2 class="type-title">{t.settings.sections.access}</h2>
   <p class="intro type-body">
-    Sign-ins for the apps and scripts that act as you.
+    {t.access.intro}
   </p>
   <div class="parts">
     <AppPasswords {ctx} />
@@ -52,7 +55,7 @@
                   ctx.navigate("/app-passwords");
                 }}
               >
-                All app passwords and tokens
+                {t.access.all}
               </Button>
             </div>
           </div>

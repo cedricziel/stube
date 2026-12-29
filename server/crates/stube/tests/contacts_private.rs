@@ -1262,3 +1262,49 @@ async fn one_list_holds_all_books_of_the_caller() {
     assert_eq!(books(&anna.list(&f, "all", "")), own);
     f.stop().await;
 }
+
+/// The tag that a phone compares before it lists what is in a folder.
+fn ctag(phone: &Phone, path: &str) -> String {
+    const ASK: &str = r#"<D:propfind xmlns:D="DAV:"><D:prop><S:getctag xmlns:S="http://calendarserver.org/ns/"/></D:prop></D:propfind>"#;
+    let found = phone.send("PROPFIND", path, &[("Depth", "0")], ASK);
+    assert_eq!(found.status, 207, "{path}: {}", found.text);
+    let tag = found.text.split("getctag").nth(1).unwrap();
+    let tag = tag.split_once('>').unwrap().1.split('<').next().unwrap();
+    assert_eq!(tag.len(), 64, "{}", found.text);
+    // The parent folder says the same, where a phone asks for all of them at once.
+    let home = phone.send("PROPFIND", HOME, &[("Depth", "1")], ASK);
+    assert!(home.text.contains(tag), "{}", home.text);
+    tag.to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_tag_of_a_book_follows_every_change() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let tags = || [BOOK, PRIVATE].map(|path| ctag(&anna.phone, path));
+    let empty = tags();
+    assert_eq!(tags(), empty);
+
+    let file = format!("{PRIVATE}ada.vcf");
+    assert_eq!(anna.phone.send("PUT", &file, &NEW, PHONE_A).status, 201);
+    let added = tags();
+    assert_eq!(added[0], empty[0]);
+    assert_ne!(added[1], empty[1]);
+
+    let found = anna.phone.send("GET", &file, &[], "");
+    let old = [("If-Match", found.headers["etag"].as_str()), VCARD];
+    let text = PHONE_A.replace("FN:", "FN:New ");
+    assert_eq!(anna.phone.send("PUT", &file, &old, &text).status, 204);
+    let changed = tags();
+    assert_ne!(changed[1], added[1]);
+
+    let found = anna.phone.send("GET", &file, &[], "");
+    let old = [("If-Match", found.headers["etag"].as_str())];
+    assert_eq!(anna.phone.send("DELETE", &file, &old, "").status, 204);
+    assert_eq!(tags(), empty);
+
+    // Two people who see the same cannot find that out from the tag.
+    assert_ne!(ctag(&ben.phone, BOOK), empty[0]);
+    f.stop().await;
+}

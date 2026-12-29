@@ -4,8 +4,8 @@ Each group is one PR. Start with the named failing tests. Extend Rust, WIT and t
 
 ## 1. Private collection storage
 
-- [ ] 1.1 Fail `collections_isolate_same_id_across_households` before adding schema-only migrations, forced RLS, scoped keys and rollback instructions.
-- [ ] 1.2 Fail `ungranted_collection_matches_missing_id`, `missing_capability_gets_no_handle` and `second_module_cannot_open_inventory` before adding the optional SDK capability, contract minor bump, host binding and private create/open/list.
+- [x] 1.1 Fail `collections_isolate_same_id_across_households` before adding schema-only migrations, forced RLS, scoped keys and rollback instructions.
+- [x] 1.2 Fail `ungranted_collection_matches_missing_id`, `missing_capability_gets_no_handle` and `second_module_cannot_open_inventory` before adding the optional SDK capability, contract minor bump, host binding and private create/open/list.
 
 ## 2. Share a collection
 

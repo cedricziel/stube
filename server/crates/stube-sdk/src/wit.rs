@@ -13,6 +13,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("mcp", include_str!("../wit/mcp.wit")),
     ("module", include_str!("../wit/module.wit")),
     ("notify", include_str!("../wit/notify.wit")),
+    ("records", include_str!("../wit/records.wit")),
     ("scratch", include_str!("../wit/scratch.wit")),
     ("search", include_str!("../wit/search.wit")),
     ("server-folders", include_str!("../wit/server-folders.wit")),
@@ -151,7 +152,7 @@ mod tests {
             );
         }
         // The parsed documents report the same version in their package name.
-        for name in ["search", "activity"] {
+        for name in ["search", "activity", "records"] {
             let (_, source) = DOCUMENTS
                 .iter()
                 .find(|(document, _)| *document == name)

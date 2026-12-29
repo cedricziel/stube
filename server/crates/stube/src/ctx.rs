@@ -311,6 +311,13 @@ pub(crate) fn module_ctx(
     .notify(notify)
     // Kept only when the manifest declares `db`.
     .changes(Arc::clone(&services.changes))
+    .service::<dyn stube_sdk::records::Records>(
+        Capability::Records,
+        Arc::new(stube_db::records::RecordStore::new(
+            services.db.clone(),
+            manifest.id,
+        )?),
+    )
     // Kept only when the manifest declares `blobs`.
     .content(services.content.bind(manifest.id))
     // Registered only when the manifest declares `authz`; bound to this module, so a

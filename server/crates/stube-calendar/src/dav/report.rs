@@ -177,6 +177,23 @@ async fn in_range(
     .map_err(|_| Status::INTERNAL_SERVER_ERROR)
 }
 
+const ALL: &str = "SELECT href,etag,CASE WHEN $3 THEN payload END FROM events
+    WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2
+    ORDER BY href LIMIT $4";
+
+/// Finds each name through the index, which `IS NOT DISTINCT FROM` cannot use. So the shared
+/// calendar, which is null, has its own half.
+const NAMED: &str = "SELECT s.href,e.etag,CASE WHEN $3 THEN e.payload END
+    FROM unnest($5::text[]) AS s(href)
+    LEFT JOIN LATERAL (
+        SELECT etag,payload FROM events
+        WHERE household_id=$1 AND calendar_id=$2 AND href=s.href
+        UNION ALL
+        SELECT etag,payload FROM events
+        WHERE $2::uuid IS NULL AND household_id=$1 AND calendar_id IS NULL AND href=s.href
+    ) AS e ON true
+    ORDER BY s.href LIMIT $4";
+
 pub(super) async fn report(
     store: &mut Store,
     folder: &Folder,
@@ -197,22 +214,20 @@ pub(super) async fn report(
     let data = PropName::new(CAL, "calendar-data");
     let include = matches!(&mode,PropFindMode::Prop(names) if names.contains(&data));
     // One snapshot for the whole report. Omit payloads on ETag-only refreshes.
-    let mut rows = sqlx::query_as::<_, (String, Option<uuid::Uuid>, Option<String>)>(
-        "WITH selected AS (
-          SELECT href FROM events
-          WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $4 AND $2::text[] IS NULL
-          UNION ALL SELECT unnest($2::text[])
-        )
-        SELECT s.href,e.etag,CASE WHEN $3 THEN e.payload END FROM selected s
-        LEFT JOIN events e ON e.household_id=$1 AND e.calendar_id IS NOT DISTINCT FROM $4
-          AND e.href=s.href
-        ORDER BY s.href LIMIT $5",
-    )
-    .bind(store.tx.household().uuid())
-    .bind(requested)
-    .bind(include)
-    .bind(folder.place.column())
-    .bind(MAX_EVENTS + 1)
+    let query =
+        sqlx::query_as::<_, (String, Option<uuid::Uuid>, Option<String>)>(if requested.is_some() {
+            NAMED
+        } else {
+            ALL
+        })
+        .bind(store.tx.household().uuid())
+        .bind(folder.place.column())
+        .bind(include)
+        .bind(MAX_EVENTS + 1);
+    let mut rows = match requested {
+        Some(names) => query.bind(names),
+        None => query,
+    }
     .fetch(store.tx.conn());
     let mut result = Multistatus::new();
     let mut remaining = 8_usize << 20;
@@ -251,4 +266,71 @@ pub(super) async fn report(
         }
     }
     Ok(xml(&result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{joined, setup};
+    use stube_db::households::Households;
+    use stube_sdk::principal::Role;
+
+    /// A phone loads a calendar in many calls. Each may read only what it names, however
+    /// large the calendar and the others in the household are.
+    #[tokio::test]
+    async fn a_multiget_reads_only_what_it_names() {
+        let (db, ctx) = setup().await;
+        let home = Households::new(db.db().clone()).create("Home").await;
+        let member = joined(&db, home.unwrap().id, Role::Member).await;
+        let mut store = Store::open(&ctx, &member, true).await.unwrap();
+        let household = store.tx.household().uuid();
+        let private = store.private.unwrap().column();
+        assert!(private.is_some());
+        for calendar in [None, private] {
+            sqlx::query(
+                "INSERT INTO events (household_id,id,href,uid,etag,payload,calendar_id)
+                 SELECT $1,gen_random_uuid(),n||'.ics',n::text,gen_random_uuid(),'x',$2
+                 FROM generate_series(1,2000) AS n",
+            )
+            .bind(household)
+            .bind(calendar)
+            .execute(store.tx.conn())
+            .await
+            .unwrap();
+        }
+        // PostgreSQL does this by itself soon after an import.
+        store.commit().await.unwrap();
+        let mut tx = db.db().instance_tx().await.unwrap();
+        sqlx::query("ANALYZE m_calendar.events")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let mut store = Store::open(&ctx, &member, false).await.unwrap();
+        let names = ["7.ics", "missing.ics", "1999.ics"].map(str::to_owned);
+        for calendar in [None, private] {
+            let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "EXPLAIN (ANALYZE, COSTS OFF) {NAMED}"
+            )))
+            .bind(household)
+            .bind(calendar)
+            .bind(true)
+            .bind(MAX_EVENTS + 1)
+            .bind(names.to_vec())
+            .fetch_all(store.tx.conn())
+            .await
+            .unwrap();
+            let plan = plan.join("\n");
+            assert!(!plan.contains("Seq Scan"), "{plan}");
+            assert!(!plan.contains("Rows Removed"), "{plan}");
+            let searched = plan.lines().filter(|line| line.contains("Index Cond"));
+            assert!(searched.clone().count() > 0, "{plan}");
+            for line in searched {
+                assert!(
+                    line.contains("calendar_id") && line.contains("href ="),
+                    "{plan}"
+                );
+            }
+        }
+    }
 }

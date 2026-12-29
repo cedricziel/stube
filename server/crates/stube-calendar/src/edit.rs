@@ -110,7 +110,9 @@ async fn read(
     Ok(CalendarEvent {
         etag: format!("\"{tag}\""),
         ical,
-        has_reminder: found.as_ref().is_some_and(|found| found.alarm),
+        has_reminder: found
+            .as_ref()
+            .is_some_and(|found| !found.reminders.is_empty()),
         event: found.map(|found| CalendarEventFields::of(calendar, &found.fields)),
     })
 }
@@ -183,7 +185,7 @@ async fn add(
 ) -> Result<CalendarSavedEvent, Problem> {
     let id = Uuid::now_v7();
     let fields = input.read()?;
-    let source = create(&id.to_string(), Timestamp::now(), &fields).map_err(faults)?;
+    let source = create(&id.to_string(), Timestamp::now(), &fields, &[]).map_err(faults)?;
     let tag = store.put(place, id, None, &source).await?;
     Ok(CalendarSavedEvent {
         id: format!("stube:calendar:event:{id}"),

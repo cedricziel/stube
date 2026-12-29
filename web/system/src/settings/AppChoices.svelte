@@ -2,6 +2,9 @@
   import { Checkbox } from "@stube/ui";
   import type { SvelteSet } from "svelte/reactivity";
   import { appName } from "../format.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     apps,
@@ -14,7 +17,7 @@
 </script>
 
 <fieldset>
-  <legend class="type-meta">Apps</legend>
+  <legend class="type-meta">{t.access.apps}</legend>
   {#each apps as app (app)}
     <Checkbox
       label={appName(app)}

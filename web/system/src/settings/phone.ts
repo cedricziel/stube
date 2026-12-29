@@ -1,4 +1,5 @@
 import type { Discovery } from "../api.ts";
+import { texts } from "../texts/index.ts";
 
 /** An app a phone can sync, and what the account it needs is called there. */
 export interface PhoneApp {
@@ -37,22 +38,15 @@ export function serverUrl(discovery: Discovery, app: string): string {
 const LOOPBACK = /^(localhost|.+\.localhost|127\..+|\[::1\]|0\.0\.0\.0)$/;
 
 /** Why a phone cannot use the address `server`, if so. */
-export function unusable(server: string): string | null {
+export function unusable(server: string): "onlyHere" | "notSecure" | null {
   const { protocol, hostname } = new URL(server);
-  return LOOPBACK.test(hostname)
-    ? "it only works on the server itself"
-    : protocol !== "https:"
-      ? "it does not start with https"
-      : null;
+  if (LOOPBACK.test(hostname)) return "onlyHere";
+  return protocol === "https:" ? null : "notSecure";
 }
 
 /** Whether, and from where, a phone can use the address `server`. */
-export function reach(server: string): string {
-  const reason = unusable(server);
-  return reason === null
-    ? "The phone must be able to reach this address, also away from home."
-    : `A phone cannot use this address, because ${reason}. The person who runs this server can change it.`;
-}
+export const reach = (server: string): string =>
+  texts().phone[unusable(server) ?? "reachable"];
 
 export type Device = "iphone" | "mac" | "android";
 

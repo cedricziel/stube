@@ -1,7 +1,8 @@
 //! Changes an event that another program may have written. Only the lines that say what
 //! was changed are replaced; every other byte stays, whether we know the line or not.
 use crate::{
-    Budget, MAX_BYTES, Moment, Occurrence, Window,
+    Budget, MAX_BYTES, Moment, Occurrence, Reminder, WantedReminder, Window,
+    alarms::{self, Alarm},
     fields::{
         Fault, Fields, Point, Repeat, UNKNOWN_ZONE, check_repeat, check_texts, check_times, fault,
         is_utc, known_zone, length_line, rule_line, text_line, time_line, time_lines, until,
@@ -43,6 +44,8 @@ pub struct Change {
     pub location: Option<Option<String>>,
     /// Anything else.
     pub notes: Option<Option<String>>,
+    /// All reminders that it shall have. Alarms that never ring stay.
+    pub reminders: Option<Vec<WantedReminder>>,
     /// Whether days that were changed, left out or added one by one may be lost.
     pub discard_changed_days: bool,
 }
@@ -95,8 +98,8 @@ const NEW_REPEAT: Fault = fault(
 pub struct Details {
     /// What a person can change. For one day of a series, the repeat is `Never`.
     pub fields: Fields,
-    /// Whether a calendar program will ring for it.
-    pub alarm: bool,
+    /// When calendar programs ring for it.
+    pub reminders: Vec<Reminder>,
 }
 
 /// The fields of an event, or of one day that [`occurrences`] named.
@@ -113,8 +116,8 @@ pub fn details(source: &str, day: Option<&str>) -> Result<Details, Refusal> {
                 (day.part, file.day_fields(&day))
             }
         };
-        let alarm = file.parts[part].alarm;
-        Ok(Details { fields, alarm })
+        let reminders = alarms::reminders(&file.parts[part].alarms, &fields.start);
+        Ok(Details { fields, reminders })
     })
 }
 
@@ -199,7 +202,7 @@ struct Part<'a> {
     lines: Vec<Line<'a>>,
     /// Where its own lines end.
     own_end: usize,
-    alarm: bool,
+    alarms: Vec<Alarm<'a>>,
 }
 
 impl<'a> Part<'a> {
@@ -274,13 +277,18 @@ impl<'a> File<'a> {
                     && open[1].0 == "VEVENT"
                 {
                     part.own_end = part.own_end.min(line.range.start);
-                    part.alarm |= name == "VALARM";
+                    if name == "VALARM" {
+                        part.alarms.push(Alarm {
+                            range: line.range.clone(),
+                            lines: Vec::new(),
+                        });
+                    }
                 } else if name == "VEVENT" {
                     parts.push(Part {
                         range: line.range.clone(),
                         lines: Vec::new(),
                         own_end: usize::MAX,
-                        alarm: false,
+                        alarms: Vec::new(),
                     });
                 } else if name == "VTIMEZONE" {
                     zones.push((String::new(), line.range.clone()));
@@ -297,6 +305,12 @@ impl<'a> File<'a> {
                             part.range.end = line.range.end;
                         }
                     }
+                    (Some("VALARM"), 2) => {
+                        let last = parts.last_mut().and_then(|part| part.alarms.last_mut());
+                        if let Some(alarm) = last {
+                            alarm.range.end = line.range.end;
+                        }
+                    }
                     (Some("VTIMEZONE"), 1) => {
                         if let Some((_, range)) = zones.last_mut() {
                             range.end = line.range.end;
@@ -310,6 +324,12 @@ impl<'a> File<'a> {
                 (Some("VEVENT"), 2) => {
                     if let Some(part) = parts.last_mut() {
                         part.lines.push(line);
+                    }
+                }
+                (Some("VALARM"), 3) if open[1].0 == "VEVENT" => {
+                    let last = parts.last_mut().and_then(|part| part.alarms.last_mut());
+                    if let Some(alarm) = last {
+                        alarm.lines.push(line);
                     }
                 }
                 (Some("VTIMEZONE"), 2) if line.name().eq_ignore_ascii_case("TZID") => {
@@ -429,7 +449,7 @@ impl<'a> File<'a> {
             return Some((start, point(line)?));
         }
         let (days, rest) = match (part.first("DURATION"), &start) {
-            (Some(line), _) => values::length(line)?,
+            (Some(line), _) => values::length(line.value()?)?,
             (None, Point::Day(_)) => (1, SignedDuration::ZERO),
             (None, Point::Time(..)) => (0, SignedDuration::ZERO),
         };
@@ -678,6 +698,11 @@ impl<'a> File<'a> {
                     .err(),
             );
         }
+        let alarms = edit_alarms(&mut edits, part, change, (&old.start, &new.start));
+        let alarms = alarms.unwrap_or_else(|wrong| {
+            faults.extend(wrong);
+            String::new()
+        });
         if !faults.is_empty() {
             return Err(Refusal::Fields(faults));
         }
@@ -708,11 +733,12 @@ impl<'a> File<'a> {
                 edits.replace(range, line);
             }
         }
-        if edits.is_empty() {
+        if edits.is_empty() && alarms.is_empty() {
             return Ok(self.source.to_owned());
         }
         let moved = moved || repeats_anew || new.end != old.end;
         edits.mark(part, now, moved);
+        edits.add_alarms(part, alarms);
         Ok(edits.apply(self.source, 0..self.source.len()))
     }
 
@@ -730,7 +756,12 @@ impl<'a> File<'a> {
         let moved = new.start != old.start || new.end != old.end;
         let mut edits = Edits::default();
         let mut faults = self.edit_texts(&mut edits, part, (&old, &new), true);
-        if !moved && edits.is_empty() && faults.is_empty() {
+        let alarms = edit_alarms(&mut edits, part, change, (&old.start, &new.start));
+        let alarms = alarms.unwrap_or_else(|wrong| {
+            faults.extend(wrong);
+            String::new()
+        });
+        if !moved && edits.is_empty() && alarms.is_empty() && faults.is_empty() {
             return Ok(self.source.to_owned());
         }
         if moved {
@@ -746,6 +777,7 @@ impl<'a> File<'a> {
             return Err(Refusal::Fields(faults));
         }
         edits.mark(part, now, moved);
+        edits.add_alarms(part, alarms);
         if day.own {
             return Ok(edits.apply(self.source, 0..self.source.len()));
         }
@@ -938,6 +970,21 @@ impl<'a> File<'a> {
     }
 }
 
+/// Replaces and removes alarms. Returns the text of the new ones.
+fn edit_alarms(
+    edits: &mut Edits,
+    part: &Part<'_>,
+    change: &Change,
+    (old, new): (&Point, &Point),
+) -> Result<String, Vec<Fault>> {
+    let Some(wanted) = &change.reminders else {
+        return Ok(String::new());
+    };
+    let found = alarms::edit(&part.alarms, wanted, old, new)?;
+    edits.text.extend(found.old);
+    Ok(found.new)
+}
+
 impl Change {
     pub(crate) fn apply(&self, old: &Fields) -> Fields {
         let start = self.start.clone().unwrap_or_else(|| old.start.clone());
@@ -995,6 +1042,18 @@ impl Edits {
         self.replace(at..at, text);
         for range in old {
             self.replace(range, String::new());
+        }
+    }
+
+    /// Puts new alarms after the old ones, or after the last line of the event. Call it last:
+    /// other new lines can belong at that place, and an alarm comes after them.
+    fn add_alarms(&mut self, part: &Part<'_>, text: String) {
+        if !text.is_empty() {
+            let at = part
+                .alarms
+                .last()
+                .map_or(part.own_end, |last| last.range.end);
+            self.replace(at..at, text);
         }
     }
 

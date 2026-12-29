@@ -325,3 +325,81 @@ async fn phone_cannot_rename_a_calendar() {
     }
     f.stop().await;
 }
+
+/// The tag that a phone compares before it lists what is in a folder.
+fn ctag(phone: &Phone, path: &str) -> String {
+    const ASK: &str = r#"<D:propfind xmlns:D="DAV:"><D:prop><S:getctag xmlns:S="http://calendarserver.org/ns/"/></D:prop></D:propfind>"#;
+    let found = phone.send("PROPFIND", path, &[("Depth", "0")], ASK);
+    assert_eq!(found.status, 207, "{path}: {}", found.text);
+    let tag = found.text.split("getctag").nth(1).unwrap();
+    let tag = tag.split_once('>').unwrap().1.split('<').next().unwrap();
+    assert_eq!(tag.len(), 64, "{}", found.text);
+    // The parent folder says the same, where a phone asks for all of them at once.
+    let home = phone.send("PROPFIND", HOME, &LIST, ASK);
+    assert!(home.text.contains(tag), "{}", home.text);
+    tag.to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_tag_of_a_calendar_follows_every_change() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (club_id, club) = add(&f, &anna, &json!({"name": "Club", "colour": "red"}));
+    let tags = || [HOUSEHOLD, PRIVATE, &club].map(|path| ctag(&anna.phone, path));
+    let empty = tags();
+    assert_eq!(tags(), empty);
+
+    let file = format!("{PRIVATE}pickup.ics");
+    assert_eq!(anna.phone.send("PUT", &file, &NEW, PICKUP).status, 201);
+    let added = tags();
+    assert_ne!(added[1], empty[1]);
+    assert_eq!([&added[0], &added[2]], [&empty[0], &empty[2]]);
+
+    // The same name with another text.
+    let found = anna.phone.send("GET", &file, &[], "");
+    let old = [("If-Match", found.headers["etag"].as_str()), NEW[1]];
+    let text = PICKUP.replace("SUMMARY:", "SUMMARY:New ");
+    assert_eq!(anna.phone.send("PUT", &file, &old, &text).status, 204);
+    let changed = tags();
+    assert_ne!(changed[1], added[1]);
+
+    // A move changes both sides.
+    let days = "/occurrences?from=2027-03-01&to=2027-04-01&time_zone=UTC";
+    let listed = anna.rest(&f, "GET", days, "", &json!(null));
+    let event = &listed.body["items"][0];
+    let id = event["id"].as_str().unwrap().rsplit(':').next().unwrap();
+    let calendars = anna.rest(&f, "GET", "/calendars", "", &json!(null)).body;
+    let mut calendars = calendars["items"].as_array().unwrap().iter();
+    let to = calendars.find(|one| one["id"].as_str().unwrap().ends_with(&club_id));
+    let to = json!({"calendar": to.unwrap()["id"]});
+    let path = format!("/events/{id}/move");
+    let moved = anna.rest(&f, "POST", &path, event["etag"].as_str().unwrap(), &to);
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    let after = tags();
+    assert_eq!(after[1], empty[1], "nothing is left in it");
+    assert_ne!(after[2], changed[2]);
+
+    // Two people who see the same cannot find that out from the tag.
+    assert_ne!(ctag(&ben.phone, HOUSEHOLD), after[0]);
+    assert_eq!(ben.phone.send("PROPFIND", &club, &LIST, "").status, 404);
+
+    let removed = anna.rest(
+        &f,
+        "DELETE",
+        &format!("/calendars/{club_id}"),
+        "",
+        &json!(null),
+    );
+    assert!(removed.status < 300, "{}", removed.text);
+    let back = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{club_id}/restore"),
+        "",
+        &json!(null),
+    );
+    assert!(back.status < 300, "{}", back.text);
+    assert_eq!(tags(), after, "the same events are back");
+    f.stop().await;
+}

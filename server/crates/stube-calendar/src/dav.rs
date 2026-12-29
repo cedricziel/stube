@@ -23,7 +23,9 @@ use stube_dav::{
     Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, parse_depth,
     parse_propfind,
 };
-use stube_sdk::{CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem, ProtocolSpec};
+use stube_sdk::{
+    AccountId, CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem, ProtocolSpec,
+};
 
 const HOME: &str = "/dav/calendar/";
 const ME: &str = "/dav/calendar/me/";
@@ -141,7 +143,10 @@ async fn handle(
             ],
         )
             .into_response()),
-        "PROPFIND" => find(&mut store, folder, uri.path(), &headers, &bytes).await,
+        "PROPFIND" => {
+            let account = principal.account_id();
+            find(&mut store, (folder, uri.path()), account, &headers, &bytes).await
+        }
         "REPORT" => match folder.filter(|folder| folder.path == uri.path()) {
             Some(folder) => report::report(&mut store, &folder, &bytes).await,
             None => Err(Status::METHOD_NOT_ALLOWED),
@@ -201,6 +206,16 @@ fn page(label: &str, kind: &str) -> Vec<Property> {
             format!("<D:href>{HOME}</D:href>"),
         ),
     ]
+}
+
+/// Changes with every name and `ETag` in a calendar, so a phone need not list one that is as it
+/// was. A vendor extension that many clients read; the standard one is RFC 6578.
+fn ctag_name() -> PropName {
+    PropName::new("http://calendarserver.org/ns/", "getctag")
+}
+
+fn asks_ctag(mode: &PropFindMode) -> bool {
+    matches!(mode, PropFindMode::Prop(names) if names.contains(&ctag_name()))
 }
 
 fn colour_name() -> PropName {
@@ -272,8 +287,8 @@ fn entry(path: &str, mut props: Vec<Property>, mode: &PropFindMode) -> Entry {
 
 async fn find(
     store: &mut Store,
-    folder: Option<Folder>,
-    path: &str,
+    (folder, path): (Option<Folder>, &str),
+    account: Option<AccountId>,
     headers: &HeaderMap,
     body: &[u8],
 ) -> Result<Response, Status> {
@@ -292,7 +307,10 @@ async fn find(
     match folder {
         Some(folder) if folder.path == path => {
             let displays = store.displays().await.map_err(|e| e.status())?;
-            let props = store.shown(&folder, &displays);
+            let mut props = store.shown(&folder, &displays);
+            if asks_ctag(&mode) {
+                props.push(store.ctag(&folder, account).await?);
+            }
             result.push(entry(path, props, &mode));
             if deep {
                 for (href, tag) in store.listing(&folder).await? {
@@ -312,8 +330,11 @@ async fn find(
             result.push(entry(path, page("Calendar", "<D:collection/>"), &mode));
             if deep {
                 let displays = store.displays().await.map_err(|e| e.status())?;
-                for folder in store.places().map(Folder::new) {
-                    let props = store.shown(&folder, &displays);
+                for folder in store.places().map(Folder::new).collect::<Vec<_>>() {
+                    let mut props = store.shown(&folder, &displays);
+                    if asks_ctag(&mode) {
+                        props.push(store.ctag(&folder, account).await?);
+                    }
                     result.push(entry(&folder.path, props, &mode));
                 }
             }
@@ -359,6 +380,26 @@ impl Store {
         .await
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)
     }
+    /// The account goes in, so that two people cannot compare what they see.
+    async fn ctag(
+        &mut self,
+        folder: &Folder,
+        account: Option<AccountId>,
+    ) -> Result<Property, Status> {
+        let tag: String = sqlx::query_scalar(
+            "SELECT encode(sha256(convert_to(concat($3::text,
+                    string_agg(etag::text || href, E'\\n' ORDER BY href)),'UTF8')),'hex')
+             FROM events WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(folder.place.column())
+        .bind(account.map(|account| account.to_string()))
+        .fetch_one(self.tx.conn())
+        .await
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
+        Ok(Property::text(ctag_name(), tag))
+    }
+
     async fn listing(&mut self, folder: &Folder) -> Result<Vec<(String, Uuid)>, Status> {
         let rows = sqlx::query_as(
             "SELECT href,etag FROM events
