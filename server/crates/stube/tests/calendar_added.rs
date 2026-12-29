@@ -1003,6 +1003,48 @@ async fn returning_owner_finds_added_calendars() {
     f.stop().await;
 }
 
+/// Lets someone see or change an added calendar. The core refuses its shares until the
+/// type has share roles.
+async fn let_in(f: &Fixture, calendar: &str, role: &str, person: &Person) {
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.authz_tuples (id,household_id,object_type,object_id,relation,
+             subject_type,subject_id,created_at)
+         VALUES (gen_random_uuid(),$1,'calendar/added',$2::uuid,$3,'core/account',$4,now())",
+    )
+    .bind(f.home.uuid())
+    .bind(last(calendar))
+    .bind(role)
+    .bind(person.account.uuid())
+    .execute(&f.admin_pool().await)
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_account_leaves_what_others_see() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let bert = Person::new(&f, f.new_member().await).await;
+    let owner = Person::new(&f, f.account).await;
+    role(&f, f.account, "owner").await;
+    let (club, alone) = (anna.add(&f, NAME), anna.add(&f, "Diary"));
+    let (id, _) = anna.create(&f, &club, SECRET);
+    anna.create(&f, &alone, "Alone");
+    let_in(&f, &club, "viewer", &bert).await;
+    assert_eq!(bert.text(&f, &id).status, 200);
+    f.leave_home(anna.account).await;
+    publish(&f, "account.deleted", anna.account).await;
+    reaches(&f, ADDED, 1).await;
+    let read = bert.text(&f, &id);
+    assert_eq!(read.body["event"]["title"], SECRET, "{}", read.text);
+    // The household's owner still learns nothing, and Bert got no new right.
+    assert_eq!(owner.text(&f, &id).status, 404);
+    assert_eq!(owner.step(&f, "DELETE", &club).status, 404);
+    assert_eq!(owner.listed(&f).len(), 2);
+    assert!(matches!(bert.step(&f, "DELETE", &club).status, 403 | 404));
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deleted_account_leaves_no_added_calendar() {
     const EVENTS: &str = "SELECT count(*) FROM m_calendar.events";

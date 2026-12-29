@@ -202,6 +202,32 @@ never as part of the question.
 Alternative: sharing routes and tools in Calendar. They would be a second way to change
 access, without the core's events, version check and panel.
 
+**A share that names a guest** is kept, as for albums, and grants nothing until that person
+is a member. The panel shows it as "Anna · guest, can't see this now", with a way to end it.
+
+**Nobody leaves a calendar that the whole household has.** They hide it, and the menu of
+such a calendar says so. Who has a share by name can end that one. Nobody is told when a
+calendar is shared with them: it is in their list, with its owner's name.
+
+**Locks.** Who may see a calendar and what exists of it change together, so they share an
+order. The *household lock* is the row of the household in `core.authz_revisions`. Every
+write of access takes it until commit, also an empty one. The *calendar row* is the row in
+`calendars`. The household lock always comes first. Whoever holds a calendar row never asks
+for the household lock, so no two of these wait for each other.
+
+| Step | Takes, in this order | Checks under the lock |
+| --- | --- | --- |
+| Share, change or end a share | household lock (core) | REST: the version of a share that it changes or ends. MCP: also `share` and the approval |
+| Delete | household lock, calendar row | `delete`, and not deleted yet. Takes the shares away |
+| Restore | household lock, calendar row | `delete`, and deleted less than 30 days ago. Takes the shares away again |
+| Owner leaves or returns | household lock (trigger of the core on memberships) | – |
+| Daily job, and the events about members | household lock, calendar row | who belongs to the household, and who sees the calendar |
+| Take over | household lock, calendar row | that it has no owner, and the caller's role |
+
+REST looks up the object and checks `share` before it has the lock. So a share can be written
+just after a deletion. It grants nothing while the calendar is deleted, and restoring takes
+it away. A share that was checked just before its owner left counts as made before that.
+
 ### 6. Deleting and restoring
 
 Only the owner deletes. The question names the calendar, the number of events and who
@@ -250,7 +276,8 @@ of their own here, because it would show them the names of calendars they cannot
 
 When 30 days have passed, the job takes the owner relation that the core keeps for a
 return away before it clears `account_id`, so a later return never makes two owners. If
-nobody can see a calendar without an owner any more, the job deletes it.
+nobody can see a calendar without an owner any more, the job deletes it 30 days later. Until
+then a person who was a guest for a while finds it again.
 
 **What the dialogs say.** Three dialogs come before these cases. They speak of kinds of
 calendars only, never of a name or a number, and they say the same to everyone, also when
@@ -516,6 +543,16 @@ Found while building this change:
   them. It shows when a calendar is gone for good.
 - Decision 7: `added.rs` follows members with a subscriber and a daily job of its own,
   `calendar.added`, because the ones of the SDK see only the default calendars.
+
+- Decision 7: this is there before the first share. In the first plan it was in group 11, and
+  an owner who left in between would have taken the calendar from everyone. A calendar that
+  has lost its owner and its last viewer is kept 30 days instead of none.
+- Decision 5: the order of the locks, the guest in the panel, and that nobody leaves a
+  calendar of the whole household. Restoring takes shares away too, because the core checks
+  a share before it has the lock.
+- Decision 10: the export asks for each calendar when it reads it.
+- Tasks: groups 8 to 11 are built in another order, see there. The type gets its share roles
+  last, so that no state of `main` has sharing without what makes it safe.
 
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.
