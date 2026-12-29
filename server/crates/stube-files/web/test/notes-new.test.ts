@@ -1,5 +1,5 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { pathId } from "../src/api.ts";
 import { axeViolations } from "./axe.ts";
 import { fileId, folderId, problem } from "./fixtures.ts";
@@ -15,9 +15,6 @@ import {
 
 const GARDEN = fileId(11);
 const HOUSE = folderId(9);
-beforeAll(async () => {
-  await import("../src/notes/Notes.svelte");
-});
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();

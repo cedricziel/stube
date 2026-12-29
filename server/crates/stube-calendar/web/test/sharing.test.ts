@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import type { Calendar } from "../src/api.ts";
@@ -19,6 +19,11 @@ const ANNA = "stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b21";
 const BERT = "stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b22";
 const GUEST = "stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b23";
 
+// The sharing panel fetches its body when first drawn. On a busy machine that takes longer than a
+// test waits for an element.
+beforeAll(async () => {
+  await import("../../../../../web/packages/ui/src/SharePanelBody.svelte");
+}, 60_000);
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
   await page.viewport(1100, 900);
