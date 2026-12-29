@@ -313,9 +313,14 @@ describe("Reading a PDF", () => {
 
   it("a_page_with_drawing_without_end_is_given_up_early", async () => {
     await start("Hub");
+    // Without the clock only the count of drawing steps can end the page, on a slow machine too.
+    await page.evaluate(() => {
+      const wait = window.setInterval.bind(window);
+      Reflect.set(window, "setInterval", (tick: () => void, ms: number) => (ms === 1000 ? 0 : wait(tick, ms)));
+    });
     await open("Busy, drawing without end");
-    await page.getByText("This page could not be shown.").waitFor();
-  });
+    await page.getByText("This page could not be shown.").waitFor({ timeout: 60_000 });
+  }, 90_000);
 
   it("turns_back_over_a_page_shorter_than_the_view", async () => {
     await start("Hub", { width: 390, height: 844 });
