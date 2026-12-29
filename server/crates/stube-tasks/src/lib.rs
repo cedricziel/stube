@@ -25,8 +25,8 @@ mod search;
 pub mod shopping;
 mod store;
 
-use store::HOUSEHOLD;
 pub use store::Store;
+use store::{HOUSEHOLD, PRIVATE};
 
 #[cfg(test)]
 mod tests;
@@ -45,7 +45,7 @@ fn item_type() -> AuthzTypeDef {
 impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
-            .contract("^1.17")
+            .contract("^1.30")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -120,6 +120,11 @@ impl Module for Tasks {
                 name: "list_owners",
                 sql: include_str!("../migrations/0007_list_owners.sql"),
             },
+            Migration {
+                version: 8,
+                name: "private_list",
+                sql: include_str!("../migrations/0008_private_list.sql"),
+            },
         ]
     }
 
@@ -129,6 +134,7 @@ impl Module for Tasks {
         search::contribute(contributions, &self.0);
         contributions.add(item_type());
         contributions.add(lists::list_type());
+        contributions.add(PRIVATE.authz_type());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(lists::Resolver));
         contributions.add(chores::chore_type());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(chores::Resolver));

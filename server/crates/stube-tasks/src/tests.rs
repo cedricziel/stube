@@ -104,6 +104,7 @@ fn context(db: &TestDb) -> ModuleCtx {
     let schema = stube_authz::schema::compile(core.iter().map(|def| ("core", def)).chain([
         ("tasks", &super::item_type()),
         ("tasks", &super::chores::chore_type()),
+        ("tasks", &super::PRIVATE.authz_type()),
     ]))
     .unwrap();
     ModuleCtxBuilder::new(
@@ -119,7 +120,10 @@ fn context(db: &TestDb) -> ModuleCtx {
     .service::<()>(Capability::Search, Arc::new(()))
     .service::<dyn Authz>(
         Capability::Authz,
-        Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+        Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+            "tasks",
+        )),
     )
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
@@ -274,6 +278,62 @@ async fn shopping_json_preserves_state() {
         serde_json::from_slice::<Value>(&archive.1).unwrap(),
         json!([{"id":bins.uuid(),"title":"Bins","due_on":"2026-12-29","assignee":null,"frequency":"weekly","list_id":null}])
     );
+}
+
+#[tokio::test]
+async fn existing_lists_and_tasks_are_unchanged() {
+    let migrations = Tasks::default().migrations();
+    let (db, a, _) = fixture_at(&migrations[..6]).await;
+    let ctx = context(&db);
+    let mut tx = ctx.begin(&a).await.unwrap();
+    let (list, gone) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO lists(household_id,id,name,revision,legacy,deleted_at)
+         VALUES ($1,$2,'Private',3,NULL,NULL),($1,$3,'Old',1,NULL,now()),
+                ($1,gen_random_uuid(),'Groceries',2,'shopping',NULL)",
+    )
+    .bind(a.household())
+    .bind(list)
+    .bind(gone)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO shopping_items(household_id,id,label,checked,revision,list_id,deleted_at,deletion_id)
+         VALUES ($1,gen_random_uuid(),'Milk',true,4,NULL,NULL,NULL),
+                ($1,gen_random_uuid(),'Tent',false,0,$2,NULL,NULL),
+                ($1,gen_random_uuid(),'Rope',false,1,$3,now(),$2)",
+    )
+    .bind(a.household())
+    .bind(list)
+    .bind(gone)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let read = async || {
+        let mut tx = ctx.begin(&a).await.unwrap();
+        let rows: Value = sqlx::query_scalar(
+            "SELECT jsonb_build_array(
+               (SELECT jsonb_agg(to_jsonb(l)-'account_id'-'added'-'left_at' ORDER BY id) FROM lists l),
+               (SELECT jsonb_agg(i ORDER BY id) FROM shopping_items i))",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        rows
+    };
+    let before = read().await;
+    migrate(db.db(), &[MigrationSource::module("tasks", migrations)])
+        .await
+        .unwrap();
+    assert_eq!(read().await, before);
+    let mut tx = ctx.begin(&a).await.unwrap();
+    let shared: i64 = sqlx::query_scalar("SELECT count(*) FROM household_lists")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(shared, 3);
 }
 
 #[tokio::test]

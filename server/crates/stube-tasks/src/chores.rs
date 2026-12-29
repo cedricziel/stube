@@ -38,7 +38,10 @@ pub struct Chore {
     pub revision: i64,
 }
 
-async fn editors(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<BTreeSet<Uuid>, Problem> {
+pub(crate) async fn editors(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+) -> Result<BTreeSet<Uuid>, Problem> {
     let home = ObjectRef::new("core/household", tx.household().uuid());
     Ok(ctx
         .authz()?
@@ -95,7 +98,7 @@ impl Store {
     ) -> Result<Chore, Problem> {
         let title = valid_title(title)?;
         let due = date(due_on)?;
-        if !editors(ctx, &mut self.tx).await?.contains(&assignee) {
+        if !self.people(ctx, list_id).await?.contains(&assignee) {
             return Err(invalid("/assignee"));
         }
         let list_id = self.list(list_id, Kind::Chore).await?;
@@ -134,10 +137,8 @@ impl Store {
         take_over: bool,
     ) -> Result<Chore, Problem> {
         let found = self.task(Kind::Chore, id).await;
-        let allowed = editors(ctx, &mut self.tx).await?;
-        if !allowed.contains(&self.caller.uuid()) {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
+        let list = found.as_ref().ok().and_then(|task| task.list);
+        let allowed = self.people(ctx, list).await?;
         found?;
         let (title, current, account): (String, Date, Uuid) =
             sqlx::query_as("SELECT title,due_on,assignee FROM chores WHERE id=$1")
@@ -192,15 +193,13 @@ impl Store {
     ) -> Result<Chore, Problem> {
         let title = valid_title(title)?;
         let due = date(due_on)?;
-        let version = self.task(Kind::Chore, id).await;
-        let allowed = editors(ctx, &mut self.tx).await?;
-        if !allowed.contains(&self.caller.uuid()) {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
+        let found = self.task(Kind::Chore, id).await;
+        let list = found.as_ref().ok().and_then(|task| task.list);
+        let allowed = self.people(ctx, list).await?;
         if !allowed.contains(&assignee.uuid()) {
             return Err(invalid("/assignee"));
         }
-        if version? != revision {
+        if found?.revision != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
         let revision = sqlx::query_scalar(
@@ -222,17 +221,6 @@ impl Store {
             revision,
         })
     }
-    /// Run once the rows are locked: a demotion may have committed since `open`.
-    async fn still_editor(&mut self, ctx: &ModuleCtx) -> Result<(), Problem> {
-        if editors(ctx, &mut self.tx)
-            .await?
-            .contains(&self.caller.uuid())
-        {
-            Ok(())
-        } else {
-            Err(Problem::core(CoreProblem::Forbidden))
-        }
-    }
     /// Deletes a chore for the revision the member saw.
     pub(super) async fn delete_chore(
         &mut self,
@@ -241,7 +229,7 @@ impl Store {
         revision: i64,
     ) -> Result<Deletion, Problem> {
         let deleted = deletions::delete(self, Kind::Chore, id, revision).await;
-        self.still_editor(ctx).await?;
+        self.people(ctx, None).await?;
         deleted
     }
     /// Undoes one deletion, which may hold chores.
@@ -251,7 +239,7 @@ impl Store {
         deletion_id: Uuid,
     ) -> Result<Restored, Problem> {
         let restored = deletions::restore(self, deletion_id).await;
-        self.still_editor(ctx).await?;
+        self.people(ctx, None).await?;
         restored
     }
 }
@@ -284,7 +272,6 @@ pub(super) async fn selected(
     let mut store = Store::open(ctx, p).await?;
     let request = &selection.page;
     let list_id = store.list(selection.list_id, Kind::Chore).await?;
-    let mut tx = store.into_transaction();
     let fp = query_fingerprint(selection)?;
     let after = match &request.cursor {
         None => Uuid::nil(),
@@ -298,11 +285,11 @@ pub(super) async fn selected(
     )
     .bind(after)
     .bind(i64::from(limit) + 1).bind(list_id)
-    .fetch_all(tx.conn())
+    .fetch_all(store.tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    let allowed = editors(ctx, &mut tx).await?;
-    tx.commit().await?;
+    let allowed = store.people(ctx, list_id).await?;
+    store.into_transaction().commit().await?;
     let next_cursor = if rows.len() > limit as usize {
         rows.pop();
         rows.last()
