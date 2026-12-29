@@ -29,6 +29,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use crate::SearchConfig;
+use crate::audience::Audiences;
 use crate::document::StoredDocument;
 use crate::language;
 use crate::query::{Candidate, Filters};
@@ -298,6 +299,14 @@ fn browse_after(
     }
 }
 
+/// Which documents a query counts facets over.
+enum FacetScope {
+    /// Every match among the pre-authorized objects and in visible collections: exact counts.
+    Visible(Vec<Uuid>),
+    /// The hits only.
+    Hits(Vec<Uuid>),
+}
+
 struct QueryCandidates {
     ranked: bool,
     mode: SearchMode,
@@ -306,7 +315,7 @@ struct QueryCandidates {
     browse: Option<BrowseContinuation>,
     visible_pairs: BTreeSet<(String, Uuid)>,
     facets_exact: bool,
-    facet_ids: Vec<Uuid>,
+    facet_ids: FacetScope,
     /// The third list holds near titles.
     near: bool,
 }
@@ -338,6 +347,9 @@ pub struct SearchService {
     pub(crate) source_versions: BTreeMap<String, u32>,
     /// The permission each indexed object type requires for search visibility.
     source_permissions: BTreeMap<String, String>,
+    /// The collection types that decide who finds a document, for the types that have an
+    /// audience.
+    audiences: BTreeMap<String, Vec<String>>,
     pub(crate) household_modules: Arc<dyn HouseholdModules>,
     /// Rows the drain could not apply (`stube_search_index_failures_total`).
     failures: Counter,
@@ -390,6 +402,11 @@ impl SearchService {
             .get::<SearchSource>()
             .map(|(_, source)| (source.type_name.clone(), source.permission.clone()))
             .collect();
+        let audiences = contributions
+            .get::<SearchSource>()
+            .filter(|(_, source)| !source.audience.is_empty())
+            .map(|(_, source)| (source.type_name.clone(), source.audience.clone()))
+            .collect();
         let failures = Counter::default();
         metrics.register(
             CORE_ID,
@@ -405,6 +422,7 @@ impl SearchService {
             document_sources,
             source_versions,
             source_permissions,
+            audiences,
             household_modules,
             failures,
             config: config.clone(),
@@ -507,7 +525,8 @@ impl SearchService {
 
     /// Lists the caller's visible typed objects when their set fits `prefilter_limit`.
     /// `None` means query orchestration must authorize retrieved candidates afterward.
-    /// `types` is the already narrowed set of source types.
+    /// `types` is the already narrowed set of source types. A type with an audience has no
+    /// visible objects of its own: `Filters::audiences` decides for it.
     ///
     /// # Errors
     ///
@@ -518,7 +537,8 @@ impl SearchService {
         principal: &Principal,
         types: &[String],
     ) -> Result<Option<Vec<(String, Uuid)>>, Problem> {
-        let permissions = self.authorized_source_permissions(principal).await?;
+        let mut permissions = self.authorized_source_permissions(principal).await?;
+        permissions.retain(|kind, _| !self.audiences.contains_key(kind));
         crate::authz::visible_ids(
             tx,
             self.authz.as_ref(),
@@ -563,6 +583,7 @@ impl SearchService {
             self.authz.as_ref(),
             principal,
             &permissions,
+            &self.audiences,
             lists,
             floor,
         )
@@ -578,8 +599,15 @@ impl SearchService {
         candidates: &[Candidate],
     ) -> Result<Vec<Candidate>, Problem> {
         let permissions = self.authorized_source_permissions(principal).await?;
-        crate::authz::authorize_batch(tx, self.authz.as_ref(), principal, &permissions, candidates)
-            .await
+        crate::authz::authorize_batch(
+            tx,
+            self.authz.as_ref(),
+            principal,
+            &permissions,
+            &self.audiences,
+            candidates,
+        )
+        .await
     }
 
     /// Returns only sources covered by `core:read`, the module's `:read` scope and
@@ -678,7 +706,16 @@ impl SearchService {
         let language = crate::query::household_language(&mut tx)
             .await
             .map_err(|error| Problem::internal(&error))?;
-        let filters = Filters::from(&query);
+        let mut filters = Filters::from(&query);
+        filters.audiences = Audiences::of(
+            &mut tx,
+            self.authz.as_ref(),
+            principal,
+            &self.authorized_source_permissions(principal).await?,
+            &self.audiences,
+            &filters.types,
+        )
+        .await?;
         let visible = self
             .prefilter_visible_objects(&mut tx, principal, &filters.types)
             .await?;
@@ -741,7 +778,7 @@ impl SearchService {
         };
         let already_authorized = !ranked && visible.is_none();
         let lists = if let Some(visible) = visible {
-            crate::authz::retain_prefiltered_candidates(lists, visible)
+            crate::authz::retain_prefiltered_candidates(lists, visible, &self.audiences)
         } else if already_authorized {
             lists
         } else {
@@ -769,14 +806,16 @@ impl SearchService {
         let facets_exact =
             visible.is_some() && !near && (!ranked || matches!(mode, SearchMode::Lexical));
         let facet_ids = if facets_exact {
-            visible_ids.unwrap_or_default()
+            FacetScope::Visible(visible_ids.unwrap_or_default())
         } else {
-            candidates
-                .iter()
-                .map(|candidate| candidate.object_id)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect()
+            FacetScope::Hits(
+                candidates
+                    .iter()
+                    .map(|candidate| candidate.object_id)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+            )
         };
         Ok(QueryCandidates {
             ranked,
@@ -1029,6 +1068,7 @@ impl SearchService {
                     self.authz.as_ref(),
                     context.principal,
                     &permissions,
+                    &self.audiences,
                     &batch,
                 )
                 .await?,
@@ -1132,6 +1172,7 @@ impl SearchService {
             self.authz.as_ref(),
             context.principal,
             &permissions,
+            &self.audiences,
             &batch,
         )
         .await?;
@@ -1149,6 +1190,7 @@ impl SearchService {
             tx,
             context.language,
             &context.query.text,
+            &context.filters.audiences,
             &batch
                 .iter()
                 .map(|(candidate, _)| candidate.clone())
@@ -1226,9 +1268,15 @@ impl SearchService {
             .filter(|(candidate, _)| hits.iter().any(|hit| hit.id.uuid() == candidate.object_id))
             .map(|(candidate, _)| candidate.clone())
             .collect();
-        let snippets = crate::query::snippets(tx, context.language, &context.query.text, &page)
-            .await
-            .map_err(|error| Problem::internal(&error))?;
+        let snippets = crate::query::snippets(
+            tx,
+            context.language,
+            &context.query.text,
+            &context.filters.audiences,
+            &page,
+        )
+        .await
+        .map_err(|error| Problem::internal(&error))?;
         for hit in &mut hits {
             hit.snippet = snippets.get(&hit.id.uuid()).cloned().unwrap_or_default();
         }
@@ -1368,20 +1416,33 @@ impl SearchService {
         let documents = if query.facets.is_empty() {
             Vec::new()
         } else {
+            let (visible, within) = match &candidates.facet_ids {
+                FacetScope::Visible(ids) => (Some(ids.as_slice()), None),
+                FacetScope::Hits(ids) => (None, Some(ids.as_slice())),
+            };
             crate::facets::documents(
                 tx,
                 context.filters,
-                Some(&candidates.facet_ids),
+                visible,
+                within,
                 context.language,
                 facet_query,
             )
             .await
             .map_err(|error| Problem::internal(&error))?
         };
+        // The statement returned only what the audience lets the caller see of these types.
+        let mut visible = candidates.visible_pairs.clone();
+        visible.extend(
+            documents
+                .iter()
+                .filter(|document| self.audiences.contains_key(&document.kind))
+                .map(|document| (document.kind.clone(), document.object_id)),
+        );
         Ok(crate::facets::counts(
             &query.facets,
             &documents,
-            &candidates.visible_pairs,
+            &visible,
             candidates.facets_exact,
         ))
     }
@@ -1558,7 +1619,9 @@ impl SearchService {
     }
 
     /// Queues `doc` for the drain, replacing a queued row as D3's merge rule says;
-    /// `refresh` marks a reindex submission, which also replaces an equal revision.
+    /// `refresh` marks a reindex submission, which also replaces an equal revision. A document
+    /// in a collection of a type that its source does not name is found by nobody, and
+    /// submitting it is no error.
     ///
     /// # Errors
     ///
@@ -1578,6 +1641,18 @@ impl SearchService {
             )));
         };
         doc.validate(doc.id.module(), spaces)?;
+        let types = self.audiences.get(&kind).map_or(&[][..], Vec::as_slice);
+        if !doc.check_audience(types)? {
+            // An index run deletes what it did not submit, so it only passes the object over.
+            // A write removes what an older revision left, up to the revision before this one:
+            // a run that names the type later can then still index the object as it is.
+            return if refresh {
+                Ok(())
+            } else {
+                self.submit_remove(tx, &doc.id, doc.revision.saturating_sub(1).max(0))
+                    .await
+            };
+        }
         let stored = StoredDocument::from(&doc);
         let json = serde_json::to_value(&stored)
             .map_err(|error| SearchError::Storage(error.to_string()))?;
@@ -1590,6 +1665,7 @@ impl SearchService {
                 op: "upsert",
                 refresh,
                 doc: Some(json),
+                audience: doc.audience.as_ref(),
             },
         )
         .await
@@ -1622,6 +1698,7 @@ impl SearchService {
                 op: "delete",
                 refresh: false,
                 doc: None,
+                audience: None,
             },
         )
         .await
@@ -1652,6 +1729,7 @@ impl SearchService {
                 op: "delete",
                 refresh: false,
                 doc: None,
+                audience: None,
             },
         )
         .await
@@ -1728,8 +1806,11 @@ impl SearchService {
             op,
             refresh,
             doc,
+            audience,
         } = submission;
         let household = tx.household();
+        let audience_kind = audience.map(|id| format!("{}/{}", id.module(), id.type_name()));
+        let audience_id = audience.map(GlobalId::uuid);
         sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
             .bind(format!("core.search-index:{household}"))
             .execute(tx.conn())
@@ -1737,11 +1818,13 @@ impl SearchService {
             .map_err(storage)?;
         sqlx::query(
             "INSERT INTO core.search_pending AS p \
-               (household_id, object_id, kind, revision, op, refresh, doc) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) \
+               (household_id, object_id, kind, revision, op, refresh, doc, \
+                audience_kind, audience_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9) \
              ON CONFLICT (household_id, object_id) DO UPDATE SET \
                kind = excluded.kind, revision = excluded.revision, op = excluded.op, \
-               refresh = excluded.refresh, doc = excluded.doc, queued_at = now() \
+               refresh = excluded.refresh, doc = excluded.doc, queued_at = now(), \
+               audience_kind = excluded.audience_kind, audience_id = excluded.audience_id \
              WHERE CASE \
                WHEN excluded.op = 'delete' THEN excluded.revision >= p.revision \
                WHEN p.op = 'delete'          THEN excluded.revision >  p.revision \
@@ -1756,6 +1839,8 @@ impl SearchService {
         .bind(op)
         .bind(refresh)
         .bind(doc)
+        .bind(&audience_kind)
+        .bind(audience_id)
         .execute(tx.conn())
         .await
         .map_err(storage)?;
@@ -1965,9 +2050,11 @@ struct Submission<'a> {
     op: &'static str,
     refresh: bool,
     doc: Option<serde_json::Value>,
+    audience: Option<&'a GlobalId>,
 }
 
 /// One claimed pending row.
+#[derive(sqlx::FromRow)]
 pub(crate) struct PendingRow {
     pub(crate) object_id: Uuid,
     pub(crate) kind: String,
@@ -1975,6 +2062,8 @@ pub(crate) struct PendingRow {
     pub(crate) op: String,
     pub(crate) refresh: bool,
     pub(crate) doc: Option<serde_json::Value>,
+    pub(crate) audience_kind: Option<String>,
+    pub(crate) audience_id: Option<Uuid>,
 }
 
 /// Claims up to [`BATCH`] rows of enabled modules, skipping rows another drain holds.
@@ -1983,8 +2072,9 @@ pub(crate) async fn claim(
     household: HouseholdId,
     disabled: &[String],
 ) -> Result<Vec<PendingRow>, sqlx::Error> {
-    let rows: Vec<(Uuid, String, i64, String, bool, Option<serde_json::Value>)> = sqlx::query_as(
-        "SELECT object_id, kind, revision, op, refresh, doc FROM core.search_pending \
+    sqlx::query_as(
+        "SELECT object_id, kind, revision, op, refresh, doc, audience_kind, audience_id \
+         FROM core.search_pending \
          WHERE household_id = $1 AND split_part(kind, '/', 1) <> ALL($2) \
          ORDER BY queued_at, object_id \
          FOR UPDATE SKIP LOCKED LIMIT $3",
@@ -1993,18 +2083,7 @@ pub(crate) async fn claim(
     .bind(disabled)
     .bind(BATCH)
     .fetch_all(tx.conn())
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(object_id, kind, revision, op, refresh, doc)| PendingRow {
-            object_id,
-            kind,
-            revision,
-            op,
-            refresh,
-            doc,
-        })
-        .collect())
+    .await
 }
 
 /// Applies one row in a savepoint: a failed row leaves the batch's other writes and the
@@ -2159,14 +2238,15 @@ async fn apply_upsert(
     sqlx::query(
         "INSERT INTO core.search_documents \
            (household_id, object_id, kind, revision, title, body, lang, facets, created_at, \
-            updated_at, generation, tsv, fold) \
+            updated_at, generation, tsv, fold, audience_kind, audience_id) \
          VALUES ($1, $2, $3, $4, $5, $6, $7::regconfig, $8::jsonb, $9, $10, $11, \
-           core.search_tsv3($7::regconfig, $5, $6), $12) \
+           core.search_tsv3($7::regconfig, $5, $6), $12, $13, $14) \
          ON CONFLICT (household_id, object_id) DO UPDATE SET \
            kind = excluded.kind, revision = excluded.revision, title = excluded.title, \
            body = excluded.body, lang = excluded.lang, facets = excluded.facets, \
            created_at = excluded.created_at, updated_at = excluded.updated_at, \
-           generation = excluded.generation, tsv = excluded.tsv, fold = excluded.fold",
+           generation = excluded.generation, tsv = excluded.tsv, fold = excluded.fold, \
+           audience_kind = excluded.audience_kind, audience_id = excluded.audience_id",
     )
     .bind(household)
     .bind(row.object_id)
@@ -2183,6 +2263,8 @@ async fn apply_upsert(
     .bind(document.updated_at)
     .bind(generation)
     .bind(INDEX_FOLD)
+    .bind(&row.audience_kind)
+    .bind(row.audience_id)
     .execute(tx.conn())
     .await?;
 
@@ -3035,6 +3117,8 @@ mod tests {
         );
 
         let row = PendingRow {
+            audience_kind: None,
+            audience_id: None,
             object_id: object,
             kind: "notes/note".to_owned(),
             revision: 1,

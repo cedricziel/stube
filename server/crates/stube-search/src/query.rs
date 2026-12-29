@@ -9,6 +9,8 @@ use stube_sdk::search::{MAX_LIMIT, SearchQuery};
 use stube_sdk::time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::audience::{Audiences, visible_to_caller};
+
 /// The filters a query applies before ranking: `type`, `facet.<key>=<value>` and the
 /// `updated_at` window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub struct Filters {
     pub updated_after: Option<OffsetDateTime>,
     /// Keep documents updated at or before this instant.
     pub updated_before: Option<OffsetDateTime>,
+    /// The collections whose documents the caller finds; the default finds none of them.
+    pub(crate) audiences: Audiences,
 }
 
 impl From<&SearchQuery> for Filters {
@@ -38,6 +42,7 @@ impl From<&SearchQuery> for Filters {
             facets,
             updated_after: query.updated_after,
             updated_before: query.updated_before,
+            audiences: Audiences::default(),
         }
     }
 }
@@ -76,8 +81,9 @@ pub(crate) const MAX_SCAN_WINDOW: usize = 2_000;
 ///
 /// `$1` visible ids, `$2` the language, `$3` the query, `$4` types, `$5` facets,
 /// `$6`/`$7` the `updated_at` window, `$8` the limit, `$9` the prefix word and `$10` the
-/// query before it (both empty without a prefix).
-const LEXICAL_SQL: &str = "\
+/// query before it (both empty without a prefix), `$11`/`$12` the audiences.
+const LEXICAL_SQL: &str = concat!(
+    "\
   SELECT d.object_id, d.kind, d.updated_at FROM core.search_documents d, \
     (SELECT core.search_whole_query3($2::regconfig, $3) AS tsq, \
             core.search_match_query3($2::regconfig, $3, $10, $9) AS matching, \
@@ -86,8 +92,9 @@ const LEXICAL_SQL: &str = "\
             websearch_to_tsquery($2::regconfig, $3) \
             || websearch_to_tsquery('simple', $3) AS legacy \
      OFFSET 0) q \
-  WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) \
-    AND ((d.fold >= 3 AND d.tsv @@ q.matching) \
+  WHERE ",
+    visible_to_caller!("$1", "$11", "$12"),
+    " AND ((d.fold >= 3 AND d.tsv @@ q.matching) \
          OR (d.fold = 2 AND d.tsv @@ q.matching2) \
          OR (d.fold < 2 AND d.tsv @@ q.legacy)) \
     AND (cardinality($4::text[]) = 0 OR d.kind = ANY($4)) \
@@ -105,15 +112,18 @@ const LEXICAL_SQL: &str = "\
                 WHEN d.fold >= 3 AND d.tsv @@ q.tsq THEN ts_rank_cd(d.tsv, q.tsq, 32) \
                 ELSE 0 END DESC, \
            d.updated_at DESC, d.object_id DESC \
-  LIMIT $8";
+  LIMIT $8"
+);
 
 /// Browse: the keyset on `(updated_at, object_id)` descending. `$1` visible ids, `$2`
 /// types, `$3` facets, `$4`/`$5` the `updated_at` window, `$6`/`$7` the keyset's
-/// `updated_at` and `object_id`, `$8` the limit.
-const BROWSE_SQL: &str = "\
+/// `updated_at` and `object_id`, `$8` the limit, `$9`/`$10` the audiences.
+const BROWSE_SQL: &str = concat!(
+    "\
   SELECT d.object_id, d.kind, d.updated_at FROM core.search_documents d \
-  WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) \
-    AND (cardinality($2::text[]) = 0 OR d.kind = ANY($2)) \
+  WHERE ",
+    visible_to_caller!("$1", "$9", "$10"),
+    " AND (cardinality($2::text[]) = 0 OR d.kind = ANY($2)) \
     AND NOT EXISTS ( \
           SELECT 1 FROM jsonb_each($3::jsonb) AS f(key, values) \
           WHERE NOT EXISTS ( \
@@ -122,7 +132,8 @@ const BROWSE_SQL: &str = "\
     AND ($4::timestamptz IS NULL OR d.updated_at >= $4) \
     AND ($5::timestamptz IS NULL OR d.updated_at <= $5) \
     AND ($6::timestamptz IS NULL OR (d.updated_at, d.object_id) < ($6, $7)) \
-  ORDER BY d.updated_at DESC, d.object_id DESC LIMIT $8";
+  ORDER BY d.updated_at DESC, d.object_id DESC LIMIT $8"
+);
 
 /// The top `limit` documents of `visible` that match `query` (D5's lexical list), most
 /// relevant first. Word stems come from `lang`, the household's language, and exact
@@ -169,7 +180,7 @@ pub(crate) async fn lexical_candidates(
     visible: Option<&[Uuid]>,
     limit: usize,
 ) -> Result<Vec<Candidate>, sqlx::Error> {
-    if query.trim().is_empty() || visible.is_some_and(<[Uuid]>::is_empty) {
+    if query.trim().is_empty() || filters.audiences.finds_nothing(visible) {
         return Ok(Vec::new());
     }
     let (prefix_word, prefix_rest) = prefix_binds(query);
@@ -187,6 +198,8 @@ pub(crate) async fn lexical_candidates(
         .bind(scan_limit(limit))
         .bind(prefix_word)
         .bind(prefix_rest)
+        .bind(&filters.audiences.sources)
+        .bind(&filters.audiences.visible)
         .fetch_all(tx.conn())
         .await?;
     Ok(rows.into_iter().map(candidate).collect())
@@ -226,13 +239,16 @@ macro_rules! contains_query {
 
 /// Titles that nearly match the query, best match first, titles only. `$1` visible ids, `$2`
 /// the query, `$3` documents already found, `$4` types, `$5` facets, `$6`/`$7` the
-/// `updated_at` window, `$8` the limit. The argument is the kind's condition.
+/// `updated_at` window, `$8` the limit, `$9`/`$10` the audiences. The argument is the kind's
+/// condition.
 macro_rules! near_sql {
     ($cond:expr) => {
         concat!(
             "SELECT d.object_id, d.kind, d.updated_at, core.search_trigram_text(d.title), \
                     core.search_trigram_text($2) FROM core.search_documents d \
-             WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) AND ",
+             WHERE ",
+            visible_to_caller!("$1", "$9", "$10"),
+            " AND ",
             $cond,
             " AND d.object_id <> ALL($3::uuid[]) \
              AND (cardinality($4::text[]) = 0 OR d.kind = ANY($4)) \
@@ -296,7 +312,7 @@ pub(crate) async fn fuzzy_titles(
         return Ok(Vec::new());
     };
     if limit == 0
-        || visible.is_some_and(<[Uuid]>::is_empty)
+        || filters.audiences.finds_nothing(visible)
         || (near == Near::Misspelled && !crate::misspelling::could_slip(text))
     {
         return Ok(Vec::new());
@@ -322,6 +338,8 @@ pub(crate) async fn fuzzy_titles(
         .bind(filters.updated_after)
         .bind(filters.updated_before)
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .bind(&filters.audiences.sources)
+        .bind(&filters.audiences.visible)
         .fetch_all(&mut *tx.conn())
         .await
     }
@@ -389,7 +407,7 @@ pub(crate) async fn browse_candidates(
     after: Option<(OffsetDateTime, Uuid)>,
     limit: usize,
 ) -> Result<Vec<Candidate>, sqlx::Error> {
-    if visible.is_some_and(<[Uuid]>::is_empty) {
+    if filters.audiences.finds_nothing(visible) {
         return Ok(Vec::new());
     }
     let rows: Vec<Row> = sqlx::query_as(BROWSE_SQL)
@@ -401,6 +419,8 @@ pub(crate) async fn browse_candidates(
         .bind(after.map(|(updated_at, _)| updated_at))
         .bind(after.map(|(_, object_id)| object_id))
         .bind(scan_limit(limit))
+        .bind(&filters.audiences.sources)
+        .bind(&filters.audiences.visible)
         .fetch_all(tx.conn())
         .await?;
     Ok(rows.into_iter().map(candidate).collect())
@@ -426,11 +446,13 @@ tokio::task_local! {
     pub(crate) static SNIPPET_INPUT: std::sync::Arc<std::sync::Mutex<Vec<Uuid>>>;
 }
 
-/// Builds snippets from at most the first 16 KiB of each indexed body.
+/// Builds snippets from at most the first 16 KiB of each indexed body. A document that moved
+/// out of the caller's sight since it was found has none.
 pub(crate) async fn snippets(
     tx: &mut HouseholdTx,
     lang: &str,
     query: &str,
+    audiences: &Audiences,
     candidates: &[Candidate],
 ) -> Result<BTreeMap<Uuid, String>, sqlx::Error> {
     #[cfg(test)]
@@ -448,12 +470,15 @@ pub(crate) async fn snippets(
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT object_id, body FROM core.search_documents \
-         WHERE household_id = $1 AND object_id = ANY($2)",
-    )
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(concat!(
+        "SELECT d.object_id, d.body FROM core.search_documents d \
+         WHERE d.household_id = $1 AND d.object_id = ANY($2) AND ",
+        visible_to_caller!("NULL", "$3", "$4"),
+    ))
     .bind(tx.household())
     .bind(ids)
+    .bind(&audiences.sources)
+    .bind(&audiences.visible)
     .fetch_all(tx.conn())
     .await?;
     let bodies: Vec<_> = rows
@@ -1200,9 +1225,16 @@ mod tests {
             lexical(&mut tx, &lang, query, &Filters::default(), &visible, 10)
                 .await
                 .unwrap();
-            crate::facets::documents(&mut tx, &Filters::default(), Some(&visible), &lang, query)
-                .await
-                .unwrap();
+            crate::facets::documents(
+                &mut tx,
+                &Filters::default(),
+                Some(&visible),
+                None,
+                &lang,
+                query,
+            )
+            .await
+            .unwrap();
         }
         let named: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_prepared_statements \
@@ -1274,6 +1306,7 @@ mod tests {
             &mut tx,
             &Filters::default(),
             Some(&visible),
+            None,
             "simple",
             "miet",
         )
@@ -1495,6 +1528,7 @@ mod tests {
                 &mut tx,
                 &Filters::default(),
                 Some(&visible),
+                None,
                 &lang,
                 query,
             )
