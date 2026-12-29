@@ -238,7 +238,9 @@
         stale = false;
         return;
       }
-      const filter = "?list_id=" + encodeURIComponent(selected.id);
+      // The most rows the server gives at once.
+      const filter =
+        "?list_id=" + encodeURIComponent(selected.id) + "&limit=200";
       const [simple, recurring, roster] = await Promise.all([
         pages<Item>(api + "shopping" + filter, current),
         pages<Chore>(api + "chores" + filter, current),
