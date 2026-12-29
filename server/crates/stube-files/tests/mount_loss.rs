@@ -770,15 +770,29 @@ async fn household_removed_from_allow_list_becomes_unavailable() {
     );
 }
 
-/// Admits every household to `media` the first two times it is asked, which is when a scan
-/// starts, and none after that. Refuses every change.
-#[derive(Default)]
-struct WithdrawnAfterTheStart(std::sync::atomic::AtomicUsize);
+/// Reads of the settings when a scan starts, before its first batch.
+const READS_AT_THE_START: usize = 2;
 
-impl stube_sdk::InstanceSettings for WithdrawnAfterTheStart {
+/// Admits every household to `media` the first `admitted` times it is asked, and none after
+/// that. Refuses every change.
+struct WithdrawnAfter {
+    admitted: usize,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl WithdrawnAfter {
+    fn new(admitted: usize) -> Arc<Self> {
+        Arc::new(Self {
+            admitted,
+            asked: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+}
+
+impl stube_sdk::InstanceSettings for WithdrawnAfter {
     fn get(&self) -> BoxFuture<'_, Result<Value, Problem>> {
-        let asked = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let households: &[&str] = if asked < 2 { &["*"] } else { &[] };
+        let asked = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let households: &[&str] = if asked < self.admitted { &["*"] } else { &[] };
         Box::pin(async move { Ok(serde_json::json!({"mounts": {"media": households}})) })
     }
 
@@ -820,14 +834,23 @@ async fn a_household_withdrawn_during_a_scan_gets_nothing_more() {
     let section = serde_json::json!({
         "external_mounts": {"media": {"path": world.path, "read_only": true, "households": []}}
     });
-    let ctx = context_with_instance_settings(
-        world.db.db(),
-        section,
-        Arc::new(WithdrawnAfterTheStart::default()),
-    );
+    let withdrawn = WithdrawnAfter::new(READS_AT_THE_START);
+    let ctx = context_with_instance_settings(world.db.db(), section.clone(), withdrawn);
 
     let scan = stube_files::scan::scan_attachment(&ctx, &world.scope(), world.mount, None).await;
 
     assert!(scan.is_err(), "{scan:?}");
     assert!(world.row("a.txt").await.is_none());
+
+    // The refusal above came from the one batch only if a scan that may finish reads once more
+    // than at its start.
+    let admitted = WithdrawnAfter::new(usize::MAX);
+    let ctx = context_with_instance_settings(world.db.db(), section, admitted.clone());
+
+    let scan = stube_files::scan::scan_attachment(&ctx, &world.scope(), world.mount, None).await;
+
+    assert!(scan.is_ok(), "{scan:?}");
+    assert!(world.row("a.txt").await.is_some());
+    let asked = admitted.asked.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(asked, READS_AT_THE_START + 1);
 }
