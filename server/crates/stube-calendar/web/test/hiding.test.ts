@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { calendar, club, Fake, id, newEvent, occurrence, own, place } from "./fake.ts";
+import { userEvent } from "vitest/browser";
+import { action, calendar, club, Fake, id, newEvent, occurrence, own, place } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -178,4 +179,88 @@ test("an older server is asked for nothing that it does not know", async () => {
   expect(await view.findByRole("button", { name: "Dentist" })).toBeTruthy();
   expect(fake.sent).toEqual([]);
   expect(view.queryByRole("alert")).toBeNull();
+});
+
+/** All but Private are hidden. The event there is then put into Club. */
+async function putInClub(how: "menu" | "form" | "import") {
+  const fake = three(calendar, club);
+  fake.event = (path, init) => {
+    if (path.includes("/import"))
+      return Response.json({
+        calendar: club,
+        dry_run: path.includes("dry_run"),
+        new: 1,
+        same: 0,
+        different: 0,
+        replaced: 0,
+        private: 0,
+        left_out: [],
+      });
+    if (!init?.method)
+      return Response.json({
+        etag: '"now"',
+        event: {
+          calendar: own,
+          title: "Dentist",
+          start: { date: "2027-03-17" },
+          end: { date: "2027-03-18" },
+          repeat: null,
+          location: null,
+          notes: null,
+        },
+        has_reminder: false,
+      });
+    return new Response(null, { status: 204 });
+  };
+  const view = fake.open();
+  const dentist = await view.findByRole("button", { name: "Dentist" });
+  const press = async (name: string, role = "button") =>
+    fireEvent.click(await view.findByRole(role, { name }));
+  if (how === "import") {
+    await action(view, "Import");
+    await press("Club", "radio");
+    const input = view.container.querySelector<HTMLInputElement>("[type=file]");
+    if (!input) throw new Error("No file input");
+    const files = new DataTransfer();
+    files.items.add(new File(["BEGIN:VCALENDAR"], "home.ics"));
+    input.files = files.files;
+    await fireEvent.change(input);
+    await press("Import 1 event");
+    await press("Show calendar");
+  } else {
+    if (how === "form") await fireEvent.click(dentist);
+    else await userEvent.click(dentist, { button: "right" });
+    if (how === "form") await press("Move to …");
+    await press(how === "form" ? "Club" : "Move to Club", "menuitem");
+    await view.findByRole("dialog");
+    await press("Move to Club");
+  }
+  return { fake, view };
+}
+
+test.each(["menu", "form", "import"] as const)(
+  "shows only the calendar that the %s put something into",
+  async (how) => {
+    const { fake, view } = await putInClub(how);
+    await view.findByRole("button", { name: "Practice" });
+    expect(box(view, "Club").checked).toBe(true);
+    expect(box(view, "Household").checked).toBe(false);
+    expect(sees(view, "Choir")).toBe(false);
+    await waitFor(() => {
+      expect(choices(fake)).toEqual([[last(club), { hidden: false }]]);
+    });
+  },
+);
+
+test.each([401, 403])("a choice refused with %i clears the page", async (status) => {
+  const fake = three(club);
+  fake.display = status;
+  const view = fake.open();
+  await view.findByRole("button", { name: "Dentist" });
+  await fireEvent.click(box(view, "Household"));
+  await view.findByText("Refused");
+  for (const title of ["Choir", "Dentist", "Practice"])
+    expect(sees(view, title)).toBe(false);
+  expect(view.queryByRole("checkbox")).toBeNull();
+  expect(view.container.textContent).not.toContain("Club");
 });
