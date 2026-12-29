@@ -25,9 +25,20 @@ Open a file to look at it without saving it first. **Download** saves the origin
 | CSV, JSON, YAML, code, logs, settings, calendar (ICS) and contact (VCF) files up to 1 MiB | The text as it is stored. Nothing in it runs. |
 | Audio and video | A player. If the browser can't play the format, Files says so and offers the download. |
 | PDF | The document in browsers that show PDFs. Stube Hub offers the download. |
-| SVG, HTML, office documents, archives and other files | **Download** only. |
+| Letters in DOCX and ODT up to 50 MB | The text, without pictures and page layout. |
+| SVG, HTML, spreadsheets, presentations, archives and other files | **Download** only. |
 
 People who open a share link see common pictures, plain text, notes and recordings. They download everything else, HEIC photos included.
+
+## Read a letter
+
+Open a DOCX or ODT file to read its words without another program: headings, paragraphs, lists and tables, in the order of the letter.
+
+![The letter School trip open in Files: a note that only the text is shown, two headings, a list of things to bring and a table with two dates](images/files/read-letter.png)
+
+Pictures, page layout, headers, footers, footnotes and the numbers of numbered lists are missing. **Download** saves the original with all of it. If a letter is too long to show in full, Files says so at the top and where the text ends.
+
+Files loads nothing a letter names and runs nothing in it. A web address in a letter is plain text. A letter that needs a password, or that Files can't read, offers **Download** only.
 
 ## Read a note
 

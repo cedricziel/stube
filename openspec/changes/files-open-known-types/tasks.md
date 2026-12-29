@@ -50,8 +50,8 @@ A member's assistant can answer a question about a DOCX or ODT letter. `househol
 
 Requires: files-open-known-types group 5
 
-- [ ] 6.1 Show the text with shared components and the note about layout; prove with `web/test/document-text.test.ts` `a_letter_is_read_in_order`, `a_long_letter_says_it_was_cut`, `no_text_offers_the_download`, `without_access_nothing_is_shown` and an axe check.
-- [ ] 6.2 Update `docs/files-previews.md` with a picture from synthetic data and run the `verify` skill.
+- [x] 6.1 Show the text with shared components and the note about layout; prove with `web/test/document-text.test.ts` `a_letter_is_read_in_order`, `a_long_letter_says_it_was_cut`, `no_text_offers_the_download`, `without_access_nothing_is_shown` and an axe check.
+- [x] 6.2 Update `docs/files-previews.md` with a picture from synthetic data and run the `verify` skill.
 
 ## 7. Spreadsheets, presentations and tables (scope `files`)
 

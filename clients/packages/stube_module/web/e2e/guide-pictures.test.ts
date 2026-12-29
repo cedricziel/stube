@@ -49,10 +49,11 @@ const PICTURES = ["Beach.jpg", "Harbour.jpg", "IMG_4012.HEIC", "Sunset.jpg"].map
 );
 const INSURANCE = node(12, "Letter 2026-11.pdf", "application/pdf", 96_256, "2026-11-28T08:30:00Z");
 const MOVING = node(13, "Moving house.md", "text/markdown", 420, "2026-12-18T17:40:00Z");
+const SCHOOL = node(14, "School trip.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 48_640, "2026-12-15T12:00:00Z");
 const CHILDREN = new Map([
   [HOME.id, [PAPERS, TRIP]],
   [TRIP.id, [NOTE, TICKETS, ...PICTURES]],
-  [PAPERS.id, [INSURANCE, MOVING]],
+  [PAPERS.id, [INSURANCE, MOVING, SCHOOL]],
 ]);
 const NODES = [HOME, ...[...CHILDREN.values()].flat()];
 const parent = (id: string) => NODES.find((n) => CHILDREN.get(n.id)?.some((child) => child.id === id));
@@ -79,6 +80,18 @@ Keys on **2 January** at 10:00. Van: [booking](https://vans.example/booking)
 | Kitchen | 12 |
 | Study | 8 |
 `;
+
+const SCHOOL_TEXT = {
+  truncated: false,
+  blocks: [
+    { kind: "heading", level: 1, text: "Trip to the forest school" },
+    { kind: "paragraph", text: "Dear parents, class 3b spends two days at the forest school. Please return the form by 8 January." },
+    { kind: "heading", level: 2, text: "What to bring" },
+    { kind: "item", level: 1, text: "Rubber boots and a rain jacket" },
+    { kind: "item", level: 1, text: "Lunch for the first day" },
+    { kind: "table", rows: [["Monday 18 January", "Bus leaves at 8:15"], ["Tuesday 19 January", "Back at 15:30"]] },
+  ],
+};
 
 /** A drawn landscape: no real photo is in the guides. */
 const landscape = (at: number): string => {
@@ -111,6 +124,7 @@ const files: Api = ({ path }) => {
   }
   if (target && kind === "nodes" && !rest) return { body: target };
   if (target && rest === "content") return { type: "text/markdown", body: target === MOVING ? PLAN : TEXT, headers: { etag: '"3"' } };
+  if (target === SCHOOL && rest === "text") return { body: SCHOOL_TEXT };
   if (target && rest === "thumbnail") return { type: "image/svg+xml", body: target.media_type === "application/pdf" ? firstPage : landscape(PICTURES.indexOf(target)) };
   if (target && rest === "versions")
     return {
@@ -272,6 +286,15 @@ describe("the screens the guides show", () => {
     await page.keyboard.press("Space");
     await page.getByRole("article").getByRole("heading", { name: "Moving house" }).waitFor();
     await save(page, "files/read-note.png");
+  });
+
+  it("files-previews.md: a letter to read", async () => {
+    const page = await open([PAPERS.name], { height: 480 });
+    await option(page, SCHOOL.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("article").getByRole("heading", { name: "What to bring" }).waitFor();
+    await page.getByText("Text only.").waitFor();
+    await save(page, "files/read-letter.png");
   });
 
   it("files-previews.md: editing a note from its page on a phone", async () => {
