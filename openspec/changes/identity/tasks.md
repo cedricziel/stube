@@ -262,7 +262,7 @@ An administrator can let a locked-out person back in without a terminal on the s
 
 - [x] 41.1 `/account/security` and Settings → Security hold no authenticator key until "Set up authenticator app"; a full session gets none from the page and a link to Settings; prove with failing tests `tests/pages.rs::the_authenticator_key_shows_only_after_the_button`, `tests/pages.rs::a_full_session_never_gets_the_authenticator_key` and `security.test.ts::authenticator_key_shows_only_after_the_button_and_not_after_leaving`
 - [x] 41.2 The key on `/account/security` and on an invitation also as a QR code with a copy button; prove with failing tests `tests/pages.rs::the_authenticator_key_shows_only_after_the_button` and `tests/invite_page.rs::the_invitation_draws_its_key_as_a_code_to_scan`
-- [x] 41.3 Settings draws the key as a QR code, names its button after what the account has (`password_sign_in` on `GET /me`), and all three places say how to scan or type it; prove with failing tests `tests/api_me.rs::me_says_whether_a_password_signs_in`, `security.test.ts::shown_key_is_a_code_to_scan_and_can_be_copied`, `account_with_a_password_offers_to_change_it` and `security-no-qr.test.ts`
+- [x] 41.3 Settings draws the key as a QR code, names its button after what the account has (`password_sign_in` on `GET /me`), and all three places say how to scan or type it; prove with failing tests `tests/api_me.rs::me_says_whether_a_password_signs_in`, `security.test.ts::shown_key_is_a_code_to_scan_and_can_be_copied`, `account_with_a_password_offers_to_change_it`, `security-no-qr.test.ts` and, for the key readable in full on a phone, `setup-key.test.ts`
 
 ## 31. Final verification
 

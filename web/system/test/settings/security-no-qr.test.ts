@@ -23,9 +23,8 @@ describe("Settings: security without the QR code", () => {
       await screen.findByRole("button", { name: "Set up a password" }),
     );
     expect(
-      screen.getByRole<HTMLInputElement>("textbox", { name: "Setup key" })
-        .value,
-    ).not.toBe("");
+      screen.getByRole("group", { name: "Setup key" }).textContent,
+    ).toMatch(/[A-Z2-7]{4}/);
     expect(
       screen.getByRole("link", { name: "Open in an authenticator app" }),
     ).toBeTruthy();

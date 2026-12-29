@@ -8,6 +8,7 @@
   import { grouped, newSecret, otpauthUri } from "./totp.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const id = $props.id();
 
   let password = $state("");
   let repeat = $state("");
@@ -39,6 +40,9 @@
 
   const FIELDS = ["/password", "/totp_code", "/totp_secret"];
   const general = $derived(formMessage(problem, FIELDS));
+  const keyProblem = $derived.by(
+    () => problem?.errors.find((e) => e.pointer === "/totp_secret")?.detail,
+  );
 
   async function setUp(): Promise<void> {
     secret = newSecret();
@@ -117,13 +121,14 @@
         <a class="link" href={otpauthUri(account, secret)}>
           Open in an authenticator app
         </a>
-        <TextField
-          label="Setup key"
-          value={grouped(secret)}
-          readonly
-          pointer="/totp_secret"
-          {problem}
-        />
+        <!-- Text, not a field: a field would cut the key off on a phone. -->
+        <div role="group" aria-labelledby="{id}-key">
+          <span id="{id}-key" class="type-label">Setup key</span>
+          <code class="key">{grouped(secret)}</code>
+          {#if keyProblem}
+            <p class="error" role="alert">{keyProblem}</p>
+          {/if}
+        </div>
         <div>
           <Button
             variant="quiet"
@@ -183,6 +188,13 @@
 
   .link {
     color: var(--accent-ink);
+  }
+
+  /* Wraps between the groups of four. */
+  .key {
+    display: block;
+    font: var(--type-code);
+    user-select: all;
   }
 
   .authenticator {
