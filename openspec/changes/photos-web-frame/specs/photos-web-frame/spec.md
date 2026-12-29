@@ -34,12 +34,17 @@ The sidebar SHALL end with one line that leads to Phone backups. It SHALL say th
 
 ### Requirement: Narrow window
 
-At 720 px or less there SHALL be no sidebar. The Timeline and Albums tabs SHALL take the title's place, on one line with Select and Upload at 390 px (see "Tabs on a phone"). All, Photos, Videos, Favourites and Archive SHALL each be whole: on one line at 390 px, and on a further line where they do not fit. Phone backups SHALL be on the Albums tab, after the albums, or before them when a phone needs a look.
+At 720 px or less there SHALL be no sidebar. The Timeline and Albums tabs SHALL take the title's place, on one line with Select and Upload from 360 px (see "Tabs on a phone"). All, Photos, Videos, Favourites and Archive SHALL each be whole: on one line at 390 px, and on a further line where they do not fit. Phone backups SHALL be on the Albums tab, after the albums, or before them when a phone needs a look.
 
 #### Scenario: Phone width
 
 - **WHEN** the timeline is open at 390 px
 - **THEN** the first photo starts at most 160 px below the top of the app's content, the grid starts at the title's left edge, the photos end as far from the right edge as they start from the left and the page does not scroll sideways
+
+#### Scenario: A common phone
+
+- **WHEN** the timeline is open at 360 px
+- **THEN** Upload and "New album" show as their icon and keep their words as their name, the tabs and buttons are on one line, and the first photo starts within 160 px
 
 ### Requirement: Tabs on a phone
 
