@@ -25,6 +25,7 @@ pub mod pdf_text;
 pub mod place_recovery;
 pub mod purge;
 pub mod resolvers;
+mod root_look;
 pub mod scan;
 pub mod scan_job;
 pub mod scan_text;

@@ -20,7 +20,7 @@ Who sees the files follows from the place. The attach dialog therefore starts wi
 
 An unmounted disk leaves an empty directory with another identity. `empty` therefore wins over `replaced`: "connect the disk" is the likely way out, and accepting the empty directory removes the rows. The page asks before it does that, and the guard that holds mass removals still applies. `root_changed` keeps its meaning for older clients.
 
-The server looks at a directory for at most two seconds, off the async threads. A network disk that hangs reads as `unreadable` instead of hanging the page that has to say so.
+The server looks at a directory for at most two seconds, off the async threads. A network disk that hangs reads as `unreadable` instead of hanging the page that has to say so. Its thread stays in the call until the disk answers, so each path has at most one look under way: callers share it, and once it is overdue they get `unreadable` at once. A dead disk therefore holds one thread, however often it is asked for.
 
 No member names a host path. `not_allowed` is only ever shown to a household that has the folder attached.
 

@@ -6,6 +6,7 @@ One group, one PR, in this order, commit scope `files`. Each task names the fail
 
 - [x] 1.1 The server says what is wrong with a mount, how many items it holds and what the last scan left out; prove with `tests/mount_loss.rs::an_admin_sees_what_a_scan_found_and_what_is_wrong`, `household_removed_from_allow_list_becomes_unavailable`, `tests/mount_scan.rs::a_full_scan_that_failed_is_reported`, and for denied access `tests/mounts.rs::member_cannot_see_mounts` and `an_admin_of_another_household_does_not_learn_that_a_mount_exists`. Run `make api-client`.
 - [x] 1.2 Asking for a scan brings a returned folder back at once; prove with `tests/mount_loss.rs::a_scan_asked_for_brings_a_returned_disk_back_at_once` and `tests/mount_scan.rs::rescan_of_an_unavailable_mount_is_conflict`.
+- [x] 1.2a A disk that hangs holds one thread, however often the page, a scan request or the recovery job looks at it; prove with `src/root_look.rs::ten_looks_at_a_hung_disk_start_one`.
 - [x] 1.3 The Mounts page attaches, explains, scans and detaches; prove with `web/test/mounts.test.ts`.
 - [x] 1.4 The page and its dialogs fit 360 px, and work in Hub's host; prove with `clients/packages/stube_module/web/e2e/files-mounts.test.ts`. Write the guide `docs/files-mounts.md`, with pictures from `guide-pictures.test.ts`.
 

@@ -39,6 +39,7 @@ use uuid::Uuid;
 use crate::config::FilesConfig;
 use crate::events::{self, Verb};
 use crate::names::Name;
+use crate::root_look::read_root;
 use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
 
 /// The module id, which every problem type and relation belongs to.
@@ -687,48 +688,6 @@ pub(crate) async fn revive(
     crate::scan::enqueue_scan(ctx, tx, id).await.map(Some)
 }
 
-/// What is at a mount's configured path now.
-struct Root {
-    /// Its `(device, inode)`, as the mount row stores them.
-    identity: (i64, i64),
-    empty: bool,
-}
-
-/// How long a disk may take to answer before it counts as unreadable: a hung network disk
-/// must not hang the page that says so.
-const ROOT_PATIENCE: Duration = Duration::from_secs(2);
-
-/// Looks at the directory `path`, off the async threads.
-async fn read_root(path: &FsPath) -> Result<Root, MountProblem> {
-    let path = path.to_owned();
-    let look = tokio::task::spawn_blocking(move || {
-        let metadata = std::fs::metadata(&path).map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => MountProblem::Missing,
-            _ => MountProblem::Unreadable,
-        })?;
-        if !metadata.is_dir() {
-            return Err(MountProblem::Missing);
-        }
-        let mut entries = std::fs::read_dir(&path).map_err(|_| MountProblem::Unreadable)?;
-        Ok(Root {
-            identity: stored_identity(identity_of(&metadata)),
-            empty: entries.next().is_none(),
-        })
-    });
-    match tokio::time::timeout(ROOT_PATIENCE, look).await {
-        Ok(Ok(root)) => root,
-        _ => Err(MountProblem::Unreadable),
-    }
-}
-
-/// `(device, inode)` as the mount row stores them.
-fn stored_identity((dev, ino): (u64, u64)) -> (i64, i64) {
-    (
-        i64::try_from(dev).unwrap_or(i64::MAX),
-        i64::try_from(ino).unwrap_or(i64::MAX),
-    )
-}
-
 /// The configuration keys the household attached.
 async fn attached_ids(tx: &mut HouseholdTx) -> Result<Vec<String>, Problem> {
     let ids: Vec<String> = sqlx::query_scalar(
@@ -820,7 +779,7 @@ async fn attach_in(
     }
     // The configured path is the only place the host tree is consulted, and only for the
     // root's identity; a missing disk still attaches, `unavailable`.
-    let identity = root_identity(mount);
+    let identity = read_root(&mount.path).await.ok().map(|root| root.identity);
     let state = if identity.is_some() {
         "scanning"
     } else {
@@ -887,27 +846,6 @@ async fn attached(
     events::mount(ctx, tx, events::MOUNT_CREATED, mount_id, folder_id, state).await
 }
 
-/// The root's `(device, inode)` as the configured path reports it, if it exists.
-fn root_identity(mount: &crate::config::MountConfig) -> Option<(u64, u64)> {
-    std::fs::metadata(&mount.path)
-        .ok()
-        .map(|metadata| identity_of(&metadata))
-}
-
-/// The `(device, inode)` of `metadata`.
-fn identity_of(metadata: &std::fs::Metadata) -> (u64, u64) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        (metadata.dev(), metadata.ino())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-        (0, 0)
-    }
-}
-
 /// What an attach writes: the mount folder's fields and the mount's.
 struct Attachment<'a> {
     parent: Uuid,
@@ -915,7 +853,7 @@ struct Attachment<'a> {
     config_id: &'a str,
     mount_id: Uuid,
     folder_id: Uuid,
-    identity: Option<(u64, u64)>,
+    identity: Option<(i64, i64)>,
     state: &'a str,
 }
 
@@ -967,8 +905,8 @@ async fn insert_node_and_mount(
     .bind(config_id)
     .bind(folder_id)
     .bind(state)
-    .bind(root_dev.map(|dev| i64::try_from(dev).unwrap_or(i64::MAX)))
-    .bind(root_ino.map(|ino| i64::try_from(ino).unwrap_or(i64::MAX)))
+    .bind(root_dev)
+    .bind(root_ino)
     .bind(principal.account_id().map(|account| account.uuid()))
     .execute(tx.conn())
     .await
@@ -1254,7 +1192,7 @@ pub(crate) async fn root_identity_of(
     let Some(spec) = config.external_mounts.get(&config_id) else {
         return Ok(None);
     };
-    Ok(root_identity(spec).map(stored_identity))
+    Ok(read_root(&spec.path).await.ok().map(|root| root.identity))
 }
 
 /// The mount folder's `parent` tuple and the mount's `folder` relation.
