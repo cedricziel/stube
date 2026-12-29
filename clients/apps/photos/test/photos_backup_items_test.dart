@@ -137,7 +137,7 @@ void main() {
       summarizeBackup(shown),
       const BackupSummary(BackupPillKind.failed, count: _failed),
     );
-    expect(await ledger.retryFailed('d'), _failed);
+    expect(await ledger.retryFailed('d', includeVideos: true), _failed);
     final after = await status();
     expect(after.failedCount, 0);
     expect(after.waitingCount, _waiting + _large + _failed);
@@ -195,6 +195,15 @@ void main() {
       expect(shown.sentCount, 1);
       // Waiting: live-waiting, live-half-sent's photo, raw, video.
       expect(shown.waitingCount, 4);
+
+      // "Retry 2 items" sends those two, and leaves a video alone that would not be sent.
+      expect(await ledger.retryFailed('d', includeVideos: false), 2);
+      Future<String> video(String id) async => (await ledger.asset(
+        AssetKey(deviceId: 'd', localId: id, resource: 'paired_video'),
+      ))!.status;
+      expect(await video('live-video-failed'), 'failed');
+      expect(await video('live-both-failed'), 'failed');
+      expect((await status(videos: false)).failedCount, 0);
     },
   );
 }
