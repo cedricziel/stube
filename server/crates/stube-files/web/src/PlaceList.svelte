@@ -34,6 +34,8 @@
     return true;
   }}
   rowHeight={56}
+  more={place.more}
+  onmore={place.onmore}
   {empty}
 >
   {#snippet row(entry: Entry)}

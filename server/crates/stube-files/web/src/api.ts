@@ -476,16 +476,14 @@ export interface TrashedNode extends FileNode {
   readonly purge_at: string;
 }
 
-export function listTrash(
+/** One page of a space's trash, what was trashed last first. */
+export function trashPage(
   api: ApiAccess,
   space: string,
+  cursor: string | null,
   signal: AbortSignal,
-): Promise<TrashedNode[]> {
-  return listAll<Paged<TrashedNode>>(
-    api,
-    `${BASE}/spaces/${pathId(space)}/trash`,
-    signal,
-  ).then(({ items }) => items);
+): Promise<Paged<TrashedNode>> {
+  return readPage(api, `${BASE}/spaces/${pathId(space)}/trash`, cursor, signal);
 }
 
 /** An ActivityStreams activity as the core's feed renders it. */
