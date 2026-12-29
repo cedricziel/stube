@@ -1,8 +1,38 @@
-import { describe, expect, it } from "vitest";
+import { type Profiler, Session } from "node:inspector";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type NoteLink, tagOf } from "../src/note-marks.ts";
 import { inLink, markdown, noteLinkOf, propertiesOf } from "../src/write/grammar.ts";
 import { posesAs } from "../src/write/live.ts";
 import cases from "./note-marks.json";
+
+const session = new Session();
+beforeAll(() => {
+  session.connect();
+  session.post("Profiler.enable");
+  session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: true });
+});
+afterAll(() => {
+  session.disconnect();
+});
+
+/** How often the parts of the parser, down to the body of each loop, ran since the last time. */
+function ran(): number {
+  let scripts: Profiler.ScriptCoverage[] = [];
+  session.post("Profiler.takePreciseCoverage", (error, { result }) => {
+    if (error) throw error;
+    scripts = result;
+  });
+  return scripts
+    .filter(({ url }) => /@lezer\/markdown|write\/grammar/.test(url))
+    .flatMap(({ functions }) => functions.flatMap(({ ranges }) => ranges))
+    .reduce((sum, { count }) => sum + count, 0);
+}
+
+function steps(text: string): number {
+  ran();
+  markdown.parser.parse(text);
+  return ran();
+}
 
 describe("Markdown while writing", () => {
   for (const { about, source, links, tags } of cases)
@@ -23,19 +53,16 @@ describe("Markdown while writing", () => {
       expect(found).toEqual({ links, tags });
     });
 
-  it("a_hostile_paragraph_does_not_hold_the_page_up", () => {
-    const many = 1 << 18;
-    for (const piece of ["*_", "a**b ", "[", "[a](", "![[", "<", "`a ", "~~a ", "| ", "> ", "[a]: b\n", "a@"]) {
-      const parse = markdown.parser.startParse(piece.repeat(many / piece.length));
-      let longest = 0;
-      for (let done = null; !done;) {
-        const from = performance.now();
-        done = parse.advance();
-        longest = Math.max(longest, performance.now() - from);
-      }
-      expect(longest, piece).toBeLessThan(1000);
-    }
-  });
+  // Counts what the parser does instead of asking for a time, which depends on the computer. For a text
+  // 8 times as long it is about 8 times as much, or about 64 times when each sign looks at all others.
+  it.each(["*_", "a**b ", "[", "[a](", "![[", "<", "`a ", "~~a ", "| ", "> ", "[a]: b\n", "a@"])(
+    "a_hostile_paragraph_does_not_hold_the_page_up: %j",
+    (piece) => {
+      const short = steps(piece.repeat((1 << 12) / piece.length));
+      const long = steps(piece.repeat((1 << 15) / piece.length));
+      expect(long / short).toBeLessThan(12);
+    },
+  );
 
   it("a_link_poses_when_its_words_are_another_address", () => {
     const same = ["our house", "example.org", "https://www.example.org/way?x=1", "EXAMPLE.org:443", "at 10.30"];
