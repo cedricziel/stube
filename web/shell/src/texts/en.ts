@@ -15,6 +15,14 @@ export const en = {
   },
   systemApps: { search: "Search", settings: "Settings", admin: "Admin" },
   home: {
+    recent: "Pick up where you left off",
+    changed: (age: string) => `Changed ${age}`,
+    age: {
+      now: "just now",
+      minutes: (n: number) => `${String(n)} min ago`,
+      hours: (n: number) => `${String(n)} h ago`,
+      days: (n: number) => `${String(n)} ${n === 1 ? "day" : "days"} ago`,
+    },
     morning: {
       named: (name: string) => `Good morning, ${name}`,
       plain: "Good morning",
