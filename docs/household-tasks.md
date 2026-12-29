@@ -37,6 +37,10 @@ These steps are for the web. For Stube Hub, see [Use Tasks in Stube Hub](#use-ta
 
 Undo is offered until your next change. The server keeps deleted tasks for 30 days, and the Tasks API and MCP tools can restore them by their deletion ID. Undoing a task from a list you have since deleted brings the list back too.
 
+## Use the menu of a task or a list
+
+On the web, right-click a task or a list to open its actions. On a touch screen, press and hold it. With a keyboard, move to it and press Shift+F10 or the menu key. **Escape** closes the menu.
+
 ## Find a task
 
 Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results, and deleted tasks do not appear.
