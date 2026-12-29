@@ -127,7 +127,7 @@
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const selected = $derived(options[active]);
 
-  const client = createApiClient<paths>(shell.api);
+  const client = $derived(createApiClient<paths>(shell.api));
   const fresh = () => new Details(shell.api, shell.locale, new SvelteMap());
   let details = $state.raw(fresh());
   /** The pictures that did not load; their rows show the app's icon instead. */
