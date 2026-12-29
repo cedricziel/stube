@@ -1,0 +1,61 @@
+<!-- Generated from docs/compatibility.yaml with npm run compatibility in website. -->
+
+# Compatibility
+
+Check your app or explore the [roadmap](roadmap.md).
+
+## Apps and devices
+
+**U** means unverified. **Fixture** marks a request replay in a server test. **—** means outside this workflow. DAV delta sync uses RFC 6578.
+
+| App | Workflow | Discover | Sign in | Read | Write | Delta sync | Conflicts | Revoke | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Apple Calendar | CalDAV events | U | U | U | U | U | U | U | — |
+| Apple Contacts | CardDAV, vCard 3.0 | U | U | U | U | U | U | U | — |
+| Apple Reminders | CalDAV VTODO | U | U | U | U | U | U | U | — |
+| Thunderbird | CalDAV events | U | U | U | U | U | U | U | — |
+| Thunderbird | CardDAV contacts | U | U | U | U | U | U | U | — |
+| Thunderbird | CalDAV VTODO | U | U | U | U | U | U | U | — |
+| DAVx⁵ on Android | CalDAV events | U | U | U | U | U | U | U | — |
+| DAVx⁵ on Android | CardDAV contacts | U | U | U | U | U | U | U | — |
+| DAVx⁵ + Tasks.org | CalDAV VTODO | U | U | U | U | U | U | U | — |
+| Stube Calendar | Public HTTPS ICS feed | — | — | U | — | — | — | — | — |
+| Gmail / Google Calendar | iTIP over iMIP, invite and RSVP | — | — | U | U | — | — | — | — |
+| Outlook | iTIP over iMIP, invite and RSVP | — | — | U | U | — | — | — | — |
+| Finder | WebDAV files | U | U | U | Fixture | U | U | U | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube-files/tests/locks.rs#L418) |
+| Windows Explorer | WebDAV files | U | U | U | Fixture | U | U | U | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube-files/tests/locks.rs#L431) |
+| GNOME Files / GVfs | WebDAV files | U | U | U | Fixture | U | U | U | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube-files/tests/locks.rs#L446) |
+| KDE Dolphin | WebDAV files | U | U | U | U | U | U | U | — |
+| rclone | WebDAV files | — | U | U | Fixture | U | U | U | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube-files/tests/locks.rs#L455) |
+| Cyberduck | WebDAV files | U | U | U | U | U | U | U | — |
+| Finder | SMB 3.x folder mount | U | U | U | U | — | U | U | — |
+| Windows Explorer | SMB 3.x folder mount | U | U | U | U | — | U | U | — |
+| Collabora Online | WOPI spreadsheet editing | U | U | U | U | — | U | U | — |
+| LibreOffice Calc | Local ODS round trip | — | — | U | U | — | — | — | — |
+| Amperfy | OpenSubsonic playback | — | U | U | — | — | — | U | — |
+| Stube TV on Apple TV | OAuth device grant | — | U | — | — | — | — | U | — |
+| digiKam | Read exported XMP, IPTC and EXIF | — | — | U | — | — | — | — | — |
+| Stube Hub on iPhone | DNS-SD and mDNS to HTTPS sign-in | U | U | — | — | — | — | U | — |
+
+## Standards and integrations
+
+Implemented covers only the operation listed. Planned work is tracked in [issue #2635](https://github.com/cedricziel/stube/issues/2635).
+
+| Protocol or format | Operation | Status | Evidence |
+| --- | --- | --- | --- |
+| WebDAV (RFC 4918) | Read, write and lock files | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube-files/tests/locks.rs) |
+| CalDAV (RFC 4791) | Calendar events | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/calendar.rs) |
+| CardDAV (RFC 6352) | Address books with vCard 3.0 | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/contacts.rs) |
+| iCalendar (RFC 5545) | Import events from ICS files | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/calendar_import.rs) |
+| XMP | Photo metadata sidecars | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/photos_sidecar_writers.rs) |
+| CalDAV VTODO (RFC 5545) | Task lists | Planned | — |
+| iCalendar subscriptions | Refresh a remote ICS feed | Planned | — |
+| WebDAV Sync (RFC 6578) | Fetch only changed entries | Planned | — |
+| iTIP and iMIP (RFC 5546 and 6047) | Email invitations and replies | Planned | — |
+| CalDAV Scheduling (RFC 6638) | Invitations and availability | Planned | — |
+| OpenSubsonic | Music playback | Planned | — |
+| OAuth device grant (RFC 8628) | Approve TV sign-in by phone | Planned | — |
+| SMB 3.x | Mount a network folder | Planned | — |
+| WOPI | Save edits from an office suite | Planned | — |
+| XMP, IPTC and EXIF | Preserve metadata on photo export | Planned | — |
+| DNS-SD and mDNS (RFC 6763 and 6762) | Find a server on the home network | Planned | — |

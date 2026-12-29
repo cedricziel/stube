@@ -1,3 +1,9 @@
+---
+title: Roadmap
+slug: roadmap
+description: See what households can try today, what still needs testing and what comes next.
+---
+
 # A home cloud a family can switch to
 
 Start with households using Nextcloud for files and photos. After a month, would both the person running the server and another household member choose to keep using Stube?
@@ -35,6 +41,12 @@ A screen that sends someone to a terminal, an external editor or a separate brow
 Merge small steps independently. A completed server change, an older closed issue or a documented exception alone cannot establish four-surface coverage. Keep the work open until each path has evidence. Physical device checks and the household trial still require real participants and devices.
 
 P2 group collaboration follows evidence of household demand. Keep the original service intact during the trial.
+
+## Keep using the apps your family knows
+
+Check the [compatibility matrix](compatibility.md) before switching. It separates the operations Stube implements from what someone has verified in a particular app. A server test can replay a file save even while the check on a real laptop remains open.
+
+[Track interoperability in #2635](https://github.com/cedricziel/stube/issues/2635) alongside the priorities above. Start with completing a shared task from another app, following a school calendar and syncing only changed entries. Next come invitations, music players, TV sign-in, network folders, office editing, portable photo metadata and finding Stube on the home network. These plans leave the household trial requirements in place.
 
 ## How to decide
 
