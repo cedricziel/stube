@@ -233,6 +233,7 @@ Renaming a note in Notes SHALL change the links to it in the notes of the notebo
 
 - **WHEN** an app without a standing approval calls `files_rename_note`
 - **THEN** the person is asked first, and nothing changes until they agree
+- **AND** the question says whether the links to the note change too or stop working
 
 #### Scenario: Denied
 

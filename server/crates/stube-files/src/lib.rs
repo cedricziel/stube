@@ -339,6 +339,21 @@ impl Module for Files {
         })
     }
 
+    fn call_target<'a>(
+        &'a self,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let module = self.context.get()?;
+            match action {
+                "rename_note" => Some(note_rename::target(module, ctx.principal(), args).await),
+                _ => None,
+            }
+        })
+    }
+
     fn call_tool<'a>(
         &'a self,
         ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,

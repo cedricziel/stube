@@ -35,6 +35,7 @@ use crate::note_index::{self, Stored};
 use crate::note_links::{Target, place, resolve, sources, targets, viewable};
 use crate::note_marks::{self, Link};
 use crate::notebooks::{answer, member};
+use crate::resolvers::by_others;
 use crate::scan::problem_response;
 use crate::tree::{Chain, Kind, OnConflict, global_id};
 
@@ -562,7 +563,7 @@ pub(crate) fn spec() -> RouteSpec {
 pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "rename_note",
-        "Rename note and links to it",
+        "Rename note",
         "Renames a note and the [[links]] to it in the notes of its notebook that you may edit. dry_run only counts those notes. When too_many_links is true, the rename is refused: ask the person whether to rename only the note, with change_links false. Links to the old name then stop working. When links_checked is false, no links were changed: tell the person.",
     )
     .input_schema(json!({"type":"object","required":["id","name"],"additionalProperties":false,
@@ -577,6 +578,36 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("POST", PATH)
     .build()
+}
+
+/// What the person is asked to agree to: which of the two renames, then the note's name
+/// when the caller may view it.
+pub(crate) async fn target(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> String {
+    let what = if args["change_links"] == false {
+        "Only this note, links to it stop working"
+    } else {
+        "This note and the links to it in other notes"
+    };
+    match called(ctx, principal, &args["id"]).await {
+        Ok((name, true)) => format!("{what} (added or changed by someone else): {name}"),
+        Ok((name, false)) => format!("{what}: {name}"),
+        Err(_) => what.to_owned(),
+    }
+}
+
+/// The name of the note `id`, and whether somebody else added or last changed it.
+async fn called(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: &Value,
+) -> Result<(String, bool), Problem> {
+    let id = crate::nodes::node_id(id.as_str().unwrap_or_default())?;
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let note = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+    let others = by_others(&mut tx, &scope, &[id]).await?;
+    tx.commit().await?;
+    Ok((note.name, others.contains(&id)))
 }
 
 pub(crate) async fn call(
