@@ -2,7 +2,7 @@ import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { club, Fake, occurrence, own, place } from "./fake.ts";
+import { action, club, Fake, occurrence, own, place } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -355,4 +355,49 @@ test.each([360, 860])("Week fits %s pixels", async (width) => {
     expect(await axeViolations(view.container)).toEqual([]);
   }
   delete document.documentElement.dataset["scheme"];
+});
+
+test("the hours start high in a narrow window", async () => {
+  await page.viewport(360, 740);
+  const fake = busy();
+  fake.last = "day";
+  const view = fake.open();
+  const hours = await view.findByRole("region", { name: "Hours" });
+  const button = (name: string) => view.queryByRole("button", { name });
+  await waitFor(() => {
+    expect(button("Import")).toBeNull();
+  });
+  expect(button("Refresh")).toBeNull();
+  const top = (element: HTMLElement | null) =>
+    Math.round(element?.getBoundingClientRect().top ?? -1);
+  expect(top(button("New event"))).toBe(top(button("Today")));
+  expect(top(hours)).toBeLessThan(230);
+  expect(await axeViolations(view.container)).toEqual([]);
+
+  // Both are in the menu, for the keyboard too.
+  const menu = view.getByRole("button", { name: "More actions" });
+  menu.focus();
+  await fireEvent.keyDown(menu, { key: "ArrowDown" });
+  const [first, second] = await view.findAllByRole("menuitem");
+  expect(first?.textContent.trim()).toBe("Import");
+  expect(second?.textContent.trim()).toBe("Refresh");
+  const asked = fake.asked.length;
+  if (second) await fireEvent.click(second);
+  await waitFor(() => {
+    expect(fake.asked.length).toBeGreaterThan(asked);
+  });
+  // Back from the import, the focus is where it was opened.
+  await action(view, "Import");
+  await fireEvent.click(await view.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => {
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "More actions",
+    );
+  });
+
+  // When nothing can be shown, only the way to try again is left.
+  fake.denied = 403;
+  await action(view, "Refresh");
+  await view.findByRole("button", { name: "Refresh" });
+  expect(button("More actions")).toBeNull();
 });

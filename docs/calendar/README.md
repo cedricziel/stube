@@ -132,7 +132,8 @@ with Home and End. Page Up and Page Down move by a month in **Month** and by a w
 week views. In a week, Enter opens the day.
 
 Times use the device's time zone. The first day of the week and the names follow your
-language. **Refresh** loads the events again with current access. A note above them
+language. **Refresh** and **Import** are in **More actions**, the button with three
+dots, when the window is narrow. **Refresh** loads the events again with current access. A note above them
 says when events are missing because they need too much work. An event that repeats too
 often to work out appears once, marked **Repeats too often to show**. Personal calendars
 on your device stay separate.

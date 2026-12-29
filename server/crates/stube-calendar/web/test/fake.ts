@@ -66,6 +66,22 @@ export async function newEvent(view: ReturnType<Fake["open"]>) {
   return view.findByRole("form", { name: "New event" });
 }
 
+/** Chooses Import or Refresh, which are in the menu when the window is narrow. */
+export async function action(
+  view: ReturnType<Fake["open"]>,
+  name: "Import" | "Refresh",
+) {
+  const button = await waitFor(() => {
+    const found =
+      view.queryByRole("button", { name }) ??
+      view.queryByRole("menuitem", { name, hidden: true });
+    if (!found || (found as HTMLButtonElement).disabled || found.ariaDisabled === "true")
+      throw new Error("Still loading");
+    return found;
+  });
+  await fireEvent.click(button);
+}
+
 /** The calendars behind a page. */
 export class Fake {
   days: Occurrence[] = [];

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { page } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { club, Fake, occurrence, own, place } from "./fake.ts";
+import { action, club, Fake, occurrence, own, place } from "./fake.ts";
 
 afterEach(async () => {
   cleanup();
@@ -126,7 +126,7 @@ test("a guest has no deleted calendars, and nobody deletes the two", async () =>
   const { fake, view, press } = await open(0);
   expect(view.queryByRole("button", { name: "More for Private" })).toBeNull();
   fake.calendars = [place(own, "private", "Private", "teal")];
-  await press("Refresh");
+  await action(view, "Refresh");
   await waitFor(() => {
     expect(view.queryByRole("checkbox", { name: "Club" })).toBeNull();
   });

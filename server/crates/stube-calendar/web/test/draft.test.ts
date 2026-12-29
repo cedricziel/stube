@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Fields } from "../src/form.ts";
-import { calendar, Fake, id, occurrence, newEvent } from "./fake.ts";
+import { action, calendar, Fake, id, occurrence, newEvent } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({
@@ -267,7 +267,7 @@ test("a title-only change keeps the chosen day", async () => {
     start: { date: "2027-03-16" },
     end: { date: "2027-03-20" },
   };
-  await press("Refresh");
+  await action(view, "Refresh");
   await fireEvent.click(await view.findByRole("button", { name: "Trip" }));
   await view.findByRole("form");
   await type("Title", "Long trip");
@@ -415,7 +415,7 @@ test.each(["W. Europe Standard Time", "Mein Berlin"])(
       start: at("19:30"),
       end: at("21:00"),
     };
-    await press("Refresh");
+    await action(view, "Refresh");
     await fireEvent.click(await view.findByRole("button", { name: "Call" }));
     await view.findByRole("form");
     await type("Starts on", "2027-03-18");

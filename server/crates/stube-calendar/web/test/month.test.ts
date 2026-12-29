@@ -3,7 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import { addMonths, byDay, weekend, weeks, weekStart } from "../src/month.ts";
-import { Fake, occurrence } from "./fake.ts";
+import { action, Fake, occurrence } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -91,13 +91,13 @@ test("clears the month on denial", async () => {
   const view = fake.open();
   await view.findByText("Zahnärztin", { selector: "button" });
   fake.denied = 403;
-  await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+  await action(view, "Refresh");
   await view.findByText("Access revoked");
   expect(view.queryByText("Zahnärztin")).toBeNull();
   expect(view.queryByRole("grid")).toBeNull();
   expect(view.queryByRole("button", { name: "New event" })).toBeNull();
   fake.denied = 0;
-  await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+  await action(view, "Refresh");
   await view.findByText("Zahnärztin", { selector: "button" });
 });
 

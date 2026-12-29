@@ -59,6 +59,9 @@
   let selected = $state(todayIn(deviceZone()));
   // svelte-ignore state_referenced_locally
   let view = $state<View>(lastView(ctx.session) ?? "week");
+  let width = $state(0);
+  /** No room for a line of buttons. Its scrollbar does not count, or it could flicker. */
+  const narrow = $derived(width > 0 && width < 560);
   /** The days that are shown. */
   const days = $derived(
     view === "day"
@@ -373,7 +376,9 @@
         ) ??
         root?.querySelector<HTMLElement>('[role="region"]'))
       : root?.querySelector<HTMLElement>(
-          importing ? "[data-import] button" : "[data-new] button",
+          importing
+            ? "[data-import] button, [data-more] button"
+            : "[data-new] button",
         );
     target?.focus();
   }
@@ -416,7 +421,7 @@
     }
     ctx.signal.addEventListener("abort", end);
     // The first time. In a narrow window a week has no room for titles.
-    if (!lastView(ctx.session) && (root?.clientWidth ?? 0) < 560) view = "day";
+    if (!lastView(ctx.session) && (root?.offsetWidth ?? 0) < 560) view = "day";
     // A form that was open before a reload is empty now.
     if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
     const offRoute = ctx.onRouteChange(({ path }) => {
@@ -450,7 +455,71 @@
     open={pick}
   />
 {/snippet}
-<section bind:this={root} aria-label="Calendar">
+{#snippet add()}
+  <span data-new>
+    <Button
+      variant="primary"
+      disabled={!places}
+      onclick={() => {
+        openForm({});
+      }}
+    >
+      New event
+    </Button>
+  </span>
+{/snippet}
+
+{#snippet more()}
+  <span data-more>
+    <MenuButton
+      label="More actions"
+      icon="more"
+      items={[
+        ...(narrow
+          ? [
+              {
+                id: "import",
+                label: "Import",
+                disabled: !places,
+                onselect: () => {
+                  openForm({ importing: true });
+                },
+              },
+              {
+                id: "refresh",
+                label: "Refresh",
+                onselect: () => void refresh(),
+              },
+            ]
+          : []),
+        {
+          id: "connect",
+          label: "Connect a phone",
+          onselect: connectPhone,
+        },
+        ...(places ?? [])
+          .filter(({ kind }) => kind !== "added")
+          .map((place) => ({
+            id: place.id,
+            label: `Save ${place.name} as a file`,
+            disabled: saving,
+            onselect: () => void saveFile(place),
+          })),
+        ...(member
+          ? [
+              {
+                id: "deleted",
+                label: "Deleted calendars",
+                onselect: () => (restoring = true),
+              },
+            ]
+          : []),
+      ]}
+    />
+  </span>
+{/snippet}
+
+<section bind:this={root} bind:offsetWidth={width} aria-label="Calendar">
   {#if form?.importing}
     <Import
       {ctx}
@@ -470,8 +539,9 @@
         void closed(result, about)}
     />
   {:else}
-    <header>
+    <header class:narrow>
       <h2 aria-live="polite">{name}</h2>
+      {#if narrow && !problem}{@render more()}{/if}
       <div class="actions">
         <IconButton
           icon="chevron-left"
@@ -495,6 +565,7 @@
             choose(step(1));
           }}
         />
+        {#if narrow && !problem}{@render add()}{/if}
       </div>
       <div class="actions">
         {#if !problem}
@@ -505,59 +576,26 @@
             value={view}
             onchange={show}
           />
-          <span data-import>
-            <Button
-              variant="quiet"
-              disabled={!places}
-              onclick={() => {
-                openForm({ importing: true });
-              }}
-            >
-              Import
-            </Button>
-          </span>
+          {#if !narrow}
+            <span data-import>
+              <Button
+                variant="quiet"
+                disabled={!places}
+                onclick={() => {
+                  openForm({ importing: true });
+                }}
+              >
+                Import
+              </Button>
+            </span>
+          {/if}
         {/if}
-        <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
-        {#if !problem}
-          <MenuButton
-            label="More actions"
-            icon="more"
-            items={[
-              {
-                id: "connect",
-                label: "Connect a phone",
-                onselect: connectPhone,
-              },
-              ...(places ?? [])
-                .filter(({ kind }) => kind !== "added")
-                .map((place) => ({
-                  id: place.id,
-                  label: `Save ${place.name} as a file`,
-                  disabled: saving,
-                  onselect: () => void saveFile(place),
-                })),
-              ...(member
-                ? [
-                    {
-                      id: "deleted",
-                      label: "Deleted calendars",
-                      onselect: () => (restoring = true),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-          <span data-new>
-            <Button
-              variant="primary"
-              disabled={!places}
-              onclick={() => {
-                openForm({});
-              }}
-            >
-              New event
-            </Button>
-          </span>
+        {#if !narrow || problem}
+          <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
+        {/if}
+        {#if !narrow && !problem}
+          {@render more()}
+          {@render add()}
         {/if}
       </div>
     </header>
@@ -804,9 +842,14 @@
       align-items: start;
     }
   }
-  @container calendar (inline-size < 560px) {
-    header {
-      justify-content: space-between;
-    }
+  /* The hours start high: the title shares its line with the menu. */
+  .narrow h2 {
+    flex-basis: 0;
+  }
+  .narrow > .actions {
+    flex-basis: 100%;
+  }
+  .narrow [data-new] {
+    margin-inline-start: auto;
   }
 </style>
