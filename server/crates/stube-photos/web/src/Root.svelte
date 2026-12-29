@@ -55,6 +55,7 @@
     fetchBucketContents,
     fetchBuckets,
     monthLabel,
+    monthShort,
     tileId,
     type TimelineAsset,
     type TimelineBucket,
@@ -1883,14 +1884,19 @@
       {/each}
     </div>
     {#if compact}
+      {@const [shortMonth, year] = monthShort(activeBucket?.key ?? "2000-01")}
       <div class="rail">
-        {@render scrubber()}
-        <span
-          class="bubble"
-          class:shown={bubble}
-          aria-hidden="true"
-          style:top="calc(var(--touch-target) / 2 + (100% - var(--touch-target)) * {activeIndex / Math.max(1, buckets.length - 1)})"
-        >{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+        <!-- The slider already says the month to a screen reader. -->
+        <span class="rail-month" aria-hidden="true"><span>{shortMonth}</span><span>{year}</span></span>
+        <div class="track">
+          {@render scrubber()}
+          <span
+            class="bubble"
+            class:shown={bubble}
+            aria-hidden="true"
+            style:top="calc(var(--touch-target) / 2 + (100% - var(--touch-target)) * {activeIndex / Math.max(1, buckets.length - 1)})"
+          >{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+        </div>
       </div>
     {/if}
     </div>
@@ -2072,12 +2078,28 @@
   /* On a phone the scrubber is a strip beside the grid, so the grid's own width leaves it out. */
   /* The column is slim; the slider stays a touch wide, reaching into the grid's own padding. */
   .rail {
-    position: relative;
     display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
     flex: none;
     inline-size: var(--space-8);
     padding-block: var(--space-2);
     box-sizing: border-box;
+  }
+  .rail-month {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+    white-space: nowrap;
+  }
+  .track {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-block-size: 0;
   }
   .rail input {
     position: relative;
@@ -2255,5 +2277,12 @@
     .timeline {
       padding-inline: var(--space-3);
     }
+  }
+  /* Beside the month strip, which is what one scrolls by, a scrollbar and its gutter would only widen
+     the right margin, and the strip holds that margin already. */
+  .timeline:has(+ .rail) {
+    padding-inline-end: 0;
+    scrollbar-gutter: auto;
+    scrollbar-width: none;
   }
 </style>

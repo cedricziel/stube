@@ -212,6 +212,36 @@ describe("Photos phone grid in a real browser", () => {
       });
     }
 
+    it("the_strip_names_the_month_on_screen", async () => {
+      await openMonths(390);
+      const label = rail()?.querySelector<HTMLElement>(".rail-month");
+      if (!label) throw new Error("expected the month on the strip");
+
+      expect([...label.children].map((part) => part.textContent)).toEqual(["Dec", "’30"]);
+      const box = label.getBoundingClientRect();
+      expect(box.left).toBeGreaterThanOrEqual(390 - 32);
+      expect(box.bottom).toBeLessThanOrEqual(slider().getBoundingClientRect().top + 0.5);
+      // Clear of the window's edge, not merely inside it.
+      for (const part of label.children) {
+        const words = part.getBoundingClientRect();
+        expect(words.right).toBeLessThanOrEqual(390 - 3);
+        expect(words.left).toBeGreaterThanOrEqual(390 - 32);
+      }
+    });
+
+    it("the_grid_has_the_same_margin_on_both_sides_of_a_phone", async () => {
+      await openMonths(390);
+      const grid = document.querySelector<HTMLElement>(".timeline");
+      const canvas = document.querySelector(".tile-canvas")?.getBoundingClientRect();
+      if (!grid || !canvas) throw new Error("expected the grid");
+
+      // The strip is what scrolls, so the grid gives no width away to a second scrollbar.
+      expect(grid.offsetWidth - grid.clientWidth).toBe(0);
+      // The strip's line stands 12 px off the window's edge, and as far off the photos.
+      expect(Math.round(canvas.left)).toBe(12);
+      expect(Math.round(canvas.right)).toBe(Math.round(rail()?.getBoundingClientRect().left ?? 0));
+    });
+
     it("scrubber_thumb_meets_touch_target_at_390", async () => {
       await openMonths(390, 60);
       const box = slider().getBoundingClientRect();

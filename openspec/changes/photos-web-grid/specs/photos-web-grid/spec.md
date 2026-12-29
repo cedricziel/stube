@@ -71,7 +71,7 @@ The menu SHALL offer only the actions that exist there and that the person may d
 
 ### Requirement: A slim month strip
 
-On a phone the month strip SHALL take less of the width than a touch target, and its slider SHALL stay a touch target wide without covering an item.
+On a phone the month strip SHALL take less of the width than a touch target, and its slider SHALL stay a touch target wide without covering an item. The strip SHALL name the month on screen at its top, in a short form. The photos SHALL stand as far from the strip's line as from the other edge of the window, with no scrollbar of their own beside the strip.
 
 #### Scenario: At 390 px
 

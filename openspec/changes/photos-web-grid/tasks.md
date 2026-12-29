@@ -12,6 +12,7 @@
 - [x] 2.1 Menu at a point; prove with `web/packages/ui/test/browser/menu-at.test.ts`.
 - [x] 2.2 The menu of an item; prove with `tests/browser/item-menu.browser.test.ts`.
 - [x] 2.3 A slim month strip; prove with `tests/browser/phone.browser.test.ts` (`scrubber_rail_is_slim_while_its_touch_target_covers_no_tile`).
+- [x] 2.5 Name the month on the strip and keep the margins even; prove with `tests/browser/phone.browser.test.ts` (`the_strip_names_the_month_on_screen`, `the_grid_has_the_same_margin_on_both_sides_of_a_phone`).
 - [ ] 2.4 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
 
 ## 3. The selection bar (scope `photos`)
