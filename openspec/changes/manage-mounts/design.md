@@ -14,7 +14,7 @@ Who sees the files follows from the place. The attach dialog therefore starts wi
 
 | Member | Meaning |
 | --- | --- |
-| `problem` | `not_allowed`, `missing`, `unreadable`, `empty`, `replaced`, `scan_failed` or null |
+| `problem` | `not_allowed`, `server_folder` (the folder overlaps one of the server's own), `missing`, `unreadable`, `empty`, `replaced`, `scan_failed` or null |
 | `entries` | the indexed files and folders, so a running scan shows progress |
 | `last_scan` | the counts of the last finished full scan, with what it left out |
 
@@ -87,6 +87,7 @@ A mount must not equal, contain or lie in a folder the server keeps its own data
 - **Files that hold a secret of the server** are the ones a `STUBE_<KEY>_FILE` variable names, such as the database address. The list comes from the code that reads them at start, so a new secret is covered without a change here.
 - For a file, only a folder that contains it overlaps. Refusing everything beside `/srv/stube.toml` would take away folders that hold nothing of the server.
 - Known limit: a network share mounted twice over two connections looks like two filesystems.
+- Known limit: a file that the database address itself names, such as `sslkey=`, is read by the database driver and is not on the list.
 
 The cross-cutting concern is privacy: a module that offers folders of the server's disks must not offer the server's own, whoever wrote the module. Files uses it first. The addition is a minor version of the module contract (1.33). In WIT it takes a `wasi:filesystem` descriptor.
 

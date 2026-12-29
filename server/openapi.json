@@ -529,6 +529,10 @@
             "description": "The configuration key.",
             "type": "string"
           },
+          "overlaps_server_folders": {
+            "description": "Whether the folder overlaps one the server keeps its own data in, so that it is\nnever opened and stays unavailable for every household.",
+            "type": "boolean"
+          },
           "path": {
             "description": "The configured host path; only instance admins see it.",
             "type": "string"
@@ -549,7 +553,8 @@
           "configured_households",
           "admin_households",
           "effective_households",
-          "state_at_startup"
+          "state_at_startup",
+          "overlaps_server_folders"
         ],
         "type": "object"
       },
@@ -4637,6 +4642,7 @@
           "unreadable",
           "empty",
           "replaced",
+          "server_folder",
           "scan_failed"
         ],
         "type": "string"

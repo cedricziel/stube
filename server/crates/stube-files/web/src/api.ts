@@ -184,6 +184,7 @@ export interface Mount {
   /** What keeps the mount from working; null while nothing does. */
   readonly problem:
     | "not_allowed"
+    | "server_folder"
     | "missing"
     | "unreadable"
     | "empty"

@@ -487,6 +487,7 @@ class AdminMount {
     required this.configuredHouseholds,
     required this.effectiveHouseholds,
     required this.id,
+    required this.overlapsServerFolders,
     required this.path,
     required this.readOnly,
     required this.stateAtStartup,
@@ -503,6 +504,7 @@ class AdminMount {
         .map((item) => item as String)
         .toList(),
     id: json['id'] as String,
+    overlapsServerFolders: json['overlaps_server_folders'] as bool,
     path: json['path'] as String,
     readOnly: json['read_only'] as bool,
     stateAtStartup: json['state_at_startup'] as String,
@@ -512,6 +514,7 @@ class AdminMount {
   final List<String> configuredHouseholds;
   final List<String> effectiveHouseholds;
   final String id;
+  final bool overlapsServerFolders;
   final String path;
   final bool readOnly;
   final String stateAtStartup;
@@ -520,6 +523,7 @@ class AdminMount {
     'configured_households': configuredHouseholds.map((item) => item).toList(),
     'effective_households': effectiveHouseholds.map((item) => item).toList(),
     'id': id,
+    'overlaps_server_folders': overlapsServerFolders,
     'path': path,
     'read_only': readOnly,
     'state_at_startup': stateAtStartup,
@@ -4638,6 +4642,7 @@ enum MountProblem {
   unreadable('unreadable'),
   empty('empty'),
   replaced('replaced'),
+  serverFolder('server_folder'),
   scanFailed('scan_failed');
 
   const MountProblem(this.wire);

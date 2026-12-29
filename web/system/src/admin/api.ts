@@ -159,4 +159,6 @@ export interface AdminMount {
   readonly configured_households: readonly string[];
   readonly admin_households: readonly string[];
   readonly state_at_startup: "present" | "missing";
+  /** The folder overlaps one that Stube keeps its own data in, so it is never opened. */
+  readonly overlaps_server_folders: boolean;
 }

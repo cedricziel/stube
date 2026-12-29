@@ -415,6 +415,24 @@ async fn effective_households_are_unique() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_server_admin_sees_which_folder_overlaps_the_servers_own() {
+    let world = World::new(&["*"]).await;
+    assert_eq!(world.media().await["overlaps_server_folders"], false);
+
+    std::fs::create_dir(world.path.join(common::SERVER_FOLDER)).unwrap();
+
+    assert_eq!(world.media().await["overlaps_server_folders"], true);
+    let (_, body) = world.admin_mounts().await;
+    let gone = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "gone")
+        .unwrap();
+    assert_eq!(gone["overlaps_server_folders"], false, "a missing folder");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn state_at_startup_keeps_what_startup_saw() {
     let world = World::new(&[]).await;
     assert_eq!(world.media().await["state_at_startup"], "present");

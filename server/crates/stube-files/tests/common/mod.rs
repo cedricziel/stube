@@ -239,6 +239,24 @@ pub fn context_with_section(
     )
 }
 
+/// [`context_with_section`] with the instance settings `instance`.
+#[must_use]
+pub fn context_with_instance_settings(
+    db: &Db,
+    section: serde_json::Value,
+    instance: Arc<dyn stube_sdk::InstanceSettings>,
+) -> ModuleCtx {
+    build_context(
+        db,
+        Arc::new(FakeBlobs::default()),
+        section,
+        Arc::new(FixedSettings::default()),
+        Arc::new(FakeJobs::default()),
+        Arc::new(FakeThumbnails::default()),
+        instance,
+    )
+}
+
 /// [`context_with_section`] with the settings and jobs services a job reads.
 #[must_use]
 pub fn context_with_services(
@@ -255,6 +273,7 @@ pub fn context_with_services(
         settings,
         jobs,
         Arc::new(FakeThumbnails::default()),
+        Arc::new(MemoryInstanceSettings::default()),
     )
 }
 
@@ -272,6 +291,7 @@ pub fn context_with_thumbnails(
         Arc::new(FixedSettings::default()),
         Arc::new(FakeJobs::default()),
         thumbnails,
+        Arc::new(MemoryInstanceSettings::default()),
     )
 }
 
@@ -282,6 +302,7 @@ fn build_context(
     settings: Arc<dyn Settings>,
     jobs: Arc<dyn Jobs>,
     thumbnails: Arc<dyn Thumbnails>,
+    instance: Arc<dyn stube_sdk::InstanceSettings>,
 ) -> ModuleCtx {
     let events = Arc::new(RecordedEvents::default());
     let manifest: Manifest = stube_files::Files::default().manifest();
@@ -320,7 +341,8 @@ fn build_context(
         sealer(),
         Arc::new(AuthzEpoch::new(authz)),
     )))
-    .instance_settings(Arc::new(MemoryInstanceSettings::default()))
+    .instance_settings(instance)
+    .server_folders(Arc::new(ServerFolder))
     .sealer(Arc::new(PlainSealer))
     .household_modules(Arc::new(AllModules))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
@@ -377,6 +399,7 @@ pub fn context_with_recorders(
         Arc::new(AuthzEpoch::new(authz)),
     )))
     .instance_settings(Arc::new(MemoryInstanceSettings::default()))
+    .server_folders(Arc::new(ServerFolder))
     .sealer(Arc::new(PlainSealer))
     .household_modules(Arc::new(AllModules))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
@@ -1812,4 +1835,17 @@ pub fn capture() -> (Log, tracing::subscriber::DefaultGuard) {
         .finish();
     let guard = tracing::subscriber::set_default(subscriber);
     (log, guard)
+}
+
+/// The name of a folder that [`ServerFolder`] calls the server's own.
+pub const SERVER_FOLDER: &str = "servers-own";
+
+/// Calls a folder the server's own when it holds an entry [`SERVER_FOLDER`].
+#[derive(Debug)]
+pub struct ServerFolder;
+
+impl stube_sdk::ServerFolders for ServerFolder {
+    fn overlap(&self, folder: &std::fs::File) -> bool {
+        rustix::fs::statat(folder, SERVER_FOLDER, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok()
+    }
 }

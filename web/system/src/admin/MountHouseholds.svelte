@@ -108,7 +108,13 @@
                 <span class="type-body-strong">{mount.id}</span>
                 <span class="type-meta muted">{mount.path}</span>
                 <span class="type-meta">{audienceOf(mount)}</span>
-                {#if mount.state_at_startup === "missing"}
+                {#if mount.overlaps_server_folders}
+                  <span class="type-meta">
+                    Stube does not open this folder, because it overlaps the one
+                    where Stube keeps its own data. Name another folder in the
+                    settings file, then restart Stube.
+                  </span>
+                {:else if mount.state_at_startup === "missing"}
                   <span class="type-meta">
                     This folder was not there when Stube started. Check its
                     disk.

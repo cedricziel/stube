@@ -182,7 +182,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.30")
+            .contract("^1.33")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -361,6 +361,17 @@ impl Module for Files {
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
             }
+            for (id, mount) in &config.external_mounts {
+                if mounts::overlaps(&ctx, mount).await {
+                    tracing::warn!(
+                        module = MODULE_ID,
+                        "modules.files.external_mounts.{id}.path: {} holds the server's own \
+                         data, contains it or lies inside it; the mount stays unavailable. \
+                         Name another folder",
+                        mount.path.display()
+                    );
+                }
+            }
             // The admin listing reports the mount paths' presence as startup found it.
             mounts::record_presence(&config);
             Ok(())
@@ -490,7 +501,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.30");
+        assert_eq!(manifest.contract, "^1.33");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(

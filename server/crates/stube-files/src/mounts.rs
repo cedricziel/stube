@@ -78,6 +78,9 @@ pub enum MountProblem {
     Empty,
     /// Another directory is in the place of the attached one.
     Replaced,
+    /// The directory overlaps a folder the server keeps its own data in, so it is never
+    /// opened. A server admin has to name another one.
+    ServerFolder,
     /// The last full scan did not finish.
     ScanFailed,
 }
@@ -391,6 +394,9 @@ pub struct AdminMount {
     pub effective_households: Vec<String>,
     /// `present` or `missing`, as the configured path was when the module started.
     pub state_at_startup: String,
+    /// Whether the folder overlaps one the server keeps its own data in, so that it is
+    /// never opened and stays unavailable for every household.
+    pub overlaps_server_folders: bool,
 }
 
 /// The body of `GET /api/v1/admin/files/mounts`.
@@ -408,12 +414,12 @@ pub struct AdminMounts {
 pub async fn admin_list(ctx: &ModuleCtx) -> Result<AdminMounts, Problem> {
     let config = config(ctx)?;
     let admin = admin_households(ctx).await?;
+    let items = config
+        .external_mounts
+        .iter()
+        .map(|(id, mount)| admin_mount(ctx, id, mount, admin.get(id)));
     Ok(AdminMounts {
-        items: config
-            .external_mounts
-            .iter()
-            .map(|(id, mount)| admin_mount(id, mount, admin.get(id)))
-            .collect(),
+        items: futures_util::future::join_all(items).await,
     })
 }
 
@@ -446,8 +452,14 @@ fn startup_state(path: &FsPath) -> &'static str {
         .unwrap_or(if path.is_dir() { "present" } else { "missing" })
 }
 
+/// Whether the folder of `mount` overlaps one the server keeps its own data in.
+pub(crate) async fn overlaps(ctx: &ModuleCtx, mount: &crate::config::MountConfig) -> bool {
+    read_root(ctx, &mount.path).await == Err(MountProblem::ServerFolder)
+}
+
 /// [`AdminMount`] of the configured `mount`.
-fn admin_mount(
+async fn admin_mount(
+    ctx: &ModuleCtx,
     id: &str,
     mount: &crate::config::MountConfig,
     admin: Option<&Vec<String>>,
@@ -460,6 +472,7 @@ fn admin_mount(
         admin_households: admin.cloned().unwrap_or_default(),
         effective_households: effective_households(mount, admin),
         state_at_startup: startup_state(&mount.path).to_owned(),
+        overlaps_server_folders: overlaps(ctx, mount).await,
     }
 }
 
@@ -493,7 +506,7 @@ pub async fn admin_set_households(
         .instance_settings()?
         .patch(principal, &serde_json::json!({"mounts": {id: households}}))
         .await?;
-    Ok(admin_mount(id, mount, admin_lists(&stored).get(id)))
+    Ok(admin_mount(ctx, id, mount, admin_lists(&stored).get(id)).await)
 }
 
 /// The payload of `files.mount-recover`; the recurring job carries none.
@@ -651,7 +664,7 @@ pub(crate) async fn revive(
     spec: &crate::config::MountConfig,
     stored: Option<(i64, i64)>,
 ) -> Result<Option<stube_sdk::jobs::JobId>, Problem> {
-    let Ok(root) = read_root(&spec.path).await else {
+    let Ok(root) = read_root(ctx, &spec.path).await else {
         return Ok(None);
     };
     if stored.is_some_and(|stored| !crate::file_id::matches(stored, root.identity)) {
@@ -779,7 +792,10 @@ async fn attach_in(
     }
     // The configured path is the only place the host tree is consulted, and only for the
     // root's identity; a missing disk still attaches, `unavailable`.
-    let identity = read_root(&mount.path).await.ok().map(|root| root.identity);
+    let identity = read_root(ctx, &mount.path)
+        .await
+        .ok()
+        .map(|root| root.identity);
     let state = if identity.is_some() {
         "scanning"
     } else {
@@ -1192,7 +1208,10 @@ pub(crate) async fn root_identity_of(
     let Some(spec) = config.external_mounts.get(&config_id) else {
         return Ok(None);
     };
-    Ok(read_root(&spec.path).await.ok().map(|root| root.identity))
+    Ok(read_root(ctx, &spec.path)
+        .await
+        .ok()
+        .map(|root| root.identity))
 }
 
 /// The mount folder's `parent` tuple and the mount's `folder` relation.
@@ -1291,7 +1310,7 @@ async fn items(
                 &effective_households(spec, admin.get(&row.1)),
             )
         });
-        items.push(mount_item(spec, row).await);
+        items.push(mount_item(ctx, spec, row).await);
     }
     Ok(items)
 }
@@ -1312,7 +1331,11 @@ type MountRow = (
 
 /// [`MountRow`] as the API shows it; `spec` is its configured mount while the household may
 /// use it.
-async fn mount_item(spec: Option<&crate::config::MountConfig>, row: MountRow) -> MountItem {
+async fn mount_item(
+    ctx: &ModuleCtx,
+    spec: Option<&crate::config::MountConfig>,
+    row: MountRow,
+) -> MountItem {
     let (
         id,
         config_id,
@@ -1332,7 +1355,7 @@ async fn mount_item(spec: Option<&crate::config::MountConfig>, row: MountRow) ->
     let mut root_changed = false;
     let problem = match (state.as_str(), spec) {
         ("unavailable", None) => Some(MountProblem::NotAllowed),
-        ("unavailable", Some(spec)) => match read_root(&spec.path).await {
+        ("unavailable", Some(spec)) => match read_root(ctx, &spec.path).await {
             Err(problem) => Some(problem),
             Ok(root) => {
                 root_changed = root_dev

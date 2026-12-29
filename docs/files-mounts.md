@@ -39,6 +39,7 @@ The page says what is wrong and what you can do. Nothing you see in Files is del
 | The disk came back as a different disk | Select **Use the new disk** if you replaced it. Files then removes what is not on the new disk from its list. |
 | A scan found items missing from the disk | Select **Remove** if you deleted them on purpose. Otherwise put them back. |
 | The server admin no longer offers this folder | Ask the server admin, or detach the folder. |
+| The server admin has to choose another folder | Ask the server admin. The folder overlaps the one where Stube keeps its own data, so Files does not open it. **Admin**, **Storage** says which folder it is. |
 
 **Left out** counts what Files does not show, such as links to other places on the server.
 
