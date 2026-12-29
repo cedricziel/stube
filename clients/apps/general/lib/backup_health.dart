@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/hub_texts.dart';
+
 /// The instance administrator's read-only backup report in Hub Settings.
 class BackupHealth extends StatefulWidget {
   /// Reads through the same authenticated transport as the household settings.
@@ -78,10 +80,11 @@ class _BackupHealthState extends State<BackupHealth> {
 
   @override
   Widget build(BuildContext context) {
+    final says = HubTexts.of(context);
     if (_failed) {
       return TextButton(
         onPressed: _refresh,
-        child: const Text('Retry server status'),
+        child: Text(says.backupStatusAgain),
       );
     }
     final report = _report;
@@ -97,52 +100,41 @@ class _BackupHealthState extends State<BackupHealth> {
         Semantics(
           header: true,
           child: Text(
-            'Backups',
+            says.backups,
             style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
         SizedBox(height: tokens.space2),
         if (backup == null) ...[
-          const Text('No backup recorded yet'),
-          const Text(
-            'Check that scheduled backups are enabled and separate storage is connected.',
-          ),
+          Text(says.noBackup),
+          Text(says.noBackupAdvice),
         ] else ...[
           if (last == null)
-            const Text('No successful backup recorded.')
+            Text(says.noGoodBackup)
           else
             Text(
-              'Last good backup: ${locale.formatCompactDate(last)} ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(last))}',
+              says.lastGoodBackup(
+                '${locale.formatCompactDate(last)} ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(last))}',
+              ),
             ),
           if (backup.lastOutcome != BackupOutcome.ok ||
               report.alert == BackupAlert.stopped)
             SizedBox(height: tokens.space2),
-          if (report.alert == BackupAlert.stopped)
-            const Text(
-              'Backups have stopped. Check the schedule and reconnect the original storage.',
-            ),
-          if (backup.lastOutcome == BackupOutcome.full)
-            const Text(
-              'The backup destination is full. Free space there or choose another destination.',
-            ),
+          if (report.alert == BackupAlert.stopped) Text(says.backupsStopped),
+          if (backup.lastOutcome == BackupOutcome.full) Text(says.backupFull),
           if (backup.lastOutcome == BackupOutcome.failed)
-            const Text(
-              'The last attempt failed. Check the backup service log and reconnect the original storage before the next retry.',
-            ),
+            Text(says.backupFailed),
         ],
         Wrap(
           children: [
-            TextButton(onPressed: _refresh, child: const Text('Check again')),
+            TextButton(onPressed: _refresh, child: Text(says.checkAgain)),
             TextButton(
               onPressed: () => setState(() => _guide = !_guide),
-              child: Text(_guide ? 'Hide recovery steps' : 'How to recover'),
+              child: Text(_guide ? says.hideRecovery : says.howToRecover),
             ),
           ],
         ),
-        if (_guide)
-          const Text(
-            'A recorded success cannot confirm the copy still exists. Keep the old host offline. Have the operator run deep verification on a trusted copy on an empty replacement before restoring with the separately saved key. If either step fails, keep the replacement offline.\n\nLater changes will be lost. Reconnect external media separately. Review members, shares and sign-in methods. Revoke restored sessions and app passwords that should no longer work before reopening access.',
-          ),
+        if (_guide) Text(says.recoverySteps),
       ],
     );
   }

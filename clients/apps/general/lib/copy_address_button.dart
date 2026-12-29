@@ -2,6 +2,8 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/hub_texts.dart';
+
 /// Copies a canonical server or app address.
 class CopyAddressButton extends StatelessWidget {
   /// Creates a copy action for the adjacent address.
@@ -62,17 +64,17 @@ class CopyAddressButton extends StatelessWidget {
       // The platform may refuse clipboard access.
     }
     if (!context.mounted) return;
+    final says = HubTexts.ofScreen(context);
     final (success, failure) = switch ((shortcut, appName)) {
       _ when label != null => (
         '$label copied',
         "Couldn't copy the ${label.toLowerCase()}.",
       ),
       (true, _) => ('Shortcut link copied', "Couldn't copy the shortcut link."),
-      (false, null) => (
-        'Server address copied',
-        "Couldn't copy the server address.",
+      _ => (
+        says.addressCopied(app: appName != null),
+        says.addressNotCopied(app: appName != null),
       ),
-      _ => ('App address copied', "Couldn't copy the app address."),
     };
     showStubeToast(
       ScaffoldMessenger.of(context),
@@ -97,7 +99,7 @@ class CopyAddressButton extends StatelessWidget {
           )
         : IconButton(
             tooltip: label == null
-                ? 'Copy ${appName ?? 'server'} address'
+                ? HubTexts.ofScreen(button).copyAddress(appName)
                 : 'Copy ${label!.toLowerCase()}',
             onPressed: enabled
                 ? () => copyAddress(

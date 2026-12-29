@@ -44,6 +44,7 @@ void main() {
     WidgetTester tester, {
     http.Client? client,
     bool settled = true,
+    StubeLanguage language = StubeLanguage.english,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -51,6 +52,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         home: ModuleShell(
           session: session,
           sessions: phone.sessions(),
@@ -794,5 +797,33 @@ void main() {
     await tap('Check again');
     expect(find.textContaining('Last good backup'), findsNothing);
     expect(find.textContaining('empty replacement'), findsNothing);
+  });
+
+  testWidgets('the backup report says "Sie" when chosen', (tester) async {
+    list.instanceAdmin = true;
+    list.backupReport = {
+      'backup': {
+        'last_attempt_at': '2026-01-21T09:00:00Z',
+        'last_success_at': '2026-01-11T09:00:00Z',
+        'last_outcome': 'failed',
+      },
+      'alert': 'stopped',
+    };
+    await open(tester, language: StubeLanguage.germanFormal);
+    await chooseSettings(tester);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Letztes gelungenes Backup: 11.1.2026'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Prüfen Sie den Zeitplan'), findsOneWidget);
+    expect(find.textContaining('Sehen Sie im Protokoll'), findsOneWidget);
+    final recover = find.text('So stellen Sie Stube wieder her');
+    await tester.ensureVisible(recover);
+    await tester.tap(recover);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Lassen Sie den alten Server'), findsOneWidget);
+    expect(find.text('Anleitung ausblenden'), findsOneWidget);
   });
 }
