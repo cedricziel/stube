@@ -150,8 +150,13 @@ Notes, and the page of a Markdown file in Files, SHALL save a changed note by it
 
 #### Scenario: Refused while writing
 
-- **WHEN** a save answers `403` `urn:stube:problem:forbidden`, `404` `urn:stube:problem:not-found` or `507` `urn:stube:problem:insufficient-storage`
+- **WHEN** a save answers `403` `urn:stube:problem:forbidden` or `404` `urn:stube:problem:not-found`
 - **THEN** Notes names the reason once, keeps the text, and tries again only when the person asks or leaves
+
+#### Scenario: No space while writing
+
+- **WHEN** a save answers `507` `urn:stube:problem:insufficient-storage`
+- **THEN** Notes names the reason and keeps the text, tries again with the next pause in typing and at least every 30 seconds, and shows **Saved** once there is space, without a second file
 
 #### Scenario: Someone else wrote meanwhile
 
