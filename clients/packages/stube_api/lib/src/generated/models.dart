@@ -1491,6 +1491,7 @@ class CalendarInfo {
     required this.id,
     required this.kind,
     required this.name,
+    this.restorableUntil,
   });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
@@ -1499,6 +1500,9 @@ class CalendarInfo {
     id: json['id'] as String,
     kind: CalendarKind.fromJson(json['kind'] as String),
     name: json['name'] as String,
+    restorableUntil: json['restorable_until'] == null
+        ? null
+        : json['restorable_until'] as String,
   );
 
   final CalendarColour colour;
@@ -1506,12 +1510,14 @@ class CalendarInfo {
   final String id;
   final CalendarKind kind;
   final String name;
+  final String? restorableUntil;
   Map<String, dynamic> toJson() => {
     'colour': colour.toJson(),
     'events': events,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
+    if (restorableUntil != null) 'restorable_until': restorableUntil!,
   };
 }
 

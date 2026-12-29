@@ -270,8 +270,8 @@ that the audit does not say who uses Calendar. An added calendar cannot hide tha
 exists because one person made it.
 
 They learn: that a person added a calendar and when, from which app, its ID, with whom it
-was shared or no longer shared and in which role, that it was deleted, restored or taken
-over, and that a leaver had one. The number of entries tells how many calendars someone
+was shared or no longer shared and in which role, that it was taken over or is gone for good,
+and that a leaver had one. The number of entries tells how many calendars someone
 has. They never learn its name, its colour, how many events it has, what is in it, when
 it is read, or who hides it. The ID opens nothing for them.
 
@@ -497,6 +497,13 @@ Found while building this change:
 - Decision 11: `RadioGroup` gets `swatch` here, for the choice of a colour. An added
   calendar has its menu beside its name already now.
 - Calendar has no sync tokens. A phone compares ETags, and the upgrade keeps them.
+- Decision 2: `added.rs` knows the name of a collection and takes further columns from the
+  module, so colour stays in Calendar. Task lists and address books may have none.
+- Decision 6: `GET /calendars?deleted=true` lists only deleted calendars, each with
+  `restorable_until`. Restoring asks no question, because it shows nothing to anyone else;
+  the tool and the screen say so. Until group 8 there are no shares that a deletion ends.
+- Decision 8: a deletion and a restore change no permission, so the audit does not show
+  them. It shows when a calendar is gone for good.
 
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.

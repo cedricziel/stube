@@ -26,7 +26,7 @@ serde_json.workspace = true
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
 stube-ical.workspace = true
 stube-sdk.workspace = true
-sqlx = { workspace = true, features = ["postgres", "uuid"] }
+sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 uuid = { workspace = true, features = ["v7"] }

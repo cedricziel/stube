@@ -1543,6 +1543,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "restorable_until": {
+            "description": "Only for a deleted calendar: until when it can be restored (RFC 3339).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7259,6 +7266,17 @@
     "/api/calendar/v1/calendars": {
       "get": {
         "operationId": "listCalendars",
+        "parameters": [
+          {
+            "description": "True for only the calendars that the caller deleted in the last 30 days",
+            "in": "query",
+            "name": "deleted",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7402,6 +7420,86 @@
       }
     },
     "/api/calendar/v1/calendars/{id}": {
+      "delete": {
+        "description": "Deletes a calendar that the caller added, with its events. The caller can restore it for 30 days",
+        "operationId": "deleteCalendar",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      },
       "patch": {
         "description": "Gives a calendar that the caller added another name or colour",
         "operationId": "updateCalendar",
@@ -7679,6 +7777,95 @@
           {
             "oidc": [
               "calendar:write"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/calendar/v1/calendars/{id}/restore": {
+      "post": {
+        "description": "Brings back a calendar that the caller deleted in the last 30 days, with its events, IDs and revisions",
+        "operationId": "restoreCalendar",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The calendar, which only its owner sees"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
             ]
           }
         ],

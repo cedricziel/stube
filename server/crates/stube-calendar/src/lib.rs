@@ -3,6 +3,7 @@ mod added;
 mod api;
 mod calendars;
 mod dav;
+mod deleted;
 mod edit;
 mod export;
 mod fields;

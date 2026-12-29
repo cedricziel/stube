@@ -1,13 +1,15 @@
 //! Collections that a person adds beside the ones that `stube_sdk::collections` makes, each
-//! with a name and a colour. This file does not say what a collection holds, so that a second
-//! module can take it over.
+//! with a name. This file does not say what a collection holds, so that a second module can
+//! take it over.
 //!
-//! The table has the columns of `stube_sdk::collections` and `added`, `name`, `colour` and
-//! `deleted_at`. The SDK gets a view of the rows that are not `added`.
+//! The table has the columns of `stube_sdk::collections` and `added`, `name` and `deleted_at`,
+//! and those that the module needs beside them. The SDK gets a view of the rows that are not
+//! `added`.
 use stube_sdk::{
     CoreProblem, HouseholdTx, ModuleCtx, Principal, Problem,
     authz::{AuthzTypeDef, MAX_BATCH, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite},
-    db::sqlx::{self, AssertSqlSafe},
+    db::sqlx::{self, AssertSqlSafe, QueryBuilder},
+    time::{Duration, OffsetDateTime},
 };
 use uuid::Uuid;
 
@@ -22,13 +24,26 @@ pub(crate) struct Added {
 
 /// How many one person can have. Deleted ones count until they are gone for good.
 pub(crate) const LIMIT: i64 = 20;
+/// How long a deleted one can come back.
+const KEPT_DAYS: i32 = 30;
+
+/// Columns that only the module knows, with their values.
+pub(crate) type Columns<'a> = &'a [(&'static str, &'a str)];
 
 /// A collection that the caller may use.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(crate) struct Row {
     pub(crate) id: Uuid,
     pub(crate) name: String,
-    pub(crate) colour: String,
+    pub(crate) deleted_at: Option<OffsetDateTime>,
+}
+
+impl Row {
+    /// When a deleted one is gone for good.
+    pub(crate) fn kept_until(&self) -> Option<OffsetDateTime> {
+        let days = Duration::days(KEPT_DAYS.into());
+        self.deleted_at.map(|deleted| deleted + days)
+    }
 }
 
 fn failed(error: sqlx::Error) -> Problem {
@@ -79,14 +94,45 @@ impl Added {
         principal: &Principal,
         permission: &str,
     ) -> Result<Vec<Row>, Problem> {
-        let rows: Vec<Row> = sqlx::query_as(self.sql(
-            "SELECT id,name,colour FROM {table}
+        let rows = sqlx::query_as(self.sql(
+            "SELECT id,name,deleted_at FROM {table}
              WHERE household_id=$1 AND added AND deleted_at IS NULL ORDER BY id",
         ))
         .bind(tx.household().uuid())
         .fetch_all(tx.conn())
         .await
         .map_err(failed)?;
+        self.held(ctx, tx, principal, permission, rows).await
+    }
+
+    /// Those that the caller deleted and can still bring back, the oldest first.
+    pub(crate) async fn deleted(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+    ) -> Result<Vec<Row>, Problem> {
+        let rows = sqlx::query_as(self.sql(
+            "SELECT id,name,deleted_at FROM {table}
+             WHERE household_id=$1 AND added AND deleted_at>now()-make_interval(days=>$2)
+             ORDER BY id",
+        ))
+        .bind(tx.household().uuid())
+        .bind(KEPT_DAYS)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(failed)?;
+        self.held(ctx, tx, principal, "delete", rows).await
+    }
+
+    async fn held(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        permission: &str,
+        rows: Vec<Row>,
+    ) -> Result<Vec<Row>, Problem> {
         let objects: Vec<_> = rows.iter().map(|row| self.object(row.id)).collect();
         let mut held = Vec::with_capacity(rows.len());
         for objects in objects.chunks(MAX_BATCH) {
@@ -107,8 +153,9 @@ impl Added {
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
         principal: &Principal,
-        (name, colour): (&str, &str),
-    ) -> Result<Uuid, Problem> {
+        name: &str,
+        more: Columns<'_>,
+    ) -> Result<Row, Problem> {
         let (household, account) = (tx.household().uuid(), account(principal)?);
         // One request of a person at a time, so that they stay within the limit.
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
@@ -116,51 +163,117 @@ impl Added {
             .execute(tx.conn())
             .await
             .map_err(failed)?;
-        let id = Uuid::now_v7();
-        let made = sqlx::query(self.sql(
-            "INSERT INTO {table}(household_id,id,account_id,added,name,colour)
-             SELECT $1,$2,$3,true,$4,$5 WHERE $6 >
-               (SELECT count(*) FROM {table} WHERE household_id=$1 AND account_id=$3 AND added)",
-        ))
-        .bind(household)
-        .bind(id)
-        .bind(account)
-        .bind(name)
-        .bind(colour)
-        .bind(LIMIT)
-        .execute(tx.conn())
-        .await
-        .map_err(failed)?;
-        if made.rows_affected() == 0 {
+        let count: i64 =
+            sqlx::query_scalar(self.sql(
+                "SELECT count(*) FROM {table} WHERE household_id=$1 AND account_id=$2 AND added",
+            ))
+            .bind(household)
+            .bind(account)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(failed)?;
+        if count >= LIMIT {
             return Err(Problem::core(CoreProblem::InsufficientStorage));
         }
+        let id = Uuid::now_v7();
+        let mut insert = QueryBuilder::new("INSERT INTO ");
+        insert.push(self.table);
+        insert.push("(household_id,id,account_id,added,name");
+        for (column, _) in more {
+            insert.push(",").push(column);
+        }
+        insert.push(") VALUES (").push_bind(household);
+        insert.push(",").push_bind(id);
+        insert.push(",").push_bind(account);
+        insert.push(",true,").push_bind(name);
+        for (_, value) in more {
+            insert.push(",").push_bind(*value);
+        }
+        insert.push(")");
+        insert.build().execute(tx.conn()).await.map_err(failed)?;
         let owner = SubjectRef::new("core/account", account);
         let owns = TupleWrite::permanent(TupleKey::new(self.object(id), "owner", owner));
         ctx.authz()?.write(tx, principal, &[owns], &[]).await?;
-        Ok(id)
+        Ok(Row {
+            id,
+            name: name.to_owned(),
+            deleted_at: None,
+        })
     }
 
-    /// Gives one that the caller owns another name or colour, for everyone who sees it.
+    /// Changes one that the caller owns, for everyone who sees it.
     pub(crate) async fn change(
         self,
         tx: &mut HouseholdTx,
         principal: &Principal,
         id: Uuid,
-        (name, colour): (Option<&str>, Option<&str>),
+        name: Option<&str>,
+        more: Columns<'_>,
     ) -> Result<Row, Problem> {
-        sqlx::query_as(self.sql(
-            "UPDATE {table} SET name=coalesce($4,name),colour=coalesce($5,colour)
-             WHERE household_id=$1 AND id=$2 AND account_id=$3 AND added AND deleted_at IS NULL
-             RETURNING id,name,colour",
-        ))
+        let mut update = QueryBuilder::new("UPDATE ");
+        update.push(self.table);
+        update.push(" SET name=coalesce(").push_bind(name);
+        update.push(",name)");
+        for (column, value) in more {
+            update.push(",").push(column);
+            update.push("=").push_bind(*value);
+        }
+        update.push(" WHERE household_id=");
+        update.push_bind(tx.household().uuid());
+        update.push(" AND id=").push_bind(id);
+        update.push(" AND account_id=");
+        update.push_bind(account(principal)?);
+        update.push(" AND added AND deleted_at IS NULL RETURNING id,name,deleted_at");
+        let changed = update.build_query_as().fetch_optional(tx.conn()).await;
+        changed
+            .map_err(failed)?
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
+    }
+
+    /// Deletes one that the caller can see. It is unknown from then on, and everything in it
+    /// is kept for its owner's change of mind.
+    pub(crate) async fn delete(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        let object = self.object(id);
+        let authz = ctx.authz()?;
+        if !authz.check(tx, principal, "delete", &object).await? {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        self.set_deleted(tx, id, "now()", "deleted_at IS NULL")
+            .await
+    }
+
+    /// Brings back one of those that [`Added::deleted`] found, for its owner only.
+    pub(crate) async fn restore(self, tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
+        self.set_deleted(tx, id, "NULL", "deleted_at IS NOT NULL")
+            .await
+    }
+
+    async fn set_deleted(
+        self,
+        tx: &mut HouseholdTx,
+        id: Uuid,
+        to: &'static str,
+        from: &'static str,
+    ) -> Result<(), Problem> {
+        let changed = sqlx::query(self.sql(&format!(
+            "UPDATE {{table}} SET deleted_at={to}
+             WHERE household_id=$1 AND id=$2 AND added AND {from}"
+        )))
         .bind(tx.household().uuid())
         .bind(id)
-        .bind(account(principal)?)
-        .bind(name)
-        .bind(colour)
-        .fetch_optional(tx.conn())
+        .execute(tx.conn())
         .await
-        .map_err(failed)?
-        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
+        .map_err(failed)?;
+        // Another request was first.
+        if changed.rows_affected() == 0 {
+            return Err(Problem::core(CoreProblem::NotFound));
+        }
+        Ok(())
     }
 }

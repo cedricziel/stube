@@ -97,7 +97,7 @@ fn colour(name: &str) -> Result<CalendarColour, Problem> {
     })
 }
 
-async fn describe(store: &mut Store, place: Place) -> Result<CalendarInfo, Problem> {
+pub(crate) async fn describe(store: &mut Store, place: Place) -> Result<CalendarInfo, Problem> {
     let described = store.described(&[place]).await?.pop();
     described.ok_or_else(|| Problem::core(CoreProblem::Internal))
 }
@@ -111,11 +111,13 @@ async fn create(
     let name = name(&draft.name)?;
     let colour = match &draft.colour {
         Some(name) => colour(name)?,
-        None => store.free_colour(),
+        None => store.free_colour().await?,
     };
-    let look = (name.as_str(), colour.name());
-    let made = ADDED.create(ctx, &mut store.tx, principal, look).await;
-    let id = made.map_err(|problem| {
+    let colour = [("colour", colour.name())];
+    let made = ADDED
+        .create(ctx, &mut store.tx, principal, &name, &colour)
+        .await;
+    let row = made.map_err(|problem| {
         if problem.status() != http::StatusCode::INSUFFICIENT_STORAGE {
             return problem;
         }
@@ -123,12 +125,9 @@ async fn create(
             "You can add {LIMIT} calendars. A deleted one counts until it is gone for good."
         ))
     })?;
-    store.added.push(crate::added::Row {
-        id,
-        name,
-        colour: colour.name().to_owned(),
-    });
-    describe(store, Place::new(id, CalendarKind::Added)).await
+    let place = Place::new(row.id, CalendarKind::Added);
+    store.added.push(row);
+    describe(store, place).await
 }
 
 async fn change(
@@ -146,9 +145,18 @@ async fn change(
     if name.is_none() && colour.is_none() {
         return Err(invalid("", "Give a name or a colour."));
     }
-    let look = (name.as_deref(), colour.map(CalendarColour::name));
+    let colour: Vec<_> = colour
+        .map(|colour| ("colour", colour.name()))
+        .into_iter()
+        .collect();
     let row = ADDED
-        .change(&mut store.tx, principal, place.id(), look)
+        .change(
+            &mut store.tx,
+            principal,
+            place.id(),
+            name.as_deref(),
+            &colour,
+        )
         .await?;
     if let Some(known) = store.added.iter_mut().find(|known| known.id == row.id) {
         *known = row;
@@ -158,12 +166,12 @@ async fn change(
 
 /// Whether an earlier answer may be given again. Who has lost that calendar since gets the
 /// 404 of an unknown one.
-fn still_theirs(store: &Store, answer: &Value) -> Result<(), Problem> {
+pub(crate) fn still_theirs(store: &Store, answer: &Value) -> Result<(), Problem> {
     let calendar = answer["id"].as_str().unwrap_or_default();
     store.named(calendar).map(|_| ())
 }
 
-fn answer(status: u16, body: &impl Serialize) -> Result<StoredResponse, Problem> {
+pub(crate) fn answer(status: u16, body: &impl Serialize) -> Result<StoredResponse, Problem> {
     let body = serde_json::to_vec(body).map_err(|error| Problem::internal(&error))?;
     Ok(StoredResponse {
         status,
@@ -173,7 +181,7 @@ fn answer(status: u16, body: &impl Serialize) -> Result<StoredResponse, Problem>
 }
 
 /// What both routes and both tools ask before anything else.
-async fn open(ctx: &ModuleCtx, principal: &Principal) -> Result<Store, Problem> {
+pub(crate) async fn open(ctx: &ModuleCtx, principal: &Principal) -> Result<Store, Problem> {
     let store = Store::open(ctx, principal, true).await?;
     // The answer names a calendar and counts its events.
     store.readable()?;
