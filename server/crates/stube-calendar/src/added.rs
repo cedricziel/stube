@@ -308,11 +308,13 @@ impl Added {
         }
         self.set_deleted(tx, id, "now()", "deleted_at IS NULL")
             .await?;
-        self.unshare(ctx, tx, principal, id).await
+        self.unshare(ctx, tx, principal, id).await?;
+        self.unfound(ctx, tx, id).await
     }
 
     /// Brings one back that the caller deleted, for them only. A share that was checked
-    /// before the deletion can have been written after it, so shares end here again.
+    /// before the deletion can have been written after it, so shares end here again. Nobody
+    /// finds anything in it before [`Added::found_again`].
     pub(crate) async fn restore(
         self,
         ctx: &ModuleCtx,
@@ -326,6 +328,29 @@ impl Added {
         self.set_deleted(tx, id, "NULL", "deleted_at IS NOT NULL")
             .await?;
         self.unshare(ctx, tx, principal, id).await
+    }
+
+    /// Lets search take in what is in a restored one. The module then tells it about all of it.
+    pub(crate) async fn found_again(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        let search = ctx.search().map_err(|e| Problem::internal(&e))?;
+        let done = search.restore_audience(tx, &self.global(id)?).await;
+        done.map_err(|e| Problem::internal(&e))
+    }
+
+    /// Lets nobody find anything in it from the end of this transaction on.
+    async fn unfound(self, ctx: &ModuleCtx, tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
+        let search = ctx.search().map_err(|e| Problem::internal(&e))?;
+        let done = search.remove_audience(tx, &self.global(id)?).await;
+        done.map_err(|e| Problem::internal(&e))
+    }
+
+    fn global(self, id: Uuid) -> Result<GlobalId, Problem> {
+        GlobalId::from_parts(self.module, self.name, id).map_err(|e| Problem::internal(&e))
     }
 
     /// Why this person may not become the owner of one that has none. Who can change it may.
@@ -652,6 +677,7 @@ impl Added {
             ctx.authz()?
                 .remove_object_scoped(tx, scope, &object)
                 .await?;
+            self.unfound(ctx, tx, id).await?;
             sqlx::query(self.sql("DELETE FROM {table} WHERE household_id=$1 AND id=$2"))
                 .bind(tx.household().uuid())
                 .bind(id)

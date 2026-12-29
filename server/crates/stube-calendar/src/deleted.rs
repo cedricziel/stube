@@ -72,6 +72,10 @@ async fn restore(
     ADDED
         .restore(ctx, &mut store.tx, principal, place.id())
         .await?;
+    // The events are locked before search is, as a save does it.
+    store.mark_unsearched(place).await?;
+    ADDED.found_again(ctx, &mut store.tx, place.id()).await?;
+    store.search_later().await?;
     for row in &mut store.added {
         (row.deleted_at, row.edits) = (None, true);
     }

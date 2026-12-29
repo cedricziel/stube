@@ -12,7 +12,7 @@ use stube_sdk::{
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     principal::{Jti, Role, Scopes},
 };
-use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
+use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer, NoSearch};
 
 async fn setup() -> (TestDb, ModuleCtx) {
     let db = TestDb::new().await.unwrap();
@@ -60,6 +60,7 @@ fn context(db: &TestDb) -> ModuleCtx {
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<()>(Capability::Jobs, Arc::new(()))
     .service::<()>(Capability::Events, Arc::new(()))
+    .search(Arc::new(NoSearch))
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(NoCursors))
@@ -874,7 +875,8 @@ async fn all(ctx: &ModuleCtx, home: HouseholdId, query: &'static str) -> Vec<Str
 /// of the two calendars.
 #[tokio::test]
 async fn existing_events_keep_calendar_and_etag() {
-    const EVENTS: &str = "SELECT events::text FROM events ORDER BY id";
+    const EVENTS: &str = "SELECT (household_id,id,href,uid,etag,payload,indexed,first_start,
+        last_end,calendar_id)::text FROM events ORDER BY id";
     const CALENDARS: &str =
         "SELECT (household_id,id,account_id,left_at)::text FROM calendars ORDER BY id";
     let db = TestDb::new().await.unwrap();

@@ -1,11 +1,29 @@
-import { ProblemError, type ModuleContext } from "@stube/sdk";
+import { ProblemError, type ModuleContext, type Route } from "@stube/sdk";
 import { swatches, type Swatch } from "@stube/ui";
 import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
 
 export const base = "/api/calendar/v1/events";
+const EVENT = "stube:calendar:event:";
 /** The route while the form or an import is open, so that Back has a step to close it. */
 export const FORM = "/form";
+
+/** An event that a link names, and the day it names. */
+export interface Link {
+  id: string;
+  day: string | undefined;
+}
+/** The link in a route, as search makes it: `/event/<id>?day=<day>`. */
+export function linked({ path, query }: Route): Link | undefined {
+  const id = /^\/event\/([0-9a-f-]{36})$/.exec(path)?.[1];
+  if (!id) return undefined;
+  const day = query.get("day") ?? "";
+  const real = /^\d{4}-\d\d-\d\d$/.test(day) && Date.parse(day);
+  return {
+    id: EVENT + id,
+    day: Number.isFinite(real) ? day : undefined,
+  };
+}
 
 /** A calendar that this person can use. */
 export interface Calendar {
@@ -143,7 +161,11 @@ export async function request(
   setTimeout(() => {
     late.abort();
   }, wait);
-  const signals = [ctx.signal, late.signal, ...(init?.signal ? [init.signal] : [])];
+  const signals = [
+    ctx.signal,
+    late.signal,
+    ...(init?.signal ? [init.signal] : []),
+  ];
   const response = await ctx.api.fetch(path, {
     ...init,
     signal: AbortSignal.any(signals),
@@ -182,7 +204,7 @@ export interface Opened {
 
 /** Where a request about an event goes, or about the day of it that is open. */
 export const path = ({ id }: Pick<Opened, "id">) =>
-  base + "/" + id.slice("stube:calendar:event:".length);
+  base + "/" + id.slice(EVENT.length);
 export const dayPath = (opened: Pick<Opened, "id" | "recurrence">) =>
   path(opened) +
   (opened.recurrence === null

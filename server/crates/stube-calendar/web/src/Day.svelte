@@ -12,6 +12,7 @@
     places,
     hiding,
     incomplete,
+    chosen,
     open,
   }: {
     day: string;
@@ -24,6 +25,8 @@
     hiding: boolean;
     /** Events may be missing, so that none is not a fact. */
     incomplete: boolean;
+    /** The key of the event that a link led to. */
+    chosen: string | undefined;
     /** Opens an event to read, change or delete it. */
     open: (event: Occurrence) => void;
   } = $props();
@@ -36,10 +39,11 @@
     {#each events as event, index (index)}
       {@const title = event.title || "Untitled"}
       {@const place = places.find(({ id }) => id === event.calendar)}
-      <li>
+      <li class:chosen={keyOf(event) === chosen}>
         <button
           type="button"
           data-event={keyOf(event)}
+          aria-current={keyOf(event) === chosen ? "true" : undefined}
           onclick={() => {
             open(event);
           }}
@@ -122,6 +126,9 @@
     inset-block-start: var(--space-3);
     inset-inline-end: 0;
     color: var(--ink-muted);
+  }
+  .chosen {
+    background: var(--accent-soft);
   }
   li:hover {
     background: var(--surface-hover);

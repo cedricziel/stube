@@ -175,9 +175,10 @@ export class Fake {
     );
   }
 
-  open(locale = "en-GB") {
+  open(locale = "en-GB", route = "/") {
     const base = createTestContext({
       session: { locale, timeZone: zone, accountId: this.accountId },
+      route,
     });
     this.ctx = Object.defineProperties(
       {},

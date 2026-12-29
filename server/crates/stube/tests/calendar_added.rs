@@ -600,7 +600,8 @@ async fn added_calendar_leaves_no_name_in_audit_events_or_logs() {
     assert_eq!(anna.rest(&f, "PATCH", &path, "", &bad).status, 400);
     anna.create(&f, &id, SECRET);
     f.rest(&anna.callers.0, "GET", &format!("{API}{path}/export"), None);
-    assert_eq!(count(&f, TRACES).await, before);
+    // The document by which its owner finds the event.
+    reaches(&f, TRACES, before + 1).await;
 
     let after = audit(&f, f.account);
     assert_eq!(after.len(), entries + 1);

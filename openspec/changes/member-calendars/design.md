@@ -53,7 +53,9 @@ member and a backfill, and answers no question that the collection does not.
 ### 2. Existing items are the shared collection
 
 `calendar_id IS NULL` means the household's shared calendar, as Tasks does for its
-original lists. No row is rewritten and no existing event changes its audience.
+original lists. No row is rewritten and no existing event changes its audience. Search names
+the shared calendar by its ID, so a missing audience is an error there and never
+"everyone".
 
 When someone joins, and when anyone opens Calendar while a calendar is missing, one
 transaction creates the shared calendar and a private one for **every** current member
@@ -85,9 +87,10 @@ deleted after 30 days.
   ambiguous.
 - Limits and their `507` count one collection.
 - `GET /calendars` lists only what the caller can read and reports no other number.
-- Calendar emits no CloudEvents and writes no activity, notification or search
-  document. A test asserts that a private write leaves none. A search source takes
-  its audience from the collection, as the one of Contacts does (`search-everywhere` D1).
+- Calendar emits no CloudEvents and writes no activity or notification. It writes one
+  search document for each event, with the calendar as its audience. Search leaves out
+  other people's before it ranks, counts or cuts a page (`search-everywhere` D1 and D2). A
+  test asserts that a private write leaves this document and nothing else.
 - Logs carry IDs, sizes and counts, never titles, places, notes or file contents.
 - The authorization audit, which household owners and admins can read, shows that a
   private calendar was created for a member. It is created for everyone at once or on
@@ -111,7 +114,8 @@ and phone sync for these events, so it is not offered.
 
 Moving an event deletes it from one calendar and creates it in the other in one
 transaction, with the same bytes and UID, and a new ID, name and ETag. The old ID
-then answers 404 for everyone, including people who had read it while it was shared.
+then answers 404 for everyone, including people who had read it while it was shared, and
+its search document is deleted in the same transaction.
 Each collection reports an ordinary deletion or creation to its own readers, which is
 also what CalDAV clients do. No object changes its audience in place, so the ACL
 epoch does not have to move. Creating or removing a collection's tuples does move it.
@@ -171,6 +175,9 @@ calendar with another ID. The job also makes calendars that are missing and corr
 `left_at` when an event never came. It does not run while Calendar is off, so a calendar can
 then stay longer than 30 days, still readable by nobody. Handlers and job look at who
 belongs to the household now, so a late or repeated event is harmless.
+
+Nobody finds the events of a calendar in search during the 30 days, and their search
+documents are deleted with it.
 
 Added calendars follow decisions 6 and 7 of [`several-calendars`](../several-calendars/design.md):
 others keep a shared one, and one that only its owner sees is kept for the same 30 days.
