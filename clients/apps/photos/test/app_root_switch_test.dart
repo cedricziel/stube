@@ -674,7 +674,7 @@ void main() {
         await useMoved(tester);
 
         expect(
-          text("Couldn't save $_moved on this phone. Try again."),
+          text("Couldn't save $_moved on this iPhone. Try again."),
           findsOneWidget,
         );
         expect(retry(), findsOneWidget);
@@ -748,7 +748,7 @@ void main() {
         );
 
         expect(
-          text("Couldn't save $home on this phone. Try again."),
+          text("Couldn't save $home on this iPhone. Try again."),
           findsOneWidget,
         );
         expect(find.textContaining('SENTINEL'), findsNothing);
@@ -788,7 +788,7 @@ void main() {
       await elapse(tester);
 
       expect(
-        text("Couldn't save $_moved on this phone. Try again."),
+        text("Couldn't save $_moved on this iPhone. Try again."),
         findsOneWidget,
       );
       expect(retry(), findsOneWidget);

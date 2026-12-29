@@ -67,7 +67,7 @@ abstract final class ImportItemWords {
           ),
           'too_large' => const ImportItemReading(
             'Too large',
-            detail: 'The server does not take files this big.',
+            detail: 'Stube does not take files this big.',
           ),
           _ => ImportItemReading(
             'Left out',
@@ -113,7 +113,7 @@ abstract final class ImportItemWords {
       return ImportItemReading(
         'Waiting',
         detail: resent
-            ? 'The server lost an upload. Sending it again.'
+            ? 'Stube lost an upload. Sending it again.'
             : known?.words ??
                   (reason == null
                       ? 'Waiting for a connection.'

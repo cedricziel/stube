@@ -1631,7 +1631,7 @@ void main() {
         ),
         (
           const AccountSignOutPartial(SignOutLeftover.secret),
-          "couldn't safely remove its sign-out token",
+          'couldn’t safely remove the saved sign-in',
         ),
       ];
       for (final (outcome, notice) in outcomes) {

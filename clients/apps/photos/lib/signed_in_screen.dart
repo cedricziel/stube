@@ -467,7 +467,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                             children: <Widget>[
                               StubeValueTile(
                                 title: 'Remove unfinished imports',
-                                value: 'Photos is holding copies it cannot use',
+                                value: 'Stube Photos is holding copies it cannot use',
                                 icon: 'photos',
                                 onTap: widget.onRecoverImports == null || busy
                                     ? null

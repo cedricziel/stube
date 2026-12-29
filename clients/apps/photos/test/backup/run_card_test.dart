@@ -61,6 +61,28 @@ RunProgress _at(
 );
 
 void main() {
+  test('a_run_sleeps_though_an_item_is_over_without_being_done_or_failed', () {
+    const p = RunProgress(
+      runId: 1,
+      phase: RunPhase.transferring,
+      itemsFound: 2,
+      itemsTotal: 2,
+      itemsDone: 0,
+      itemsSkipped: 0,
+      itemsFailed: 0,
+      itemsWaiting: 1,
+      itemsActive: 0,
+      itemsLeft: 1,
+      itemsOver: 1,
+      activeShare: 0,
+      alreadyBackedUp: 0,
+      bytesDone: 0,
+      bytesTotal: null,
+      stopReason: null,
+    );
+    expect(p.asleep, isTrue);
+  });
+
   late _Keeper keeper;
   late RunCard card;
   setUp(() => card = RunCard(keeper = _Keeper()));

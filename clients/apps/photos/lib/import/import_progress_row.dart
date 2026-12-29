@@ -586,8 +586,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
               child: Text(
                 // Android goes on by itself, a wait too (7.1, 7.4).
                 defaultTargetPlatform == TargetPlatform.android
-                    ? 'This goes on when you leave Photos.'
-                    : 'If you leave Photos, this continues when you open it again.',
+                    ? 'This goes on when you leave Stube Photos.'
+                    : 'If you leave Stube Photos, this continues when you open it again.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),

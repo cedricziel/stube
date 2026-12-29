@@ -34,7 +34,7 @@ abstract final class ImportReasons {
     byItself: false,
   );
   static const _busyServer = ImportReason(
-    'The server is busy. Trying again soon.',
+    'Stube is busy. Trying again soon.',
     byItself: true,
   );
 
@@ -59,13 +59,13 @@ abstract final class ImportReasons {
     'household_mismatch': _otherAccount,
     'cancelled': ImportReason('This share was cancelled.', byItself: false),
     'batch_unknown': ImportReason(
-      'This share is not in the queue any more.',
+      'This share is no longer in Imports.',
       byItself: false,
     ),
     // A wait an item was parked with after a failed request.
     'network': _waitingForConnection,
     'timed_out': ImportReason(
-      'The server took too long. Trying again soon.',
+      'Stube took too long. Trying again soon.',
       byItself: true,
     ),
     'server_busy': _busyServer,
@@ -75,24 +75,21 @@ abstract final class ImportReasons {
       'Picking the upload up where it stopped.',
       byItself: true,
     ),
-    'unavailable': ImportReason(
-      'The server could not be reached.',
-      byItself: true,
-    ),
+    'unavailable': ImportReason('Stube could not be reached.', byItself: true),
     'auth_retry': ImportReason('Checking your sign-in again.', byItself: true),
     'insufficient_storage': ImportReason(
-      'Not enough space on the server. Free some, then retry.',
+      'Not enough space in Stube. Free some, then retry.',
       byItself: false,
     ),
     // Needs the person.
     'sign_in_required': _signIn,
     'access': _signIn,
     'transport_security': ImportReason(
-      'The connection to the server is not secure.',
+      'The connection to Stube is not secure.',
       byItself: false,
     ),
     'unconfirmed': ImportReason(
-      'The server did not confirm the result.',
+      'Stube did not confirm the result.',
       byItself: false,
     ),
     'unfinished': ImportReason(
@@ -105,7 +102,7 @@ abstract final class ImportReasons {
       byItself: false,
     ),
     'too_large': ImportReason(
-      'A file is larger than the server takes.',
+      'A file is larger than Stube takes.',
       byItself: false,
     ),
     'folder_shared': ImportReason(
@@ -133,7 +130,7 @@ abstract final class ImportReasons {
       byItself: false,
     ),
     'blob_missing': ImportReason(
-      'The server lost an upload. Retry to send it again.',
+      'Stube lost an upload. Retry to send it again.',
       byItself: false,
     ),
     'motion_first': ImportReason(

@@ -316,13 +316,13 @@ final class ShareFlow {
       if (waited == holdRetries) {
         return _refuse(
           share,
-          'Photos is still busy with this account. Nothing was sent. Share the '
+          'Stube Photos is still busy with this account. Nothing was sent. Share the '
           'items again in a moment.',
         );
       }
       if (waited == 0) {
         host.tell(
-          'Photos is busy with this account. The shared items are waiting.',
+          'Stube Photos is busy with this account. The shared items are waiting.',
         );
       }
       await Future<void>.delayed(holdEvery);
@@ -337,7 +337,7 @@ final class ShareFlow {
     if (opening is! ImportOpened) {
       return _refuse(
         share,
-        'Photos is not ready to add shared items. Nothing was sent.',
+        'Stube Photos is not ready to add shared items. Nothing was sent.',
       );
     }
     final composition = opening.composition;
@@ -524,7 +524,7 @@ final class ShareFlow {
     Ineligible.noAccount => 'Sign in to Stube to add shared photos.',
     Ineligible.noHousehold =>
       'Choose a household in Stube before adding shared photos.',
-    Ineligible.moduleOff => 'Photos is not available on this server.',
+    Ineligible.moduleOff => 'Photos is not turned on in Stube.',
     Ineligible.signedOut ||
     Ineligible.householdChanged ||
     Ineligible.generationChanged =>

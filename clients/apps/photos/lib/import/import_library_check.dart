@@ -26,8 +26,7 @@ abstract final class LibraryCheckWords {
     LibraryCheckOutcome.nothing => 'There is nothing to look up in this share.',
     LibraryCheckOutcome.notNow => "This share isn't finished.",
     LibraryCheckOutcome.denied => "This account can't look in the library.",
-    LibraryCheckOutcome.rateLimited =>
-      'The server is busy. Try again in a moment.',
+    LibraryCheckOutcome.rateLimited => 'Stube is busy. Try again in a moment.',
     LibraryCheckOutcome.couldNotCheck =>
       "Couldn't check the library. This does not mean the files are missing.",
   };

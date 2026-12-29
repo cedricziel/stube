@@ -445,6 +445,15 @@ Every number backup shows or reports SHALL count one photo or video of the libra
 - **THEN** the run counts that item as failed, not as done
 - **AND** until then the lock screen and the notification count it among the items left, as it still has a part to send
 
+#### Scenario: An attempt that is tried again
+- **WHEN** an item's first or second attempt fails in a run
+- **THEN** the run does not count it as failed, on its screen, the lock screen or the notification, as the card says it waits
+- **AND** it says failed only after the last attempt, when the item waits for the person
+
+#### Scenario: Retry while a run goes
+- **WHEN** the person retries failed items while a run goes
+- **THEN** that run no longer counts them as failed
+
 #### Scenario: Videos off
 
 - **WHEN** videos are off and the card says photos or items are backed up, also for selected albums or from a start date
