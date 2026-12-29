@@ -88,7 +88,10 @@ impl Backend {
                     .await
                     .map_err(|e| BackendError::new("blobs.path", e))?;
                 let local = LocalFileSystem::new_with_prefix(&path)
-                    .map_err(|e| BackendError::new("blobs.path", e))?;
+                    .map_err(|e| BackendError::new("blobs.path", e))?
+                    // Off by default. The staging file goes once the database says the blob
+                    // is stored, so the copy has to be on the disk before that.
+                    .with_fsync(true);
                 local_root = Some(path);
                 (Arc::new(local), "blobs.path")
             }
@@ -326,6 +329,19 @@ mod tests {
         Backend::open(&BlobsConfig::default(), data.path())
             .await
             .unwrap();
+    }
+
+    /// Nothing but a power cut shows that a sync is missing, so this reads the setting.
+    #[tokio::test]
+    async fn a_local_store_syncs_what_it_publishes() {
+        let data = tempfile::TempDir::new().unwrap();
+
+        let backend = Backend::open(&BlobsConfig::default(), data.path())
+            .await
+            .unwrap();
+
+        let store = format!("{:?}", backend.store());
+        assert!(store.contains("fsync: true"), "{store}");
     }
 
     #[tokio::test]
