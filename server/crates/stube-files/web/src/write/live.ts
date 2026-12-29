@@ -38,6 +38,8 @@ interface Look {
 }
 const focus = StateEffect.define<boolean>();
 const press = StateEffect.define<boolean>();
+/** How long a touch may wait for the caret that the system puts; it took 60 ms on a phone. */
+const CARET_MS = 250;
 const look = StateField.define<Look>({
   create: () => ({ focused: false, pressed: false, at: [] }),
   update(value, { effects, state, docChanged, selection, changes }) {
@@ -648,21 +650,38 @@ export function live(page: Page): Extension {
     },
     { decorations: (value) => value.decorations },
   );
+  let touched = false;
   return [
     look,
     Prec.high(plugin),
     EditorView.focusChangeEffect.of((_, focused) => focus.of(focused)),
     EditorView.domEventHandlers({
+      pointerdown(event) {
+        touched = event.pointerType !== "mouse";
+      },
       mousedown(event, view) {
         if (event.button !== 0) return;
         view.dispatch({ effects: press.of(true) });
         const over = new AbortController();
+        const release = (): void => {
+          over.abort();
+          view.dispatch({ effects: press.of(false) });
+        };
         for (const end of ["mouseup", "dragend", "blur"])
           window.addEventListener(
             end,
             () => {
-              over.abort();
-              view.dispatch({ effects: press.of(false) });
+              if (!touched) {
+                release();
+                return;
+              }
+              // After a touch the system has put its caret already, and tells the editor later.
+              // Drawing before that would put the old caret back.
+              const late = setTimeout(release, CARET_MS);
+              over.signal.addEventListener("abort", () => {
+                clearTimeout(late);
+              });
+              view.dom.ownerDocument.addEventListener("selectionchange", release, over);
             },
             { signal: over.signal },
           );

@@ -156,6 +156,30 @@ async function press(el: HTMLElement, words: string, modifiers: "Control"[] = []
   });
 }
 
+/**
+ * Taps after `words` as a phone does. The system puts the caret there between the presses of the
+ * mouse that follow a touch, and tells the page about it only after the release.
+ */
+function tap(el: HTMLElement, words: string): void {
+  const spot = placeOf(el, words);
+  const at = { clientX: spot.right, clientY: spot.y + spot.height / 2 };
+  const under = document.elementFromPoint(at.clientX - 1, at.clientY) ?? el;
+  const told = { ...at, bubbles: true, cancelable: true, composed: true };
+  under.dispatchEvent(new PointerEvent("pointerdown", { ...told, pointerType: "touch" }));
+  under.dispatchEvent(new TouchEvent("touchstart", told));
+  under.dispatchEvent(new PointerEvent("pointerup", { ...told, pointerType: "touch" }));
+  under.dispatchEvent(new TouchEvent("touchend", told));
+  under.dispatchEvent(new MouseEvent("mousedown", told));
+  el.focus({ preventScroll: true });
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const found = node.nodeValue?.indexOf(words) ?? -1;
+    if (found >= 0) document.getSelection()?.collapse(node, found + words.length);
+  }
+  under.dispatchEvent(new MouseEvent("mouseup", told));
+  under.dispatchEvent(new MouseEvent("click", told));
+}
+
 describe("Writing in a note", () => {
   for (const [name, width, height] of [
     ["desktop", 980, 760],
@@ -196,6 +220,16 @@ describe("Writing in a note", () => {
     ui.getByRole("treeitem", { name: "Garden" }).click();
     await expect.poll(() => saved()?.replace("X", "")).toBe(TEXT);
   });
+
+  for (const words of ["Friday at", "Light the", "one pot", "To pack", "Weekend"])
+    it(`a_first_tap_puts_the_cursor_where_it_was_made: ${words}`, async () => {
+      const { el, saved, ui } = await open(390, 844);
+      tap(el, words);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await userEvent.keyboard("X");
+      ui.getByRole("button", { name: "Back to the notes" }).click();
+      await expect.poll(() => saved()).toBe(TEXT.replace(words, `${words}X`));
+    });
 
   it("looking_around_saves_nothing", async () => {
     const { el, server, saved, ui } = await open();
