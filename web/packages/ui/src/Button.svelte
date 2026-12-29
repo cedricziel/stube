@@ -34,7 +34,9 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
-    height: var(--control-md);
+    /* Grows with large text. As `auto` it would stretch in a row. */
+    height: fit-content;
+    min-height: var(--control-md);
     padding: 0 var(--space-4);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
@@ -77,11 +79,11 @@
     filter: brightness(1.1);
   }
   .sm {
-    height: var(--control-sm);
+    min-height: var(--control-sm);
     padding: 0 var(--space-3);
   }
   .lg {
-    height: var(--control-lg);
+    min-height: var(--control-lg);
     padding: 0 var(--space-5);
   }
   .button:disabled,
