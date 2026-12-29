@@ -301,6 +301,39 @@ mod tests {
         assert!(!overlap(&own, &top.join("data")));
     }
 
+    /// Everything `load` reads settings from is protected, whatever the setting is called.
+    #[test]
+    fn the_files_the_settings_were_read_from_are_the_servers_own() {
+        let (_dir, top) = disk();
+        for folder in ["secrets", "settings", "keys", "keys/below"] {
+            std::fs::create_dir(top.join(folder)).unwrap();
+        }
+        std::fs::write(top.join("secrets/db"), "postgres://u:p@db/stube\n").unwrap();
+        std::fs::write(top.join("settings/stube.toml"), "").unwrap();
+        let at = |path: &str| top.join(path).to_str().unwrap().to_owned();
+        let env = [
+            ("STUBE_SERVER__DATA_DIR", at("data")),
+            ("STUBE_SERVER__MASTER_KEY_FILE", at("keys/master.key")),
+            // A relative one starts at the working directory.
+            ("STUBE_DATABASE__URL_FILE", "secrets/db".to_owned()),
+        ];
+        let sources = crate::config::Sources {
+            config_arg: Some("settings/stube.toml".into()),
+            env: env.map(|(k, v)| (k.to_owned(), v)).into(),
+            cwd: top.clone(),
+        };
+
+        let loaded = crate::server::load(&sources, Vec::new()).unwrap();
+
+        let own = &loaded.server_folders;
+        for folder in ["secrets", "settings", "keys", "data"] {
+            assert!(overlap(own, &top.join(folder)), "{folder}");
+        }
+        for folder in ["media", "keys/below"] {
+            assert!(!overlap(own, &top.join(folder)), "{folder}");
+        }
+    }
+
     #[test]
     fn a_setting_that_is_a_link_protects_where_it_leads() {
         let (_dir, top) = disk();

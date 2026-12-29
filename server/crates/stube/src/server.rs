@@ -43,7 +43,7 @@ pub struct Loaded {
     /// Each compiled-in module's `[modules.<id>]` section without `enabled`.
     sections: BTreeMap<&'static str, Value>,
     /// The folders and files the server keeps its own data in.
-    server_folders: crate::server_folders::ServerFolders,
+    pub(crate) server_folders: crate::server_folders::ServerFolders,
     /// The `[identity]` section.
     identity: stube_identity::IdentityConfig,
     /// Filled with identity's services once it started; its `/api/v1`
@@ -377,7 +377,7 @@ pub(crate) const SERVER_ONLY_QUEUES: [(&str, &str); 2] = [
 
 /// The folders and files the server keeps its own data in, which modules may not offer.
 fn server_folders(
-    sources: &Sources,
+    config: &Config,
     core: &CoreConfig,
     blobs: &stube_blobs::BlobsConfig,
     scratch: &ScratchConfig,
@@ -389,14 +389,16 @@ fn server_folders(
         blobs.staging_dir(data_dir),
         scratch.dir(data_dir),
         core.server.key_file(),
+        core.server.update_record_file(),
     ];
-    crate::server_folders::ServerFolders::new(own.into_iter().chain(sources.file()?)).map_err(
-        |error| ConfigError::Invalid {
+    let read = config.files().iter().cloned();
+    crate::server_folders::ServerFolders::new(own.into_iter().chain(read)).map_err(|error| {
+        ConfigError::Invalid {
             key: "server.data_dir".into(),
             origin: "the working directory".into(),
             reason: error.to_string(),
-        },
-    )
+        }
+    })
 }
 
 /// Loads the configuration from `sources` for the core and `modules`, runs every enabled
@@ -549,7 +551,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         .map(|(_, source)| source.type_name.clone())
         .collect();
     source_types.sort();
-    let server_folders = server_folders(sources, &core, &blobs, &scratch)?;
+    let server_folders = server_folders(&config, &core, &blobs, &scratch)?;
     Ok(Loaded {
         server_folders,
         core,

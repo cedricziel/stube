@@ -127,12 +127,17 @@ MCP tools SHALL list, attach, scan and detach through the services and the autho
 
 ### Requirement: No mount reaches the server's own folders
 
-The server SHALL NOT open or list a mounted folder that equals, contains or lies in its data, blob, staging or scratch folder, or that contains its master key or settings file, also when the folder has a second name through a bind mount. The check SHALL look at the opened folder for each use, SHALL treat a doubt as an overlap and SHALL NOT tell a module any path. An overlap that is not already refused at start SHALL make only that mount unavailable.
+The server SHALL NOT open or list a mounted folder that equals, contains or lies in its data, blob, staging or scratch folder, or that contains its master key, update record, settings file or other files that hold a secret of the server, also under a second name through a bind mount. It SHALL check the opened folder for each use, SHALL treat a doubt as an overlap and SHALL NOT tell a module any path. An overlap not already refused at start SHALL make only that mount unavailable.
 
 #### Scenario: Data folder under a second name
 
 - **WHEN** the data folder is also bound to `/srv/media/server`, and `/srv/media` is a configured mount
 - **THEN** the server starts, the mount is unavailable, no file of it can be opened, and a server admin reads what to change
+
+#### Scenario: Folder that holds a secret of the server
+
+- **WHEN** the server reads its database address from a file in `/srv/keys`, and `/srv/keys` is a configured mount
+- **THEN** the mount is unavailable and no file of it can be opened
 
 #### Scenario: Folder beside the data folder
 
@@ -152,6 +157,11 @@ A server admin SHALL add, rename and remove folders inside the top folders that 
 
 - **WHEN** the path is absolute, contains `..`, or leads over a link
 - **THEN** the response is 422 with problem type `urn:stube:problem:validation` and nothing is stored
+
+#### Scenario: The server's own folders are not offered
+
+- **WHEN** a server admin lists a top folder that also holds the server's data folder, or adds a folder that overlaps it
+- **THEN** the list leaves that folder out and is not cached, and adding answers 422 without saying which folder of the server it overlaps
 
 #### Scenario: Swapped after adding
 

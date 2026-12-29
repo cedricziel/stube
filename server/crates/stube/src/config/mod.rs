@@ -326,17 +326,24 @@ impl ConfigSections {
     /// Any [`ConfigError`] found while reading the sources.
     pub fn load(self, sources: &Sources) -> Result<Config, ConfigError> {
         let mut figment = Figment::new();
-        if let Some(file) = sources.file()? {
+        let file = sources.file()?;
+        if let Some(file) = &file {
             figment = figment.merge(Toml::file_exact(file));
         }
-        let (secret_files, file_vars) = env::secret_files(sources, &self.secrets)?;
+        let secret_files = env::secret_files(sources, &self.secrets)?;
+        let files = file.into_iter().chain(secret_files.read).collect();
         let figment = figment
             .merge(env::listen_alias(&sources.env))
-            .merge(env::variables(&sources.env, &file_vars, &self.secrets))
-            .merge(secret_files);
+            .merge(env::variables(
+                &sources.env,
+                &secret_files.names,
+                &self.secrets,
+            ))
+            .merge(secret_files.vars);
         Ok(Config {
             figment,
             sections: self,
+            files,
         })
     }
 }
@@ -346,9 +353,16 @@ impl ConfigSections {
 pub struct Config {
     figment: Figment,
     sections: ConfigSections,
+    files: Vec<PathBuf>,
 }
 
 impl Config {
+    /// The files the settings were read from: the configuration file and every file a
+    /// `STUBE_<KEY>_FILE` variable names.
+    pub(crate) fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
+
     /// Extracts the section at dotted `path`; missing keys take the type's
     /// defaults.
     ///

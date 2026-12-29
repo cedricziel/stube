@@ -49,11 +49,13 @@ The settings file names the top folders the app may offer, once: `[modules.files
 | Route | Meaning |
 | --- | --- |
 | `GET /admin/files/mount-roots` | the top folders |
-| `GET /admin/files/mount-roots/{root}/folders?path=` | one level of folders, at most 1,000, without hidden ones and links |
+| `GET /admin/files/mount-roots/{root}/folders?path=` | one level of folders, at most 1,000, without hidden ones, links and folders that overlap the server's own (D7); `Cache-Control: no-store`, because it names folders of the disk |
 | `POST /admin/files/mounts` | adds a folder (`root`, `path`, `label`), with `Idempotency-Key`; the server makes the ID |
 | `PUT /admin/files/mounts/{id}` | changes the label, with `If-Match` |
 | `PUT /admin/files/mounts/{id}/households` | the existing route; it serves added folders too and stays the only way to set the list |
 | `DELETE /admin/files/mounts/{id}` | removes an added folder; one from the settings file answers 409 |
+
+Adding a folder that overlaps the server's own is refused. The answer says only that the folder overlaps the server's own data, never which folder or file of the server it is.
 
 The path of an added folder never changes, because shares, links and rights in the households hang on its files. Another path is another folder. Removing a folder makes it unavailable in the households that attached it; the question names their number first and says that adding the same path again makes a new folder, whose old attachments, shares and links do not come back. Files on the disk stay.
 
@@ -77,12 +79,13 @@ A listing waits two seconds at most and two run at once, so a disk that hangs ho
 
 ## D7. The server's own folders
 
-A mount must not equal, contain or lie in a folder the server keeps its own data in: the data, blob, staging and scratch folders, the folder that holds the master key and the one that holds the settings file. Modules cannot know these paths and must not learn them. The core therefore answers one question, `ctx.overlaps_server_folders(&File) -> bool`.
+A mount must not equal, contain or lie in a folder the server keeps its own data in: the data, blob, staging and scratch folders, and every folder that holds the master key, the record of the last update, the settings file or another file that holds a secret of the server. Modules cannot know these paths and must not learn them. The core therefore answers one question, `ctx.overlaps_server_folders(&File) -> bool`.
 
 - **It takes the opened folder**, not a path, so the answer is about what is used. It is asked again for each use.
 - **It compares positions, not names.** One folder can have a second name through a bind mount or a disk mounted twice. The kernel's mount table gives the device and the folder inside it for both sides, and what is mounted below them counts as well.
 - **It names no folder**, and whatever cannot be told is an overlap.
-- For the key and the settings file, only a folder that contains the file overlaps. Refusing everything beside `/srv/stube.toml` would take away folders that hold nothing of the server.
+- **Files that hold a secret of the server** are the ones a `STUBE_<KEY>_FILE` variable names, such as the database address. The list comes from the code that reads them at start, so a new secret is covered without a change here.
+- For a file, only a folder that contains it overlaps. Refusing everything beside `/srv/stube.toml` would take away folders that hold nothing of the server.
 - Known limit: a network share mounted twice over two connections looks like two filesystems.
 
 The cross-cutting concern is privacy: a module that offers folders of the server's disks must not offer the server's own, whoever wrote the module. Files uses it first. The addition is a minor version of the module contract (1.30). In WIT it takes a `wasi:filesystem` descriptor.
