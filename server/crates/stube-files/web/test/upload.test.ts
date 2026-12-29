@@ -3,7 +3,7 @@ import { waitFor } from "@testing-library/dom";
 import { describe, expect, it } from "vitest";
 import { UploadQueue } from "../src/upload.ts";
 import { folderId, problem } from "./fixtures.ts";
-import { type FakeServer, fakeServer, fileOf } from "./upload-server.ts";
+import { type FakeServer, fakeServer, fileOf, sha256 } from "./upload-server.ts";
 
 const DOCS = folderId(3);
 const HASH = "ab".repeat(32);
@@ -54,7 +54,7 @@ describe("UploadQueue", () => {
       {
         parent: DOCS,
         name: "video.mp4",
-        blob: "a".padStart(64, "0"),
+        blob: sha256([new Uint8Array(10).fill(7)]),
         media_type: "application/octet-stream",
         on_conflict: "rename",
         modified_at: "2026-11-30T00:00:00.000Z",

@@ -2,6 +2,7 @@
  * An in-memory stand-in for blob storage's resumable uploads (spec `resumable-uploads`) and
  * Files' create routes, for upload tests. Hooks let a test break a request or a quota.
  */
+import { createHash } from "node:crypto";
 import type { ApiAccess } from "@stube/sdk";
 import { problem } from "./fixtures.ts";
 
@@ -38,6 +39,12 @@ export interface FakeServer {
   /** The number of appends currently being served. */
   inFlight: number;
   maxInFlight: number;
+}
+
+export function sha256(parts: readonly Uint8Array[]): string {
+  const hash = createHash("sha256");
+  for (const part of parts) hash.update(part);
+  return hash.digest("hex");
 }
 
 export function fakeServer(): FakeServer {
@@ -133,8 +140,8 @@ export function fakeServer(): FakeServer {
                 return Response.json(
                   {
                     upload_id: id,
-                    // A stand-in for the BLAKE3 hex the server computes: the length, padded.
-                    blake3: stored.offset.toString(16).padStart(64, "0"),
+                    // A stand-in for the BLAKE3 hex the server computes, just as long.
+                    blake3: sha256(stored.bytes),
                     size: stored.offset,
                   },
                   { status: 201, headers: { "upload-complete": "?1" } },
