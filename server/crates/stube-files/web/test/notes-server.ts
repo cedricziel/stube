@@ -40,9 +40,13 @@ export function notesServer() {
     most: 200,
     /** The notes that hold a tag. */
     tags: new Map<string, string[]>(),
+    /** What was deleted, as it was. */
+    trash: new Map<string, Stored>(),
+    /** The keys of the requests that delete and bring back. */
+    keys: [] as (string | null)[],
     /** Answers instead of the route. */
     fail: undefined as
-      ((method: string, path: string) => Response | undefined) | undefined,
+      ((method: string, path: string, init: RequestInit) => Response | undefined) | undefined,
     /** Pages of the flat list hold this many. */
     page: 2000,
     api: undefined as unknown as ApiAccess,
@@ -152,6 +156,27 @@ export function notesServer() {
       return Response.json(
         all.find((one) => one.id === id) ?? { id, kind: "folder", name: "" },
       );
+    }
+    const id = `stube:files:file:${url.pathname.split("/")[5] ?? ""}`;
+    if (node && method === "DELETE") {
+      const file = files.get(id);
+      if (!file) return gone();
+      server.trash.set(id, file);
+      server.keys.push(headers.get("idempotency-key"));
+      files.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    if (method === "POST" && /\/trash\/[\w-]+\/restore$/.test(url.pathname)) {
+      const file = server.trash.get(id);
+      if (!file) return gone();
+      server.trash.delete(id);
+      server.keys.push(headers.get("idempotency-key"));
+      // Its folder may be gone and its name taken, as on the server.
+      if (file.parent !== BOOK && !folders.has(file.parent)) file.parent = HOME;
+      const taken = [...files.values()].some((one) => one.name === file.name && one.parent === file.parent);
+      if (taken) file.name = file.name.replace(/(\.\w+)$/, " (1)$1");
+      files.set(id, file);
+      return Response.json({ id, kind: "file", name: file.name, parent: file.parent });
     }
     const tagged = /^\/api\/files\/v1\/notebooks\/([\w-]+)\/tags$/.exec(
       url.pathname,
@@ -324,7 +349,7 @@ export function notesServer() {
         return response;
       }
       server.log.push(`${method} ${path}`);
-      return server.fail?.(method, path) ?? route(method, path, init);
+      return server.fail?.(method, path, init) ?? route(method, path, init);
     },
   };
   return server;

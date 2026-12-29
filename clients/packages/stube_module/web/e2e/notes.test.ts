@@ -159,4 +159,41 @@ describe("Notes in Hub", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     expect(errors).toEqual([]);
   });
+
+  it("a_deleted_note_comes_back_in_hub", async () => {
+    await go(steps().findLast((path) => !path.includes(uuid(2)))!);
+    const row = page.getByRole("treeitem", { name: "Garden" });
+    await row.waitFor();
+    const asked: string[] = [];
+    let there = true;
+    await page.route(`**${LIST}/${uuid(1)}/notes*`, (route) =>
+      there
+        ? route.fallback()
+        : route.fulfill({ headers: { etag: '"2"' }, json: { items: [], next_cursor: null } }),
+    );
+    await page.route(`**/api/files/v1/nodes/${uuid(2)}`, (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      asked.push("delete");
+      there = false;
+      return route.fulfill({ status: 204 });
+    });
+    await page.route(`**/api/files/v1/trash/${uuid(2)}/restore`, (route) => {
+      asked.push("restore");
+      there = true;
+      return route.fulfill({ json: { id: NOTE, kind: "file", name: "Garden.md", parent: BOOK } });
+    });
+    await row.tap();
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("menuitem", { name: "Delete" }).tap();
+    const undo = page.getByRole("button", { name: "Undo" });
+    await undo.waitFor();
+    await row.waitFor({ state: "detached" });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    const box = (await undo.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(760);
+    await undo.tap();
+    await page.getByText(/last frost/).waitFor();
+    expect(asked).toEqual(["delete", "restore"]);
+    expect(errors).toEqual([]);
+  });
 });
