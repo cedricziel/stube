@@ -407,7 +407,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await start(tester, [alex, bea], preserveSelection: true);
     expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
-    expect(find.textContaining('server ended this session'), findsOneWidget);
+    expect(find.textContaining('Stube ended this session'), findsOneWidget);
     expect(find.textContaining('Open Alex'), findsNothing);
     expect(find.textContaining('Open Bea'), findsOneWidget);
     tokenClient.close();
@@ -1361,7 +1361,7 @@ void main() {
     await start(tester, [bea], preserveSelection: true);
     expect(find.text('Sign in'), findsOneWidget);
     expect(
-      find.textContaining('server could not confirm revocation'),
+      find.textContaining('Stube couldn’t confirm that the session has ended'),
       findsOneWidget,
     );
     expect(find.textContaining('Bea'), findsOneWidget);
@@ -1444,9 +1444,9 @@ void main() {
     (tester) async {
       final [alex, bea] = await pair(tester);
       for (final (leftover, phrase) in [
-        (SignOutLeftover.revokedSecret, 'server ended this session'),
-        (SignOutLeftover.record, 'account record'),
-        (SignOutLeftover.cache, 'cached media'),
+        (SignOutLeftover.revokedSecret, 'Stube ended this session'),
+        (SignOutLeftover.record, 'removing the account from this phone'),
+        (SignOutLeftover.cache, 'copies kept for viewing'),
       ]) {
         await tester.pumpWidget(const SizedBox());
         await start(tester, [
@@ -1488,7 +1488,7 @@ void main() {
             .isNotEmpty,
       );
       expect(storedSignOutRecovery()['status'], 'pending');
-      expect(find.textContaining('server ended this session'), findsNothing);
+      expect(find.textContaining('Stube ended this session'), findsNothing);
 
       await tester.tap(find.textContaining('Open Bea'));
       await settle(
@@ -1508,7 +1508,7 @@ void main() {
       await settle(
         tester,
         done: () => find
-            .textContaining('server ended this session')
+            .textContaining('Stube ended this session')
             .evaluate()
             .isNotEmpty,
       );
@@ -1545,7 +1545,7 @@ void main() {
     );
 
     expect(
-      find.textContaining('server could not confirm revocation'),
+      find.textContaining('Stube couldn’t confirm that the session has ended'),
       findsNothing,
     );
     expect(storedSignOutRecovery()['status'], 'pending');
@@ -1595,7 +1595,9 @@ void main() {
       );
       expect(storedSignOutRecovery()['status'], 'pending');
       expect(
-        find.textContaining('server could not confirm revocation'),
+        find.textContaining(
+          'Stube couldn’t confirm that the session has ended',
+        ),
         findsNothing,
       );
 
@@ -1973,7 +1975,8 @@ void main() {
       expect(find.bySemanticsLabel('Account, Bea'), findsNothing);
       expect(
         find.textContaining(
-          'server ended this session, but its saved sign-out token could not be removed',
+          'Stube ended this session, but part of the saved sign-in couldn’t be '
+          'removed from this phone.',
         ),
         findsOneWidget,
       );
@@ -2073,7 +2076,7 @@ void main() {
       await settle(
         tester,
         done: () => find
-            .textContaining('server ended this session')
+            .textContaining('Stube ended this session')
             .evaluate()
             .isNotEmpty,
       );
@@ -2213,7 +2216,7 @@ void main() {
       await settle(
         tester,
         done: () => find
-            .textContaining('server ended this session')
+            .textContaining('Stube ended this session')
             .evaluate()
             .isNotEmpty,
       );
@@ -2278,7 +2281,7 @@ void main() {
     await settle(
       tester,
       done: () => find
-          .textContaining('server could not confirm revocation')
+          .textContaining('Stube couldn’t confirm that the session has ended')
           .evaluate()
           .isNotEmpty,
     );
@@ -2513,7 +2516,7 @@ void main() {
     );
     expect(storedSignOutRecovery()['status'], 'completed');
     expect(
-      find.textContaining('Signed out. Choose an account'),
+      find.textContaining('Signed out on this phone. Choose an account'),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox());

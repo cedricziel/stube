@@ -24,8 +24,8 @@ use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::mcp::{ToolAnnotations, ToolSpec};
 use stube_sdk::openapi::openapi::path::Operation;
-use stube_sdk::surface::ClientSurface;
-use stube_sdk::web::{Runtime, WebBundle, WebBundleMeta, WebFile, WindowDefaults};
+use stube_sdk::surface::{AppEntry, ClientSurface};
+use stube_sdk::web::{BackgroundDecl, Runtime, WebBundle, WebBundleMeta, WebFile, WindowDefaults};
 use stube_sdk::{
     AccountId, BoxFuture, Contributions, GlobalId, HouseholdId, Id, Jti, Manifest, Module,
     ModuleError, ModulesConfig, Principal, PrincipalKind, Problem, Registry, Role, RouteSpec,
@@ -403,6 +403,96 @@ async fn missing_module_scope_marks_unauthorized() {
     // Still listed, so the shell can offer "Allow access".
     assert_eq!(modules[1]["id"], "files");
     assert_eq!(modules[1]["authorized"], false);
+}
+
+/// Files offering the app Notebook, with a background surface of its own.
+fn files_with_app() -> Vec<ManifestModule> {
+    const COPY: &[BackgroundDecl] = &[BackgroundDecl::new("copy", "mini-player", "Copying")];
+    let mut meta = WebBundleMeta::new("^1", Runtime::Shared { svelte: "5.0.0" }, "index-3f9a.js")
+        .css(&["index-77c1.css"])
+        .accepts(&["files/file"]);
+    meta.backgrounds = COPY;
+    vec![ManifestModule::new(
+        "files",
+        "0.1.0",
+        ClientSurface::new().nav("Files", "files").app(
+            AppEntry::new("notebook", "Notebook", "file-text")
+                .route("/notebook")
+                .route("/notebook/note/{id}"),
+        ),
+        Some(WebBundle::new("files", meta, &FILES_ENTRY)),
+    )]
+}
+
+#[tokio::test]
+async fn an_app_is_listed_with_its_owners_bundle() {
+    let fx = fixture_with(files_with_app()).await;
+    let answer = get(
+        &fx,
+        Some(user(fx.household, Role::Member, &["files:read"])),
+        &[],
+    )
+    .await;
+    let modules = answer.json()["modules"].clone();
+    assert_eq!(modules[0]["id"], "files");
+    assert_eq!(modules[0].get("app_of"), None);
+    let app = &modules[1];
+    assert_eq!(app["id"], "notebook");
+    assert_eq!(app["app_of"], "files");
+    assert_eq!(app["version"], "0.1.0");
+    assert_eq!(app["authorized"], true);
+    assert_eq!(
+        app["surface"],
+        serde_json::json!({
+            "nav": {"name": "Notebook", "icon": "file-text"},
+            "routes": ["/notebook", "/notebook/note/{id}"],
+            "open_with": [],
+            "share_targets": [],
+        })
+    );
+    assert_eq!(app["bundle"]["entry"], "/ui/modules/files/index-3f9a.js");
+    assert_eq!(app["bundle"]["css"][0], "/ui/modules/files/index-77c1.css");
+    // The module's own work runs once, for the module.
+    assert_eq!(app["bundle"]["backgrounds"], serde_json::json!([]));
+    assert_eq!(app["bundle"]["accepts"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn an_app_needs_its_owners_scope() {
+    let fx = fixture_with(files_with_app()).await;
+    // Not even a scope of the app's own name helps.
+    let answer = get(
+        &fx,
+        Some(user(fx.household, Role::Member, &["notebook:read"])),
+        &[],
+    )
+    .await;
+    for module in answer.json()["modules"].as_array().unwrap() {
+        assert_eq!(module["authorized"], false, "{module}");
+    }
+}
+
+#[tokio::test]
+async fn an_app_leaves_with_its_owner() {
+    let mut modules = files_with_app();
+    // The household has `notes` off.
+    modules.push(ManifestModule::new(
+        "notes",
+        "0.1.0",
+        ClientSurface::new()
+            .nav("Notes", "notes")
+            .app(AppEntry::new("recipes", "Recipes", "file-text")),
+        None,
+    ));
+    let fx = fixture_with(modules).await;
+    let answer = get(&fx, Some(user(fx.household, Role::Owner, &[])), &[]).await;
+    let ids: Vec<_> = answer.json()["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|module| module["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["files", "notebook"]);
 }
 
 #[tokio::test]

@@ -25,8 +25,8 @@ const LIMIT: usize = 1 << 20;
 const PER_ACCOUNT: i64 = 200;
 const ON_SERVER: i64 = 1000;
 
-/// The pictures previews are made of.
-const MEDIA_TYPES: [&str; 7] = [
+/// The files previews are made of: pictures, and the first page of a PDF.
+const MEDIA_TYPES: [&str; 8] = [
     "image/jpeg",
     "image/png",
     "image/webp",
@@ -34,6 +34,7 @@ const MEDIA_TYPES: [&str; 7] = [
     "image/avif",
     "image/heic",
     "image/heif",
+    "application/pdf",
 ];
 
 /// The [`Thumbnails`] service as one module sees it.

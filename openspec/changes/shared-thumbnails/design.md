@@ -44,7 +44,9 @@ When the disk is below the existing reserve, no job is queued or run, nothing is
 
 The existing sandbox crate and launcher run `vips thumbnail` with the same options as Photos: auto-orientation, sRGB, all metadata stripped, one decoder thread, output at most 1 MiB. The pixel limit is checked from the header before decoding.
 
-The service adds no settings. The program that wires modules together reads Photos' decoder paths and limits (`vips_path`, `sandbox_runner_path`, `decode_timeout`, `decode_memory`, `allow_weak_sandbox`, `max_pixels`) and passes them to the service as plain values. When Photos is not built in or a value is missing, the built-in defaults apply, which equal Photos' defaults. The core reads no module section.
+A PDF goes through the sandbox twice (files-open-known-types D6). `pdftoppm` draws its first page, at most 1024 pixels on the longer side, as a PNG of at most 4 MiB, with 20 seconds and 512 MiB. The service copies that picture out of the directory the program could write to, without following a link, checks that it is a PNG of at most that size, and gives only the copy to `vips`, which never sees the PDF. A file is taken for a PDF by its first 1024 bytes, not by its name.
+
+The service adds no settings. The program that wires modules together reads Photos' decoder paths and limits (`vips_path`, `sandbox_runner_path`, `decode_timeout`, `decode_memory`, `allow_weak_sandbox`, `max_pixels`) and Files' path of `pdftoppm` (`pdftoppm_path`), and passes them to the service as plain values. When Photos is not built in or a value is missing, the built-in defaults apply, which equal Photos' defaults. The core reads no module section.
 
 ## D6. Cleanup
 

@@ -288,22 +288,53 @@ async fn paths(
         .collect())
 }
 
-/// The shared icon set name for a node's kind and media type.
+/// The shared icon set name for a node's kind and media type, as `iconOf` in `web/src/format.ts`.
 fn icon_for(kind: Kind, media_type: Option<&str>) -> &'static str {
     match kind {
         Kind::Folder => "folder",
         Kind::File => match media_type.unwrap_or_default() {
             mime if mime.starts_with("image/") => "photos",
-            mime if mime.starts_with("audio/") || mime.starts_with("video/") => "music",
+            mime if mime.starts_with("audio/") => "music",
+            mime if mime.starts_with("video/") => "video",
+            "application/pdf" => "file-pdf",
             mime if mime.starts_with("text/")
-                || matches!(
-                    mime,
-                    "application/json" | "application/pdf" | "application/xml"
-                ) =>
+                || matches!(mime, "application/json" | "application/xml") =>
             {
                 "file-text"
             }
+            "application/gzip"
+            | "application/vnd.rar"
+            | "application/x-7z-compressed"
+            | "application/x-bzip2"
+            | "application/x-gzip"
+            | "application/x-rar-compressed"
+            | "application/x-tar"
+            | "application/x-xz"
+            | "application/zip"
+            | "application/zstd" => "archive",
             _ => "file",
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_common_type_has_its_icon() {
+        for (media_type, icon) in [
+            (Some("application/pdf"), "file-pdf"),
+            (Some("text/markdown"), "file-text"),
+            (Some("image/heic"), "photos"),
+            (Some("audio/mpeg"), "music"),
+            (Some("video/mp4"), "video"),
+            (Some("application/zip"), "archive"),
+            (Some("application/vnd.oasis.opendocument.text"), "file"),
+            (None, "file"),
+        ] {
+            assert_eq!(icon_for(Kind::File, media_type), icon, "{media_type:?}");
+            assert!(stube_sdk::icons::contains(icon), "{icon}");
+        }
     }
 }

@@ -52,8 +52,7 @@ export async function send(
   const query = new URLSearchParams();
   for (const [name, chosen] of Object.entries(choices))
     if (chosen) query.set(name, "true");
-  const id = calendar.slice("stube:calendar:calendar:".length);
-  const path = `/api/calendar/v1/calendars/${id}/import?${query.toString()}`;
+  const path = `/api/calendar/v1/calendars/${calendar.slice(-36)}/import?${query.toString()}`;
   const answer = await request(
     ctx,
     path,
@@ -68,10 +67,12 @@ export async function send(
   return (await answer.json()) as Report;
 }
 
+const alone =
+  "Only you see these events in Stube. Whoever runs the server can reach the stored data.";
 /** Who sees the events there. */
 export const audience = {
-  private:
-    "Only you see these events in Stube. Whoever runs the server can reach the stored data.",
+  private: alone,
+  added: alone,
   shared:
     "Everyone in your household except guests can see and change these events.",
 };

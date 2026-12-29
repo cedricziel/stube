@@ -1,13 +1,22 @@
 //! Collections that a person adds beside the ones that `stube_sdk::collections` makes, each
-//! with a name and a colour. This file does not say what a collection holds, so that a second
-//! module can take it over.
+//! with a name. This file does not say what a collection holds, so that a second module can
+//! take it over.
 //!
-//! The table has the columns of `stube_sdk::collections` and `added`, `name`, `colour` and
-//! `deleted_at`. The SDK gets a view of the rows that are not `added`.
+//! The table has the columns of `stube_sdk::collections` and `added`, `name` and `deleted_at`,
+//! and those that the module needs beside them. The SDK gets a view of the rows that are not
+//! `added`.
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration as Lease,
+};
 use stube_sdk::{
-    CoreProblem, HouseholdTx, ModuleCtx, Principal, Problem,
-    authz::{AuthzTypeDef, MAX_BATCH, ObjectRef, SubjectType},
-    db::sqlx::{self, AssertSqlSafe},
+    AccountId, BoxFuture, Contributions, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal,
+    Problem, TxScope,
+    authz::{AuthzTypeDef, MAX_BATCH, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite},
+    db::sqlx::{self, AssertSqlSafe, QueryBuilder},
+    events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber},
+    jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
+    time::{Duration, OffsetDateTime},
 };
 use uuid::Uuid;
 
@@ -20,18 +29,41 @@ pub(crate) struct Added {
     pub(crate) table: &'static str,
 }
 
+/// How many one person can have. Deleted ones count until they are gone for good.
+pub(crate) const LIMIT: i64 = 20;
+/// How long a deleted one can come back, and one whose owner left waits for them.
+const KEPT_DAYS: i32 = 30;
+
+/// Columns that only the module knows, with their values.
+pub(crate) type Columns<'a> = &'a [(&'static str, &'a str)];
+
 /// A collection that the caller may use.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(crate) struct Row {
     pub(crate) id: Uuid,
     pub(crate) name: String,
-    pub(crate) colour: String,
+    pub(crate) deleted_at: Option<OffsetDateTime>,
+}
+
+impl Row {
+    /// When a deleted one is gone for good.
+    pub(crate) fn kept_until(&self) -> Option<OffsetDateTime> {
+        let days = Duration::days(KEPT_DAYS.into());
+        self.deleted_at.map(|deleted| deleted + days)
+    }
 }
 
 fn failed(error: sqlx::Error) -> Problem {
     // A diagnostic can contain the name.
     drop(error);
     Problem::core(CoreProblem::Internal)
+}
+
+fn account(principal: &Principal) -> Result<Uuid, Problem> {
+    let account = principal.account_id();
+    Ok(account
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?
+        .uuid())
 }
 
 impl Added {
@@ -69,14 +101,45 @@ impl Added {
         principal: &Principal,
         permission: &str,
     ) -> Result<Vec<Row>, Problem> {
-        let rows: Vec<Row> = sqlx::query_as(self.sql(
-            "SELECT id,name,colour FROM {table}
+        let rows = sqlx::query_as(self.sql(
+            "SELECT id,name,deleted_at FROM {table}
              WHERE household_id=$1 AND added AND deleted_at IS NULL ORDER BY id",
         ))
         .bind(tx.household().uuid())
         .fetch_all(tx.conn())
         .await
         .map_err(failed)?;
+        self.held(ctx, tx, principal, permission, rows).await
+    }
+
+    /// Those that the caller deleted and can still bring back, the oldest first.
+    pub(crate) async fn deleted(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+    ) -> Result<Vec<Row>, Problem> {
+        let rows = sqlx::query_as(self.sql(
+            "SELECT id,name,deleted_at FROM {table}
+             WHERE household_id=$1 AND added AND deleted_at>now()-make_interval(days=>$2)
+             ORDER BY id",
+        ))
+        .bind(tx.household().uuid())
+        .bind(KEPT_DAYS)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(failed)?;
+        self.held(ctx, tx, principal, "delete", rows).await
+    }
+
+    async fn held(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        permission: &str,
+        rows: Vec<Row>,
+    ) -> Result<Vec<Row>, Problem> {
         let objects: Vec<_> = rows.iter().map(|row| self.object(row.id)).collect();
         let mut held = Vec::with_capacity(rows.len());
         for objects in objects.chunks(MAX_BATCH) {
@@ -90,4 +153,311 @@ impl Added {
         let rows = rows.into_iter().zip(held);
         Ok(rows.filter_map(|(row, held)| held.then_some(row)).collect())
     }
+
+    /// Makes one that only the caller sees. The caller of this function refuses guests.
+    pub(crate) async fn create(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        name: &str,
+        more: Columns<'_>,
+    ) -> Result<Row, Problem> {
+        let (household, account) = (tx.household().uuid(), account(principal)?);
+        // One request of a person at a time, so that they stay within the limit.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("{}:added:{household}:{account}", self.module))
+            .execute(tx.conn())
+            .await
+            .map_err(failed)?;
+        let count: i64 =
+            sqlx::query_scalar(self.sql(
+                "SELECT count(*) FROM {table} WHERE household_id=$1 AND account_id=$2 AND added",
+            ))
+            .bind(household)
+            .bind(account)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(failed)?;
+        if count >= LIMIT {
+            return Err(Problem::core(CoreProblem::InsufficientStorage));
+        }
+        let id = Uuid::now_v7();
+        let mut insert = QueryBuilder::new("INSERT INTO ");
+        insert.push(self.table);
+        insert.push("(household_id,id,account_id,added,name");
+        for (column, _) in more {
+            insert.push(",").push(column);
+        }
+        insert.push(") VALUES (").push_bind(household);
+        insert.push(",").push_bind(id);
+        insert.push(",").push_bind(account);
+        insert.push(",true,").push_bind(name);
+        for (_, value) in more {
+            insert.push(",").push_bind(*value);
+        }
+        insert.push(")");
+        insert.build().execute(tx.conn()).await.map_err(failed)?;
+        let owner = SubjectRef::new("core/account", account);
+        let owns = TupleWrite::permanent(TupleKey::new(self.object(id), "owner", owner));
+        ctx.authz()?.write(tx, principal, &[owns], &[]).await?;
+        Ok(Row {
+            id,
+            name: name.to_owned(),
+            deleted_at: None,
+        })
+    }
+
+    /// Changes one that the caller owns, for everyone who sees it.
+    pub(crate) async fn change(
+        self,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+        name: Option<&str>,
+        more: Columns<'_>,
+    ) -> Result<Row, Problem> {
+        let mut update = QueryBuilder::new("UPDATE ");
+        update.push(self.table);
+        update.push(" SET name=coalesce(").push_bind(name);
+        update.push(",name)");
+        for (column, value) in more {
+            update.push(",").push(column);
+            update.push("=").push_bind(*value);
+        }
+        update.push(" WHERE household_id=");
+        update.push_bind(tx.household().uuid());
+        update.push(" AND id=").push_bind(id);
+        update.push(" AND account_id=");
+        update.push_bind(account(principal)?);
+        update.push(" AND added AND deleted_at IS NULL RETURNING id,name,deleted_at");
+        let changed = update.build_query_as().fetch_optional(tx.conn()).await;
+        changed
+            .map_err(failed)?
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
+    }
+
+    /// Deletes one that the caller can see. It is unknown from then on, and everything in it
+    /// is kept for its owner's change of mind.
+    pub(crate) async fn delete(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        let object = self.object(id);
+        let authz = ctx.authz()?;
+        if !authz.check(tx, principal, "delete", &object).await? {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        self.set_deleted(tx, id, "now()", "deleted_at IS NULL")
+            .await
+    }
+
+    /// Brings back one of those that [`Added::deleted`] found, for its owner only.
+    pub(crate) async fn restore(self, tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
+        self.set_deleted(tx, id, "NULL", "deleted_at IS NOT NULL")
+            .await
+    }
+
+    async fn set_deleted(
+        self,
+        tx: &mut HouseholdTx,
+        id: Uuid,
+        to: &'static str,
+        from: &'static str,
+    ) -> Result<(), Problem> {
+        let changed = sqlx::query(self.sql(&format!(
+            "UPDATE {{table}} SET deleted_at={to}
+             WHERE household_id=$1 AND id=$2 AND added AND {from}"
+        )))
+        .bind(tx.household().uuid())
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(failed)?;
+        // Another request was first.
+        if changed.rows_affected() == 0 {
+            return Err(Problem::core(CoreProblem::NotFound));
+        }
+        Ok(())
+    }
+}
+
+const REMOVED: &str = "dev.stube.core.membership.removed";
+const ACCOUNT_DELETED: &str = "dev.stube.core.account.deleted";
+
+/// What happens to them when people come and go. It follows the private ones of
+/// `stube_sdk::collections`, except that a guest cannot use what they added.
+impl Added {
+    /// Those that this account owns and has not deleted, while it belongs to the household,
+    /// also as a guest. For a job, which has no caller, such as an export.
+    pub(crate) async fn owned_by(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        account: AccountId,
+    ) -> Result<Vec<Row>, Problem> {
+        let home = [ObjectRef::new("core/household", tx.household().uuid())];
+        let belongs = ctx.authz()?.check_batch_as(tx, account, "view", &home);
+        if belongs.await? != [true] {
+            return Ok(Vec::new());
+        }
+        sqlx::query_as(self.sql(
+            "SELECT id,name,deleted_at FROM {table}
+             WHERE household_id=$1 AND account_id=$2 AND added AND deleted_at IS NULL ORDER BY id",
+        ))
+        .bind(tx.household().uuid())
+        .bind(account.uuid())
+        .fetch_all(tx.conn())
+        .await
+        .map_err(failed)
+    }
+
+    /// Notes who left, and forgets it for who is back. `gone` left just now. The caller holds
+    /// back changes of members.
+    async fn note_leavers(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        gone: Option<Uuid>,
+    ) -> Result<(), Problem> {
+        let home = ObjectRef::new("core/household", tx.household().uuid());
+        let members = ctx.authz()?.list_subjects(tx, &home, "view").await?;
+        sqlx::query(self.sql(
+            "UPDATE {table} SET left_at=CASE WHEN account_id=ANY($2) THEN NULL
+               WHEN account_id=$3 THEN now() ELSE coalesce(left_at,now()) END
+             WHERE household_id=$1 AND added AND account_id IS NOT NULL",
+        ))
+        .bind(home.id)
+        .bind(members.iter().map(|member| member.id).collect::<Vec<_>>())
+        .bind(gone)
+        .execute(tx.conn())
+        .await
+        .map_err(failed)?;
+        Ok(())
+    }
+
+    /// Removes for good what a deleted account had, or what was deleted or left too long ago,
+    /// with the access that the core keeps for a return.
+    async fn purge(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        scope: &TxScope,
+        account: Option<Uuid>,
+    ) -> Result<(), Problem> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(self.sql(
+            "SELECT id FROM {table} WHERE household_id=$1 AND added
+               AND (account_id=$2 OR ($2 IS NULL
+                 AND least(left_at,deleted_at)<=now()-make_interval(days=>$3))) FOR UPDATE",
+        ))
+        .bind(tx.household().uuid())
+        .bind(account)
+        .bind(KEPT_DAYS)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(failed)?;
+        for id in ids {
+            let object = self.object(id);
+            ctx.authz()?
+                .remove_object_scoped(tx, scope, &object)
+                .await?;
+            sqlx::query(self.sql("DELETE FROM {table} WHERE household_id=$1 AND id=$2"))
+                .bind(tx.household().uuid())
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    /// Brings everything in line with who belongs to the household, also when an event about
+    /// it never came.
+    pub(crate) async fn tidy(self, ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
+        let mut tx = ctx.begin(scope).await?;
+        // Holds back every change of members and access until this one is done.
+        ctx.authz()?.write_scoped(&mut tx, scope, &[], &[]).await?;
+        self.note_leavers(ctx, &mut tx, None).await?;
+        self.purge(ctx, &mut tx, scope, None).await?;
+        tx.commit().await
+    }
+
+    async fn follow(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        scope: &TxScope,
+        event: &EventEnvelope,
+    ) -> Result<(), Problem> {
+        let account = event.data["account"].as_str();
+        let account = account.and_then(|id| id.parse::<GlobalId>().ok());
+        let account = account
+            .ok_or_else(|| Problem::core(CoreProblem::Validation))?
+            .uuid();
+        ctx.authz()?.write_scoped(tx, scope, &[], &[]).await?;
+        if event.type_ == ACCOUNT_DELETED {
+            return self.purge(ctx, tx, scope, Some(account)).await;
+        }
+        let gone = (event.type_ == REMOVED).then_some(account);
+        self.note_leavers(ctx, tx, gone).await
+    }
+
+    /// Follows who belongs to the household, also while the module is off, and tidies up each
+    /// day. `ctx` is set when the module starts and when its worker is ready.
+    pub(crate) fn contribute(self, c: &mut Contributions, ctx: Arc<OnceLock<ModuleCtx>>) {
+        let name = format!("{}.{}", self.module, self.name);
+        let owners = Arc::new(Owners(self, ctx));
+        let types = [
+            "dev.stube.core.membership.created",
+            REMOVED,
+            ACCOUNT_DELETED,
+        ];
+        c.add(EventSubscriber::new(name.clone(), types, owners.clone()));
+        c.add(JobKind::new(&name, owners).lease(Lease::from_secs(300)));
+        c.add(RecurringJob::new(&name, &name, "47 3 * * *").per_household());
+    }
+}
+
+struct Owners(Added, Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for Owners {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let ctx = self.1.get().ok_or_else(|| code("not-ready"))?;
+            let scope = delivery.household_scope().cloned();
+            let (Some(scope), Some(tx)) = (scope, delivery.household_tx()) else {
+                return Err(code("wrong-scope"));
+            };
+            let done = self.0.follow(ctx, tx, &scope, event).await;
+            done.map_err(|_| code("owners"))
+        })
+    }
+}
+
+impl JobHandler for Owners {
+    fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        let (added, ctx) = (self.0, self.1.clone());
+        Box::pin(async move {
+            if let (Some(ctx), Some(scope)) = (ctx.get(), job.scope())
+                && added.tidy(ctx, &scope).await.is_ok()
+            {
+                return JobOutcome::Done;
+            }
+            JobOutcome::Retry {
+                after: None,
+                code: code("owners"),
+            }
+        })
+    }
+}
+
+fn code(code: &'static str) -> ErrorCode {
+    ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
 }

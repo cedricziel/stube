@@ -49,6 +49,22 @@ final class StubeColors {
     required this.dangerSoft,
     required this.info,
     required this.infoSoft,
+    required this.swatchTeal,
+    required this.swatchTealSoft,
+    required this.swatchBlue,
+    required this.swatchBlueSoft,
+    required this.swatchPurple,
+    required this.swatchPurpleSoft,
+    required this.swatchPink,
+    required this.swatchPinkSoft,
+    required this.swatchRed,
+    required this.swatchRedSoft,
+    required this.swatchOrange,
+    required this.swatchOrangeSoft,
+    required this.swatchGreen,
+    required this.swatchGreenSoft,
+    required this.swatchGrey,
+    required this.swatchGreySoft,
     required this.scrim,
     required this.media,
   });
@@ -185,6 +201,54 @@ final class StubeColors {
   /// Info banners and badges.
   final int infoSoft;
 
+  /// The teal that a person picks for a calendar: its edge and mark on a surface or on swatch-teal-soft. Its name always stands beside it.
+  final int swatchTeal;
+
+  /// Ground of an event in a teal calendar, with ink or ink-muted text.
+  final int swatchTealSoft;
+
+  /// The blue that a person picks for a calendar: its edge and mark on a surface or on swatch-blue-soft. Its name always stands beside it.
+  final int swatchBlue;
+
+  /// Ground of an event in a blue calendar, with ink or ink-muted text.
+  final int swatchBlueSoft;
+
+  /// The purple that a person picks for a calendar: its edge and mark on a surface or on swatch-purple-soft. Its name always stands beside it.
+  final int swatchPurple;
+
+  /// Ground of an event in a purple calendar, with ink or ink-muted text.
+  final int swatchPurpleSoft;
+
+  /// The pink that a person picks for a calendar: its edge and mark on a surface or on swatch-pink-soft. Its name always stands beside it.
+  final int swatchPink;
+
+  /// Ground of an event in a pink calendar, with ink or ink-muted text.
+  final int swatchPinkSoft;
+
+  /// The red that a person picks for a calendar: its edge and mark on a surface or on swatch-red-soft. Its name always stands beside it.
+  final int swatchRed;
+
+  /// Ground of an event in a red calendar, with ink or ink-muted text.
+  final int swatchRedSoft;
+
+  /// The orange that a person picks for a calendar: its edge and mark on a surface or on swatch-orange-soft. Its name always stands beside it.
+  final int swatchOrange;
+
+  /// Ground of an event in a orange calendar, with ink or ink-muted text.
+  final int swatchOrangeSoft;
+
+  /// The green that a person picks for a calendar: its edge and mark on a surface or on swatch-green-soft. Its name always stands beside it.
+  final int swatchGreen;
+
+  /// Ground of an event in a green calendar, with ink or ink-muted text.
+  final int swatchGreenSoft;
+
+  /// The grey that a person picks for a calendar: its edge and mark on a surface or on swatch-grey-soft. Its name always stands beside it.
+  final int swatchGrey;
+
+  /// Ground of an event in a grey calendar, with ink or ink-muted text.
+  final int swatchGreySoft;
+
   /// Backdrop behind modal dialogs and the phone launcher.
   final int scrim;
 
@@ -237,6 +301,22 @@ final class StubeColors {
     dangerSoft: 0xFFF9E2DB,
     info: 0xFF0B5D94,
     infoSoft: 0xFFDCEAF5,
+    swatchTeal: 0xFF1B6B62,
+    swatchTealSoft: 0xFFD8EAE5,
+    swatchBlue: 0xFF3767B5,
+    swatchBlueSoft: 0xFFDFE8F7,
+    swatchPurple: 0xFF7A4FA3,
+    swatchPurpleSoft: 0xFFECE2F5,
+    swatchPink: 0xFFA83F73,
+    swatchPinkSoft: 0xFFF8E0EB,
+    swatchRed: 0xFFB0361C,
+    swatchRedSoft: 0xFFF9E2DB,
+    swatchOrange: 0xFF9C5800,
+    swatchOrangeSoft: 0xFFF9E6CD,
+    swatchGreen: 0xFF3F7029,
+    swatchGreenSoft: 0xFFE2EED9,
+    swatchGrey: 0xFF5E564C,
+    swatchGreySoft: 0xFFE9E3DA,
     scrim: 0x6626211C,
     media: 0xFF14110F,
   );
@@ -287,6 +367,22 @@ final class StubeColors {
     dangerSoft: 0xFF3D1D15,
     info: 0xFF7CC0EE,
     infoSoft: 0xFF142C3D,
+    swatchTeal: 0xFF72C6B8,
+    swatchTealSoft: 0xFF1D3632,
+    swatchBlue: 0xFF8FB4F2,
+    swatchBlueSoft: 0xFF1D2C47,
+    swatchPurple: 0xFFC3A0E6,
+    swatchPurpleSoft: 0xFF33264A,
+    swatchPink: 0xFFEE9CC2,
+    swatchPinkSoft: 0xFF44202F,
+    swatchRed: 0xFFFF9F80,
+    swatchRedSoft: 0xFF3D1D15,
+    swatchOrange: 0xFFEEB05C,
+    swatchOrangeSoft: 0xFF3A2912,
+    swatchGreen: 0xFF9ACB7D,
+    swatchGreenSoft: 0xFF23341A,
+    swatchGrey: 0xFFB8ADA0,
+    swatchGreySoft: 0xFF38312B,
     scrim: 0x99000000,
     media: 0xFF0C0A09,
   );

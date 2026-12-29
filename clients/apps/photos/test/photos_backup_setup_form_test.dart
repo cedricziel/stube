@@ -151,7 +151,7 @@ void main() {
       expect(caller.counts.single.since, isNull);
       caller.countReplies.single.complete(115);
       await tester.pump();
-      expect(find.text('115 items, all time'), findsOneWidget);
+      expect(find.text('115 photos and videos, all time'), findsOneWidget);
     });
 
     testWidgets('every policy choice reaches the submit', (tester) async {
@@ -161,7 +161,7 @@ void main() {
       await tester.tap(
         find.text('Wi-Fi and mobile data for photos and videos'),
       );
-      await tester.tap(find.text('Pause on battery saver'));
+      await tester.tap(find.text('Pause when Battery Saver is on'));
       await tester.tap(find.text('Only while charging'));
       await tester.tap(find.text('Include videos'));
       await tester.tap(_allTime);
@@ -364,7 +364,10 @@ void main() {
         await tester.pump();
 
         expect(caller.counts.last.since, day);
-        expect(find.text('5 items from ${label(day)}'), findsOneWidget);
+        expect(
+          find.text('5 photos and videos from ${label(day)}'),
+          findsOneWidget,
+        );
         expect(find.text('From today (${label(day)})'), findsOneWidget);
         await tester.tap(_submit);
         await tester.pump();
@@ -400,12 +403,18 @@ void main() {
       expect(caller.counts.single.since, _today);
       expect(caller.counts.single.includeVideos, isTrue);
       expect(find.text('Counting…'), findsOneWidget);
-      expect(find.textContaining('items'), findsNothing);
+      expect(
+        find.textContaining(RegExp(r'\d+ (photos and videos|photo or video)')),
+        findsNothing,
+      );
 
       caller.countReplies.single.complete(312);
       await tester.pump();
 
-      expect(find.text('312 items from 19 Dec 2026'), findsOneWidget);
+      expect(
+        find.text('312 photos and videos from 19 Dec 2026'),
+        findsOneWidget,
+      );
       expect(find.text('Counting…'), findsNothing);
     });
 
@@ -428,7 +437,7 @@ void main() {
       expect(caller.counts, isEmpty);
       expect(find.text('Counting…'), findsNothing);
       expect(
-        find.text('Counts appear once Photos may read your library.'),
+        find.text('Counts appear once Stube Photos may read your library.'),
         findsOneWidget,
       );
       expect(tester.widget<FilledButton>(_submit).onPressed, isNotNull);
@@ -442,8 +451,14 @@ void main() {
       caller.countReplies.single.completeError(StateError('no'));
       await tester.pump();
 
-      expect(find.text('The items could not be counted.'), findsOneWidget);
-      expect(find.textContaining(RegExp(r'\d+ items')), findsNothing);
+      expect(
+        find.text('The photos and videos couldn’t be counted.'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(RegExp(r'\d+ (photos and videos|photo or video)')),
+        findsNothing,
+      );
       expect(tester.widget<FilledButton>(_submit).onPressed, isNotNull);
 
       await tester.tap(_countAgain);
@@ -452,7 +467,7 @@ void main() {
       expect(find.text('Counting…'), findsOneWidget);
       caller.countReplies.last.complete(7);
       await tester.pump();
-      expect(find.text('7 items from 19 Dec 2026'), findsOneWidget);
+      expect(find.text('7 photos and videos from 19 Dec 2026'), findsOneWidget);
     });
 
     testWidgets(
@@ -468,8 +483,8 @@ void main() {
         caller.countReplies.first.complete(5); // arrives late
         await tester.pump();
 
-        expect(find.text('4000 items, all time'), findsOneWidget);
-        expect(find.textContaining('5 items'), findsNothing);
+        expect(find.text('4000 photos and videos, all time'), findsOneWidget);
+        expect(find.textContaining('5 photos and videos'), findsNothing);
 
         await tester.tap(_fromToday);
         await tester.pump();
@@ -497,7 +512,10 @@ void main() {
       caller.countReplies[2].complete(12);
       await tester.pump();
 
-      expect(find.text('12 items from 19 Dec 2026'), findsOneWidget);
+      expect(
+        find.text('12 photos and videos from 19 Dec 2026'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('turning videos off asks again and drops the old number', (
@@ -514,7 +532,10 @@ void main() {
       expect(find.textContaining('312'), findsNothing);
       caller.countReplies.last.complete(300);
       await tester.pump();
-      expect(find.text('300 items from 19 Dec 2026'), findsOneWidget);
+      expect(
+        find.text('300 photos and videos from 19 Dec 2026'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('an account switch starts over: a new scope, a new question, '
@@ -534,10 +555,13 @@ void main() {
       caller.countReplies[0].complete(1); // Alex, stale
       caller.countReplies[1].complete(2); // Alex, stale
       await tester.pump();
-      expect(find.textContaining(RegExp(r'\d+ items')), findsNothing);
+      expect(
+        find.textContaining(RegExp(r'\d+ (photos and videos|photo or video)')),
+        findsNothing,
+      );
       caller.countReplies.last.complete(9);
       await tester.pump();
-      expect(find.text('9 items, all time'), findsOneWidget);
+      expect(find.text('9 photos and videos, all time'), findsOneWidget);
       await tester.tap(_submit);
       await tester.pump();
       expect(caller.submits.single.policy.onlyWhileCharging, isFalse);
@@ -932,7 +956,7 @@ void main() {
       caller.countReplies.single.complete(8);
       await tester.pumpAndSettle();
 
-      final count = find.text('8 items, all time');
+      final count = find.text('8 photos and videos, all time');
       expect(
         tester.getBottomLeft(count).dy,
         lessThan(tester.getTopLeft(_submit).dy),
@@ -972,7 +996,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final said = find.text(
-        'A folder “Pixel 8” is already on your server. Choose another name.',
+        'A folder “Pixel 8” is already on Stube. Choose another name.',
       );
       expect(said.hitTestable(), findsOneWidget);
       expect(find.textContaining('could not be set up'), findsNothing);
@@ -992,12 +1016,12 @@ void main() {
           await tester.pumpWidget(form(counting: false));
           for (final (name, said) in [
             ('a/b', deviceFolderNameProblem('a/b')!),
-            ('iOS device', 'already on your server. Choose another name.'),
+            ('iPhone', 'already on Stube. Choose another name.'),
           ]) {
             await tester.ensureVisible(_name);
             await tester.enterText(_name, name);
             await tester.pump();
-            if (name == 'iOS device') {
+            if (name == 'iPhone') {
               await tester.ensureVisible(_submit);
               await tester.tap(_submit);
               await tester.pump();

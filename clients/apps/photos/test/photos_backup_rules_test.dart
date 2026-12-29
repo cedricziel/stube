@@ -133,7 +133,7 @@ void main() {
 
     expect(toggle(tester, 'Include videos').value, isTrue);
     expect(
-      find.text('Videos already backed up stay on your server.'),
+      find.text('Videos already backed up stay on Stube.'),
       findsOneWidget,
     );
   });
@@ -212,7 +212,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('An upload that was already under way may still finish.'),
+      find.text('Something already being sent may still finish.'),
       findsOneWidget,
     );
   });
@@ -478,9 +478,9 @@ void main() {
 
       expect(
         find.text(
-          'Stube couldn’t check whether this fills a shared album. Photos '
-          'may be shared with others.\n'
-          'New photos in a shared album are shared automatically, with the '
+          'Stube couldn’t check whether this fills a shared album. Your '
+          'photos and videos may be shared with others.\n'
+          'New ones in a shared album are shared automatically, with the '
           'location they carry.',
         ),
         findsOneWidget,

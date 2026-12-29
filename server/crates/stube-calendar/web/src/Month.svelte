@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import { tick } from "svelte";
+  import { colours, type Calendar } from "./api.ts";
   import {
     addDays,
     addMonths,
@@ -16,7 +17,7 @@
     locale,
     label,
     events,
-    ownCalendar,
+    places,
     choose,
   }: {
     /** The chosen day. Its month is shown. */
@@ -28,8 +29,8 @@
     label: string;
     /** What happens on each day. `undefined` while it is not known. */
     events: Map<string, Occurrence[]> | undefined;
-    /** The person's private calendar, to mark what is in it. */
-    ownCalendar: string | undefined;
+    /** The calendars of this person, for the colour and the lock. */
+    places: Calendar[];
     choose: (day: string) => void;
   } = $props();
 
@@ -129,8 +130,13 @@
             {#if found.length}
               <div class="titles">
                 {#each found.slice(0, found.length > 3 ? 2 : 3) as event, index (index)}
-                  <span class="title" class:all-day={event.all_day}>
-                    {#if event.calendar === ownCalendar}
+                  {@const place = places.find(({ id }) => id === event.calendar)}
+                  <span
+                    class="title"
+                    class:all-day={event.all_day}
+                    style={colours(place)}
+                  >
+                    {#if place?.kind === "private"}
                       <Icon name="lock" size="sm" />
                     {/if}
                     {event.title || "Untitled"}
@@ -216,6 +222,7 @@
   }
   .title {
     overflow: hidden;
+    border-inline-start: var(--space-1) solid var(--edge);
     border-radius: var(--radius-sm);
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -226,7 +233,7 @@
     vertical-align: -0.125em;
   }
   .all-day {
-    background: var(--info-soft);
+    background: var(--ground);
     color: var(--ink);
   }
   .count {

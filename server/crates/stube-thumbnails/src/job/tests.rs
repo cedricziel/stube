@@ -36,20 +36,58 @@ VP8 \x06\0\0\0small!";
 #[derive(Default)]
 struct Writes(AtomicUsize, AtomicBool);
 
+/// What the fake draws of a PDF: a blank page as large as one may be, and one pixel wider.
+const DRAWN: &[u8] = include_bytes!("../../testdata/page.png");
+const TOO_LARGE: &[u8] = include_bytes!("../../testdata/page-too-large.png");
+
 impl Decode for Writes {
     fn preview<'a>(
         &'a self,
-        _: &'a Path,
+        input: &'a Path,
         output_dir: &'a Path,
         _: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         let timed_out = self.1.load(Ordering::SeqCst);
         Box::pin(async move {
+            let source = tokio::fs::read(input).await.unwrap_or_default();
+            assert!(
+                !source.starts_with(b"%PDF-"),
+                "a PDF reached the picture decoder"
+            );
             if timed_out {
                 return Err(Failure::Retry("decoder-timeout"));
             }
             tokio::fs::write(output_dir.join(OUTPUT), WRITTEN)
+                .await
+                .map_err(|_| Failure::Retry("write"))
+        })
+    }
+
+    fn first_page<'a>(
+        &'a self,
+        input: &'a Path,
+        output_dir: &'a Path,
+        _: BoxFuture<'static, ()>,
+    ) -> BoxFuture<'a, Result<(), Failure>> {
+        Box::pin(async move {
+            let source = tokio::fs::read(input).await.unwrap_or_default();
+            if source.ends_with(b"broken") {
+                return Err(Failure::Exited(1));
+            }
+            let page = output_dir.join(PAGE);
+            if source.ends_with(b"a link") {
+                return std::os::unix::fs::symlink(input, page)
+                    .map_err(|_| Failure::Retry("write"));
+            }
+            let drawn = if source.ends_with(b"a huge page") {
+                TOO_LARGE
+            } else if source.ends_with(b"another format") {
+                b"P6\n1 1\n255\nrgb"
+            } else {
+                DRAWN
+            };
+            tokio::fs::write(page, drawn)
                 .await
                 .map_err(|_| Failure::Retry("write"))
         })
@@ -358,6 +396,49 @@ async fn a_finished_job_makes_the_preview_ready_and_forgets_who_asked() {
     assert_eq!((width, height, &data[..]), (2, 1, PREVIEW));
     let asker: Option<Uuid> = f.value("SELECT requested_by FROM core.thumbnails").await;
     assert_eq!(asker, None);
+}
+
+#[tokio::test]
+async fn the_first_page_is_the_preview() {
+    // A few bytes before the header are common, and PDF readers accept them.
+    for bytes in ["%PDF-1.7 a letter", "\u{feff}\n%PDF-1.4 a scan"] {
+        let f = Fixture::new().await;
+        let file = f.file(bytes).await;
+        f.ask(&file).await;
+
+        f.render().await;
+
+        assert!(
+            matches!(f.ask(&file).await, Thumbnail::Ready { .. }),
+            "{bytes}"
+        );
+        assert_eq!(f.decoder.0.load(Ordering::SeqCst), 1, "{bytes}");
+    }
+}
+
+#[tokio::test]
+async fn a_broken_pdf_keeps_its_icon() {
+    // One that cannot be drawn, and three whose program left something else than the page.
+    for bytes in [
+        "%PDF-1.7 broken",
+        "%PDF-1.7 a link",
+        "%PDF-1.7 a huge page",
+        "%PDF-1.7 another format",
+    ] {
+        let f = Fixture::new().await;
+        let file = f.file(bytes).await;
+        f.ask(&file).await;
+        let id = f.row().await;
+
+        let made = f
+            .renderer
+            .render(&f.scope(), id, Box::pin(std::future::pending()), true)
+            .await;
+
+        assert_eq!(made, Err("decode-failed"), "{bytes}");
+        assert_eq!(f.ask(&file).await, Thumbnail::Unavailable, "{bytes}");
+        assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0, "{bytes}");
+    }
 }
 
 #[tokio::test]
