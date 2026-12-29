@@ -47,6 +47,7 @@ mod phone_backups;
 mod place;
 mod resolver;
 mod search;
+pub mod settings;
 mod sidecar;
 mod state;
 mod summaries;
@@ -111,6 +112,7 @@ impl Module for Photos {
         album_search::contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver::AlbumResolver));
         contributions.add(surface::surface());
+        contributions.add(settings::schema());
         contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())
     }
