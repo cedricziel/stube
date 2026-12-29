@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/hub_texts.dart';
 import 'notification_settings_page.dart';
 import 'notifications_controller.dart';
 
@@ -48,10 +49,10 @@ class _NotificationsBellState extends State<NotificationsBell> {
     valueListenable: widget.unread,
     builder: (context, count, _) => IconButton(
       tooltip: switch (count) {
-        < 1 => 'Notifications',
-        > StubeCountBadge.max =>
-          'Notifications, more than ${StubeCountBadge.max} unread',
-        _ => 'Notifications, $count unread',
+        > StubeCountBadge.max => HubTexts.of(
+          context,
+        ).notificationsOver(StubeCountBadge.max),
+        _ => HubTexts.of(context).notifications(count),
       },
       onPressed: widget.onPressed,
       icon: StubeCountBadge(count: count, child: const StubeIcon('bell')),

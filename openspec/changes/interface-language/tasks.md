@@ -56,7 +56,7 @@ German.
 - [x] 4.1c Start with `uses the account's choice after sign-in` and `starts offline in the chosen language`. The apps read the choice after signing in and at each start, keep it until signing out, and ask in it before signing out.
 - [x] 4.1d Start with `the account menu is in German and switches from there`. Translate the account menu of Photos.
 - [x] 4.1e Start with `the account page is in German and Home stays in English`. Translate the account page of Hub, with the backup report.
-- [ ] 4.1f Add the names of `NavEntry` to its Dart type and show them, together with the other names in the navigation of Hub.
+- [x] 4.1f Start with `home_and_the_navigation_are_in_german`. Add the names of `NavEntry` to its Dart type and show them, together with the other names in the navigation of Hub and with Home, which is on screen with them.
 - [x] 4.2a Start with `offers four languages and saves the choice` in both apps. Add **Language** to the account page of Hub and, as a group of its own between Account and About, to the Settings page of Photos.
 - [x] 4.2b Start with `files_tab_opens_in_the_chosen_language`. Pass the choice to the web pages in Hub as `session.locale`.
 - [ ] 4.3 Start with `explains photo access in German`. Translate the setup of the backup, the texts for permissions on iPhone and Android, and Android's backup notification. The setup of the backup waits for the redesigned settings of the backup, which share its words.
@@ -67,7 +67,7 @@ Several pull requests, one for each area. Start each with a widget test that ope
 screen in German.
 
 - [ ] 5.1 Photos: library, albums, search and backup status, with `stube_photos`.
-- [ ] 5.2 Hub: home, household, tasks, notifications.
+- [ ] 5.2 Hub: household, tasks, notifications, the list of apps, search, and the pages that show an app loading or failing.
 - [ ] 5.3 Hub on the Mac: folder sync, menus and windows of its own.
 
 ## 6. Files in German
