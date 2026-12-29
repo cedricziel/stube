@@ -2,9 +2,15 @@
 
 Ship one group per PR. Start each task with the named failing test. Record simulator and paired hardware evidence separately in #2618.
 
-## 1. Read a shared list with the phone locked
+## 1a. Let the paired Watch request a shared list from Hub
 
-- [ ] 1.1 Start with `lockedPhoneLoadsSharedList`. Add the Watch target and Hub bridge, page shared lists and items, preserve selection across rename and refresh a partner's addition on physical devices with Hub backgrounded.
+- [x] 1a.1 Start with `lockedPhoneLoadsSharedList` and `oldHouseholdReplyIsDiscarded`. Read all pages with the generated client, preserve list identity across rename, reject non-shared selections and discard expired replies.
+- [x] 1a.2 Start with `paired Watch refreshes without mounting Tasks`. Connect the iOS method channel to Hub's active session and clear it when Hub leaves the household.
+- [ ] 1a.3 Run the focused Flutter tests, verify and applicable CI. A simulated channel request proves only the phone side.
+
+## 1b. Read a shared list with the phone locked
+
+- [ ] 1.1 Start with `lockedPhoneLoadsSharedList`. Add the Watch target and WatchConnectivity bridge, show shared lists and items, preserve selection across rename and refresh a partner's addition on physical devices with Hub backgrounded.
 - [ ] 1.2 Start with `oldHouseholdReplyIsDiscarded` and `disconnectedListExpires`. Cover sign-out, switch, unpairing, ACL reset, denied reads, private lists, expiry and recovery. Update stube-ui and ui-components for native Watch controls.
 - [ ] 1.3 Run bridge and Watch tests, check large text and VoiceOver, run verify and pass applicable CI before proceeding.
 
