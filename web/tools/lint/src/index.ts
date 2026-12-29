@@ -9,10 +9,20 @@ const WEB = ["web/**", "server/crates/*/web/**"];
 /** Directories whose styles must use tokens (design D19, D20). */
 const STYLED = ["web/shell/**", "web/packages/ui/**"];
 /** What takes its texts from a catalogue; a package joins once it is translated. */
-const TRANSLATED = ["web/shell/src/**/*.svelte", "web/shell/src/**/*.ts"];
-/** The catalogues, and the pages that open before the desktop or without an account. */
+const TRANSLATED = ["web/shell/src", "web/packages/ui/src"].flatMap((dir) => [
+  `${dir}/**/*.svelte`,
+  `${dir}/**/*.ts`,
+]);
+/**
+ * The catalogues, the pages that open before the desktop or without an account, and what only
+ * apps use, which is translated with the first of them.
+ */
 const UNTRANSLATED = [
   "web/shell/src/texts/**",
+  "web/packages/ui/src/texts/**",
+  "web/packages/ui/src/Collection.svelte",
+  "web/packages/ui/src/SharePanel*.svelte",
+  "web/packages/ui/src/sharing*.ts",
   "web/shell/src/share/**",
   "web/shell/src/BootFailed.svelte",
   "web/shell/src/GuestPage.svelte",
