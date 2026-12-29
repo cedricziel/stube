@@ -25,11 +25,12 @@ Standard: none covers this. Errors use RFC 9457 and retries `Idempotency-Key`, a
 ## Impact
 
 - **Who benefits:** the person who runs a home server, and the household that wants to see its media disk.
-- **Smallest outcome (group 1):** an admin attaches an offered folder, opens a file in it and detaches it, on the web and in Hub on a phone, without a terminal. Every file on the disk is unchanged.
+- **Smallest outcome (group 1):** an admin attaches an offered folder, finds its files listed and detaches it, on the web and in Hub on a phone, without a terminal. Every file on the disk is unchanged.
 - **Owner:** the `files` module, and `web/system` for the Admin part. No core or SDK change.
 
 ## Known limits
 
+- Files in a mounted folder can be listed and found, not opened or downloaded, until the safe opener exists (`files` group 24). The page and the guide say so.
 - The server, or its container, must already see the folder.
 - A folder can be attached once per household.
 - The page looks for news every three seconds while a scan or a detach runs. Nothing is pushed.

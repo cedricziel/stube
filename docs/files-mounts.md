@@ -7,6 +7,8 @@ slug: mounted-folders
 
 A mounted folder is a folder that already exists on the server, such as a media disk. Files shows it beside your own files and never changes anything on the disk. Household owners and admins manage mounted folders on the web and in Stube Hub.
 
+Files lists and finds what is in a mounted folder. It cannot open or download those files yet.
+
 ![The Mounts page: Media is attached with 1,204 items, the disk of Old scans is not connected, and Music archive can be attached](images/files/mounts.png)
 
 All sample content in this guide is synthetic.

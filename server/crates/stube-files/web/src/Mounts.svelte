@@ -200,7 +200,8 @@
     />
   {:else}
     <p class="intro">
-      Folders on the server’s disks. Files shows them and never changes anything on the disk.
+      Folders on the server’s disks. Files lists what is in them and never changes anything on the
+      disk. The files in them cannot be opened here yet.
     </p>
     {#if mounts.length > 0}
       <ul aria-label="Attached folders">
