@@ -18,13 +18,15 @@ use stube_sdk::openapi::openapi::{
 };
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
-    BlobHash, ByteRange, CoreProblem, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
+    BlobHash, ByteRange, ByteStream, CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem,
+    RouteMeta, RouteSpec,
 };
 use stube_zip_stream::Writer as ArchiveWriter;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::download::{content_disposition, owner_of, safety};
+use crate::external;
 use crate::names::Name;
 use crate::tree::{Chain, Kind};
 
@@ -204,12 +206,19 @@ async fn write_archive(
                     }
                     return Err(internal("managed file has an invalid archive name"));
                 };
-                if node.origin != "managed" {
-                    skipped.push(path);
+                if node.origin == "managed" {
+                    archive_entries.insert(path.clone());
+                    write_file(&mut zip, ctx, &scope, node, &path).await?;
                     continue;
                 }
-                archive_entries.insert(path.clone());
-                write_file(&mut zip, ctx, &scope, node, &path).await?;
+                // Escaping can give two names on a disk the same path in the archive.
+                if !archive_entries.contains(&path)
+                    && write_mounted(&mut zip, ctx, principal, &scope, node.id, &path).await?
+                {
+                    archive_entries.insert(path);
+                } else {
+                    skipped.push(path);
+                }
             }
             Kind::File => {}
         }
@@ -322,6 +331,61 @@ async fn write_file(
     stube_zip_stream::write_body(zip, path, node.modified_at, length, read.body)
         .await
         .map_err(|error| Problem::internal(&error))
+}
+
+/// The mounted file `id` with its first bytes read, or `None` when it is left out: a share
+/// link reads none, and a file may be gone or its disk away.
+async fn open_mounted(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    scope: &TxScope,
+    id: Uuid,
+) -> Result<Option<Mounted>, Problem> {
+    if principal.kind() == PrincipalKind::Link {
+        return Ok(None);
+    }
+    let read = async {
+        let opened = external::open(ctx, scope, id).await?;
+        let (size, modified_at) = (opened.size(), opened.modified_at());
+        let (_, body) = opened.read(ByteRange::Full).await?;
+        Ok::<_, Problem>(Mounted {
+            size,
+            modified_at,
+            body,
+        })
+    };
+    match read.await {
+        Ok(mounted) => Ok(Some(mounted)),
+        Err(problem) => match problem.status() {
+            StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE => Ok(None),
+            _ => Err(problem),
+        },
+    }
+}
+
+/// Writes the mounted file `id`, or answers `false` when [`open_mounted`] leaves it out.
+async fn write_mounted(
+    zip: &mut ArchiveWriter,
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    scope: &TxScope,
+    id: Uuid,
+    path: &str,
+) -> Result<bool, Problem> {
+    let Some(file) = open_mounted(ctx, principal, scope, id).await? else {
+        return Ok(false);
+    };
+    stube_zip_stream::write_body(zip, path, file.modified_at, file.size, file.body)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    Ok(true)
+}
+
+/// A file of a mounted folder on its way into the archive.
+struct Mounted {
+    size: u64,
+    modified_at: OffsetDateTime,
+    body: ByteStream,
 }
 
 fn child_path(parent: &str, name: &str, origin: &str) -> Option<String> {
