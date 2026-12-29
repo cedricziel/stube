@@ -371,12 +371,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description The content of a file, with its own media type. A file of a mount is not served. */
         get: operations["downloadFile"];
         /** @description Ordinary blob retries keep legacy replay behavior. Guarded retries recheck permission. Send exactly one form: blob with optional media_type and modified_at, check alone, or guarded alone. Both nested forms require the exact name, direct folder UUID in your Home and one quoted content version in If-Match. Omit Idempotency-Key for check. Only a fresh 204 permits upload. Repeat the conditions with guarded and the uploaded blob. Never fall back to blob after refusal. */
         put: operations["replaceFileContent"];
         post?: never;
         delete?: never;
         options?: never;
+        /** @description The content of a file, with its own media type. A file of a mount is not served. */
         head: operations["headFile"];
         patch?: never;
         trace?: never;
@@ -456,6 +458,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description A small picture of what a file shows: of a picture, a PDF or a video. */
         get: operations["fileThumbnail"];
         put?: never;
         post?: never;
@@ -735,10 +738,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description With private_home_only=true, require the caller’s private Home and confirm support for guarded creation with Stube-Private-Home: true. */
+        /** @description One file or folder. With private_home_only=true, require the caller’s private Home and confirm support for guarded creation with Stube-Private-Home: true. */
         get: operations["statNode"];
         put?: never;
         post?: never;
+        /** @description Moves a file, or a folder with everything in it, to the trash of its space. */
         delete: operations["trashNode"];
         options?: never;
         head?: never;
@@ -787,6 +791,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description The folders that lead to a file or folder, outermost first, with itself last. It starts at the highest folder the caller may view. */
         get: operations["nodePath"];
         put?: never;
         post?: never;
@@ -922,8 +927,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description The caller's Home, made on first use, the shared spaces the caller may view, and the homes of former members that were handed over. */
         get: operations["listSpaces"];
         put?: never;
+        /** @description Makes a shared space, for a manager of the household. */
         post: operations["createSpace"];
         delete?: never;
         options?: never;
@@ -941,9 +948,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** @description Removes an empty shared space, for a manager of the household. */
         delete: operations["deleteSpace"];
         options?: never;
         head?: never;
+        /** @description Renames a shared space, for a manager of the household. */
         patch: operations["renameSpace"];
         trace?: never;
     };
@@ -954,6 +963,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description What changed in a space since a `state` that a listing or an earlier answer gave. */
         get: operations["listSpaceChanges"];
         put?: never;
         post?: never;
@@ -970,6 +980,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description What is in the trash of a space and may be viewed, the newest first. */
         get: operations["listTrash"];
         put?: never;
         post?: never;
@@ -1020,6 +1031,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Takes a file or folder out of the trash, back to where it was or into `parent`. */
         post: operations["restoreNode"];
         delete?: never;
         options?: never;
@@ -4471,11 +4483,41 @@ export interface components {
             etag: string;
             paperwork?: components["schemas"]["Paperwork"] | null;
         };
+        /** @description What changed in a space since a state: a `ChangeSet` for the API document. */
+        FilesChanges: {
+            /** @description The IDs of files and folders made since then. */
+            created: string[];
+            /** @description The IDs of those that are gone, or that the caller may no longer view. */
+            destroyed: string[];
+            /** @description Whether more changes follow from `new_state`. */
+            has_more: boolean;
+            /** @description The state to ask with next time. */
+            new_state: string;
+            /** @description The IDs of those that were there and changed. */
+            updated: string[];
+        };
+        /** @description The live entries of a folder, each number stopping at 1000. */
         FilesChildCount: {
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Entries whose name starts with a dot. Left out once `shown` is at the cap: the total
+             *     is "that many or more" whatever they add, and counting them reads the whole folder.
+             */
             hidden?: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Entries whose name does not start with a dot.
+             */
             shown: number;
+        };
+        /** @description A folder's page and the space's change state at the time of the listing. */
+        FilesChildren: {
+            /** @description The live children, folders first. */
+            items: components["schemas"]["FilesNode"][];
+            /** @description The cursor of the next page; `null` on the last page. */
+            next_cursor: string | null;
+            /** @description The space's current state, to pass to `GET /spaces/{id}/changes`. */
+            state: string;
         };
         FilesCopyAccepted: {
             folder: components["schemas"]["FilesNode"];
@@ -4520,56 +4562,183 @@ export interface components {
             /** @description The document goes on after the last part. */
             truncated: boolean;
         };
-        FilesNode: {
-            available: boolean;
-            blake3?: string;
-            /** Format: int64 */
-            content_version: number;
-            /** Format: date-time */
-            created_at: string;
-            id: string;
-            kind: string;
-            media_type?: string;
-            /** Format: date-time */
-            modified_at: string;
-            /** Format: uuid */
-            modified_by?: string;
+        /** @description The body of `POST /files`: a file from a completed upload. */
+        FilesNewFile: {
+            /** @description The BLAKE3 hash of the uploaded blob. */
+            blob: string;
+            /** @description The media type; the upload's, the name's guess and `octet-stream` fill in. */
+            media_type?: string | null;
+            /**
+             * Format: date-time
+             * @description When the file was last modified on the client.
+             */
+            modified_at?: string | null;
+            /** @description The new file's name. */
             name: string;
+            /** @description What to do when a live sibling holds the name. */
+            on_conflict?: components["schemas"]["FilesOnConflict"];
+            /** @description The parent folder's global ID. */
+            parent: string;
+            /** @description Require a fresh creation in the caller's private Home. */
+            private_home_only?: boolean;
+        };
+        /** @description The body of `POST /folders`: either `{parent, name}` or `{space, path, ensure}`. */
+        FilesNewFolder: {
+            /** @description Like `mkdir -p`: reuse existing folders along `path` and answer 200. */
+            ensure?: boolean;
+            /** @description The new folder's name; with `parent`, creates one folder. */
+            name?: string | null;
+            /** @description The parent folder's global ID; with `name`, creates one folder. */
+            parent?: string | null;
+            /** @description A `/`-separated path below the space root; with `space` and `ensure`. */
+            path?: string | null;
+            /** @description Require a fresh creation in the caller's private Home. */
+            private_home_only?: boolean;
+            /** @description `"home"` or a space id; with `path` and `ensure`, creates every missing folder. */
+            space?: string | null;
+        };
+        /** @description The body of `POST /spaces`. */
+        FilesNewSpace: {
+            /** @description Who gets access. */
+            audience: components["schemas"]["FilesSpaceAudience"];
+            /** @description The display name, unique per household by case-insensitive comparison. */
+            name: string;
+            /** @description What they may do. */
+            role: components["schemas"]["FilesSpaceRole"];
+        };
+        /** @description One folder or file as `/api/files/v1` returns it. */
+        FilesNode: {
+            /** @description Whether the bytes are readable now (an unavailable mount is not). */
+            available: boolean;
+            /** @description The BLAKE3 hash in hex; `null` for external files. */
+            blake3: string | null;
+            /** @description What a folder holds; only a folder listing sets it. */
+            child_count?: components["schemas"]["FilesChildCount"];
+            /**
+             * Format: int64
+             * @description The content version (content `ETag`).
+             */
+            content_version: number;
+            /**
+             * Format: date-time
+             * @description When the row was created.
+             */
+            created_at: string;
+            /** @description The node's global ID. */
+            id: string;
+            /** @description `folder` or `file`. */
+            kind: string;
+            /** @description The media type, when known. */
+            media_type: string | null;
+            /**
+             * Format: date-time
+             * @description When the row last changed.
+             */
+            modified_at: string;
+            /**
+             * Format: uuid
+             * @description The account of the last change.
+             */
+            modified_by: string | null;
+            /** @description The name. */
+            name: string;
+            /** @description `managed` or `external`. */
             origin: string;
+            /**
+             * @description Supplier, date and amount, when a person wrote them; only a listing and
+             *     `POST /nodes/stat` set it, and never for a share link.
+             */
             paperwork?: components["schemas"]["Paperwork"];
-            parent?: string;
-            /** Format: int64 */
-            size?: number;
-            /** Format: uuid */
+            /** @description The parent folder's global ID; `null` when it is invisible or the node is a root. */
+            parent: string | null;
+            /** @description Whether the words on a scan were read; only a listing and `POST /nodes/stat` set it. */
+            scan_text?: components["schemas"]["FilesScanReading"];
+            /**
+             * Format: int64
+             * @description The size in bytes; `null` for folders.
+             */
+            size: number | null;
+            /**
+             * Format: uuid
+             * @description The space the node belongs to.
+             */
             space: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The row version (metadata `ETag`).
+             */
             version: number;
         };
+        /** @description The body of `POST /nodes/stat`. */
         FilesNodeIds: {
+            /** @description The global IDs to stat. */
             ids: string[];
         };
+        /** @description The answer of `POST /nodes/exists`: every id as it was sent, in one of two lists. */
         FilesNodesExist: {
+            /** @description The nodes that are still here and that the caller may know of. */
             exists: string[];
+            /** @description Every other id: never there, permanently deleted, or not the caller's to see. */
             gone: string[];
         };
+        /** @description The answer of `POST /nodes/stat`: the visible items and every other id unchanged. */
         FilesNodesFound: {
+            /** @description The nodes the caller may view, in request order. */
             items: components["schemas"]["FilesNode"][];
+            /** @description Missing and invisible ids alike, in request order. */
             not_found: string[];
         };
+        /**
+         * @description What to do when a live sibling has the requested name.
+         * @enum {string}
+         */
+        FilesOnConflict: "fail" | "rename" | "replace";
         FilesPatchNode: {
             name?: string;
             on_conflict?: string;
             parent?: string;
         };
+        /** @description The answer of `GET /nodes/{id}/path`. */
+        FilesPath: {
+            /** @description The visible chain, outermost first; the node itself is last. */
+            items: components["schemas"]["FilesPathItem"][];
+        };
+        /** @description One node of a path. */
+        FilesPathItem: {
+            /** @description The node's global ID. */
+            id: string;
+            /** @description `folder` or `file`. */
+            kind: string;
+            /** @description The name. */
+            name: string;
+        };
         FilesPlacedChild: components["schemas"]["FilesNode"] & {
-            child_count?: components["schemas"]["FilesChildCount"];
             previous?: string | null;
-            scan_text?: components["schemas"]["FilesScanReading"];
         };
         FilesPlacedChildren: {
             items: components["schemas"]["FilesPlacedChild"][];
         };
-        /** @enum {string} */
+        /** @description The body of `PATCH /spaces/{id}`. */
+        FilesRenameSpace: {
+            /** @description The new display name. */
+            name: string;
+        };
+        /**
+         * @description The restore conflict policy.
+         * @enum {string}
+         */
+        FilesRestoreConflict: "fail" | "rename";
+        /** @description The body of `POST /trash/{id}/restore`. */
+        FilesRestoreNode: {
+            /** @description How to resolve a sibling name conflict; `rename` by default. */
+            on_conflict?: components["schemas"]["FilesRestoreConflict"];
+            /** @description The destination folder; the original parent, else the space root, by default. */
+            parent?: string | null;
+        };
+        /**
+         * @description What a person is told about the reading of a scan.
+         * @enum {string}
+         */
         FilesScanReading: "waiting" | "read" | "partial" | "no-words" | "failed" | "off";
         /** @description One visible file or folder that matched. */
         FilesSearchItem: {
@@ -4595,6 +4764,70 @@ export interface components {
              *     flag, not proof of more matches: the core has no signal for that.
              */
             truncated: boolean;
+        };
+        /** @description One space of the listing. */
+        FilesSpace: {
+            /** @description Who a shared space is for; left out for a home. */
+            audience?: components["schemas"]["FilesSpaceAudience"];
+            /**
+             * Format: uuid
+             * @description The space id.
+             */
+            id: string;
+            /** @description Home, shared or a handed-over home. */
+            kind: components["schemas"]["FilesSpaceKind"];
+            /** @description The display name; `null` for the caller's own home, which clients render "Home". */
+            name: string | null;
+            /** @description The root folder's global ID, `stube:files:folder:<uuid>`. */
+            root: string;
+            /** @description The space's change collection state, to pass to `GET /spaces/{id}/changes`. */
+            state: string;
+        };
+        /**
+         * @description Who a shared space gives access to.
+         * @enum {string}
+         */
+        FilesSpaceAudience: "members" | "everyone";
+        /**
+         * @description What a space is.
+         * @enum {string}
+         */
+        FilesSpaceKind: "home" | "shared" | "orphaned";
+        /**
+         * @description What a new shared space grants.
+         * @enum {string}
+         */
+        FilesSpaceRole: "editor" | "viewer";
+        /** @description The listing's body. */
+        FilesSpaces: {
+            /** @description The caller's spaces. */
+            items: components["schemas"]["FilesSpace"][];
+        };
+        /** @description One trashed node as `GET /spaces/{id}/trash` returns it. */
+        FilesTrashItem: components["schemas"]["FilesNode"] & {
+            /** @description The visible path it was trashed from; `…/` where ancestors are invisible. */
+            original_path: string;
+            /**
+             * Format: date-time
+             * @description When the retention job may purge it.
+             */
+            purge_at: string;
+            /**
+             * Format: date-time
+             * @description When it was trashed.
+             */
+            trashed_at: string;
+            /**
+             * Format: uuid
+             * @description The account that trashed it.
+             */
+            trashed_by: string | null;
+        };
+        /** @description One page of the trash: a `Page<TrashItem>` for the API document. */
+        FilesTrashPage: {
+            items: components["schemas"]["FilesTrashItem"][];
+            /** @description The cursor of the next page; `null` on the last page. */
+            next_cursor: string | null;
         };
         FileVersions: {
             content_etag: string;
@@ -8367,8 +8600,30 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilesNewFile"];
+            };
+        };
         responses: {
+            /** @description With `on_conflict` `replace`, the file with its new content */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesNode"];
+                };
+            };
+            /** @description The new file */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesNode"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -8378,8 +8633,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing scope or permission */
+            /** @description The caller may not add to the folder */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such folder */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The name is taken, or the parent is a file */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8409,8 +8682,20 @@ export interface operations {
     };
     downloadFile: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description `inline` shows a type that is safe to show; `attachment`, the default, saves it */
+                disposition?: "inline" | "attachment";
+            };
+            header?: {
+                /** @description Refuse other content than this */
+                "If-Match"?: string;
+                /** @description The `ETag` the client holds */
+                "If-None-Match"?: string;
+                /** @description The range applies only while the content has this `ETag` */
+                "If-Range"?: string;
+                /** @description One range, such as `bytes=0-1023` */
+                Range?: string;
+            };
             path: {
                 /** @description The file's UUID, not its full ID `stube:files:file:<uuid>` */
                 id: string;
@@ -8419,6 +8704,41 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The whole content */
+            200: {
+                headers: {
+                    /** @description Always `bytes` */
+                    "Accept-Ranges"?: string;
+                    /** @description The version of the content */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The range */
+            206: {
+                headers: {
+                    /** @description Always `bytes` */
+                    "Accept-Ranges"?: string;
+                    /** @description The bytes sent and the size of the file */
+                    "Content-Range"?: string;
+                    /** @description The version of the content */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Nothing changed since that `ETag` */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -8430,6 +8750,33 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such file */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The content is not that of `If-Match` */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The range is outside the file */
+            416: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8549,8 +8896,20 @@ export interface operations {
     };
     headFile: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description `inline` shows a type that is safe to show; `attachment`, the default, saves it */
+                disposition?: "inline" | "attachment";
+            };
+            header?: {
+                /** @description Refuse other content than this */
+                "If-Match"?: string;
+                /** @description The `ETag` the client holds */
+                "If-None-Match"?: string;
+                /** @description The range applies only while the content has this `ETag` */
+                "If-Range"?: string;
+                /** @description One range, such as `bytes=0-1023` */
+                Range?: string;
+            };
             path: {
                 /** @description The file's UUID, not its full ID `stube:files:file:<uuid>` */
                 id: string;
@@ -8559,6 +8918,37 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The whole content */
+            200: {
+                headers: {
+                    /** @description Always `bytes` */
+                    "Accept-Ranges"?: string;
+                    /** @description The version of the content */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The range */
+            206: {
+                headers: {
+                    /** @description Always `bytes` */
+                    "Accept-Ranges"?: string;
+                    /** @description The bytes sent and the size of the file */
+                    "Content-Range"?: string;
+                    /** @description The version of the content */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nothing changed since that `ETag` */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -8570,6 +8960,33 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such file */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The content is not that of `If-Match` */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The range is outside the file */
+            416: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8836,7 +9253,10 @@ export interface operations {
                 /** @description `large` for at most 2048 pixels on the longer side; 512 when absent */
                 size?: string;
             };
-            header?: never;
+            header?: {
+                /** @description The `ETag` the client holds */
+                "If-None-Match"?: string;
+            };
             path: {
                 /** @description The file's UUID, not its full ID `stube:files:file:<uuid>` */
                 id: string;
@@ -8845,6 +9265,33 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The preview */
+            200: {
+                headers: {
+                    /** @description The preview's version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
+                };
+            };
+            /** @description The preview is being made */
+            202: {
+                headers: {
+                    /** @description Seconds to wait before asking again */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nothing changed since that `ETag` */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -8856,6 +9303,15 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such file, or `files:no-preview`: it gets no preview */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9027,8 +9483,30 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilesNewFolder"];
+            };
+        };
         responses: {
+            /** @description With `ensure`, the last folder of the path, new or not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesNode"];
+                };
+            };
+            /** @description The new folder */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesNode"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -9038,8 +9516,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing scope or permission */
+            /** @description The caller may not add to the folder */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such parent folder or space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The name is taken, the parent is a file, or the path is too deep */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9119,7 +9615,18 @@ export interface operations {
     };
     listFolderChildren: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `next_cursor` of the page before */
+                cursor?: string;
+                /** @description At most 200; 50 without it */
+                limit?: number;
+                /** @description Only the child with this name, whatever its case */
+                name?: string;
+                /** @description The order of the listing; `asc` without it */
+                order?: "asc" | "desc";
+                /** @description The sort of the listing; `name` without it */
+                sort?: "name" | "modified" | "size";
+            };
             header?: never;
             path: {
                 /** @description The folder's UUID, not its full ID `stube:files:folder:<uuid>` */
@@ -9129,6 +9636,24 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description One page of the children, folders first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesChildren"];
+                };
+            };
+            /** @description `validation`: the cursor is from another listing */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -9140,6 +9665,24 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such folder, or the caller may not view it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `files:not-a-folder`: it is a file */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10062,8 +10605,14 @@ export interface operations {
     };
     statNode: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description Refuse anything that others can see */
+                private_home_only?: boolean;
+            };
+            header?: {
+                /** @description The `ETag` the client holds */
+                "If-None-Match"?: string;
+            };
             path: {
                 /** @description The UUID of the folder or file, not its full ID */
                 id: string;
@@ -10072,6 +10621,26 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The file or folder */
+            200: {
+                headers: {
+                    /** @description Its version, for `If-Match` */
+                    ETag?: string;
+                    /** @description `true` with `private_home_only=true`; absent otherwise */
+                    "Stube-Private-Home"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesNode"];
+                };
+            };
+            /** @description Nothing changed since that `ETag` */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -10081,8 +10650,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing scope or permission */
+            /** @description It is not private to the caller */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not exist, is in the trash, or the caller may not view it */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10107,6 +10685,8 @@ export interface operations {
             header?: {
                 /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
                 "Idempotency-Key"?: string;
+                /** @description The `ETag` the client holds */
+                "If-Match"?: string;
             };
             path: {
                 /** @description The UUID of the folder or file, not its full ID */
@@ -10116,6 +10696,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description It is in the trash */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -10125,8 +10712,35 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing scope or permission */
+            /** @description The caller may not delete it */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such file or folder */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `files:not-trashable`: the root of a space or a mount */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It changed since that `ETag` */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10543,6 +11157,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The path */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesPath"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -10554,6 +11177,15 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not exist, is in the trash, or the caller may not view it */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10667,6 +11299,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FilesNodesFound"];
+                };
+            };
+            /** @description `validation`: more than 100 IDs, or one that is not a file or folder ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Missing or invalid credentials */
@@ -11121,6 +11762,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The spaces */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesSpaces"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -11160,8 +11810,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilesNewSpace"];
+            };
+        };
         responses: {
+            /** @description The new space */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesSpace"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -11171,8 +11834,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing scope or permission */
+            /** @description The caller does not manage the household */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `files:name-conflict`: another shared space has the name */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11215,6 +11887,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The space is gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -11224,8 +11903,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing scope or permission */
+            /** @description The caller does not manage the household */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `files:space-not-empty`: something is still in it, or in its trash */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11266,8 +11963,21 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilesRenameSpace"];
+            };
+        };
         responses: {
+            /** @description The renamed space */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesSpace"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -11277,8 +11987,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing scope or permission */
+            /** @description The caller does not manage the household */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `files:name-conflict`: another shared space has the name */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11308,7 +12036,12 @@ export interface operations {
     };
     listSpaceChanges: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description At most 1000; 500 without it */
+                max_changes?: number;
+                /** @description The state the client holds */
+                since: string;
+            };
             header?: never;
             path: {
                 /** @description The space's UUID, not a full ID */
@@ -11318,6 +12051,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The changes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesChanges"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -11329,6 +12071,24 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `cannot-calculate-changes`: read the listings again */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11349,7 +12109,12 @@ export interface operations {
     };
     listTrash: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `next_cursor` of the page before */
+                cursor?: string;
+                /** @description At most 200; 50 without it */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The space's UUID, not a full ID */
@@ -11359,6 +12124,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description One page of the trash */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesTrashPage"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -11370,6 +12144,15 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such space */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11599,8 +12382,21 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilesRestoreNode"];
+            };
+        };
         responses: {
+            /** @description The restored file or folder */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesNode"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -11610,8 +12406,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing scope or permission */
+            /** @description The caller may not put it there */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It is not in the trash, or no such folder */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The name is taken, or the path is too deep */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

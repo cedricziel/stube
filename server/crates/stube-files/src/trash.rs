@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::openapi::ToSchema;
+use stube_sdk::openapi::openapi::Response as ApiResponse;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::time::{Duration, OffsetDateTime};
@@ -19,15 +21,18 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::describe::{answer, body, exchanged, paging, request_header, schemas};
 use crate::events::{self, Verb};
 use crate::items::NodeItem;
 use crate::names::Name;
 use crate::nodes::{allow, item_in, node_id, row, subtree_height};
+use crate::scan::problem_response;
 use crate::spaces::root_of;
 use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, resolve_name};
 
 /// One trashed node as `GET /spaces/{id}/trash` returns it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = FilesTrashItem)]
 pub struct TrashItem {
     /// The node's own fields.
     #[serde(flatten)]
@@ -35,15 +40,19 @@ pub struct TrashItem {
     /// The visible path it was trashed from; `…/` where ancestors are invisible.
     pub original_path: String,
     /// When it was trashed.
+    #[schema(format = DateTime)]
     pub trashed_at: String,
     /// The account that trashed it.
+    #[schema(required, value_type = Option<String>, format = "uuid")]
     pub trashed_by: Option<Uuid>,
     /// When the retention job may purge it.
+    #[schema(format = DateTime)]
     pub purge_at: String,
 }
 
 /// The body of `POST /trash/{id}/restore`.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[schema(as = FilesRestoreNode)]
 #[serde(deny_unknown_fields)]
 pub struct RestoreNode {
     /// The destination folder; the original parent, else the space root, by default.
@@ -54,7 +63,8 @@ pub struct RestoreNode {
 }
 
 /// The restore conflict policy.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[schema(as = FilesRestoreConflict)]
 #[serde(rename_all = "snake_case")]
 pub enum RestoreConflict {
     /// Refuse with `409 files:name-conflict`.
@@ -662,36 +672,75 @@ async fn restore_route(
     Ok(Json(restore(&ctx, &principal, id, request).await?))
 }
 
+/// One page of the trash: a `Page<TrashItem>` for the API document.
+#[derive(ToSchema)]
+#[schema(as = FilesTrashPage)]
+#[expect(dead_code, reason = "only its schema is used")]
+struct TrashPage {
+    items: Vec<TrashItem>,
+    /// The cursor of the next page; `null` on the last page.
+    #[schema(required)]
+    next_cursor: Option<String>,
+}
+
 /// The trash routes of `/api/files/v1`.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
-    let op = |id: &str| {
+    let op = |id: &str, description: &str| {
         OperationBuilder::new()
             .operation_id(Some(id))
             .tag("files")
-            .build()
+            .description(Some(description))
     };
+    let trash = op(
+        "trashNode",
+        "Moves a file, or a folder with everything in it, to the trash of its space.",
+    )
+    .parameter(request_header("If-Match", "The `ETag` the client holds"))
+    .response("204", ApiResponse::new("It is in the trash"))
+    .response("403", problem_response("The caller may not delete it"))
+    .response("404", problem_response("No such file or folder"))
+    .response(
+        "409",
+        problem_response("`files:not-trashable`: the root of a space or a mount"),
+    )
+    .response("412", problem_response("It changed since that `ETag`"))
+    .build();
+    let list = op(
+        "listTrash",
+        "What is in the trash of a space and may be viewed, the newest first.",
+    )
+    .parameters(Some(paging()))
+    .response("200", answer::<TrashPage>("One page of the trash"))
+    .response("404", problem_response("No such space"))
+    .build();
+    let restore = op(
+        "restoreNode",
+        "Takes a file or folder out of the trash, back to where it was or into `parent`.",
+    )
+    .request_body(Some(body::<RestoreNode>()))
+    .response("200", answer::<NodeItem>("The restored file or folder"))
+    .response("403", problem_response("The caller may not put it there"))
+    .response(
+        "404",
+        problem_response("It is not in the trash, or no such folder"),
+    )
+    .response(
+        "409",
+        problem_response("The name is taken, or the path is too deep"),
+    )
+    .build();
     vec![
-        RouteSpec::new(
-            1,
-            Method::DELETE,
-            "/nodes/{id}",
-            delete(trash_route),
-            op("trashNode"),
-        ),
-        RouteSpec::new(
-            1,
-            Method::GET,
-            "/spaces/{id}/trash",
-            get(list_route),
-            op("listTrash"),
-        ),
+        RouteSpec::new(1, Method::DELETE, "/nodes/{id}", delete(trash_route), trash),
+        RouteSpec::new(1, Method::GET, "/spaces/{id}/trash", get(list_route), list)
+            .with_components(schemas::<TrashPage>()),
         RouteSpec::new(
             1,
             Method::POST,
             "/trash/{id}/restore",
             post(restore_route),
-            op("restoreNode"),
-        ),
+            restore,
+        )
+        .with_components(exchanged::<RestoreNode, NodeItem>()),
     ]
 }

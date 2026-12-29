@@ -15,11 +15,9 @@ use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::mcp::{
     IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec,
 };
-use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
+use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::request_body::RequestBody;
-use stube_sdk::openapi::openapi::{
-    Components, Content, Ref, RefOr, Required, Response as ApiResponse, Schema,
-};
+use stube_sdk::openapi::openapi::{Components, Content, Ref, Required, Response as ApiResponse};
 use stube_sdk::openapi::{PartialSchema as _, ToSchema};
 use stube_sdk::route::IdempotencyMode;
 use stube_sdk::time::OffsetDateTime;
@@ -30,6 +28,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::describe::query;
 use crate::folders::{self, NewFolder};
 use crate::names::{Name, name_key};
 use crate::scan::problem_response;
@@ -548,16 +547,6 @@ pub(crate) fn answer(description: &str, schema: &str) -> ApiResponse {
         Content::new(Some(Ref::from_schema_name(schema))).into(),
     );
     response
-}
-
-fn query(name: &str, description: &str, schema: impl Into<RefOr<Schema>>) -> Parameter {
-    Parameter::builder()
-        .name(name)
-        .parameter_in(ParameterIn::Query)
-        .required(Required::False)
-        .description(Some(description))
-        .schema(Some(schema))
-        .build()
 }
 
 /// The notebook routes of `/api/files/v1`.

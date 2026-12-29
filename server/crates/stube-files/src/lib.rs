@@ -8,6 +8,7 @@ pub mod config;
 pub mod content_text;
 pub mod copy;
 pub mod dav;
+mod describe;
 mod document_text;
 pub mod download;
 pub mod events;

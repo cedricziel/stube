@@ -39,6 +39,7 @@ use stube_sdk::{
     ByteStream, Capability, Content, ContentRead, CoreProblem, GlobalId, Grant, HouseholdId,
     Manifest, Module, Principal, Problem, PutReceipt, StorageSpace,
 };
+use stube_testkit::documented::{Documented, Exchange};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -1487,7 +1488,7 @@ pub async fn call_with(
     use tower::ServiceExt as _;
 
     let mut request = http::Request::builder()
-        .method(method)
+        .method(method.clone())
         .uri(path)
         .header(http::header::AUTHORIZATION, format!("Bearer {token}"));
     if let Some(key) = key {
@@ -1496,12 +1497,10 @@ pub async fn call_with(
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    let body = body.map_or_else(axum::body::Body::empty, |b| {
-        axum::body::Body::from(b.to_owned())
-    });
+    let sent = body.unwrap_or_default().to_owned();
     let request = request
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(body)
+        .body(axum::body::Body::from(sent.clone()))
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
     let status = response.status();
@@ -1515,7 +1514,34 @@ pub async fn call_with(
         serde_json::from_slice(&bytes)
             .unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into()))
     };
+    if let Some(path) = path.strip_prefix("/api/files/v1") {
+        documented().check(Exchange {
+            method: &method,
+            path,
+            request: &serde_json::from_str(&sent).unwrap_or_default(),
+            status,
+            headers: &headers,
+            answer: if value.is_string() {
+                &serde_json::Value::Null
+            } else {
+                &value
+            },
+        });
+    }
     (status, headers, value)
+}
+
+/// What the API document says about the Files routes.
+fn documented() -> &'static Documented {
+    static DOCUMENTED: OnceLock<Documented> = OnceLock::new();
+    DOCUMENTED.get_or_init(|| {
+        Documented::new(
+            contributions()
+                .get::<stube_sdk::RouteSpec>()
+                .filter(|(module, _)| *module == stube_files::MODULE_ID)
+                .map(|(_, route)| route),
+        )
+    })
 }
 
 /// A managed file `name` below `parent`; its blob hash is 32 zero bytes.
