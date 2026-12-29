@@ -538,7 +538,7 @@ if grep -qF "$password" "$work/server.log"; then echo "database password leaked 
 echo "verify: ok"
 ```
 
-For supplier, date and amount of a file, run `cargo test -p stube-files --test paperwork` and `cargo test -p stube --test paperwork` against the throwaway test database.
+For supplier, date and amount of a file, run `cargo test -p stube-files --test paperwork` and `cargo test -p stube --test paperwork` against the throwaway test database. For its suggestions, run `cargo test -p stube-files --lib paperwork::suggest` and `cargo test -p stube --test paperwork_suggest`.
 
 For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export` against the throwaway test database. This checks both address books alongside CardDAV, including guest denial and a private contact that nobody else finds.
 

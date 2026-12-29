@@ -3897,6 +3897,17 @@
                 "type": "null"
               }
             ]
+          },
+          "suggested": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Paperwork",
+                "description": "Guesses from the words in the file, for a person to check. Nothing of it is saved.\nOnly the answer to `GET` has them, only while no value is saved, and only for a\ncaller who may change the values. `null` when there is no guess."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -17269,7 +17280,7 @@
         ]
       },
       "get": {
-        "description": "Supplier, date and amount that a person wrote for a file, for whoever may view it. The ETag is the one of the file.",
+        "description": "Supplier, date and amount that a person wrote for a file, for whoever may view it. The ETag is the one of the file. While none is saved, `suggested` holds guesses from the words in the file for a caller who may save them: ask a person before you do.",
         "operationId": "getPaperwork",
         "parameters": [
           {
