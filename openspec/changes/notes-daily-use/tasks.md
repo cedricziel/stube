@@ -1,6 +1,8 @@
 # Tasks
 
-Each group is one pull request under about 500 changed lines, in this order of value. Each task names the test that fails first. Groups 1, 3 and 11 do not depend on each other.
+Each group is one pull request under about 500 changed lines, in this order of value. Each task names the test that fails first. Groups 1 and 11 do not depend on each other.
+
+Groups 3, 4, 7, 8 and 9 moved to the change `notes-app`, which gives Notes an app of its own. The numbers of the others stay.
 
 ## 1. Read a note formatted (scope `files`)
 
@@ -19,21 +21,6 @@ Requires: notes-daily-use group 1
 - [ ] 2.2 Edit a note whose folder is hidden; prove with `a_note_shared_alone_is_saved_in_place` and `a_conflict_without_a_folder_keeps_the_draft`.
 - [ ] 2.3 Offer **Share** with the shared panel; prove with `share_opens_the_sharing_panel_for_the_note` and `without_the_right_to_share_there_is_no_button`.
 
-## 3. All notes in one place (scope `files`)
-
-A member finds a note without knowing its folder, on the web, in Hub's Files and through an assistant.
-
-- [ ] 3.1 The `media` value `text/markdown` for managed notes and the next document version; prove with `server/crates/stube/tests/search.rs` `notes_are_listed_newest_first`, `media_text_still_finds_notes`, `another_members_private_note_is_not_listed`, `a_note_taken_back_leaves_the_list`, `a_renamed_note_joins_and_leaves_the_list` and `notes_rest_mcp_parity`.
-- [ ] 3.2 The place **Notes** at `/files/notes`, declared in the module's routes, with paging, empty and failed states; prove with `web/test/notes.test.ts` `lists_notes_with_their_place`, `a_note_just_saved_is_first_at_once`, `more_loads_the_next_page`, `a_failed_list_can_be_retried` and an axe check.
-- [ ] 3.3 Update the guide and the `stube-module` skill's note about Files search values. Run the `verify` skill.
-
-## 4. A new note in one step (scope `files`)
-
-Requires: notes-daily-use group 3
-
-- [ ] 4.1 The name from the first line; prove with `web/test/new-note.test.ts` `the_first_line_names_the_note`, `signs_and_forbidden_characters_are_left_out` and `an_empty_first_line_gives_a_dated_name`.
-- [ ] 4.2 New note in Notes, its folder and who can see it; prove with `a_new_note_goes_to_notes_in_home`, `the_folder_is_made_once`, `another_folder_can_be_chosen`, `a_retry_makes_no_second_note` and `a_refused_create_keeps_the_text`.
-
 ## 5. Tick a checkbox (scope `files`)
 
 Requires: notes-daily-use group 2
@@ -44,30 +31,11 @@ Requires: notes-daily-use group 2
 
 ## 6. Leaving saves (scope `files`)
 
-Requires: notes-daily-use group 4
+Requires: notes-daily-use group 2
 
 - [ ] 6.1 Save when the editor closes; prove with `web/test/note-leave.test.ts` `closing_saves_one_version`, `an_unchanged_note_makes_no_version`, `an_empty_new_note_leaves_nothing`, `someone_elses_change_is_kept` and `a_refused_save_keeps_the_draft`.
 - [ ] 6.2 Save when the app or tab goes to the background; prove with `going_to_the_background_saves` and `coming_back_continues_from_the_saved_version`. Check it in Hub on the iPhone simulator and record the result.
 - [ ] 6.3 Amend `files-note-save-in-place` and the guide `docs/offline-directions.md`.
-
-## 7. Search in notes (scope `files`)
-
-Requires: notes-daily-use group 3
-
-- [ ] 7.1 The search field in Notes; prove with `web/test/notes.test.ts` `typing_finds_notes_only`, `the_query_stays_in_the_address` and `an_empty_answer_says_nothing_about_hidden_notes`, and with `server/crates/stube/tests/search.rs` `a_word_in_a_pdf_is_not_a_note`.
-
-## 8. Notes on Hub's Home (scope `app-files`)
-
-Requires: notes-daily-use group 3
-
-- [ ] 8.1 The tile and its way into Files; prove with `clients/apps/general/test/home_test.dart` `notes_opens_the_list_inside_hub`, `without_files_there_is_no_notes_tile` and `an_older_server_shows_no_notes_tile` (its routes lack `/files/notes`).
-- [ ] 8.2 Update `docs/general-modules.md` and its picture and run `make check-dart-visuals`.
-
-## 9. Pictures and links beside a note (scope `files`)
-
-Requires: notes-daily-use group 1
-
-- [ ] 9.1 Look up relative addresses; prove with `web/test/note-beside.test.ts` `a_picture_in_a_folder_beside_is_shown`, `a_link_opens_the_other_note`, `hidden_missing_and_too_high_look_the_same`, `encoded_names_are_found` and `pictures_load_when_in_view`.
 
 ## 10. Help with writing (scope `files`)
 

@@ -48,7 +48,7 @@ A note's page SHALL offer **Edit note** to people who may edit it and **Share** 
 #### Scenario: Share a list with a partner
 
 - **WHEN** the owner chooses Share, picks a household member and Can edit
-- **THEN** that member finds the note in Notes and can edit it, and after the access is removed both reading and saving answer `404` `urn:stube:problem:not-found`
+- **THEN** that member finds the note under Shared with me and can edit it, and after the access is removed both reading and saving answer `404` `urn:stube:problem:not-found`
 
 #### Scenario: Two people edit a note shared on its own
 
@@ -59,79 +59,6 @@ A note's page SHALL offer **Edit note** to people who may edit it and **Share** 
 
 - **WHEN** a member may only view the note
 - **THEN** the page offers no Edit note, and a save sent anyway answers `403` `urn:stube:problem:forbidden` and changes nothing
-
-### Requirement: All notes in one place
-
-Files SHALL list every managed Markdown note the member can view, from their Home, shared folders and notes shared with them, newest change first, with the place of each. The same list SHALL be available through REST and MCP for the same person.
-
-#### Scenario: Find a note without knowing its folder
-
-- **WHEN** a member opens Notes on the web, in Hub, or asks an assistant for their notes
-- **THEN** all three name the same notes in the same order, and each opens the note
-
-#### Scenario: Another member's private note
-
-- **WHEN** another member keeps a note in their Home without sharing it
-- **THEN** it is in none of the three answers, and neither its name nor a count hints at it
-
-#### Scenario: Access ended
-
-- **WHEN** a shared note is taken back or moved to the trash
-- **THEN** it leaves the list, and an old address answers `404` `urn:stube:problem:not-found`
-
-#### Scenario: Notes written before the update
-
-- **WHEN** the household had notes before this change was installed
-- **THEN** they appear in the list without anyone starting a rebuild, and search keeps answering meanwhile
-
-### Requirement: Search in notes
-
-Notes SHALL search names and words of notes only, with the rules of Files search.
-
-#### Scenario: Look for an ingredient
-
-- **WHEN** a member types `buckwheat` in Notes
-- **THEN** only notes with that word are listed, with the text found, while a PDF with the word is not
-- **AND** the same `q` and `media` through REST and the same query through `core_search` find the same notes
-
-#### Scenario: Denied
-
-- **WHEN** the only note with the word is one the member cannot view
-- **THEN** the result is empty in the same way as for a word nobody wrote
-
-### Requirement: Notes from Hub's Home
-
-Hub SHALL offer Notes on its Home page when Files is on for the household and the member may use it, and SHALL open the list of notes inside Hub.
-
-#### Scenario: One tap on the phone
-
-- **WHEN** a member taps Notes on Home
-- **THEN** Files opens on the list of notes, and Back returns to Home
-
-#### Scenario: Files is off or not allowed
-
-- **WHEN** Files is off for the household or the member's account may not read it
-- **THEN** Home shows no Notes
-
-### Requirement: Start a note in one step
-
-**New note** in Notes SHALL open an empty note without asking for a folder or a name, SHALL say where it will be saved and who can see it, and SHALL create it in a folder **Notes** in the member's Home unless they choose another folder. The name SHALL come from the first line with text.
-
-#### Scenario: Write down a list
-
-- **WHEN** a member chooses New note, types `# Shopping` and a list, and creates it
-- **THEN** `Shopping.md` is in Notes in their Home, visible to nobody else, and the folder was created if it was missing
-
-#### Scenario: The name is taken
-
-- **WHEN** `Shopping.md` exists there
-- **THEN** both are kept, and Files tells the new name
-- **AND** a retry with the same `Idempotency-Key` creates no third file
-
-#### Scenario: A folder that takes no notes
-
-- **WHEN** the member picks a folder they lost access to meanwhile
-- **THEN** the create answers `404` `urn:stube:problem:not-found`, no file is made and the text stays
 
 ### Requirement: Tick a checkbox while reading
 
@@ -187,20 +114,6 @@ Closing the editor or leaving the app SHALL save a changed note in place and cre
 - **WHEN** another person saved the note meanwhile
 - **THEN** both texts are kept as when saving by hand, and Files says so
 
-### Requirement: Pictures and notes beside a note
-
-A formatted note SHALL show pictures and open notes that it names by a relative address, when the member can view them.
-
-#### Scenario: A map beside the directions
-
-- **WHEN** `Directions.md` names `images/map.png` in the folder beside it
-- **THEN** the map is shown in the note, and a link to `packing.md` opens that note
-
-#### Scenario: Not visible or not there
-
-- **WHEN** the named file does not exist, is in a folder the member cannot view, or the address leads above what they can see
-- **THEN** the description is shown, in the same way for all three, and no name or size of a hidden file is given
-
 ### Requirement: Write without knowing the signs
 
 The note editor SHALL offer buttons for a heading, a list, a checkbox, bold text and a link, SHALL continue a list on Enter, and SHALL show the formatted result on request. It SHALL change no text the member did not touch.
@@ -222,7 +135,7 @@ A folder of Markdown notes with folders and pictures SHALL keep names, order of 
 #### Scenario: Leave another service
 
 - **WHEN** a member uploads the unpacked Markdown export of another service with folders and pictures
-- **THEN** its notes are in Notes with their dates, and pictures with relative addresses are shown in them
+- **THEN** its notes are in that folder with their dates
 
 #### Scenario: Take them out
 
