@@ -2412,6 +2412,10 @@
             },
             "type": "array"
           },
+          "dynamic_apps": {
+            "description": "Whether this module offers session-specific launcher entries through its\nauthenticated apps endpoint. The manifest contains no private entries.",
+            "type": "boolean"
+          },
           "nav": {
             "oneOf": [
               {

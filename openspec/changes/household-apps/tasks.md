@@ -4,7 +4,7 @@ One PR per group, in order. Write the named failing tests first. Run focused che
 
 ## 1. Discover providers without leaking names
 
-- [ ] 1.1 Fail `dynamic_apps_are_opt_in_and_never_inherited` before extending ClientSurface and the UI manifest to let both launchers find providers privately. Check legacy serialization, contract versions and generated clients. Update stube-module and stube-core-extension guidance.
+- [x] 1.1 Fail `dynamic_apps_are_opt_in_and_never_inherited` before extending ClientSurface and the UI manifest to let both launchers find providers privately. Check legacy serialization, contract versions and generated clients. Update stube-module and stube-core-extension guidance.
 
 ## 2. Store one publication per table
 
