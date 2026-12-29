@@ -5489,6 +5489,7 @@ class MimeRoute {
 /// One item of `GET /household/modules` (design D14).
 class ModuleItem {
   const ModuleItem({
+    this.contentReads,
     required this.enabled,
     required this.id,
     this.name,
@@ -5499,6 +5500,11 @@ class ModuleItem {
   });
 
   factory ModuleItem.fromJson(Map<String, dynamic> json) => ModuleItem(
+    contentReads: json['content_reads'] == null
+        ? null
+        : (json['content_reads'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     enabled: json['enabled'] as bool,
     id: json['id'] as String,
     name: json['name'] == null ? null : json['name'] as String,
@@ -5518,6 +5524,7 @@ class ModuleItem {
     version: json['version'] as String,
   );
 
+  final List<String>? contentReads;
   final bool enabled;
   final String id;
   final String? name;
@@ -5526,6 +5533,8 @@ class ModuleItem {
   final Map<String, Object?>? surface;
   final String version;
   Map<String, dynamic> toJson() => {
+    if (contentReads != null)
+      'content_reads': contentReads!.map((item) => item).toList(),
     'enabled': enabled,
     'id': id,
     if (name != null) 'name': name!,

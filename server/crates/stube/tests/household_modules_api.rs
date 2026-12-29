@@ -54,6 +54,7 @@ impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", "0.4.0")
             .contract("^1")
+            .content_reads(&["files/file"])
             .default_enabled(false)
     }
 
@@ -541,6 +542,35 @@ async fn admin_sees_disabled_without_surface() {
     );
     assert!(by_id("notes").get("names").is_none(), "{}", answer.body);
     assert!(by_id("tasks").get("surface").is_none(), "{}", answer.body);
+}
+
+/// Whoever manages the household sees whose content a module may read, also while it is off.
+#[tokio::test]
+async fn household_modules_item_lists_content_reads() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        "/api/v1/household/modules",
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+
+    let listed = answer.json();
+    let reads = |id: &str| {
+        let mut items = listed["items"].as_array().unwrap().iter();
+        items.find(|m| m["id"] == id).unwrap().get("content_reads")
+    };
+    assert_eq!(
+        reads("tasks"),
+        Some(&serde_json::json!(["files/file"])),
+        "{}",
+        answer.body
+    );
+    assert_eq!(reads("notes"), None, "{}", answer.body);
 }
 
 #[tokio::test]

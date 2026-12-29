@@ -4927,6 +4927,11 @@ export interface components {
         };
         /** @description One item of `GET /household/modules` (design D14). */
         ModuleItem: {
+            /**
+             * @description The object types whose content it may read from other modules, such as `files/file`;
+             *     absent when it reads none.
+             */
+            content_reads?: string[];
             /** @description Whether the module is on for the caller's household. */
             enabled: boolean;
             /** @description The module id. */

@@ -328,7 +328,7 @@ Requires: client-architecture group 10 ("UI manifest endpoint"); client-architec
 Requires: files group 33 ("Core: content reads declaration and `read_for`")
 
 - [ ] 41.1 `content_reads` on each module entry of the UI manifest; prove with failing tests `tests/ui_manifest.rs::lists_content_reads_from_module_manifest` and `tests/ui_manifest.rs::content_reads_empty_when_undeclared`.
-- [ ] 41.2 The household Apps admin shows each app's `content_reads` as the apps whose content it may read; prove with failing tests `admin/apps.test.ts::shows_content_reads_of_photos` and `admin/apps.test.ts::no_content_line_when_empty`.
+- [x] 41.2 The household Apps admin shows each app's `content_reads` as the apps whose content it may read; prove with failing tests `admin/apps.test.ts::shows_content_reads_of_photos` and `admin/apps.test.ts::no_content_line_when_empty`.
 
 ## 42. Tab-scoped desktop layout and responsive system navigation
 
