@@ -17,6 +17,7 @@ use std::time::Duration;
 use notes::{Notes, local};
 use parity::Reply;
 use serde_json::{Value, json};
+use stube_sdk::db::sqlx;
 
 impl Notes {
     fn rename(&self, token: &str, id: &str, body: Value) -> Reply {
@@ -688,5 +689,59 @@ async fn rename_rest_mcp_parity() {
     assert_eq!(done, rest.body);
     assert_eq!(call(), done);
     assert_eq!(n.text(&trip), "[[Shoes]]");
+    n.f.stop().await;
+}
+
+/// One text does not fit any more, while others are stored at the same time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_storage_refuses_the_whole_rename() {
+    let n = Notes::new().await;
+    let book = n.book();
+    let list = n.note(&book, "List.md", "Shoes");
+    for number in 0..40 {
+        let text = format!("[[List]] {number} {}", "a".repeat(10_000));
+        n.note(&book, &format!("Trip {number:02}.md"), &text);
+    }
+    let dry = json!({"name": "Shoes", "dry_run": true});
+    assert_eq!(counts(&n.rename(&n.user, &list, dry)), (40, 0));
+    // Room for about 20 of the 40 new texts.
+    n.f.admin_sql(&[
+        "INSERT INTO core.storage_quotas (household_id, account_id, limit_bytes, updated_by) \
+         SELECT household_id, NULL, used_bytes + reserved_bytes + 200000, \
+           (SELECT id FROM core.accounts LIMIT 1) \
+         FROM core.storage_usage WHERE account_id IS NULL",
+    ])
+    .await;
+    let admin = n.f.admin_pool().await;
+    let contents = async || -> Vec<(uuid::Uuid, String, Vec<u8>)> {
+        sqlx::query_as(
+            "SELECT id, name, blob_hash FROM m_files.nodes WHERE blob_hash IS NOT NULL ORDER BY id",
+        )
+        .fetch_all(&admin)
+        .await
+        .unwrap()
+    };
+    let before = contents().await;
+    assert_eq!(before.len(), 41);
+    let refused = n.rename(&n.user, &list, json!({"name": "Shoes"}));
+    assert_eq!(refused.status, 507, "{}", refused.text);
+    assert!(contents().await == before, "names or contents changed");
+    let over: bool = sqlx::query_scalar(
+        "SELECT u.used_bytes > q.limit_bytes FROM core.storage_usage u \
+         JOIN core.storage_quotas q USING (household_id) WHERE u.account_id IS NULL",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert!(!over, "more was stored than there is room for");
+    // Nothing owns what was stored, so the clean-up may take it.
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.blobs b WHERE b.unreferenced_since IS NULL AND NOT EXISTS \
+         (SELECT FROM core.blob_refs r WHERE r.household_id = b.household_id AND r.hash = b.hash)",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
     n.f.stop().await;
 }

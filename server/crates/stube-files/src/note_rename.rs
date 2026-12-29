@@ -8,10 +8,12 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Extension, Json};
+use bytes::Bytes;
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stube_sdk::authz::ObjectRef;
+use stube_sdk::blobs::{BATCH_BYTES, BATCH_COUNT};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::mcp::{
@@ -121,7 +123,7 @@ fn too_many(notes: usize) -> Problem {
 struct Change {
     id: Uuid,
     version: i64,
-    text: String,
+    text: Bytes,
 }
 
 /// What a rename has to do.
@@ -346,7 +348,7 @@ async fn plan(
                 plan.changes.push(Change {
                     id: stored.id,
                     version: stored.content_version,
-                    text,
+                    text: text.into(),
                 });
             }
             None => plan.not_changed += 1,
@@ -413,17 +415,40 @@ async fn rename(
         return Ok(answer);
     }
     let mut stored = Vec::with_capacity(plan.changes.len());
-    for change in plan.changes {
-        let body = futures_util::stream::iter([Ok(change.text.into())]);
-        let blob = ctx
-            .blobs()
-            .map_err(|e| Problem::internal(&e))?
-            .put(&scope, Box::pin(body), None, None)
-            .await
-            .map_err(Problem::from)?;
-        stored.push((change.id, change.version, blob));
+    for group in groups(plan.changes) {
+        let texts = group.iter().map(|change| change.text.clone()).collect();
+        let blobs = ctx.blobs().map_err(|e| Problem::internal(&e))?;
+        // One refused, as when the storage is full, ends the rename before it changed anything.
+        // What was stored by then has no owner, and the clean-up of blobs removes it.
+        let kept = blobs.put_all(&scope, texts, None).await?;
+        stored.extend(
+            group
+                .iter()
+                .zip(kept)
+                .map(|(change, blob)| (change.id, change.version, blob)),
+        );
     }
     write(ctx, &scope, principal, id, answer, &stored, keep).await
+}
+
+/// `changes` in their order, in parts that [`stube_sdk::Blobs::put_all`] takes at once.
+fn groups(changes: Vec<Change>) -> Vec<Vec<Change>> {
+    let mut groups: Vec<Vec<Change>> = Vec::new();
+    let mut bytes = 0;
+    for change in changes {
+        let size = change.text.len() as u64;
+        match groups.last_mut() {
+            Some(group) if group.len() < BATCH_COUNT && bytes + size <= BATCH_BYTES => {
+                group.push(change);
+                bytes += size;
+            }
+            _ => {
+                groups.push(vec![change]);
+                bytes = size;
+            }
+        }
+    }
+    groups
 }
 
 /// Renames the file and saves the notes. One that has another version by now stays as it is.
@@ -500,7 +525,7 @@ async fn route(
     Path(id): Path<Uuid>,
     completion: Option<Extension<IdempotencyCompletion>>,
     replay: Option<Extension<StoredResponse>>,
-    body: axum::body::Bytes,
+    body: Bytes,
 ) -> Result<Response, Problem> {
     let request: RenameNote = serde_json::from_slice(&body)
         .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
@@ -643,6 +668,27 @@ mod tests {
         let new = |most| replace(text, most, |_| Some("Shoes".into()));
         assert_eq!(new(23).as_deref(), Some("[[Shoes]] [[Shoes]] end"));
         assert_eq!(new(22), None);
+    }
+
+    #[test]
+    fn the_texts_are_stored_in_parts_that_fit() {
+        let parts = |sizes: &[usize]| -> Vec<Vec<usize>> {
+            let changes = sizes.iter().map(|size| Change {
+                id: Uuid::nil(),
+                version: 1,
+                text: vec![b'a'; *size].into(),
+            });
+            let size = |change: &Change| change.text.len();
+            let groups = groups(changes.collect());
+            groups
+                .iter()
+                .map(|group| group.iter().map(size).collect())
+                .collect()
+        };
+        assert_eq!(parts(&[]), Vec::<Vec<usize>>::new());
+        assert_eq!(parts(&[1; 51]), [vec![1; 50], vec![1]]);
+        let most = usize::try_from(BATCH_BYTES).unwrap();
+        assert_eq!(parts(&[most - 1, 1, 1]), [vec![most - 1, 1], vec![1]]);
     }
 
     #[test]
