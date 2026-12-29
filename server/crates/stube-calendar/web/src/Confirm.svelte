@@ -16,6 +16,7 @@
     body,
     unknown,
     conflict,
+    full,
     busy = $bindable(),
     done,
   }: {
@@ -34,6 +35,8 @@
     unknown: string;
     /** What a 409 means. */
     conflict?: string;
+    /** What a 507 means. */
+    full?: string;
     /** The request was sent and is not answered yet. */
     busy: boolean;
     /** `denied` carries the problem of an event or a calendar that is not there any more. */
@@ -63,6 +66,7 @@
       if (status === 412) void done("changed");
       else if ([401, 403, 404].includes(status)) void done("denied", problem);
       else if (status === 409 && conflict) failed = conflict;
+      else if (status === 507 && full) failed = full;
       else
         failed =
           (status === 400 ? problem?.errors[0]?.detail : undefined) ?? unknown;

@@ -337,6 +337,93 @@ test("offers Rename and Delete only to the owner", async () => {
   expect(await offered(left, "More for Club")).toEqual(["Save as a file"]);
 });
 
+/** Club without an owner, which this person can take over. */
+const nobodys = (more: Partial<Calendar> = {}) =>
+  household({
+    owner: undefined,
+    can_take_over: true,
+    seen_by: "people",
+    people: [BERT],
+    ...more,
+  } as never);
+const TAKE = `POST /api/calendar/v1/calendars/${club.slice(-36)}/take-over`;
+const sent = (fake: Fake) =>
+  fake.sent.map(({ path, init }) => `${init.method ?? ""} ${path}`);
+
+test("offers to take over a calendar without an owner", async () => {
+  const fake = nobodys();
+  fake.event = () => {
+    fake.calendars = [
+      ...fake.calendars.slice(0, -1),
+      place(club, "added", "Club", "red", { seen_by: "people", people: [BERT] }),
+    ];
+    return Response.json(fake.calendars.at(-1));
+  };
+  const view = fake.open();
+  const said = await view.findByText("its owner has left");
+  expect(said.closest("[data-calendar]")?.textContent).toContain("Club");
+  expect(await offered(view, "More for Club")).toEqual([
+    "Save as a file",
+    "Take over calendar",
+  ]);
+  await pick(view, "More for Club", "Take over calendar");
+  const dialog = await view.findByRole("dialog");
+  expect(dialog.textContent).toContain("Take over “Club”?");
+  expect(dialog.textContent).toContain(
+    "Its owner has left. You become its owner, so you can share, rename and delete it. Nobody else gets or loses access.",
+  );
+  expect(await axeViolations(view.container)).toEqual([]);
+  await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(fake.sent).toEqual([]);
+
+  await pick(view, "More for Club", "Take over calendar");
+  await fireEvent.click(view.getByRole("button", { name: "Take over calendar" }));
+  await waitFor(() => {
+    expect(view.queryByText("its owner has left")).toBeNull();
+  });
+  expect(sent(fake)).toEqual([TAKE]);
+  expect(await offered(view, "More for Club")).toEqual([
+    "Share calendar",
+    "Rename or change colour",
+    "Save as a file",
+    "Delete calendar",
+  ]);
+});
+
+test("says that who could only see it can change it after taking it over", async () => {
+  const view = nobodys({ can_change: false, people: undefined } as never).open();
+  await pick(view, "More for Club", "Take over calendar");
+  expect((await view.findByRole("dialog")).textContent).toContain(
+    "You become its owner, so you can change its events, and share, rename and delete it.",
+  );
+});
+
+test("does not offer it to who cannot take it over", async () => {
+  const view = nobodys({ can_take_over: undefined } as never).open();
+  await view.findByText("its owner has left");
+  expect(await offered(view, "More for Club")).toEqual(["Save as a file"]);
+});
+
+test.each([
+  [409, "This calendar has an owner now."],
+  [403, "You cannot take over “Club” now."],
+  [404, "“Club” is not there any more."],
+  [507, "You have 20 calendars, which is the most that one person can have."],
+])("says why it was not taken over: %i", async (status, words) => {
+  const fake = nobodys();
+  fake.event = () => Fake.problem(status, "Refused");
+  const view = fake.open();
+  await pick(view, "More for Club", "Take over calendar");
+  await fireEvent.click(view.getByRole("button", { name: "Take over calendar" }));
+  await waitFor(() => {
+    const alerts = view.getAllByRole("alert").map((one) => one.textContent);
+    expect(alerts.join(" ")).toContain(words);
+  });
+  // The rest of the calendar stays.
+  expect(view.container.textContent).toContain("Chess");
+  expect(sent(fake)).toEqual([TAKE]);
+});
+
 /** A share that names this person or the household, as the core lists it for them. */
 const received = (fake: Fake, subject: string, id: string) => ({
   id: `stube:core:share:${id}`,

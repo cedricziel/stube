@@ -23,6 +23,8 @@ export interface Calendar {
   people?: string[];
   /** The account that added it. None for the default ones, and for one whose owner has left. */
   owner?: string;
+  /** It has no owner, and this person can become it. */
+  can_take_over?: true;
   /** This person added it, so they can share, rename and delete it. */
   mine?: boolean;
   /** The name of its owner, when that is someone else and the name is known. */
@@ -49,6 +51,9 @@ export function people({ people, named = [] }: Calendar) {
 /** Someone else added it and is still its owner. */
 export const ofOther = ({ owner, mine }: Calendar) =>
   owner !== undefined && !mine;
+/** Somebody added it whose account is gone or who left for good. Nobody shares or renames it. */
+export const ownerless = ({ kind, owner }: Calendar) =>
+  kind === "added" && owner === undefined;
 /** Adds the names of the people in it, by account ID, and the share with this person, by calendar. */
 export function withPeople(
   place: Calendar,

@@ -412,6 +412,11 @@ time, also when you allowed it to change things unattended. Before someone gets 
 question says how many events become visible, and that private ones are among them. After the
 end of a share, the calendar's ID answers 404 like an unknown one.
 
+A calendar whose owner is gone has no `owner` in the list. When `can_take_over` is true, POST
+`/api/calendar/v1/calendars/{id}/take-over` or `calendar_take_over_calendar` makes you its
+owner. An assistant asks you each time. A calendar that has an owner answers
+`urn:stube:problem:conflict`, also for the 30 days in which they can still come back.
+
 To add a whole calendar file, send it with POST to `/api/calendar/v1/calendars/{id}/import`.
 `{id}` is the last part of the calendar's ID. Ask with `dry_run=true` first: the answer
 counts the events that are new, already there or different, and lists what is left out with
@@ -480,7 +485,15 @@ Nobody can read your private calendar and the calendars that only you see then, 
 owner of the household or you. They are kept for 30 days: if you join the same household again in that time, they are yours
 as before. Connect your phone again, because old app passwords do not work any more. After 30
 days they are deleted. If you delete your account, they are deleted at once. After 30 days, or
-when you delete your account, a calendar that you share has no owner any more. To take your
+when you delete your account, a calendar that you share has no owner any more.
+
+**Take over a calendar whose owner has left.** The list says "its owner has left". Open the
+menu beside the calendar, choose **Take over calendar** and confirm. You become its owner, so
+you can share, rename and delete it. Nobody else gets or loses access. You can do this if you
+can change the calendar. If nobody can change it, everyone who sees it can. The first person
+who confirms gets it. An owner who joins again after 30 days does not get it back.
+
+To take your
 events with you, [save the calendar as a file](../calendar-import.md#save-a-calendar-from-stube)
 before you leave. To take everything that is yours, open **Settings → My data** on the web and
 choose **Export my data**.
@@ -489,6 +502,9 @@ A guest keeps the private calendar that they had as a member, and does not see t
 household's calendar. The calendars that they added wait until they are a member again. The
 people with whom they share one keep it. A calendar that nobody else sees is part of **Export
 my data** all the same. A shared one is not, because others can go on adding events to it.
+
+An export of the whole household holds **Household** and the calendars that everyone in the
+household can see. It says that others are left out, also where there are none.
 
 ## Connect a phone
 

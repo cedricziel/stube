@@ -22,6 +22,7 @@
     FORM,
     lost,
     ofOther,
+    ownerless,
     read,
     request,
     signedOut,
@@ -59,6 +60,7 @@
   import Naming from "./Naming.svelte";
   import { save } from "./save.ts";
   import ShareCalendar from "./ShareCalendar.svelte";
+  import TakeOver from "./TakeOver.svelte";
   import { lastView, keepView, VIEWS, type View } from "./view.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -141,6 +143,8 @@
   let deleting = $state.raw<Calendar>();
   /** The calendar that they are asked about before they leave it. */
   let quitting = $state.raw<Calendar>();
+  /** The calendar without an owner that this person is asked about. */
+  let taking = $state.raw<Calendar>();
   /** The calendar whose people are open. */
   let sharing = $state.raw<Calendar>();
   /** The list of deleted calendars is open. */
@@ -172,6 +176,7 @@
     deleting = undefined;
     sharing = undefined;
     quitting = undefined;
+    taking = undefined;
     restoring = false;
     opening = false;
     notice = undefined;
@@ -243,7 +248,7 @@
   /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
-    const asking = naming ?? deleting ?? sharing ?? quitting ?? restoring;
+    const asking = naming ?? deleting ?? sharing ?? quitting ?? taking ?? restoring;
     if (form || asking || ctx.signal.aborted) return;
     const now = deviceZone();
     if (now !== zone) {
@@ -338,6 +343,20 @@
     }
   }
 
+  async function taken(result: Outcome, denied?: ProblemError) {
+    const { name = "" } = taking ?? {};
+    taking = undefined;
+    // Also when it was not done: whoever was faster shows in the list.
+    await refresh();
+    if (problem) return;
+    if (result === "done") ctx.toast("The calendar is yours now");
+    else if (denied)
+      notice =
+        denied.status === 404
+          ? `“${name}” is not there any more.`
+          : `You cannot take over “${name}” now.`;
+  }
+
   async function restored(calendar?: Calendar, denied?: ProblemError) {
     restoring = false;
     if (denied) {
@@ -356,6 +375,7 @@
     share: (calendar: Calendar) => (sharing = calendar),
     hide: ({ id }: Calendar) => (hidden = [...hidden, id]),
     leave: (calendar: Calendar) => (quitting = calendar),
+    takeOver: (calendar: Calendar) => (taking = calendar),
     rename: (calendar: Calendar) => (naming = { calendar }),
     save: (calendar: Calendar) => void saveFile(calendar),
     remove: (calendar: Calendar) => (deleting = calendar),
@@ -790,6 +810,8 @@
                   <span>
                     {place.whose ? `from ${place.whose}` : "shared with you"}
                   </span>
+                {:else if ownerless(place)}
+                  <span>its owner has left</span>
                 {/if}
                 {#if place.kind === "added"}
                   <MenuButton
@@ -884,6 +906,9 @@
       share={quitting.share}
       done={left}
     />
+  {/if}
+  {#if taking}
+    <TakeOver {ctx} calendar={taking} done={taken} />
   {/if}
   {#if sharing}
     <ShareCalendar

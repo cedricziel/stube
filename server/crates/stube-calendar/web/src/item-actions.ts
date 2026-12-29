@@ -115,6 +115,7 @@ export interface CalendarSteps {
   readonly share: (calendar: Calendar) => void;
   readonly hide: (calendar: Calendar) => void;
   readonly leave: (calendar: Calendar) => void;
+  readonly takeOver: (calendar: Calendar) => void;
   readonly rename: (calendar: Calendar) => void;
   readonly save: (calendar: Calendar) => void;
   readonly remove: (calendar: Calendar) => void;
@@ -125,7 +126,7 @@ export interface CalendarSteps {
 /** What a person can do with a calendar. Only its owner shares, renames and deletes it. */
 export function calendarActions(
   calendar: Calendar,
-  { share, hide, leave, rename, save, remove, saving }: CalendarSteps,
+  { share, hide, leave, takeOver, rename, save, remove, saving }: CalendarSteps,
 ): MenuItem[] {
   const file: MenuItem = {
     id: "save",
@@ -139,6 +140,17 @@ export function calendarActions(
   if (!calendar.mine)
     return [
       file,
+      ...(calendar.can_take_over
+        ? [
+            {
+              id: "take-over",
+              label: "Take over calendar",
+              onselect: () => {
+                takeOver(calendar);
+              },
+            },
+          ]
+        : []),
       ...(calendar.share !== undefined
         ? [
             {
