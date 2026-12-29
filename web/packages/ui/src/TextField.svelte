@@ -125,6 +125,13 @@
     padding-block: var(--space-2);
     resize: vertical;
   }
+  /* Safari zooms in on a field with smaller letters, and the page jumps. */
+  @media (pointer: coarse) {
+    .input {
+      font: var(--type-body-touch);
+      letter-spacing: var(--type-body-touch-tracking);
+    }
+  }
   .input::placeholder {
     color: var(--ink-muted);
   }
