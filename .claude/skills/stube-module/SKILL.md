@@ -111,7 +111,7 @@ Use POST `/api/tasks/v1/chores/{id}/complete` or `tasks_complete_chore` with the
 
 ### Household Tables
 
-The optional Tables module uses Records for user-defined collections. Keep the REST routes under `/api/tables/v1/tables` and their `tables_*` tools paired in `stube-tables/src/routes.rs`. Both dispatch to the same operation with the verified principal. For keyed writes pass the completion into Records. Before returning stored schema data, reopen the collection and verify ownership. Run `cargo test -p stube --test tables` for enablement, privacy and transport parity.
+The optional Tables module uses Records for user-defined collections. Keep the REST routes under `/api/tables/v1/tables` and their `tables_*` tools paired in `stube-tables/src/routes.rs`. Both dispatch to the same operation with the verified principal. For keyed writes pass the completion into Records. Before returning stored data, reopen the collection and verify ownership for schema changes or editor or owner access for row changes. Row edits use the row revision. Omitted cell IDs stay unchanged and null clears a cell. Keep query filters, sort and continuation inputs identical across REST and MCP. Run `cargo test -p stube --test tables` for enablement, privacy and transport parity.
 
 ## Tests a module change needs
 
