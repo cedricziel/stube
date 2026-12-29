@@ -3783,6 +3783,23 @@ class FileVersions {
   };
 }
 
+class FilesChildCount {
+  const FilesChildCount({this.hidden, required this.shown});
+
+  factory FilesChildCount.fromJson(Map<String, dynamic> json) =>
+      FilesChildCount(
+        hidden: json['hidden'] == null ? null : json['hidden'] as int,
+        shown: json['shown'] as int,
+      );
+
+  final int? hidden;
+  final int shown;
+  Map<String, dynamic> toJson() => {
+    if (hidden != null) 'hidden': hidden!,
+    'shown': shown,
+  };
+}
+
 class FilesCopyAccepted {
   const FilesCopyAccepted({required this.folder, required this.job});
 
@@ -4100,6 +4117,138 @@ class FilesPatchNode {
     if (onConflict != null) 'on_conflict': onConflict!,
     if (parent != null) 'parent': parent!,
   };
+}
+
+class FilesPlacedChild {
+  const FilesPlacedChild({
+    required this.available,
+    this.blake3,
+    required this.contentVersion,
+    required this.createdAt,
+    required this.id,
+    required this.kind,
+    this.mediaType,
+    required this.modifiedAt,
+    this.modifiedBy,
+    required this.name,
+    required this.origin,
+    this.parent,
+    this.size,
+    required this.space,
+    required this.version,
+    this.childCount,
+    this.previous,
+    this.scanText,
+  });
+
+  factory FilesPlacedChild.fromJson(
+    Map<String, dynamic> json,
+  ) => FilesPlacedChild(
+    available: json['available'] as bool,
+    blake3: json['blake3'] == null ? null : json['blake3'] as String,
+    contentVersion: json['content_version'] as int,
+    createdAt: DateTime.parse(json['created_at'] as String),
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    mediaType: json['media_type'] == null ? null : json['media_type'] as String,
+    modifiedAt: DateTime.parse(json['modified_at'] as String),
+    modifiedBy: json['modified_by'] == null
+        ? null
+        : json['modified_by'] as String,
+    name: json['name'] as String,
+    origin: json['origin'] as String,
+    parent: json['parent'] == null ? null : json['parent'] as String,
+    size: json['size'] == null ? null : json['size'] as int,
+    space: json['space'] as String,
+    version: json['version'] as int,
+    childCount: json['child_count'] == null
+        ? null
+        : FilesChildCount.fromJson(json['child_count'] as Map<String, dynamic>),
+    previous: json['previous'] == null ? null : json['previous'] as String,
+    scanText: json['scan_text'] == null
+        ? null
+        : FilesScanReading.fromJson(json['scan_text'] as String),
+  );
+
+  final bool available;
+  final String? blake3;
+  final int contentVersion;
+  final DateTime createdAt;
+  final String id;
+  final String kind;
+  final String? mediaType;
+  final DateTime modifiedAt;
+  final String? modifiedBy;
+  final String name;
+  final String origin;
+  final String? parent;
+  final int? size;
+  final String space;
+  final int version;
+  final FilesChildCount? childCount;
+  final String? previous;
+  final FilesScanReading? scanText;
+  Map<String, dynamic> toJson() => {
+    'available': available,
+    if (blake3 != null) 'blake3': blake3!,
+    'content_version': contentVersion,
+    'created_at': createdAt.toUtc().toIso8601String(),
+    'id': id,
+    'kind': kind,
+    if (mediaType != null) 'media_type': mediaType!,
+    'modified_at': modifiedAt.toUtc().toIso8601String(),
+    if (modifiedBy != null) 'modified_by': modifiedBy!,
+    'name': name,
+    'origin': origin,
+    if (parent != null) 'parent': parent!,
+    if (size != null) 'size': size!,
+    'space': space,
+    'version': version,
+    if (childCount != null) 'child_count': childCount!.toJson(),
+    if (previous != null) 'previous': previous!,
+    if (scanText != null) 'scan_text': scanText!.toJson(),
+  };
+}
+
+class FilesPlacedChildren {
+  const FilesPlacedChildren({required this.items});
+
+  factory FilesPlacedChildren.fromJson(Map<String, dynamic> json) =>
+      FilesPlacedChildren(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => FilesPlacedChild.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<FilesPlacedChild> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+enum FilesScanReading {
+  waiting('waiting'),
+  read('read'),
+  partial('partial'),
+  noWords('no-words'),
+  failed('failed'),
+  off('off');
+
+  const FilesScanReading(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static FilesScanReading fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown FilesScanReading: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// One visible file or folder that matched.

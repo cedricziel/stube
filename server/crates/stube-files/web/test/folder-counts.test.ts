@@ -4,14 +4,17 @@ import type { FileNode } from "../src/api.ts";
 import { mount } from "../src/index.ts";
 import {
   HOME,
+  HOME_CHANGES,
+  NO_CHANGES,
   SETTINGS,
   SPACES,
-  childrenPath,
+  fileId,
   filesContext,
   folder,
   folderId,
   node,
-  page,
+  placed,
+  placedPath,
 } from "./fixtures.ts";
 
 const ROOT = node(HOME, "");
@@ -95,13 +98,13 @@ describe("What a folder holds", () => {
 
   it("is_read_again_on_the_way_back_up", async () => {
     let shown = 128;
-    const listing = () =>
-      new Response(JSON.stringify({ ...page([holding(3, "Many", shown), ONE]), state: "s1" }), {
-        headers: { "content-type": "application/json" },
-      });
     const { ctx, text } = await open({
       ...folder(MANY, [], [ROOT]),
-      [childrenPath(HOME)]: listing,
+      [placedPath(HOME)]: (request: Request) =>
+        placed(() => [holding(3, "Many", shown), ...ALL.slice(1)])(request),
+      // The file that was put into Many.
+      [HOME_CHANGES]: () =>
+        Response.json({ ...NO_CHANGES, created: shown === 129 ? [fileId(9)] : [] }),
     });
     expect(text(MANY, ".size")).toBe("128 items");
 

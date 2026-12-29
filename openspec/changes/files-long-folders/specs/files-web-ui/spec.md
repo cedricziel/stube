@@ -25,23 +25,33 @@ The window SHALL ask the server for a new first page when the sort of a folder o
 - **WHEN** a member sorts a folder with 1,000 files by size and the smallest is not loaded
 - **THEN** the smallest file is the first row
 
-### Requirement: A refresh reads only what was loaded
+### Requirement: A change updates its rows
 
-After an upload, a new folder or a change by someone else, the window SHALL read at most as many pages as were loaded and keep the scroll position and the selection of items that are still listed.
+After an upload, a new folder, a rename or a change by someone else, the window SHALL update the affected rows without listing the folder again, and keep the scroll position and the selection of items that are still listed. When it cannot tell where a row belongs, or asking takes more requests than were pages loaded, it SHALL read as many pages again as were loaded.
 
 #### Scenario: Upload into a long folder
 
 - **WHEN** a member has loaded two pages of a long folder and an upload finishes
-- **THEN** the window reads two pages
+- **THEN** the window asks for the changes and for the place of the new file, and reads no page
+
+#### Scenario: Further down
+
+- **WHEN** a member renames a file so that it belongs behind the loaded rows
+- **THEN** the row leaves the list, a message says that it is further down, and it comes with its page
 
 ### Requirement: Going back returns to the place
 
-The window SHALL return to a folder at the scroll position it was left at when that position is within the first 1,000 rows, loading as many pages as it needs for it and at most five.
+The window SHALL return to a folder at the scroll position it was left at, for the last eight folders. It SHALL keep their rows only in the memory of the window, SHALL show them only after the server confirmed access to the folder, and SHALL then update what changed meanwhile.
 
 #### Scenario: Back from another folder
 
 - **WHEN** a member scrolls to row 300 of a long folder, opens a folder or a file and goes back
-- **THEN** row 300 is in view again
+- **THEN** row 300 is in view again and no page is read
+
+#### Scenario: Access withdrawn meanwhile
+
+- **WHEN** a member goes back to a folder that they may no longer view
+- **THEN** the window says that it is not available and shows none of its rows
 
 ### Requirement: A long selection is sent a few at a time
 

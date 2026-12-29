@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
 import {
   HOME,
+  HOME_CHANGES,
+  NO_CHANGES,
   SETTINGS,
   SPACES,
   childrenPath,
@@ -12,6 +14,7 @@ import {
   folderId,
   longFolder,
   node,
+  nodePath,
   problem,
 } from "./fixtures.ts";
 
@@ -264,7 +267,7 @@ describe("a long folder", () => {
     expect(signal?.aborted).toBe(true);
   });
 
-  it("going_back_loads_the_pages_of_before_and_returns_to_the_place", async () => {
+  it("going_back_shows_the_rows_of_before_at_the_old_place", async () => {
     const other = node(folderId(7), "Other");
     const { el, ctx, pages } = open({
       ...longFolder(ROOT, () => files(1000)),
@@ -287,10 +290,7 @@ describe("a long folder", () => {
       expect(names(el)).toContain("file-0300.txt");
     });
     expect((await listOf(el)).scrollTop).toBe(300 * 48);
-    expect(pages().slice(before)).toEqual([
-      childrenPath(HOME),
-      childrenPath(HOME, "&cursor=c200"),
-    ]);
+    expect(pages()).toHaveLength(before);
   });
 
   it("a_long_selection_goes_to_the_trash_a_few_at_a_time_and_once", async () => {
@@ -338,30 +338,75 @@ describe("a long folder", () => {
     ).toHaveLength(1000);
   });
 
-  it("a_refresh_reads_as_many_pages_as_were_loaded_and_keeps_the_place", async () => {
-    let rows = files(1000);
-    const changes =
-      "GET /api/files/v1/spaces/sp_home/changes?since=s1&max_changes=500";
-    let changed = false;
-    const { el, pages } = open({
+  it("kept_rows_wait_until_the_server_confirms_access", async () => {
+    const other = node(folderId(7), "Other");
+    const api = longFolder(ROOT, () => files(1000));
+    let revoked = false;
+    const { el, ctx, ui } = open({
+      ...api,
+      ...folder(other, [file(1, "there.txt")], [ROOT]),
+      [nodePath(HOME)]: () =>
+        revoked
+          ? problem(404, "urn:stube:problem:not-found", "This folder is gone")
+          : Response.json(ROOT),
+    });
+    await listOf(el);
+    ctx.navigate(`/folder/${other.id}`);
+    await waitFor(() => {
+      expect(names(el)).toEqual(["there.txt"]);
+    });
+    revoked = true;
+
+    ctx.navigate(`/folder/${HOME}`);
+
+    await ui.findByText("This folder is gone");
+    expect(names(el)).toEqual([]);
+  });
+
+  it("what_changed_while_away_shows_on_the_way_back", async () => {
+    const other = node(folderId(7), "Other");
+    let rows = files(300);
+    let gone: string[] = [];
+    const { el, ctx, pages } = open({
       ...longFolder(ROOT, () => rows),
-      [changes]: () => {
-        const created = changed ? [fileId(5000)] : [];
-        return Response.json({
-          created,
-          updated: [],
-          destroyed: [],
-          new_state: "s2",
-          has_more: false,
-        });
-      },
+      ...folder(other, [file(1, "there.txt")], [ROOT]),
+      [HOME_CHANGES]: () => Response.json({ ...NO_CHANGES, destroyed: gone }),
+    });
+    await listOf(el);
+    ctx.navigate(`/folder/${other.id}`);
+    await waitFor(() => {
+      expect(names(el)).toEqual(["there.txt"]);
+    });
+    gone = [file(0).id];
+    rows = rows.slice(1);
+    const before = pages().length;
+
+    ctx.navigate(`/folder/${HOME}`);
+
+    await waitFor(() => {
+      expect(names(el)[0]).toBe("file-0001.txt");
+    });
+    expect(pages()).toHaveLength(before);
+  });
+
+  it("an_upload_deep_in_the_list_costs_two_requests_and_keeps_the_place", async () => {
+    let rows = files(1000);
+    let changed = false;
+    const { el, ctx } = open({
+      ...longFolder(ROOT, () => rows),
+      [HOME_CHANGES]: () =>
+        Response.json({
+          ...NO_CHANGES,
+          created: changed ? [fileId(5000)] : [],
+        }),
     });
     const list = await listOf(el);
     scrollTo(list, 190);
     await waitFor(() => {
       expect(summary(el)).toBe("400+ items");
     });
-    const before = pages().length;
+    scrollTo(list, 0);
+    const before = ctx.calls.api.length;
 
     rows = [...rows, file(4000, "a-new.txt")];
     changed = true;
@@ -372,13 +417,68 @@ describe("a long folder", () => {
     document.dispatchEvent(new Event("visibilitychange"));
 
     await waitFor(() => {
-      expect(pages()).toHaveLength(before + 2);
+      expect(names(el)[0]).toBe("a-new.txt");
     });
+    expect(summary(el)).toBe("401+ items");
+    expect(ctx.calls.api.slice(before)).toEqual([
+      HOME_CHANGES,
+      expect.stringContaining("/children/placed?ids="),
+    ]);
+    expect(el.querySelector("[role=listbox]")).toBe(list);
+  });
+
+  it("a_new_name_that_belongs_behind_the_loaded_rows_is_said", async () => {
+    let rows = files(1000);
+    const first = file(0);
+    const { el, ui, ctx, pages } = open({
+      ...longFolder(ROOT, () => rows),
+      [nodePath(first.id)]: first,
+      [nodePath(first.id).replace("GET", "PATCH")]: () => {
+        rows = rows.map((row) =>
+          row.id === first.id ? { ...row, name: "z.txt" } : row,
+        );
+        return Response.json(rows[0]);
+      },
+    });
+    const list = await listOf(el);
+    fireEvent.click(await ui.findByText("file-0000.txt"));
+    fireEvent.keyDown(list, { key: "F2" });
+    const field = await waitFor(() => {
+      const found = el.querySelector<HTMLInputElement>("dialog[open] input");
+      if (!found) throw new Error("no name field");
+      return found;
+    });
+    fireEvent.input(field, { target: { value: "z.txt" } });
+    fireEvent.click(ui.getByRole("button", { name: "Rename" }));
+
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "z.txt is further down the list now.",
+      );
+    });
+    expect(names(el)[0]).toBe("file-0001.txt");
+    expect(pages()).toHaveLength(1);
+    expect(ui.queryByRole("dialog")).toBeNull();
+  });
+
+  it("scrolling_asks_nothing_about_the_folder_again", async () => {
+    const { el, ctx } = open({
+      ...longFolder(ROOT, () => files(1000)),
+      "GET /api/v1/ui/manifest": { modules: [] },
+    });
+    const list = await listOf(el);
+    await settle();
+    const before = ctx.calls.api.length;
+
+    scrollTo(list, 190);
     await waitFor(() => {
       expect(summary(el)).toBe("400+ items");
     });
-    expect(list.scrollTop).toBe(190 * 48);
-    expect(el.querySelector("[role=listbox]")).toBe(list);
+    await settle();
+
+    expect(ctx.calls.api.slice(before)).toEqual([
+      childrenPath(HOME, "&cursor=c200"),
+    ]);
   });
 
   it("the_chosen_sort_of_the_settings_is_asked_of_the_server", async () => {

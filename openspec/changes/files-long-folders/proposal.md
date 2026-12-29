@@ -8,7 +8,8 @@ A folder with many files does not open in the Files window until every row was r
 
 - The Files window shows a folder as soon as its first page is there. It loads the next page when the person scrolls near the end, one at a time.
 - The server sorts a folder of more than one page. A folder of one page is sorted in the window as before, so `Scan 2` stays before `Scan 10` there.
-- A refresh reads as many pages as were loaded, never the whole folder.
+- A change updates its rows. When that is not possible, the window reads as many pages again as were loaded, never the whole folder.
+- Going back to a folder shows its rows at once at the old place, however deep.
 - **Select all** loads the rest first, shows how far it is and can be cancelled.
 - The shared list has an incomplete state: it asks for more, says that it loads, and offers **Try again** after a failure.
 - The folder listing takes a `name`, and a new route says where changed children belong in the list, so that a window can update single rows.

@@ -537,8 +537,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; `hidden` is left out when `shown` is 1000. Add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`. A PDF without a text layer carries `scan_text`, which says whether its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or `off`. */
+        /** @description The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; `hidden` is left out when `shown` is 1000. Add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`. A PDF without a text layer carries `scan_text`, which says whether its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or `off`. `name` finds only the child with that name, whatever its case. */
         get: operations["listFolderChildren"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/folders/{id}/children/placed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Where up to 100 children stand in the folder's listing, for a client that has read it in part and learns of changes. Each item carries `previous`, the ID of the child before it, or null for the first; without `previous` its place is not known, and the client lists again. An ID that is not in this folder is left out. */
+        get: operations["placeFolderChildren"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4413,6 +4430,12 @@ export interface components {
              */
             count: number;
         };
+        FilesChildCount: {
+            /** Format: int32 */
+            hidden?: number;
+            /** Format: int32 */
+            shown: number;
+        };
         FilesCopyAccepted: {
             folder: components["schemas"]["FilesNode"];
             job: string;
@@ -4492,6 +4515,16 @@ export interface components {
             on_conflict?: string;
             parent?: string;
         };
+        FilesPlacedChild: components["schemas"]["FilesNode"] & {
+            child_count?: components["schemas"]["FilesChildCount"];
+            previous?: string | null;
+            scan_text?: components["schemas"]["FilesScanReading"];
+        };
+        FilesPlacedChildren: {
+            items: components["schemas"]["FilesPlacedChild"][];
+        };
+        /** @enum {string} */
+        FilesScanReading: "waiting" | "read" | "partial" | "no-words" | "failed" | "off";
         /** @description One visible file or folder that matched. */
         FilesSearchItem: {
             deep_link: string;
@@ -9008,6 +9041,72 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    placeFolderChildren: {
+        parameters: {
+            query: {
+                /** @description Bare node IDs, separated by commas */
+                ids: string;
+                /** @description The order of the listing; `asc` without it */
+                order?: "asc" | "desc";
+                /** @description The sort of the listing; `name` without it */
+                sort?: "name" | "modified" | "size";
+            };
+            header?: never;
+            path: {
+                /** @description The folder's UUID, not its full ID `stube:files:folder:<uuid>` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The children among `ids` that the caller may view, in list order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesPlacedChildren"];
+                };
+            };
+            /** @description `validation`: more than 100 IDs, or one that is none */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
