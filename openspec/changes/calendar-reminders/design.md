@@ -95,6 +95,18 @@ reminders of the series change.
 When a person switches **All day** on or off, the number stays, and the form shows what it now
 means, such as "the day before at 23:50". It is never changed or removed in silence.
 
+One kind of number does not fit: "on the day at 9:00" is `-540`, and an event with a time would
+ring nine hours after its start. Nobody can choose that, so:
+
+- **The form** says "9 hours after the start" and asks for another time, or to remove it, before
+  it saves.
+- **REST and MCP** refuse the change of kind with 400 at `reminders`, and say which reminder
+  needs a new time. The request has to give it another time or leave it out of its list. Its
+  `id` alone is not enough, and neither is a request without `reminders`.
+- **A phone** cannot be asked. Its change is stored as it is. Reading an event with a time
+  therefore also names a time up to 1,439 minutes after the start, so that the form and both
+  APIs show it with its time and not as set by another app. Setting one stays refused.
+
 ### 7. REST and MCP
 
 `reminders` is a field of the event in `GET`, `POST` and `PATCH /api/calendar/v1/events`, and in
