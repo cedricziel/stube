@@ -68,6 +68,14 @@ fn event(lines: &str) -> String {
     source
 }
 
+/// The same reminder again, as a form sends it.
+fn keep(reminder: &Reminder) -> WantedReminder {
+    WantedReminder {
+        id: Some(reminder.id),
+        minutes_before_start: reminder.minutes_before_start,
+    }
+}
+
 fn fields(refusal: &Refusal) -> Vec<&'static str> {
     match refusal {
         Refusal::Fields(faults) => faults.iter().map(|fault| fault.field).collect(),
@@ -99,7 +107,7 @@ fn change_keeps_every_other_line() {
             continue;
         }
         let source = fs::read_to_string(&path).unwrap();
-        let Ok(Details { fields, .. }) = details(&source, None) else {
+        let Ok(Details { fields, reminders }) = details(&source, None) else {
             assert!(path.ends_with("one-invited-day.ics"), "{path:?}");
             continue;
         };
@@ -110,6 +118,7 @@ fn change_keeps_every_other_line() {
             repeat: Some(fields.repeat),
             location: Some(fields.location),
             notes: Some(fields.notes),
+            reminders: Some(reminders.iter().map(keep).collect()),
             discard_changed_days: false,
         };
         assert_eq!(
@@ -195,7 +204,7 @@ fn moves_one_day_with_its_alarm() {
     );
     let day = "2027-03-12T20:00:00Z";
     let found = details(&source, Some(day)).unwrap();
-    assert!(found.alarm);
+    assert_eq!(found.reminders[0].minutes_before_start, Some(15));
     assert_eq!(found.fields.end.text(), "2027-03-12T22:00:00");
     let edit = Change {
         location: Some(None),
@@ -455,7 +464,7 @@ fn an_earlier_start_gets_a_definition_that_covers_it() {
         location: None,
         notes: None,
     };
-    let source = create("one", now(), &created).unwrap();
+    let source = create("one", now(), &created, &[]).unwrap();
     let edit = Change {
         start: berlin("1975-07-05T20:00:00"),
         end: berlin("1975-07-05T21:00:00"),

@@ -177,6 +177,7 @@ impl CalendarEventChange {
             },
             location: text(&self.location),
             notes: text(&self.notes),
+            reminders: None,
             discard_changed_days: self.discard_changed_days,
         })
     }
