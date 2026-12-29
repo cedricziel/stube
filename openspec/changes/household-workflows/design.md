@@ -1,0 +1,22 @@
+# Workflows for pantry shopping
+
+## Context
+
+Records scopes reads to a module. Its server-only update event identifies a row and revision without values. Two edits can commit before the first delivery. Reading the latest row loses crossings and keeping complete row history retains unrelated private data.
+
+## Goals / Non-Goals
+
+Preserve each crossing and the member's authority through asynchronous delivery. Support one selected row per rule and a manually entered shopping label. Never copy a private row into a shared list. No general query or execution facility.
+
+## Decisions
+
+1. **Bind with consent.** Tables declares support for comparison on user-managed collections. The host resolves the selected global table, row and stable field references under the signed-in member's current grants. Limit to two distinct decimal fields. Validate Tasks destination and label with its contribution. Show list audience and explain that item creation reveals a low-stock signal. Require explicit confirmation on enabling or changing the rule, including MCP approval. Bind to the creator, household and approved scope ceiling. Never persist bearer tokens or accept an actor ID.
+2. **Compare at commit.** Register a host-owned comparison under the same Records lock used for row updates, serialized with activation and disable. In the write transaction compare exact decimals from the locked previous and validated next images. Require all four numbers. Persist only matching binding generation, event ID, global row ID and revision alongside the normal outbox entry. No extra event fields or module callbacks on writes. Rollback removes both. A recovery inherently rearms the rule.
+3. **Dispatch after commit.** Consume only trusted `dev.stube.records.record.updated` events. The host matches private receipts to their subscriber and enqueues Jobs durably before acknowledging delivery. Ignore absent receipts. Create one run for (household, rule, generation, row, revision, action), even with reordered events. Consume receipts atomically with durable handoff. Carry opaque IDs only. Emit no new public events. Reject any automation parent for this single-hop path using host-stamped causation propagated through Jobs and outbox.
+4. **Execute once.** The host dispatches a declared Tasks action in its own module context through Jobs. Lock the active generation and reauthorize current creator membership, enabled modules, source read, target write and approved scopes at execution and replay. Serialize against revocation. Deleted sources, changed generations and observed revocation cancel pending work permanently. Use the existing Tasks add service and commit a unique execution key and result with the item. On lost acknowledgement retrieve the receipt even after item removal. Retain the deduplication key through every possible replay. Retry transient failures only with the same key and bounded attempts. No system fallback.
+5. **Isolate data.** Schema-only migrations add `core.record_comparisons`, `core.record_crossings`, `m_workflows.rules`, `m_workflows.runs` and `m_tasks.action_receipts` with household_id in keys and references and forced RLS. Owner-only rules and runs use current authorization. After source loss permit the owner to see a generic stopped state and disable the rule without returning protected references or values. Clear stale client state on ACL epoch change. Export authorized definitions and sanitized outcomes as UTF-8 JSON, excluding execution authority. Purge on household removal. Disable subscriptions and drain workers before rollback to the previous binary with pre-upgrade backup.
+6. **Public SDK.** Coordinate with Records and Tables before shared edits. Add capability-gated comparison bindings and action contributions with startup validation, host-bound identity and WIT records, variants, opaque handles and result types. No raw row access or synchronous module calls. Use the next additive MODULE_CONTRACT_VERSION minor after Records and matching WIT and fakes. Keep web and TypeScript contract versions unchanged.
+
+## Risks / Trade-offs
+
+Index active bindings by household and row and bound registration per row to keep write work finite. Limit history to paged timestamps, status, safe reason and retry eligibility. A rule change cancels outstanding old work so the editor must disclose this before confirmation. Scheduled triggers need separate misfire and time zone decisions.
