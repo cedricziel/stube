@@ -21,7 +21,7 @@ APPS = {
 }
 SIGNING_WORKFLOW = ROOT / ".github" / "workflows" / "ios-signing.yml"
 RELEASE_PLEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release-please.yml"
-RUBY = Path("/usr/bin/ruby")
+RUBY = Path(shutil.which("ruby") or "/usr/bin/ruby")
 ENTITLEMENTS_HELPER = ROOT / "clients" / "fastlane" / "signed_entitlements.rb"
 PUBLIC_BETA_HELPER = ROOT / "clients" / "fastlane" / "public_beta.rb"
 REVIEW_SECRETS = [
@@ -63,12 +63,11 @@ def run_blocks(workflow):
 
 def run_helper(script, stdin="", helper=ENTITLEMENTS_HELPER):
     """Run a Ruby snippet with a Fastlane helper loaded; return parsed JSON."""
-    ruby = shutil.which("ruby") or str(RUBY)
-    if not Path(ruby).exists():
+    if not RUBY.is_file():
         raise unittest.SkipTest("ruby is not installed")
     prelude = f'require "json"; require {str(helper)!r}; '
     result = subprocess.run(
-        [ruby, "-e", prelude + script],
+        [str(RUBY), "-e", prelude + script],
         input=stdin,
         capture_output=True,
         text=True,
@@ -306,7 +305,7 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertRegex(lane, r"\.each do \|name, app\|")
         self.assertIn("APPS", lane.split("selected", 1)[1])
 
-    @unittest.skipUnless(RUBY.is_file(), "/usr/bin/ruby is not installed")
+    @unittest.skipUnless(RUBY.is_file(), "ruby is not installed")
     def test_release_version_pattern_is_strict(self):
         line = next(
             line
