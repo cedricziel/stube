@@ -94,6 +94,21 @@ abstract class StubeTexts {
   String adoptFailure(AdoptFailure failure);
   String get signOut;
 
+  // The language.
+  String get language;
+
+  /// Each language by its own name, the same in every catalogue; null is the one of the device.
+  String languageName(StubeLanguage? language) => switch (language) {
+    null => deviceLanguage,
+    StubeLanguage.english => 'English',
+    StubeLanguage.german => 'Deutsch (du)',
+    StubeLanguage.germanFormal => 'Deutsch (Sie)',
+  };
+  String get deviceLanguage;
+  String get deviceLanguageAdvice;
+  String get currentLanguage;
+  String get languageNotSaved;
+
   // The licences.
   String get licenses;
   String get licensesMeaning;

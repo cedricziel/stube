@@ -5,26 +5,29 @@ import 'package:material_ui/material_ui.dart';
 /// The languages Stube's own texts exist in (interface-language design D2).
 enum StubeLanguage {
   /// English, also for everybody whose language Stube does not have.
-  english(Locale('en')),
+  english(Locale('en'), 'en'),
 
   /// German with "du".
-  german(Locale('de')),
+  german(Locale('de'), 'de'),
 
   /// German with "Sie". No device asks for it; a person chooses it.
-  germanFormal(Locale('de'));
+  germanFormal(Locale('de'), 'de-x-formal');
 
-  const StubeLanguage(this.locale);
+  const StubeLanguage(this.locale, this.tag);
 
   /// What Material and the formats of dates use.
   final Locale locale;
 
+  /// How the account keeps it.
+  final String tag;
+
   /// The language a person chose for their account, or null for the one of each device.
-  static StubeLanguage? ofTag(String? tag) => switch (tag) {
-    'en' => english,
-    'de' => german,
-    'de-x-formal' => germanFormal,
-    _ => null,
-  };
+  static StubeLanguage? ofTag(String? tag) {
+    for (final language in values) {
+      if (language.tag == tag) return language;
+    }
+    return null;
+  }
 
   /// The first of the phone's languages that Stube has.
   static StubeLanguage ofDevice(List<Locale> preferred) {
@@ -44,6 +47,7 @@ class StubeLanguageScope extends InheritedWidget {
     required this.language,
     required super.child,
     StubeLanguage? device,
+    this.chosen,
     super.key,
   }) : device = device ?? language;
 
@@ -52,6 +56,13 @@ class StubeLanguageScope extends InheritedWidget {
 
   /// The phone's own language: the one of every page while nobody is signed in.
   final StubeLanguage device;
+
+  /// What the person chose for their account, or null for the language of each device.
+  final StubeLanguage? chosen;
+
+  /// What the person around [context] chose for their account.
+  static StubeLanguage? chosenOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<StubeLanguageScope>()?.chosen;
 
   /// The phone's own language, for a text that is shown once the person is signed out.
   static StubeLanguage deviceOf(BuildContext context) =>
@@ -69,7 +80,9 @@ class StubeLanguageScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(StubeLanguageScope oldWidget) =>
-      language != oldWidget.language || device != oldWidget.device;
+      language != oldWidget.language ||
+      device != oldWidget.device ||
+      chosen != oldWidget.chosen;
 }
 
 /// Marks [child] as a screen whose every text is translated: Material's own texts, such as the

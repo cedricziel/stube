@@ -23,7 +23,8 @@ String _shortAddress(String origin) => origin.startsWith('https://')
     ? origin.substring('https://'.length)
     : origin;
 
-/// The page behind the avatar: who is signed in, Backup, Account, About and Sign out.
+/// The page behind the avatar: who is signed in, Backup, Account, Language, About and
+/// Sign out.
 /// It only shows; what a row does is the caller's.
 class PhotosSettingsPage extends StatefulWidget {
   /// Creates the page.
@@ -256,22 +257,15 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
             for (final account in widget.accounts) _account(account),
           ],
         ),
+      const StubeSettingsGroup(
+        card: true,
+        children: <Widget>[StubeLanguageTile()],
+      ),
       StubeSettingsGroup(
         title: _says.about,
         card: true,
         children: <Widget>[
-          // Not StubeLicensesTile, which only speaks English so far.
-          StubeValueTile(
-            title: _says.licences,
-            value: _says.licencesValue,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const StubeTranslated(
-                  child: LicensePage(applicationName: 'Stube Photos'),
-                ),
-              ),
-            ),
-          ),
+          const StubeLicensesTile(appName: 'Stube Photos', icon: null),
           StubeValueTile(
             title: _says.server,
             value: [if (server.isNotEmpty) server, address].join('\n'),

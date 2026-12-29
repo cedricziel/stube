@@ -231,12 +231,6 @@ abstract class PhotosTexts {
   /// About.
   String get about;
 
-  /// Licences.
-  String get licences;
-
-  /// Licences value.
-  String get licencesValue;
-
   /// Server.
   String get server;
 
