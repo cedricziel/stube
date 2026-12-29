@@ -17,6 +17,7 @@ mod invite;
 mod resume;
 #[cfg(test)]
 mod tests;
+mod texts;
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -45,6 +46,7 @@ use crate::authn::totp::TotpSecret;
 use crate::bootstrap::{Bootstrap, BootstrapError, FirstAdmin};
 use crate::clock::Clock;
 use stube_sdk::sealer::Sealer;
+use texts::Texts;
 
 /// The pages' Content-Security-Policy: same-origin resources only, no
 /// inline script or style, no framing.
@@ -473,9 +475,16 @@ fn render(template: &impl Template, status: StatusCode) -> Response {
     }
 }
 
+/// A page that says one thing, not translated yet.
 fn message(status: StatusCode, title: &str, detail: &str) -> Response {
+    message_in(&texts::EN, status, (title, detail))
+}
+
+/// A page that says one thing in the language of `t`.
+fn message_in(t: &Texts, status: StatusCode, (title, detail): (&str, &str)) -> Response {
     render(
         &MessagePage {
+            lang: t.lang,
             title: title.into(),
             detail: detail.into(),
         },
@@ -484,30 +493,29 @@ fn message(status: StatusCode, title: &str, detail: &str) -> Response {
 }
 
 fn unavailable() -> Response {
-    message(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Sign-in is unavailable",
-        "Stube could not finish this right now. Try again in a moment.",
-    )
+    let t = texts::current();
+    message_in(t, StatusCode::SERVICE_UNAVAILABLE, t.common.unavailable)
 }
 
 /// The page shown while a bucket is full, with `Retry-After`.
 fn rate_limited(limited: &crate::authn::throttle::RateLimited) -> Response {
-    let mut response = message(
-        StatusCode::TOO_MANY_REQUESTS,
-        "Too many attempts",
-        "Wait a few minutes, then try again.",
-    );
+    let t = texts::current();
+    let mut response = message_in(t, StatusCode::TOO_MANY_REQUESTS, t.common.too_many_attempts);
     response
         .headers_mut()
         .insert(header::RETRY_AFTER, limited.retry_after_header());
     response
 }
 
-/// Adds the security headers to every response.
+/// Answers in the browser's language and adds the security headers to every response.
 async fn security_headers(request: Request, next: Next) -> Response {
-    let mut response = next.run(request).await;
+    let asked = request.headers().clone();
+    let is_static = request.uri().path().starts_with("/static/");
+    let mut response = texts::answer_in(&asked, next.run(request)).await;
     let headers = response.headers_mut();
+    if !is_static {
+        headers.append(header::VARY, HeaderValue::from_static("accept-language"));
+    }
     // A page may widen `form-action` for its own form (the authorization
     // page); every other response gets the default.
     headers
@@ -540,10 +548,11 @@ async fn origin_check(State(pages): State<Pages>, request: Request, next: Next) 
     if same_origin {
         next.run(request).await
     } else {
-        message(
+        let t = texts::current();
+        message_in(
+            t,
             StatusCode::FORBIDDEN,
-            "Request refused",
-            "This form was not sent from this Stube.",
+            (t.common.refused, t.common.foreign_form),
         )
     }
 }
@@ -638,6 +647,7 @@ struct AccountSecurityPage {
 #[derive(Template)]
 #[template(path = "recovery_codes.html")]
 struct RecoveryCodesPage {
+    t: &'static Texts,
     codes: Vec<String>,
     download: String,
     next: String,
@@ -648,6 +658,7 @@ struct RecoveryCodesPage {
 #[derive(Template)]
 #[template(path = "message.html")]
 struct MessagePage {
+    lang: &'static str,
     title: String,
     detail: String,
 }
@@ -914,10 +925,8 @@ fn json_error(status: StatusCode, message: &str) -> Response {
 }
 
 fn json_rate_limited(limited: &crate::authn::throttle::RateLimited) -> Response {
-    let mut response = json_error(
-        StatusCode::TOO_MANY_REQUESTS,
-        "Too many attempts. Wait a few minutes, then try again.",
-    );
+    let (title, detail) = texts::current().common.too_many_attempts;
+    let mut response = json_error(StatusCode::TOO_MANY_REQUESTS, &format!("{title}. {detail}"));
     response
         .headers_mut()
         .insert(header::RETRY_AFTER, limited.retry_after_header());
@@ -928,7 +937,7 @@ fn json_registration_unavailable(error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%error, "passkey registration failed");
     json_error(
         StatusCode::SERVICE_UNAVAILABLE,
-        "Passkeys cannot be added right now.",
+        texts::current().passkey.unavailable,
     )
 }
 
@@ -1263,6 +1272,7 @@ async fn after_enrolment(pages: &Pages, session: &Session, headers: &HeaderMap) 
 #[derive(Template)]
 #[template(path = "recovery_offer.html")]
 struct RecoveryOfferPage {
+    t: &'static Texts,
     csrf: String,
     next: String,
 }
@@ -1286,6 +1296,7 @@ async fn recovery_offer(State(pages): State<Pages>, headers: HeaderMap) -> Respo
     {
         Ok(false) => render(
             &RecoveryOfferPage {
+                t: texts::current(),
                 csrf: csrf::token(session.csrf_secret(), "recovery-codes"),
                 next,
             },
@@ -1669,6 +1680,7 @@ async fn recovery_codes(
             let download = format!("data:text/plain;charset=utf-8,{}", codes.join("%0A"));
             let next = resume::recall(&headers).unwrap_or_else(|| SECURITY.into());
             let page = RecoveryCodesPage {
+                t: texts::current(),
                 codes,
                 download,
                 next,

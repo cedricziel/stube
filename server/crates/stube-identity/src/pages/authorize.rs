@@ -17,7 +17,8 @@ use stube_sdk::principal::Role;
 use stube_sdk::{AccountId, ClientId, HouseholdId};
 use url::Url;
 
-use super::{Pages, csrf, message, rate_limited, unavailable};
+use super::texts::{self, Texts};
+use super::{Pages, csrf, message, message_in, rate_limited, unavailable};
 use crate::accounts::Account;
 use crate::authn::session::{Pending, Session};
 use crate::crypto::fill_random;
@@ -406,6 +407,8 @@ struct HouseholdChoice {
 #[derive(Template)]
 #[template(path = "authorize.html")]
 struct AuthorizePage {
+    t: &'static Texts,
+    heading: String,
     first_party: bool,
     client_name: String,
     redirect_host: String,
@@ -554,7 +557,15 @@ fn authorization_page(
             );
         }
     }
+    // What a page grants is not translated yet, so a page that says it is all in English.
+    let t = if first_party && admin_notes.is_empty() && consent.is_empty() {
+        texts::current()
+    } else {
+        &texts::EN
+    };
     let page = AuthorizePage {
+        t,
+        heading: (t.proceed.heading)(&account.display_name),
         first_party,
         client_name: req.client.name.clone(),
         redirect_host: redirect
@@ -634,10 +645,11 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
         return error_page("The form was incomplete.");
     };
     if !csrf::verify(session.csrf_secret(), FORM, &form.csrf) {
-        return message(
+        let t = texts::current();
+        return message_in(
+            t,
             StatusCode::FORBIDDEN,
-            "Request refused",
-            "This form has expired. Reload the page and try again.",
+            (t.common.refused, t.common.expired_form),
         );
     }
     let pending = match take_pending(&pages, &session, &form.request).await {
