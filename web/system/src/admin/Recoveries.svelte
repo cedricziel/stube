@@ -4,13 +4,16 @@
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { Named, RecoveryEntry } from "./api.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
   let entries: RecoveryEntry[] = $state([]);
   const when = (iso: string) => dateTime(ctx.session, iso);
   const nameOf = (named: Named | null) =>
-    named?.display_name ?? "A deleted account";
+    named?.display_name ?? t.recoveries.deletedAccount;
 
   async function load(): Promise<void> {
     entries = await listAll<RecoveryEntry>(
@@ -21,31 +24,31 @@
   }
 </script>
 
-<h3 class="type-heading">Recovery links</h3>
+<h3 class="type-heading">{t.recoveries.title}</h3>
 <p class="type-meta muted">
-  An instance admin can issue a recovery link that lets someone set up a new
-  sign-in. Each link issued for a member is listed here.
+  {t.recoveries.intro}
 </p>
 <Loaded {load}>
-  <ul class="list" aria-label="Recovery links">
+  <ul class="list" aria-label={t.recoveries.title}>
     {#each entries as entry (entry.id)}
       <li class="row">
         <span class="type-body">
-          {entry.issued_by
-            ? `${entry.issued_by.display_name} issued a recovery link`
-            : "A recovery link was made"} for {nameOf(entry.account)}
+          {t.recoveries.issued(
+            entry.issued_by?.display_name ?? null,
+            nameOf(entry.account),
+          )}
         </span>
         <span class="type-meta muted">
           {when(entry.issued_at)} · {entry.used_at
-            ? `Used ${when(entry.used_at)}`
-            : "Not used"}
+            ? t.recoveries.used(when(entry.used_at))
+            : t.recoveries.unused}
         </span>
       </li>
     {/each}
   </ul>
   {#if entries.length === 0}
     <p class="type-meta">
-      No recovery link was issued for a member of this household.
+      {t.recoveries.none}
     </p>
   {/if}
 </Loaded>

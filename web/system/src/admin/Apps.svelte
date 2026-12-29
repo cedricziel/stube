@@ -5,6 +5,9 @@
   import { call, explain, listAll } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { HouseholdModule } from "./api.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -57,9 +60,7 @@
         body: { enabled },
         signal: ctx.signal,
       });
-      ctx.toast(
-        `${app.name} is ${enabled ? "on" : "off"}. Members' docks update when they next load Stube.`,
-      );
+      ctx.toast(t.apps.changed(app.name, enabled));
     } catch (error) {
       app.enabled = !enabled;
       failure = explain(error);
@@ -83,7 +84,7 @@
       await call(ctx.api, "DELETE", `${path(app)}/data`, {
         signal: ctx.signal,
       });
-      ctx.toast(`Deleting the data of ${app.name}.`);
+      ctx.toast(t.apps.deleting(app.name));
       if (purging === app) purging = null;
     } catch (error) {
       // The dialog may have been closed while the request was on its way.
@@ -95,7 +96,7 @@
   }
 </script>
 
-<h2 class="type-title">Apps</h2>
+<h2 class="type-title">{t.admin.sections.apps}</h2>
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
@@ -112,20 +113,20 @@
           />
           {#if app.reads.length > 0}
             <span class="type-meta muted">
-              Can read: {app.reads.map(nameOf).join(", ")}
+              {t.apps.reads(app.reads.map(nameOf).join(", "))}
             </span>
           {/if}
         </div>
         {#if ctx.session.role === "owner" && !app.enabled}
           <Button
             variant="danger"
-            aria-label="Delete data of {app.name}"
+            aria-label={t.apps.deleteDataOf(app.name)}
             disabled={saving.has(app.id)}
             onclick={() => {
               askPurge(app);
             }}
           >
-            Delete data
+            {t.apps.deleteData}
           </Button>
         {/if}
       </li>
@@ -140,10 +141,13 @@
       if (!open) purging = null;
     }
   }
-  title="Delete all data of {purging?.name ?? ''}?"
-  description="Everything the household stored in this app is deleted for good. Export what you want to keep first."
+  title={t.apps.deleteQuestion(purging?.name ?? "")}
+  description={t.apps.deleteEffect}
 >
-  <TextField label="Type {purging?.name ?? ''} to confirm" bind:value={typed} />
+  <TextField
+    label={t.apps.typeToConfirm(purging?.name ?? "")}
+    bind:value={typed}
+  />
   {#if purgeFailure}
     <p class="error" role="alert">{purgeFailure}</p>
   {/if}
@@ -153,7 +157,7 @@
         purging = null;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button
       variant="danger"
@@ -161,7 +165,7 @@
       disabled={typed !== purging?.name}
       onclick={() => void purge()}
     >
-      Delete data
+      {t.apps.deleteData}
     </Button>
   {/snippet}
 </Dialog>

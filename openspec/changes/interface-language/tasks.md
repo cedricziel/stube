@@ -41,7 +41,9 @@ desktop has it. A person finds their way around the desktop in German.
 - [x] 3.4b The same for app passwords, tokens and connecting a phone.
 - [x] 3.4c The same for Security.
 - [x] 3.4d Start with "shows a known and an unknown problem in German". Translate Settings. The desktop tells it the names of the apps.
-- [ ] 3.4 Give Admin a catalogue and translate it.
+- [x] 3.4e Give the household screens of Admin a catalogue of their own, in English, so that Admin stays in one language until all of it is translated.
+- [ ] 3.4f The same for sign-in providers, search, storage, server folders and backups.
+- [ ] 3.4 Translate Admin.
 
 ## 4. Connect the apps in German
 
