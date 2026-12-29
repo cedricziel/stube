@@ -18,7 +18,7 @@ About 300 lines, in the SDK, the MCP host and the consent page. Without it an as
 make other people's phones ring without a yes. It stops at the two values that Calendar needs.
 Take the next free contract version when the pull request is opened, planned as 1.41.
 
-- [x] 2.1 Start with `a_call_that_always_asks_ignores_the_standing_choice`, `a_call_that_always_asks_does_so_for_a_tool_that_never_does`, `a_call_that_always_asks_is_refused_without_a_gate`, `an_app_that_cannot_ask_is_refused_and_nothing_runs`, `a_stored_result_does_not_ask_again` and `a_module_without_an_answer_asks_as_its_tool_does`.
+- [x] 2.1 Start with `a_call_that_always_asks_ignores_the_standing_choice`, `a_call_that_always_asks_does_so_for_a_tool_that_never_does`, `a_call_that_always_asks_is_refused_without_a_gate`, `an_app_that_cannot_ask_is_refused_and_nothing_runs`, `a_stored_result_does_not_ask_again`, `a_module_without_an_answer_asks_as_its_tool_does`, `an_older_yes_does_not_cover_a_call_that_reaches_others_by_now` and `a_late_yes_does_not_cover_a_call_that_reaches_others_by_now`.
 - [x] 2.2 Start with `consent_says_which_calls_always_ask` and `consent_does_not_promise_changes_without_a_question`. Amend `mcp-host` and the `stube-module` skill.
 
 ## 3. Reminders through REST and MCP

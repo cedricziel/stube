@@ -38,6 +38,11 @@ question, and no standing choice SHALL exempt such a call.
 - **WHEN** the module requires a yes for a call of a tool that the stored approval does not list, or whose scopes it lacks
 - **THEN** the call returns JSON-RPC error `-32602`, and no question is asked
 
+#### Scenario: Shared after the question
+
+- **WHEN** a person was asked about a call that reached nobody else, the calendar is then shared, and the person says yes to the older question
+- **THEN** nothing runs on that yes: the server asks again, or refuses with `urn:stube:problem:conflict` where the call waited for its answer
+
 #### Scenario: Other modules
 
 - **WHEN** a module does not say anything about its calls

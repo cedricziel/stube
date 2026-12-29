@@ -179,6 +179,23 @@ struct State {
     tool: String,
     args: [u8; 32],
     exp: u64,
+    /// The module required the question for this call, so it said what it reaches. One from
+    /// before this was known counts as if it had not.
+    #[serde(default)]
+    always: bool,
+}
+
+impl State {
+    /// Whether an answer to this question is one to the question that `call` needs at `now`.
+    fn is_for(&self, call: &Self, now: u64) -> bool {
+        let same = Self {
+            nonce: self.nonce,
+            exp: self.exp,
+            always: self.always,
+            ..call.clone()
+        };
+        self.exp > now && (self.always || !call.always) && *self == same
+    }
 }
 
 /// Whose calls wait: one person's client in one household.
@@ -761,7 +778,7 @@ impl Confirm {
                 return Ok(Decision::Refuse(declined(tool)));
             }
             return self
-                .still_admitted(context, request, caller.principal)
+                .still_admitted(context, request, caller.principal, always)
                 .await;
         }
         let now = now
@@ -776,15 +793,10 @@ impl Confirm {
             tool: request.name.to_owned(),
             args: request.args_hmac,
             exp: now + STATE_TTL.as_secs(),
+            always,
         };
         if let Some(asked) = caller.state.and_then(|state| self.open(household, state))
-            && asked.exp > now
-            && asked
-                == (State {
-                    nonce: asked.nonce,
-                    exp: asked.exp,
-                    ..fresh.clone()
-                })
+            && asked.is_for(&fresh, now)
         {
             match answer(caller.responses) {
                 Some(false) => return Ok(Decision::Refuse(declined(tool))),
@@ -894,6 +906,7 @@ impl Confirm {
         context: &RequestContext<RoleServer>,
         request: Request<'_>,
         before: &Principal,
+        asked_always: bool,
     ) -> Result<Decision, Problem> {
         let recheck = context
             .extensions
@@ -921,10 +934,24 @@ impl Confirm {
             return Err(Problem::core(CoreProblem::Internal));
         };
         match self.approvals.lookup(household, account, client).await? {
-            Some(approval) if covers(&approval, request) => Ok(Decision::Run),
-            Some(_) => Ok(Decision::Unapproved),
-            None => Err(Problem::core(CoreProblem::Unauthenticated)),
+            Some(approval) if covers(&approval, request) => {}
+            Some(_) => return Ok(Decision::Unapproved),
+            None => return Err(Problem::core(CoreProblem::Unauthenticated)),
         }
+        // The question did not say what the module has a person confirm by now.
+        let Request {
+            tool, owner, args, ..
+        } = request;
+        if !asked_always && always_asks(tool, owner, args, request.target).await {
+            return Ok(Decision::Refuse(
+                Problem::core(CoreProblem::Conflict).with_detail(format!(
+                    "\"{}\" did not run, because it would do more by now than the question \
+                     said. Try again.",
+                    tool.title
+                )),
+            ));
+        }
+        Ok(Decision::Run)
     }
 
     /// Gives a confirmation back after the tool refused the call and changed nothing, so

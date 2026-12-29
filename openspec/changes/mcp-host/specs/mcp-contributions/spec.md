@@ -264,6 +264,20 @@ When a call waited for its confirmation in a legacy session, the server SHALL ch
 - **WHEN** a member becomes a `guest`, and the question is then answered with yes
 - **THEN** the call returns problem type `urn:stube:problem:forbidden` and nothing runs
 
+### Requirement: A yes covers only what its question said
+
+A yes SHALL NOT count for a call that its module wants confirmed by now, if the module did not want that when the question was asked.
+
+#### Scenario: Call reaches others by the time of the yes
+
+- **WHEN** the person was asked about a destructive call, `Module::call_confirmation` then answers `Always` for it, and the client sends the yes with the older `requestState`
+- **THEN** the server asks again with the present question, and nothing runs
+
+#### Scenario: The same while a call waits
+
+- **WHEN** this happens while the call waits for its answer in a legacy session
+- **THEN** the call returns problem type `urn:stube:problem:conflict` with a text that says to try again, and nothing runs
+
 ### Requirement: Few calls wait at once
 
 In legacy sessions, at most 5 calls of one account's client in one household SHALL wait for a confirmation at the same time. A further call that needs one SHALL be refused at once, without running, with problem type `urn:stube:problem:rate-limited` and a text that says to answer an open question first.
