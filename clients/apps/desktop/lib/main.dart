@@ -121,11 +121,7 @@ class _SyncAppState extends State<SyncApp> {
     } catch (error) {
       review = null;
       results.clear();
-      final temporary =
-          error is http.ClientException ||
-          error is SocketException ||
-          error is StubeProblem &&
-              (error.status >= 500 || [408, 429].contains(error.status));
+      final temporary = transientSyncFailure(error);
       if (selected != null && pair?.folder == null && error is StateError) {
         message = 'Choose a new folder name that is not already in use.';
       } else if (pair?.folder == null) {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -22,6 +23,28 @@ part 'tree.dart';
 
 /// The original household no longer has a usable session.
 final class SignedOut implements Exception {}
+
+/// Whether a failed pass may succeed on the next scheduled check.
+///
+/// Access denials, account or household changes, replaced local folders,
+/// corrupt drafts and certificate verification failures stay terminal.
+bool transientSyncFailure(Object error) {
+  if (error is StubeProblem) {
+    return error.status >= 500 || error.status == 408 || error.status == 429;
+  }
+  if (error is TlsException) {
+    return !_certificateFailure(error);
+  }
+  return error is http.ClientException ||
+      error is SocketException ||
+      error is TimeoutException;
+}
+
+bool _certificateFailure(TlsException error) {
+  if (error is CertificateException) return true;
+  final details = '${error.message} ${error.osError ?? ''}'.toUpperCase();
+  return details.contains('CERTIFICATE');
+}
 
 /// Attaches credentials only while the original household is active.
 final class BoundClient extends http.BaseClient {

@@ -69,16 +69,20 @@ Future<void> _watch(Pair pair) async {
 Future<void> watchOnce(Pair pair) async {
   try {
     await pair.check();
-  } on http.ClientException {
-    stdout.writeln('Offline. Edits pending. Will retry.');
-  } on SocketException {
-    stdout.writeln('Offline. Edits pending. Will retry.');
-  } on StubeProblem catch (e) {
-    if (e.status < 500 && e.status != 408 && e.status != 429) {
-      stdout.writeln('Access or folder changed. Stopped. Local drafts remain.');
+  } on Object catch (error) {
+    if (!transientSyncFailure(error)) {
+      if (error is StubeProblem) {
+        stdout.writeln(
+          'Access or folder changed. Stopped. Local drafts remain.',
+        );
+      }
       rethrow;
     }
-    stdout.writeln('Server unavailable. Will retry.');
+    stdout.writeln(
+      error is StubeProblem
+          ? 'Server unavailable. Will retry.'
+          : 'Offline. Edits pending. Will retry.',
+    );
   }
 }
 

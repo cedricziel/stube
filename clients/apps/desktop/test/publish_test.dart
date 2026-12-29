@@ -24,6 +24,7 @@ void main() {
   var limited = false;
   var busy = false;
   var rateLimited = false;
+  var handshake = false;
   var race = false;
   var version = 1;
   var body = 'train';
@@ -53,11 +54,16 @@ void main() {
     checks = 0;
     refusal = null;
     second = false;
-    busy = rateLimited = race = false;
+    busy = rateLimited = handshake = race = false;
     body = 'train';
     client = StubeClient(
       baseUrl: Uri.https('home.example'),
       httpClient: MockClient((request) async {
+        if (handshake) {
+          throw const HandshakeException(
+            'Connection terminated during handshake',
+          );
+        }
         if (limited) return http.Response('{}', 429);
         if (request.url.path.endsWith('/check')) {
           checks++;
@@ -263,5 +269,43 @@ void main() {
     limited = false;
     await watchOnce(pair);
     expect(body, 'bus');
+  });
+
+  test('command_retries_handshake_and_reuses_pending_upload', () async {
+    lost = true;
+    await expectLater(pair.check(), throwsA(isA<http.ClientException>()));
+    lost = false;
+    Map<String, dynamic> pending() {
+      final journal = jsonDecode(
+        File('${home.path}/pair.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      return ((journal['entries'] as Map<String, dynamic>)['Trip.txt']
+              as Map<String, dynamic>)['pending']
+          as Map<String, dynamic>;
+    }
+
+    final key = pending()['key'] as String;
+    final bytes = pending()['bytes'] as String;
+    handshake = true;
+    await watchOnce(pair);
+    expect(pending()['key'], key);
+    expect(pending()['bytes'], bytes);
+    expect(draft.readAsStringSync(), 'bus');
+    handshake = false;
+    await watchOnce(pair);
+    expect(
+      requests.map((r) => r.headers['idempotency-key']).toSet(),
+      hasLength(1),
+    );
+    expect(version, 2);
+    expect(body, 'bus');
+    final done = jsonDecode(
+      File('${home.path}/pair.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(
+      ((done['entries'] as Map<String, dynamic>)['Trip.txt']
+          as Map<String, dynamic>)['pending'],
+      isNull,
+    );
   });
 }
