@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::FromRequestParts as _;
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use sha2::{Digest, Sha256};
@@ -800,6 +801,71 @@ async fn instance_admin_sees_all_households_without_payload() {
     assert!(households.contains(&first_household_uuid.as_str()));
     assert!(households.contains(&second_household_uuid.as_str()));
     assert!(items.iter().all(|item| item.get("payload").is_none()));
+}
+
+async fn audited(db: &stube_db::Db, object_id: &str) {
+    let settings = stube_db::instance_settings::InstanceSettingsStore::new([(
+        "notes".to_owned(),
+        stube_sdk::CompiledInstanceSettings::compile(
+            "notes",
+            &stube_sdk::InstanceSettingsSchema::new(serde_json::json!({"type": "object"})),
+        )
+        .unwrap(),
+    )]);
+    let (mut parts, ()) = Request::new(()).into_parts();
+    let Ok(anything) = stube_sdk::IfMatch::from_request_parts(&mut parts, &()).await;
+    let details = serde_json::json!({"path": "/srv/example"});
+    let entry = stube_sdk::InstanceAuditEntry::new("note.shown", object_id, &details).unwrap();
+    settings
+        .change(
+            db,
+            "notes",
+            &serde_json::json!({object_id: true}),
+            AccountId::new(),
+            &anything,
+            &entry,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_server_admin_pages_through_the_audit_log() {
+    let fx = fixture().await;
+    for object_id in ["first", "second", "third"] {
+        audited(&fx.db, object_id).await;
+    }
+    let page = async |path: &str| {
+        let answer = send(&fx, Method::GET, path, "instance-admin", &[], None).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        answer.json()
+    };
+
+    let first = page("/api/v1/admin/audit?limit=2").await;
+
+    assert_eq!(first["items"][0]["object_id"], "third", "{first}");
+    assert_eq!(first["items"][1]["object_id"], "second");
+    assert_eq!(first["items"][0]["module"], "notes");
+    assert_eq!(first["items"][0]["action"], "note.shown");
+    assert_eq!(first["items"][0]["details"]["path"], "/srv/example");
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let last = page(&format!("/api/v1/admin/audit?limit=2&cursor={cursor}")).await;
+    assert_eq!(last["items"].as_array().unwrap().len(), 1, "{last}");
+    assert_eq!(last["items"][0]["object_id"], "first");
+    assert!(last["next_cursor"].is_null());
+}
+
+/// Household owners and admins read other audit logs; this one names server folders.
+#[tokio::test]
+async fn a_household_owner_cannot_read_the_servers_audit_log() {
+    let fx = fixture().await;
+    audited(&fx.db, "first").await;
+
+    let answer = send(&fx, Method::GET, "/api/v1/admin/audit", "alice", &[], None).await;
+
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
+    assert!(!answer.body.contains("/srv/example"));
 }
 
 #[tokio::test]

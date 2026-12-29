@@ -6,6 +6,7 @@ mod household;
 pub mod household_modules;
 pub mod households;
 mod instance;
+pub mod instance_audit;
 pub mod instance_settings;
 pub mod invariants;
 pub mod master_key;
@@ -44,7 +45,7 @@ pub(crate) const CORE_DB_0010: Migration = Migration {
     sql: include_str!("../migrations/0010_backup_recorder.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 10] = [
+static CORE_DB_MIGRATIONS: [Migration; 11] = [
     CORE_DB_0001,
     Migration {
         version: 2,
@@ -87,6 +88,11 @@ static CORE_DB_MIGRATIONS: [Migration; 10] = [
         sql: include_str!("../migrations/0009_backup_status.sql"),
     },
     CORE_DB_0010,
+    Migration {
+        version: 11,
+        name: "instance_audit",
+        sql: include_str!("../migrations/0011_instance_audit.sql"),
+    },
 ];
 
 /// The migrations of this crate, applied first at startup.

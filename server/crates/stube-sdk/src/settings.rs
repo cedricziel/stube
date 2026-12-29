@@ -5,9 +5,11 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest as _, Sha256};
 
 use crate::BoxFuture;
 use crate::FieldError;
+use crate::conditional::{ETag, IfMatch};
 use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
@@ -290,6 +292,80 @@ impl CompiledInstanceSettings {
     }
 }
 
+/// The instance settings document of a module with its version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct InstanceDocument {
+    /// The document, defaults filled in.
+    pub value: Value,
+    /// Its version, which follows from its content.
+    pub version: ETag,
+}
+
+impl InstanceDocument {
+    /// The document `value`.
+    #[must_use]
+    pub fn new(value: Value) -> Self {
+        let version = Self::version_of(&value);
+        Self { value, version }
+    }
+
+    /// The version of the document `value`.
+    #[must_use]
+    pub fn version_of(value: &Value) -> ETag {
+        // `serde_json::Map` keeps its keys sorted, so equal documents give equal bytes.
+        let digest = Sha256::digest(value.to_string());
+        let bytes = digest.first_chunk().copied().unwrap_or_default();
+        ETag::strong(u64::from_be_bytes(bytes))
+    }
+}
+
+/// What a server admin did, for the audit log that only server admins read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceAuditEntry {
+    action: &'static str,
+    object_id: String,
+    details: Value,
+}
+
+impl InstanceAuditEntry {
+    /// `action`, such as `mount.households`, done to the module's object `object_id`.
+    /// `details` is a type of the module that holds no secret, never the request itself.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when `details` does not serialize.
+    pub fn new(
+        action: &'static str,
+        object_id: impl Into<String>,
+        details: &impl Serialize,
+    ) -> Result<Self, Problem> {
+        Ok(Self {
+            action,
+            object_id: object_id.into(),
+            details: serde_json::to_value(details).map_err(|error| Problem::internal(&error))?,
+        })
+    }
+
+    /// What was done.
+    #[must_use]
+    pub const fn action(&self) -> &'static str {
+        self.action
+    }
+
+    /// What it was done to.
+    #[must_use]
+    pub fn object_id(&self) -> &str {
+        &self.object_id
+    }
+
+    /// What the module says about it.
+    #[must_use]
+    pub const fn details(&self) -> &Value {
+        &self.details
+    }
+}
+
 /// Instance settings a module reads and writes through
 /// [`crate::ModuleCtx::instance_settings`], bound to that module: it only ever reaches the
 /// calling module's own document.
@@ -314,6 +390,25 @@ pub trait InstanceSettings: Send + Sync {
         principal: &'a crate::Principal,
         patch: &'a Value,
     ) -> BoxFuture<'a, Result<Value, Problem>>;
+
+    /// The module's own document as stored now, with its version: what an admin sees
+    /// before a change.
+    fn current(&self) -> BoxFuture<'_, Result<InstanceDocument, Problem>>;
+
+    /// Like [`Self::patch`], but only while the document is at the version `if_match`
+    /// names (`precondition-failed` otherwise), and with `entry` in the server's audit
+    /// log. Both are written in one transaction, or neither.
+    fn change<'a>(
+        &'a self,
+        principal: &'a crate::Principal,
+        patch: &'a Value,
+        if_match: &'a IfMatch,
+        entry: &'a InstanceAuditEntry,
+    ) -> BoxFuture<'a, Result<InstanceDocument, Problem>>;
+
+    /// The id of the newest restore of the server's database, `None` when there was none.
+    /// What a document says about this computer may be wrong after another one.
+    fn last_restore(&self) -> BoxFuture<'_, Result<Option<String>, Problem>>;
 }
 
 /// Checks that every contributed schema compiles and its defaults validate.

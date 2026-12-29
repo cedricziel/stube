@@ -616,6 +616,10 @@ impl Jobs for RecordedJobs {
 pub struct MemoryInstanceSettings {
     compiled: stube_sdk::CompiledInstanceSettings,
     value: std::sync::Mutex<serde_json::Value>,
+    /// The newest restore of the database.
+    pub restore: std::sync::Mutex<Option<String>>,
+    /// What changes left in the audit log.
+    pub audit: std::sync::Mutex<Vec<stube_sdk::InstanceAuditEntry>>,
 }
 
 impl Default for MemoryInstanceSettings {
@@ -627,6 +631,8 @@ impl Default for MemoryInstanceSettings {
             )
             .unwrap(),
             value: std::sync::Mutex::new(serde_json::Value::Null),
+            restore: std::sync::Mutex::default(),
+            audit: std::sync::Mutex::default(),
         }
     }
 }
@@ -691,6 +697,29 @@ impl stube_sdk::InstanceSettings for MemoryInstanceSettings {
             *self.value.lock().unwrap() = document.clone();
             Ok(document)
         })
+    }
+
+    fn current(&self) -> BoxFuture<'_, Result<stube_sdk::InstanceDocument, Problem>> {
+        Box::pin(async move { Ok(stube_sdk::InstanceDocument::new(self.get().await?)) })
+    }
+
+    fn change<'a>(
+        &'a self,
+        principal: &'a Principal,
+        patch: &'a serde_json::Value,
+        if_match: &'a stube_sdk::IfMatch,
+        entry: &'a stube_sdk::InstanceAuditEntry,
+    ) -> BoxFuture<'a, Result<stube_sdk::InstanceDocument, Problem>> {
+        Box::pin(async move {
+            if_match.check(&self.current().await?.version)?;
+            let stored = self.patch(principal, patch).await?;
+            self.audit.lock().unwrap().push(entry.clone());
+            Ok(stube_sdk::InstanceDocument::new(stored))
+        })
+    }
+
+    fn last_restore(&self) -> BoxFuture<'_, Result<Option<String>, Problem>> {
+        Box::pin(async { Ok(self.restore.lock().unwrap().clone()) })
     }
 }
 

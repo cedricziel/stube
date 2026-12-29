@@ -30,8 +30,8 @@ use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
-    BoxFuture, ChangeKind, CoreProblem, FieldError, GlobalId, HouseholdId, InstanceSettingsSchema,
-    ModuleCtx, Principal, Problem, RouteSpec,
+    BoxFuture, ChangeKind, CoreProblem, ETag, FieldError, GlobalId, HouseholdId, IfMatch,
+    InstanceAuditEntry, InstanceSettingsSchema, ModuleCtx, Principal, Problem, RouteSpec,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -411,16 +411,18 @@ pub struct AdminMounts {
 /// # Errors
 ///
 /// `not-ready` before the core provided instance settings, `internal` when its store fails.
-pub async fn admin_list(ctx: &ModuleCtx) -> Result<AdminMounts, Problem> {
+pub async fn admin_list(ctx: &ModuleCtx) -> Result<(ETag, AdminMounts), Problem> {
     let config = config(ctx)?;
-    let admin = admin_households(ctx).await?;
+    let stored = ctx.instance_settings()?.current().await?;
+    let admin = admin_lists(&stored.value);
     let items = config
         .external_mounts
         .iter()
         .map(|(id, mount)| admin_mount(ctx, id, mount, admin.get(id)));
-    Ok(AdminMounts {
+    let mounts = AdminMounts {
         items: futures_util::future::join_all(items).await,
-    })
+    };
+    Ok((stored.version, mounts))
 }
 
 /// Whether each configured path existed when the module started, by path. The admin
@@ -476,19 +478,27 @@ async fn admin_mount(
     }
 }
 
+/// What the server's audit log says about a changed list of households.
+#[derive(Debug, Serialize)]
+struct HouseholdsSet<'a> {
+    households: &'a [String],
+}
+
 /// Replaces the admin-set households of the configured mount `id`; a full-state set, as
 /// the route has no `Idempotency-Key` (files design D25).
 ///
 /// # Errors
 ///
 /// `not-found` for an unknown mount, `validation` pointing at `/households` for a bad
-/// list, `forbidden` without `instance:admin` (also at the gateway), or `internal`.
+/// list, `forbidden` without `instance:admin` (also at the gateway), `precondition-failed`
+/// when the settings changed since the version in `if_match`, or `internal`.
 pub async fn admin_set_households(
     ctx: &ModuleCtx,
     principal: &Principal,
     id: &str,
     households: &[String],
-) -> Result<AdminMount, Problem> {
+    if_match: &IfMatch,
+) -> Result<(ETag, AdminMount), Problem> {
     let config = config(ctx)?;
     let mount = config
         .external_mounts
@@ -504,9 +514,15 @@ pub async fn admin_set_households(
     // list is never lost to a stale read.
     let stored = ctx
         .instance_settings()?
-        .patch(principal, &serde_json::json!({"mounts": {id: households}}))
+        .change(
+            principal,
+            &serde_json::json!({"mounts": {id: households}}),
+            if_match,
+            &InstanceAuditEntry::new("mount.households", id, &HouseholdsSet { households })?,
+        )
         .await?;
-    Ok(admin_mount(ctx, id, mount, admin_lists(&stored).get(id)).await)
+    let mount = admin_mount(ctx, id, mount, admin_lists(&stored.value).get(id)).await;
+    Ok((stored.version, mount))
 }
 
 /// The payload of `files.mount-recover`; the recurring job carries none.
@@ -1550,8 +1566,11 @@ fn detach_components() -> Components {
 }
 
 /// `GET /api/v1/admin/files/mounts`.
-async fn admin_list_route(State(ctx): State<ModuleCtx>) -> Result<Json<AdminMounts>, Problem> {
-    Ok(Json(admin_list(&ctx).await?))
+async fn admin_list_route(
+    State(ctx): State<ModuleCtx>,
+) -> Result<(ETag, Json<AdminMounts>), Problem> {
+    let (version, mounts) = admin_list(&ctx).await?;
+    Ok((version, Json(mounts)))
 }
 
 /// `PUT /api/v1/admin/files/mounts/{id}/households`.
@@ -1559,12 +1578,13 @@ async fn admin_households_route(
     State(ctx): State<ModuleCtx>,
     principal: Principal,
     Path(id): Path<String>,
+    if_match: IfMatch,
     body: axum::body::Bytes,
-) -> Result<Json<AdminMount>, Problem> {
+) -> Result<(ETag, Json<AdminMount>), Problem> {
     let households = parse_households(&body)?;
-    Ok(Json(
-        admin_set_households(&ctx, &principal, &id, &households).await?,
-    ))
+    let (version, mount) =
+        admin_set_households(&ctx, &principal, &id, &households, &if_match).await?;
+    Ok((version, Json(mount)))
 }
 
 /// The mount routes of `/api/files/v1`.

@@ -71,7 +71,7 @@ A listing waits two seconds at most and two run at once, so a disk that hangs ho
 
 **Audit.** Household owners and admins read both `GET /authz/audit` and `GET /household/audit/recoveries`, so paths must not go there. The core gains `core.instance_audit` for changes that only server admins may see: who, when, action, the object's ID and details, written in the transaction of the change.
 
-- Append only: the server's role may insert and read; only the daily clean-up deletes, after 365 days, as for `authz_audit`.
+- Append only: the server's role may insert and read; only the hourly clean-up `core.prune` deletes, after 365 days. The table refuses anything else.
 - No foreign key to accounts, so an entry outlives its account.
 - Details come from a typed struct in the code, never from the request, and hold no secret.
 - One route for `instance:admin`, with a cursor. No screen yet. No MCP tool, with a documented `ParityExemption`, because MCP tokens never carry `instance:admin`.

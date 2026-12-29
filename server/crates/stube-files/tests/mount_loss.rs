@@ -777,6 +777,24 @@ impl stube_sdk::InstanceSettings for WithdrawnAfterOne {
     ) -> BoxFuture<'a, Result<Value, Problem>> {
         Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::Forbidden)) })
     }
+
+    fn current(&self) -> BoxFuture<'_, Result<stube_sdk::InstanceDocument, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::Forbidden)) })
+    }
+
+    fn change<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: &'a Value,
+        _: &'a stube_sdk::IfMatch,
+        _: &'a stube_sdk::InstanceAuditEntry,
+    ) -> BoxFuture<'a, Result<stube_sdk::InstanceDocument, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::Forbidden)) })
+    }
+
+    fn last_restore(&self) -> BoxFuture<'_, Result<Option<String>, Problem>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
