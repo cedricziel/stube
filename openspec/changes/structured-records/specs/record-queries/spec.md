@@ -19,5 +19,5 @@ Records SHALL support typed equality, one sort field and deterministic continuat
 - **THEN** 400 urn:stube:problem:validation returns no rows
 
 #### Scenario: Denied access
-- **WHEN** a revoked member requests a first or subsequent page
-- **THEN** the operation fails with 403 urn:stube:problem:forbidden and releases no protected data or changes
+- **WHEN** a member whose read access was never granted or was revoked requests a first or subsequent page
+- **THEN** the result is identical to a nonexistent collection ID (404 urn:stube:problem:not-found) and returns no data

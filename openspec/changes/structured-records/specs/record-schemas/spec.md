@@ -19,7 +19,7 @@ Records SHALL identify fields independently of labels and validate text, decimal
 - **THEN** 400 urn:stube:problem:validation leaves schema and values intact
 
 #### Scenario: Denied access
-- **WHEN** an editor alters a schema or a user tries to alter a module-managed schema outside provisioning
+- **WHEN** an editor alters a schema or a user with read access tries to alter a module-managed schema outside provisioning
 - **THEN** the operation fails with 403 urn:stube:problem:forbidden and releases no protected data or changes
 
 #### Scenario: Retry each mutation

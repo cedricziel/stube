@@ -18,6 +18,10 @@ Records SHALL bind each collection to its creating module and household and enfo
 - **WHEN** the owner grants editor access to a member and subsequently revokes it
 - **THEN** the member can edit only while authorized, the ACL epoch advances on each change and a stale authorized sync cursor requires resync (410 urn:stube:problem:cannot-calculate-changes)
 
+#### Scenario: Hide private collections
+- **WHEN** a member who never had an owner, reader or editor grant or has lost all such grants lists collections or supplies a collection ID
+- **THEN** discovery omits the collection and every direct operation, including a retry with a previously successful Idempotency-Key, returns the same 404 urn:stube:problem:not-found as a nonexistent ID without metadata, cached results or side effects
+
 #### Scenario: Cross a boundary
 - **WHEN** another household or another module supplies a known collection ID
 - **THEN** the result is 404 urn:stube:problem:not-found without metadata or side effects

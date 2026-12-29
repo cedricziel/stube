@@ -6,7 +6,7 @@ One group per PR. Write each named failing test first. For every route change ru
 
 Requires: structured-records group 3 ("Typed columns")
 
-- [ ] 1.1 Fail `disabled_tables_is_unreachable` and `inventory_create_list_get_rename_parity` before registering the module, scopes, routes and tools with shared authorization and retry handling.
+- [ ] 1.1 Fail `hidden_and_missing_table_problem_parity`, `disabled_tables_is_unreachable` and `inventory_create_list_get_rename_parity` before registering the module, scopes, routes and tools with shared authorization and retry handling.
 - [ ] 1.2 Fail `field_add_rename_parity_denial_and_retry` before exposing stable typed fields through both adapters.
 
 ## 2. Maintain rows
@@ -18,7 +18,7 @@ Requires: structured-records group 5 ("Query inventory")
 
 ## 3. Share inventory
 
-- [ ] 3.1 Fail `member_grants_parity_owner_only_and_retry` and `revocation_blocks_replay` before exposing list, grant and revoke operations.
+- [ ] 3.1 Fail `member_grants_parity_owner_only_and_retry` and `revocation_blocks_replay` for grants and replay. Compare never-granted and revoked requests with missing IDs on both transports before exposing list, grant and revoke operations.
 
 ## 4. Save a copy
 

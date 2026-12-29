@@ -32,14 +32,18 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 
 #### Scenario: Revoked access
 - **WHEN** an owner revokes a member with an open grid and an unused export link
-- **THEN** discovery omits the table, both clients clear it on resync and direct reads, downloads and retries fail with 403 urn:stube:problem:forbidden
+- **THEN** discovery omits the table, both clients clear it on resync and the old link and any retry return the same 404 urn:stube:problem:not-found as a nonexistent table ID
+
+#### Scenario: Hidden table matches a missing ID
+- **WHEN** a member who never had read access or whose access was revoked tries to read, query, export, download, mutate or replay a request against the table
+- **THEN** discovery omits it and REST and MCP each return the identical problem as for a nonexistent ID (404 urn:stube:problem:not-found) without data, cached results or side effects
 
 #### Scenario: Wrong household
 - **WHEN** a member supplies an ID belonging to a different household
 - **THEN** both transports return 404 urn:stube:problem:not-found
 
 #### Scenario: Denied access
-- **WHEN** a reader attempts a write, an editor changes grants or schema, or a caller lacks the required scope for any operation
+- **WHEN** a reader attempts a write, an editor changes grants or schema, or a caller with table visibility lacks the required scope
 - **THEN** the operation fails with 403 urn:stube:problem:forbidden and releases no protected data or changes
 
 #### Scenario: Retry each mutation

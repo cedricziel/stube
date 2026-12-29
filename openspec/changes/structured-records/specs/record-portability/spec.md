@@ -19,5 +19,5 @@ Records SHALL export a consistent UTF-8 snapshot with stable identifiers and a v
 - **THEN** the schema is present and the record stream is empty
 
 #### Scenario: Denied access
-- **WHEN** a member without read access starts an export
-- **THEN** the operation fails with 403 urn:stube:problem:forbidden and releases no protected data or changes
+- **WHEN** a member whose read access was never granted or was revoked starts an export or follows an existing download link
+- **THEN** the result is identical to a nonexistent collection ID (404 urn:stube:problem:not-found) and returns no data
