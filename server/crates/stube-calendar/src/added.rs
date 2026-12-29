@@ -6,7 +6,7 @@
 //! `deleted_at`. The SDK gets a view of the rows that are not `added`.
 use stube_sdk::{
     CoreProblem, HouseholdTx, ModuleCtx, Principal, Problem,
-    authz::{AuthzTypeDef, MAX_BATCH, ObjectRef, SubjectType},
+    authz::{AuthzTypeDef, MAX_BATCH, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite},
     db::sqlx::{self, AssertSqlSafe},
 };
 use uuid::Uuid;
@@ -20,6 +20,9 @@ pub(crate) struct Added {
     pub(crate) table: &'static str,
 }
 
+/// How many one person can have. Deleted ones count until they are gone for good.
+pub(crate) const LIMIT: i64 = 20;
+
 /// A collection that the caller may use.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(crate) struct Row {
@@ -32,6 +35,13 @@ fn failed(error: sqlx::Error) -> Problem {
     // A diagnostic can contain the name.
     drop(error);
     Problem::core(CoreProblem::Internal)
+}
+
+fn account(principal: &Principal) -> Result<Uuid, Problem> {
+    let account = principal.account_id();
+    Ok(account
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?
+        .uuid())
 }
 
 impl Added {
@@ -89,5 +99,68 @@ impl Added {
         }
         let rows = rows.into_iter().zip(held);
         Ok(rows.filter_map(|(row, held)| held.then_some(row)).collect())
+    }
+
+    /// Makes one that only the caller sees. The caller of this function refuses guests.
+    pub(crate) async fn create(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        (name, colour): (&str, &str),
+    ) -> Result<Uuid, Problem> {
+        let (household, account) = (tx.household().uuid(), account(principal)?);
+        // One request of a person at a time, so that they stay within the limit.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("{}:added:{household}:{account}", self.module))
+            .execute(tx.conn())
+            .await
+            .map_err(failed)?;
+        let id = Uuid::now_v7();
+        let made = sqlx::query(self.sql(
+            "INSERT INTO {table}(household_id,id,account_id,added,name,colour)
+             SELECT $1,$2,$3,true,$4,$5 WHERE $6 >
+               (SELECT count(*) FROM {table} WHERE household_id=$1 AND account_id=$3 AND added)",
+        ))
+        .bind(household)
+        .bind(id)
+        .bind(account)
+        .bind(name)
+        .bind(colour)
+        .bind(LIMIT)
+        .execute(tx.conn())
+        .await
+        .map_err(failed)?;
+        if made.rows_affected() == 0 {
+            return Err(Problem::core(CoreProblem::InsufficientStorage));
+        }
+        let owner = SubjectRef::new("core/account", account);
+        let owns = TupleWrite::permanent(TupleKey::new(self.object(id), "owner", owner));
+        ctx.authz()?.write(tx, principal, &[owns], &[]).await?;
+        Ok(id)
+    }
+
+    /// Gives one that the caller owns another name or colour, for everyone who sees it.
+    pub(crate) async fn change(
+        self,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+        (name, colour): (Option<&str>, Option<&str>),
+    ) -> Result<Row, Problem> {
+        sqlx::query_as(self.sql(
+            "UPDATE {table} SET name=coalesce($4,name),colour=coalesce($5,colour)
+             WHERE household_id=$1 AND id=$2 AND account_id=$3 AND added AND deleted_at IS NULL
+             RETURNING id,name,colour",
+        ))
+        .bind(tx.household().uuid())
+        .bind(id)
+        .bind(account(principal)?)
+        .bind(name)
+        .bind(colour)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(failed)?
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
     }
 }

@@ -319,6 +319,7 @@ pub(super) fn routes() -> Vec<RouteSpec> {
         crate::calendars::route(),
         crate::transfer::route(),
     ];
+    routes.extend(crate::manage::routes());
     routes.extend(crate::edit::routes());
     routes
 }
@@ -353,6 +354,7 @@ pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         crate::import::tool()?,
     ];
     tools.extend(crate::edit::tools()?);
+    tools.extend(crate::manage::tools()?);
     Ok(tools)
 }
 
@@ -384,6 +386,8 @@ impl Calendar {
                 "list_occurrences" => crate::occurrences::call(ctx, principal, args).await,
                 "list_calendars" => crate::calendars::call(ctx, principal).await,
                 "get_event" => crate::edit::call_read(ctx, principal, &args).await,
+                "create_calendar" => crate::manage::call_create(ctx, call, args).await,
+                "update_calendar" => crate::manage::call_update(ctx, call, args).await,
                 "create_event" => crate::edit::call_create(ctx, call, args).await,
                 "update_event" => crate::edit::call_update(ctx, call, args).await,
                 "move_event" => crate::transfer::call(ctx, call, &args).await,
