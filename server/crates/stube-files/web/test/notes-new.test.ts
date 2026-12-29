@@ -238,7 +238,7 @@ describe("A new note", () => {
   it("a_note_whose_notebook_is_gone_can_go_home", async () => {
     const server = withHouse();
     server.books.reverse();
-    const { ui, type, named } = await write(server);
+    const { ui, type, named, calls } = await write(server);
     type("For the house");
     // The others stop sharing it.
     server.books.shift();
@@ -252,6 +252,10 @@ describe("A new note", () => {
       await ui.findByText(/You can no longer open this notebook/),
     ).toBeTruthy();
     await change(ui, "Notes");
+    // Leaving sends the text. Until that is refused, it could still arrive.
+    await waitFor(() => {
+      expect(calls.toast.at(-1)?.message).toContain("Your text is still here");
+    });
     server.fail = undefined;
     fireEvent.click(await ui.findByRole("button", { name: "Show the text" }));
     expect(await ui.findByDisplayValue("For the house")).toBeTruthy();
