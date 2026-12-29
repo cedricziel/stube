@@ -1254,7 +1254,11 @@ async fn added_calendars_wait_for_a_guest() {
 /// Lets someone else see or change an added calendar, as a share does.
 async fn let_in(ctx: &ModuleCtx, scope: &TxScope, club: Uuid, role: &str, person: &Principal) {
     let person = SubjectRef::new("core/account", person.account_id().unwrap().uuid());
-    let share = TupleKey::new(crate::ADDED.object(club), role, person);
+    share(ctx, scope, club, role, person).await;
+}
+
+async fn share(ctx: &ModuleCtx, scope: &TxScope, club: Uuid, role: &str, who: SubjectRef) {
+    let share = TupleKey::new(crate::ADDED.object(club), role, who);
     let mut tx = ctx.begin(scope).await.unwrap();
     let share = TupleWrite::permanent(share);
     let authz = ctx.authz().unwrap();
@@ -1454,6 +1458,59 @@ async fn guest_export_leaves_out_a_shared_calendar() {
     let back = "UPDATE core.memberships SET role='member' WHERE household_id=$1 AND account_id=$2";
     membership(&db, &anna, back).await;
     assert_eq!(in_export(shared).await, 3);
+}
+
+#[tokio::test]
+async fn household_export_holds_only_what_everyone_sees() {
+    use stube_sdk::exports::ExportTarget::Household;
+    let (db, ctx, [anna, bert], _) = exporting().await;
+    let home = anna.household_id().unwrap();
+    let scope = TxScope::for_job(home, "calendar.added");
+    let before = exported(&ctx, &bert, Household).await;
+    let [(children, event), (club, _)] = two_clubs(&ctx, &anna).await;
+    // Bert asks for the export. That he can see one himself does not put it in.
+    let_in(&ctx, &scope, club, "editor", &bert).await;
+    assert_eq!(exported(&ctx, &bert, Household).await, before);
+
+    let everyone = SubjectRef::new("core/household", home.uuid()).with_relation("edit");
+    share(&ctx, &scope, children, "viewer", everyone).await;
+    let about = r#"{"colour":"red","name":"Club"}"#;
+    let folder = format!("calendar/added/{children}");
+    let mut whole = before;
+    whole.push((format!("{folder}/{event}.ics"), PICKUP.to_owned()));
+    whole.push((format!("{folder}/calendar.json"), about.to_owned()));
+    whole.sort();
+    assert_eq!(exported(&ctx, &bert, Household).await, whole);
+
+    // It stays in while its owner is away, and after that.
+    membership(&db, &anna, LEAVE).await;
+    crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(exported(&ctx, &bert, Household).await, whole);
+    days_ago(&ctx, &scope, 31).await;
+    crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(all(&ctx, home, NOBODYS).await.len(), 2);
+    assert_eq!(exported(&ctx, &bert, Household).await, whole);
+}
+
+#[tokio::test]
+async fn household_export_leaves_out_a_deleted_calendar() {
+    use stube_sdk::exports::ExportTarget::Household;
+    let (_db, ctx, [anna, bert], _) = exporting().await;
+    let home = anna.household_id().unwrap();
+    let scope = TxScope::for_job(home, "calendar.added");
+    let before = exported(&ctx, &bert, Household).await;
+    let [(club, _), _] = two_clubs(&ctx, &anna).await;
+    let everyone = SubjectRef::new("core/household", home.uuid()).with_relation("edit");
+    share(&ctx, &scope, club, "editor", everyone.clone()).await;
+    let files = exported(&ctx, &bert, Household).await;
+    assert_eq!(files.len(), before.len() + 2);
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    let done = crate::ADDED.delete(&ctx, &mut tx, &anna, club).await;
+    done.unwrap();
+    tx.commit().await.unwrap();
+    // Also with a share that was written just after the deletion.
+    share(&ctx, &scope, club, "editor", everyone).await;
+    assert_eq!(exported(&ctx, &bert, Household).await, before);
 }
 
 #[tokio::test]

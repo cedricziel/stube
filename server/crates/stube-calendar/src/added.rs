@@ -113,6 +113,19 @@ impl Added {
         AssertSqlSafe(statement.replace("{table}", self.table))
     }
 
+    /// Every one of the household that is not deleted, whoever may see it, the oldest first.
+    /// Only for what asks about each of them, as [`Self::open`] and an export do.
+    pub(crate) async fn all(self, tx: &mut HouseholdTx) -> Result<Vec<Row>, Problem> {
+        sqlx::query_as(self.sql(
+            "SELECT id,name,account_id,deleted_at FROM {table}
+             WHERE household_id=$1 AND added AND deleted_at IS NULL ORDER BY id",
+        ))
+        .bind(tx.household().uuid())
+        .fetch_all(tx.conn())
+        .await
+        .map_err(failed)
+    }
+
     /// Those that the caller can use, the oldest first. All other access goes through these.
     /// `reads` and `edits` are what the token may do. One that may not read finds only those
     /// that the caller can change, so that it does not learn of the others.
@@ -123,14 +136,7 @@ impl Added {
         principal: &Principal,
         (reads, edits): (bool, bool),
     ) -> Result<Vec<Row>, Problem> {
-        let rows = sqlx::query_as(self.sql(
-            "SELECT id,name,account_id,deleted_at FROM {table}
-             WHERE household_id=$1 AND added AND deleted_at IS NULL ORDER BY id",
-        ))
-        .bind(tx.household().uuid())
-        .fetch_all(tx.conn())
-        .await
-        .map_err(failed)?;
+        let rows = self.all(tx).await?;
         let mut rows = if reads {
             let held = self.held(ctx, tx, principal, "view", &rows).await?;
             keep(rows, held)
@@ -429,6 +435,20 @@ impl Added {
         Ok(())
     }
 
+    /// Whether it is shared with everyone in the household except guests. That each of them
+    /// has a share by name does not count: who joins later would not see it.
+    pub(crate) async fn seen_by_household(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        id: Uuid,
+    ) -> Result<bool, Problem> {
+        let everyone = SubjectRef::new("core/household", tx.household().uuid());
+        let everyone = everyone.with_relation("edit");
+        let object = self.object(id);
+        Ok(ctx.authz()?.has_subject(tx, &object, &everyone).await?)
+    }
+
     /// Who sees it now.
     pub(crate) async fn audience(
         self,
@@ -436,11 +456,9 @@ impl Added {
         tx: &mut HouseholdTx,
         id: Uuid,
     ) -> Result<Audience, Problem> {
-        let (authz, object) = (ctx.authz()?, self.object(id));
-        let everyone = SubjectRef::new("core/household", tx.household().uuid());
-        let everyone = everyone.with_relation("edit");
-        let household = authz.has_subject(tx, &object, &everyone).await?;
-        let viewers = authz.list_subjects(tx, &object, "view").await?;
+        let household = self.seen_by_household(ctx, tx, id).await?;
+        let object = self.object(id);
+        let viewers = ctx.authz()?.list_subjects(tx, &object, "view").await?;
         let accounts = viewers.iter().map(|viewer| viewer.id).collect();
         Ok(Audience {
             household,
