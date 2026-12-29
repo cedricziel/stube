@@ -9,6 +9,11 @@ const client = createApiClient<paths>(api);
 const RULE = "/api/v1/household/join-rules/{id}";
 
 describe("generated OpenAPI types", () => {
+  it("structured_json_answer_is_typed_as_its_body", async () => {
+    const { data } = await client.GET("/api/v1/activity");
+    expectTypeOf(data).toEqualTypeOf<components["schemas"]["ActivityPage"]>();
+  });
+
   it("household_modules_path_is_typed", async () => {
     expectTypeOf<paths>().toHaveProperty("/api/v1/household/modules");
     const { data } = await client.GET("/api/v1/household/modules");

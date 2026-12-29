@@ -6,7 +6,8 @@ import type {
   PathsWithMethod,
   RequestBodyJSON,
   RequiredKeysOf,
-  SuccessResponseJSON,
+  ResponseObjectMap,
+  SuccessResponse,
 } from "openapi-typescript-helpers";
 import type { ApiAccess } from "./contract.ts";
 // By its public name: a module bundles this file but shares the shell's `ProblemError`.
@@ -48,6 +49,12 @@ export interface ApiAnswer<Data> {
   readonly response: Response;
 }
 
+/** The JSON a success answers, `application/activity+json` and the like included. */
+type Answer<Found extends Record<string | number, unknown>> = SuccessResponse<
+  ResponseObjectMap<Found>,
+  `${string}/json` | `${string}/${string}+json`
+>;
+
 type Call<Paths extends object, Method extends HttpMethod> = <
   Path extends PathsWithMethod<Paths, Method>,
 >(
@@ -57,7 +64,7 @@ type Call<Paths extends object, Method extends HttpMethod> = <
   > extends never
     ? [options?: Options<Operation<Paths, Path, Method>>]
     : [options: Options<Operation<Paths, Path, Method>>]
-) => Promise<ApiAnswer<SuccessResponseJSON<Operation<Paths, Path, Method>>>>;
+) => Promise<ApiAnswer<Answer<Operation<Paths, Path, Method>>>>;
 
 /** One method per HTTP method, taking a path of the document as it is written there. */
 export interface ApiClient<Paths extends object> {
@@ -83,9 +90,15 @@ interface AnyOptions {
 }
 
 function urlOf(template: string, params: AnyOptions["params"]): string {
-  const path = template.replaceAll(/\{(\w+)\}/g, (_, name: string) =>
-    encodeURIComponent(String(params?.path?.[name])),
-  );
+  const path = template.replaceAll(/\{(\w+)\}/g, (_, name: string) => {
+    const value = String(params?.path?.[name]);
+    // Never escaped, and the browser folds them: the request would reach another route.
+    if (value === "." || value === "..")
+      throw new TypeError(
+        `"${value}" is no value for {${name}} of ${template}`,
+      );
+    return encodeURIComponent(value);
+  });
   const query = new URLSearchParams();
   for (const [name, value] of Object.entries(params?.query ?? {}))
     for (const item of [value].flat())
