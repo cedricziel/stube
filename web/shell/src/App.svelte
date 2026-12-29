@@ -123,7 +123,6 @@
   function openApp(app: LauncherApp): void {
     const module = app.module ?? systemModule(app);
     if (module) shell.windows.open(module);
-    else shell.toasts.show(`${app.name} is not available yet.`);
   }
   function openBackups(): void {
     const app = apps.find((a) => a.id === "system:admin");

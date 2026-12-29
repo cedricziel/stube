@@ -11,8 +11,8 @@ pub(super) const DE: Texts = Texts {
         username: "Benutzername",
         code: "Code aus der Authenticator-App",
         not_found: (
-            "Seite nicht gefunden",
-            "Unter dieser Adresse gibt es nichts.",
+            "Diese Seite gibt es nicht.",
+            "Prüfe die Adresse oder geh zurück zu Stube.",
         ),
         not_allowed: (
             "Nicht erlaubt",

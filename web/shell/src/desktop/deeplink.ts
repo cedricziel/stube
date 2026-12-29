@@ -37,9 +37,10 @@ export async function openDeepLink(
     return;
   }
   if (!url.pathname.startsWith("/app/")) return;
-  // `/app/system/<app>/…` (design D21) is the system app `system:<app>`.
+  // `/app/system/<app>/…` (design D21) is the system app `system:<app>`, and so are the
+  // short `/app/settings` and `/app/admin`, which no module is named.
   const route = (url.pathname.slice("/app".length) + url.search).replace(
-    /^\/system\/(?=[a-z])/,
+    /^\/(?:system\/(?=[a-z])|(?=(?:settings|admin)(?:[/?]|$)))/,
     "/system:",
   );
   const moduleId = route.split(/[/?]/)[1] ?? "";
