@@ -7,6 +7,8 @@
     Dialog,
     IconButton,
     itemMenu,
+    listMembers,
+    sharesWithMe,
     MenuButton,
     ProblemView,
     RadioGroup,
@@ -19,10 +21,14 @@
     colours,
     FORM,
     linked,
+    lost,
+    ofOther,
+    ownerless,
     path as eventPath,
     read,
     request,
     signedOut,
+    withPeople,
     type Calendar,
     type Link,
     type Opened,
@@ -31,6 +37,7 @@
   import Day from "./Day.svelte";
   import DeleteCalendar from "./DeleteCalendar.svelte";
   import Deleted from "./Deleted.svelte";
+  import Details from "./Details.svelte";
   import EventForm from "./EventForm.svelte";
   import Hours from "./Hours.svelte";
   import Import from "./Import.svelte";
@@ -58,8 +65,11 @@
     weekStart,
     type Occurrence,
   } from "./month.ts";
+  import LeaveCalendar from "./LeaveCalendar.svelte";
   import Naming from "./Naming.svelte";
   import { save } from "./save.ts";
+  import ShareCalendar from "./ShareCalendar.svelte";
+  import TakeOver from "./TakeOver.svelte";
   import { lastView, keepView, VIEWS, type View } from "./view.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -94,7 +104,13 @@
   );
 
   /** The calendars that this person can use. */
-  let places = $state.raw<Calendar[]>();
+  let listed = $state.raw<Calendar[]>();
+  /** The people of the household, once a calendar is about more than this person. */
+  let names = $state.raw<ReadonlyMap<string, string>>(new Map());
+  /** The shares that name this person, by calendar. */
+  let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
+  const places = $derived(listed?.map((one) => withPeople(one, names, shares)));
+  const writable = $derived(places?.some(({ can_change }) => can_change));
   /** A guest has no part in the household, and adds no calendar. */
   const member = $derived(places?.some(({ kind }) => kind === "shared"));
   /** The IDs of those that they do not want to see now. */
@@ -118,6 +134,12 @@
     start?: string | undefined;
     importing?: boolean;
   }>();
+  /** The calendar of the open event, when they can only see it. */
+  const readOnly = $derived(
+    places?.find(
+      ({ id, can_change }) => !can_change && id === form?.opened?.calendar,
+    ),
+  );
   /** Asked again after a wait, in which it may have opened. */
   const isOpen = () => form !== undefined;
   /** A repeating event that was chosen: one day of it, or all? */
@@ -128,6 +150,12 @@
   let naming = $state.raw<{ calendar?: Calendar }>();
   /** The calendar that they are asked about before it is deleted. */
   let deleting = $state.raw<Calendar>();
+  /** The calendar that they are asked about before they leave it. */
+  let quitting = $state.raw<Calendar>();
+  /** The calendar without an owner that this person is asked about. */
+  let taking = $state.raw<Calendar>();
+  /** The calendar whose people are open. */
+  let sharing = $state.raw<Calendar>();
   /** The list of deleted calendars is open. */
   let restoring = $state(false);
   let opening = $state(false);
@@ -147,7 +175,9 @@
   function clear() {
     generation++;
     if (form) void leaveForm();
-    places = undefined;
+    listed = undefined;
+    names = new Map();
+    shares = new Map();
     hidden = [];
     found = undefined;
     loaded = undefined;
@@ -157,6 +187,9 @@
     listing = undefined;
     naming = undefined;
     deleting = undefined;
+    sharing = undefined;
+    quitting = undefined;
+    taking = undefined;
     restoring = false;
     opening = false;
     notice = undefined;
@@ -263,10 +296,43 @@
     if (linked(ctx.route)) ctx.navigate("/", { replace: true });
   }
 
+  /** Without names the page says that there are other people, and how many. */
+  async function learnNames() {
+    const { accountId } = ctx.session;
+    const ids = (listed ?? []).flatMap(({ owner, people = [] }) =>
+      owner ? [owner, ...people] : people,
+    );
+    if (ids.every((id) => id === accountId || names.has(id))) return;
+    try {
+      const all = await listMembers(ctx.api, ctx.signal);
+      if (isListed())
+        names = new Map(all.map(({ id, display_name }) => [id, display_name]));
+    } catch {
+      // The next refresh asks again.
+    }
+  }
+
+  /** Asked again after a wait, in which the page may have been cleared. */
+  const isListed = () => listed !== undefined;
+  /** Until the answer, leaving a calendar is not offered. */
+  async function learnShares() {
+    if (!listed?.some(({ kind, mine }) => kind === "added" && !mine)) return;
+    try {
+      const all = await sharesWithMe(ctx.api, ctx.signal);
+      // Not after the page was cleared.
+      if (!isListed()) return;
+      const mine = all.filter(({ subject }) => subject === ctx.session.accountId);
+      shares = new Map(mine.map(({ id, object }) => [object.id, id]));
+    } catch {
+      // The next refresh asks again.
+    }
+  }
+
   /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
-    if (form || naming || deleting || restoring || ctx.signal.aborted) return;
+    const asking = naming ?? deleting ?? sharing ?? quitting ?? taking ?? restoring;
+    if (form || asking || ctx.signal.aborted) return;
     const now = deviceZone();
     if (now !== zone) {
       zone = now;
@@ -289,7 +355,9 @@
         load(from, addDays(days.at(-1) ?? from, 1)),
       ]);
       if (current !== generation) return;
-      places = mine;
+      listed = mine;
+      void learnNames();
+      void learnShares();
       found = answer.found;
       loaded = wanted;
       incomplete = answer.missing;
@@ -357,6 +425,31 @@
     }
   }
 
+  async function left(result: Outcome, denied?: ProblemError) {
+    quitting = undefined;
+    if (denied) {
+      clear();
+      refuse(denied);
+    } else if (result === "done") {
+      await refresh();
+      if (!problem) ctx.toast("You left the calendar");
+    }
+  }
+
+  async function taken(result: Outcome, denied?: ProblemError) {
+    const { name = "" } = taking ?? {};
+    taking = undefined;
+    // Also when it was not done: whoever was faster shows in the list.
+    await refresh();
+    if (problem) return;
+    if (result === "done") ctx.toast("The calendar is yours now");
+    else if (denied)
+      notice =
+        denied.status === 404
+          ? `“${name}” is not there any more.`
+          : `You cannot take over “${name}” now.`;
+  }
+
   async function restored(calendar?: Calendar, denied?: ProblemError) {
     restoring = false;
     if (denied) {
@@ -372,6 +465,10 @@
   let saving = $state(false);
   const steps: CalendarSteps = $derived({
     saving,
+    share: (calendar: Calendar) => (sharing = calendar),
+    hide: ({ id }: Calendar) => (hidden = [...hidden, id]),
+    leave: (calendar: Calendar) => (quitting = calendar),
+    takeOver: (calendar: Calendar) => (taking = calendar),
     rename: (calendar: Calendar) => (naming = { calendar }),
     save: (calendar: Calendar) => void saveFile(calendar),
     remove: (calendar: Calendar) => (deleting = calendar),
@@ -456,9 +553,9 @@
   }
 
   let menus = $state<{ ask: (item: Element, at: Point) => boolean }>();
-  let listed = $state<{ ask: (item: Element, at: Point) => boolean }>();
+  let inList = $state<{ ask: (item: Element, at: Point) => boolean }>();
   const askMenu = (item: Element, at: Point) => menus?.ask(item, at) ?? false;
-  const askListed = (item: Element, at: Point) => listed?.ask(item, at) ?? false;
+  const askListed = (item: Element, at: Point) => inList?.ask(item, at) ?? false;
   const menuProps = $derived({
     ctx,
     places: places ?? [],
@@ -477,8 +574,17 @@
     result: "moved" | "deleted" | "gone" | "changed",
     opened: Opened,
     denied?: ProblemError,
+    to?: Calendar,
   ) {
     if (denied) {
+      const from = places?.find(({ id }) => id === opened.calendar);
+      const one = await lost(ctx, from, to);
+      if (one) {
+        await refresh();
+        if (!problem)
+          notice = `You cannot change events in ${one.name} any more, so nothing was done.`;
+        return;
+      }
       clear();
       refuse(denied);
       return;
@@ -636,7 +742,7 @@
   <span data-new>
     <Button
       variant="primary"
-      disabled={!places}
+      disabled={!writable}
       onclick={() => {
         openForm({});
       }}
@@ -657,7 +763,7 @@
               {
                 id: "import",
                 label: "Import",
-                disabled: !places,
+                disabled: !writable,
                 onselect: () => {
                   openForm({ importing: true });
                 },
@@ -700,9 +806,17 @@
   {#if form?.importing}
     <Import
       {ctx}
-      places={places ?? []}
+      places={(places ?? []).filter(({ can_change }) => can_change)}
       done={(result: Result, denied?: ProblemError) =>
         void closed(result, denied)}
+    />
+  {:else if form?.opened && readOnly}
+    <Details
+      {ctx}
+      opened={form.opened}
+      place={readOnly}
+      {zone}
+      done={() => void closed("closed")}
     />
   {:else if form}
     <EventForm
@@ -758,7 +872,7 @@
             <span data-import>
               <Button
                 variant="quiet"
-                disabled={!places}
+                disabled={!writable}
                 onclick={() => {
                   openForm({ importing: true });
                 }}
@@ -802,6 +916,13 @@
                     }
                   }
                 />
+                {#if ofOther(place)}
+                  <span>
+                    {place.whose ? `from ${place.whose}` : "shared with you"}
+                  </span>
+                {:else if ownerless(place)}
+                  <span>its owner has left</span>
+                {/if}
                 {#if place.kind === "added"}
                   <MenuButton
                     label={`More for ${place.name}`}
@@ -889,6 +1010,28 @@
   {#if deleting}
     <DeleteCalendar {ctx} calendar={deleting} done={deleted} />
   {/if}
+  {#if quitting?.share}
+    <LeaveCalendar
+      {ctx}
+      calendar={quitting}
+      share={quitting.share}
+      done={left}
+    />
+  {/if}
+  {#if taking}
+    <TakeOver {ctx} calendar={taking} done={taken} />
+  {/if}
+  {#if sharing}
+    <ShareCalendar
+      {ctx}
+      calendar={sharing}
+      done={() => {
+        sharing = undefined;
+        void refresh();
+      }}
+      onchange={() => void refresh()}
+    />
+  {/if}
   {#if restoring}
     <Deleted
       {ctx}
@@ -911,7 +1054,7 @@
         {@render rows(day)}
       </div>
       <!-- Under a dialog that is open, nothing else can be used: it has its own. -->
-      <ItemMenus bind:this={listed} {...menuProps} />
+      <ItemMenus bind:this={inList} {...menuProps} />
       {#snippet actions()}
         <Button onclick={() => (listing = undefined)}>Close</Button>
       {/snippet}

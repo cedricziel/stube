@@ -50,6 +50,14 @@ class FilesApi {
   /// createFolder
   Future<void> createFolder() => _client.post<void>('/api/files/v1/folders');
 
+  /// createNotebook
+  Future<Notebook> createNotebook({required NewNotebook body}) =>
+      _client.post<Notebook>(
+        '/api/files/v1/notebooks',
+        body: body.toJson(),
+        decode: (json) => Notebook.fromJson(json as Map<String, dynamic>),
+      );
+
   /// createSpace
   Future<void> createSpace() => _client.post<void>('/api/files/v1/spaces');
 
@@ -140,6 +148,34 @@ class FilesApi {
   /// listMounts
   Future<void> listMounts() => _client.get<void>('/api/files/v1/mounts');
 
+  /// listNotebooks
+  Future<Notebooks> listNotebooks() => _client.get<Notebooks>(
+    '/api/files/v1/notebooks',
+    decode: (json) => Notebooks.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listNotes
+  Future<NotebookNotes> listNotes({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.get<NotebookNotes>(
+    '/api/files/v1/notebooks/${id}/notes',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) => NotebookNotes.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listNotes, all pages.
+  Stream<NotebookEntry> listNotesAll({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/files/v1/notebooks/${id}/notes',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) => NotebookEntry.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listSpaceChanges
   Future<void> listSpaceChanges({required String id}) =>
       _client.get<void>('/api/files/v1/spaces/${id}/changes');
@@ -170,6 +206,10 @@ class FilesApi {
         decode: (json) =>
             FilesNodesExist.fromJson(json as Map<String, dynamic>),
       );
+
+  /// removeNotebook
+  Future<void> removeNotebook({required String id}) =>
+      _client.delete<void>('/api/files/v1/notebooks/${id}');
 
   /// renameSpace
   Future<void> renameSpace({required String id}) =>

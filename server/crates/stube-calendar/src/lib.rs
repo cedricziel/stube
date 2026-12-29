@@ -13,6 +13,7 @@ mod manage;
 mod occurrences;
 mod save;
 mod search;
+mod take_over;
 mod target;
 mod transfer;
 use calendars::{ADDED, COLLECTIONS, CalendarKind, Place};
@@ -172,6 +173,7 @@ pub struct Store {
     private: Option<Place>,
     /// Those that a person added, the oldest first.
     added: Vec<added::Row>,
+    caller: Uuid,
     read: bool,
     write: bool,
 }
@@ -215,8 +217,9 @@ impl Store {
     /// Denies guests without a private calendar, unbound callers and missing scopes.
     pub async fn open(ctx: &ModuleCtx, p: &Principal, write: bool) -> Result<Self, Problem> {
         let read = p.scopes().has("calendar:read");
+        let caller = p.account_id().map(|account| account.uuid());
+        let caller = caller.ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
         if !matches!(p.kind(), PrincipalKind::User | PrincipalKind::Agent)
-            || p.account_id().is_none()
             || (write && !p.scopes().has("calendar:write"))
             || (!write && !read)
         {
@@ -229,14 +232,17 @@ impl Store {
         if opened.shared.is_none() && opened.private.is_none() {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
-        let added = ADDED.open(ctx, &mut tx, p, permission).await?;
-        let place = |kind| move |id| Place::new(id, kind);
+        // Who sees these two can change them too.
+        let edits = p.scopes().has("calendar:write");
+        let place = |kind| move |id| Place::new(id, kind, edits);
+        let added = ADDED.open(ctx, &mut tx, p, (read, edits)).await?;
         Ok(Self {
             ctx: ctx.clone(),
             tx,
             shared: opened.shared.map(place(CalendarKind::Shared)),
             private: opened.private.map(place(CalendarKind::Private)),
             added,
+            caller,
             read,
             write,
         })
@@ -321,6 +327,7 @@ impl Store {
         if !self.write {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
+        place.editable()?;
         let event = Resource::parse(source)
             .filter(|_| id.get_version_num() == 7 && id.get_variant() == uuid::Variant::RFC4122)
             .ok_or_else(|| Problem::core(CoreProblem::Validation))?;
@@ -459,6 +466,7 @@ impl Store {
         let Some(event) = self.stored(id).await? else {
             return Err(self.refusal(Problem::core(CoreProblem::NotFound)));
         };
+        self.place(event.calendar_id)?.editable()?;
         let deleted: Option<i64> = sqlx::query_scalar(
             "DELETE FROM events WHERE household_id=$1 AND id=$2 AND etag=$3
                AND calendar_id IS NOT DISTINCT FROM $4

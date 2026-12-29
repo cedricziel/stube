@@ -121,8 +121,10 @@ screen each day shows the number of its events, and the list is below the month.
 
 ### In every view
 
-You have two calendars. **Household** is the one that you share, and **Private** is only
-yours. A lock marks private events. You can [add more](#add-a-calendar). The edge of an
+You have two calendars. **Household** is the one that everyone except guests has, and
+**Private** is only yours. A lock marks private events. You can [add more](#add-a-calendar)
+and [share them](#share-a-calendar). A calendar that someone shares with you says whose it
+is, such as **from Anna**. The edge of an
 event has the colour of its calendar, and the list of the day names the calendar. Clear a
 calendar at the top to hide its events for now. All show again when you save an event
 or open the page again. A guest sees only **Private**, if they were a member before.
@@ -167,10 +169,13 @@ can no longer see it, Calendar says **This event is not in the calendar any more
 the page holds the ID of the event and the day, never the title.
 
 - Everyone in your household except guests finds the events in **Household**.
-- Only you find the ones in **Private** and in calendars that you added. Household owners and
-  admins do not find them, and nothing tells them that an event was left out.
+- Only you find the ones in **Private**.
+- The ones in an added calendar are found by the people who can see it: you alone, until you share
+  it. When you end a share, that person no longer finds them.
+- Household owners and admins do not find what they cannot see, and nothing tells them that an
+  event was left out.
 - An assistant or app that you allow to read your calendar finds what you find.
-- Nobody finds the events of a deleted calendar. You find them again after you restore it.
+- Nobody finds the events of a deleted calendar. Only its owner finds them again after restoring it.
 - The server keeps a copy of the words for search. Whoever runs the server can reach the
   stored data, also the copy that search uses.
 
@@ -184,11 +189,11 @@ calendar** at the top, give it a name and a colour, and select **Add calendar**.
 
 ![The question New calendar with the name Allotment, eight colours of which Green is chosen, a line that says that only you see the calendar and what is in it, and Cancel and Add calendar](calendar.png)
 
-- **Who sees it:** only you. Owners and admins of the household do not see its events.
-  Whoever runs the server can reach the stored data.
+- **Who sees it:** only you, until you [share it](#share-a-calendar). Owners and admins of
+  the household do not see its events. Whoever runs the server can reach the stored data.
 - **What others can tell:** Household owners and admins can see in the record of
-  permissions that you added a calendar and when. They cannot see its name or what is in
-  it.
+  permissions that you added a calendar, when, and with whom you share it. They cannot see
+  its name or what is in it.
 - **On your phone:** a connected phone should find the calendar at a later refresh, with its
   name and colour. [Which calendar to use](#which-calendar-to-use) says what to do if it does
   not.
@@ -198,11 +203,50 @@ To change the name or the colour, or to save the calendar as a file, use the but
 three dots beside it. Its events stay as they are. **Private** and **Household** keep
 their names, because they say who sees them.
 
+### Share a calendar
+
+Share a calendar that you added with people you choose, or with everyone in the household.
+Choose the button with three dots beside it, and then **Share calendar**.
+
+1. Under **Share with**, choose a person or **Everyone in the household**. That is everyone
+   except guests, and people who join later get it too.
+2. Under **Access**, choose what they can do. With **Can see** they look at the events. With
+   **Can change** they also add, change, move and delete them.
+3. Select **Share** and read the question. It says who gets the calendar and how many events
+   they will see. They see all of them, also those marked private. Confirm with **Share**.
+
+The calendar is in their list at the next refresh, with your name beside it. Stube does not
+send them a message.
+
+- **Change or stop it:** open **Share calendar** again. Choose another access beside a name,
+  or the cross to remove it. Someone who has the calendar by name and through the household
+  keeps the stronger of the two.
+- **When you stop sharing:** they no longer see the calendar in Stube, and copies on their
+  phones go away at the next refresh. What they exported or wrote down before stays with
+  them. The events that they added stay in your calendar.
+- **Only you** can share, rename or delete the calendar. Nobody else can, also with **Can
+  change**. Someone who can change it sees who else has it, because what they add is shared
+  with those people.
+- **Guests** cannot get a calendar. If a person with a share becomes a guest, the list says
+  **Guest, can’t see this now**. They see it again when they are a member again, unless you
+  remove the share.
+- **Private** and **Household** cannot be shared with anyone else.
+
+#### When someone shares a calendar with you
+
+If you can only see a calendar, its events open without **Save**, and you cannot move or
+import events there. Ask the person whose calendar it is if you need to change something.
+
+If it was shared with you by name, choose the button with three dots and **Leave calendar**
+to end that. Only its owner can share it with you again. You cannot leave a calendar that the
+whole household has. Hide it instead: clear its box at the top, or choose **Hide** in its
+menu.
+
 ### Delete or restore a calendar
 
 Choose the button with three dots beside a calendar that you added, and then **Delete
 calendar**. The question says how many events go with it. After you confirm, the calendar
-and its events are gone everywhere in Stube.
+and its events are gone everywhere in Stube, also for the people that you share it with.
 
 You can bring it back for 30 days: choose **More actions**, then **Deleted calendars**, and
 **Restore** beside its name. All its events are there as before, and only you see it. After
@@ -230,9 +274,11 @@ times. **Place** and **Notes** are optional.
 A new event starts in **Private**. Choose **Household** to share it, or a calendar that you
 added. The line above **Save** says who sees it:
 
-- **Private, or a calendar that you added:** only you see the event in Stube. Owners and admins of the household do not.
-  Whoever runs the server can reach the stored data.
+- **Private, or a calendar that you do not share:** only you see the event in Stube. Owners
+  and admins of the household do not. Whoever runs the server can reach the stored data.
 - **Household:** everyone in the household except guests can see and change it.
+- **A shared calendar:** the line names the people who see it. If it is someone else's, that
+  person can share it with more people later.
 
 **Save** adds the event and shows its day. If the connection drops or the server is too busy, **Try again** sends
 the same event, so it is added only once. After a day, the page asks you to look for the
@@ -278,7 +324,8 @@ Right-click it, press and hold it, or press Shift+F10 or the menu key while it h
 An event offers **Open**, **Move to** another calendar and **Delete event**; one that repeats says
 whether each is about this day or all days. A day offers **New event here**. In **Day**, **Work
 week** and **Week**, an empty time offers it too, and the event starts at the half hour you point
-at. A calendar in the list offers what the button beside it does.
+at. A calendar in the list offers what the button beside it does. A menu leaves out what you
+cannot do in a calendar that you can only see.
 
 ### Move an event to another calendar
 
@@ -287,7 +334,7 @@ calendar. With only two calendars, the button names the other one. Save your oth
 first. The question says who will see the
 event or who no longer does. Confirm to move it with all its days.
 
-After a move out of **Household**, the others lose the event at once in Stube, and on their phones
+After a move out of **Household** or a shared calendar, the people who do not have the other calendar lose the event at once in Stube, and on their phones
 at the next refresh. What someone exported or wrote down before stays with them. One day of a
 repeating event cannot move alone.
 
@@ -295,7 +342,7 @@ repeating event cannot move alone.
 
 Open it as above and choose **Delete this day** or **Delete event**. Read the question
 and confirm. The day, or the event with all its days, goes away on connected
-phones at their next refresh, and for every member if it was in **Household**. If someone changed the event in the meantime, it
+phones at their next refresh, and for everyone who sees the calendar that it was in. If someone changed the event in the meantime, it
 stays and the form shows the newer version. If no answer arrives, the page says that it
 is not known whether the event was deleted. Confirm again: it is deleted only once.
 There is no undo.
@@ -335,7 +382,9 @@ To add an event without iCalendar text, send its fields to `POST /api/calendar/v
 or call `calendar_create_event`. `GET /api/calendar/v1/calendars` and
 `calendar_list_calendars` give the calendars' IDs: `shared` for the household and `private`
 for the caller alone. Nobody else can find an event of a private calendar: its ID answers
-404 like an unknown one, also for owners and admins.
+404 like an unknown one, also for owners and admins. For each calendar, `seen_by` says who
+sees it now: `you`, `household` or `people`. `can_change` says whether the caller can add,
+change and delete events there. Where it is `false`, such a request answers 403.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -379,6 +428,22 @@ events, moves and imports take like any other. PATCH `/api/calendar/v1/calendars
 `calendar_update_calendar` gives it another name or colour. Each person can add 20, and
 gets `urn:stube:problem:insufficient-storage` for more. Guests cannot add any.
 
+To share a calendar that you added, use the routes that files and albums use. Send POST to
+`/api/v1/shares` with the calendar's ID as `object`, an account ID as `subject` and
+`viewer` or `editor` as `role`. For the household, name its ID and add
+`"audience": "members"`, which leaves guests out. PATCH and DELETE on `/api/v1/shares/{id}`
+change and end a share. Only the owner can do that, and a person can end a share that names
+them. An assistant calls `core_share`, `core_update_share`, `core_unshare` and
+`core_list_shares`, with calendar:write to change and calendar:read to list. It asks you each
+time, also when you allowed it to change things unattended. Before someone gets more, the
+question says how many events become visible, and that private ones are among them. After the
+end of a share, the calendar's ID answers 404 like an unknown one.
+
+A calendar whose owner is gone has no `owner` in the list. When `can_take_over` is true, POST
+`/api/calendar/v1/calendars/{id}/take-over` or `calendar_take_over_calendar` makes you its
+owner. An assistant asks you each time. A calendar that has an owner answers
+`urn:stube:problem:conflict`, also for the 30 days in which they can still come back.
+
 To add a whole calendar file, send it with POST to `/api/calendar/v1/calendars/{id}/import`.
 `{id}` is the last part of the calendar's ID. Ask with `dry_run=true` first: the answer
 counts the events that are new, already there or different, and lists what is left out with
@@ -392,8 +457,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: text/calendar' 
 ```
 
 An event that is already there with other text stays as it is, unless you add
-`replace=true`. Events marked private or confidential are left out of the shared calendar,
-unless you add `include_private=true`. A repeated request adds nothing twice, so it needs no
+`replace=true`. Events marked private or confidential are left out of a calendar that
+other people see, unless you add `include_private=true`. A repeated request adds nothing twice, so it needs no
 Idempotency-Key, and the route ignores one. A file has at most 32 MiB and 50,000 entries, and
 a calendar holds 20,000 events. A 429 means that two other files are being read: wait as
 long as `Retry-After` says. Importing needs calendar:read and calendar:write.
@@ -433,24 +498,40 @@ calendar and who sees it: "Private, seen only by you" or "Household, seen by all
 guests". Before it replaces, changes or deletes an event, the question says which calendar
 the event is in. `calendar_create_event` only adds an event and does not ask. If you allowed
 the assistant to change things unattended, it asks only before a move, an import or the
-deletion of a calendar.
+deletion or a share of a calendar.
 
 <!-- /contributors -->
 
 ## What happens when someone leaves
 
-What you add to the household's calendar stays when you leave. Nobody can read your private
-calendar and the calendars that you added then, not even the owner of the household or you.
-They are kept for 30 days: if you join the same household again in that time, they are yours
+What you add to the household's calendar stays when you leave. So do calendars that you
+share: the people who have them keep what they could do, but nobody can share, rename or
+delete them while you are away. You no longer see a calendar that others shared with you.
+
+Nobody can read your private calendar and the calendars that only you see then, not even the
+owner of the household or you. They are kept for 30 days: if you join the same household again in that time, they are yours
 as before. Connect your phone again, because old app passwords do not work any more. After 30
-days they are deleted. If you delete your account, they are deleted at once. To take your
+days they are deleted. If you delete your account, they are deleted at once. After 30 days, or
+when you delete your account, a calendar that you share has no owner any more.
+
+**Take over a calendar whose owner has left.** The list says "its owner has left". Open the
+menu beside the calendar, choose **Take over calendar** and confirm. You become its owner, so
+you can share, rename and delete it. Nobody else gets or loses access. You can do this if you
+can change the calendar. If nobody can change it, everyone who sees it can. The first person
+who confirms gets it. An owner who joins again after 30 days does not get it back.
+
+To take your
 events with you, [save the calendar as a file](../calendar-import.md#save-a-calendar-from-stube)
 before you leave. To take everything that is yours, open **Settings → My data** on the web and
 choose **Export my data**.
 
 A guest keeps the private calendar that they had as a member, and does not see the
-household's calendar. The calendars that they added wait until they are a member again. What
-is in them is part of **Export my data** all the same.
+household's calendar. The calendars that they added wait until they are a member again. The
+people with whom they share one keep it. A calendar that nobody else sees is part of **Export
+my data** all the same. A shared one is not, because others can go on adding events to it.
+
+An export of the whole household holds **Household** and the calendars that everyone in the
+household can see. It says that others are left out, also where there are none.
 
 ## Connect a phone
 

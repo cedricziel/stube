@@ -67,21 +67,11 @@ export async function send(
   return (await answer.json()) as Report;
 }
 
-const alone =
-  "Only you see these events in Stube. Whoever runs the server can reach the stored data.";
-/** Who sees the events there. */
-export const audience = {
-  private: alone,
-  added: alone,
-  shared:
-    "Everyone in your household except guests can see and change these events.",
-};
-
 const words: Record<Reason, [one: string, many: string, why: string]> = {
   private: [
     "event marked private",
     "events marked private",
-    "They stay out of the household’s calendar unless you include them.",
+    "They stay out of a calendar that others can see unless you include them.",
   ],
   task: ["task", "tasks", "A calendar holds only events."],
   journal: ["journal entry", "journal entries", "A calendar holds only events."],

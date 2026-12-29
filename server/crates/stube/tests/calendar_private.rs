@@ -13,6 +13,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 #[path = "common/calendar_people.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
 mod people;
 #[path = "common/phone.rs"]
 mod phone;
@@ -222,6 +223,18 @@ async fn a_household_and_a_guest_reach_no_private_event() {
 }
 
 const CALENDARS: &str = "SELECT count(*) FROM m_calendar.calendars";
+
+/// The fixture writes the switch past the server, which remembers for a moment what a job asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_finds_calendar_right_after_the_fixture_enables_it() {
+    let f = Fixture::with_modules(vec![Box::new(stube_calendar::Calendar::default())]).await;
+    let anna = Person::new(&f, f.account).await;
+    let off = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
+    assert_eq!(off.status, 404, "{}", off.text);
+    enable(&f, f.home).await;
+    anna.calendars(&f);
+    f.stop().await;
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_first_requests_make_one_calendar() {
@@ -456,7 +469,8 @@ async fn guest_keeps_their_private_calendar_only() {
 
     let listed = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
     let only = json!({"items": [{"id": private, "kind": "private", "name": "Private",
-                                 "colour": "teal", "events": 1}]});
+                                 "colour": "teal", "events": 1, "can_change": true,
+                                 "seen_by": "you"}]});
     assert_eq!(listed.body, only);
     assert_eq!(
         anna.tool(&f, "list_calendars", &json!({})).structured(),

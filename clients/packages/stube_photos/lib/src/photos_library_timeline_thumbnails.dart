@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_month_loader.dart';
 import 'photos_library_thumbnail_loader.dart';
@@ -24,6 +25,7 @@ class PhotosLibraryTimelineThumbnails extends StatefulWidget {
     this.selectedIds,
     this.onSelect,
     this.onLongPress,
+    this.menuOf,
     this.onOpen,
     this.onOpenVideo,
     this.semanticsEpoch = 0,
@@ -63,6 +65,13 @@ class PhotosLibraryTimelineThumbnails extends StatefulWidget {
 
   /// See [PhotosLibraryTimelineGrid.onLongPress].
   final ValueChanged<PhotosTimelineBucketItem>? onLongPress;
+
+  /// See [PhotosLibraryTimelineGrid.menuOf].
+  final StubeMenu Function(
+    PhotosTimelineBucketItem item, {
+    required bool selectable,
+  })?
+  menuOf;
 
   /// Opens or selects a still.
   final ValueChanged<PhotosTimelineBucketItem>? onOpen;
@@ -166,6 +175,7 @@ class _PhotosLibraryTimelineThumbnailsState
           selectedIds: widget.selectedIds,
           onSelect: widget.onSelect,
           onLongPress: widget.onLongPress,
+          menuOf: widget.menuOf,
           onOpen: widget.onOpen,
           onOpenVideo: widget.onOpenVideo,
           semanticsEpoch: widget.semanticsEpoch,

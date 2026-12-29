@@ -537,6 +537,62 @@ async fn a_restored_calendar_is_found_by_its_owner_only() {
     f.stop().await;
 }
 
+/// What REST and an assistant find, which is the same.
+fn both(f: &Fixture, who: &Person, q: &str) -> Vec<String> {
+    let asked = json!({"query": q, "mode": "lexical"});
+    let tool = f.mcp_call(&who.callers.1, "core_search", &asked);
+    let items = tool.structured()["items"].as_array().unwrap().clone();
+    let titles = items.iter().map(|item| item["title"].as_str().unwrap());
+    let mut titles: Vec<_> = titles.map(str::to_owned).collect();
+    titles.sort();
+    assert_eq!(titles, who.found(f, q), "{}", tool.text);
+    titles
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ended_share_ends_the_match_at_once() {
+    let f = enabled().await;
+    let [anna, bert] = two(&f).await;
+    let carl = Person::new(&f, f.new_member().await).await;
+    let guest = Person::new(&f, f.new_member().await).await;
+    set_role(&f, guest.account, "guest").await;
+    let added = anna.step(&f, "POST", "", &json!({"name": "Club"})).body;
+    let club = added["id"].as_str().unwrap();
+    anna.create(&f, club, "Harbour");
+    anna.finds(&f, "harbour", &["Harbour"]).await;
+    let named = format!("stube:core:account:{}", bert.account.uuid());
+    let home = format!("stube:core:household:{}", f.home.uuid());
+    // By name, and with the household. Only the second one lets Carl in.
+    for (share, carl_finds) in [
+        (
+            json!({"object": club, "subject": named, "role": "viewer"}),
+            &NOBODY[..],
+        ),
+        (
+            json!({"object": club, "subject": home, "audience": "members", "role": "viewer"}),
+            &["Harbour"][..],
+        ),
+    ] {
+        for who in [&bert, &carl, &guest] {
+            assert_eq!(both(&f, who, "harbour"), NOBODY);
+        }
+        let made = f.rest(&anna.callers.0, "POST", "/api/v1/shares", Some(share));
+        assert!(made.status < 300, "{}", made.text);
+        // The index has the event already, so nobody waits for a job.
+        assert_eq!(both(&f, &bert, "harbour"), ["Harbour"]);
+        assert_eq!(both(&f, &carl, "harbour"), carl_finds);
+        assert_eq!(both(&f, &guest, "harbour"), NOBODY);
+        let path = format!("/api/v1/shares/{}", made.body["id"].as_str().unwrap());
+        let ended = f.rest(&anna.callers.0, "DELETE", &path, None);
+        assert_eq!(ended.status, 204, "{}", ended.text);
+    }
+    for who in [&bert, &carl, &guest] {
+        assert_eq!(both(&f, who, "harbour"), NOBODY);
+    }
+    assert_eq!(both(&f, &anna, "harbour"), ["Harbour"]);
+    f.stop().await;
+}
+
 /// What the server logs.
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<u8>>>);

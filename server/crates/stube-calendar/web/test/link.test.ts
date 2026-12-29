@@ -2,7 +2,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { Fake, id, newEvent, occurrence, own } from "./fake.ts";
+import { Fake, id, newEvent, occurrence, own, place } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -292,4 +292,41 @@ test("a link to a long event shows its start", async () => {
   const above = hours.querySelector(".above")?.getBoundingClientRect();
   expect(top).toBeGreaterThanOrEqual((above?.bottom ?? 0) - 1);
   expect(top).toBeLessThan(hours.getBoundingClientRect().bottom - 48);
+});
+
+test("a link to an event that they can only see opens it to read", async () => {
+  await page.viewport(900, 740);
+  const fake = household();
+  const club = "stube:calendar:added:" + other;
+  fake.calendars.push(
+    place(club, "added", "Club", "red", {
+      owner: "stube:core:account:" + third,
+      seen_by: "people",
+      can_change: false,
+    }),
+  );
+  fake.days = [
+    occurrence("Chess", "2027-05-11T19:00:00", "2027-05-11T21:00:00", {
+      calendar: club,
+    }),
+  ];
+  fake.event = () =>
+    Response.json({
+      etag: '"now"',
+      has_reminder: false,
+      event: {
+        title: "Chess",
+        start: { date_time: "2027-05-11T19:00:00", time_zone: "UTC" },
+        end: { date_time: "2027-05-11T21:00:00", time_zone: "UTC" },
+        repeat: null,
+        location: "Library",
+        notes: null,
+      },
+    });
+  const view = await follow(fake, "week", "2027-05-11");
+  marked(view)[0]?.click();
+  await view.findByRole("article", { name: "Chess" });
+  expect(view.getByText("Library")).toBeTruthy();
+  expect(view.queryByRole("textbox")).toBeNull();
+  expect(view.queryByRole("button", { name: /Save|Delete|Move/ })).toBeNull();
 });

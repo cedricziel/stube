@@ -181,7 +181,7 @@ impl Text {
         } else {
             CalendarKind::Shared
         };
-        let calendar = Place::new(self.calendar, kind).global_id()?;
+        let calendar = Place::new(self.calendar, kind, false).global_id()?;
         Words::of(&self.payload)
             .map(|words| document(calendar, self.stored(), words))
             .transpose()
@@ -334,7 +334,7 @@ impl Hit {
             (_, true) => CalendarKind::Private,
             _ => CalendarKind::Shared,
         };
-        Place::new(self.calendar, kind)
+        Place::new(self.calendar, kind, false)
     }
 }
 

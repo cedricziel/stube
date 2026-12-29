@@ -6,7 +6,7 @@ How a person asks for the actions of an item in any Stube app, and what is offer
 
 ### Requirement: Asking for the menu of an item
 
-A right click on an item, or the menu key or Shift+F10 on the item that has the focus, SHALL open the menu of that item in Photos, Files, Notes, Calendar, Contacts, Tasks and Music. Press and hold SHALL open it as well, except in Files on the web and in the Photos app, where it SHALL select the item and the selection SHALL offer the same actions.
+A right click on an item, or the menu key or Shift+F10 on the item that has the focus, SHALL open the menu of that item in Photos, Files, Notes, Calendar, Contacts, Tasks and Music. Press and hold SHALL open it as well, except on an item of Files on the web and on a photo in the Photos app, where it SHALL select the item and the selection SHALL offer the same actions. An album in the Photos app cannot be selected, so press and hold SHALL open its menu.
 
 #### Scenario: Right click
 
@@ -22,6 +22,11 @@ A right click on an item, or the menu key or Shift+F10 on the item that has the 
 
 - **WHEN** a member rests a finger on an item for half a second and then lifts it
 - **THEN** the menu opens and stays open, and the item itself does not open
+
+#### Scenario: Press and hold in the Photos app
+
+- **WHEN** a member rests a finger on a photo, and then on an album, in the Photos app
+- **THEN** the photo is selected, and the album's menu opens
 
 #### Scenario: Scrolling by touch
 

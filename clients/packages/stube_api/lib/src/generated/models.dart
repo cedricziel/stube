@@ -1486,38 +1486,64 @@ class CalendarImportReport {
 /// A calendar that the caller can read.
 class CalendarInfo {
   const CalendarInfo({
+    required this.canChange,
+    this.canTakeOver,
     required this.colour,
     required this.events,
     required this.id,
     required this.kind,
     required this.name,
+    this.owner,
+    this.people,
     this.restorableUntil,
+    required this.seenBy,
   });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
+    canChange: json['can_change'] as bool,
+    canTakeOver: json['can_take_over'] == null
+        ? null
+        : json['can_take_over'] as bool,
     colour: CalendarColour.fromJson(json['colour'] as String),
     events: json['events'] as int,
     id: json['id'] as String,
     kind: CalendarKind.fromJson(json['kind'] as String),
     name: json['name'] as String,
+    owner: json['owner'] == null ? null : json['owner'] as String,
+    people: json['people'] == null
+        ? null
+        : (json['people'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     restorableUntil: json['restorable_until'] == null
         ? null
         : json['restorable_until'] as String,
+    seenBy: CalendarSeenBy.fromJson(json['seen_by'] as String),
   );
 
+  final bool canChange;
+  final bool? canTakeOver;
   final CalendarColour colour;
   final int events;
   final String id;
   final CalendarKind kind;
   final String name;
+  final String? owner;
+  final List<String>? people;
   final String? restorableUntil;
+  final CalendarSeenBy seenBy;
   Map<String, dynamic> toJson() => {
+    'can_change': canChange,
+    if (canTakeOver != null) 'can_take_over': canTakeOver!,
     'colour': colour.toJson(),
     'events': events,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
+    if (owner != null) 'owner': owner!,
+    if (people != null) 'people': people!.map((item) => item).toList(),
     if (restorableUntil != null) 'restorable_until': restorableUntil!,
+    'seen_by': seenBy.toJson(),
   };
 }
 
@@ -1780,6 +1806,27 @@ class CalendarSavedEvent {
     'event': event.toJson(),
     'id': id,
   };
+}
+
+/// Who sees a calendar now.
+enum CalendarSeenBy {
+  you('you'),
+  household('household'),
+  people('people');
+
+  const CalendarSeenBy(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarSeenBy fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarSeenBy: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// A day of the week.
@@ -4324,6 +4371,127 @@ class MyHouseholds {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     'next_cursor': nextCursor,
+  };
+}
+
+/// The body of `POST /notebooks`: a new one by `name`, or an existing `folder`.
+class NewNotebook {
+  const NewNotebook({this.ensure, this.folder, this.name});
+
+  factory NewNotebook.fromJson(Map<String, dynamic> json) => NewNotebook(
+    ensure: json['ensure'] == null ? null : json['ensure'] as bool,
+    folder: json['folder'] == null ? null : json['folder'] as String,
+    name: json['name'] == null ? null : json['name'] as String,
+  );
+
+  final bool? ensure;
+  final String? folder;
+  final String? name;
+  Map<String, dynamic> toJson() => {
+    if (ensure != null) 'ensure': ensure!,
+    if (folder != null) 'folder': folder!,
+    if (name != null) 'name': name!,
+  };
+}
+
+/// A folder that opens as a notebook.
+class Notebook {
+  const Notebook({
+    required this.canEdit,
+    required this.id,
+    required this.name,
+    required this.own,
+    required this.shared,
+  });
+
+  factory Notebook.fromJson(Map<String, dynamic> json) => Notebook(
+    canEdit: json['can_edit'] as bool,
+    id: json['id'] as String,
+    name: json['name'] as String,
+    own: json['own'] as bool,
+    shared: json['shared'] as bool,
+  );
+
+  final bool canEdit;
+  final String id;
+  final String name;
+  final bool own;
+  final bool shared;
+  Map<String, dynamic> toJson() => {
+    'can_edit': canEdit,
+    'id': id,
+    'name': name,
+    'own': own,
+    'shared': shared,
+  };
+}
+
+/// A note, or a folder inside a notebook.
+class NotebookEntry {
+  const NotebookEntry({
+    required this.id,
+    required this.kind,
+    required this.modifiedAt,
+    required this.name,
+    required this.parent,
+  });
+
+  factory NotebookEntry.fromJson(Map<String, dynamic> json) => NotebookEntry(
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    modifiedAt: json['modified_at'] as String,
+    name: json['name'] as String,
+    parent: json['parent'] as String,
+  );
+
+  final String id;
+  final String kind;
+  final String modifiedAt;
+  final String name;
+  final String parent;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kind': kind,
+    'modified_at': modifiedAt,
+    'name': name,
+    'parent': parent,
+  };
+}
+
+/// One page of a notebook, in no order a person would expect.
+class NotebookNotes {
+  const NotebookNotes({required this.items, this.nextCursor});
+
+  factory NotebookNotes.fromJson(Map<String, dynamic> json) => NotebookNotes(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => NotebookEntry.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<NotebookEntry> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// The notebooks a person may open.
+class Notebooks {
+  const Notebooks({required this.items});
+
+  factory Notebooks.fromJson(Map<String, dynamic> json) => Notebooks(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => Notebook.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<Notebook> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
   };
 }
 

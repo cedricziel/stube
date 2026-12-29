@@ -1,6 +1,7 @@
 //! The core's own MCP tools: session and household identity, object resolution and search.
 
 use stube_sdk::mcp::{OutputTrust, ToolAnnotations, ToolSpec};
+use stube_sdk::{FieldError, Problem};
 
 /// Reads the last recorded backup attempt for an instance administrator.
 pub const BACKUP_STATUS: &str = "backup_status";
@@ -26,23 +27,23 @@ pub const ACTIVITY: &str = "activity";
 /// Lists the caller's notifications.
 pub const LIST_NOTIFICATIONS: &str = "list_notifications";
 
-/// Lists direct shares of one Files object.
+/// Lists direct shares of one object.
 pub const LIST_SHARES: &str = "list_shares";
 
 /// Lists the caller's live links without bearer credentials.
 pub const LIST_MY_LINKS: &str = "list_my_links";
 
-/// Creates one direct Files account grant.
+/// Creates one direct grant.
 pub const SHARE: &str = "share";
 
 pub(crate) const SHARE_NAME: &str = "core_share";
 
-/// Changes the role of one direct Files account grant.
+/// Changes the role of one direct grant.
 pub const UPDATE_SHARE: &str = "update_share";
 
 pub(crate) const UPDATE_SHARE_NAME: &str = "core_update_share";
 
-/// Withdraws one direct Files account grant.
+/// Withdraws one direct grant.
 pub const UNSHARE: &str = "unshare";
 
 pub(crate) const UNSHARE_NAME: &str = "core_unshare";
@@ -365,13 +366,13 @@ fn search_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
     .build()
 }
 
-const FILES_OBJECT: &str = "^stube:files:(file|folder):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+const SHARED_OBJECT: &str = "^stube:(files:(file|folder)|calendar:added):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 
 fn shares_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
-    ToolSpec::builder(LIST_SHARES, "List direct Files shares",
-        "List grants on one file or folder. Requires Files read and permission to share. Parent grants and public links are excluded. Follow next_cursor until null.")
+    ToolSpec::builder(LIST_SHARES, "List direct shares",
+        "List grants on one file, folder or added calendar. Requires read access to Files or Calendar and permission to share. Parent grants and public links are excluded. Follow next_cursor until null.")
         .input_schema(serde_json::json!({
-            "type":"object","properties":{"object":{"type":"string","pattern":FILES_OBJECT},"cursor":{"type":"string"}},
+            "type":"object","properties":{"object":{"type":"string","pattern":SHARED_OBJECT},"cursor":{"type":"string"}},
             "required":["object"],"additionalProperties":false
         }))
         .output_schema(serde_json::json!({
@@ -384,16 +385,16 @@ fn shares_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
         .build()
 }
 
-const ACCOUNT: &str =
-    "^stube:core:account:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+const SUBJECT: &str = "^stube:core:(account|household):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 
 fn share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
-    ToolSpec::builder(SHARE, "Share a file or folder",
-        "Give one household account permanent viewer or editor access. Use the account ID from core_list_household_members. Requires Files write and confirmation. Existing direct grants return conflict. Retry with the same key for the original result.")
+    ToolSpec::builder(SHARE, "Share a file, folder or calendar",
+        "Give one household account permanent viewer or editor access. Use the account ID from core_list_household_members. An added calendar can also go to all members except guests: use the household's ID as subject with audience members. Requires write access to Files or Calendar and confirmation. Existing direct grants return conflict. Retry with the same key for the original result.")
         .input_schema(serde_json::json!({
             "type":"object","properties":{
-                "object":{"type":"string","pattern":FILES_OBJECT},
-                "subject":{"type":"string","pattern":ACCOUNT},
+                "object":{"type":"string","pattern":SHARED_OBJECT},
+                "subject":{"type":"string","pattern":SUBJECT},
+                "audience":{"type":"string","enum":["members"],"description":"Only and always with the household as subject"},
                 "role":{"type":"string","enum":["viewer","editor"]}
             },
             "required":["object","subject","role"],"additionalProperties":false
@@ -406,10 +407,38 @@ fn share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
         .build()
 }
 
+/// Refuses a subject that the object of a share tool cannot have, before anyone is asked. A
+/// JSON Schema that says so needs a top-level condition, which some apps do not accept.
+pub(crate) fn refuse_subject(tool: &str, args: &serde_json::Value) -> Option<Problem> {
+    if !matches!(tool, SHARE_NAME | UPDATE_SHARE_NAME | UNSHARE_NAME) {
+        return None;
+    }
+    let starts = |field: &str, with: &str| {
+        args[field]
+            .as_str()
+            .is_some_and(|value| value.starts_with(with))
+    };
+    let household = starts("subject", "stube:core:household:");
+    let (field, message) = if household && starts("object", "stube:files:") {
+        (
+            "/subject",
+            "a file or folder can be shared with accounts only",
+        )
+    } else if household != args["audience"].is_string() {
+        (
+            "/audience",
+            "a household needs the audience `members`, and an account none",
+        )
+    } else {
+        return None;
+    };
+    Some(Problem::validation([FieldError::new(field, message)]))
+}
+
 fn share_output() -> serde_json::Value {
     serde_json::json!({
         "type":"object","properties":{"id":{"type":"string"},"object":{"type":"object"},
-            "subject":{"type":"string"},"role":{"type":"string"},"etag":{"type":"string"}},
+            "subject":{"type":"string"},"audience":{"type":"string"},"role":{"type":"string"},"etag":{"type":"string"}},
         "required":["id","object","subject","role","etag"]
     })
 }
@@ -417,9 +446,10 @@ fn share_output() -> serde_json::Value {
 fn direct_grant_input() -> serde_json::Value {
     serde_json::json!({
         "type":"object","properties":{
-            "object":{"type":"string","pattern":FILES_OBJECT},
+            "object":{"type":"string","pattern":SHARED_OBJECT},
             "id":{"type":"string","pattern":"^stube:core:share:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-            "subject":{"type":"string","pattern":ACCOUNT},
+            "subject":{"type":"string","pattern":SUBJECT},
+            "audience":{"type":"string","enum":["members"],"description":"Only and always with the household as subject"},
             "role":{"type":"string","enum":["viewer","editor"]},
             "etag":{"type":"string","pattern":r#"^"[0-9a-f]{32}"$"#}
         },
@@ -431,8 +461,8 @@ fn update_share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
     let mut input = direct_grant_input();
     input["properties"]["new_role"] = input["properties"]["role"].clone();
     input["required"] = serde_json::json!(["id", "object", "subject", "role", "etag", "new_role"]);
-    ToolSpec::builder(UPDATE_SHARE, "Change direct Files access",
-        "Copy id, object.id as object, subject, role and etag from core_list_shares for one account. Set new_role to viewer or editor. Requires Files write and confirmation. Expiry stays unchanged. Retry with the same key for the original result.")
+    ToolSpec::builder(UPDATE_SHARE, "Change direct access",
+        "Copy id, object.id as object, subject, audience if present, role and etag from core_list_shares for one grant. Set new_role to viewer or editor. Requires write access to Files or Calendar and confirmation. Expiry stays unchanged. Retry with the same key for the original result.")
         .input_schema(input)
         .output_schema(share_output())
         .transactional_replay()
@@ -443,13 +473,13 @@ fn update_share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
 }
 
 fn unshare_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
-    ToolSpec::builder(UNSHARE, "Remove direct Files access",
-        "Remove one direct account grant from core_list_shares. Copy id, object.id as object, subject, role and etag. Requires Files write. Other grants can still give access. Results describe account permissions at removal, including on retry.")
+    ToolSpec::builder(UNSHARE, "Remove direct access",
+        "Remove one direct grant from core_list_shares. Copy id, object.id as object, subject, audience if present, role and etag. Requires write access to Files or Calendar. Other grants can still give access. For an account, results describe its permissions at removal, including on retry.")
         .input_schema(direct_grant_input())
         .output_schema(serde_json::json!({
             "type":"object","properties":{"revoked":{"type":"boolean","const":true},
                 "can_view_at_revocation":{"type":"boolean"},"can_edit_at_revocation":{"type":"boolean"}},
-            "required":["revoked","can_view_at_revocation","can_edit_at_revocation"],"additionalProperties":false
+            "required":["revoked"],"additionalProperties":false
         }))
         .transactional_replay()
         .annotations(ToolAnnotations::new(false,true,true,false))
