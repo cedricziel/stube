@@ -21,6 +21,10 @@ package ownership changes.
 
 The web shell, the general app and how modules ship UI to them are defined by the `client-architecture` change. Check `openspec/changes/client-architecture/` (or `openspec/specs/`) before building web module UI or module hosting. If the change is not there yet, don't invent a contract; ask.
 
+## Apple TV
+
+The Flutter workspace has no tvOS target. In `clients/apps/tv` use SwiftUI system styles, native focus and AVKit. Keep Photos and Music requests in Media and playback in Stream. Generate the project with XcodeGen and run `swift test` on macOS.
+
 ## Where things go
 
 | UI                               | Location                                                         | Rules                                                                                                                                  |
@@ -86,10 +90,10 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | Component     | Use it for                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `Button`      | Actions. Variants `primary`, `secondary`, `quiet`, `danger`; `loading` sets `aria-busy` and blocks clicks.         |
-| `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name.                                            |
+| `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name and the tooltip; `tip` is for a tooltip that says more or less than the label. |
 | `Icon`        | A decorative icon from the registry (`aria-hidden`); put meaning in the surrounding text.                          |
 | `Switch`      | An on/off setting that applies at once.                                                                            |
-| `Checkbox`    | A choice that is submitted later; supports the indeterminate state.                                                |
+| `Checkbox`    | A choice that is submitted later, or an item of a list that a person ticks off; supports the indeterminate state. `hideLabel` where the words beside it are not plain text. |
 | `RadioGroup`  | One choice among a few visible options; arrow keys move and select.                                                |
 | `TextField`   | Text, date or time input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it; `rows` takes several lines. |
 | `Select`      | One choice among many, as a listbox popup.                                                                         |
@@ -98,7 +102,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `Stat`        | One KPI: label, formatted value, optional unit, delta and hint; `card`, `inline` or `compact`.                     |
 | `StatGrid`    | A `2`/`3`/`4`-column grid of `Stat` tiles that wraps on narrow screens.                                            |
 | `Popover`     | Non-modal content anchored to a trigger.                                                                           |
-| `Tooltip`     | A short label shown on hover or focus. Never put interactive content in it.                                        |
+| `Tooltip`     | A short label shown on hover or keyboard focus. Never put interactive content in it, and give an `IconButton` a `tip` instead.                                        |
 | `MenuButton`  | A button that opens a `Menu`.                                                                                      |
 | `Menu`        | A list of commands with arrow keys and type-ahead. Given `at`, a context menu at that point; an item's `hint` names its key. Ask for it with the `itemMenu` action on the element that holds the items: right click, press and hold, menu key and Shift+F10.                                                                 |
 | `Dialog`      | Modal content: traps focus, closes on `Escape`, returns focus to its opener.                                       |
@@ -134,6 +138,10 @@ A test checks that every custom property named in this section, the component ta
 ## Texts and languages
 
 The sign-in pages are in English and German; `interface-language` in `openspec/changes` plans the rest. A page takes its texts from `texts::current()` in `server/crates/stube-identity/src/pages/texts/`, never from the template or the handler. A text missing in one language does not compile. A page is in one language throughout: until all of it is translated, it stays in English and says so in `lang`.
+
+The web desktop takes its texts from `texts()` in `web/shell/src/texts/`. Read them when they are shown, never while a file loads, because the language is known only after the start. `stube/no-literal-text` finds a text written elsewhere; a package joins it in `web/tools/lint/src/index.ts`.
+
+The components of `@stube/ui` bring their own texts, from `uiTexts()`. A translated window calls `provideUiTexts(await loadUiTexts(session.locale))` in its root component; without it they stay in English.
 
 German says "du", in short sentences. `de_formal.rs` holds only the texts that differ with "Sie", so change both files together; a test there finds a forgotten "du". Both use these words everywhere:
 

@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { uiTexts } from "./texts/index.ts";
   import type { StatValue } from "./types.ts";
+  const t = uiTexts();
+
   let {
     label,
     value,
@@ -28,12 +31,15 @@
       ? `${new Intl.NumberFormat(locale, { maximumFractionDigits }).format(value)}${unit ? ` ${unit}` : ""}`
       : `${value}${unit ? ` ${unit}` : ""}`,
   );
+  const change = $derived(
+    `${new Intl.NumberFormat(locale, { maximumFractionDigits }).format(Math.abs(delta ?? 0))}${unit ? ` ${unit}` : ""}`,
+  );
   const deltaText = $derived(
-    delta === undefined
-      ? ""
-      : delta === 0
-        ? "No change"
-        : `${delta > 0 ? "Increase" : "Decrease"} ${new Intl.NumberFormat(locale, { maximumFractionDigits }).format(Math.abs(delta))}${unit ? ` ${unit}` : ""}`,
+    !delta
+      ? t.stat.same
+      : delta > 0
+        ? t.stat.more(change)
+        : t.stat.less(change),
   );
 </script>
 
@@ -42,7 +48,10 @@
   </a>{:else}<div class="stat {variant}">{@render content()}</div>{/if}
 {#snippet content()}
   <span class="label">{label}</span>
-  {#if loading}<span class="skeleton" aria-label="Loading {label}" role="status"
+  {#if loading}<span
+      class="skeleton"
+      aria-label={t.stat.loading(label)}
+      role="status"
     ></span>{:else}<strong>{formatted}</strong>{/if}
   {#if !loading && delta !== undefined}<span class="delta">
       {deltaText}

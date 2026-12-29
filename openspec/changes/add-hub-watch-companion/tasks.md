@@ -1,0 +1,27 @@
+# Tasks
+
+Ship one group per PR. Start each task with the named failing test. Record simulator and paired hardware evidence separately in #2618.
+
+## 1. Read a shared list with the phone locked
+
+- [ ] 1.1 Start with `lockedPhoneLoadsSharedList`. Add the Watch target and Hub bridge, page shared lists and items, preserve selection across rename and refresh a partner's addition on physical devices with Hub backgrounded.
+- [ ] 1.2 Start with `oldHouseholdReplyIsDiscarded` and `disconnectedListExpires`. Cover sign-out, switch, unpairing, ACL reset, denied reads, private lists, expiry and recovery. Update stube-ui and ui-components for native Watch controls.
+- [ ] 1.3 Run bridge and Watch tests, check large text and VoiceOver, run verify and pass applicable CI before proceeding.
+
+## 2. Finish shopping on the Watch
+
+- [ ] 2.1 Start with `confirmedMilkAppearsOnce`. Add text and system dictation, cancellation, confirmation and same-key retry after a lost reply. Test denied adds.
+- [ ] 2.2 Start with `checkAndUndoRespectRevision`. Implement check and undo, testing disconnected, denied, conflicting and retried actions against a second shopper's refreshed web view.
+- [ ] 2.3 Run Shopping parity and paired device tests, verify and applicable CI.
+
+## 3. Complete due chores
+
+- [ ] 3.1 Start with `assignedChoresAcrossPages`. Show due and overdue assignments, excluding unassigned, private and inaccessible entries.
+- [ ] 3.2 Start with `lostCompletionAdvancesOnce`. Complete the displayed date, test denial and conflict and check the next date across clients.
+- [ ] 3.3 Run Tasks parity and paired device tests, verify and applicable CI.
+
+## 4. Check Today
+
+- [ ] 4.1 Start with `nextVisibleOccurrenceToday`. Handle recurrence, hidden calendars, local midnight and daylight saving. Link due work to Tasks and refresh after completion.
+- [ ] 4.2 Start with `deniedSectionClearsIndependently`. Cover partial failures, empty days and late replies. Document pairing and recovery in the household guide.
+- [ ] 4.3 Run Calendar parity and Watch tests, the stube-ui visual review and physical locked-phone journey. Record REST, MCP, web, Hub and Watch results including denied variants in #2618. Run verify and pass all applicable required CI checks.

@@ -4,6 +4,9 @@
   import type { Account, Household } from "../context/account.ts";
   import { errorMessage } from "../context/http.ts";
   import type { Toasts } from "../context/toasts.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     account,
@@ -51,22 +54,22 @@
         h.current
           ? {
               id: h.id,
-              label: `${h.name} (current)`,
+              label: t.account.current(h.name),
               icon: "check",
               disabled: true,
               onselect: () => undefined,
             }
           : {
               id: h.id,
-              label: `Switch to ${h.name}`,
+              label: t.account.switchTo(h.name),
               icon: "household",
               onselect: () => {
                 pending = {
-                  label: `Switch to ${h.name}`,
+                  label: t.account.switchTo(h.name),
                   run: () => {
                     account
                       .switchTo(h.id)
-                      .catch(failed(`Could not switch to ${h.name}`));
+                      .catch(failed(t.account.switchFailed(h.name)));
                   },
                 };
               },
@@ -76,7 +79,7 @@
       ? [
           {
             id: "settings",
-            label: "Settings",
+            label: t.systemApps.settings,
             icon: "settings" as const,
             onselect: onsettings,
           },
@@ -86,20 +89,20 @@
       ? [
           {
             id: "shortcuts",
-            label: "Keyboard shortcuts",
+            label: t.shortcuts.title,
             onselect: onshortcuts,
           },
         ]
       : []),
     {
       id: "sign-out",
-      label: "Sign out",
+      label: t.account.signOut,
       danger: true,
       onselect: () => {
         pending = {
-          label: "Sign out",
+          label: t.account.signOut,
           run: () => {
-            account.signOut().catch(failed("Could not sign out"));
+            account.signOut().catch(failed(t.account.signOutFailed));
           },
         };
       },
@@ -113,7 +116,7 @@
   </span>
 {/snippet}
 <MenuButton
-  label="Account: {name}"
+  label={t.account.menu(name)}
   icon="user"
   face={name.trim() ? initial : undefined}
   size="lg"
@@ -124,8 +127,8 @@
   {@const action = pending}
   <Dialog
     open
-    title="{action.label}?"
-    description="Other Stube tabs in this browser will restart. Save any unsaved work in those tabs before continuing."
+    title={t.account.question(action.label)}
+    description={t.account.otherTabs}
     onclose={() => {
       pending = undefined;
     }}
@@ -136,7 +139,7 @@
           pending = undefined;
         }}
       >
-        Cancel
+        {t.common.cancel}
       </Button>
       <Button
         variant="primary"

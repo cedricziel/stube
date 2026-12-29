@@ -53,6 +53,7 @@
     dateFormat,
     lastDay,
     rangeFormat,
+    shortRange,
     today as todayIn,
     week,
     weekday,
@@ -75,6 +76,8 @@
   const locale = $derived(ctx.session.locale);
   const firstDay = $derived(weekStart(locale));
   let zone = $state(deviceZone());
+  /** The times follow the device. When it has moved since, the page says so. */
+  const zoneAtFirst = deviceZone();
   let today = $state(todayIn(deviceZone()));
   let selected = $state(todayIn(deviceZone()));
   // svelte-ignore state_referenced_locally
@@ -100,6 +103,12 @@
       : view === "month"
         ? dateFormat(locale, { month: "long", year: "numeric" })(selected)
         : rangeFormat(locale)(days[0] ?? selected, days.at(-1) ?? selected),
+  );
+  /** The same for the one line that a narrow window has for it. */
+  const shortName = $derived(
+    view === "month"
+      ? dateFormat(locale, { month: "short", year: "numeric" })(selected)
+      : shortRange(locale, today)(days[0] ?? selected, days.at(-1) ?? selected),
   );
 
   /** The calendars that this person can use. */
@@ -562,6 +571,14 @@
     if (range !== before) void refresh();
   }
 
+  let hours = $state<{ showNow: () => void }>();
+  async function toToday() {
+    today = todayIn(zone);
+    choose(today);
+    await tick();
+    hours?.showNow();
+  }
+
   const unit = $derived(view === "work" ? "week" : view);
   const step = (by: 1 | -1) =>
     view === "month"
@@ -853,6 +870,14 @@
   </span>
 {/snippet}
 
+{#snippet list()}
+  {#if !beside && places && places.length > 1}
+    <Button size="sm" onclick={openPanel}>
+      Calendars{hidden.length ? `, ${String(hidden.length)} hidden` : ""}
+    </Button>
+  {/if}
+{/snippet}
+
 {#snippet more()}
   <span data-more>
     <MenuButton
@@ -950,8 +975,11 @@
     {/if}
     <div class="main">
     <header class:narrow>
-      <h2 aria-live="polite">{name}</h2>
-      {#if narrow && !problem}{@render more()}{/if}
+      <h2 aria-live="polite">{narrow ? shortName : name}</h2>
+      {#if narrow && !problem}
+        {@render list()}
+        {@render more()}
+      {/if}
       <div class="actions">
         <IconButton
           icon="chevron-left"
@@ -962,8 +990,7 @@
         />
         <Button
           onclick={() => {
-            today = todayIn(zone);
-            choose(today);
+            void toToday();
           }}
         >
           Today
@@ -1012,14 +1039,12 @@
     {#if problem}
       <ProblemView {problem} />
     {:else}
-      <div class="about">
-        {#if !beside && places && places.length > 1}
-          <Button size="sm" onclick={openPanel}>
-            Calendars{hidden.length ? `, ${String(hidden.length)} hidden` : ""}
-          </Button>
-        {/if}
-        <p>Local time · {zone}</p>
-      </div>
+      {#if !narrow || zone !== zoneAtFirst}
+        <div class="about">
+          {#if !narrow}{@render list()}{/if}
+          <p>Local time · {zone}</p>
+        </div>
+      {/if}
       {#if notice}<p role="alert">{notice}</p>{/if}
       {#if incomplete}
         <p role="status">
@@ -1034,6 +1059,7 @@
           {#if opening}<Spinner label="Opening event" />{/if}
           {#if !events}<Spinner label="Loading calendar" />{/if}
           <Hours
+            bind:this={hours}
             {days}
             {selected}
             {today}
@@ -1284,8 +1310,12 @@
     }
   }
   /* The hours start high: the title shares its line with the menu. */
+  .narrow {
+    margin-bottom: var(--space-2);
+  }
   .narrow h2 {
     flex-basis: 0;
+    text-wrap: balance;
   }
   .narrow > .actions {
     flex-basis: 100%;

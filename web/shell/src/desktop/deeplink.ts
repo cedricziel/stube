@@ -3,8 +3,14 @@
  * `/?open=<global id>` opens the object. Afterwards the URL follows the focused window with
  * `replaceState`, so a reload neither repeats `?open=` nor loses the window.
  */
+import { texts } from "../texts/index.ts";
 import type { ObjectAccess, Unsubscribe } from "@stube/sdk";
-import { isLayerStep, keepLayer, leavingLayer } from "@stube/ui/layers";
+import {
+  closedLayer,
+  isLayerStep,
+  keepLayer,
+  leavingLayer,
+} from "@stube/ui/layers";
 import type { ManifestModule } from "../boot/types.ts";
 import type { Toasts } from "../context/toasts.ts";
 import { ownRoute, type Windows } from "../context/windows.ts";
@@ -33,22 +39,23 @@ export async function openDeepLink(
     } catch (error) {
       // A malformed id or a failing resolve looks the same to the person.
       console.error(error);
-      toasts.show("This item was not found.", { kind: "error" });
+      toasts.show(texts().opening.noItem, { kind: "error" });
     }
     return;
   }
   if (!url.pathname.startsWith("/app/")) return;
-  // `/app/system/<app>/…` (design D21) is the system app `system:<app>`.
+  // `/app/system/<app>/…` (design D21) is the system app `system:<app>`, and so are the
+  // short `/app/settings` and `/app/admin`, which no module is named.
   const route = (url.pathname.slice("/app".length) + url.search).replace(
-    /^\/system\/(?=[a-z])/,
+    /^\/(?:system\/(?=[a-z])|(?=(?:settings|admin)(?:[/?]|$)))/,
     "/system:",
   );
   const moduleId = route.split(/[/?]/)[1] ?? "";
   const module = env.modules.find((m) => m.id === moduleId);
   if (!module) {
-    toasts.show("This app is not available in this household.");
+    toasts.show(texts().opening.notHere);
   } else if (!module.bundle) {
-    toasts.show(`${nameOf(module)} cannot be opened in the browser.`);
+    toasts.show(texts().opening.notInBrowser(nameOf(module)));
   } else {
     // A module the session may not read opens anyway; its first request asks for access.
     // `/files/` is the app's root, `/files`, as the windows store it.
@@ -141,7 +148,11 @@ export function syncLocation(
             ...(before ? { before } : {}),
           }
         : null;
-      if (push) page.history.pushState(state, "", link);
+      // A dialog that chose this screen leaves its entry behind; kept, Forward would
+      // land on it and step back.
+      if (push && closedLayer(page.history.state))
+        page.history.replaceState(state, "", link);
+      else if (push) page.history.pushState(state, "", link);
       else if (
         compact() &&
         windows.replacing &&

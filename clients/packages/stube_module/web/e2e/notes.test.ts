@@ -3,6 +3,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Api, type Backend, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, type Posted } from "./files-host.ts";
+import { noteStore } from "./note-store.ts";
 
 /**
  * Notes with the real bundle in the page Hub loads it in, on a phone. Set `GUIDE_SHOTS` to the
@@ -75,6 +76,21 @@ describe("Notes in Hub", () => {
     await row.waitFor();
     expect(await page.getByText(/last frost/).isVisible()).toBe(false);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(errors).toEqual([]);
+  });
+
+  it("a_tick_is_saved_in_the_note", async () => {
+    const stored = await noteStore(page, uuid(2), TEXT);
+    await page.getByRole("treeitem", { name: "Garden" }).tap();
+    const frame = page.getByRole("checkbox", { name: "Build the frame" });
+    await frame.tap();
+    expect(await frame.isChecked()).toBe(true);
+    if (shots) await page.screenshot({ path: join(shots, "notes/ticked.png") });
+    // Leaving does not lose it.
+    await go(steps().findLast((path) => !path.includes(uuid(2)))!);
+    await page.getByRole("treeitem", { name: "Garden" }).waitFor();
+    await expect.poll(() => stored.text).toBe(TEXT.replace("[ ] Build", "[x] Build"));
+    expect(stored.saves).toBe(1);
     expect(errors).toEqual([]);
   });
 

@@ -1,6 +1,9 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import { uiTexts } from "./texts/index.ts";
   import type { BreadcrumbItem } from "./types.ts";
+
+  const t = uiTexts();
 
   let {
     items,
@@ -23,7 +26,7 @@
   } = $props();
 </script>
 
-<nav aria-label="Breadcrumb" class="breadcrumbs">
+<nav aria-label={t.breadcrumb} class="breadcrumbs">
   <ol>
     {#each items as item, i (i)}
       <li>

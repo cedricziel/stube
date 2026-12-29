@@ -48,6 +48,8 @@ pub(crate) struct Display {
     pub(crate) hidden: bool,
     /// Their own, else the calendar's.
     pub(crate) colour: CalendarColour,
+    /// The calendar's, when they chose their own.
+    pub(crate) calendar_colour: Option<CalendarColour>,
 }
 
 /// What changes for the caller only. What is left out stays as it is.
@@ -71,8 +73,8 @@ impl Store {
     /// How this person sees the calendars that they may use.
     pub(crate) async fn displays(&mut self) -> Result<HashMap<Uuid, Display>, Problem> {
         let places: Vec<_> = self.places().map(Place::id).collect();
-        let rows: Vec<(Uuid, Option<String>, bool)> = sqlx::query_as(
-            "SELECT c.id,coalesce(d.colour,c.colour),coalesce(d.hidden,false) FROM calendars c
+        let rows: Vec<(Uuid, Option<String>, Option<String>, bool)> = sqlx::query_as(
+            "SELECT c.id,c.colour,d.colour,coalesce(d.hidden,false) FROM calendars c
                  LEFT JOIN calendar_display d ON d.household_id=c.household_id
                    AND d.calendar_id=c.id AND d.private_id=$3
                  WHERE c.household_id=$1 AND c.id=ANY($2)",
@@ -83,13 +85,19 @@ impl Store {
         .fetch_all(self.tx.conn())
         .await
         .map_err(database_error)?;
-        let displays = rows.into_iter().map(|(id, colour, hidden)| {
+        let displays = rows.into_iter().map(|(id, colour, own, hidden)| {
             let colour = match (colour, self.shared) {
                 (Some(colour), _) => CalendarColour::named(&colour),
                 (None, Some(shared)) if shared.id() == id => CalendarColour::Blue,
                 (None, _) => CalendarColour::Teal,
             };
-            (id, Display { hidden, colour })
+            let own = own.as_deref().map(CalendarColour::named);
+            let display = Display {
+                hidden,
+                colour: own.unwrap_or(colour),
+                calendar_colour: own.map(|_| colour),
+            };
+            (id, display)
         });
         Ok(displays.collect())
     }

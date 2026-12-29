@@ -1,6 +1,9 @@
 <script lang="ts" generics="T">
   import type { Snippet } from "svelte";
+  import { uiTexts } from "./texts/index.ts";
   import type { TableColumn, TableSort } from "./types.ts";
+
+  const t = uiTexts();
 
   let {
     label,
@@ -22,7 +25,7 @@
     onExport,
     cell,
     actions,
-    actionHeader = "Actions",
+    actionHeader = t.table.actions,
   }: {
     label: string;
     columns: readonly TableColumn<T>[];
@@ -103,16 +106,16 @@
 <section class="frame" aria-label={label}>
   {#if selectable || filterable || onExport}<div class="actions">
       {#if selectable && selection.length}<span role="status">
-          {selection.length} selected
+          {t.table.selected(selection.length)}
         </span>{/if}
       {#if onExport}<button type="button" onclick={onExport}>
-          Export current filters as CSV
+          {t.table.export}
         </button>{/if}
       {#if Object.values(filters).some(Boolean)}<button
           type="button"
           onclick={() => onFiltersChange?.({})}
         >
-          Clear all filters
+          {t.table.clearFilters}
         </button>{/if}
     </div>{/if}
   <div class="scroll">
@@ -120,7 +123,7 @@
       <caption>{label}</caption>
       <thead>
         <tr>
-          {#if selectable}<th scope="col">Select</th>{/if}
+          {#if selectable}<th scope="col">{t.table.select}</th>{/if}
           {#each columns as column (column.id)}
             <th
               scope="col"
@@ -147,7 +150,7 @@
               >
                 {#if column.filter}<label>
                     <span class="visually-hidden">
-                      Filter {column.header}
+                      {t.table.filter(column.header)}
                     </span><input
                       type={column.filter === "number" ? "number" : "search"}
                       value={filters[column.id] ?? ""}
@@ -164,17 +167,17 @@
             <td colspan={span}>{@render error()}</td>
           </tr>
         {:else if loading && rows.length === 0}<tr>
-            <td colspan={span} aria-busy="true">Loading…</td>
+            <td colspan={span} aria-busy="true">{t.table.loading}</td>
           </tr>
         {:else if rows.length === 0}<tr>
             <td colspan={span}>
-              {#if empty}{@render empty()}{:else}No results{/if}
+              {#if empty}{@render empty()}{:else}{t.table.none}{/if}
             </td>
           </tr>
         {:else}{#each rows as row (rowKey(row))}<tr>
               {#if selectable}<td>
                   <input
-                    aria-label="Select row"
+                    aria-label={t.table.selectRow}
                     type="checkbox"
                     checked={selection.includes(rowKey(row))}
                     onchange={() => {
@@ -211,10 +214,10 @@
               </tr>
             {/if}{/each}{/if}
         {#if loading && rows.length > 0}<tr>
-            <td colspan={span} aria-busy="true">Loading more…</td>
+            <td colspan={span} aria-busy="true">{t.table.loadingMore}</td>
           </tr>{/if}
         <tr bind:this={sentinel} class="sentinel">
-          <td colspan={span}>{hasMore ? "Loading more results" : ""}</td>
+          <td colspan={span}>{hasMore ? t.table.loadingResults : ""}</td>
         </tr>
       </tbody>
       {#if summary}<tfoot>

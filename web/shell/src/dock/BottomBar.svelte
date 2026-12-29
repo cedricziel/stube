@@ -3,6 +3,9 @@
   import type { Snippet } from "svelte";
   import Mark from "../apps/Mark.svelte";
   import type { Windows } from "../context/windows.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     windows,
@@ -50,10 +53,10 @@
 {#snippet mark()}<Mark />{/snippet}
 
 <!-- Named like the dock, so F6 and focus restore find it in either mode. -->
-<nav class="bottom-bar" aria-label="Dock">
-  <Toolbar label="Apps">
+<nav class="bottom-bar" data-dock aria-label={t.dock.label}>
+  <Toolbar label={t.common.apps}>
     <IconButton
-      label="Launcher"
+      label={t.common.launcher}
       icon="household"
       face={mark}
       size="lg"
@@ -62,7 +65,7 @@
     />
     <!-- The launcher opens with the cursor in its field. -->
     <IconButton
-      label="Search"
+      label={t.common.search}
       icon="search"
       size="lg"
       aria-haspopup="dialog"
@@ -70,7 +73,12 @@
     />
     {#if open.length}
       <span class="switcher">
-        <MenuButton label="Open apps" icon="menu" size="lg" items={open} />
+        <MenuButton
+          label={t.dock.openApps}
+          icon="menu"
+          size="lg"
+          items={open}
+        />
       </span>
     {/if}
     {@render end?.()}

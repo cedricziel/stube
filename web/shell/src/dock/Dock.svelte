@@ -7,6 +7,9 @@
   import type { DockPosition } from "../wm/index.ts";
   import Clock from "./Clock.svelte";
   import { type DockItem, dockItems, iconOf, isMod, nameOf } from "./dock.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     windows,
@@ -48,11 +51,8 @@
 
   function label({ module, windows: list, badge }: DockItem): string {
     const parts = [nameOf(module)];
-    if (list.length)
-      parts.push(
-        `${String(list.length)} ${list.length === 1 ? "window" : "windows"}`,
-      );
-    if (badge !== null) parts.push(`badge ${String(badge)}`);
+    if (list.length) parts.push(t.dock.windows(list.length));
+    if (badge !== null) parts.push(t.dock.badge(badge));
     return parts.join(", ");
   }
 
@@ -69,10 +69,10 @@
   }
 </script>
 
-<nav class="dock {position}" aria-label="Dock">
+<nav class="dock {position}" data-dock aria-label={t.dock.label}>
   <div class="card">
     <Toolbar
-      label="Apps"
+      label={t.common.apps}
       orientation={position === "bottom" ? "horizontal" : "vertical"}
     >
       {@render start?.()}
@@ -93,7 +93,7 @@
               icon={iconOf(item.module)}
               face={tile}
               size="lg"
-              title={nameOf(item.module)}
+              tip={nameOf(item.module)}
               style="anchor-name: {anchor}"
               popovertarget={several ? menuId(item) : undefined}
               aria-haspopup={several ? "menu" : undefined}
@@ -121,7 +121,7 @@
             {#if several}
               <Menu
                 id={menuId(item)}
-                label="{nameOf(item.module)} windows"
+                label={t.dock.windowsOf(nameOf(item.module))}
                 {anchor}
                 items={item.windows.map((entry) => ({
                   id: entry.id,
@@ -144,12 +144,12 @@
         <button
           type="button"
           class="search"
-          aria-label="Search, {shortcut}"
+          aria-label={t.dock.searchWith(shortcut)}
           aria-haspopup="dialog"
           onclick={onsearch}
         >
           <Icon name="search" />
-          <span class="word">Search</span>
+          <span class="word">{t.common.search}</span>
           <kbd>{shortcut}</kbd>
         </button>
       {/if}

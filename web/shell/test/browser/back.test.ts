@@ -120,6 +120,26 @@ describe("Back on a phone", () => {
     expect(windows.focusedEntry()?.route).toBe("/files");
   });
 
+  it("forward_returns_to_an_app_chosen_in_the_launcher", async () => {
+    const { windows, reopen } = phone();
+    await settled();
+    await userEvent.keyboard("{Escape}");
+    await settled();
+    await reopen();
+    await settled();
+    await choose("files");
+    await reopen();
+    await settled();
+    await choose("photos");
+    history.back();
+    await settled();
+    expect(windows.focusedEntry()?.route).toBe("/files");
+    history.forward();
+    await settled();
+    expect(windows.focusedEntry()?.route).toBe("/photos");
+    expect(location.pathname).toBe("/app/photos");
+  });
+
   it("back_from_the_launcher_stays_in_the_app", async () => {
     const { windows, reopen } = phone();
     await settled();

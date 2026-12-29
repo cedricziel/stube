@@ -59,7 +59,7 @@ describe("The Files frame on a phone", () => {
     }
   });
 
-  it("keeps_every_sort_in_a_links_header_which_has_no_menu", async () => {
+  it("keeps_every_sort_of_a_link_in_its_menu", async () => {
     await page.viewport(390, 844);
     const el = document.createElement("div");
     el.style.height = "600px";
@@ -75,10 +75,16 @@ describe("The Files frame on a phone", () => {
       if (!el.querySelector(`[data-node="${SCAN.id}"]`)) throw new Error("no rows");
     });
 
-    const shown = [...el.querySelectorAll<HTMLElement>(".header button")].filter((button) =>
-      button.checkVisibility(),
-    );
-    expect(shown.map((button) => button.textContent.trim())).toEqual(["Name", "Modified", "Size"]);
+    const header = (): string[] =>
+      [...el.querySelectorAll<HTMLElement>(".header button")]
+        .filter((button) => button.checkVisibility())
+        .map((button) => button.textContent.trim());
+    expect(header()).toEqual(["Name"]);
+    await userEvent.click(page.getByRole("button", { name: "More" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Sort by size" }));
+    await waitFor(() => {
+      expect(header()).toEqual(["Size"]);
+    });
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
 });

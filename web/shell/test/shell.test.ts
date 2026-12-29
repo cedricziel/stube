@@ -3,7 +3,7 @@ import { CONTRACT_VERSION } from "@stube/sdk";
 import type { DesktopState } from "../src/desktop/persist.ts";
 import { windowLayoutKey } from "../src/desktop/persist.ts";
 import { shellTheme } from "../src/context/services.ts";
-import { SYSTEM_MODULES } from "../src/system.ts";
+import { systemModules } from "../src/system.ts";
 import type { SettingsContext } from "@stube/system/settings";
 import {
   manifestFixture,
@@ -279,7 +279,7 @@ describe("shell services", () => {
     );
     const { shell, theme } = shellWith(fetch);
     await shell.loadDesktop();
-    const settings = SYSTEM_MODULES.find((m) => m.id === "system:settings");
+    const settings = systemModules().find((m) => m.id === "system:settings");
     if (!settings) throw new Error("no Settings app");
     const ctx = shell.context(
       shell.windows.open(settings) ?? "",
@@ -327,7 +327,7 @@ describe("shell services", () => {
 
   it("settings_switches_households_through_the_shell_account", () => {
     const { shell } = shellWith(() => Promise.resolve(new Response()));
-    const settings = SYSTEM_MODULES.find((m) => m.id === "system:settings");
+    const settings = systemModules().find((m) => m.id === "system:settings");
     if (!settings) throw new Error("no Settings app");
     const ctx = shell.context(
       shell.windows.open(settings) ?? "",

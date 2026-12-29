@@ -86,7 +86,9 @@ describe("SharePanel", () => {
     });
 
     expect(await screen.findByText("Can edit")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Remove access" }));
+    await user.click(
+      screen.getByRole("button", { name: "Remove access for Grace" }),
+    );
 
     expect(ctx.calls.api).toContain(`DELETE /api/v1/shares/${share.id}`);
   });
@@ -101,7 +103,8 @@ describe("SharePanel", () => {
       },
       { confirmRemove: (who: string) => `Stop sharing with ${who}?` },
     );
-    const remove = () => screen.getByRole("button", { name: "Remove access" });
+    const remove = () =>
+      screen.getByRole("button", { name: "Remove access for Grace" });
     const deleted = () =>
       ctx.calls.api.filter((call) => call.startsWith("DELETE"));
     await screen.findByText("Can edit");
@@ -146,7 +149,9 @@ describe("SharePanel", () => {
     // Grace left meanwhile.
     ended = true;
 
-    await user.click(screen.getByRole("button", { name: "Remove access" }));
+    await user.click(
+      screen.getByRole("button", { name: "Remove access for Grace" }),
+    );
 
     await waitFor(() => {
       expect(screen.queryByText("Can edit")).toBeNull();
@@ -463,7 +468,9 @@ describe("SharePanel", () => {
     await waitFor(() => {
       expect(onchange).toHaveBeenCalledTimes(1);
     });
-    await user.click(screen.getByRole("button", { name: "Remove access" }));
+    await user.click(
+      screen.getByRole("button", { name: "Remove access for Grace" }),
+    );
     await waitFor(() => {
       expect(onchange).toHaveBeenCalledTimes(2);
     });
@@ -585,7 +592,9 @@ describe("SharePanel", () => {
         call: `DELETE /api/v1/shares/${share.id}`,
         start: async (user: ReturnType<typeof userEvent.setup>) => {
           await user.click(
-            await screen.findByRole("button", { name: "Remove access" }),
+            await screen.findByRole("button", {
+              name: "Remove access for Grace",
+            }),
           );
         },
       },
@@ -754,7 +763,7 @@ describe("SharePanel", () => {
     await choose(user, "Grace", "Can view and add");
     expect(
       screen
-        .getByRole("button", { name: "Remove access" })
+        .getByRole("button", { name: "Remove access for Grace" })
         .hasAttribute("disabled"),
     ).toBe(true);
     await choose(user, "Grace", "Can view");
@@ -769,7 +778,7 @@ describe("SharePanel", () => {
     await waitFor(() => {
       expect(
         screen
-          .getByRole("button", { name: "Remove access" })
+          .getByRole("button", { name: "Remove access for Grace" })
           .hasAttribute("disabled"),
       ).toBe(false);
     });
@@ -1147,7 +1156,7 @@ describe("SharePanel", () => {
         ALBUM,
       );
       expect(await screen.findByText("Guest, can’t see this now")).toBeTruthy();
-      expect(button("Remove access")).toBeTruthy();
+      expect(button("Remove access for Grace")).toBeTruthy();
       expect(await axeViolations(document.body)).toEqual([]);
     });
 
@@ -1161,7 +1170,7 @@ describe("SharePanel", () => {
       await screen.findByRole("combobox", { name: "Access for Grace" });
       await user.click(button("Share"));
       expect(screen.getByText("Heidi new viewer?")).toBeTruthy();
-      await user.click(button("Remove access"));
+      await user.click(button("Remove access for Grace"));
       expect(screen.getByText("Stop sharing with Grace?")).toBeTruthy();
       expect(screen.queryByText("Heidi new viewer?")).toBeNull();
     });

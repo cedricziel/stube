@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Page, syncLocation } from "../src/desktop/deeplink.ts";
 import type { DesktopState } from "../src/desktop/persist.ts";
 import type { SettingsContext } from "@stube/system/settings";
-import { SYSTEM_MODULES } from "../src/system.ts";
+import { systemModules } from "../src/system.ts";
 import { filesFixture, shellFixture, windowsFixture } from "./fixtures.ts";
 
 /** A page whose history lives in memory; `back` fires `popstate` like a browser. */
@@ -231,7 +231,7 @@ describe("compact mode", () => {
     const { shell } = shellFixture(fetch);
     shell.setCompact(true);
     await shell.loadDesktop();
-    const settings = SYSTEM_MODULES.find((m) => m.id === "system:settings");
+    const settings = systemModules().find((m) => m.id === "system:settings");
     if (!settings) throw new Error("no Settings app");
     const ctx = shell.context(
       shell.windows.open(settings) ?? "",

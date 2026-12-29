@@ -1,4 +1,5 @@
 /** The launcher's Apps section (design D9): enabled apps with nav entries and the system apps. */
+import { texts } from "../texts/index.ts";
 import type { IconName } from "@stube/tokens/icons";
 import type { Manifest, ManifestModule } from "../boot/types.ts";
 import { iconOf, nameOf } from "../dock/dock.ts";
@@ -12,25 +13,29 @@ export interface LauncherApp {
   readonly module: ManifestModule | null;
 }
 
-export const SYSTEM_APPS: Record<
-  Manifest["system_apps"][number],
-  [string, IconName]
-> = {
-  search: ["Search", "search"],
-  settings: ["Settings", "settings"],
-  admin: ["Admin", "admin"],
+export const SYSTEM_ICONS: Record<Manifest["system_apps"][number], IconName> = {
+  search: "search",
+  settings: "settings",
+  admin: "admin",
 };
 
-/** The server lists only the system apps the person may use, so Admin is absent for members. */
+/**
+ * The server lists only the system apps the person may use, so Admin is absent for members.
+ * Search has no view of its own: the launcher's field is the search.
+ */
 export function launcherApps(manifest: Manifest): LauncherApp[] {
   return [
     ...manifest.modules
       .filter((m) => m.surface.nav && m.bundle)
       .map((m) => ({ id: m.id, name: nameOf(m), icon: iconOf(m), module: m })),
-    ...manifest.system_apps.map((app) => {
-      const [name, icon] = SYSTEM_APPS[app];
-      return { id: `system:${app}`, name, icon, module: null };
-    }),
+    ...manifest.system_apps
+      .filter((app) => app !== "search")
+      .map((app) => ({
+        id: `system:${app}`,
+        name: texts().systemApps[app],
+        icon: SYSTEM_ICONS[app],
+        module: null,
+      })),
   ];
 }
 

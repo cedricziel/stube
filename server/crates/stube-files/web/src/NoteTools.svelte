@@ -11,11 +11,17 @@
     node,
     formats,
     onsaved,
+    before,
+    mayTick = $bindable(),
   }: {
     ctx: ModuleContext;
     node: FileNode;
     formats: Formats;
     onsaved: () => void;
+    /** Ends what the page still saves, so that the editor starts from it. */
+    before: () => Promise<void>;
+    /** Whether the person may tick checkboxes: not while an older text waits to be saved. */
+    mayTick: boolean;
   } = $props();
 
   /** What the person may do; a question that failed offers nothing. */
@@ -43,12 +49,19 @@
     return editor?.mayLeave() ?? true;
   }
   let sharing = $state(false);
+  const mayEdit = $derived(
+    may.edit && node.origin === "managed" && /\.(md|markdown)$/i.test(node.name),
+  );
+  $effect(() => {
+    mayTick = mayEdit && !draft;
+  });
 </script>
 
-{#if may.edit && node.origin === "managed" && /\.(md|markdown)$/i.test(node.name)}
+{#if mayEdit}
   <Button
     variant="quiet"
-    onclick={() => {
+    onclick={async () => {
+      await before();
       draft = editing = true;
     }}
   >

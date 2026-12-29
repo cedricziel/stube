@@ -2,11 +2,32 @@ import css from "@eslint/css";
 import type { ESLint, Linter } from "eslint";
 import { GLOW_ALLOW_LIST, glowAllowList } from "./glow-allow-list.ts";
 import { noLiteralColour } from "./no-literal-colour.ts";
+import { noLiteralText } from "./no-literal-text.ts";
 
 /** Every web UI tree: the shell, packages and module UIs. */
 const WEB = ["web/**", "server/crates/*/web/**"];
 /** Directories whose styles must use tokens (design D19, D20). */
 const STYLED = ["web/shell/**", "web/packages/ui/**"];
+/** What takes its texts from a catalogue; a package joins once it is translated. */
+const TRANSLATED = ["web/shell/src", "web/packages/ui/src"].flatMap((dir) => [
+  `${dir}/**/*.svelte`,
+  `${dir}/**/*.ts`,
+]);
+/**
+ * The catalogues, the pages that open before the desktop or without an account, and what only
+ * apps use, which is translated with the first of them.
+ */
+const UNTRANSLATED = [
+  "web/shell/src/texts/**",
+  "web/packages/ui/src/texts/**",
+  "web/packages/ui/src/Collection.svelte",
+  "web/packages/ui/src/SharePanel*.svelte",
+  "web/packages/ui/src/sharing*.ts",
+  "web/shell/src/share/**",
+  "web/shell/src/BootFailed.svelte",
+  "web/shell/src/GuestPage.svelte",
+  "web/shell/src/Submission.svelte",
+];
 const styleFiles = (dirs: string[]) =>
   dirs.flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.css`]);
 
@@ -14,13 +35,15 @@ const plugin: ESLint.Plugin = {
   meta: { name: "@stube/eslint-plugin" },
   rules: {
     "no-literal-colour": noLiteralColour,
+    "no-literal-text": noLiteralText,
     "glow-allow-list": glowAllowList,
   },
 };
 
 /**
  * Token rules: no literal colours in shell and `@stube/ui` styles, and `--glow*` only in the
- * allow-listed directories of any web UI, in Svelte components and `.css` files.
+ * allow-listed directories of any web UI, in Svelte components and `.css` files. Texts of
+ * translated packages come from their catalogue.
  */
 const styles: Linter.Config[] = [
   {
@@ -36,6 +59,12 @@ const styles: Linter.Config[] = [
   {
     files: styleFiles(STYLED),
     rules: { "stube/no-literal-colour": "error" },
+  },
+  {
+    files: TRANSLATED,
+    ignores: UNTRANSLATED,
+    plugins: { stube: plugin },
+    rules: { "stube/no-literal-text": "error" },
   },
   { files: GLOW_ALLOW_LIST, rules: { "stube/glow-allow-list": "off" } },
 ];

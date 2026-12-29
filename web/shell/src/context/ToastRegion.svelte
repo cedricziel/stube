@@ -1,6 +1,9 @@
 <script lang="ts">
   import { Button, IconButton } from "@stube/ui";
   import type { Toast, Toasts } from "./toasts.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let { toasts, timeoutMs = 6_000 }: { toasts: Toasts; timeoutMs?: number } =
     $props();
@@ -30,7 +33,7 @@
 </script>
 
 <!-- Present from the start, so screen readers announce what is added later. -->
-<section class="toasts" aria-label="Notices" aria-live="polite">
+<section class="toasts" aria-label={t.toasts.label} aria-live="polite">
   {#each list as toast (toast.id)}
     <div class="toast" data-kind={toast.kind} role="status">
       <span class="message">{toast.message}</span>
@@ -48,7 +51,7 @@
       {/if}
       <IconButton
         icon="close"
-        label="Dismiss"
+        label={t.toasts.dismiss}
         onclick={() => {
           toasts.dismiss(toast.id);
         }}

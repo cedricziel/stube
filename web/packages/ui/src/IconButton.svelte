@@ -1,9 +1,11 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import type { IconButtonProps } from "./types.ts";
+  import Tooltip from "./Tooltip.svelte";
+  import type { IconButtonProps, TriggerProps } from "./types.ts";
 
   let {
     label,
+    tip = label,
     icon,
     size = "md",
     type = "button",
@@ -13,18 +15,26 @@
   }: IconButtonProps = $props();
 </script>
 
-<button
-  {...rest}
-  {type}
-  class={["icon-button", size, className]}
-  aria-label={label}
->
-  {#if face}
-    {@render face()}
-  {:else}
-    <Icon name={icon} size={size === "sm" ? "sm" : "md"} />
-  {/if}
-</button>
+{#snippet button({ style, ...hover }: TriggerProps)}
+  <button
+    {...rest}
+    {...hover}
+    {type}
+    class={["icon-button", size, className]}
+    aria-label={label}
+  >
+    <!-- The button itself may be the anchor of a menu already. -->
+    <span class="face" {style}>
+      {#if face}
+        {@render face()}
+      {:else}
+        <Icon name={icon} size={size === "sm" ? "sm" : "md"} />
+      {/if}
+    </span>
+  </button>
+{/snippet}
+
+<Tooltip text={tip} trigger={button} named={label.includes(tip)} />
 
 <style>
   .icon-button {
@@ -41,6 +51,12 @@
     transition:
       background-color var(--duration-fast) var(--easing-standard),
       color var(--duration-fast) var(--easing-standard);
+  }
+  .face {
+    display: grid;
+    place-items: center;
+    inline-size: 100%;
+    block-size: 100%;
   }
   .icon-button:hover:not(:disabled) {
     background: var(--surface-hover);

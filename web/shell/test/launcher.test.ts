@@ -37,18 +37,22 @@ describe("launcher apps", () => {
       "Files",
       "Photos",
       "Phonebook",
-      "Search",
       "Settings",
       "Admin",
     ]);
     expect(manifest.modules.map((module) => module.id)).toContain("music");
   });
 
+  // The launcher's field is the search; there is no app of that name to open.
+  it("offers_no_search_app", () => {
+    expect(names("search")).toEqual([]);
+  });
+
   it("filters_apps_by_substring", () => {
     expect(names("pho")).toEqual(["Photos", "Phonebook"]);
     expect(names("OTO")).toEqual(["Photos"]);
     // Prefix matches come before matches inside the name.
-    expect(names("s")).toEqual(["Search", "Settings", "Files", "Photos"]);
+    expect(names("s")).toEqual(["Settings", "Files", "Photos"]);
     expect(names("zzz")).toEqual([]);
   });
 

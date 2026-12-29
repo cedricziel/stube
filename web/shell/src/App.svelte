@@ -29,6 +29,9 @@
   import { type LoaderOptions, ModuleLoader } from "./loader/loader.ts";
   import ModuleView from "./loader/ModuleView.svelte";
   import { systemModule } from "./system.ts";
+  import { texts } from "./texts/index.ts";
+
+  const t = texts();
 
   let {
     booted,
@@ -123,7 +126,6 @@
   function openApp(app: LauncherApp): void {
     const module = app.module ?? systemModule(app);
     if (module) shell.windows.open(module);
-    else shell.toasts.show(`${app.name} is not available yet.`);
   }
   function openBackups(): void {
     const app = apps.find((a) => a.id === "system:admin");
@@ -159,7 +161,7 @@
     <div class="desk">
       <Desktop
         windows={shell.windows}
-        label="Desktop of {booted.manifest.household.name}"
+        label={t.desktop.label(booted.manifest.household.name)}
         compact={compact.current}
       >
         {#snippet empty()}
@@ -176,12 +178,12 @@
             <div class="turned-off">
               <EmptyState
                 icon="info"
-                title="This app was turned off"
-                description="It is no longer enabled for this household. The window closes when you use it."
+                title={t.opening.turnedOff}
+                description={t.opening.turnedOffAdvice}
               >
                 {#snippet actions()}
                   <Button onclick={() => void shell.windows.close(entry.id)}>
-                    Close window
+                    {t.common.closeWindow}
                   </Button>
                 {/snippet}
               </EmptyState>
@@ -240,7 +242,7 @@
       {#snippet start()}
         {#snippet mark()}<Mark />{/snippet}
         <IconButton
-          label="Launcher"
+          label={t.common.launcher}
           icon="household"
           face={mark}
           size="lg"

@@ -1,4 +1,5 @@
 <script lang="ts" generics="T extends string">
+  import { uiTexts } from "./texts/index.ts";
   import { isTypeAheadKey, TypeAhead } from "./focus.ts";
   import FieldError from "./FieldError.svelte";
   import Icon from "./Icon.svelte";
@@ -9,12 +10,14 @@
     disabled?: boolean;
   }
 
+  const t = uiTexts();
+
   let {
     label,
     hideLabel = false,
     options,
     value = $bindable(),
-    placeholder = "Choose…",
+    placeholder = t.choose,
     disabled = false,
     error,
     onchange,

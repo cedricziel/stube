@@ -236,7 +236,7 @@ test("shows a guest who has a share and ends it", async () => {
   ]);
   const { dialog, within, press } = await openPanel(fake);
   await within.findByText("Guest, can’t see this now");
-  await press("Remove access");
+  await press("Remove access for Gita");
   expect(dialog.textContent).toContain("Stop sharing with Gita?");
   await press("Stop sharing");
   await waitFor(() => {

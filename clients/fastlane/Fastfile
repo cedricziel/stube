@@ -152,6 +152,63 @@ platform :ios do
     end
   end
 
+  lane :tv_archive do |options|
+    version = options.fetch(:version).to_s
+    number = options.fetch(:build_number).to_s
+    UI.user_error!("Invalid TV version") unless version.match?(RELEASE_VERSION_PATTERN)
+    UI.user_error!("Invalid TV build number") unless number.match?(/\A[1-9]\d*\z/)
+    UI.user_error!("Use Xcode 27") unless sh("xcodebuild -version").start_with?("Xcode 27.")
+
+    directory = File.join(CLIENTS_DIR, "apps/tv")
+    output = File.join(CLIENTS_DIR, "build/tv")
+    identifier = "dev.getstube.tv"
+    profile = "Stube TV App Store"
+    Dir.chdir(directory) do
+      sh("xcodegen", "generate")
+    end
+    if ENV["CI"]
+      setup_ci
+      match(
+        type: "appstore", readonly: true, platform: "tvos",
+        certificate_id: MATCH_CERTIFICATE_ID, app_identifier: identifier,
+        skip_provisioning_profiles: true,
+      )
+    end
+    get_provisioning_profile(
+      api_key_path: ENV.fetch("ASC_API_KEY_PATH"), platform: "tvos",
+      app_identifier: identifier, provisioning_name: profile, ignore_profiles_with_different_name: true,
+      readonly: true, output_path: output,
+    )
+    build_app(
+      project: File.join(directory, "StubeTV.xcodeproj"), scheme: "StubeTV",
+      configuration: "Release", destination: "generic/platform=tvOS",
+      output_directory: output, output_name: "StubeTV.ipa",
+      xcargs: "MARKETING_VERSION=#{version} CURRENT_PROJECT_VERSION=#{number}",
+      export_method: "app-store", skip_profile_detection: true,
+      export_options: {
+        signingStyle: "manual", teamID: TEAM_ID, manageAppVersionAndBuildNumber: false,
+        provisioningProfiles: { identifier => profile },
+      },
+    )
+  end
+
+  lane :tv_beta do |options|
+    version = options.fetch(:version).to_s
+    UI.user_error!("Invalid TV version") unless version.match?(RELEASE_VERSION_PATTERN)
+    key = ENV.fetch("ASC_API_KEY_PATH")
+    identifier = "dev.getstube.tv"
+    number = latest_testflight_build_number(
+      api_key_path: key, app_identifier: identifier, platform: "appletvos",
+      version: version, initial_build_number: 0,
+    ) + 1
+    ipa = tv_archive(version: version, build_number: number)
+    upload_to_testflight(
+      api_key_path: key, app_identifier: identifier, app_platform: "appletvos",
+      ipa: ipa, app_version: version, build_number: number.to_s,
+      skip_waiting_for_build_processing: false, **PublicBeta::INTERNAL,
+    )
+  end
+
   private_lane :build_signed_app do |options|
     name = options.fetch(:app).to_s
     app = APPS.fetch(name.to_sym)

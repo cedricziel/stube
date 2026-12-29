@@ -8,6 +8,9 @@
     notificationClient,
     type Page,
   } from "../context/notifications.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     enabled,
@@ -113,14 +116,14 @@
 
 {#if enabled}
   <span class="tray">
-    <Popover title="Notifications">
+    <Popover title={t.notifications.title}>
       {#snippet trigger(props)}
         <IconButton
           {...props}
           icon="bell"
           label={unread
-            ? `Notifications, ${countText(unread)} unread`
-            : "Notifications"}
+            ? t.notifications.unread(countText(unread))
+            : t.notifications.title}
           size="lg"
           onclick={() => {
             looked = true;
