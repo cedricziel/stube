@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'device_word.dart';
+import 'backup_pill.dart' show WaitingToBackUp;
 import 'import/import_queue.dart';
 import 'import/import_queue_file.dart' show OpenImportQueue;
 import 'import/inbox_takeover.dart' show ShareInboxOf;
@@ -53,26 +53,31 @@ class PhotosSignOutWords extends StatelessWidget {
   });
 
   /// How many items wait to be backed up.
-  final Future<int?>? waiting;
+  final Future<WaitingToBackUp?>? waiting;
 
   /// Whether shared items are still being added.
   final Future<bool?>? sharing;
 
-  static String? _backup(int? waiting) => switch (waiting) {
-    null => 'Nothing is backed up while you’re signed out.',
-    0 => null,
-    1 =>
-      '1 item isn’t backed up yet. It stays on this ${deviceWord()}, and '
-          'nothing is backed up while you’re signed out.',
-    final count =>
-      '$count items aren’t backed up yet. They stay on this ${deviceWord()}, '
-          'and nothing is backed up while you’re signed out.',
-  };
+  // Null is a read that has not answered or cannot: nothing is claimed about a count.
+  static String? _backup(WaitingToBackUp? waiting) {
+    const stops = 'Nothing is backed up while you’re signed out.';
+    if (waiting == null) return stops;
+    if (!waiting.setUp) return null;
+    return switch (waiting.items) {
+      null || 0 => stops,
+      1 =>
+        '1 item isn’t backed up yet. Signing out doesn’t delete it, and '
+            'nothing is backed up while you’re signed out.',
+      final count =>
+        '$count items aren’t backed up yet. Signing out doesn’t delete them, '
+            'and nothing is backed up while you’re signed out.',
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    return FutureBuilder<int?>(
+    return FutureBuilder<WaitingToBackUp?>(
       future: waiting,
       builder: (context, count) => FutureBuilder<bool?>(
         future: sharing,

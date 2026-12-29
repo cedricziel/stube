@@ -3764,7 +3764,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
-  Future<int?> _readWaitingToBackUp(AccountSession session) async {
+  Future<WaitingToBackUp?> _readWaitingToBackUp(AccountSession session) async {
     final services = _services;
     if (services == null || !_isActiveSession(session)) return null;
     final record = session.record;

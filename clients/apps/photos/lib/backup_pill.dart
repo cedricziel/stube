@@ -471,9 +471,13 @@ String backupSummaryWords(
     'Backed up ${whenWords(context, summary.at!, now)}',
 };
 
+/// Whether a backup is set up, and how many items it has not backed up yet: null when that
+/// cannot be told.
+typedef WaitingToBackUp = ({bool setUp, int? items});
+
 /// How many items are not backed up yet, for the sign-out question: waiting and failed ones.
-/// Zero with no backup set up, and null when it cannot be told; it never guesses zero.
-Future<int?> readWaitingToBackUp({
+/// Null when not even the set-up can be told; it never guesses zero.
+Future<WaitingToBackUp?> readWaitingToBackUp({
   required Directory durable,
   required AccountScope scope,
   required OpenBackupLedger openLedger,
@@ -485,7 +489,7 @@ Future<int?> readWaitingToBackUp({
       scope: scope,
       openLedger: openLedger,
     );
-    if (enrollment is BackupNotEnrolled) return 0;
+    if (enrollment is BackupNotEnrolled) return (setUp: false, items: 0);
     if (enrollment is! BackupEnrolled) return null;
     final controller = PhotosBackupStatusController(
       ledger: enrollment.ledger,
@@ -497,7 +501,10 @@ Future<int?> readWaitingToBackUp({
     try {
       await controller.refresh();
       final status = controller.status.value;
-      return status == null ? null : status.waitingCount + status.failedCount;
+      return (
+        setUp: true,
+        items: status == null ? null : status.waitingCount + status.failedCount,
+      );
     } finally {
       controller.dispose();
       await enrollment.ledger.close();

@@ -7,7 +7,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'backup_pill.dart' show BackupSummary;
+import 'backup_pill.dart' show BackupSummary, WaitingToBackUp;
 import 'photos_library_navigation.dart';
 import 'photos_settings_page.dart';
 import 'photos_sign_out.dart';
@@ -135,7 +135,8 @@ class SignedInScreen extends StatefulWidget {
   final Listenable? backupChanges;
 
   /// How many items wait to be backed up, for the sign-out question; null when it cannot say.
-  final Future<int?> Function(AccountSession session)? waitingToBackUp;
+  final Future<WaitingToBackUp?> Function(AccountSession session)?
+  waitingToBackUp;
 
   /// Whether shared items are still being added; null when it cannot say.
   final Future<bool?> Function(AccountSession session)? sharedStillAdding;

@@ -11,8 +11,8 @@ import 'package:stube_ui/stube_ui.dart';
 
 void main() {
   const waits =
-      '12 items aren’t backed up yet. They stay on this phone, and nothing is '
-      'backed up while you’re signed out.';
+      '12 items aren’t backed up yet. Signing out doesn’t delete them, and '
+      'nothing is backed up while you’re signed out.';
   const kept =
       'Photos already in Stube stay there. If you sign in again, they aren’t '
       'sent twice.';
@@ -24,6 +24,7 @@ void main() {
   Future<List<String?>> said(
     WidgetTester tester, {
     int? waiting,
+    bool setUp = true,
     bool? sharing,
   }) async {
     await tester.pumpWidget(
@@ -32,7 +33,7 @@ void main() {
         home: Scaffold(
           body: PhotosSignOutWords(
             key: UniqueKey(),
-            waiting: Future.value(waiting),
+            waiting: Future.value((setUp: setUp, items: waiting)),
             sharing: Future.value(sharing),
           ),
         ),
@@ -52,8 +53,16 @@ void main() {
     ]);
   });
 
-  testWidgets('it_leaves_out_what_does_not_apply', (tester) async {
-    expect(await said(tester, waiting: 0, sharing: false), [kept]);
+  testWidgets('with_nothing_waiting_it_says_backup_stops', (tester) async {
+    expect(await said(tester, waiting: 0, sharing: false), [unknown, kept]);
+  });
+
+  testWidgets('it_says_nothing_of_a_backup_that_was_never_set_up', (
+    tester,
+  ) async {
+    expect(await said(tester, setUp: false, waiting: 0, sharing: false), [
+      kept,
+    ]);
   });
 
   testWidgets('it_claims_no_count_it_does_not_have', (tester) async {
@@ -62,7 +71,10 @@ void main() {
 
   testWidgets('one_item_is_said_in_the_singular', (tester) async {
     final words = await said(tester, waiting: 1, sharing: false);
-    expect(words.first, startsWith('1 item isn’t backed up yet. It stays'));
+    expect(
+      words.first,
+      startsWith('1 item isn’t backed up yet. Signing out doesn’t delete it,'),
+    );
   });
 
   test('an_account_with_no_share_queue_has_nothing_being_added', () async {
