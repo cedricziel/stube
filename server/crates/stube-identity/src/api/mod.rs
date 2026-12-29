@@ -326,18 +326,15 @@ fn spec(handle: &ApiHandle, (method, path, id, handler): Route) -> RouteSpec {
     if OWN_SCOPE_CHECK.contains(&(method.as_str(), path)) {
         meta = meta.with_scope(ScopeLevel::ExtraOnly);
     }
-    let mut spec = RouteSpec::new(
+    RouteSpec::new(
         1,
         method.clone(),
         path,
         handler.layer(Extension(handle.clone())),
         op,
     )
-    .with_meta(meta);
-    if document::documents(method.as_str(), path) {
-        spec = spec.with_components(document::components());
-    }
-    spec
+    .with_meta(meta)
+    .with_components(document::components())
 }
 
 /// Routes whose response carries a secret: a retry replays it from a sealed

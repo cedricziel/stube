@@ -42,6 +42,20 @@ final class PatchClear<T> extends Patch<T> {
   int get hashCode => 'PatchClear'.hashCode;
 }
 
+class AcceptedInvitation {
+  const AcceptedInvitation({required this.householdId, required this.role});
+
+  factory AcceptedInvitation.fromJson(Map<String, dynamic> json) =>
+      AcceptedInvitation(
+        householdId: json['household_id'] as String,
+        role: json['role'] as String,
+      );
+
+  final String householdId;
+  final String role;
+  Map<String, dynamic> toJson() => {'household_id': householdId, 'role': role};
+}
+
 /// One `ActivityStreams` actor.
 class ActivityActor {
   const ActivityActor({required this.id, this.name, required this.type_});
@@ -297,6 +311,17 @@ class AddShoppingItem {
     'label': label,
     if (listId != null) 'list_id': listId!,
   };
+}
+
+class AddedPasskey {
+  const AddedPasskey({required this.id, required this.name});
+
+  factory AddedPasskey.fromJson(Map<String, dynamic> json) =>
+      AddedPasskey(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
 }
 
 class AdminAccount {
@@ -686,6 +711,90 @@ class AlbumTrack {
     'id': id,
     'title': title,
     if (trackNumber != null) 'track_number': trackNumber!,
+  };
+}
+
+class AppPassword {
+  const AppPassword({
+    required this.createdAt,
+    required this.householdId,
+    required this.id,
+    required this.lastUsedAt,
+    required this.name,
+    required this.prefix,
+    required this.scopes,
+  });
+
+  factory AppPassword.fromJson(Map<String, dynamic> json) => AppPassword(
+    createdAt: json['created_at'] as String,
+    householdId: json['household_id'] as String,
+    id: json['id'] as String,
+    lastUsedAt: json['last_used_at'] == null
+        ? null
+        : json['last_used_at'] as String,
+    name: json['name'] as String,
+    prefix: json['prefix'] as String,
+    scopes: (json['scopes'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+  );
+
+  final String createdAt;
+  final String householdId;
+  final String id;
+  final String? lastUsedAt;
+  final String name;
+  final String prefix;
+  final List<String> scopes;
+  Map<String, dynamic> toJson() => {
+    'created_at': createdAt,
+    'household_id': householdId,
+    'id': id,
+    'last_used_at': lastUsedAt,
+    'name': name,
+    'prefix': prefix,
+    'scopes': scopes.map((item) => item).toList(),
+  };
+}
+
+class AppPasswordRequest {
+  const AppPasswordRequest({required this.name, this.scopes});
+
+  factory AppPasswordRequest.fromJson(Map<String, dynamic> json) =>
+      AppPasswordRequest(
+        name: json['name'] as String,
+        scopes: json['scopes'] == null
+            ? null
+            : (json['scopes'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+      );
+
+  final String name;
+  final List<String>? scopes;
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    if (scopes != null) 'scopes': scopes!.map((item) => item).toList(),
+  };
+}
+
+class AppPasswords {
+  const AppPasswords({required this.items, required this.nextCursor});
+
+  factory AppPasswords.fromJson(Map<String, dynamic> json) => AppPasswords(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => AppPassword.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<AppPassword> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
   };
 }
 
@@ -2955,6 +3064,54 @@ class CreateTaskList {
   Map<String, dynamic> toJson() => {'name': name};
 }
 
+class CreatedAppPassword {
+  const CreatedAppPassword({
+    required this.createdAt,
+    required this.householdId,
+    required this.id,
+    required this.lastUsedAt,
+    required this.name,
+    required this.password,
+    required this.prefix,
+    required this.scopes,
+  });
+
+  factory CreatedAppPassword.fromJson(Map<String, dynamic> json) =>
+      CreatedAppPassword(
+        createdAt: json['created_at'] as String,
+        householdId: json['household_id'] as String,
+        id: json['id'] as String,
+        lastUsedAt: json['last_used_at'] == null
+            ? null
+            : json['last_used_at'] as String,
+        name: json['name'] as String,
+        password: json['password'] as String,
+        prefix: json['prefix'] as String,
+        scopes: (json['scopes'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final String createdAt;
+  final String householdId;
+  final String id;
+  final String? lastUsedAt;
+  final String name;
+  final String password;
+  final String prefix;
+  final List<String> scopes;
+  Map<String, dynamic> toJson() => {
+    'created_at': createdAt,
+    'household_id': householdId,
+    'id': id,
+    'last_used_at': lastUsedAt,
+    'name': name,
+    'password': password,
+    'prefix': prefix,
+    'scopes': scopes.map((item) => item).toList(),
+  };
+}
+
 class CreatedDeviceSetup {
   const CreatedDeviceSetup({
     required this.expiresAt,
@@ -2976,6 +3133,46 @@ class CreatedDeviceSetup {
     'expires_at': expiresAt,
     'qr_svg': qrSvg,
     'url': url,
+  };
+}
+
+class CreatedInvitation {
+  const CreatedInvitation({
+    required this.createdAt,
+    required this.expiresAt,
+    required this.id,
+    required this.maxUses,
+    required this.role,
+    required this.url,
+    required this.uses,
+  });
+
+  factory CreatedInvitation.fromJson(Map<String, dynamic> json) =>
+      CreatedInvitation(
+        createdAt: json['created_at'] as String,
+        expiresAt: json['expires_at'] as String,
+        id: json['id'] as String,
+        maxUses: json['max_uses'] as int,
+        role: json['role'] as String,
+        url: json['url'] as String,
+        uses: json['uses'] as int,
+      );
+
+  final String createdAt;
+  final String expiresAt;
+  final String id;
+  final int maxUses;
+  final String role;
+  final String url;
+  final int uses;
+  Map<String, dynamic> toJson() => {
+    'created_at': createdAt,
+    'expires_at': expiresAt,
+    'id': id,
+    'max_uses': maxUses,
+    'role': role,
+    'url': url,
+    'uses': uses,
   };
 }
 
@@ -3016,6 +3213,48 @@ class CreatedLink {
     'role': role,
     'token': token,
     'url': url,
+  };
+}
+
+class CreatedPersonalAccessToken {
+  const CreatedPersonalAccessToken({
+    required this.expiresAt,
+    required this.householdId,
+    required this.id,
+    required this.name,
+    required this.prefix,
+    required this.scopes,
+    required this.token,
+  });
+
+  factory CreatedPersonalAccessToken.fromJson(Map<String, dynamic> json) =>
+      CreatedPersonalAccessToken(
+        expiresAt: json['expires_at'] as String,
+        householdId: json['household_id'] as String,
+        id: json['id'] as String,
+        name: json['name'] as String,
+        prefix: json['prefix'] as String,
+        scopes: (json['scopes'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        token: json['token'] as String,
+      );
+
+  final String expiresAt;
+  final String householdId;
+  final String id;
+  final String name;
+  final String prefix;
+  final List<String> scopes;
+  final String token;
+  Map<String, dynamic> toJson() => {
+    'expires_at': expiresAt,
+    'household_id': householdId,
+    'id': id,
+    'name': name,
+    'prefix': prefix,
+    'scopes': scopes.map((item) => item).toList(),
+    'token': token,
   };
 }
 
@@ -3865,6 +4104,32 @@ class GenreSummary {
   };
 }
 
+class Household {
+  const Household({
+    required this.createdAt,
+    required this.id,
+    required this.name,
+    this.etag,
+  });
+
+  factory Household.fromJson(Map<String, dynamic> json) => Household(
+    createdAt: json['created_at'] as String,
+    id: json['id'] as String,
+    name: json['name'] as String,
+    etag: json['etag'] == null ? null : json['etag'] as String,
+  );
+
+  final String createdAt;
+  final String id;
+  final String name;
+  final String? etag;
+  Map<String, dynamic> toJson() => {
+    'created_at': createdAt,
+    'id': id,
+    'name': name,
+  };
+}
+
 /// The body of `PUT /admin/files/mounts/{id}/households`.
 class HouseholdList {
   const HouseholdList({required this.households});
@@ -3938,6 +4203,26 @@ class HouseholdMembers {
     'items': items.map((item) => item.toJson()).toList(),
     'next_cursor': nextCursor,
   };
+}
+
+class HouseholdName {
+  const HouseholdName({required this.name});
+
+  factory HouseholdName.fromJson(Map<String, dynamic> json) =>
+      HouseholdName(name: json['name'] as String);
+
+  final String name;
+  Map<String, dynamic> toJson() => {'name': name};
+}
+
+class HouseholdRoleChange {
+  const HouseholdRoleChange({required this.role});
+
+  factory HouseholdRoleChange.fromJson(Map<String, dynamic> json) =>
+      HouseholdRoleChange(role: json['role'] as String);
+
+  final String role;
+  Map<String, dynamic> toJson() => {'role': role};
 }
 
 class IdentityProvider {
@@ -4113,6 +4398,97 @@ class IdentityProviders {
   final List<IdentityProvider> items;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+class Invitation {
+  const Invitation({
+    required this.createdAt,
+    required this.expiresAt,
+    required this.id,
+    required this.maxUses,
+    required this.role,
+    required this.uses,
+  });
+
+  factory Invitation.fromJson(Map<String, dynamic> json) => Invitation(
+    createdAt: json['created_at'] as String,
+    expiresAt: json['expires_at'] as String,
+    id: json['id'] as String,
+    maxUses: json['max_uses'] as int,
+    role: json['role'] as String,
+    uses: json['uses'] as int,
+  );
+
+  final String createdAt;
+  final String expiresAt;
+  final String id;
+  final int maxUses;
+  final String role;
+  final int uses;
+  Map<String, dynamic> toJson() => {
+    'created_at': createdAt,
+    'expires_at': expiresAt,
+    'id': id,
+    'max_uses': maxUses,
+    'role': role,
+    'uses': uses,
+  };
+}
+
+class InvitationAcceptance {
+  const InvitationAcceptance({required this.token});
+
+  factory InvitationAcceptance.fromJson(Map<String, dynamic> json) =>
+      InvitationAcceptance(token: json['token'] as String);
+
+  final String token;
+  Map<String, dynamic> toJson() => {'token': token};
+}
+
+class InvitationRequest {
+  const InvitationRequest({
+    this.expiresInDays,
+    this.maxUses,
+    required this.role,
+  });
+
+  factory InvitationRequest.fromJson(Map<String, dynamic> json) =>
+      InvitationRequest(
+        expiresInDays: json['expires_in_days'] == null
+            ? null
+            : json['expires_in_days'] as int,
+        maxUses: json['max_uses'] == null ? null : json['max_uses'] as int,
+        role: json['role'] as String,
+      );
+
+  final int? expiresInDays;
+  final int? maxUses;
+  final String role;
+  Map<String, dynamic> toJson() => {
+    if (expiresInDays != null) 'expires_in_days': expiresInDays!,
+    if (maxUses != null) 'max_uses': maxUses!,
+    'role': role,
+  };
+}
+
+class Invitations {
+  const Invitations({required this.items, required this.nextCursor});
+
+  factory Invitations.fromJson(Map<String, dynamic> json) => Invitations(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => Invitation.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<Invitation> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
   };
 }
 
@@ -4433,6 +4809,59 @@ class LinkRequest {
   };
 }
 
+class LinkedIdentities {
+  const LinkedIdentities({required this.items});
+
+  factory LinkedIdentities.fromJson(Map<String, dynamic> json) =>
+      LinkedIdentities(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => LinkedIdentity.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<LinkedIdentity> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+class LinkedIdentity {
+  const LinkedIdentity({
+    required this.email,
+    required this.id,
+    required this.iss,
+    required this.linkedAt,
+    required this.providerName,
+    required this.sub,
+  });
+
+  factory LinkedIdentity.fromJson(Map<String, dynamic> json) => LinkedIdentity(
+    email: json['email'] == null ? null : json['email'] as String,
+    id: json['id'] as String,
+    iss: json['iss'] as String,
+    linkedAt: json['linked_at'] as String,
+    providerName: json['provider_name'] as String,
+    sub: json['sub'] as String,
+  );
+
+  final String? email;
+  final String id;
+  final String iss;
+  final String linkedAt;
+  final String providerName;
+  final String sub;
+  Map<String, dynamic> toJson() => {
+    'email': email,
+    'id': id,
+    'iss': iss,
+    'linked_at': linkedAt,
+    'provider_name': providerName,
+    'sub': sub,
+  };
+}
+
 /// A note that links to the one asked for.
 class LinkedNote {
   const LinkedNote({required this.id, required this.name});
@@ -4526,6 +4955,77 @@ class MarkedRead {
   Map<String, dynamic> toJson() => {
     'unread_count': unreadCount,
     'updated': updated,
+  };
+}
+
+class Me {
+  const Me({
+    required this.displayName,
+    required this.email,
+    required this.emailVerified,
+    required this.id,
+    required this.instanceAdmin,
+    required this.language,
+    required this.username,
+    this.etag,
+  });
+
+  factory Me.fromJson(Map<String, dynamic> json) => Me(
+    displayName: json['display_name'] as String,
+    email: json['email'] == null ? null : json['email'] as String,
+    emailVerified: json['email_verified'] as bool,
+    id: json['id'] as String,
+    instanceAdmin: json['instance_admin'] as bool,
+    language: json['language'] == null ? null : json['language'] as String,
+    username: json['username'] as String,
+    etag: json['etag'] == null ? null : json['etag'] as String,
+  );
+
+  final String displayName;
+  final String? email;
+  final bool emailVerified;
+  final String id;
+  final bool instanceAdmin;
+  final String? language;
+  final String username;
+  final String? etag;
+  Map<String, dynamic> toJson() => {
+    'display_name': displayName,
+    'email': email,
+    'email_verified': emailVerified,
+    'id': id,
+    'instance_admin': instanceAdmin,
+    'language': language,
+    'username': username,
+  };
+}
+
+class MeChange {
+  const MeChange({this.displayName, this.language, this.username});
+
+  factory MeChange.fromJson(Map<String, dynamic> json) => MeChange(
+    displayName: json['display_name'] == null
+        ? null
+        : json['display_name'] as String,
+    language: json.containsKey('language')
+        ? (json['language'] == null
+              ? const Patch.clear()
+              : Patch.set(json['language'] as String))
+        : null,
+    username: json['username'] == null ? null : json['username'] as String,
+  );
+
+  final String? displayName;
+  final Patch<String>? language;
+  final String? username;
+  Map<String, dynamic> toJson() => {
+    if (displayName != null) 'display_name': displayName!,
+    if (language != null)
+      'language': switch (language!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (username != null) 'username': username!,
   };
 }
 
@@ -4753,6 +5253,111 @@ class MountScan {
   };
 }
 
+class MyExport {
+  const MyExport({
+    required this.account,
+    required this.consentGrants,
+    required this.exportedAt,
+    required this.federatedIdentities,
+    required this.memberships,
+    required this.passkeys,
+    required this.personalAccessTokens,
+    required this.sessions,
+    required this.tokenGrants,
+  });
+
+  factory MyExport.fromJson(Map<String, dynamic> json) => MyExport(
+    account: (json['account'] as Map<String, dynamic>).map(
+      (key, item) => MapEntry(key, item as Object?),
+    ),
+    consentGrants: (json['consent_grants'] as List<dynamic>)
+        .map(
+          (item) => (item as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as Object?),
+          ),
+        )
+        .toList(),
+    exportedAt: json['exported_at'] as String,
+    federatedIdentities: (json['federated_identities'] as List<dynamic>)
+        .map(
+          (item) => (item as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as Object?),
+          ),
+        )
+        .toList(),
+    memberships: (json['memberships'] as List<dynamic>)
+        .map(
+          (item) => (item as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as Object?),
+          ),
+        )
+        .toList(),
+    passkeys: (json['passkeys'] as List<dynamic>)
+        .map(
+          (item) => (item as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as Object?),
+          ),
+        )
+        .toList(),
+    personalAccessTokens: (json['personal_access_tokens'] as List<dynamic>)
+        .map(
+          (item) => (item as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as Object?),
+          ),
+        )
+        .toList(),
+    sessions: (json['sessions'] as List<dynamic>)
+        .map(
+          (item) => (item as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as Object?),
+          ),
+        )
+        .toList(),
+    tokenGrants: (json['token_grants'] as List<dynamic>)
+        .map(
+          (item) => (item as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as Object?),
+          ),
+        )
+        .toList(),
+  );
+
+  final Map<String, Object?> account;
+  final List<Map<String, Object?>> consentGrants;
+  final String exportedAt;
+  final List<Map<String, Object?>> federatedIdentities;
+  final List<Map<String, Object?>> memberships;
+  final List<Map<String, Object?>> passkeys;
+  final List<Map<String, Object?>> personalAccessTokens;
+  final List<Map<String, Object?>> sessions;
+  final List<Map<String, Object?>> tokenGrants;
+  Map<String, dynamic> toJson() => {
+    'account': account.map((key, item) => MapEntry(key, item)),
+    'consent_grants': consentGrants
+        .map((item) => item.map((key, item) => MapEntry(key, item)))
+        .toList(),
+    'exported_at': exportedAt,
+    'federated_identities': federatedIdentities
+        .map((item) => item.map((key, item) => MapEntry(key, item)))
+        .toList(),
+    'memberships': memberships
+        .map((item) => item.map((key, item) => MapEntry(key, item)))
+        .toList(),
+    'passkeys': passkeys
+        .map((item) => item.map((key, item) => MapEntry(key, item)))
+        .toList(),
+    'personal_access_tokens': personalAccessTokens
+        .map((item) => item.map((key, item) => MapEntry(key, item)))
+        .toList(),
+    'sessions': sessions
+        .map((item) => item.map((key, item) => MapEntry(key, item)))
+        .toList(),
+    'token_grants': tokenGrants
+        .map((item) => item.map((key, item) => MapEntry(key, item)))
+        .toList(),
+  };
+}
+
 class MyHousehold {
   const MyHousehold({
     required this.current,
@@ -4802,6 +5407,172 @@ class MyHouseholds {
   );
 
   final List<MyHousehold> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
+  };
+}
+
+class MyPasskey {
+  const MyPasskey({
+    required this.createdAt,
+    required this.id,
+    required this.lastUsedAt,
+    required this.name,
+    required this.possiblyCloned,
+  });
+
+  factory MyPasskey.fromJson(Map<String, dynamic> json) => MyPasskey(
+    createdAt: json['created_at'] as String,
+    id: json['id'] as String,
+    lastUsedAt: json['last_used_at'] == null
+        ? null
+        : json['last_used_at'] as String,
+    name: json['name'] as String,
+    possiblyCloned: json['possibly_cloned'] as bool,
+  );
+
+  final String createdAt;
+  final String id;
+  final String? lastUsedAt;
+  final String name;
+  final bool possiblyCloned;
+  Map<String, dynamic> toJson() => {
+    'created_at': createdAt,
+    'id': id,
+    'last_used_at': lastUsedAt,
+    'name': name,
+    'possibly_cloned': possiblyCloned,
+  };
+}
+
+class MyPasskeys {
+  const MyPasskeys({required this.items});
+
+  factory MyPasskeys.fromJson(Map<String, dynamic> json) => MyPasskeys(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => MyPasskey.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<MyPasskey> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+class MySession {
+  const MySession({
+    required this.accountId,
+    required this.clientId,
+    required this.householdId,
+    required this.kind,
+    required this.language,
+    required this.role,
+    required this.scopes,
+  });
+
+  factory MySession.fromJson(Map<String, dynamic> json) => MySession(
+    accountId: json['account_id'] == null ? null : json['account_id'] as String,
+    clientId: json['client_id'] == null ? null : json['client_id'] as String,
+    householdId: json['household_id'] == null
+        ? null
+        : json['household_id'] as String,
+    kind: json['kind'] as String,
+    language: json['language'] == null ? null : json['language'] as String,
+    role: json['role'] == null ? null : json['role'] as String,
+    scopes: (json['scopes'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+  );
+
+  final String? accountId;
+  final String? clientId;
+  final String? householdId;
+  final String kind;
+  final String? language;
+  final String? role;
+  final List<String> scopes;
+  Map<String, dynamic> toJson() => {
+    'account_id': accountId,
+    'client_id': clientId,
+    'household_id': householdId,
+    'kind': kind,
+    'language': language,
+    'role': role,
+    'scopes': scopes.map((item) => item).toList(),
+  };
+}
+
+class MySignIn {
+  const MySignIn({
+    required this.client,
+    required this.clientId,
+    required this.createdAt,
+    required this.current,
+    required this.household,
+    required this.householdId,
+    required this.id,
+    required this.ip,
+    required this.lastUsedAt,
+    required this.type_,
+  });
+
+  factory MySignIn.fromJson(Map<String, dynamic> json) => MySignIn(
+    client: json['client'] as String,
+    clientId: json['client_id'] == null ? null : json['client_id'] as String,
+    createdAt: json['created_at'] as String,
+    current: json['current'] as bool,
+    household: json['household'] == null ? null : json['household'] as String,
+    householdId: json['household_id'] == null
+        ? null
+        : json['household_id'] as String,
+    id: json['id'] as String,
+    ip: json['ip'] == null ? null : json['ip'] as String,
+    lastUsedAt: json['last_used_at'] == null
+        ? null
+        : json['last_used_at'] as String,
+    type_: json['type'] as String,
+  );
+
+  final String client;
+  final String? clientId;
+  final String createdAt;
+  final bool current;
+  final String? household;
+  final String? householdId;
+  final String id;
+  final String? ip;
+  final String? lastUsedAt;
+  final String type_;
+  Map<String, dynamic> toJson() => {
+    'client': client,
+    'client_id': clientId,
+    'created_at': createdAt,
+    'current': current,
+    'household': household,
+    'household_id': householdId,
+    'id': id,
+    'ip': ip,
+    'last_used_at': lastUsedAt,
+    'type': type_,
+  };
+}
+
+class MySignIns {
+  const MySignIns({required this.items, required this.nextCursor});
+
+  factory MySignIns.fromJson(Map<String, dynamic> json) => MySignIns(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => MySignIn.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<MySignIn> items;
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
@@ -5124,6 +5895,172 @@ class ObjectDto {
     'type': type_,
     'updated_at': updatedAt,
     if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
+class PasskeyRegistration {
+  const PasskeyRegistration({required this.ceremony, required this.options});
+
+  factory PasskeyRegistration.fromJson(Map<String, dynamic> json) =>
+      PasskeyRegistration(
+        ceremony: json['ceremony'] as String,
+        options: (json['options'] as Map<String, dynamic>).map(
+          (key, item) => MapEntry(key, item as Object?),
+        ),
+      );
+
+  final String ceremony;
+  final Map<String, Object?> options;
+  Map<String, dynamic> toJson() => {
+    'ceremony': ceremony,
+    'options': options.map((key, item) => MapEntry(key, item)),
+  };
+}
+
+class PasskeyRegistrationFinish {
+  const PasskeyRegistrationFinish({
+    required this.ceremony,
+    required this.credential,
+    required this.name,
+  });
+
+  factory PasskeyRegistrationFinish.fromJson(Map<String, dynamic> json) =>
+      PasskeyRegistrationFinish(
+        ceremony: json['ceremony'] as String,
+        credential: (json['credential'] as Map<String, dynamic>).map(
+          (key, item) => MapEntry(key, item as Object?),
+        ),
+        name: json['name'] as String,
+      );
+
+  final String ceremony;
+  final Map<String, Object?> credential;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    'ceremony': ceremony,
+    'credential': credential.map((key, item) => MapEntry(key, item)),
+    'name': name,
+  };
+}
+
+class PasswordChange {
+  const PasswordChange({
+    required this.password,
+    required this.totpCode,
+    required this.totpSecret,
+  });
+
+  factory PasswordChange.fromJson(Map<String, dynamic> json) => PasswordChange(
+    password: json['password'] as String,
+    totpCode: json['totp_code'] as String,
+    totpSecret: json['totp_secret'] as String,
+  );
+
+  final String password;
+  final String totpCode;
+  final String totpSecret;
+  Map<String, dynamic> toJson() => {
+    'password': password,
+    'totp_code': totpCode,
+    'totp_secret': totpSecret,
+  };
+}
+
+class PersonalAccessToken {
+  const PersonalAccessToken({
+    required this.expiresAt,
+    required this.householdId,
+    required this.id,
+    required this.lastUsedAt,
+    required this.name,
+    required this.prefix,
+    required this.scopes,
+  });
+
+  factory PersonalAccessToken.fromJson(Map<String, dynamic> json) =>
+      PersonalAccessToken(
+        expiresAt: json['expires_at'] as String,
+        householdId: json['household_id'] as String,
+        id: json['id'] as String,
+        lastUsedAt: json['last_used_at'] == null
+            ? null
+            : json['last_used_at'] as String,
+        name: json['name'] as String,
+        prefix: json['prefix'] as String,
+        scopes: (json['scopes'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final String expiresAt;
+  final String householdId;
+  final String id;
+  final String? lastUsedAt;
+  final String name;
+  final String prefix;
+  final List<String> scopes;
+  Map<String, dynamic> toJson() => {
+    'expires_at': expiresAt,
+    'household_id': householdId,
+    'id': id,
+    'last_used_at': lastUsedAt,
+    'name': name,
+    'prefix': prefix,
+    'scopes': scopes.map((item) => item).toList(),
+  };
+}
+
+class PersonalAccessTokenRequest {
+  const PersonalAccessTokenRequest({
+    this.expiresInDays,
+    required this.name,
+    this.scopes,
+  });
+
+  factory PersonalAccessTokenRequest.fromJson(Map<String, dynamic> json) =>
+      PersonalAccessTokenRequest(
+        expiresInDays: json['expires_in_days'] == null
+            ? null
+            : json['expires_in_days'] as int,
+        name: json['name'] as String,
+        scopes: json['scopes'] == null
+            ? null
+            : (json['scopes'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+      );
+
+  final int? expiresInDays;
+  final String name;
+  final List<String>? scopes;
+  Map<String, dynamic> toJson() => {
+    if (expiresInDays != null) 'expires_in_days': expiresInDays!,
+    'name': name,
+    if (scopes != null) 'scopes': scopes!.map((item) => item).toList(),
+  };
+}
+
+class PersonalAccessTokens {
+  const PersonalAccessTokens({required this.items, required this.nextCursor});
+
+  factory PersonalAccessTokens.fromJson(Map<String, dynamic> json) =>
+      PersonalAccessTokens(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) =>
+                  PersonalAccessToken.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<PersonalAccessToken> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
   };
 }
 
@@ -6516,6 +7453,21 @@ class RecoveryCodeStatus {
 
   final bool unused;
   Map<String, dynamic> toJson() => {'unused': unused};
+}
+
+class RecoveryCodes {
+  const RecoveryCodes({required this.codes});
+
+  factory RecoveryCodes.fromJson(Map<String, dynamic> json) => RecoveryCodes(
+    codes: (json['codes'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+  );
+
+  final List<String> codes;
+  Map<String, dynamic> toJson() => {
+    'codes': codes.map((item) => item).toList(),
+  };
 }
 
 class RecoveryEntry {
