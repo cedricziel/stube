@@ -3,8 +3,11 @@
  * Hand-typed from the specs until the generated client covers `/api/files/v1`.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
+import type { paths } from "@stube/sdk/openapi";
 import type { Share } from "@stube/ui";
 import { send } from "@stube/upload";
+import type { SortKey } from "./format.ts";
 
 export { allowed } from "@stube/ui";
 export type { Share };
@@ -141,6 +144,40 @@ export function listPage(
   signal: AbortSignal,
 ): Promise<Page<FileNode>> {
   return readPage(api, childrenOf(folder, sort, descending), cursor, signal);
+}
+
+/** A child and the one before it, null for the first; undefined when that is not known. */
+export interface PlacedNode extends FileNode {
+  readonly previous?: string | null;
+}
+
+/** The most ids one request to place children takes. */
+export const MAX_PLACED = 100;
+
+/** Those of `ids` that are in the folder, each with the child it stands after. */
+export async function placeChildren(
+  api: ApiAccess,
+  folder: string,
+  ids: readonly string[],
+  { sort, descending }: { readonly sort: SortKey; readonly descending: boolean },
+  signal: AbortSignal,
+): Promise<readonly PlacedNode[]> {
+  const { data } = await createApiClient<paths>(api).GET(
+    "/api/files/v1/folders/{id}/children/placed",
+    {
+      params: {
+        path: { id: pathId(folder) },
+        query: {
+          ids: ids.map(pathId).join(","),
+          sort,
+          order: descending ? "desc" : "asc",
+        },
+      },
+      signal,
+    },
+  );
+  // The document names no values for `kind` and `origin`, and leaves out what can be null.
+  return data.items as readonly PlacedNode[];
 }
 
 /**

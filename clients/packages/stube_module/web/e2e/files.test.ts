@@ -41,6 +41,12 @@ const node = (nodeId: string, name: string, extra: Record<string, unknown> = {})
 });
 
 const created: ReturnType<typeof node>[] = [];
+const inHome = () => [
+  node(REPORTS, "Reports"),
+  node(REPORT, "Quarterly report.pdf"),
+  node(REMOVED, "Removed.txt", { media_type: "text/plain" }),
+  ...created,
+];
 /** The size of each chunk the server received of the current upload. */
 const uploaded: number[] = [];
 let lastChunk = "";
@@ -52,15 +58,21 @@ const api: Api = ({ method, path, body, headers }) => {
     return { body: { items: [{ id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" }] } };
   if (pathname === `/api/files/v1/nodes/${local(HOME)}`) return { body: node(HOME, "Home") };
   if (pathname.endsWith("/path")) return { body: { items: [] } };
+  if (pathname === `/api/files/v1/folders/${local(HOME)}/children/placed`) {
+    const ids = new URL(path, "http://stube.test").searchParams.get("ids")?.split(",");
+    const children = inHome();
+    return {
+      body: {
+        items: children.flatMap((child, i) =>
+          ids?.includes(local(child.id)) ? [{ ...child, previous: children[i - 1]?.id ?? null }] : [],
+        ),
+      },
+    };
+  }
   if (pathname === `/api/files/v1/folders/${local(HOME)}/children`)
     return {
       body: {
-        items: [
-          node(REPORTS, "Reports"),
-          node(REPORT, "Quarterly report.pdf"),
-          node(REMOVED, "Removed.txt", { media_type: "text/plain" }),
-          ...created,
-        ],
+        items: inHome(),
         next_cursor: null,
         state: "s1",
       },
