@@ -37,7 +37,7 @@ async fn inventory() -> (TestDb, RecordStore, Principal, Uuid) {
 }
 
 async fn hidden(records: &RecordStore, actor: &Principal, id: Uuid) {
-    assert!(records.list(actor).await.unwrap().is_empty());
+    assert_eq!(records.list(actor).await.unwrap(), []);
     for candidate in [id, Uuid::now_v7()] {
         let error = records.open(actor, candidate).await.unwrap_err();
         assert_eq!(error.status(), 404);
