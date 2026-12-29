@@ -86,9 +86,11 @@ export const en = {
     windowsOf: (app: string) => `${app} windows`,
     searchWith: (keys: string) => `Search, ${keys}`,
     tasks: "Running tasks",
+    tasksShort: "Tasks",
     tasksRunning: (count: number) => `Tasks, ${String(count)} running`,
   },
   account: {
+    short: "Account",
     menu: (person: string) => `Account: ${person}`,
     current: (household: string) => `${household} (current)`,
     switchTo: (household: string) => `Switch to ${household}`,

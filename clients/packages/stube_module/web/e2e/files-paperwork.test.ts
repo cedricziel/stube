@@ -33,6 +33,10 @@ const api: Api = ({ method, path, body }) => {
     return { body: { items: [{ id: "sp_home", kind: "home", name: null, root: id(1), state: "s1" }] } };
   if (pathname === PAPERWORK) {
     if (method === "PUT") values = JSON.parse(body);
+    if (method === "DELETE") {
+      values = null;
+      return { status: 204, body: "" };
+    }
     return { body: { paperwork: values, etag: '"1"', can_edit: true } };
   }
   if (at === "GET /api/v1/activity") return { body: { orderedItems: [] } };
@@ -123,6 +127,14 @@ describe("Add paperwork in the real Files bundle in the host page", () => {
     expect(sent.slice(-1).map((r) => JSON.parse(r.body) as unknown)).toEqual([
       { supplier: "Stadtwerke", document_date: "2026-11-03", amount_minor: 8420, currency: "EUR" },
     ]);
+
+    await paperwork.getByRole("button", { name: "Edit" }).tap();
+    await paperwork.getByRole("button", { name: "Remove from paperwork" }).tap();
+    await paperwork.getByRole("button", { name: "Undo" }).tap();
+    await paperwork.getByText("€84.20").waitFor();
+    // The bundle runs in a shadow root, so the button itself is asked.
+    const edit = paperwork.getByRole("button", { name: "Edit" });
+    await expect.poll(() => edit.evaluate((el) => el.matches(":focus"))).toBe(true);
     expect(host.errors).toEqual([]);
   });
 });

@@ -15,9 +15,12 @@
     windows: Windows;
     /** Opens the launcher as a full page. */
     onhome: () => void;
-    /** After the switcher: tray and account menu. */
-    end?: Snippet;
+    /** After the switcher: tray and account menu, named under their icons. */
+    end?: Snippet<[boolean]>;
   } = $props();
+
+  // Home, unless a window is in front.
+  const front = $derived(windows.focusedEntry() !== undefined);
 
   // Most recently used first, one entry per window (design D15). Windows of one app are
   // numbered in the order they opened, so their entries can be told apart.
@@ -60,6 +63,8 @@
       icon="household"
       face={mark}
       size="lg"
+      caption={t.common.launcher}
+      aria-current={front ? undefined : "true"}
       aria-haspopup="dialog"
       onclick={onhome}
     />
@@ -68,6 +73,7 @@
       label={t.common.search}
       icon="search"
       size="lg"
+      caption={t.common.search}
       aria-haspopup="dialog"
       onclick={onhome}
     />
@@ -77,11 +83,13 @@
           label={t.dock.openApps}
           icon="menu"
           size="lg"
+          caption={t.common.apps}
+          current={front}
           items={open}
         />
       </span>
     {/if}
-    {@render end?.()}
+    {@render end?.(true)}
   </Toolbar>
 </nav>
 
@@ -91,11 +99,20 @@
     display: flex;
     justify-content: center;
     box-sizing: border-box;
-    padding: var(--space-1) var(--space-2);
+    padding: var(--space-1);
     padding-block-end: max(var(--space-1), env(safe-area-inset-bottom));
     border-block-start: 1px solid var(--edge);
     background: var(--surface-sunken);
     z-index: var(--layer-dock);
+  }
+
+  /* Spread out, so that the names keep apart. Where they do not fit one row, such as at 320 px
+     while a task runs, the bar takes a second. */
+  .bottom-bar :global([role="toolbar"]) {
+    flex: 1;
+    flex-wrap: wrap;
+    justify-content: space-around;
+    column-gap: 0;
   }
 
   /* Touch targets (design D14); `lg` controls are already `--touch-target` tall. */

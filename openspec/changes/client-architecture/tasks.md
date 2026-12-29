@@ -206,6 +206,7 @@ Requires: client-architecture group 18 ("End-to-end harness and fixture modules"
 
 - [x] 26.1 Breakpoint switching, fullscreen presentation, bottom bar with launcher, switcher, tray and account menu, history-based back, no desktop save, transitions both ways, 44 px targets; prove with failing tests `compact.test.ts::only_one_app_visible`, `back_returns_to_previous_screen`, `does_not_save_desktop`, `growing_viewport_turns_apps_into_windows_without_remount`.
 - [ ] 26.2 Prove compact mode in real browsers with e2e `e2e/compact.spec.ts::phone_390x844_flow`. Blocked on group 18 (the Playwright harness).
+- [x] 26.3 Names under the bottom-bar icons and a mark on what is in front; prove with `test/browser/german.test.ts` (`names_every_control_of_the_phone_bar_in_%s`, `marks_what_is_in_front_on_the_phone_bar`).
 
 ## 27. `@stube/ui`: controls and feedback
 
@@ -344,7 +345,7 @@ Requires: client-architecture group 5 ("Typed API client")
 
 Each task replaces hand-written response types and literal-path calls of one app with `createApiClient<paths>`, one PR per task. The existing tests of the app stay green unchanged. `ctx.api.fetch` stays for bytes, uploads and `/bff/*`.
 
-- [ ] 43.1 Shell (notifications, objects, households, desktop state, manifest, backup notice, launcher).
+- [x] 43.1 Shell (notifications, objects, households, desktop state, manifest, backup notice, launcher, opening a share link). Saving from a share link follows with 43.6, whose operations it uses.
 - [x] 43.2 Music.
 - [x] 43.3 Photos, apart from uploads and the library import, which use Files (43.6).
 - [x] 43.4 Describe the success answers and request bodies that `server/openapi.json` leaves out (identity, storage, desktop state and manifest); prove with a failing test that every core operation answers a 2xx in the document.

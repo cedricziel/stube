@@ -37,7 +37,7 @@
     /** Before the apps: the launcher button. */
     start?: Snippet;
     /** After the apps: tray, mini-player host and account menu. */
-    end?: Snippet;
+    end?: Snippet<[boolean]>;
   } = $props();
 
   const id = $props.id();
@@ -153,7 +153,7 @@
           <kbd>{shortcut}</kbd>
         </button>
       {/if}
-      {@render end?.()}
+      {@render end?.(false)}
       <Clock {locale} />
     </Toolbar>
   </div>

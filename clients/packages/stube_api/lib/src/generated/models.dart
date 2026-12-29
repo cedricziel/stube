@@ -2395,6 +2395,7 @@ class ClearCompletedTasks {
 class ClientSurface {
   const ClientSurface({
     this.apps,
+    this.dynamicApps,
     this.nav,
     required this.openWith,
     required this.routes,
@@ -2407,6 +2408,9 @@ class ClientSurface {
         : (json['apps'] as List<dynamic>)
               .map((item) => AppEntry.fromJson(item as Map<String, dynamic>))
               .toList(),
+    dynamicApps: json['dynamic_apps'] == null
+        ? null
+        : json['dynamic_apps'] as bool,
     nav: json['nav'] == null
         ? null
         : NavEntry.fromJson(json['nav'] as Map<String, dynamic>),
@@ -2422,12 +2426,14 @@ class ClientSurface {
   );
 
   final List<AppEntry>? apps;
+  final bool? dynamicApps;
   final NavEntry? nav;
   final List<MimeRoute> openWith;
   final List<String> routes;
   final List<MimeRoute> shareTargets;
   Map<String, dynamic> toJson() => {
     if (apps != null) 'apps': apps!.map((item) => item.toJson()).toList(),
+    if (dynamicApps != null) 'dynamic_apps': dynamicApps!,
     if (nav != null) 'nav': nav!.toJson(),
     'open_with': openWith.map((item) => item.toJson()).toList(),
     'routes': routes.map((item) => item).toList(),

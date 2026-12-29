@@ -77,10 +77,12 @@ export const de: Texts = {
     windowsOf: (app) => `Fenster von ${app}`,
     searchWith: (keys) => `Suchen, ${keys}`,
     tasks: "Laufende Aufgaben",
+    tasksShort: "Aufgaben",
     tasksRunning: (count) =>
       `Aufgaben, ${String(count)} ${count === 1 ? "läuft" : "laufen"}`,
   },
   account: {
+    short: "Konto",
     menu: (person) => `Konto: ${person}`,
     current: (household) => `${household} (aktuell)`,
     switchTo: (household) => `Zu ${household} wechseln`,

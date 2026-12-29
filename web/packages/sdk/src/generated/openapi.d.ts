@@ -3966,6 +3966,11 @@ export interface components {
         ClientSurface: {
             /** @description Further apps of the module, each with an icon of its own. */
             apps?: components["schemas"]["AppEntry"][];
+            /**
+             * @description Whether this module offers session-specific launcher entries through its
+             *     authenticated apps endpoint. The manifest contains no private entries.
+             */
+            dynamic_apps?: boolean;
             nav?: components["schemas"]["NavEntry"] | null;
             /** @description Routes that open content of a MIME type. */
             open_with: components["schemas"]["MimeRoute"][];

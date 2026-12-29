@@ -21,6 +21,17 @@ describe("IconButton", () => {
     expect(onclick).toHaveBeenCalledOnce();
   });
 
+  it("shows_a_caption_under_the_icon_and_keeps_its_name", () => {
+    render(IconButton, {
+      label: "Open apps",
+      icon: "menu",
+      caption: "Apps",
+    });
+    const button = screen.getByRole("button", { name: "Open apps" });
+
+    expect(button.querySelector(".caption")?.textContent).toBe("Apps");
+  });
+
   it("axe_clean", async () => {
     const { container } = render(IconButton, { label: "Menu", icon: "menu" });
     expect(await axeViolations(container)).toEqual([]);

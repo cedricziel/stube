@@ -20,6 +20,7 @@ About 490 lines. Requires: household-paperwork group 1 ("Photograph a letter and
 - [x] 2.2 REST and MCP from that service, and the values in listings; prove through the real server with a new `server/crates/stube/tests/paperwork.rs`: `paperwork_rest_mcp_parity`, `a_viewer_reads_and_cannot_change`, `another_member_gets_not_found`, `a_guest_with_the_file_is_a_viewer`, `a_share_link_gets_no_values`, `an_assistant_asks_before_it_changes_the_values` and `the_log_and_events_hold_no_value`. Run `make api-client`.
 - [x] 2.3 Search finds the values; prove with `supplier_date_and_amount_find_the_file`, `a_corrected_supplier_replaces_the_old_one`, `a_bill_with_the_longest_text_is_still_found`, `ending_the_share_ends_the_match` and `the_document_version_stays`.
 - [x] 2.4 The form in **Add paperwork** and in Details, on the web and in Hub; prove with `web/test/paperwork-form.test.ts` `an_amount_is_read_as_people_write_it`, `a_viewer_sees_no_edit`, `someone_else_changed_it_first`, an axe check, and the compact Files host test `values_are_corrected_on_a_phone`. Update the guide.
+- [x] 2.5 **Undo** after **Remove from paperwork**, and **Try again** when a letter was saved without its values or its mark; prove with `web/test/paperwork-form.test.ts` `undo_brings_the_values_back` and `undo_overwrites_nobody`, and `web/test/add-paperwork.test.ts` `a_letter_that_was_not_marked_says_so_and_can_be_tried_again` and `trying_again_overwrites_nobody`.
 
 ## 3. See all paperwork, and take the list out
 

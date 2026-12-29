@@ -14,6 +14,8 @@
     icon,
     face,
     caret = false,
+    caption,
+    current = false,
   }: {
     label: string;
     items: readonly MenuItem[];
@@ -25,6 +27,10 @@
     face?: Snippet | undefined;
     /** Marks a button that carries a name, not a command, as one that opens a menu. */
     caret?: boolean;
+    /** A short name under the icon; `label` must contain it. */
+    caption?: string | undefined;
+    /** Marks an icon-only button as standing for what is in front. */
+    current?: boolean;
   } = $props();
 
   const id = $props.id();
@@ -52,7 +58,14 @@
     },
   }}
   {#if icon}
-    <IconButton {...attributes} {label} {icon} {face} />
+    <IconButton
+      {...attributes}
+      {label}
+      {icon}
+      {face}
+      {caption}
+      aria-current={current ? "true" : undefined}
+    />
   {:else}
     <Button {...attributes} {variant}>
       {label}{#if caret}<Icon name="chevron-down" size="sm" />{/if}

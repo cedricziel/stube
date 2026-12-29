@@ -27,6 +27,10 @@ pub struct ClientSurface {
     /// Further apps of the module, each with an icon of its own.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub apps: Vec<AppEntry>,
+    /// Whether this module offers session-specific launcher entries through its
+    /// authenticated apps endpoint. The manifest contains no private entries.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dynamic_apps: bool,
 }
 
 /// An app a module offers beside its own navigation entry (notes-app design D1). Clients
@@ -195,6 +199,15 @@ impl ClientSurface {
     #[must_use]
     pub fn share_target(mut self, mime: &'static str, route: &'static str) -> Self {
         self.share_targets.push(MimeRoute { mime, route });
+        self
+    }
+
+    /// Advertises authenticated discovery at `GET /api/<module>/v1/apps`.
+    /// Clients must check the module's read scope before fetching entries
+    /// and resolve each app again on launch in the current household.
+    #[must_use]
+    pub const fn dynamic_apps(mut self) -> Self {
+        self.dynamic_apps = true;
         self
     }
 
@@ -463,6 +476,7 @@ mod tests {
     fn a_surface_without_apps_is_published_as_before() {
         let json = |surface: ClientSurface| serde_json::to_value(surface).unwrap();
         assert_eq!(json(ClientSurface::new()).get("apps"), None);
+        assert_eq!(json(ClientSurface::new()).get("dynamic_apps"), None);
         assert_eq!(
             json(with(notes()))["apps"],
             serde_json::json!([{

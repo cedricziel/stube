@@ -34,6 +34,10 @@ async function details(start: { paperwork?: Paperwork | null; can_edit?: boolean
     writes: [] as { method: string; etag: string | null; body: unknown }[],
     /** Runs once before the next write is answered. */
     before: undefined as (() => Response | undefined) | undefined,
+    /** Holds back the answer to the next read. */
+    hold: undefined as Promise<void> | undefined,
+    /** Whether reads fail. */
+    down: false,
     /** Loses the answer to the next write that is done. */
     lose: false,
   };
@@ -41,25 +45,31 @@ async function details(start: { paperwork?: Paperwork | null; can_edit?: boolean
     Response.json({ paperwork: server.paperwork, etag: `"${String(server.version)}"`, can_edit: server.can_edit });
   const ctx = filesContext({ api: { ...SPACES, ...folder(node(HOME, ""), [file]) } });
   const fetch = ctx.api.fetch.bind(ctx.api);
-  ctx.api.fetch = (url, init) => {
+  ctx.api.fetch = async (url, init) => {
     if (url !== path) return fetch(url, init);
     const method = init?.method ?? "GET";
-    if (method === "GET") return Promise.resolve(answer());
+    if (method === "GET") {
+      const { hold } = server;
+      server.hold = undefined;
+      await hold;
+      init?.signal?.throwIfAborted();
+      return server.down ? problem(503, "urn:stube:problem:unavailable") : answer();
+    }
     const etag = new Headers(init?.headers).get("if-match");
     const body = init?.body ? (JSON.parse(init.body as string) as Paperwork) : null;
     server.writes.push({ method, etag, body });
     const refused = server.before?.();
     server.before = undefined;
-    if (refused) return Promise.resolve(refused);
+    if (refused) return refused;
     if (method === "PUT" && etag !== `"${String(server.version)}"`)
-      return Promise.resolve(problem(412, "urn:stube:problem:precondition-failed"));
+      return problem(412, "urn:stube:problem:precondition-failed");
     server.paperwork = body;
     server.version++;
     if (server.lose) {
       server.lose = false;
-      return Promise.reject(new TypeError("Connection lost"));
+      throw new TypeError("Connection lost");
     }
-    return Promise.resolve(method === "PUT" ? answer() : new Response(null, { status: 204 }));
+    return method === "PUT" ? answer() : new Response(null, { status: 204 });
   };
   const el = document.createElement("div");
   document.body.append(el);
@@ -273,4 +283,116 @@ it("access that ended meanwhile is said and saves nothing", async () => {
   const alert = await within(await section()).findByRole("alert");
   expect(alert.textContent).toBe("You can no longer change this file. Nothing was saved.");
   expect(server.paperwork).toEqual(BILL);
+});
+
+describe("removing can be undone", () => {
+  async function removed(start: Paperwork = BILL) {
+    const server = await details({ paperwork: start });
+    await click("Edit");
+    await click("Remove from paperwork");
+    await waitFor(async () => {
+      expect(await text()).toContain("Removed. The file is still here.");
+    });
+    expect(server.paperwork).toBeNull();
+    return server;
+  }
+
+  it("undo_brings_the_values_back", async () => {
+    const server = await removed();
+    expect(await axeViolations(await section())).toEqual([]);
+    await click("Undo");
+    await waitFor(async () => {
+      expect(await text()).toContain("Undone.");
+    });
+    expect(server.paperwork).toEqual(BILL);
+    expect(await text()).toContain("€84.20");
+    expect(within(await section()).queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(document.activeElement).toBe(within(await section()).getByRole("button", { name: "Edit" }));
+  });
+
+  it("closing_the_details_at_once_removes_them_all_the_same", async () => {
+    const server = await details({ paperwork: BILL });
+    await click("Edit");
+    let go = (): void => undefined;
+    server.hold = new Promise((resolve) => {
+      go = resolve;
+    });
+    await click("Remove from paperwork");
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("complementary", { name: "Details" })).toBeNull();
+    });
+    go();
+    await waitFor(() => {
+      expect(server.paperwork).toBeNull();
+    });
+  });
+
+  it("removed_values_are_gone_from_the_page_when_reading_again_fails", async () => {
+    const server = await details({ paperwork: BILL });
+    await click("Edit");
+    server.before = () => {
+      server.down = true;
+      return undefined;
+    };
+    await click("Remove from paperwork");
+    await waitFor(async () => {
+      expect(await text()).toContain("Removed. The file is still here.");
+    });
+    expect(await text()).not.toContain("Stadtwerke");
+    server.down = false;
+    await click("Undo");
+    await waitFor(async () => {
+      expect(await text()).toContain("Undone.");
+    });
+    expect(server.paperwork).toEqual(BILL);
+  });
+
+  it("brings back the values that were removed, not older ones on the screen", async () => {
+    const server = await details({ paperwork: BILL });
+    await click("Edit");
+    server.paperwork = { ...BILL, supplier: "Waterworks" };
+    server.version++;
+    await click("Remove from paperwork");
+    await click("Undo");
+    await waitFor(() => {
+      expect(server.paperwork).toEqual({ ...BILL, supplier: "Waterworks" });
+    });
+  });
+
+  it("a rename in between does not get in the way", async () => {
+    const server = await removed();
+    server.version++;
+    await click("Undo");
+    await waitFor(() => {
+      expect(server.paperwork).toEqual(BILL);
+    });
+  });
+
+  it("undo_overwrites_nobody", async () => {
+    const server = await removed();
+    const theirs = { ...BILL, supplier: "Waterworks" };
+    server.paperwork = theirs;
+    server.version++;
+    await click("Undo");
+    await waitFor(async () => {
+      expect(await text()).toContain("Someone else added values meanwhile. They were kept.");
+    });
+    expect(server.paperwork).toEqual(theirs);
+    expect(await text()).toContain("Waterworks");
+    expect(within(await section()).queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("can be tried again when it fails", async () => {
+    const server = await removed();
+    server.before = () => problem(503, "urn:stube:problem:unavailable");
+    await click("Undo");
+    await waitFor(async () => {
+      expect(await text()).toContain("Could not confirm that it was saved. Try again.");
+    });
+    await click("Undo");
+    await waitFor(() => {
+      expect(server.paperwork).toEqual(BILL);
+    });
+  });
 });
