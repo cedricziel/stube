@@ -32,6 +32,7 @@ pub mod pattern;
 pub mod principal;
 pub mod problem;
 pub mod purge;
+pub mod records;
 mod registry;
 pub mod route;
 pub mod scope;

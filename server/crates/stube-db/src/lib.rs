@@ -11,6 +11,7 @@ pub mod invariants;
 pub mod master_key;
 pub mod migrate;
 mod pool;
+pub mod records;
 pub mod restores;
 pub mod sealer;
 pub mod settings;
@@ -44,7 +45,7 @@ pub(crate) const CORE_DB_0010: Migration = Migration {
     sql: include_str!("../migrations/0010_backup_recorder.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 10] = [
+static CORE_DB_MIGRATIONS: [Migration; 11] = [
     CORE_DB_0001,
     Migration {
         version: 2,
@@ -87,6 +88,11 @@ static CORE_DB_MIGRATIONS: [Migration; 10] = [
         sql: include_str!("../migrations/0009_backup_status.sql"),
     },
     CORE_DB_0010,
+    Migration {
+        version: 11,
+        name: "records",
+        sql: include_str!("../migrations/0011_records.sql"),
+    },
 ];
 
 /// The migrations of this crate, applied first at startup.

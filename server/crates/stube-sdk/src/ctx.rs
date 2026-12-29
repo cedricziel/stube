@@ -456,6 +456,14 @@ impl ModuleCtx {
         self.service::<dyn Notify>(Capability::Notify)
     }
 
+    /// Structured collections bound to this module.
+    ///
+    /// # Errors
+    /// Returns [`CapabilityError::NotDeclared`] unless the manifest declares `records`.
+    pub fn records(&self) -> Result<&dyn crate::records::Records, CapabilityError> {
+        self.service(Capability::Records)
+    }
+
     /// The module's scratch directory (music design D16).
     ///
     /// # Errors
@@ -1214,6 +1222,17 @@ mod tests {
             .notify(Arc::new(Sends))
             .build()
             .unwrap()
+    }
+
+    #[test]
+    fn missing_capability_gets_no_handle() {
+        assert!(matches!(
+            notify_ctx(&[]).records(),
+            Err(CapabilityError::NotDeclared {
+                capability: "records",
+                ..
+            })
+        ));
     }
 
     #[test]

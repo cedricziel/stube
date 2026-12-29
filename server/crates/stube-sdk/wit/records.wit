@@ -1,0 +1,14 @@
+package stube:core@1.36.0;
+
+// The host binds actor, module, household and replay ticket at dispatch.
+interface records {
+  enum role { owner, editor, reader }
+  record metadata { id: string, title: string, revision: s64, access: role }
+  record problem { status: u16, type-uri: string }
+  resource collection {
+    describe: func() -> result<metadata, problem>;
+  }
+  create: func(title: string) -> result<collection, problem>;
+  open: func(id: string) -> result<collection, problem>;
+  discover: func() -> result<list<metadata>, problem>;
+}

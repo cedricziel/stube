@@ -10,7 +10,7 @@ use crate::problem::Problem;
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
 /// the first release; changes before that release do not bump it.
-pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 35, 0);
+pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 36, 0);
 
 /// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
 /// capability fails, and declaring one the server does not provide aborts startup.
@@ -19,6 +19,8 @@ pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 35,
 pub enum Capability {
     /// The module's own database schema.
     Db,
+    /// Module-bound structured collections.
+    Records,
     /// Blob storage.
     Blobs,
     /// The search index.
@@ -52,6 +54,7 @@ impl Capability {
     /// One of each known capability, for hosts that register providers.
     pub const KNOWN: &'static [Self] = &[
         Self::Db,
+        Self::Records,
         Self::Blobs,
         Self::Search,
         Self::Activity,
@@ -72,6 +75,7 @@ impl Capability {
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Db => "db",
+            Self::Records => "records",
             Self::Blobs => "blobs",
             Self::Search => "search",
             Self::Activity => "activity",
