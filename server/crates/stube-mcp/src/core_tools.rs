@@ -9,6 +9,9 @@ pub const BACKUP_STATUS: &str = "backup_status";
 /// The tool that reports the caller's session.
 pub const WHOAMI: &str = "whoami";
 
+/// The tool that changes the language the caller reads Stube in.
+pub const SET_LANGUAGE: &str = "set_language";
+
 /// The tool that lists the caller's households.
 pub const LIST_HOUSEHOLDS: &str = "list_households";
 
@@ -123,7 +126,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         ToolSpec::builder(
             WHOAMI,
             "Who am I",
-            "Reports the signed-in account, household, role, client and scopes.",
+            "Reports the signed-in account, household, role, client, scopes and chosen language.",
         )
         .input_schema(no_arguments())
         .output_schema(serde_json::json!({
@@ -135,9 +138,10 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
                 "client_id": {"type": ["string", "null"]},
                 "scopes": {"type": "array", "items": {"type": "string"}},
                 "kind": {"type": "string"},
+                "language": {"type": ["string", "null"]},
             },
             "required": [
-                "account_id", "household_id", "role", "client_id", "scopes", "kind"
+                "account_id", "household_id", "role", "client_id", "scopes", "kind", "language"
             ],
             "additionalProperties": false,
         }))
@@ -189,6 +193,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST", "/objects/resolve")
         .build()?,
+        language_tool()?,
         members_tool(annotations)?,
         backup_tool(annotations)?,
         shares_tool(annotations)?,
@@ -201,6 +206,27 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         activity_tool(annotations)?,
         notifications_tool(annotations)?,
     ])
+}
+
+fn language_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    // A string rather than an enum: the server names the languages it has when it refuses one.
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"language": {"type": ["string", "null"]}},
+        "required": ["language"],
+        "additionalProperties": false,
+    });
+    ToolSpec::builder(
+        SET_LANGUAGE,
+        "Change my language",
+        "Changes the language you read Stube in, on all your devices: en, de (German with \"du\"), de-x-formal (German with \"Sie\"), or null to follow each device.",
+    )
+    .input_schema(schema.clone())
+    .output_schema(schema)
+    .annotations(ToolAnnotations::new(false, false, true, false))
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("PATCH", "/me")
+    .build()
 }
 
 fn members_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {

@@ -92,6 +92,64 @@ async fn self_promotion_is_validation_error() {
     assert_eq!(empty.headers["etag"].to_str().unwrap(), current);
 }
 
+async fn set_language(
+    api: &common::api::Api,
+    me: &Principal,
+    language: serde_json::Value,
+    etag: &str,
+) -> common::api::Response {
+    let body = json!({ "language": language });
+    let headers = [("if-match", etag)];
+    api.send(me, Method::PATCH, "/me", Some(body), &headers)
+        .await
+}
+
+#[tokio::test]
+async fn unknown_language_is_refused() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let alice = f.account("alice").await;
+    let me = f.principal(alice, None, &["core:read", "core:write"]);
+    let tag = api.get(&me, "/me").await.headers["etag"].clone();
+    let set = set_language(&api, &me, json!("de"), tag.to_str().unwrap()).await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.text);
+    let tag = set.headers["etag"].to_str().unwrap();
+
+    for unknown in [json!("xx"), json!("DE"), json!(""), json!(7)] {
+        let refused = set_language(&api, &me, unknown.clone(), tag).await;
+
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{unknown}");
+        assert_eq!(refused.problem(), "urn:stube:problem:validation");
+        assert_eq!(refused.body["errors"][0]["pointer"], "/language");
+    }
+    assert_eq!(api.get(&me, "/me").await.body["language"], "de");
+    assert_eq!(api.get(&me, "/me/session").await.body["language"], "de");
+    let export = api.get(&me, "/me/export").await;
+    assert_eq!(export.body["account"]["language"], "de");
+}
+
+#[tokio::test]
+async fn stale_language_change_is_refused() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let alice = f.account("alice").await;
+    let me = f.principal(alice, None, &["core:read", "core:write"]);
+    let tag = api.get(&me, "/me").await.headers["etag"].clone();
+    let old = tag.to_str().unwrap();
+    let set = set_language(&api, &me, json!("de-x-formal"), old).await;
+    assert_eq!(set.body["language"], "de-x-formal", "{}", set.text);
+
+    let stale = set_language(&api, &me, json!("en"), old).await;
+
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    let now = api.get(&me, "/me").await;
+    assert_eq!(now.body["language"], "de-x-formal");
+    let tag = now.headers["etag"].to_str().unwrap();
+    let device = set_language(&api, &me, json!(null), tag).await;
+    assert_eq!(device.status, StatusCode::OK, "{}", device.text);
+    assert_eq!(device.body["language"], json!(null));
+}
+
 #[tokio::test]
 async fn export_contains_no_secrets() {
     let f = Fixture::new().await;
@@ -165,6 +223,7 @@ async fn session_matches_principal() {
             "client_id": "stube-app",
             "scopes": ["core:read", "files:read", "openid"],
             "kind": "user",
+            "language": null,
         })
     );
 

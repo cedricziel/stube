@@ -7,12 +7,51 @@ use stube_db::{
     testing::TestDb,
 };
 use stube_sdk::{
-    AccountId, Capability, HouseholdId, Module, ModuleCtx, Principal, PrincipalKind, SharedMetrics,
+    AccountId, BoxFuture, Capability, HouseholdId, HouseholdTx, Module, ModuleCtx, Principal,
+    PrincipalKind, SharedMetrics,
     authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite},
     ctx::{ModuleCtxBuilder, ModuleMetrics},
+    jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest},
     principal::{Jti, Role, Scopes},
 };
 use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer, NoSearch};
+
+/// Takes every job and runs none.
+struct NoJobs;
+
+impl Jobs for NoJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: EnqueueRequest,
+    ) -> BoxFuture<'a, Result<JobId, JobError>> {
+        Box::pin(async { Ok(JobId::new()) })
+    }
+
+    fn cancel<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: JobId,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn upsert_schedule<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: ScheduleRequest,
+    ) -> BoxFuture<'a, Result<ScheduleId, JobError>> {
+        Box::pin(async { Ok(ScheduleId::new()) })
+    }
+
+    fn delete_schedule<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
 
 async fn setup() -> (TestDb, ModuleCtx) {
     let db = TestDb::new().await.unwrap();
@@ -58,7 +97,7 @@ fn context(db: &TestDb) -> ModuleCtx {
         )),
     )
     .service::<()>(Capability::Mcp, Arc::new(()))
-    .service::<()>(Capability::Jobs, Arc::new(()))
+    .service::<dyn Jobs>(Capability::Jobs, Arc::new(NoJobs))
     .service::<()>(Capability::Events, Arc::new(()))
     .search(Arc::new(NoSearch))
     .sealer(Arc::new(NoSealer))
@@ -541,8 +580,7 @@ impl stube_sdk::exports::ExportSink for Archive {
     fn file<'a>(
         &'a mut self,
         path: &'a str,
-    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::exports::FileWriter<'a>, stube_sdk::Problem>>
-    {
+    ) -> BoxFuture<'a, Result<stube_sdk::exports::FileWriter<'a>, stube_sdk::Problem>> {
         let file = self.0.entry(path.to_owned()).or_default();
         Box::pin(async move { Ok(stube_sdk::exports::FileWriter::new(file)) })
     }
@@ -1432,12 +1470,7 @@ async fn late_return_makes_no_second_owner() {
 const OWNERS: &str = "SELECT subject_id::text FROM core.authz_tuples
     WHERE object_type='calendar/added' AND relation='owner'";
 
-async fn takes_over(
-    ctx: &ModuleCtx,
-    tx: &mut stube_sdk::HouseholdTx,
-    who: &Principal,
-    club: Uuid,
-) -> u16 {
+async fn takes_over(ctx: &ModuleCtx, tx: &mut HouseholdTx, who: &Principal, club: Uuid) -> u16 {
     match crate::ADDED.take_over(ctx, tx, who, club).await {
         Ok(()) => 200,
         Err(problem) => problem.status().as_u16(),

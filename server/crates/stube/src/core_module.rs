@@ -203,7 +203,10 @@ impl CoreTools {
                     .await?;
                     serde_json::to_value(report).map_err(|error| Problem::internal(&error))
                 }
-                stube_mcp::core_tools::WHOAMI => self.identity.session(principal),
+                stube_mcp::core_tools::WHOAMI => self.identity.session(principal).await,
+                stube_mcp::core_tools::SET_LANGUAGE => {
+                    self.identity.set_language(principal, &args).await
+                }
                 stube_mcp::core_tools::LIST_HOUSEHOLDS => self.identity.households(principal).await,
                 stube_mcp::core_tools::LIST_HOUSEHOLD_MEMBERS => {
                     self.identity

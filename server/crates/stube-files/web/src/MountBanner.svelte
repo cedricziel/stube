@@ -3,6 +3,7 @@
   import { Button, Icon } from "@stube/ui";
   import { untrack } from "svelte";
   import { type FileNode, type Mount, listMounts, scanMount } from "./api.ts";
+  import { adviceOf, refusalOf } from "./mounts.ts";
   import { isAdmin } from "./places.ts";
 
   let {
@@ -48,23 +49,10 @@
     };
   });
 
-  const action = $derived.by(() => {
-    if (mount?.root_changed)
-      return {
-        text: "The disk came back as a different disk. Files leaves it alone until you accept it.",
-        label: "Use the new disk",
-        body: { accept_new_root: true } as const,
-      };
-    if (mount?.state === "removal_held" && mount.held_removals !== null) {
-      const count = mount.held_removals.toLocaleString(ctx.session.locale);
-      return {
-        text: `A scan found ${count} items missing from the disk. They stay listed until you confirm.`,
-        label: `Remove ${count} items`,
-        body: { confirm_removals: mount.held_removals },
-      };
-    }
-    return null;
-  });
+  const advice = $derived(
+    mount && mount.state !== "ready" ? adviceOf(mount, ctx.session.locale) : null,
+  );
+  const action = $derived(advice?.action);
 
   function confirm(): void {
     const target = mount;
@@ -82,25 +70,18 @@
         busy = false;
         // A changed count, for one, needs the current one.
         read(ctx.signal);
-        ctx.toast(
-          error instanceof Error ? error.message : `${name} could not be scanned.`,
-          { kind: "error" },
-        );
+        ctx.toast(refusalOf(error, name), { kind: "error" });
       },
     );
   }
 </script>
 
-{#if unavailable || action}
+{#if unavailable || advice}
   <div class="banner" role="status">
     <Icon name="warning" />
     <p>
-      {#if unavailable}
-        The disk of this folder is unavailable. You see its last known contents.
-      {/if}
-      {#if action}
-        {action.text}
-      {/if}
+      {advice?.text ?? "The disk of this folder is unavailable."}
+      {#if unavailable}You see its last known contents.{/if}
     </p>
     {#if action}
       <Button disabled={busy} onclick={confirm}>{action.label}</Button>

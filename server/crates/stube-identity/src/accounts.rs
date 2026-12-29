@@ -75,6 +75,8 @@ pub struct Account {
     pub status: AccountStatus,
     /// Whether the account administers the instance.
     pub instance_admin: bool,
+    /// The language the person reads Stube in.
+    pub language: Language,
     /// Bumped on every change; the entity tag of `/me`.
     pub version: i64,
     /// When the account was created.
@@ -106,6 +108,7 @@ impl sqlx::FromRow<'_, PgRow> for Account {
                 other => return Err(decode("status", format!("unknown status `{other}`"))),
             },
             instance_admin: row.try_get("instance_admin")?,
+            language: Language::stored(row.try_get("language")?),
             version: row.try_get("version")?,
             created_at: row.try_get("created_at")?,
         })
@@ -113,7 +116,62 @@ impl sqlx::FromRow<'_, PgRow> for Account {
 }
 
 const ACCOUNT_COLUMNS: &str = "id, kind, username, display_name, email, email_verified, status, \
-                               instance_admin, version, created_at";
+                               instance_admin, language, version, created_at";
+
+/// The language a person reads Stube in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Language {
+    /// Each device's own language.
+    Device,
+    /// English.
+    English,
+    /// German with "du".
+    German,
+    /// German with "Sie".
+    GermanFormal,
+}
+
+impl Language {
+    /// Every choice, in the order people see them.
+    pub const ALL: [Self; 4] = [
+        Self::Device,
+        Self::English,
+        Self::German,
+        Self::GermanFormal,
+    ];
+
+    /// The BCP 47 tag, or none to follow the device.
+    #[must_use]
+    pub const fn tag(self) -> Option<&'static str> {
+        match self {
+            Self::Device => None,
+            Self::English => Some("en"),
+            Self::German => Some("de"),
+            Self::GermanFormal => Some("de-x-formal"),
+        }
+    }
+
+    /// The choice stored as `tag`, if this server knows it.
+    #[must_use]
+    pub fn from_tag(tag: Option<&str>) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.tag() == tag)
+    }
+
+    /// The choice in a row. A tag this server does not know follows the device, so that it
+    /// never keeps a person out.
+    fn stored(tag: Option<&str>) -> Self {
+        Self::from_tag(tag).unwrap_or(Self::Device)
+    }
+}
+
+/// What [`Accounts::update_profile`] changes; an absent field stays.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ProfileChanges<'a> {
+    pub(crate) display_name: Option<&'a str>,
+    pub(crate) username: Option<&'a str>,
+    pub(crate) language: Option<Language>,
+}
 
 /// The fields of a new account.
 #[derive(Debug, Clone)]
@@ -368,28 +426,32 @@ impl Accounts {
         Ok(id)
     }
 
-    /// Changes `account`'s display name and username (when given), provided
-    /// its version is still `version`; returns the account with its version
-    /// advanced by one.
+    /// Changes the given fields of `account`, provided its version is still
+    /// `version`; returns the account with its version advanced by one.
     ///
     /// # Errors
     ///
+    /// [`AccountError::Forbidden`] for the language of an account that is not a person's,
     /// [`AccountError::InvalidUsername`], [`AccountError::InvalidDisplayName`],
     /// [`AccountError::UsernameTaken`], [`AccountError::NotFound`] or
     /// [`AccountError::VersionMismatch`].
-    pub async fn update_profile(
+    pub(crate) async fn update_profile(
         &self,
         account: AccountId,
         version: i64,
-        display_name: Option<&str>,
-        username: Option<&str>,
+        changes: ProfileChanges<'_>,
     ) -> Result<Account, AccountError> {
-        let display_name = display_name.map(normalize_display_name).transpose()?;
-        let username = username.map(normalize_username).transpose()?;
+        let display_name = changes
+            .display_name
+            .map(normalize_display_name)
+            .transpose()?;
+        let username = changes.username.map(normalize_username).transpose()?;
         let mut tx = self.db.instance_tx().await?;
         let updated = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "UPDATE core.accounts SET display_name = coalesce($3, display_name), \
-               username = coalesce($4, username), version = core.next_version(version) \
+               username = coalesce($4, username), \
+               language = CASE WHEN $5 THEN $6 ELSE language END, \
+               version = core.next_version(version) \
              WHERE id = $1 AND version = $2 \
              RETURNING {ACCOUNT_COLUMNS}"
         )))
@@ -397,12 +459,15 @@ impl Accounts {
         .bind(version)
         .bind(display_name)
         .bind(username)
+        .bind(changes.language.is_some())
+        .bind(changes.language.and_then(Language::tag))
         .fetch_optional(tx.conn())
         .await
         .map_err(|e| match &e {
             sqlx::Error::Database(db) if db.is_unique_violation() => AccountError::UsernameTaken,
             _ => AccountError::from(e),
         })?;
+        let updated: Option<Account> = updated;
         let Some(updated) = updated else {
             let exists: bool =
                 sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM core.accounts WHERE id = $1)")
@@ -415,6 +480,10 @@ impl Accounts {
                 AccountError::NotFound
             });
         };
+        // Dropping the transaction undoes the change.
+        if changes.language.is_some() && updated.kind != AccountKind::Person {
+            return Err(AccountError::Forbidden);
+        }
         tx.commit().await?;
         Ok(updated)
     }

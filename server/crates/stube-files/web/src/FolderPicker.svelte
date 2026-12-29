@@ -48,7 +48,9 @@
     | { readonly kind: "loading" }
     | { readonly kind: "failed"; readonly message: string }
     | { readonly kind: "ready"; readonly folders: readonly FileNode[] };
-  let listing = $state.raw<Listing>({ kind: "loading" });
+  let listing = $state.raw<Listing>(
+    untrack(() => (path === null ? { kind: "ready", folders: [] } : { kind: "loading" })),
+  );
   /** What the caller may do per folder shown, as far as asked: `edit`. */
   let editable = $state.raw<Readonly<Record<string, boolean>>>({});
   let list: HTMLElement | undefined = $state();
