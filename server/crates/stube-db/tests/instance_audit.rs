@@ -34,16 +34,22 @@ async fn an_entry_cannot_be_changed_or_removed() {
     let test = TestDb::migrated().await.unwrap();
     written(test.db(), "kept", 364).await;
 
-    for statement in [
-        "UPDATE core.instance_audit SET object_id = 'other'",
-        "DELETE FROM core.instance_audit",
-        "TRUNCATE core.instance_audit",
+    // No policy lets the server update a row, so it finds none to change. The guard refuses
+    // the other two.
+    for (statement, expected) in [
+        (
+            "UPDATE core.instance_audit SET object_id = 'other'",
+            Some(0),
+        ),
+        ("DELETE FROM core.instance_audit", None),
+        ("TRUNCATE core.instance_audit", None),
     ] {
         let mut tx = test.db().instance_tx().await.unwrap();
         let done = sqlx::query(sqlx::AssertSqlSafe(statement))
             .execute(tx.conn())
             .await;
-        assert!(done.is_err(), "{statement}");
+        let changed = done.ok().map(|done| done.rows_affected());
+        assert_eq!(changed, expected, "{statement}");
     }
 
     assert_eq!(objects(test.db()).await, ["kept"]);
