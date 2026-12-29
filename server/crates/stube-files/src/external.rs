@@ -1006,6 +1006,7 @@ mod tests {
         drop(release);
         let back = dead.acquire_many(u32::try_from(TURNS_PER_DISK).unwrap());
         drop(tokio::time::timeout(PATIENCE, back).await.unwrap().unwrap());
-        song_on(&disk, &dead).read(ByteRange::Full).await.unwrap();
+        let read = song_on(&disk, &dead).read(ByteRange::Full).await;
+        assert!(read.is_ok(), "the disk answers again");
     }
 }
