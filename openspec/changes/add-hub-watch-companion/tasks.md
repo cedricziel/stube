@@ -10,9 +10,10 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 
 ## 1b. Read a shared list with the phone locked
 
-- [ ] 1.1 Start with `lockedPhoneLoadsSharedList`. Add the Watch target and WatchConnectivity bridge, show shared lists and items, preserve selection across rename and refresh a partner's addition on physical devices with Hub backgrounded.
-- [ ] 1.2 Start with `oldHouseholdReplyIsDiscarded` and `disconnectedListExpires`. Cover sign-out, switch, unpairing, ACL reset, denied reads, private lists, expiry and recovery. Update stube-ui and ui-components for native Watch controls.
-- [ ] 1.3 Run bridge and Watch tests, check large text and VoiceOver, run verify and pass applicable CI before proceeding.
+- [x] 1b.1 Start with `lockedPhoneLoadsSharedList`. Add the Debug Watch target and WatchConnectivity bridge, show shared lists and items and preserve selection across rename.
+- [ ] 1b.2 Run `lockedPhoneLoadsSharedList` on a physical pair. Refresh a partner's addition with Hub backgrounded and the phone locked.
+- [ ] 1b.3 Start with `oldHouseholdReplyIsDiscarded` and `disconnectedListExpires`. Cover sign-out, switch, unpairing, ACL reset, denied reads, private lists, expiry and recovery. Update stube-ui and ui-components for native Watch controls.
+- [ ] 1b.4 Run bridge and Watch tests, check large text and VoiceOver, run verify and pass applicable CI before proceeding.
 
 ## 2. Finish shopping on the Watch
 
