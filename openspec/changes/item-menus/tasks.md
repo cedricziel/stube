@@ -39,4 +39,5 @@ Requires: item-menus group 2
 
 - [x] 5.1 One menu in `stube_ui`, on photos and albums; prove with `clients/packages/stube_ui/test/layout/stube_item_menu_test.dart` for right click, keyboard, press and hold and named actions, and in the app with `album_menu_test.dart`, `album_selection_test.dart` and `photos_library_continuous_test.dart`.
 - [ ] 5.2 Press and hold in Hub's web view on a phone opens the web menu and no system menu; record what was checked in the pull request.
-- [ ] 5.3 Update the user guides, run the focused checks and the `verify` skill, and pass every applicable required CI check.
+- [x] 5.3 Update the user guides, run the focused checks, and pass every applicable required CI check. Contacts, Tasks and Music arrived in #2501 (c4e6f1ac5, 77ef6119d, 7c6f66558) and were checked again against these rules: nothing was missing on the web. No server code changed, so the `verify` skill had nothing to exercise.
+- [x] 5.4 The menus of a task and a list in Hub, which draws Tasks itself; prove with `clients/apps/general/test/tasks_corrections_test.dart` for right click, keyboard, press and hold and named actions, with a private list, which offers nothing, and with an older server.

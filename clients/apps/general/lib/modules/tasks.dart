@@ -571,8 +571,80 @@ class _TasksState extends State<_Tasks> {
     return null;
   };
 
-  void deleteTask() {
-    final row = task!;
+  void check(ShoppingItem item) {
+    write(
+      'shopping/${item.id}/checked',
+      {'checked': !item.checked, 'revision': item.revision},
+      method: 'put',
+      item: item,
+    );
+  }
+
+  void complete(WeeklyChore chore) {
+    write('chores/${chore.id}/complete', {
+      'due_on': chore.dueOn,
+      'take_over': chore.assignee == null,
+    }, chore: chore);
+  }
+
+  String checkWord(ShoppingItem item) => item.checked ? 'Undo' : 'Done';
+  String completeWord(WeeklyChore chore) =>
+      chore.assignee != null ? 'Complete' : 'Complete and take over';
+  String get editListWord => corrections ? 'Edit list' : 'Rename';
+
+  /// One form at a time: nothing else changes while a task is open.
+  bool get idle => !busy && retry == null && task == null;
+
+  /// An action of a menu, which can still be open when a change starts or the page is gone.
+  StubeMenuAction action(
+    String label,
+    VoidCallback run, {
+    bool destructive = false,
+  }) => StubeMenuAction(
+    label: label,
+    destructive: destructive,
+    onSelected: () {
+      if (mounted && idle) run();
+    },
+  );
+
+  /// Gives a task its menu, which offers what its row and its form do.
+  Widget taskMenu(Object row, Widget child) => StubeItemMenu(
+    label:
+        'Actions for ${row is ShoppingItem ? row.label : (row as WeeklyChore).title}',
+    hold: true,
+    controls: true,
+    actions: () => [
+      if (idle) ...[
+        if (row is ShoppingItem)
+          action(checkWord(row), () => check(row))
+        else if (row is WeeklyChore)
+          action(completeWord(row), () => complete(row)),
+        if (corrections) ...[
+          action('Edit', () => beginTask(row)),
+          action('Delete', () => deleteTask(row), destructive: true),
+        ],
+      ],
+    ],
+    child: child,
+  );
+
+  /// Gives the open list its menu. The private one keeps its name, so it has none.
+  Widget listMenu(_ListInfo? list, Widget child) => StubeItemMenu(
+    label: 'Actions for ${list?.name ?? ''}',
+    hold: true,
+    controls: true,
+    actions: () => [
+      if (idle && list != null && !isOwn(list)) ...[
+        action(editListWord, () => beginEdit(_Edit.rename)),
+        if (list.deletable == true)
+          action('Delete list', () => deleteList(list), destructive: true),
+      ],
+    ],
+    child: child,
+  );
+
+  void deleteTask(Object row) {
     final name = row is ShoppingItem ? row.label : (row as WeeklyChore).title;
     write(
       taskPath(row),
@@ -833,7 +905,7 @@ class _TasksState extends State<_Tasks> {
         alignment: WrapAlignment.end,
         children: [
           TextButton(
-            onPressed: enabled ? deleteTask : null,
+            onPressed: enabled ? () => deleteTask(task!) : null,
             child: const Text('Delete'),
           ),
           TextButton(
@@ -868,8 +940,7 @@ class _TasksState extends State<_Tasks> {
       return const StubeLoading(label: 'Loading tasks…');
     }
     final enabled = !busy && retry == null;
-    // One form at a time: nothing else changes while a task is open.
-    final idle = enabled && task == null;
+    final idle = this.idle;
     final undoable = undo?.list == selected ? undo : null;
     final chosen = lists.where((row) => row.id == selected).firstOrNull;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -883,24 +954,20 @@ class _TasksState extends State<_Tasks> {
         open(item.id) ? taskDone : item.checked;
     Widget itemTile(ShoppingItem item) => open(item.id)
         ? taskForm(enabled)
-        : ListTile(
-            title: Text(item.label),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextButton(
-                  onPressed: idle
-                      ? () => write(
-                          'shopping/${item.id}/checked',
-                          {'checked': !item.checked, 'revision': item.revision},
-                          method: 'put',
-                          item: item,
-                        )
-                      : null,
-                  child: Text(item.checked ? 'Undo' : 'Done'),
-                ),
-                if (corrections) more(item, item.label),
-              ],
+        : taskMenu(
+            item,
+            ListTile(
+              title: Text(item.label),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextButton(
+                    onPressed: idle ? () => check(item) : null,
+                    child: Text(checkWord(item)),
+                  ),
+                  if (corrections) more(item, item.label),
+                ],
+              ),
             ),
           );
 
@@ -908,21 +975,24 @@ class _TasksState extends State<_Tasks> {
       padding: EdgeInsets.all(tokens.space4),
       children: [
         if (items != null && !originalApi && editing == null)
-          readableChoice(
-            DropdownButton<String>(
-              icon: const StubeIcon('chevron-down'),
-              value: selected,
-              itemHeight: null,
-              isExpanded: true,
-              items: listChoices(),
-              onChanged: idle
-                  ? (id) {
-                      if (id == null || id == selected) return;
-                      selected = id;
-                      clearDraft();
-                      unawaited(refresh());
-                    }
-                  : null,
+          listMenu(
+            chosen,
+            readableChoice(
+              DropdownButton<String>(
+                icon: const StubeIcon('chevron-down'),
+                value: selected,
+                itemHeight: null,
+                isExpanded: true,
+                items: listChoices(),
+                onChanged: idle
+                    ? (id) {
+                        if (id == null || id == selected) return;
+                        selected = id;
+                        clearDraft();
+                        unawaited(refresh());
+                      }
+                    : null,
+              ),
             ),
           ),
         Wrap(
@@ -938,7 +1008,7 @@ class _TasksState extends State<_Tasks> {
               if (!mine)
                 TextButton(
                   onPressed: idle ? () => beginEdit(_Edit.rename) : null,
-                  child: Text(corrections ? 'Edit list' : 'Rename'),
+                  child: Text(editListWord),
                 ),
             ],
             TextButton(
@@ -1018,32 +1088,26 @@ class _TasksState extends State<_Tasks> {
             if (open(chore.id))
               taskForm(enabled)
             else
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ListTile(
-                    title: Text(chore.title),
-                    subtitle: Text(
-                      mine
-                          ? chore.dueOn
-                          : '${names[chore.assignee] ?? "Unassigned"} · ${chore.dueOn}',
+              taskMenu(
+                chore,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ListTile(
+                      title: Text(chore.title),
+                      subtitle: Text(
+                        mine
+                            ? chore.dueOn
+                            : '${names[chore.assignee] ?? "Unassigned"} · ${chore.dueOn}',
+                      ),
+                      trailing: corrections ? more(chore, chore.title) : null,
                     ),
-                    trailing: corrections ? more(chore, chore.title) : null,
-                  ),
-                  TextButton(
-                    onPressed: idle
-                        ? () => write('chores/${chore.id}/complete', {
-                            'due_on': chore.dueOn,
-                            'take_over': chore.assignee == null,
-                          }, chore: chore)
-                        : null,
-                    child: Text(
-                      chore.assignee != null
-                          ? 'Complete'
-                          : 'Complete and take over',
+                    TextButton(
+                      onPressed: idle ? () => complete(chore) : null,
+                      child: Text(completeWord(chore)),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
           if (items.any(completed)) ...[
             Padding(
