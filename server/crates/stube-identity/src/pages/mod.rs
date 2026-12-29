@@ -1246,6 +1246,8 @@ async fn upgrade_if_restricted(pages: &Pages, session: &Session, amr: &[Amr]) ->
 
 const SECURITY: &str = "/account/security";
 const RECOVERY_OFFER: &str = "/account/security/recovery-codes/offer";
+/// Stube itself, where somebody goes who has nothing left to set up.
+const DESKTOP: &str = "/";
 
 /// Where a person goes after adding a sign-in method. One who had to add it, and has no
 /// recovery code left, is offered to save some first.
@@ -1283,7 +1285,7 @@ async fn recovery_offer(State(pages): State<Pages>, headers: HeaderMap) -> Respo
         Ok(session) => session,
         Err(refused) => return refused,
     };
-    let next = resume::recall(&headers).unwrap_or_else(|| SECURITY.into());
+    let next = resume::recall(&headers).unwrap_or_else(|| DESKTOP.into());
     if session.restricted {
         return Redirect::to(SECURITY).into_response();
     }
@@ -1644,10 +1646,19 @@ async fn password_set(
     .await
 }
 
+#[derive(Deserialize)]
+struct RecoveryCodesForm {
+    #[serde(default)]
+    csrf: String,
+    /// Whether the offer after a first sign-in method sent it, not the security page.
+    #[serde(default)]
+    offered: bool,
+}
+
 async fn recovery_codes(
     State(pages): State<Pages>,
     headers: HeaderMap,
-    Form(form): Form<CsrfForm>,
+    Form(form): Form<RecoveryCodesForm>,
 ) -> Response {
     let session = match change_session(
         &pages,
@@ -1678,7 +1689,8 @@ async fn recovery_codes(
                 .collect();
             // Codes hold only letters, digits and hyphens.
             let download = format!("data:text/plain;charset=utf-8,{}", codes.join("%0A"));
-            let next = resume::recall(&headers).unwrap_or_else(|| SECURITY.into());
+            let after = if form.offered { DESKTOP } else { SECURITY };
+            let next = resume::recall(&headers).unwrap_or_else(|| after.into());
             let page = RecoveryCodesPage {
                 t: texts::current(),
                 codes,
