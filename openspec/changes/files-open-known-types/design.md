@@ -70,9 +70,28 @@ Search needs the words of the same files. Group 5 here builds the reader, and [`
 
 ## D5. Larger pictures
 
-`core.thumbnails` is already unique by file, content and size, so a second size of 2048 pixels needs no migration. `stube-sdk` gains a size on the request, with a default for existing callers, so the module contract grows by a minor version and maps to one more argument of a WIT function. A large picture may use up to 4 MiB; the other limits and the waiting line stay. Photos goes on offering the small size only.
+`core.thumbnails` is already unique by file, content and size, so a second size of 2048 pixels needs no migration. `stube-sdk` gains `request_sized`, which takes the size, beside `request`, which goes on answering the small preview. One more argument on `request` would break every caller, so the module contract grows by a minor version, 1.34, and the WIT interface by one function. A large picture may use up to 4 MiB; the other limits and the waiting line stay. The first page of a PDF is still drawn at 1024 pixels, because the viewer shows the PDF itself. Photos goes on offering the small size only.
 
-The CPU time and size at 2048 pixels are not measured. Group 4 measures them on ten public photos and records the result here before it merges.
+Going back to an earlier version while a large picture still waits makes it at 512 pixels in the large one's place. It stays small until the file's content changes.
+
+Measured on 29 December 2026 with the image's `vips` 8.16.1 and libheif 1.23.6, the service's arguments and its limit of 1 GiB of address space, but outside the sandbox, on a busy computer with 8 cores. Six HEIC and HEIF files come from the public [metadata-extractor test images](https://github.com/drewnoakes/metadata-extractor-images), the other four from Wikimedia Commons. Time is CPU time, memory is the most in use, and each pair is 512, then 2048 pixels.
+
+| Picture | Time (s) | Memory (MB) | Size (KB) |
+| --- | --- | --- | --- |
+| HEIC, 4032 × 3024 | 0.4, 0.6 | 83, 98 | 27, 274 |
+| HEIC, 3024 × 4032 | 0.4, 0.5 | 79, 87 | 16, 90 |
+| HEIC, 3024 × 4032, rich in detail | 1.0, 1.2 | 85, 113 | 46, 1034 |
+| HEIC, 3024 × 4032 | 0.6, 0.8 | 81, 98 | 53, 564 |
+| HEIC, 4000 × 1848, a plain wall | 0.3, 0.4 | 65, 71 | under 1, 48 |
+| HEIF of a camera, 7008 × 4672, 10 bits | fails | fails | fails |
+| PNG, 5609 × 3597 | 0.5, 0.6 | 44, 51 | 23, 313 |
+| JPEG, 7850 × 5233 | 0.2, 0.4 | 46, 84 | 29, 221 |
+| JPEG, 8670 × 9552, 74 MB | 0.5, 0.9 | 94, 132 | 67, 747 |
+| JPEG, 22524 × 7200 | 0.3, 0.4 | 57, 73 | 11, 113 |
+
+The limits stay. The slowest case tried, the last picture as a PNG of 273 MB, took 2.2 seconds of the 120 allowed. Colour noise of 2048 by 2048 pixels, the hardest picture to compress, came to 2.2 of the 4 MiB.
+
+Two pictures fail in both sizes, so the large one changes nothing for them: the camera's HEIF, and the last picture as a progressive JPEG. Both run out of the 1 GiB of address space, and the viewer offers the download. The HEIF used only 560 MB of memory; the rest was address space that the memory allocator reserves for each thread. With `MALLOC_ARENA_MAX=2`, which a separate fix adds to the launcher, it gets both pictures, of 36 and 280 KB. The progressive JPEG stays a known limit.
 
 ## D6. PDFs and videos in lists
 
@@ -118,7 +137,7 @@ No new table, migration or event. Originals are never changed. Large pictures an
 | Contract | Change |
 | --- | --- |
 | `@stube/sdk` and `WEB_CONTRACT_VERSION` | 1.5.0 to 1.6.0, optional `objects.preview` |
-| `stube-sdk` module contract | minor, a size on the thumbnail request |
+| `stube-sdk` module contract | minor (1.34), `request_sized` for a thumbnail |
 
 Take the next free number if another change lands first.
 

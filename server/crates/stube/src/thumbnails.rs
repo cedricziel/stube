@@ -32,6 +32,7 @@ fn decoder_settings(photos: Option<&Value>, files: Option<&Value>) -> DecoderSet
         return DecoderSettings {
             vips_path: config.vips_path,
             pdftoppm_path,
+            ffmpeg_path: config.ffmpeg_path,
             sandbox_runner_path: config.sandbox_runner_path,
             decode_timeout: config.decode_timeout,
             decode_memory: config.decode_memory,
@@ -89,11 +90,12 @@ mod tests {
     #[cfg(feature = "photos")]
     #[test]
     fn photos_decoder_values_are_passed_on() {
-        let section = json!({ "vips_path": "/opt/vips", "max_pixels": 5, "decode_memory": "2GiB" });
+        let section = json!({ "vips_path": "/opt/vips", "ffmpeg_path": "/opt/ffmpeg", "max_pixels": 5, "decode_memory": "2GiB" });
 
         let settings = decoder_settings(Some(&section), None);
 
         assert_eq!(settings.vips_path, Some("/opt/vips".into()));
+        assert_eq!(settings.ffmpeg_path, Some("/opt/ffmpeg".into()));
         assert_eq!(settings.max_pixels, 5);
         assert_eq!(settings.decode_memory, 2 << 30);
     }

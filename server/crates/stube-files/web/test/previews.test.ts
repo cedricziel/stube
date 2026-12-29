@@ -102,9 +102,9 @@ it("asks_only_about_the_pictures_in_view", async () => {
   vi.useFakeTimers();
   const { api, asked } = server();
   const previews = createPreviews(api);
-  const video = node(fileId(9), "clip.mp4", { media_type: "video/mp4" });
+  const song = node(fileId(9), "song.m4a", { media_type: "audio/mp4" });
   const mounted = picture(8, { origin: "external" });
-  const shown = rows(previews, [picture(1), picture(2), video, mounted]);
+  const shown = rows(previews, [picture(1), picture(2), song, mounted]);
 
   for (const { el } of shown.slice(1)) scroll(el, true);
   await vi.advanceTimersByTimeAsync(0);
@@ -199,6 +199,19 @@ it("a_pdf_row_asks_for_its_first_page", async () => {
   const { api, asked, answer } = server();
   const previews = createPreviews(api);
   const row = at(rows(previews, [node(fileId(1), "Letter.pdf", { media_type: "application/pdf" })]));
+  scroll(row.el, true);
+  await vi.advanceTimersByTimeAsync(0);
+  await answer(1, 200);
+
+  expect(asked).toEqual([1]);
+  expect(previews.url(row.item)).toBe("blob:1");
+});
+
+it("a_video_row_asks_for_its_picture", async () => {
+  vi.useFakeTimers();
+  const { api, asked, answer } = server();
+  const previews = createPreviews(api);
+  const row = at(rows(previews, [node(fileId(1), "Harbour.mov", { media_type: "video/quicktime" })]));
   scroll(row.el, true);
   await vi.advanceTimersByTimeAsync(0);
   await answer(1, 200);

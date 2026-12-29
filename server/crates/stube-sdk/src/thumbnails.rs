@@ -1,4 +1,4 @@
-//! The thumbnail contract: one small preview per file and content, made by the core when a
+//! The thumbnail contract: one preview per file, content and size, made by the core when a
 //! person looks at the file (change `shared-thumbnails`, design D1 and D2).
 //!
 //! A module declares the `thumbnails` capability and gets its handle from
@@ -15,11 +15,33 @@ use bytes::Bytes;
 use crate::scope::TxScope;
 use crate::{BlobError, BlobHash, BoxFuture, ContentGrant, GlobalId};
 
+/// How large a preview is asked for. Each size of a file is made and kept for itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ThumbnailSize {
+    /// For a list or a grid.
+    #[default]
+    Small,
+    /// For one picture on the whole screen (change `files-open-known-types`, design D5).
+    Large,
+}
+
+impl ThumbnailSize {
+    /// The most pixels on the preview's longer side.
+    #[must_use]
+    pub const fn pixels(self) -> u16 {
+        match self {
+            Self::Small => 512,
+            Self::Large => 2048,
+        }
+    }
+}
+
 /// The answer to a request for a preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Thumbnail {
-    /// The preview, a WebP image of at most 512 pixels on its longer side.
+    /// The preview, a WebP image of at most [`ThumbnailSize::pixels`] on its longer side.
     Ready {
         /// The hash of `data`, for an entity tag.
         hash: BlobHash,
@@ -38,8 +60,8 @@ pub enum Thumbnail {
 
 /// Previews of a module's files.
 pub trait Thumbnails: Send + Sync {
-    /// The preview of the content `hash` of `media_type` that `owner` references: the
-    /// picture made small, or the first page of a PDF.
+    /// The small preview of the content `hash` of `media_type` that `owner` references: the
+    /// picture made small, the first page of a PDF, or a frame of a video.
     ///
     /// # Errors
     ///
@@ -55,9 +77,30 @@ pub trait Thumbnails: Send + Sync {
         media_type: &'a str,
     ) -> BoxFuture<'a, Result<Thumbnail, BlobError>>;
 
-    /// Hands over a preview the module made of the content `grant` proves it read, for
+    /// [`request`](Self::request) for a preview of `size`. A picture smaller than that is
+    /// not enlarged, and the first page of a PDF has at most 1024 pixels.
+    ///
+    /// # Errors
+    ///
+    /// As [`request`](Self::request). The default knows the small size only and answers
+    /// [`Thumbnail::Unavailable`] for any other.
+    fn request_sized<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        owner: &'a GlobalId,
+        hash: &'a BlobHash,
+        media_type: &'a str,
+        size: ThumbnailSize,
+    ) -> BoxFuture<'a, Result<Thumbnail, BlobError>> {
+        match size {
+            ThumbnailSize::Small => self.request(scope, owner, hash, media_type),
+            ThumbnailSize::Large => Box::pin(async { Ok(Thumbnail::Unavailable) }),
+        }
+    }
+
+    /// Hands over a small preview the module made of the content `grant` proves it read, for
     /// that one object, in a job or event scope. It is stored without metadata, and only
-    /// when the object still holds the content and has no preview of it, made, waiting
+    /// when the object still holds the content and has no small preview of it, made, waiting
     /// or failed.
     ///
     /// The caller's job must not fail for it, so what cannot be kept is skipped: a full
@@ -88,6 +131,10 @@ mod tests {
         let package = format!("package stube:core@{};", crate::MODULE_CONTRACT_VERSION);
         assert!(wit.lines().any(|line| line == package), "not `{package}`");
         assert!(wit.contains("request: func(owner: string, hash: blob-hash, media-type: string)"));
+        assert!(wit.contains(
+            "request-sized: func(owner: string, hash: blob-hash, media-type: string, \
+             size: thumbnail-size)"
+        ));
         assert!(wit.contains("offer: func(grant: borrow<content-grant>, preview: list<u8>)"));
     }
 }
