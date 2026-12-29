@@ -11,7 +11,6 @@
 
 use std::fs::File;
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -69,15 +68,14 @@ impl Identity {
     /// The identity of what `metadata` describes.
     #[must_use]
     pub fn of(metadata: &std::fs::Metadata) -> Self {
-        Self::new(metadata.dev(), metadata.ino())
+        Self::from_stored(file_id::of(metadata))
     }
 
     fn stored(self) -> FileId {
         (self.dev, self.ino)
     }
 
-    fn new(dev: u64, ino: u64) -> Self {
-        let (dev, ino) = file_id::stored(dev, ino);
+    fn from_stored((dev, ino): FileId) -> Self {
         Self { dev, ino }
     }
 }
@@ -154,7 +152,7 @@ impl ExternalFs {
     }
 
     fn open_with(
-        mut resolver: Resolver,
+        resolver: Resolver,
         path: &Path,
         expected: Option<Identity>,
         one_filesystem: bool,
@@ -166,9 +164,11 @@ impl ExternalFs {
         components(below).map_err(|_| OpenError::Root)?;
         let top = openat(CWD, "/", FOLDER, Mode::empty()).map_err(|_| OpenError::Root)?;
         #[cfg(target_os = "linux")]
-        if resolver == Resolver::Kernel && !kernel_resolves(&top) {
-            resolver = Resolver::Steps;
-        }
+        let resolver = if resolver == Resolver::Kernel && !kernel_resolves(&top) {
+            Resolver::Steps
+        } else {
+            resolver
+        };
         let whole = Self {
             root: top,
             only_dev: None,
@@ -212,7 +212,7 @@ impl ExternalFs {
         if FileType::from_raw_mode(found.st_mode) != FileType::RegularFile {
             return Err(OpenError::NotFound);
         }
-        if Identity::new(found.st_dev, found.st_ino) != expected {
+        if Identity::from_stored(file_id::of_stat(&found)) != expected {
             return Err(OpenError::Changed);
         }
         Ok(())
@@ -297,7 +297,7 @@ fn kernel_resolves(top: &OwnedFd) -> bool {
 
 fn identity(fd: &impl AsFd) -> Result<Identity, OpenError> {
     let stat = rustix::fs::fstat(fd)?;
-    Ok(Identity::new(stat.st_dev, stat.st_ino))
+    Ok(Identity::from_stored(file_id::of_stat(&stat)))
 }
 
 /// The components of the relative path `rel`; `NotFound` for one that no scan writes.
@@ -527,9 +527,9 @@ mod tests {
 
     #[test]
     fn files_with_large_numbers_stay_apart() {
-        let large = |ino| Identity::new(u64::MAX, ino);
-        assert_ne!(large(u64::MAX), large(u64::MAX - 1));
-        assert_ne!(large(1), Identity::new(u64::MAX - 1, 1));
+        let id = |dev, ino| Identity::from_stored(file_id::stored(dev, ino));
+        assert_ne!(id(u64::MAX, u64::MAX), id(u64::MAX, u64::MAX - 1));
+        assert_ne!(id(u64::MAX, 1), id(u64::MAX - 1, 1));
     }
 
     #[test]
@@ -653,7 +653,8 @@ mod tests {
     fn special_files_and_folders_are_not_opened() {
         let disk = Disk::new();
         let pipe = disk.media.join("pipe");
-        rustix::fs::mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
         let socket = disk.media.join("socket");
         let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         for fs in disk.opened() {

@@ -26,6 +26,16 @@ pub(crate) fn of(metadata: &std::fs::Metadata) -> FileId {
     }
 }
 
+/// The device and inode number in `stat`, the same as [`of`] gives.
+pub(crate) fn of_stat(stat: &rustix::fs::Stat) -> FileId {
+    // A Mac's device number is a signed 32-bit one, which the standard library extends.
+    #[cfg(target_vendor = "apple")]
+    let device = i64::from(stat.st_dev).cast_unsigned();
+    #[cfg(not(target_vendor = "apple"))]
+    let device = stat.st_dev;
+    stored(device, stat.st_ino)
+}
+
 /// How `device` and `inode` are stored. No two numbers become the same one.
 pub(crate) fn stored(device: u64, inode: u64) -> FileId {
     (device.cast_signed(), inode.cast_signed())
@@ -43,6 +53,13 @@ mod tests {
     use super::*;
 
     const LARGE: u64 = 1 << 63;
+
+    #[test]
+    fn both_ways_to_ask_give_the_same_numbers() {
+        let folder = std::fs::File::open(".").unwrap();
+        let stat = rustix::fs::fstat(&folder).unwrap();
+        assert_eq!(of_stat(&stat), of(&folder.metadata().unwrap()));
+    }
 
     #[test]
     fn large_numbers_stay_apart() {
