@@ -54,7 +54,8 @@ text. This includes household owners and admins and instance admins.
 #### Scenario: Nothing leaves the module
 
 - **WHEN** A creates, changes and deletes a private contact
-- **THEN** no CloudEvent, activity, notification or search document exists for it, and the server log has no name, number or address
+- **THEN** no CloudEvent, activity or notification exists for it, and the server log has no name, number or address
+- **AND** household search keeps one document of it, which only A finds, until A deletes the contact
 
 #### Scenario: Exports
 

@@ -86,8 +86,8 @@ deleted after 30 days.
 - Limits and their `507` count one collection.
 - `GET /calendars` lists only what the caller can read and reports no other number.
 - Calendar emits no CloudEvents and writes no activity, notification or search
-  document. A test asserts that a private write leaves none. A later search source
-  must take its audience from the collection.
+  document. A test asserts that a private write leaves none. A search source takes
+  its audience from the collection, as the one of Contacts does (`search-everywhere` D1).
 - Logs carry IDs, sizes and counts, never titles, places, notes or file contents.
 - The authorization audit, which household owners and admins can read, shows that a
   private calendar was created for a member. It is created for everyone at once or on

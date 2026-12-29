@@ -277,7 +277,7 @@ impl Collections {
     }
 
     /// Deletes the private collections of a deleted account, or those whose owner left too
-    /// long ago, with the access that the core keeps for a return.
+    /// long ago, with the access that the core keeps for a return and all that search has.
     async fn delete(
         &self,
         ctx: &ModuleCtx,
@@ -297,6 +297,15 @@ impl Collections {
         .map_err(|error| Problem::internal(&error))?;
         for id in ids {
             let object = self.object(id);
+            // A module without search has nothing there.
+            if let Ok(search) = ctx.search() {
+                let collection = GlobalId::from_parts(self.module, self.name, id)
+                    .map_err(|error| Problem::internal(&error))?;
+                search
+                    .remove_audience(tx, &collection)
+                    .await
+                    .map_err(|error| Problem::internal(&error))?;
+            }
             ctx.authz()?
                 .remove_object_scoped(tx, scope, &object)
                 .await?;

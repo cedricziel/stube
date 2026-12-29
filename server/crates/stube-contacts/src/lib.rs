@@ -11,6 +11,7 @@ mod export;
 mod import;
 mod photo;
 mod save;
+mod search;
 mod storage;
 mod summaries;
 use books::COLLECTIONS;
@@ -30,7 +31,7 @@ pub struct Contacts(Arc<OnceLock<ModuleCtx>>);
 impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
-            .contract("^1.27")
+            .contract("^1.28")
             .protocols(&["carddav"])
             .capabilities(&[
                 Capability::Db,
@@ -38,6 +39,7 @@ impl Module for Contacts {
                 Capability::Mcp,
                 Capability::Jobs,
                 Capability::Events,
+                Capability::Search,
             ])
     }
 
@@ -83,13 +85,15 @@ impl Module for Contacts {
         contributions.add(COLLECTIONS.authz_type());
         COLLECTIONS.contribute(contributions, self.0.clone());
         api::contribute(contributions)?;
+        search::contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn stube_sdk::exports::Exporter>>(Box::new(Self::default()));
         contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(save::BookResolver));
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(
             stube_sdk::surface::ClientSurface::new()
                 .nav("Contacts", "user")
-                .route("/contacts/cards"),
+                .route("/contacts/cards")
+                .route("/contacts/contact/{id}"),
         );
         contributions.add(stube_sdk::WellKnownClaim::new("carddav", "/dav/contacts/"));
         for route in dav::routes() {
@@ -119,6 +123,11 @@ impl Module for Contacts {
                 version: 4,
                 name: "private books",
                 sql: include_str!("../migrations/0004_private_books.sql"),
+            },
+            Migration {
+                version: 5,
+                name: "contacts in search",
+                sql: include_str!("../migrations/0005_search.sql"),
             },
         ]
     }
