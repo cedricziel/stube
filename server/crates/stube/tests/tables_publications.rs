@@ -141,6 +141,7 @@ async fn unpublish_preserves_grants_and_invalidates_link() {
     for (name, icon) in [
         (" ", "files"),
         ("Tools", "unknown"),
+        ("Home\nInventory", "files"),
         (&"x".repeat(81)[..], "files"),
     ] {
         assert_eq!(
