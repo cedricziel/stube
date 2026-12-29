@@ -255,6 +255,16 @@ impl Scratch for TempScratch {
 pub struct NoRecords;
 
 impl Records for NoRecords {
+    fn alter<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: Option<&'a stube_sdk::IdempotencyCompletion>,
+        _: uuid::Uuid,
+        _: i64,
+        _: stube_sdk::records::SchemaChange,
+    ) -> BoxFuture<'a, Result<Collection, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
     fn grants<'a>(
         &'a self,
         _: &'a Principal,

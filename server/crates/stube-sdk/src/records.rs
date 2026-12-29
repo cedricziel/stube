@@ -15,6 +15,105 @@ pub enum Role {
     Reader,
 }
 
+/// Supported column types. The wire names are also the database kind names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    /// UTF-8 text.
+    Text,
+    /// Exact signed decimal string, preserving fractional zeros.
+    Decimal,
+    /// True or false.
+    Boolean,
+    /// ISO calendar date.
+    Date,
+}
+
+/// A typed cell. A blank is represented by the absence of a cell.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum Value {
+    /// Up to 64 KiB of UTF-8.
+    Text(String),
+    /// Decimal notation without an exponent or redundant leading zeros.
+    Decimal(String),
+    /// Native Boolean.
+    Boolean(bool),
+    /// ISO calendar date (YYYY-MM-DD).
+    Date(String),
+}
+
+impl FieldKind {
+    /// Validate a cell or filter without coercion.
+    #[must_use]
+    pub fn accepts(self, value: &Value) -> bool {
+        match (self, value) {
+            (Self::Text, Value::Text(s)) => s.len() <= 65_536 && !s.contains('\0'),
+            (Self::Boolean, Value::Boolean(_)) => true,
+            (Self::Decimal, Value::Decimal(s)) => {
+                let digits = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
+                let unsigned = s.strip_prefix('-').unwrap_or(s);
+                let (whole, fraction) = unsigned.split_once('.').unzip();
+                let integer = whole.unwrap_or(unsigned);
+                s.len() <= 256
+                    && digits(integer)
+                    && (integer == "0" || !integer.starts_with('0'))
+                    && fraction.is_none_or(digits)
+            }
+            (Self::Date, Value::Date(s)) => {
+                let Ok(format) =
+                    time::format_description::parse_borrowed::<2>("[year]-[month]-[day]")
+                else {
+                    return false;
+                };
+                s.len() == 10
+                    && time::Date::parse(s, &format)
+                        .is_ok_and(|date| date.year() > 0 && date.to_string() == *s)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// One column in display order. Names can change without rewriting cells.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Field {
+    /// Stable key used in rows and filters.
+    pub id: Uuid,
+    /// Display name unique within this collection.
+    pub name: String,
+    /// Immutable type.
+    pub kind: FieldKind,
+}
+
+/// One conditional schema edit.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SchemaChange {
+    /// Rename the collection.
+    Rename(String),
+    /// Append an optional field.
+    Add {
+        /// Unique label.
+        name: String,
+        /// Value type.
+        kind: FieldKind,
+    },
+    /// Relabel a field without changing its ID or position.
+    RenameField {
+        /// Existing field.
+        id: Uuid,
+        /// New label.
+        name: String,
+    },
+    /// Requests to convert existing columns fail validation without modifying rows.
+    ChangeType {
+        /// Existing field.
+        id: Uuid,
+        /// Requested replacement type.
+        kind: FieldKind,
+    },
+}
+
 /// Metadata visible to one member.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Collection {
@@ -26,6 +125,9 @@ pub struct Collection {
     pub revision: i64,
     /// Effective rights of the requesting member.
     pub role: Role,
+    /// Fields in display order.
+    #[serde(default)]
+    pub fields: Vec<Field>,
 }
 
 /// A direct grant to a current member. Ownership cannot be transferred.
@@ -54,6 +156,15 @@ pub fn collection_type() -> crate::authz::AuthzTypeDef {
 /// Module-bound storage. Pass the gateway completion on keyed mutations.
 /// Before replaying stored JSON, open the collection and recheck current rights.
 pub trait Records: Send + Sync {
+    /// Change a user-managed schema as its owner at the given revision.
+    fn alter<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        revision: i64,
+        change: SchemaChange,
+    ) -> BoxFuture<'a, Result<Collection, Problem>>;
     /// Inspect direct grants as the owner.
     fn grants<'a>(
         &'a self,
@@ -85,4 +196,22 @@ pub trait Records: Send + Sync {
     ) -> BoxFuture<'a, Result<Collection, Problem>>;
     /// Discover only collections this caller can read.
     fn list<'a>(&'a self, actor: &'a Principal) -> BoxFuture<'a, Result<Vec<Collection>, Problem>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FieldKind, Value};
+
+    #[test]
+    fn records_validate_values_without_coercion() {
+        assert!(FieldKind::Date.accepts(&Value::Date("2024-02-29".into())));
+        assert!(!FieldKind::Date.accepts(&Value::Date("2025-02-29".into())));
+        assert!(!FieldKind::Decimal.accepts(&Value::Text("2".into())));
+        assert!(FieldKind::Decimal.accepts(&Value::Decimal("-0.1200".into())));
+        for value in ["01", "1e2", "NaN", "1.", "-"] {
+            assert!(!FieldKind::Decimal.accepts(&Value::Decimal(value.into())));
+        }
+        assert!(!FieldKind::Text.accepts(&Value::Text("x".repeat(65_537))));
+        assert!(FieldKind::Boolean.accepts(&Value::Boolean(false)));
+    }
 }

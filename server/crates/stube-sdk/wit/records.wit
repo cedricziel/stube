@@ -3,10 +3,20 @@ package stube:core@1.36.0;
 // The host binds actor, module, household and replay ticket at dispatch.
 interface records {
   enum role { owner, editor, reader }
-  record metadata { id: string, title: string, revision: s64, access: role }
+  enum field-kind { text, decimal, boolean, date }
+  variant cell-value { text(string), decimal(string), boolean(bool), date(string) }
+  record field { id: string, name: string, kind: field-kind }
+  variant schema-change {
+    rename(string),
+    add(tuple<string, field-kind>),
+    rename-field(tuple<string, string>),
+    change-type(tuple<string, field-kind>),
+  }
+  record metadata { id: string, title: string, revision: s64, access: role, fields: list<field> }
   record problem { status: u16, type-uri: string }
   record grant { account-id: string, access: role }
   resource collection {
+    alter: func(revision: s64, change: schema-change) -> result<metadata, problem>;
     grants: func() -> result<list<grant>, problem>;
     set-grant: func(revision: s64, account-id: string, access: option<role>) -> result<metadata, problem>;
     describe: func() -> result<metadata, problem>;

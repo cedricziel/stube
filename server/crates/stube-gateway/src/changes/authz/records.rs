@@ -197,3 +197,5 @@ async fn existing_private_inventory_survives_grant_rollout() {
     assert_eq!(records.open(&h.admin, id).await.unwrap().role, Role::Owner);
     hidden(&records, &h.bob, id).await;
 }
+
+mod schema;
