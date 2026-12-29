@@ -161,6 +161,11 @@ async function press(el: HTMLElement, words: string, modifiers: "Control"[] = []
  * mouse that follow a touch, and tells the page about it only after the release.
  */
 function tap(el: HTMLElement, words: string): void {
+  touch(el, words)();
+}
+
+/** The first half of a tap. What it returns puts the caret and ends the tap. */
+function touch(el: HTMLElement, words: string): () => void {
   const spot = placeOf(el, words);
   const at = { clientX: spot.right, clientY: spot.y + spot.height / 2 };
   const under = document.elementFromPoint(at.clientX - 1, at.clientY) ?? el;
@@ -171,13 +176,15 @@ function tap(el: HTMLElement, words: string): void {
   under.dispatchEvent(new TouchEvent("touchend", told));
   under.dispatchEvent(new MouseEvent("mousedown", told));
   el.focus({ preventScroll: true });
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-    const found = node.nodeValue?.indexOf(words) ?? -1;
-    if (found >= 0) document.getSelection()?.collapse(node, found + words.length);
-  }
-  under.dispatchEvent(new MouseEvent("mouseup", told));
-  under.dispatchEvent(new MouseEvent("click", told));
+  return () => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const found = node.nodeValue?.indexOf(words) ?? -1;
+      if (found >= 0) document.getSelection()?.collapse(node, found + words.length);
+    }
+    under.dispatchEvent(new MouseEvent("mouseup", told));
+    under.dispatchEvent(new MouseEvent("click", told));
+  };
 }
 
 describe("Writing in a note", () => {
@@ -229,6 +236,88 @@ describe("Writing in a note", () => {
       await userEvent.keyboard("X");
       ui.getByRole("button", { name: "Back to the notes" }).click();
       await expect.poll(() => saved()).toBe(TEXT.replace(words, `${words}X`));
+    });
+
+  it("a_second_tap_right_after_the_first_counts", async () => {
+    const { el, saved, ui } = await open(390, 844);
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const late = (event: Event): void => {
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("selectionchange", late, { capture: true });
+    cleanup.push(() => {
+      window.removeEventListener("selectionchange", late, { capture: true });
+    });
+    const tell = (): void => {
+      window.removeEventListener("selectionchange", late, { capture: true });
+      document.dispatchEvent(new Event("selectionchange"));
+    };
+    tap(el, "Friday at");
+    await pause(50);
+    const before = el.innerText;
+    const end = touch(el, "Light the");
+    // The phone tells about the first tap while the finger is down again. Nothing moves under it.
+    tell();
+    await pause(50);
+    expect(el.innerText).toBe(before);
+    end();
+    await pause(50);
+    await userEvent.keyboard("X");
+    ui.getByRole("button", { name: "Back to the notes" }).click();
+    await expect.poll(() => saved()).toBe(TEXT.replace("Light the", "Light theX"));
+  });
+
+  for (const app of [false, true])
+    it(`the_line_one_writes_in_stays_above_the_keyboard: ${app ? "app" : "Safari"}`, async () => {
+      // Safari lays its keyboard over the page: only the visual viewport gets smaller.
+      const seen = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, offsetLeft: 0, scale: 1 });
+      const real = window.visualViewport;
+      const matches = window.matchMedia.bind(window);
+      Object.defineProperty(window, "visualViewport", { value: seen, configurable: true });
+      window.matchMedia = (query) =>
+        query === "(pointer: coarse)"
+          ? Object.assign(new EventTarget(), matches("all"), { matches: true })
+          : matches(query);
+      cleanup.push(() => {
+        Object.defineProperty(window, "visualViewport", { value: real, configurable: true });
+        window.matchMedia = matches;
+      });
+      const { el, ui } = await open(390, 844);
+      tap(el, "#trips");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      seen.height = 500;
+      seen.dispatchEvent(new Event("resize"));
+      // The web view of an app is laid out smaller only after it told so, without another event.
+      if (app) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await page.viewport(390, 500);
+      }
+      const bar = ui.getByRole("toolbar");
+      const line = (): DOMRect | undefined =>
+        document.getSelection()?.focusNode?.parentElement?.closest(".cm-line")?.getBoundingClientRect();
+      for (let n = 1; n <= 15; n++) {
+        await userEvent.keyboard(`{Enter}Line ${String(n)}`);
+        // At the end of the note, its edge is below the bar.
+        await expect.poll(() => Math.abs(bar.getBoundingClientRect().bottom - 490)).toBeLessThan(12);
+        await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(bar.getBoundingClientRect().top);
+        expect(line()?.top).toBeGreaterThan(50);
+      }
+      if (!app) {
+        // Sideways, the keyboard leaves no room at all. Upright again, the line is back.
+        for (const height of [-32, 500]) {
+          seen.height = height;
+          seen.dispatchEvent(new Event("resize"));
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        await expect.poll(() => Math.abs(bar.getBoundingClientRect().bottom - 490)).toBeLessThan(12);
+        await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(bar.getBoundingClientRect().top);
+        expect(line()?.top).toBeGreaterThan(50);
+      }
+      // Without the keyboard, the note has its room again.
+      if (app) await page.viewport(390, 844);
+      seen.height = 844;
+      seen.dispatchEvent(new Event("resize"));
+      await expect.poll(() => bar.getBoundingClientRect().bottom).toBeGreaterThan(800);
     });
 
   it("looking_around_saves_nothing", async () => {
@@ -348,7 +437,8 @@ describe("Writing in a note", () => {
     expect(took[54]).toBeLessThan(50);
   });
 
-  const TABLE = "Who brings what:\n\n| What | Who | Cost |\n| --- | :-: | --: |\n| **Bread**, cheese | Kim | 12 |\n| Coffee |  | 7 |\n\nEnd";
+  const TABLE =
+    "Who brings what:\n\n| What | Who | Cost |\n| --- | :-: | --: |\n| **Bread**, cheese | Kim | 12 |\n| Coffee |  | 7 |\n\nEnd";
 
   it("a_table_is_a_table_while_one_writes_in_it", async () => {
     const { el, saved, ui } = await open(980, 760, TABLE);
@@ -370,7 +460,11 @@ describe("Writing in a note", () => {
   });
 
   it("an_empty_cell_keeps_its_column", async () => {
-    const { el, saved, ui } = await open(980, 760, "| What | Who | Cost |\n| --- | --- | --: |\n| Tea | Kim | 12 |\n| Wood | | 18 |\n| Ice || 5 |\n\nEnd");
+    const { el, saved, ui } = await open(
+      980,
+      760,
+      "| What | Who | Cost |\n| --- | --- | --: |\n| Tea | Kim | 12 |\n| Wood | | 18 |\n| Ice || 5 |\n\nEnd",
+    );
     const [twelve, eighteen, five] = ["12", "18", "5"].map((words) => placeOf(el, words));
     if (!twelve || !eighteen || !five) throw new Error("no cells");
     expect(Math.abs(eighteen.right - twelve.right)).toBeLessThan(1);
@@ -506,14 +600,19 @@ describe("Writing in a note", () => {
     await expect.poll(saved).toBe("1. One\n   2. Two");
   });
 
-  for (const [name, width, height] of [["desktop", 1280, 900], ["phone", 390, 844]] as const)
+  for (const [name, width, height] of [
+    ["desktop", 1280, 900],
+    ["phone", 390, 844],
+  ] as const)
     for (const theme of ["light", "dark"] as const)
       it(`tables_pictures_and_quotes_belong_to_the_page: ${name} ${theme}`, async () => {
         document.documentElement.dataset["theme"] = theme;
         const { el } = await open(width, height, `${PLAN}\n![Far](https://example.org/a.png)\n`, true, true);
         await expect.element(page.getByRole("img", { name: "The way from the station" })).toBeVisible();
         expect(el.innerText).not.toMatch(/[|>]|!\[/);
-        expect([...el.querySelectorAll("img[src]")].every((img) => !img.getAttribute("src")?.includes("example.org"))).toBe(true);
+        expect(
+          [...el.querySelectorAll("img[src]")].every((img) => !img.getAttribute("src")?.includes("example.org")),
+        ).toBe(true);
         expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
         await shot(`rest-${name}-${theme}`);
       });

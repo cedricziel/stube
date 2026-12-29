@@ -17,6 +17,7 @@
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { fileContentUrl, toProblem } from "../api.ts";
   import { goToHeading } from "../note-heading.ts";
+  import { aboveKeyboard } from "../write/keyboard.ts";
   import { readNote as parse } from "../note-read.ts";
   import { type Base, readNote, saveCopy } from "../note-save.ts";
   import { Ticks, exact } from "../note-tick.ts";
@@ -583,6 +584,7 @@
     class:page={phase === "ready" && writing}
     class:named={phase === "ready" && above}
     bind:this={page}
+    {@attach aboveKeyboard}
     {onscroll}
     onfocusin={() => {
       inside = true;

@@ -651,6 +651,7 @@ export function live(page: Page): Extension {
     { decorations: (value) => value.decorations },
   );
   let touched = false;
+  let over: AbortController | undefined;
   return [
     look,
     Prec.high(plugin),
@@ -661,10 +662,13 @@ export function live(page: Page): Extension {
       },
       mousedown(event, view) {
         if (event.button !== 0) return;
+        // The press before this one may still wait. It must not draw in the middle of this one.
+        over?.abort();
+        const mine = new AbortController();
+        over = mine;
         view.dispatch({ effects: press.of(true) });
-        const over = new AbortController();
         const release = (): void => {
-          over.abort();
+          mine.abort();
           view.dispatch({ effects: press.of(false) });
         };
         for (const end of ["mouseup", "dragend", "blur"])
@@ -678,12 +682,12 @@ export function live(page: Page): Extension {
               // After a touch the system has put its caret already, and tells the editor later.
               // Drawing before that would put the old caret back.
               const late = setTimeout(release, CARET_MS);
-              over.signal.addEventListener("abort", () => {
+              mine.signal.addEventListener("abort", () => {
                 clearTimeout(late);
               });
-              view.dom.ownerDocument.addEventListener("selectionchange", release, over);
+              view.dom.ownerDocument.addEventListener("selectionchange", release, mine);
             },
-            { signal: over.signal },
+            { signal: mine.signal },
           );
       },
     }),

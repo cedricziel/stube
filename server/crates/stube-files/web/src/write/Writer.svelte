@@ -244,7 +244,17 @@
       view.dispatch({ selection: { anchor: view.state.doc.length } });
       view.focus();
     }
+    // The keyboard takes its room after the focus came, and turning the phone changes it.
+    const seen = touch ? window.visualViewport : null;
+    const keep = (): void => {
+      if (view?.hasFocus)
+        view.dispatch({
+          effects: EditorView.scrollIntoView(view.state.selection.main.head),
+        });
+    };
+    seen?.addEventListener("resize", keep);
     return () => {
+      seen?.removeEventListener("resize", keep);
       view?.destroy();
       view = undefined;
     };
@@ -563,6 +573,7 @@
     /* Whatever a note holds is drawn inside its own box. */
     isolation: isolate;
     display: grid;
+    grid-template-rows: 1fr auto;
   }
   .writer :global(.cm-editor) {
     outline: none;
@@ -741,6 +752,8 @@
   }
   .bar {
     position: sticky;
+    /* The editor puts itself behind everything else in the box. */
+    order: 1;
     inset-block-end: 0;
     z-index: 1;
     display: flex;
