@@ -237,6 +237,16 @@ class FilesApi {
   Future<void> removeNotebook({required String id}) =>
       _client.delete<void>('/api/files/v1/notebooks/${id}');
 
+  /// renameNote
+  Future<RenamedNote> renameNote({
+    required String id,
+    required RenameNote body,
+  }) => _client.post<RenamedNote>(
+    '/api/files/v1/files/${id}/note-rename',
+    body: body.toJson(),
+    decode: (json) => RenamedNote.fromJson(json as Map<String, dynamic>),
+  );
+
   /// renameSpace
   Future<void> renameSpace({required String id}) =>
       _client.patch<void>('/api/files/v1/spaces/${id}');

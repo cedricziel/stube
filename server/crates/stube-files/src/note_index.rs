@@ -34,8 +34,10 @@ pub const JOB: &str = "files.note-index";
 /// read again and keeps its old marks until then.
 const RULES: i16 = 1;
 /// The notes one run reads at most, and how long it goes on starting them.
-const RUN_NOTES: usize = 200;
-const RUN_TIME: Duration = Duration::from_secs(30);
+const RUN: Budget = Budget {
+    notes: 200,
+    time: Duration::from_secs(30),
+};
 /// A longer note has no marks.
 const MAX_BYTES: i64 = 1024 * 1024;
 /// The longest link or tag kept, as the table checks.
@@ -60,24 +62,32 @@ macro_rules! stale {
     };
 }
 
+/// How much one run does.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Budget {
+    pub(crate) notes: usize,
+    pub(crate) time: Duration,
+}
+
+/// A note and the content it has.
 #[derive(sqlx::FromRow)]
-struct Stale {
-    id: Uuid,
-    content_version: i64,
+pub(crate) struct Stored {
+    pub(crate) id: Uuid,
+    pub(crate) content_version: i64,
     blob_hash: Vec<u8>,
-    size: i64,
+    pub(crate) size: i64,
 }
 
 /// Reads notes until none is left or the run is over; `true` when some are left.
-async fn run(ctx: &ModuleCtx, scope: &TxScope) -> Result<bool, Problem> {
+pub(crate) async fn run(ctx: &ModuleCtx, scope: &TxScope, budget: Budget) -> Result<bool, Problem> {
     let mut tx = ctx.begin(scope).await?;
-    let notes: Vec<Stale> = sqlx::query_as(concat!(
+    let notes: Vec<Stored> = sqlx::query_as(concat!(
         "SELECT n.id, n.content_version, n.blob_hash, n.size",
         stale!(),
         "ORDER BY n.modified_at DESC LIMIT $2"
     ))
     .bind(RULES)
-    .bind(i64::try_from(RUN_NOTES + 1).unwrap_or(i64::MAX))
+    .bind(i64::try_from(budget.notes + 1).unwrap_or(i64::MAX))
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
@@ -89,8 +99,8 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope) -> Result<bool, Problem> {
     tx.commit().await?;
     let started = Instant::now();
     let mut left = notes.len();
-    for note in notes.iter().take(RUN_NOTES) {
-        if started.elapsed() >= RUN_TIME {
+    for note in notes.iter().take(budget.notes) {
+        if started.elapsed() >= budget.time {
             break;
         }
         let hidden = chains.get(&note.id).is_none_or(hidden);
@@ -133,10 +143,10 @@ fn hidden(chain: &Chain) -> bool {
 
 /// The text of a note, empty when it is too long or no text. `None` when the storage could
 /// not give it.
-async fn content(
+pub(crate) async fn content(
     ctx: &ModuleCtx,
     scope: &TxScope,
-    note: &Stale,
+    note: &Stored,
 ) -> Result<Option<String>, Problem> {
     if note.size > MAX_BYTES {
         return Ok(Some(String::new()));
@@ -166,7 +176,7 @@ async fn content(
 async fn store(
     ctx: &ModuleCtx,
     scope: &TxScope,
-    note: &Stale,
+    note: &Stored,
     text: Option<&str>,
     again: bool,
 ) -> Result<(), Problem> {
@@ -277,7 +287,7 @@ async fn job_run(slot: Slot, job: JobCtx) -> JobOutcome {
         };
     };
     let result = async {
-        if run(ctx, &scope).await? {
+        if run(ctx, &scope, RUN).await? {
             let mut tx = ctx.begin(&scope).await?;
             ctx.jobs()
                 .map_err(|e| Problem::internal(&e))?

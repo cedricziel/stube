@@ -70,8 +70,8 @@ Requires: notes-app group 6
 
 Requires: notes-app group 6
 
-- [ ] 8.1 The rename and its job; prove with `server/crates/stube/tests/files_note_rename.rs` `links_follow_a_rename`, `only_the_name_changes`, `a_note_of_the_same_name_keeps_its_links`, `notes_i_may_only_view_stay`, `notes_in_the_trash_stay`, `a_person_with_only_single_notes_renames_only_the_file`, `a_note_in_no_notebook_is_renamed_alone`, `a_change_meanwhile_is_kept`, `a_repeated_rename_changes_nothing` and `rename_rest_mcp_parity`.
-- [ ] 8.2 Rename in Notes, with the question when notes of others change; prove with `web/test/notes-rename.test.ts` `the_question_says_how_many`.
+- [x] 8.1 The rename and the links in one request; prove with `server/crates/stube/tests/files_note_rename.rs` `links_follow_a_rename`, `only_the_name_changes`, `a_note_of_the_same_name_keeps_its_links`, `notes_i_may_only_view_stay`, `notes_in_the_trash_stay`, `a_person_who_sees_only_a_part_renames_only_the_file`, `a_note_in_no_notebook_is_renamed_alone`, `a_note_saved_before_the_write_stays`, `an_assistant_asks_before_a_rename`, `a_change_meanwhile_is_kept`, `a_repeated_rename_changes_nothing` and `rename_rest_mcp_parity`.
+- [x] 8.2 Rename in Notes, with the question when notes of others change; prove with `web/test/notes-rename.test.ts` `the_question_says_how_many` and `a_person_who_sees_only_a_part_is_told`.
 
 ## 9. Notes in Hub (scope `app-files`)
 

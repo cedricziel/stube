@@ -54,6 +54,18 @@ The links work in Files too, when you open the note there.
 
 ![The note Bread with a tag. Below it, Linked from names Packing list in Trips](images/notes/linked.png)
 
+## Rename a note
+
+Open the note and select **Rename**. While you type, Notes says how many notes link here and will get the new name. If the notebook is shared, that includes notes other people wrote.
+
+![Renaming Bread: one note links here and will get the new name](images/notes/rename.png)
+
+Some notes can keep the old name: notes you may not change, notes somebody else saves at the same moment, and the rest when more than 500 notes link here. Notes tells you how many before and after you rename. Each changed note keeps its earlier version.
+
+If you can open only a part of the notebook, only the note gets the new name. Links to it do not change, and Notes tells you so.
+
+A rename in Files, or by another program, changes no links.
+
 ## Sort notes with tags
 
 Write `#recipe` anywhere in a note. The tags of the notebook are listed below the folders, each with its number of notes. Select a tag there or in a note to list its notes.
@@ -87,7 +99,7 @@ A folder that is on an external disk cannot be a notebook, because Stube only re
 
 <!-- contributors -->
 
-The pictures use synthetic data and the real window. To render them again, run this from the repository root and copy the files `notes-wide.png`, `notes-open-note.png`, `notes-menu.png`, `notes-suggest.png` and `notes-linked.png` to `docs/images/notes/`:
+The pictures use synthetic data and the real window. To render them again, run this from the repository root and copy the files `notes-wide.png`, `notes-open-note.png`, `notes-menu.png`, `notes-suggest.png`, `notes-linked.png` and `notes-rename.png` to `docs/images/notes/`:
 
 ```sh
 VITE_CAPTURE=../../.shots pnpm exec vitest run --project files-browser notes.test

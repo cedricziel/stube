@@ -40,7 +40,7 @@ Rollback: restore the backup made before the update with the previous image. Not
 `GET /notebooks/{id}/notes` answers folders and Markdown files as one flat list with `id`, `parent`, `name`, `kind` and `modified_at`, in pages of up to 2,000. The window builds the tree from it, and **Open note** and the suggestions search in it without asking again, so they answer while typing.
 
 - Access is checked once on the notebook, because everything below a folder can be viewed by whoever may view the folder. A test compares the list, and later the tags and links, with what the same person gets for each item alone. Its notebook has a deeper note with a share of its own, a note put in the trash before the notebook was shared, a note below a trashed folder and a nested notebook.
-- **Only live items.** `view` stays true for something in the trash, so it is not enough. An item counts only when neither it nor any folder above it is in the trash, the rule of `Chain::is_live`. That holds for every list, count, link, tag, picture and suggestion, and for the rename job. A note below a trashed folder has no mark of its own, so the folders above it decide. A notebook in the trash, or inside a trashed folder, is not listed and its address answers `404`.
+- **Only live items.** `view` stays true for something in the trash, so it is not enough. An item counts only when neither it nor any folder above it is in the trash, the rule of `Chain::is_live`. That holds for every list, count, link, tag, picture and suggestion, and for a rename. A note below a trashed folder has no mark of its own, so the folders above it decide. A notebook in the trash, or inside a trashed folder, is not listed and its address answers `404`.
 - Names that start with a dot are left out, with everything below them. Those are the settings folders of other programs. They are never read, listed or changed.
 - The answer has an `ETag` for the whole list, whichever page is asked for. The window asks at most every 30 seconds, not while it is hidden and at once when it shows again, with `If-None-Match`, and reads the list again only when it changed. The `/changes` of the space cannot serve here: a person with one shared folder may not read the changes of the Home around it.
 
@@ -81,15 +81,17 @@ The forms, everywhere outside code:
 
 ## D6. What a rename does
 
-Renaming in Notes, or with `files_rename_note`, renames the file. If the person may view the whole notebook of the note, the same transaction queues one job that replaces the old name in the links of the other notes in that notebook. Only the name changes: the heading, the other words and every other byte stay.
+Renaming in Notes, or with `files_rename_note`, renames the file. If the person may view the whole notebook of the note, the same request replaces the old name in the links of the other notes in that notebook. Only the name changes: the heading, the other words and every other byte stay.
 
-If the person sees only single notes of the notebook, or the note is in no notebook, only the file is renamed. A link that others read as a nearer note of the same name, hidden from this person, would otherwise be sent to the wrong note. With this rule the job never meets a note that is hidden from the person.
+If the person sees only single notes of the notebook, or the note is in no notebook, only the file is renamed. A link that others read as a nearer note of the same name, hidden from this person, would otherwise be sent to the wrong note. With this rule the rename never meets a note that is hidden from the person.
 
-- The job acts for the person who renamed and checks first that they may still view the notebook. It changes only live notes (D3) that this person may edit at that moment, each through the ordinary save with the version that was read, so each change is an earlier version that can be restored and names who made it.
-- **Other people's notes.** In a shared notebook their notes change too when the person may edit them, since a shared notebook is one collection. Notes the person may only view stay as they are, and the answer says how many. When only the file is renamed, the answer says nothing about links, not even that there may be some.
-- A note that changed meanwhile is read again and tried again. A note that already has the new name is left alone, so a repeated job is harmless.
+- The texts are read and rewritten first. One transaction then renames the file and saves each changed note, so either everything has the new name or nothing changed. It changes only live notes (D3) that this person may edit at that moment, each through the ordinary save, so each change is an earlier version that can be restored and names who made it.
+- One request changes at most 500 notes and 16 MiB of text. The rest stays as it is and is counted as not changed.
+- **Other people's notes.** In a shared notebook their notes change too when the person may edit them, since a shared notebook is one collection. Notes the person may only view stay as they are, and the answer says how many. When only the file is renamed, `links_checked` is `false` and the window says that links did not change. The answer is the same whether the note is in no notebook or in one that this person cannot see, and it never says that a link exists.
+- A note that somebody saved after it was read stays as it is and is counted. A repeated request with the same key changes nothing twice.
 - A link that meant another note of the same name is left alone.
 - `dry_run` answers how many notes would change, for the question before a rename that touches notes of others.
+- `files_rename_note` can change many notes, so it is marked destructive: an app asks the person first, as for `files_replace`.
 
 A rename in Files, over WebDAV or by desktop sync changes no other file, as today. An editor on a synced copy changes its links itself, and two programs doing it would conflict.
 

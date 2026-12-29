@@ -179,4 +179,17 @@ describe("Notes in a browser", () => {
     await userEvent.click(page.getByRole("link", { name: "Packing list" }));
     await expect.element(page.getByText(/Shoes and a rain jacket/)).toBeVisible();
   });
+
+  it("the_rename_says_what_it_changes", async () => {
+    const { el, server } = await open(390, 760, notePath(BREAD));
+    linked(server);
+    await userEvent.click(page.getByRole("button", { name: "Rename" }));
+    await expect.element(page.getByRole("textbox", { name: "Name" })).toHaveFocus();
+    await userEvent.keyboard("Sourdough");
+    await expect.element(page.getByText("1 note links here and will get the new name.")).toBeVisible();
+    fits(el);
+    await shot("rename");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("heading", { name: "Sourdough", level: 1 })).toBeVisible();
+  });
 });

@@ -404,7 +404,7 @@ pub async fn patch(
 ) -> Result<NodeItem, Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    let item = patch_in(ctx, &mut tx, principal, id, if_match, request, None).await?;
+    let item = patch_in(ctx, &mut tx, principal, id, Some(if_match), request, None).await?;
     tx.commit().await?;
     Ok(item)
 }
@@ -414,7 +414,7 @@ pub(crate) async fn patch_in(
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,
     id: Uuid,
-    if_match: &IfMatch,
+    if_match: Option<&IfMatch>,
     request: PatchNode,
     prelocked: Option<MoveRows>,
 ) -> Result<NodeItem, Problem> {
@@ -453,7 +453,7 @@ async fn patch_change_in(
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,
     id: Uuid,
-    if_match: &IfMatch,
+    if_match: Option<&IfMatch>,
     change: Change,
     locked: &MoveRows,
 ) -> Result<NodeItem, Problem> {
@@ -497,9 +497,11 @@ async fn patch_change_in(
             "A folder cannot be moved into another space",
         ));
     }
-    if_match.check(&ETag::strong(
-        u64::try_from(source.version).unwrap_or_default(),
-    ))?;
+    if let Some(if_match) = if_match {
+        if_match.check(&ETag::strong(
+            u64::try_from(source.version).unwrap_or_default(),
+        ))?;
+    }
     let name = match change.name {
         Some(name) => name,
         None => Name::parse(&chain.node().name, "/name")?,

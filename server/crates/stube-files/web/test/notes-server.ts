@@ -32,6 +32,10 @@ export function notesServer() {
     log: [] as string[],
     /** The notes that link to a note. */
     linked: new Map<string, string[]>(),
+    /** Those of them that stay as they are when a note is renamed. */
+    kept: new Set<string>(),
+    /** Whether the person may open the whole notebook. */
+    whole: true,
     /** The notes that hold a tag. */
     tags: new Map<string, string[]>(),
     /** Answers instead of the route. */
@@ -137,7 +141,10 @@ export function notesServer() {
       url.pathname,
     );
     if (tagged) {
-      const items = [...server.tags].map(([tag, notes]) => ({ tag, notes: notes.length }));
+      const items = [...server.tags].map(([tag, notes]) => ({
+        tag,
+        notes: notes.length,
+      }));
       return Response.json({ items, truncated: false });
     }
     const list = /^\/api\/files\/v1\/notebooks\/([\w-]+)\/notes$/.exec(
@@ -166,10 +173,47 @@ export function notesServer() {
       url.pathname,
     );
     if (linked) {
-      const names = server.linked.get(`stube:files:file:${linked[1] ?? ""}`) ?? [];
+      const names =
+        server.linked.get(`stube:files:file:${linked[1] ?? ""}`) ?? [];
       return Response.json({
         linked_from: names.map((id) => ({ id, name: files.get(id)?.name })),
         truncated: false,
+      });
+    }
+    const renamed = /^\/api\/files\/v1\/files\/([\w-]+)\/note-rename$/.exec(
+      url.pathname,
+    );
+    if (renamed) {
+      const id = `stube:files:file:${renamed[1] ?? ""}`;
+      const file = files.get(id);
+      if (!file) return gone();
+      const body = JSON.parse(init.body as string) as {
+        name: string;
+        dry_run?: boolean;
+      };
+      const name = `${body.name}.md`;
+      const from = server.whole ? (server.linked.get(id) ?? []) : [];
+      const taken = [...files].some(
+        ([one, { name: other, parent }]) =>
+          one !== id && other === name && parent === file.parent,
+      );
+      if (!body.dry_run) {
+        if (taken)
+          return problem(
+            409,
+            "urn:stube:problem:conflict",
+            "The name is taken",
+          );
+        file.name = name;
+        file.version += 1;
+      }
+      const kept = from.filter((one) => server.kept.has(one)).length;
+      return Response.json({
+        id,
+        name,
+        changed: from.length - kept,
+        not_changed: kept,
+        links_checked: server.whole,
       });
     }
     const content = /^\/api\/files\/v1\/files\/([\w-]+)\/content$/.exec(

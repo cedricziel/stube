@@ -6167,6 +6167,23 @@ class ReindexRun {
   Map<String, dynamic> toJson() => {'id': id, 'state': state};
 }
 
+/// The body of `POST /files/{id}/note-rename`.
+class RenameNote {
+  const RenameNote({this.dryRun, required this.name});
+
+  factory RenameNote.fromJson(Map<String, dynamic> json) => RenameNote(
+    dryRun: json['dry_run'] == null ? null : json['dry_run'] as bool,
+    name: json['name'] as String,
+  );
+
+  final bool? dryRun;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    if (dryRun != null) 'dry_run': dryRun!,
+    'name': name,
+  };
+}
+
 class RenameShoppingItem {
   const RenameShoppingItem({required this.label, required this.revision});
 
@@ -6192,6 +6209,38 @@ class RenameTaskList {
   final String name;
   final int revision;
   Map<String, dynamic> toJson() => {'name': name, 'revision': revision};
+}
+
+/// What a rename did, or would do.
+class RenamedNote {
+  const RenamedNote({
+    required this.changed,
+    required this.id,
+    required this.linksChecked,
+    required this.name,
+    required this.notChanged,
+  });
+
+  factory RenamedNote.fromJson(Map<String, dynamic> json) => RenamedNote(
+    changed: json['changed'] as int,
+    id: json['id'] as String,
+    linksChecked: json['links_checked'] as bool,
+    name: json['name'] as String,
+    notChanged: json['not_changed'] as int,
+  );
+
+  final int changed;
+  final String id;
+  final bool linksChecked;
+  final String name;
+  final int notChanged;
+  Map<String, dynamic> toJson() => {
+    'changed': changed,
+    'id': id,
+    'links_checked': linksChecked,
+    'name': name,
+    'not_changed': notChanged,
+  };
 }
 
 /// The answer of an accepted rescan.

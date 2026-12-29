@@ -6272,6 +6272,24 @@
         ],
         "type": "object"
       },
+      "RenameNote": {
+        "additionalProperties": false,
+        "description": "The body of `POST /files/{id}/note-rename`.",
+        "properties": {
+          "dry_run": {
+            "description": "Only answer how many notes would change.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The new name. The ending of the file stays, unless the name has one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "RenameShoppingItem": {
         "additionalProperties": false,
         "properties": {
@@ -6305,6 +6323,41 @@
         "required": [
           "name",
           "revision"
+        ],
+        "type": "object"
+      },
+      "RenamedNote": {
+        "description": "What a rename did, or would do.",
+        "properties": {
+          "changed": {
+            "description": "How many notes have the new name in their links.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "The note's global ID.",
+            "type": "string"
+          },
+          "links_checked": {
+            "description": "Whether links to the note were looked for. `false` when the caller may not view the\nwhole notebook, or the note is in none; the two are not told apart.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The new name of its file.",
+            "type": "string"
+          },
+          "not_changed": {
+            "description": "How many notes keep a link to the old name: the caller may not change them, somebody\nsaved them meanwhile, or there were too many for one request.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "changed",
+          "not_changed",
+          "links_checked"
         ],
         "type": "object"
       },
@@ -10509,6 +10562,124 @@
           {
             "oidc": [
               "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/files/{id}/note-rename": {
+      "post": {
+        "description": "Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise only the note is renamed and `links_checked` is false. `dry_run` only counts.",
+        "operationId": "renameNote",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenamedNote"
+                }
+              }
+            },
+            "description": "What was renamed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller may only view the note"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such note"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The name is taken"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
             ]
           }
         ],

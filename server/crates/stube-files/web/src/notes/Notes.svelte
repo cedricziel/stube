@@ -542,6 +542,7 @@
               }}
               onopen={show}
               who={whoOf(home)}
+              shared={home?.shared ?? false}
               lost={lost || !home}
               canEdit={home?.can_edit ?? false}
               onsaved={saved}

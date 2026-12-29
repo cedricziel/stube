@@ -49,17 +49,58 @@ pub struct NoteLinks {
 }
 
 /// A live note with the name looked for.
-struct Target {
-    id: Uuid,
+#[derive(Clone)]
+pub(crate) struct Target {
+    pub(crate) id: Uuid,
     parent: Option<Uuid>,
-    /// The compared names of the folders above that the caller may view, the nearest first.
+    /// The names of the folders above that the caller may view, the nearest first.
+    pub(crate) names: Vec<String>,
+    /// The same as they are compared.
     above: Vec<String>,
     path: String,
 }
 
+impl Target {
+    fn new(id: Uuid, parent: Option<Uuid>, names: Vec<String>, key: &str) -> Self {
+        let mut path: Vec<&str> = names.iter().rev().map(String::as_str).collect();
+        path.push(key);
+        Self {
+            id,
+            parent,
+            path: path.join("/"),
+            above: names.iter().map(|name| name_key(name)).collect(),
+            names,
+        }
+    }
+
+    /// The same note under another name.
+    pub(crate) fn renamed(&self, key: &str) -> Self {
+        Self::new(self.id, self.parent, self.names.clone(), key)
+    }
+}
+
+/// Where the links of a note look for notes.
+pub(crate) struct Place {
+    pub(crate) root: Uuid,
+    /// How many levels to look down.
+    depth: i32,
+    /// It is a notebook, and not only the folder of the note.
+    pub(crate) book: bool,
+}
+
+/// A note that names another one of a certain name.
+#[derive(sqlx::FromRow)]
+pub(crate) struct Source {
+    pub(crate) id: Uuid,
+    pub(crate) folder: Option<Uuid>,
+    name: String,
+    /// The link as written.
+    pub(crate) text: String,
+}
+
 /// Where a link written `text` in a note of `folder` leads, as `resolve` in the web's `tree.ts`:
 /// the note in the same folder, then the one with the shortest path, then the first by path.
-fn resolve(targets: &[Target], text: &str, folder: Option<Uuid>) -> Option<Uuid> {
+pub(crate) fn resolve(targets: &[Target], text: &str, folder: Option<Uuid>) -> Option<Uuid> {
     let mut folders: Vec<String> = text
         .split('/')
         .map(str::trim)
@@ -76,17 +117,27 @@ fn resolve(targets: &[Target], text: &str, folder: Option<Uuid>) -> Option<Uuid>
 }
 
 /// Which of `objects` the caller may view.
-async fn viewable(
+pub(crate) async fn viewable(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
+    objects: Vec<ObjectRef>,
+) -> Result<HashSet<ObjectRef>, Problem> {
+    allowed(ctx, tx, principal, "view", objects).await
+}
+
+pub(crate) async fn allowed(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    permission: &str,
     objects: Vec<ObjectRef>,
 ) -> Result<HashSet<ObjectRef>, Problem> {
     let mut found = HashSet::new();
     for objects in objects.chunks(MAX_BATCH) {
         let view = ctx
             .authz()?
-            .check_batch(tx, principal, "view", objects)
+            .check_batch(tx, principal, permission, objects)
             .await?;
         found.extend(
             objects
@@ -99,9 +150,9 @@ async fn viewable(
     Ok(found)
 }
 
-/// The highest notebook above the node, or its folder alone, and how many levels to look down.
+/// The highest notebook above the node, or its folder alone.
 /// Whether the caller may view that folder does not matter: only notes they may view count.
-async fn place(tx: &mut HouseholdTx, chain: &Chain) -> Result<(Uuid, i32), Problem> {
+pub(crate) async fn place(tx: &mut HouseholdTx, chain: &Chain) -> Result<Place, Problem> {
     let above: Vec<Uuid> = chain.nodes()[1..].iter().map(|node| node.id).collect();
     let books: HashSet<Uuid> = sqlx::query_scalar(
         "SELECT folder_id FROM m_files.notebooks \
@@ -114,10 +165,18 @@ async fn place(tx: &mut HouseholdTx, chain: &Chain) -> Result<(Uuid, i32), Probl
     .into_iter()
     .collect();
     if let Some(book) = above.iter().rev().find(|id| books.contains(id)) {
-        return Ok((*book, levels()));
+        return Ok(Place {
+            root: *book,
+            depth: levels(),
+            book: true,
+        });
     }
     let folder = above.first().ok_or_else(missing)?;
-    Ok((*folder, 1))
+    Ok(Place {
+        root: *folder,
+        depth: 1,
+        book: false,
+    })
 }
 
 fn missing() -> Problem {
@@ -144,41 +203,30 @@ async fn links(
         .await?
         .is_empty()
         || note.kind != Kind::File
-        || note_marks::stem(&note.name) == note.name
+        || !note_marks::is_note(&note.name)
     {
         return Err(missing());
     }
     let key = note_marks::key(&note.name);
-    let (root, depth) = place(tx, &chain).await?;
-    let sources: Vec<(Uuid, Option<Uuid>, String, String)> = sqlx::query_as(concat!(
-        inside!(),
-        "SELECT i.id, i.parent_id, i.name, m.text FROM inside i \
-           JOIN m_files.note_marks m \
-             ON m.household_id = core.current_household() AND m.note_id = i.id \
-          WHERE m.key = $3 AND m.kind IN ('link', 'embed') AND i.id <> $4"
-    ))
-    .bind(root)
-    .bind(depth)
-    .bind(&key)
-    .bind(id)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?;
+    let place = place(tx, &chain).await?;
+    let mut sources = sources(tx, &place, &key).await?;
+    sources.retain(|source| source.id != id);
     if sources.is_empty() {
         return Ok(NoteLinks {
             linked_from: Vec::new(),
             truncated: false,
         });
     }
-    let targets = targets(ctx, tx, principal, root, depth, &key).await?;
-    let ids: HashSet<Uuid> = sources.iter().map(|source| source.0).collect();
+    let targets = targets(ctx, tx, principal, &place, &key).await?;
+    let ids: HashSet<Uuid> = sources.iter().map(|source| source.id).collect();
     let seen = viewable(ctx, tx, principal, ids.into_iter().map(file).collect()).await?;
     let found: HashMap<Uuid, String> = sources
         .into_iter()
-        .filter(|(from, folder, _, text)| {
-            seen.contains(&file(*from)) && resolve(&targets, text, *folder) == Some(id)
+        .filter(|source| {
+            seen.contains(&file(source.id))
+                && resolve(&targets, &source.text, source.folder) == Some(id)
         })
-        .map(|(from, _, name, _)| (from, name))
+        .map(|source| (source.id, source.name))
         .collect();
     let mut found: Vec<(Uuid, String)> = found.into_iter().collect();
     found.sort_by_cached_key(|(id, name)| (name_key(name), *id));
@@ -196,13 +244,33 @@ async fn links(
     })
 }
 
-/// The notes below `root` with the name `key` that the caller may view.
-async fn targets(
+/// The live notes of `place` that name a note `key` in a link.
+pub(crate) async fn sources(
+    tx: &mut HouseholdTx,
+    place: &Place,
+    key: &str,
+) -> Result<Vec<Source>, Problem> {
+    sqlx::query_as(concat!(
+        inside!(),
+        "SELECT i.id, i.parent_id AS folder, i.name, m.text FROM inside i \
+           JOIN m_files.note_marks m \
+             ON m.household_id = core.current_household() AND m.note_id = i.id \
+          WHERE m.key = $3 AND m.kind IN ('link', 'embed')"
+    ))
+    .bind(place.root)
+    .bind(place.depth)
+    .bind(key)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))
+}
+
+/// The notes of `place` with the name `key` that the caller may view.
+pub(crate) async fn targets(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
-    root: Uuid,
-    depth: i32,
+    place: &Place,
     key: &str,
 ) -> Result<Vec<Target>, Problem> {
     let ids: Vec<Uuid> = sqlx::query_scalar(concat!(
@@ -211,8 +279,8 @@ async fn targets(
              ON n.household_id = core.current_household() AND n.id = i.id \
           WHERE i.kind = 'file' AND n.name_key IN ($3 || '.md', $3 || '.markdown')"
     ))
-    .bind(root)
-    .bind(depth)
+    .bind(place.root)
+    .bind(place.depth)
     .bind(key)
     .fetch_all(tx.conn())
     .await
@@ -230,19 +298,12 @@ async fn targets(
         .into_iter()
         .filter(|(_, chain)| seen.contains(&chain.node().object()))
         .map(|(id, chain)| {
-            let above: Vec<&str> = chain.nodes()[1..]
-                .iter()
-                .take_while(|folder| folder.id != root && seen.contains(&folder.object()))
-                .map(|folder| folder.name.as_str())
+            let above = chain.nodes()[1..].iter();
+            let names = above
+                .take_while(|folder| folder.id != place.root && seen.contains(&folder.object()))
+                .map(|folder| folder.name.clone())
                 .collect();
-            let mut path: Vec<&str> = above.iter().rev().copied().collect();
-            path.push(key);
-            Target {
-                id,
-                parent: chain.node().parent,
-                path: path.join("/"),
-                above: above.into_iter().map(name_key).collect(),
-            }
+            Target::new(id, chain.node().parent, names, key)
         })
         .collect())
 }
@@ -316,12 +377,9 @@ mod tests {
     use super::*;
 
     fn target(id: u128, parent: u128, folders: &[&str]) -> Target {
-        Target {
-            id: Uuid::from_u128(id),
-            parent: Some(Uuid::from_u128(parent)),
-            above: folders.iter().rev().map(|name| name_key(name)).collect(),
-            path: [folders, &["packing list"]].concat().join("/"),
-        }
+        let names = folders.iter().rev().map(|name| (*name).to_owned());
+        let parent = Some(Uuid::from_u128(parent));
+        Target::new(Uuid::from_u128(id), parent, names.collect(), "packing list")
     }
 
     #[test]

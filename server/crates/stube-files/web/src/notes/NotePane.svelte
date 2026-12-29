@@ -25,6 +25,7 @@
   import Editor from "./Editor.svelte";
   import LinkedFrom from "./LinkedFrom.svelte";
   import { nameOf } from "./names.ts";
+  import Rename from "./Rename.svelte";
   import { Tree, titleOf } from "./tree.ts";
 
   /** One note, read or edited in its place. The window gives each note a pane of its own. */
@@ -36,6 +37,7 @@
     book,
     folder,
     who,
+    shared,
     canEdit,
     lost,
     tree,
@@ -61,6 +63,8 @@
     /** The notebook it was opened or started in. */
     book: string;
     who: string;
+    /** Others can open the notebook too. */
+    shared: boolean;
     canEdit: boolean;
     /** The person may no longer open the notebook. */
     lost: boolean;
@@ -112,6 +116,7 @@
   let origin = untrack(() => ({ book, folder, within }));
   /** The file name of a new note, or of a text whose note is not open here any more. */
   let named = $state(untrack(() => name));
+  let renaming = $state(false);
 
   const typed = $derived(crlf ? text.replace(/\r?\n/g, "\r\n") : text);
   /** No file has the text yet. */
@@ -424,6 +429,16 @@
             Done
           </Button>
         {:else if canEdit}
+          {#if entry}
+            <Button
+              variant="quiet"
+              onclick={() => {
+                renaming = true;
+              }}
+            >
+              Rename
+            </Button>
+          {/if}
           <Button onclick={() => void edit()}>Edit</Button>
         {/if}
       {/if}
@@ -524,6 +539,18 @@
     {/if}
   </div>
 </div>
+
+{#if entry && canEdit && !lost}
+  <Rename
+    {ctx}
+    note={entry}
+    {shared}
+    bind:open={renaming}
+    onrenamed={() => {
+      onsaved();
+    }}
+  />
+{/if}
 
 <style>
   .pane {

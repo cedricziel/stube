@@ -158,3 +158,29 @@ export async function listTagged(
   const { entries } = await listNotes(api, book, signal, { tag });
   return new Set(entries.map((entry) => entry.id));
 }
+
+export interface Renamed {
+  /** The new name of the file. */
+  readonly name: string;
+  /** How many notes have the new name in their links. */
+  readonly changed: number;
+  /** How many notes keep a link to the old name. */
+  readonly not_changed: number;
+  /** Whether links were looked for: only when the person may open the whole notebook. */
+  readonly links_checked: boolean;
+}
+
+/** Renames a note and the links to it, or only counts them. */
+export async function renameNote(
+  api: ApiAccess,
+  note: string,
+  body: { readonly name: string; readonly dry_run?: true },
+  key: string,
+  signal: AbortSignal,
+): Promise<Renamed> {
+  const path = `/api/files/v1/files/${pathId(note)}/note-rename`;
+  const headers = { "Idempotency-Key": key };
+  return (await (
+    await post(api, path, body, signal, "POST", headers)
+  ).json()) as Renamed;
+}

@@ -38,6 +38,12 @@ pub fn key(name: &str) -> String {
     name_key(stem(last))
 }
 
+/// Whether a file of this name is a note.
+#[must_use]
+pub fn is_note(name: &str) -> bool {
+    stem(name).len() < name.len()
+}
+
 /// A note's name as a person says it.
 #[must_use]
 pub fn stem(name: &str) -> &str {
