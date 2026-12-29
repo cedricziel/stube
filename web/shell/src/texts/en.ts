@@ -9,17 +9,29 @@ export const en = {
     closeWindow: "Close window",
     tryAgain: "Try again",
     launcher: "Launcher",
+    home: "Home",
     search: "Search",
     apps: "Apps",
   },
   systemApps: { search: "Search", settings: "Settings", admin: "Admin" },
+  home: {
+    morning: {
+      named: (name: string) => `Good morning, ${name}`,
+      plain: "Good morning",
+    },
+    afternoon: {
+      named: (name: string) => `Good afternoon, ${name}`,
+      plain: "Good afternoon",
+    },
+    evening: {
+      named: (name: string) => `Good evening, ${name}`,
+      plain: "Good evening",
+    },
+  },
   desktop: {
     label: (household: string) => `Desktop of ${household}`,
     unnamed: "Desktop",
     app: "App",
-    none: "No apps open",
-    noneAdvice: "Open an app from the launcher.",
-    openLauncher: "Open launcher",
     noApps: "No apps yet",
     noAppsAdmin:
       "This household has no apps to open yet. Turn apps on in Admin, then reload Stube.",

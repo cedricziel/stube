@@ -8,7 +8,7 @@
   import type { WindowEntry } from "./context/windows.ts";
   import ToastRegion from "./context/ToastRegion.svelte";
   import Desktop from "./desktop/Desktop.svelte";
-  import EmptyDesktop from "./desktop/EmptyDesktop.svelte";
+  import Home from "./desktop/Home.svelte";
   import {
     Button,
     EmptyState,
@@ -78,19 +78,14 @@
     });
   });
 
-  /** Back past the first app shows the open apps, or the launcher without any. */
-  function home(): void {
-    const switcher = document.querySelector<HTMLElement>(
-      ".bottom-bar .switcher button",
-    );
-    if (switcher) switcher.click();
-    else launcher = true;
-  }
   $effect(() =>
     untrack(() =>
       syncLocation(shell.windows, window, {
         compact: () => compact.current,
-        onhome: home,
+        // Back past the first app.
+        onhome: () => {
+          shell.windows.showHome();
+        },
       }),
     ),
   );
@@ -176,11 +171,11 @@
         compact={compact.current}
       >
         {#snippet empty()}
-          <EmptyDesktop
+          <Home
             {apps}
-            onlauncher={() => {
-              launcher = true;
-            }}
+            name={booted.session.display_name}
+            household={booted.manifest.household.name}
+            locale={shell.locale}
             onopen={openApp}
           />
         {/snippet}
@@ -236,6 +231,9 @@
     <BottomBar
       windows={shell.windows}
       onhome={() => {
+        shell.windows.showHome();
+      }}
+      onsearch={() => {
         launcher = true;
       }}
       {end}

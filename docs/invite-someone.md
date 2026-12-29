@@ -10,7 +10,7 @@ This guide is for the owner or an admin of a household. The person you invite ca
 ## Create a link on the web
 
 1. Open Stube in a web browser and sign in.
-2. Open the launcher and choose **Admin**.
+2. Choose **Admin**, on Home or in the launcher.
 3. Choose **Invitations**.
 4. Choose a **Role**. **Member** is selected at the start.
 5. Choose how long the link works under **Valid for**: **1 day**, **7 days** or **30 days**.

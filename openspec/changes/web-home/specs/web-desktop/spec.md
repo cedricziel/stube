@@ -1,15 +1,22 @@
-# Spec Delta
-
 ## ADDED Requirements
 
 ### Requirement: Home
 
-While no window is in front, the shell SHALL show Home: a greeting, the date, the household, and a tile for each app the person can open. It SHALL show unseen album photos and at most four recently changed files only as far as the person may view them, hide a part that is empty, unreadable or whose app is off, and drop everything on a household or account change.
+While no window is visible on a wide screen, or none is in front on a phone, the shell SHALL show Home: a greeting by the device's clock, the date in the member's language, the household, and a tile for each app the person can open, in the launcher's order, starting at the greeting's edge. A long name SHALL wrap, or be cut with the full name available, also at 320 px. When the last visible window closes or is minimised, focus SHALL go to Home's heading.
 
 #### Scenario: Fresh desktop
 
 - **WHEN** a member with Files and Photos on signs in with no window to restore
 - **THEN** Home shows the greeting, the household and a tile for each app, and no tile for an app that is off
+
+#### Scenario: Beside an open window
+
+- **WHEN** a member on a wide screen clicks the empty desktop beside an open window
+- **THEN** Home does not appear
+
+### Requirement: Home shows what is new
+
+Home SHALL be shown at once, and what is read later SHALL NOT move the tiles. Home SHALL show unseen album photos and at most four recently changed files only as far as the person may view them, hide a part that is empty, unreadable or whose app is off, and drop everything on a household or account change. A part that stands alone SHALL keep its width at the start. A file SHALL show the icon of its kind.
 
 #### Scenario: A part cannot be read
 

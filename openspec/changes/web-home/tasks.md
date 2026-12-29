@@ -2,7 +2,7 @@
 
 ## 1. Home greets and leads to the apps (scope `ui`)
 
-- [ ] 1.1 Greeting, household and tiles where the empty desktop was, Home on the phone's bar, back goes to Home, and the two `client-architecture` amendments; prove with `web/shell/test/browser/home.test.ts` (`a_fresh_desktop_is_home`, `home_sets_the_window_aside`, `back_past_the_first_app_is_home`, `six_controls_fit_one_row_at_360`).
+- [x] 1.1 Greeting, household and tiles where the empty desktop was, Home on the phone's bar, back goes to Home, and the two `client-architecture` amendments; prove with `web/shell/test/browser/home.test.ts` (`a_fresh_desktop_is_home`, `home_sets_the_window_aside`, `back_past_the_first_app_is_home`, `six_controls_fit_one_row_at_360`, `the_tiles_keep_to_the_start_with_one_gap`, `all_windows_minimised_is_home_and_the_last_close_focuses_its_heading`, `a_window_set_aside_returns_at_desktop_width`, `a_long_household_name_stays_on_a_narrow_screen`, `a_german_app_name_keeps_to_one_line_at_%ipx`).
 
 ## 2. Recently changed files (scope `ui`)
 

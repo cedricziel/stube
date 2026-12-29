@@ -125,11 +125,11 @@ describe("dock look", () => {
 describe("bottom bar", () => {
   it("keeps_the_mark_and_search_on_a_phone", async () => {
     await page.viewport(390, 844);
-    const onhome = vi.fn();
+    const onsearch = vi.fn();
     views.push(
       mount(BottomBar, {
         target: document.body,
-        props: { windows: windowsFixture(), onhome },
+        props: { windows: windowsFixture(), onhome: vi.fn(), onsearch },
       }),
     );
     flushSync();
@@ -137,11 +137,11 @@ describe("bottom bar", () => {
       document.querySelector<HTMLButtonElement>(
         `nav button[aria-label="${name}"]`,
       );
-    const mark = button("Launcher")?.querySelector("img");
+    const mark = button("Home")?.querySelector("img");
     const drawn = await (await fetch(mark?.src ?? "")).text();
     expect(drawn, "the house chosen for Stube").toMatch(/id=.roof./);
     button("Search")?.click();
-    expect(onhome).toHaveBeenCalledOnce();
+    expect(onsearch).toHaveBeenCalledOnce();
     expect(
       button("Search")?.getBoundingClientRect().width,
     ).toBeGreaterThanOrEqual(44);

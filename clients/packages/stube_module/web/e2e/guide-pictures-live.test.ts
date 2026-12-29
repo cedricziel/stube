@@ -58,8 +58,7 @@ const openInvitations = async (origin: string, cookies: Live["cookies"]): Promis
   await owner.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url, secure: true })));
   const desk = await owner.newPage();
   await desk.goto(origin);
-  await desk.getByRole("button", { name: "Open launcher" }).click();
-  await desk.getByRole("button", { name: "Admin" }).or(desk.getByRole("option", { name: "Admin" })).first().click();
+  await desk.getByRole("button", { name: "Admin" }).first().click();
   await desk.getByRole("link", { name: "Invitations" }).or(desk.getByRole("button", { name: "Invitations" })).first().click();
   return desk;
 };
@@ -95,8 +94,8 @@ it.skipIf(!file)("invite-someone.md and join-a-household.md: from the invitation
   await phone.getByRole("heading", { name: "Continue as Mara" }).waitFor();
   await save(phone, "continue.png");
   await phone.getByRole("button", { name: /^(Continue|Allow)/ }).click();
-  await phone.getByRole("button", { name: "Open launcher" }).click();
-  await phone.getByText("Photos").first().waitFor();
+  await phone.getByRole("heading", { name: /, Mara$/ }).waitFor();
+  await phone.getByRole("button", { name: "Photos" }).waitFor();
   await save(phone, "apps-phone.png");
 
   await desk.getByRole("button", { name: "Done" }).click();
@@ -123,5 +122,5 @@ it.skipIf(!file)("a person with a German phone joins in German", async () => {
   await phone.getByRole("link", { name: "Ich habe sie gesichert" }).click();
   await phone.getByRole("heading", { name: "Weiter als Jonas" }).waitFor();
   await phone.getByRole("button", { name: "Weiter", exact: true }).click();
-  await phone.getByRole("button", { name: "Startmenü öffnen" }).waitFor();
+  await phone.getByRole("heading", { name: /, Jonas$/ }).waitFor();
 });
