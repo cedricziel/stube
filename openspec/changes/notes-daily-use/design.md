@@ -19,6 +19,8 @@ The text is parsed into a tree, and each kind of node becomes a fixed element of
 - A link says where it leads behind its words, unless the words are that address. An address with a name or password in it is shown as typed. A mail link names one person and carries no text.
 - No part of a note is a dialog or a layer above the page, and none is a control except the checkboxes of a person who may edit the note (D5). The parts have no fill, shadow or position of their own, and the note is drawn inside its own box.
 
+For a person who may write in the note, D6 replaces this view.
+
 **Source** switches to the text as typed. The parser is loaded only when a note is opened. It adds 114 KB to the bundle, in a file of its own. A library that produces HTML with a second one that cleans it was rejected: safety would then depend on the cleaner's list.
 
 The share page keeps its plain text.
@@ -37,11 +39,23 @@ On `412` Files reads the note again. If the same line stood there exactly once i
 
 Each save is a version of the note. Ticks within two seconds are saved together, and at once when the person leaves the note, starts to edit it, downloads it or switches to another app.
 
-## D6. Help with writing, not a second format
+## D6. One page to read and write
 
-The editor keeps the source and adds buttons for a heading, a list, a checkbox, bold text and a link, **Read** to see the result, and the next list sign on Enter. That is cheap and never changes a line the person did not touch.
+Changed on 29 December 2026. The user asked for a note that is one calm page, with the Markdown and the finished text blended. Before, a note was read formatted and edited as source text.
 
-An editor that hides the source was rejected. It rewrites the whole file in its own style, which hides the real change from other household members and from other apps that use the same files.
+Whoever may change a note can click or tap anywhere in it and write. Headings, bold, lists, checkboxes, links and code look finished while they write. The signs show only where the cursor or the selection is: in that part of a line, or in the whole line for a heading. There is no Edit, no Read and no Save. **Show Markdown** shows the source of the whole note.
+
+**The text stays the only truth.** The editor is CodeMirror 6 with decorations. It holds the Markdown itself and only draws it differently, so text nobody touched keeps every byte. An editor with a document model of its own stays rejected: it rewrites the whole file in its own style, which hides the real change from other household members and from other apps that use the same files.
+
+- The editor knows one kind of line end. A note with mixed ones keeps each of them, also after an undo, and a new line ends like most of the others. A byte order mark stays.
+- D2 holds while writing: no HTML is built, HTML shows as typed, and no address in a note is loaded.
+- While writing, a link shows its address beside the cursor and when the mouse rests on it, not behind its words. When the words name another address than the real one, the real one stands behind them. A click puts the cursor into a link. **Open** beside it, or Ctrl or Cmd with a click, follows it. A link whose words name another address follows only after **Open** has shown the real one.
+- The parser runs in the page, in short steps. A paragraph with more than 1,000 signs is shown as typed, because the parser would hold the page up for it. Measured on 29 December 2026 with 26 hostile notes of up to 1 MB, the longest step takes about 0.4 seconds.
+- A key press in a note of 200 KB is drawn in the next frame.
+
+People who may only read keep the formatted note of D2, where a click follows a link. They do not load the editor.
+
+The rules of D5 stay for a tick. Moving parts of a note by dragging comes later.
 
 ## D7. Leaving saves
 

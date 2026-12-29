@@ -24,8 +24,7 @@ const isDone = (text: string, at: number): boolean => /x/i.test(text[at] ?? "");
 export function signed(text: string, signs: Signs): string {
   let next = text;
   for (const [at, done] of signs)
-    if (isDone(next, at) !== done)
-      next = next.slice(0, at) + (done ? "x" : " ") + next.slice(at + 1);
+    if (isDone(next, at) !== done) next = next.slice(0, at) + (done ? "x" : " ") + next.slice(at + 1);
   return next;
 }
 
@@ -70,6 +69,8 @@ interface Page {
   show: (base: Read, parts?: readonly NotePart[] | null) => void;
   /** Tells the person why a tick went back. */
   say: (words: string) => void;
+  /** Ticks went back, so the text is `text` again. */
+  back?: ((text: string) => void) | undefined;
 }
 
 export class Ticks {
@@ -77,7 +78,8 @@ export class Ticks {
   readonly #name: string;
   readonly #page: Page;
   #base: Read;
-  #places: ReadonlySet<number>;
+  /** Unset until a change of someone else asks for them, where the page has no parts. */
+  #places: ReadonlySet<number> | undefined;
   /** What the page shows where it may differ from the parts it was drawn from. */
   readonly #shown = new SvelteMap<number, boolean>();
   /** Ticks the server has not confirmed. */
@@ -85,17 +87,22 @@ export class Ticks {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #running = Promise.resolve();
 
-  constructor(api: ApiAccess, name: string, base: Read, parts: readonly NotePart[], page: Page) {
+  constructor(api: ApiAccess, name: string, base: Read, parts: readonly NotePart[] | undefined, page: Page) {
     this.#api = api;
     this.#name = name;
     this.#base = base;
-    this.#places = spots(parts);
+    this.#places = parts && spots(parts);
     this.#page = page;
   }
 
   /** Whether a tick is not confirmed yet. */
   get waiting(): boolean {
     return this.#open.size > 0;
+  }
+
+  /** The note with every tick made so far. */
+  get text(): string {
+    return signed(this.#base.text, this.#open);
   }
 
   /** What the checkbox at `at` shows; `done` is what it was drawn with. */
@@ -164,6 +171,7 @@ export class Ticks {
     if (text === undefined || !etag) return `${this.#name} changed meanwhile and can't be shown as a note any more.`;
     const parts = await parse(text, signal);
     const places = spots(parts ?? []);
+    this.#places ??= spots((await parse(this.#base.text, signal)) ?? []);
     const before = linesOf(this.#base.text, this.#places);
     const now = linesOf(text, places);
     const kept = new Map<number, boolean>();
@@ -181,8 +189,7 @@ export class Ticks {
       for (const [at, done] of kept) signs.set(at, done);
     }
     this.#page.show(this.#base, parts);
-    if (gone)
-      this.#page.say(`${this.#name} was changed meanwhile, so ${not(gone)} This is the note as it is now.`);
+    if (gone) this.#page.say(`${this.#name} was changed meanwhile, so ${not(gone)} This is the note as it is now.`);
     return undefined;
   }
 
@@ -198,6 +205,7 @@ export class Ticks {
         this.#open.delete(at);
         this.#shown.set(at, isDone(this.#base.text, at));
       }
+    this.#page.back?.(this.text);
     this.#page.say(`${why} ${count === 1 ? "Your tick was" : "Your ticks were"} not saved.`);
   }
 }

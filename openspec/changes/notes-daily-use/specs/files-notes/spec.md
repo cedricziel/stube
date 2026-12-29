@@ -119,19 +119,44 @@ Closing the editor or leaving the app SHALL save a changed note in place and cre
 - **WHEN** another person saved the note meanwhile
 - **THEN** both texts are kept as when saving by hand, and Files says so
 
-### Requirement: Write without knowing the signs
+### Requirement: Write in the finished text
 
-The note editor SHALL offer buttons for a heading, a list, a checkbox, bold text and a link, SHALL continue a list on Enter, and SHALL show the formatted result on request. It SHALL change no text the member did not touch.
+Notes SHALL show a note to a person who may change it as one page to write in, where headings, bold and italic text, lists, checkboxes, links and code look finished and their Markdown signs show only where the cursor or the selection is. The note SHALL stay the Markdown it is: nothing the person did not touch SHALL change by a single byte. Nothing in a note SHALL run or load while it is written.
+
+#### Scenario: Correct a word
+
+- **WHEN** a member opens a note, clicks into a bold word and types
+- **THEN** the signs of that word show while the cursor is in it, everything else looks finished, and only that word differs in the file
+
+#### Scenario: Only looking
+
+- **WHEN** a member opens a note with mixed line ends and unknown syntax, moves the cursor through it, types and takes everything back
+- **THEN** the text has the bytes it had before, and no version is made
 
 #### Scenario: Make a checklist
 
-- **WHEN** a member chooses Checkbox, types `Tent`, presses Enter and types `Stove`
+- **WHEN** a member types `- [ ] Tent`, presses Enter and types `Stove`
 - **THEN** the note holds two checkboxes, and every other line is as it was
+
+#### Scenario: A link that names another address
+
+- **WHEN** a note holds a link with the words `https://bank.example` that leads to `evil.example`
+- **THEN** `evil.example` stands behind the words, and Ctrl or Cmd with a click opens nothing before **Open evil.example** was shown
+
+#### Scenario: Only the Markdown
+
+- **WHEN** a member chooses **Show Markdown**
+- **THEN** the whole note shows as typed, and can be changed there
 
 #### Scenario: Keyboard and screen reader
 
-- **WHEN** a member uses the buttons with a keyboard or a screen reader
-- **THEN** each has a name, and the cursor returns to the text
+- **WHEN** a member uses the note with a keyboard or a screen reader
+- **THEN** the note is a named text field, each checkbox is named after its item and can be reached and changed, and undo takes back every kind of change
+
+#### Scenario: View only
+
+- **WHEN** a member may only read the notebook
+- **THEN** the note is shown formatted and cannot be changed, a click follows a link, and a save sent anyway answers `403` `urn:stube:problem:forbidden`
 
 ### Requirement: Move notes in and out as files
 

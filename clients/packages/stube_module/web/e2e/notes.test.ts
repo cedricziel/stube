@@ -96,14 +96,14 @@ describe("Notes in Hub", () => {
 
   it("the_keyboard_leaves_the_text_in_view", async () => {
     await page.getByRole("treeitem", { name: "Garden" }).tap();
-    await page.getByRole("button", { name: "Edit" }).tap();
     // A keyboard on a phone takes the lower part of the page away.
     await page.setViewportSize({ width: 390, height: 420 });
     const text = page.getByRole("textbox", { name: "Text of Garden" });
-    await text.waitFor();
-    const box = (await text.boundingBox())!;
-    expect(box.height).toBeGreaterThan(120);
+    await text.tap();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type("Last words");
+    const box = (await text.getByText("Last words").boundingBox())!;
+    expect(box.y).toBeGreaterThan(0);
     expect(box.y + box.height).toBeLessThanOrEqual(420);
-    expect(await page.getByRole("button", { name: "Done" }).isVisible()).toBe(true);
   });
 });

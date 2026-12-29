@@ -18,4 +18,12 @@ HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
 
 // No touch screen unless a test says so.
 window.matchMedia = (query: string) =>
-  ({ matches: false, media: query }) as MediaQueryList;
+  ({
+    matches: false,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }) as unknown as MediaQueryList;
+
+// An editor asks where its text is.
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList;

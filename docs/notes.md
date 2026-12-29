@@ -16,17 +16,19 @@ On a phone, the list and the note take turns. The arrow at the top brings you ba
 ## Write a note
 
 1. Select **+** (**New note**) and start typing. The first line becomes the name, so `# Shopping` makes a note called Shopping.
-2. Select **Done**, or just open another note. Both save.
+2. Open another note when you are done. That saves it.
 
 An empty note leaves nothing behind. If the name is taken, the new note gets a number, such as Shopping (1).
 
-To change a note, open it and select **Edit**. Notes saves when you select **Done**, open another note, switch to another tab or close the window. If a save fails, your text stays in the window and Notes tells you. Reloading or closing the browser tab loses text that is not saved yet, so your browser asks first.
+To change a note, open it, click or tap where you want to write, and type. The note looks finished while you write. The Markdown signs show only around the words your cursor is in. Notes saves when you open another note, switch to another tab or close the window, or when you press Ctrl+S, or Cmd+S on a Mac. If a save fails, your text stays in the window and Notes tells you. Reloading or closing the browser tab loses text that is not saved yet, so your browser asks first.
 
-To tick something off, select its box while you read. You do not need **Edit** for that, and nothing else in the note changes. If the box goes back, Notes tells you why.
+To tick something off, select its box. Nothing else in the note changes. If the box goes back, Notes tells you why.
 
 If someone else changed the text you are editing meanwhile, both texts are kept. Theirs stays in the note, and yours goes into a new note beside it.
 
-You can write with Markdown: `#` for a heading, `-` for a list, `- [ ]` for a checkbox and `**bold**` for bold text.
+You can write with Markdown: `#` for a heading, `-` for a list, `- [ ]` for a checkbox and `**bold**` for bold text. To see all signs of a note, select **More** and **Show Markdown**.
+
+To follow a link, click it and select **Open** beside it, or hold Ctrl, or Cmd on a Mac, while you click. If you may only read the notebook, a click is enough.
 
 ## Find a note by its name
 
