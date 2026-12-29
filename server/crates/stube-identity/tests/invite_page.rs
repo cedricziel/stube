@@ -393,6 +393,37 @@ async fn guessing_links_by_post_is_rate_limited_too() {
 }
 
 #[tokio::test]
+async fn the_invitation_draws_its_key_as_a_code_to_scan() {
+    let f = Fixture::new().await;
+    let pages = f.pages();
+    let (_, path) = invitation(&f, Role::Member, 1).await;
+
+    for (language, name, copy) in [
+        ("en", "QR code for your authenticator app", "Copy key"),
+        (
+            "de",
+            "QR-Code für deine Authenticator-App",
+            "Schlüssel kopieren",
+        ),
+    ] {
+        let mut request = get(&path, None);
+        request
+            .headers_mut()
+            .insert(header::ACCEPT_LANGUAGE, language.parse().unwrap());
+        let (_, _, html) = send(&pages, request).await;
+        let link =
+            format!("otpauth:{}", between(&html, "href=\"otpauth:", '"')).replace("&#38;", "&");
+        let drawn = html
+            .split_once(&format!(r#"role="img" aria-label="{name}">"#))
+            .and_then(|(_, rest)| rest.split_once("</div>"))
+            .expect("the page draws a QR code")
+            .0;
+        assert_eq!(common::qr::scan(drawn), link);
+        assert!(html.contains(&format!(">{copy}</button>")), "{html}");
+    }
+}
+
+#[tokio::test]
 async fn an_invitation_says_what_happens_next() {
     let f = Fixture::new().await;
     let pages = f.pages();

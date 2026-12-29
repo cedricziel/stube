@@ -281,6 +281,15 @@ The enrollment page SHALL carry no authenticator key, `otpauth:` link or sealed 
 - **WHEN** a full session opens `/account/security` or posts the set-up form
 - **THEN** the answer holds no key, and the page links to Settings → Security
 
+### Requirement: The authenticator key can be scanned
+
+Where the account security page or an invitation shows an authenticator key, it SHALL also show a QR code of its `otpauth:` link, drawn by Stube into the page, dark on light with a quiet zone, with a copy button for the key. The code's accessible name SHALL NOT contain the key.
+
+#### Scenario: Scan instead of typing
+
+- **WHEN** the page shows a key
+- **THEN** the drawn code decodes to the same link as "Open in authenticator app", and a phone shows that link first
+
 ### Requirement: CSRF protection for pages
 
 Every state-changing form on the server-rendered pages SHALL require a per-session CSRF token and an `Origin` header equal to the origin of `public_url`.

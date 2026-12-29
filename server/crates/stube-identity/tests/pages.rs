@@ -758,7 +758,7 @@ async fn a_full_session_never_gets_the_authenticator_key() {
 
 /// No authenticator key in any of the forms a page carries one.
 fn assert_no_key(html: &str) {
-    for leak in ["totp-secret", "otpauth:", r#"name="enrolment""#] {
+    for leak in ["totp-secret", "otpauth:", "<svg", r#"name="enrolment""#] {
         assert!(!html.contains(leak), "{leak}: {html}");
     }
 }
@@ -789,6 +789,20 @@ async fn the_authenticator_key_shows_only_after_the_button() {
     let shown = body(asked).await;
     assert!(shown.contains(r#"<code id="totp-secret">"#), "{shown}");
     assert!(shown.contains("otpauth:"), "{shown}");
+    // The code holds the same link, and its name says what it is, not the key.
+    let link = shown
+        .split(r#"href="otpauth:"#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .map(|rest| format!("otpauth:{rest}").replace("&#38;", "&"))
+        .expect("the page links to the authenticator app");
+    let drawn = shown
+        .split(r#"role="img" aria-label="QR code for your authenticator app">"#)
+        .nth(1)
+        .and_then(|rest| rest.split("</div>").next())
+        .expect("the page draws a QR code");
+    assert_eq!(common::qr::scan(drawn), link);
+    assert!(shown.contains(">Copy key</button>"), "{shown}");
 
     // Leaving the page and coming back shows none again.
     assert_no_key(&body(get_page(&pages, "/account/security", &cookie).await).await);

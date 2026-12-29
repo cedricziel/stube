@@ -96,6 +96,10 @@ pub(super) const DE: Texts = Texts {
         add_key: "Füge diesen Schlüssel in deiner Authenticator-App hinzu. Gib dann den Code ein, den sie zeigt.",
         key: "Schlüssel",
         open_authenticator: "In der Authenticator-App öffnen",
+        qr_name: "QR-Code für deine Authenticator-App",
+        copy_key: "Schlüssel kopieren",
+        key_copied: "Schlüssel kopiert.",
+        key_copy_failed: "Kopieren ging nicht. Markiere den Schlüssel.",
         password: "Passwort (12 bis 128 Zeichen)",
         with_password: "Konto mit Passwort erstellen",
         joined: (

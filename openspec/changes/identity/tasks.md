@@ -261,6 +261,7 @@ An administrator can let a locked-out person back in without a terminal on the s
 ## 41. The authenticator key only on request
 
 - [x] 41.1 `/account/security` and Settings → Security hold no authenticator key until "Set up authenticator app"; a full session gets none from the page and a link to Settings; prove with failing tests `tests/pages.rs::the_authenticator_key_shows_only_after_the_button`, `tests/pages.rs::a_full_session_never_gets_the_authenticator_key` and `security.test.ts::authenticator_key_shows_only_after_the_button_and_not_after_leaving`
+- [x] 41.2 The key on `/account/security` and on an invitation also as a QR code with a copy button; prove with failing tests `tests/pages.rs::the_authenticator_key_shows_only_after_the_button` and `tests/invite_page.rs::the_invitation_draws_its_key_as_a_code_to_scan`
 
 ## 31. Final verification
 
