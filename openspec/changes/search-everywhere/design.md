@@ -23,7 +23,9 @@ SearchSource::new("calendar/event", documents)
 IndexDocument::new(event_id, …).audience(calendar_id)   // stube:calendar:calendar:<id>
 ```
 
-The audience is the global ID of a collection of the same module. A source that declares an audience refuses a document without one, and a source without an audience refuses a document that has one. The core checks both, so a module cannot forget it. The shared calendar is an audience like any other: an item that names no calendar in its table is indexed under the ID of the shared one.
+The audience is the global ID of a collection of the same module. A source that declares an audience refuses a document without one, and a source without an audience refuses a document that has one. The core checks both, so a module cannot forget it. These two are mistakes of a module, and its tests find them. **An audience of a type that the source does not name is no error.** The item is skipped: nothing is indexed, an older document of it is removed, and the write of the person or phone succeeds. The index run goes on with the next item and does not try this one again. When the source later names the type, its raised version indexes the item. So a new type of calendar can be added before search knows it.
+
+The shared calendar is an audience like any other: an item that names no calendar in its table is indexed under the ID of the shared one.
 
 `core.search_documents` and `core.search_pending` get the nullable columns `audience_kind` and `audience_id`, and an index on them.
 
@@ -62,7 +64,13 @@ A page is filled only from documents that passed the condition. So the page size
 
 A removal is normally queued, and the queue runs within seconds. For an event that moves from the shared to a private calendar, seconds are too long: its title would still show to the others. So for a source with an audience, `Search::remove` queues the removal and also deletes the document in the caller's transaction, in that order. Whoever is writing the same document at that moment finishes first, and is then deleted. The tombstone keeps a reindex from bringing it back.
 
-`Search::remove_audience(collection)` does the same for all documents of a collection, and leaves one tombstone for the collection. Later documents that name it are refused until `Search::restore_audience(collection)`.
+The audience is part of the document. When an item is indexed again with another audience, the old document ends with the caller's transaction, in two steps: first the waiting entry is replaced, then a document with another audience is deleted. The item is then found by nobody until the queue has run, and never by the old audience.
+
+The order matters, and so do two statements. If the queue is writing the old entry at that moment, the first step waits for it. A single statement would look for the document in the state from before it waited, and would miss the one that was just written. The second statement sees it. An entry with a lower revision than the newest is dropped, so a late one cannot return.
+
+`Search::remove_audience(collection)` does the same for all documents of a collection, and leaves one tombstone for the collection. Later documents that name it are skipped until `Search::restore_audience(collection)`.
+
+Every removal, by item, by collection, after 30 days or with an account, also deletes what was derived from the document in the same transaction: its vectors for search by meaning and its waiting entries. A vector is tied to its document by a foreign key, so it cannot outlive it. A document that is written again without vectors loses the old ones.
 
 ### D4. Revisions and existing items
 
@@ -110,13 +118,13 @@ The pull requests of groups 2, 3 and 5 change these texts. Until each merges, th
 
 `member-address-books` refers to these decisions with "book" for "calendar". Its sentence "writes no activity, notification or search document" changes in the same way in group 3.
 
-For a calendar that a member adds, the audience is its own type `calendar/added` from [`several-calendars`](https://github.com/cedricziel/stube/tree/spec/several-calendars/openspec/changes/several-calendars), which decides who sees it by name or as the whole household. Whichever lands second adds the type to the source and the tests for a share that ends, a deleted calendar and a restored one. Until then an event in an added calendar is refused by the index and is not found by anyone, which is the safe side.
+For a calendar that a member adds, the audience is its own type `calendar/added` from [`several-calendars`](https://github.com/cedricziel/stube/tree/spec/several-calendars/openspec/changes/several-calendars), which decides who sees it by name or as the whole household. Whichever lands second adds the type to the source and the tests for a share that ends, a deleted calendar and a restored one. Until then an event in an added calendar is skipped and is not found by anyone, which is the safe side. Saving it works as before.
 
 ### D8. What stays visible, and to whom
 
 - **Other members, household owners and admins:** nothing. They can start a new index run and see that it finished. The answer holds no numbers of documents.
 - **An app or assistant that the member allowed:** what the member may read, within the scopes that they gave.
-- **Whoever runs the server:** everything. The words of private events and contacts are in the database today, and with this change a second time in the search tables. They are also in backups, until those expire. The server needs readable text to search it. The privacy text says today that whoever runs the server can reach the stored data. The guide adds "also the copy that search uses".
+- **Whoever runs the server:** everything. The words of private events and contacts are in the database today, and with this change a second time in the search tables. They are also in backups, until those expire. The server needs readable text to search it. The privacy text says today that whoever runs the server can reach the stored data. The guides for calendars and contacts add "also the copy that search uses". The user approved this copy on 29 December 2026.
 - **Logs and metrics:** no query, title, snippet or ID of an item. The number of waiting documents is counted for the whole server, as today, and carries no household or module.
 - **On devices:** Hub keeps the last query in memory only, as today, and no results.
 

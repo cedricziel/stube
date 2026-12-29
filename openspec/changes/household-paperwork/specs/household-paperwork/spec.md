@@ -8,13 +8,18 @@ A member turns a paper letter into a file that they find by its words, its sende
 
 ### Requirement: Add a letter from pictures or a file
 
-Files SHALL let a member add a letter from one or more pictures or a PDF, on the web and in Hub, into a folder that they can change. Pictures SHALL become one PDF in the chosen order, without the place and device data of the camera. A picked PDF SHALL be stored unchanged.
+Files SHALL let a member add a letter from one or more pictures or a PDF, on the web and in Hub, into a folder that they can change. Pictures SHALL become one PDF in the chosen order, without any data beside the picture that is not needed to draw it in its colours, and the dialog SHALL say so. A picked PDF SHALL be stored unchanged.
 
 #### Scenario: Two photographed pages
 
 - **WHEN** a member photographs two pages and saves
 - **THEN** one PDF with two pages is in the folder `Paperwork` of their Home, and only they can see it
 - **AND** search finds it by a printed word after the server has read it
+
+#### Scenario: What a phone hides in a photo
+
+- **WHEN** a photo carries a place, a camera name, a small preview or a second picture after its end
+- **THEN** none of them is in the PDF, and the PDF names no person or device
 
 #### Scenario: A shared folder
 

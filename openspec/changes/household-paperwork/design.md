@@ -16,19 +16,20 @@ A letter is a file in a folder that the person chose. Files already gives it sha
 
 So there is nothing to import into and nothing to get out of. Without Stube the letters are PDFs in folders.
 
-**Add paperwork** proposes the folder `Paperwork` in the member's own Home, which only they can see, and creates it when it is first used. The person can pick any other folder that they can change. The dialog says who can see the chosen folder, in the words that the share panel uses. The last choice is kept on the device.
+**Add paperwork** proposes the folder `Paperwork` in the member's own Home, which only they can see, and creates it when it is first used. The person can pick any other folder that they can change. The dialog says who can see the chosen folder, in the words that the share panel uses. The last choice is kept on the device. A folder that is shared later shares its letters. The share dialog that exists says so for `Paperwork` as for every folder, and nothing more is built.
 
 ### D2. Pictures become one PDF, on the device
 
 A letter has pages. Loose pictures lose their order and are not read. The page puts the chosen pictures into one PDF, in an order that the person can change, and uploads that.
 
 - A JPEG goes in as it is, without a second loss of quality. Other pictures that the browser can show are converted. A picture that it cannot show is refused by name, and the others are kept.
-- The place and device data that a camera writes into a picture are left out. A letter that is shared must not tell where somebody lives or was. The turn of the picture is kept as the turn of the page.
+- What a camera writes beside the picture is left out, because a letter that is shared must not tell where somebody lives or was. Only the segments that are needed to draw the picture stay, and the two that say how to read its colours: the colour profile and the marker for the colour transform. All other application segments and all comments go: EXIF, XMP, IPTC, maker data and small embedded pictures. So does everything after the end of the first picture, where phones append more pictures. A picture whose segments cannot be followed to its end is drawn and written anew. The turn of the picture is kept as the turn of the page.
+- The PDF's own data names no person, device or program.
 - At most 30 pages, which is what the reader reads, and 100 MiB.
 - The name is proposed as `Letter 2026-12-28.pdf` and can be changed.
 - The PDF has no text layer, so the job that reads scans takes it, and Details says whether it was read. The server needs no change.
 
-The person downloads the PDF as the original. The photos stay where they were, on the phone.
+The person downloads the PDF as the original. The photos stay where they were, on the phone. The dialog says both: "The photos become one PDF without place and camera data. Your photos stay on this device."
 
 Alternatives: the server could read pictures that are marked as paperwork. That is a second way into the reader, a second rule for what is read, and pages of one letter would stay apart. Reading all pictures would read every photo of the household. Both are rejected for now.
 

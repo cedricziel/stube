@@ -82,7 +82,21 @@ A search that starts after access has ended SHALL NOT return the item, its title
 #### Scenario: Deleted for good
 
 - **WHEN** a private calendar or address book is deleted
-- **THEN** its search documents are deleted with it, and a new index run does not bring them back
+- **THEN** its search documents, their vectors and all waiting entries are deleted with it, and a new index run does not bring them back
+
+#### Scenario: Moved while the index is behind
+
+- **WHEN** a shared event is still waiting to be indexed and its owner moves it to a private calendar
+- **THEN** no search by another member finds it, also after the queue has run
+
+### Requirement: Search never stands in the way of saving
+
+An item that search cannot index SHALL be saved as if search did not exist, and SHALL NOT hold up other items.
+
+#### Scenario: A kind of calendar that search does not know
+
+- **WHEN** a member or a phone saves an event in a calendar of a type that search does not know yet
+- **THEN** the event is saved and is not found, and an event saved afterwards in a private calendar is found by its owner
 
 ### Requirement: A result says what it is and opens inside Stube
 
