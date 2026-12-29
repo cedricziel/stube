@@ -63,7 +63,7 @@ fn folded(text: &str) -> String {
     caseless::default_case_fold_str(&plain)
 }
 
-fn digits(text: &str) -> String {
+pub(crate) fn digits(text: &str) -> String {
     text.chars().filter(char::is_ascii_digit).collect()
 }
 

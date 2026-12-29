@@ -3,6 +3,7 @@
 use crate::{
     Card,
     books::{COLLECTIONS, Place},
+    search::Words,
     summaries,
 };
 use stube_sdk::{
@@ -24,6 +25,8 @@ pub struct Books {
     /// Missing for a guest.
     pub(crate) shared: Option<Place>,
     pub(crate) private: Option<Place>,
+    /// For the search index, which every change follows.
+    pub(crate) ctx: ModuleCtx,
     read: bool,
 }
 
@@ -70,6 +73,7 @@ impl Books {
             tx,
             shared: opened.shared.map(Place::shared),
             private: opened.private.map(Place::private),
+            ctx: ctx.clone(),
             read: principal.scopes().has("contacts:read"),
         })
     }
@@ -158,9 +162,11 @@ impl Books {
             return Err(Problem::core(CoreProblem::InsufficientStorage));
         }
         let etag = Uuid::now_v7();
-        let result = sqlx::query(
-            "INSERT INTO cards (household_id,href,uid,etag,payload,summary,book_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
+        let id = Uuid::now_v7();
+        let revision: Option<i64> = sqlx::query_scalar(
+            "INSERT INTO cards (household_id,href,uid,etag,payload,summary,book_id,id,revision)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,core.next_version(0)) ON CONFLICT DO NOTHING
+             RETURNING revision",
         )
         .bind(household)
         .bind(href)
@@ -169,10 +175,13 @@ impl Books {
         .bind(card.source())
         .bind(summaries::of(card))
         .bind(place.column())
-        .execute(self.tx.conn())
+        .bind(id)
+        .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)?;
-        if result.rows_affected() == 1 {
+        if let Some(revision) = revision {
+            self.found(place, (id, revision, etag), Words::of(card))
+                .await?;
             Ok(etag)
         } else if self.get(place, href).await?.is_some() {
             Err(failed())
@@ -193,10 +202,12 @@ impl Books {
         card: &Card<'_>,
     ) -> Result<Uuid, Problem> {
         let etag = Uuid::now_v7();
-        let result = sqlx::query(
-            "UPDATE cards SET etag=$1,payload=$2,summary=$7
+        let written: Option<(Uuid, i64)> = sqlx::query_as(
+            "UPDATE cards SET etag=$1,payload=$2,summary=$7,id=coalesce(id,$9),
+                    revision=core.next_version(revision)
              WHERE household_id=$3 AND href=$4 AND etag=$5 AND uid=$6
-               AND book_id IS NOT DISTINCT FROM $8",
+               AND book_id IS NOT DISTINCT FROM $8
+             RETURNING id,revision",
         )
         .bind(etag)
         .bind(card.source())
@@ -206,10 +217,13 @@ impl Books {
         .bind(card.uid())
         .bind(summaries::of(card))
         .bind(place.column())
-        .execute(self.tx.conn())
+        .bind(Uuid::now_v7())
+        .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)?;
-        if result.rows_affected() == 1 {
+        if let Some((id, revision)) = written {
+            self.found(place, (id, revision, etag), Words::of(card))
+                .await?;
             Ok(etag)
         } else if self
             .get(place, href)
@@ -232,21 +246,23 @@ impl Books {
         href: &str,
         expected: Uuid,
     ) -> Result<(), Problem> {
-        let result = sqlx::query(
+        let deleted: Option<(Option<Uuid>, i64)> = sqlx::query_as(
             "DELETE FROM cards WHERE household_id=$1 AND href=$2 AND etag=$3
-               AND book_id IS NOT DISTINCT FROM $4",
+               AND book_id IS NOT DISTINCT FROM $4
+             RETURNING id,core.next_version(revision)",
         )
         .bind(self.tx.household().uuid())
         .bind(href)
         .bind(expected)
         .bind(place.column())
-        .execute(self.tx.conn())
+        .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)?;
-        if result.rows_affected() == 0 {
-            return Err(failed());
+        match deleted.ok_or_else(failed)? {
+            (Some(id), revision) => self.lost(id, revision).await,
+            // Search has never seen it.
+            (None, _) => Ok(()),
         }
-        Ok(())
     }
 
     /// Finish the request and persist any changes.

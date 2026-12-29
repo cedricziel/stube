@@ -81,7 +81,7 @@ Every removal, by item, by collection, after 30 days or with an account, also de
 
 The core accepts a document only with a higher revision. Events and contacts have a random ETag, which has no order. Each table gets `revision bigint`, set with `core.next_version` on every write, as Files does. This also holds after a restore from a backup, and for an ID that a phone deletes and creates again.
 
-A contact is named by its book and a file name, and search needs a UUID. `m_contacts.cards` gets a nullable `id uuid`. New cards get one when they are written. The index run gives one to older cards. A moved card gets a new one, as it gets a new name today.
+A contact is named by its book and a file name, and search needs a UUID. `m_contacts.cards` gets a nullable `id uuid`. New cards get one when they are written. A change or the index run gives one to older cards. A moved card gets a new one, as it gets a new name today.
 
 The migrations change the schema only. Going back means restoring the backup made before the upgrade with the previous image, as for every migration.
 
@@ -95,7 +95,7 @@ The sources start with version 2, so the core indexes what households already ha
 | Contact | the name | company or first number, then the book: "Dental practice · Household" | the contact |
 | Note | the file name | its folder, as today | the note in Files |
 
-The words of an event are its title, place and note. The words of a contact are name, nickname, company, numbers, mail and postal addresses, and note. A number is also found by its digits, as inside Contacts. A photo in a card is not indexed. Text is cut at the limit that applies to every document.
+The words of an event are its title, place and note. The words of a contact are name, nickname, company, numbers, mail and postal addresses, and note. A number is also found by all of its digits or the first ones, however it is written. Contacts itself also finds digits from the middle. A photo in a card is not indexed. Text is cut at the limit that applies to every document.
 
 The snippet is the matching sentence, as for files. A result of a private calendar or book says **Private** in words, so that a person who shares a screen can tell.
 
@@ -105,7 +105,7 @@ Only the summary of a result reads the calendar's rules for repeating events. It
 
 Contacts already has a path for each contact. Calendar gets `/event/<id>?day=<day>`, which opens the month at that day with the event chosen. The ID and the day are in the address bar and never the title. Both paths read the item with the person's access. If it is gone or was never readable, the page says "This event is not in the calendar any more." in both cases.
 
-The deep link of an event is `/calendar/event/<id>`, and of a contact `/contacts/contact/<id>`. A contact link holds the new ID and not the file name, which can contain a person's name. The route reads the card by it.
+The deep link of an event is `/calendar/event/<id>`, and of a contact `/contacts/contact/<global ID>`. A contact link holds the new ID and not the file name, which can contain a person's name. `GET /cards/{name}` and `contacts_get_card` accept the global ID in the place of the name and look in every book of the caller, so an assistant can read what it found too. The answer names the book and the file name, which each change asks for.
 
 Hub opens both inside its Calendar and Contacts, through the way it opens music results. A result of an app that is turned off in the household does not appear.
 
