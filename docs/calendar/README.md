@@ -248,6 +248,14 @@ another app stored it, including reminders.
 
 Invited people are not told about a change.
 
+### Use the menu of an event, a day or a calendar
+
+Right-click it, press and hold it, or press Shift+F10 or the menu key while it has the focus.
+An event offers **Open**, **Move to** another calendar and **Delete event**; one that repeats says
+whether each is about this day or all days. A day offers **New event here**. In **Day**, **Work
+week** and **Week**, an empty time offers it too, and the event starts at the half hour you point
+at. A calendar in the list offers what the button beside it does.
+
 ### Move an event to another calendar
 
 Open the event, with **All days** if it repeats, and choose **Move to …** and then the
@@ -303,7 +311,9 @@ To add an event without iCalendar text, send its fields to `POST /api/calendar/v
 or call `calendar_create_event`. `GET /api/calendar/v1/calendars` and
 `calendar_list_calendars` give the calendars' IDs: `shared` for the household and `private`
 for the caller alone. Nobody else can find an event of a private calendar: its ID answers
-404 like an unknown one, also for owners and admins.
+404 like an unknown one, also for owners and admins. For each calendar, `seen_by` says who
+sees it now: `you`, `household` or `people`. `can_change` says whether the caller can add,
+change and delete events there. Where it is `false`, such a request answers 403.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -360,8 +370,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: text/calendar' 
 ```
 
 An event that is already there with other text stays as it is, unless you add
-`replace=true`. Events marked private or confidential are left out of the shared calendar,
-unless you add `include_private=true`. A repeated request adds nothing twice, so it needs no
+`replace=true`. Events marked private or confidential are left out of a calendar that
+other people see, unless you add `include_private=true`. A repeated request adds nothing twice, so it needs no
 Idempotency-Key, and the route ignores one. A file has at most 32 MiB and 50,000 entries, and
 a calendar holds 20,000 events. A 429 means that two other files are being read: wait as
 long as `Retry-After` says. Importing needs calendar:read and calendar:write.

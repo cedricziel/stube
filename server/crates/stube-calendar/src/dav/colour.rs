@@ -42,7 +42,8 @@ fn nearest(value: &str) -> Option<CalendarColour> {
     all.min_by(|one, other| far(one).total_cmp(&far(other)))
 }
 
-/// Changes everything that is asked for, or nothing.
+/// Changes everything that is asked for, or nothing. Who can only see the calendar chooses its
+/// colour in Stube, because phones take a colour that they may set for more than that.
 pub(super) async fn recolour(
     store: &mut Store,
     folder: &Folder,
@@ -56,7 +57,7 @@ pub(super) async fn recolour(
             PropPatchOp::Set { name, value } => (name, Some(value.0)),
             PropPatchOp::Remove { name } => (name, None),
         };
-        let list = if name != colour_name() {
+        let list = if name != colour_name() || !folder.place.edits() {
             &mut fixed
         } else if let Some(value) = value {
             let colour = nearest(&value);

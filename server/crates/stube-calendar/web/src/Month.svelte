@@ -2,6 +2,7 @@
   import { Icon } from "@stube/ui";
   import { tick } from "svelte";
   import { colours, type Calendar } from "./api.ts";
+  import { keyOf } from "./item-actions.ts";
   import {
     addDays,
     addMonths,
@@ -99,6 +100,7 @@
           <td
             role="gridcell"
             aria-selected={day === selected}
+            data-day={day}
             class:outside={!day.startsWith(month)}
             class:today={day === today}
             class:selected={day === selected}
@@ -120,6 +122,7 @@
                   {@const place = places.find(({ id }) => id === event.calendar)}
                   <span
                     class="title"
+                    data-title={keyOf(event)}
                     class:all-day={event.all_day}
                     style={colours(place)}
                   >

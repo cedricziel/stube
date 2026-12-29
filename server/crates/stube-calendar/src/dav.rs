@@ -140,10 +140,7 @@ async fn handle(
             ],
         )
             .into_response()),
-        "PROPFIND" => {
-            let edits = principal.scopes().has("calendar:write");
-            find(&mut store, folder, uri.path(), &headers, &bytes, edits).await
-        }
+        "PROPFIND" => find(&mut store, folder, uri.path(), &headers, &bytes).await,
         "REPORT" => match folder.filter(|folder| folder.path == uri.path()) {
             Some(folder) => report::report(&mut store, &folder, &bytes).await,
             None => Err(Status::METHOD_NOT_ALLOWED),
@@ -278,7 +275,6 @@ async fn find(
     path: &str,
     headers: &HeaderMap,
     body: &[u8],
-    edits: bool,
 ) -> Result<Response, Status> {
     let depth = parse_depth(headers.get("depth").and_then(|v| v.to_str().ok()))
         .map_err(|_| Status::BAD_REQUEST)?;
@@ -295,7 +291,7 @@ async fn find(
     match folder {
         Some(folder) if folder.path == path => {
             let colours = store.colours().await.map_err(|e| e.status())?;
-            let props = store.shown(&folder, &colours, edits);
+            let props = store.shown(&folder, &colours);
             result.push(entry(path, props, &mode));
             if deep {
                 for (href, tag) in store.listing(&folder).await? {
@@ -316,7 +312,7 @@ async fn find(
             if deep {
                 let colours = store.colours().await.map_err(|e| e.status())?;
                 for folder in store.places().map(Folder::new) {
-                    let props = store.shown(&folder, &colours, edits);
+                    let props = store.shown(&folder, &colours);
                     result.push(entry(&folder.path, props, &mode));
                 }
             }
@@ -340,15 +336,10 @@ fn properties(tag: Uuid) -> Vec<Property> {
 }
 
 impl Store {
-    fn shown(
-        &self,
-        folder: &Folder,
-        colours: &HashMap<Uuid, CalendarColour>,
-        edits: bool,
-    ) -> Vec<Property> {
+    fn shown(&self, folder: &Folder, colours: &HashMap<Uuid, CalendarColour>) -> Vec<Property> {
         let colour = colours.get(&folder.place.id());
         let colour = colour.copied().unwrap_or(CalendarColour::Grey);
-        calendar(self.name(folder.place), colour, edits)
+        calendar(self.name(folder.place), colour, folder.place.edits())
     }
 
     async fn lookup(
@@ -423,6 +414,12 @@ async fn upload(
 ) -> Result<Response, Status> {
     use http::header::{IF_MATCH, IF_NONE_MATCH};
     let (folder, href) = resource(folder, path)?;
+    if !folder.place.edits() {
+        return Ok(match store.lookup(&folder, href).await? {
+            Some(_) => needs("write-content", path),
+            None => needs("bind", &folder.path),
+        });
+    }
     let media = headers
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -506,6 +503,9 @@ async fn remove(
         return Err(Status::FORBIDDEN);
     }
     let (folder, href) = resource(folder, path)?;
+    if !folder.place.edits() {
+        return Ok(needs("unbind", &folder.path));
+    }
     let mut tags = headers.get_all(http::header::IF_MATCH).iter();
     if tags.next().and_then(ETag::parse).is_none() || tags.next().is_some() {
         return Err(Status::PRECONDITION_REQUIRED);
@@ -517,6 +517,14 @@ async fn remove(
     matching.check(&current).map_err(|e| e.status())?;
     store.delete(id, tag).await.map_err(|e| e.status())?;
     Ok(Status::NO_CONTENT.into_response())
+}
+
+/// The refusal of RFC 3744, section 7.1.1, for a calendar that the caller can only see.
+fn needs(privilege: &str, path: &str) -> Response {
+    calendar_error(&format!(
+        "<D:need-privileges><D:resource><D:href>{path}</D:href>\
+         <D:privilege><D:{privilege}/></D:privilege></D:resource></D:need-privileges>"
+    ))
 }
 
 fn calendar_error(element: &str) -> Response {

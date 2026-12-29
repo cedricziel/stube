@@ -6,10 +6,12 @@
     Checkbox,
     Dialog,
     IconButton,
+    itemMenu,
     MenuButton,
     ProblemView,
     RadioGroup,
     Spinner,
+    type Point,
   } from "@stube/ui";
   import {
     asked,
@@ -30,6 +32,8 @@
   import Hours from "./Hours.svelte";
   import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
+  import { calendarActions, ITEMS, type CalendarSteps } from "./item-actions.ts";
+  import ItemMenus from "./ItemMenus.svelte";
   import Month from "./Month.svelte";
   import {
     addDays,
@@ -99,7 +103,12 @@
   let incomplete = $state(false);
   let problem = $state.raw<ProblemError>();
   /** The form is open, for a new event or for this one, or the import of a file. */
-  let form = $state.raw<{ opened?: Opened; importing?: boolean }>();
+  let form = $state.raw<{
+    opened?: Opened;
+    /** When a new event starts, if they pointed at a time. */
+    start?: string | undefined;
+    importing?: boolean;
+  }>();
   /** Asked again after a wait, in which it may have opened. */
   const isOpen = () => form !== undefined;
   /** A repeating event that was chosen: one day of it, or all? */
@@ -268,6 +277,12 @@
   }
 
   let saving = $state(false);
+  const steps: CalendarSteps = $derived({
+    saving,
+    rename: (calendar: Calendar) => (naming = { calendar }),
+    save: (calendar: Calendar) => void saveFile(calendar),
+    remove: (calendar: Calendar) => (deleting = calendar),
+  });
   async function saveFile(place: Calendar) {
     saving = true;
     await save(ctx, place);
@@ -311,14 +326,23 @@
 
   async function open(row: Occurrence, whole: boolean) {
     choosing = undefined;
+    listing = undefined;
+    const opened = await look(row, whole);
+    if (opened) openForm({ opened });
+  }
+
+  /** Reads an event. None when it cannot be opened, which the page then says. */
+  async function look(row: Occurrence, whole: boolean) {
     notice = undefined;
     const current = ++generation;
     opening = true;
     try {
       const opened = await read(ctx, asked(row, whole));
-      if (current === generation) openForm({ opened });
+      if (current === generation) return opened;
     } catch (error) {
       if (current !== generation) return;
+      // What is said about it is on the page.
+      listing = undefined;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem && [401, 403].includes(problem.status)) {
         clear();
@@ -333,6 +357,49 @@
     } finally {
       opening = false;
     }
+    return undefined;
+  }
+
+  let menus = $state<{ ask: (item: Element, at: Point) => boolean }>();
+  let listed = $state<{ ask: (item: Element, at: Point) => boolean }>();
+  const askMenu = (item: Element, at: Point) => menus?.ask(item, at) ?? false;
+  const askListed = (item: Element, at: Point) => listed?.ask(item, at) ?? false;
+  const menuProps = $derived({
+    ctx,
+    places: places ?? [],
+    events,
+    calendar: steps,
+    add: (day: string, start?: string) => {
+      selected = day;
+      openForm({ start });
+    },
+    open: (event: Occurrence, whole: boolean) => void open(event, whole),
+    read: look,
+    done: acted,
+  });
+  /** A menu moved or deleted an event, or found that it cannot. */
+  async function acted(
+    result: "moved" | "deleted" | "gone" | "changed",
+    opened: Opened,
+    denied?: ProblemError,
+  ) {
+    if (denied) {
+      clear();
+      refuse(denied);
+      return;
+    }
+    // What a person just put somewhere is never hidden from them.
+    if (result === "moved") hidden = [];
+    await refresh();
+    if (problem) return;
+    if (result === "gone" || result === "changed") listing = undefined;
+    if (result === "gone") notice = gone(opened);
+    else if (result === "changed")
+      notice = `“${opened.title}” was changed meanwhile. Look at it and try again.`;
+    else ctx.toast(`Event ${result}`);
+    await tick();
+    const place = root?.getRootNode() as Document | ShadowRoot | undefined;
+    if (!root?.contains(place?.activeElement ?? null)) focusOn(opened);
   }
 
   function openForm(what: NonNullable<typeof form>) {
@@ -531,6 +598,7 @@
     <EventForm
       {ctx}
       day={selected}
+      start={form.start}
       {zone}
       places={places ?? []}
       opened={form.opened}
@@ -604,9 +672,14 @@
     {:else}
       <div class="about">
         {#if places && places.length > 1}
-          <div class="shown" role="group" aria-label="Calendars to show">
+          <div
+            class="shown"
+            role="group"
+            aria-label="Calendars to show"
+            use:itemMenu={{ items: ITEMS, ask: askMenu }}
+          >
             {#each places as place (place.id)}
-              <span class="calendar">
+              <span class="calendar" data-calendar={place.id}>
                 <span class="dot" style={colours(place)}></span>
                 <Checkbox
                   label={place.name}
@@ -624,25 +697,7 @@
                     label={`More for ${place.name}`}
                     icon="more"
                     size="sm"
-                    items={[
-                      {
-                        id: "change",
-                        label: "Rename or change colour",
-                        onselect: () => (naming = { calendar: place }),
-                      },
-                      {
-                        id: "save",
-                        label: "Save as a file",
-                        disabled: saving,
-                        onselect: () => void saveFile(place),
-                      },
-                      {
-                        id: "delete",
-                        label: "Delete calendar",
-                        danger: true,
-                        onselect: () => (deleting = place),
-                      },
-                    ]}
+                    items={calendarActions(place, steps)}
                   />
                 {/if}
               </span>
@@ -665,47 +720,50 @@
             : ""} Nothing in the calendar was changed.
         </p>
       {/if}
-      {#if view !== "month"}
-        {#if opening}<Spinner label="Opening event" />{/if}
-        {#if !events}<Spinner label="Loading calendar" />{/if}
-        <Hours
-          {days}
-          {selected}
-          {today}
-          {locale}
-          {zone}
-          {events}
-          {incomplete}
-          places={places ?? []}
-          {choose}
-          enter={(day: string) => void enter(day)}
-          open={pick}
-          list={(day: string) => (listing = day)}
-        />
-      {:else}
-        <div class="view" aria-busy={!events}>
-          <Month
+      <div class="items" use:itemMenu={{ items: ITEMS, ask: askMenu }}>
+        {#if view !== "month"}
+          {#if opening}<Spinner label="Opening event" />{/if}
+          {#if !events}<Spinner label="Loading calendar" />{/if}
+          <Hours
+            {days}
             {selected}
             {today}
-            {firstDay}
             {locale}
+            {zone}
             {events}
             {incomplete}
             places={places ?? []}
             {choose}
-            label={name}
+            enter={(day: string) => void enter(day)}
+            open={pick}
+            list={(day: string) => (listing = day)}
           />
-          <div class="day">
-            <h3>{dateFormat(locale, { dateStyle: "full" })(selected)}</h3>
-            {#if opening}<Spinner label="Opening event" />{/if}
-            {#if !events}
-              <Spinner label="Loading calendar" />
-            {:else}
-              {@render rows(selected)}
-            {/if}
+        {:else}
+          <div class="view" aria-busy={!events}>
+            <Month
+              {selected}
+              {today}
+              {firstDay}
+              {locale}
+              {events}
+              {incomplete}
+              places={places ?? []}
+              {choose}
+              label={name}
+            />
+            <div class="day">
+              <h3>{dateFormat(locale, { dateStyle: "full" })(selected)}</h3>
+              {#if opening}<Spinner label="Opening event" />{/if}
+              {#if !events}
+                <Spinner label="Loading calendar" />
+              {:else}
+                {@render rows(selected)}
+              {/if}
+            </div>
           </div>
-        </div>
-      {/if}
+        {/if}
+      </div>
+      <ItemMenus bind:this={menus} {...menuProps} />
     {/if}
   {/if}
   {#if naming}
@@ -738,7 +796,11 @@
       }
       title={dateFormat(locale, { dateStyle: "full" })(day)}
     >
-      {@render rows(day)}
+      <div use:itemMenu={{ items: ITEMS, ask: askListed }}>
+        {@render rows(day)}
+      </div>
+      <!-- Under a dialog that is open, nothing else can be used: it has its own. -->
+      <ItemMenus bind:this={listed} {...menuProps} />
       {#snippet actions()}
         <Button onclick={() => (listing = undefined)}>Close</Button>
       {/snippet}
@@ -831,6 +893,10 @@
     margin-block: var(--space-2);
     color: var(--ink-muted);
     font: var(--type-meta);
+  }
+  /* Holds the menus. The view inside is laid out as if it were not there. */
+  .items {
+    display: contents;
   }
   .view {
     display: grid;

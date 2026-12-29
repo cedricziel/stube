@@ -46,6 +46,7 @@
   let {
     ctx,
     day,
+    start,
     zone,
     places,
     opened: first,
@@ -55,6 +56,8 @@
     ctx: ModuleContext;
     /** The day that a new event starts on. */
     day: string;
+    /** The time that it starts at, such as "13:30", if the person chose one. */
+    start?: string | undefined;
     /** The time zone of this device. */
     zone: string;
     /** The calendars of this person, their own first. */
@@ -69,7 +72,7 @@
 
   let opened = $state.raw(untrack(() => first));
   const draftNow = (): Draft =>
-    opened?.event ? draftOf(opened.event, zone) : emptyDraft(day, zone);
+    opened?.event ? draftOf(opened.event, zone) : emptyDraft(day, zone, start);
   /** What the form showed first. Only what differs from it is sent. */
   let before = $state.raw(untrack(draftNow));
   let draft = $state(untrack(draftNow));
