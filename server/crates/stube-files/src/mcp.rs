@@ -24,7 +24,7 @@ pub(crate) fn contribute(
     Ok(())
 }
 
-fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
+fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
     let node = json!({"type":"object","required":["id","kind","name","size","blake3"],
         "properties":{"id":{"type":"string"},"kind":{"enum":["folder","file"]},
         "name":{"type":"string"},"size":{"type":["integer","null"]},"blake3":{"type":["string","null"]}}});
@@ -84,7 +84,14 @@ fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
         .extra_scopes(["core:write"])
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("PUT","/files/{id}/content").build()?;
-    Ok([list, folder, write, read, replace])
+    Ok([
+        list,
+        folder,
+        write,
+        read,
+        replace,
+        crate::document_text::tool()?,
+    ])
 }
 
 /// The bytes of exactly one of `content` and `content_base64`, up to the inline limit.
@@ -110,7 +117,7 @@ fn inline(text: Option<String>, encoded: Option<String>) -> Result<bytes::Bytes,
 }
 
 /// A global file ID argument.
-fn file_id(args: &Value) -> Result<stube_sdk::GlobalId, Problem> {
+pub(crate) fn file_id(args: &Value) -> Result<stube_sdk::GlobalId, Problem> {
     args["id"]
         .as_str()
         .unwrap_or_default()

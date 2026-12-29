@@ -73,6 +73,11 @@ const Map<String, GeneratorException> generatorExceptions = {
     'The Contacts bundle sends the file on web and in Hub. A bodyless method would import nothing.',
     omitMethod: true,
   ),
+  'fileText': GeneratorException(
+    {GeneratorGap.mixedSuccessResponses},
+    'A 202 without the text says to ask again. The Files bundle reads letters on web and in Hub, so no Dart app calls it.',
+    omitMethod: true,
+  ),
   'headFile': GeneratorException({
     GeneratorGap.unemittedMethod,
   }, 'HEAD is not emitted; clients read the same validators through GET.'),

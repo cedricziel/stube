@@ -79,9 +79,9 @@ type NodeRow = (
 
 /// A file's content columns.
 #[derive(Debug)]
-struct Node {
+pub(crate) struct Node {
     kind: Kind,
-    name: String,
+    pub(crate) name: String,
     /// `managed` or `external`.
     origin: String,
     blob_hash: Option<Vec<u8>>,
@@ -104,7 +104,7 @@ impl Node {
     }
 
     /// The media type of the content.
-    fn media_type(&self) -> &str {
+    pub(crate) fn media_type(&self) -> &str {
         self.media_type.as_deref().unwrap_or(OCTET_STREAM)
     }
 }
@@ -217,7 +217,7 @@ pub async fn download(
     Ok(answer)
 }
 
-async fn authorized_file(
+pub(crate) async fn authorized_file(
     ctx: &ModuleCtx,
     principal: &Principal,
     scope: &TxScope,
@@ -464,7 +464,7 @@ fn inline_allowed(media_type: &str) -> bool {
 }
 
 /// The media type without its parameters, lowercased.
-fn essence(media_type: &str) -> String {
+pub(crate) fn essence(media_type: &str) -> String {
     media_type
         .split(';')
         .next()
