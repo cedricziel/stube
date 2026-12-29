@@ -182,10 +182,22 @@
     albumStep = step;
     if (openAlbum !== step.id) ctx.navigate(albumPath(step.id));
   }
+  /** Kept here, as the tabs move from one title line to the other. */
+  let albumNews = $state(0);
   function selectSection(section: "timeline" | "albums"): void {
+    // The tabs of the other title line take over, and the chosen one keeps the focus.
+    if (document.activeElement?.closest("nav[aria-label='Photos sections']")) {
+      void tick().then(() => {
+        focusSection(section);
+      });
+    }
     if (section === "albums") ctx.navigate(ALBUMS_PATH);
     else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
   }
+
+  const focusSection = (section: string): void => {
+    page?.querySelector<HTMLElement>(`nav[aria-label='Photos sections'] [data-section='${section}']`)?.focus();
+  };
 
   /** The timeline's own query, which the Timeline tab goes back to. */
   const timelineQuery = $derived(route.query.toString());
@@ -1171,8 +1183,8 @@
     refocusScrubber = false;
     void tick().then(() => scrubberInput?.focus());
   });
-  // The navigation is a top bar or a bottom bar by width, which are two elements. A focused item
-  // keeps its focus: the same item of the other bar takes it.
+  // The navigation is a sidebar or two tabs by width, which are two elements. A focused item
+  // keeps its focus: the same item of the other takes it.
   let navCompact = false;
   let refocusSection: string | null = null;
   $effect.pre(() => {
@@ -1191,7 +1203,7 @@
     const section = refocusSection;
     refocusSection = null;
     void tick().then(() => {
-      page?.querySelector<HTMLElement>(`nav[aria-label='Photos sections'] [data-section='${section}']`)?.focus();
+      focusSection(section);
     });
   });
   $effect(() => {
@@ -1606,6 +1618,18 @@
   />
 {/snippet}
 
+{#snippet sections(current: "timeline" | "albums")}
+  <PhotosNav api={ctx.api} signal={ctx.signal} {changes} {current} onselect={selectSection} bind:news={albumNews} />
+{/snippet}
+
+{#snippet timelineTabs()}
+  {@render sections("timeline")}
+{/snippet}
+
+{#snippet albumTabs()}
+  {@render sections("albums")}
+{/snippet}
+
 {#snippet phoneLine()}
   <!-- Nobody asked for it, so a part that cannot be fetched only leaves the line out. -->
   {#await phoneBackups then { default: PhoneBackups }}
@@ -1687,6 +1711,7 @@
         albumStep = null;
       }}
       phones={compact ? foot : undefined}
+      tabs={compact && albumsAllowed ? albumTabs : undefined}
       phonesFirst={phoneStatus?.attention ?? false}
     />
     {/key}
@@ -1710,7 +1735,13 @@
   <header class="topbar" class:narrow={compact}>
     <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
     <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
-    <h1>{placeTitle}</h1>
+    {#if compact && albumsAllowed && !onAlbums}
+      {@render timelineTabs()}
+      <!-- The tabs stand where the title was; a screen reader still hears which view this is. -->
+      <h1 class="unseen">{placeTitle}</h1>
+    {:else}
+      <h1>{placeTitle}</h1>
+    {/if}
     {#if members && !compact}
       <div class="pills" bind:this={views}>
         <RadioGroup
@@ -1728,6 +1759,7 @@
       <!-- While selecting, the selection bar draws the month jump; this one holds its place. -->
       {@render monthJump(selecting)}
     {/if}
+    <div class="buttons">
     {#if members}
       <span class="normal" bind:this={selectToggle}>
         <Button
@@ -1753,6 +1785,7 @@
         }}
       />
     {/if}
+    </div>
     {#if members && compact}
       <div class="pills filters" bind:this={views}>
         <RadioGroup
@@ -1944,9 +1977,6 @@
   {/if}
   </div>
   <Uploads />
-  {#if albumsAllowed && compact}
-    <PhotosNav api={ctx.api} signal={ctx.signal} {changes} current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
-  {/if}
   </div>
   {#if importLibrary}
     {#await importLibrary then { default: ImportLibrary }}
@@ -2033,7 +2063,21 @@
   .topbar.narrow {
     gap: var(--space-1) var(--space-2);
     min-block-size: 0;
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-1) var(--space-3);
+  }
+  /* Select and Upload move to a further line together. */
+  .buttons {
+    display: flex;
+    gap: var(--space-2);
+    margin-inline-start: auto;
+  }
+  h1.unseen {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .spacer {
     flex: 1;
