@@ -260,7 +260,7 @@ Persons, faces, face embeddings, clustering, the `photos/person` type and resolv
 
 ### D13. Intelligence hook (implemented by photo-intelligence)
 
-photo-intelligence compiles into the `stube-photos` crate behind Cargo feature `intelligence` (module id stays `photos`). The hook is the only coupling between the two changes: photo-intelligence implements `preview_ready()` instead of reading event data (reconciliation F2).
+photo-intelligence compiles into the `stube-photos` crate (module id stays `photos`); whether a worker is configured decides whether it reads photos (photo-intelligence D1). The hook is the only coupling between the two changes: photo-intelligence implements `preview_ready()` instead of reading event data (reconciliation F2).
 
 ```rust
 /// Implemented by photo-intelligence; registered with Photos::with_intelligence(|store| ...).
@@ -291,8 +291,9 @@ The other members join the trait and the store with the task that first uses the
 | `PhotosStore::visible_assets` (visible-face rule) | photo-intelligence 15.2 |
 | `person_assets` (visible to the caller, `not-found` otherwise) | photos 15.1 |
 | `call_tool`, for the tools it contributes | photo-intelligence 20.2 |
-| `status` (the `intelligence` section of `GET /status`) | photos 16.2 |
-| `info`, `document_extras`, `Wants::embedding`, `PhotosStore::resubmit_documents` and the setting `semantic_search` | photos 14.3 (#2667) |
+| `status` (the `intelligence` section of `GET /status`) | photo-intelligence 20.1a |
+| `Wants::embedding` and the setting `semantic_search` | photo-intelligence 10.0 (#2667) |
+| `info`, `document_extras` | photo-intelligence 12.1 (#2667) |
 
 - The tables of photo-intelligence are ordinary migrations of `m_photos` with the next free numbers. They exist without an implementation and stay empty.
 - An error from the hook undoes the change it was told about: the derive job is tried again, and a deletion is delivered again.
