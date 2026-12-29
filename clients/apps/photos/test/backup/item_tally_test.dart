@@ -27,4 +27,21 @@ void main() {
     expect(tally.ended(PartEnd.uploaded), 1);
     expect(tally.ended(PartEnd.already), 1);
   });
+
+  test('a_part_that_stands_against_its_item_counts_without_a_turn', () {
+    final tally = ItemTally()
+      ..stands('live', 'paired_video', PartEnd.failed)
+      ..open('live', 'photo');
+    expect((tally.left, tally.over, tally.ended(PartEnd.failed)), (1, 0, 0));
+    tally.close('live', 'photo', PartEnd.uploaded);
+    expect((tally.over, tally.ended(PartEnd.failed)), (1, 1));
+    expect(tally.ended(PartEnd.uploaded), 0);
+
+    // Still to be sent is worse than too large, as on the Backup screen.
+    tally
+      ..stands('big', 'paired_video', PartEnd.skipped)
+      ..open('big', 'photo')
+      ..close('big', 'photo', PartEnd.left);
+    expect(tally.ended(PartEnd.skipped), 0);
+  });
 }

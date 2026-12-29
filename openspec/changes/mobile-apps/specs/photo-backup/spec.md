@@ -440,9 +440,15 @@ Every number backup shows or reports SHALL count one photo or video of the libra
 - **WHEN** the video of a Live Photo is too large and its photo is on Stube
 - **THEN** it is one item under "Too large for Stube", never backed up, saying "The photo is on Stube. The video part is too large." under the advice not to delete it
 
+#### Scenario: A run beside a failed half
+- **WHEN** a run sends the photo of a Live Photo whose video failed before
+- **THEN** the run counts that item as failed, not as done
+- **AND** until then the lock screen and the notification count it among the items left, as it still has a part to send
+
 #### Scenario: A mixed library
 - **WHEN** Live Photos, RAW+JPEG pairs and single files stand in different states
 - **THEN** the card, the list headings, the retry button, the Library's pill, the lock screen, the notification and the phone report agree on the number of items in each state
+- **AND** the setup count, the restore notice and the overdue notice count a Live Photo once
 
 ### Requirement: Only one backup run at a time
 

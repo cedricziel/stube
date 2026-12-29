@@ -8,6 +8,7 @@ import 'backup_policy.dart';
 import 'backup_problem.dart' show StorageScope;
 import 'backup_run.dart';
 import 'backup_stage.dart';
+import 'backup_status_reader.dart';
 import 'continue_reconciliation.dart' show ContinueRefused;
 import 'continued_folder.dart';
 import 'covered_library.dart';
@@ -537,6 +538,7 @@ final class _Session {
     _emit();
     Future<void>? producer;
     try {
+      if (_observer != null) await _standingAgainst();
       // Nothing reaches Files, the library or the network before the conditions allow it and
       // no signal has come: the conditions first, then the folder, each followed by a look at
       // the signals.
@@ -749,6 +751,22 @@ final class _Session {
           resource: row.resource,
         ),
         blake3,
+      );
+    }
+  }
+
+  // An item with a part that has failed or is too large is not done when its other part is:
+  // the run's count stands as the Backup screen does.
+  Future<void> _standingAgainst() async {
+    final rows = await run.ledger.partsStandingAgainst(
+      run.deviceId,
+      includeVideos: _policy.includeVideos,
+    );
+    for (final row in rows) {
+      _tally.stands(
+        row.localId,
+        row.resource,
+        row.status == 'failed' ? PartEnd.failed : PartEnd.skipped,
       );
     }
   }

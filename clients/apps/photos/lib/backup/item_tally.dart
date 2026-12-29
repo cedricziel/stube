@@ -10,11 +10,11 @@ enum PartEnd {
   /// Sent and confirmed.
   uploaded,
 
-  /// Not this run's work after all: left for a later run, replaced or unreadable.
-  left,
-
   /// Left out.
   skipped,
+
+  /// Not this run's work after all: left for a later run, replaced or unreadable.
+  left,
 
   /// Failed.
   failed,
@@ -39,6 +39,11 @@ final class ItemTally {
 
   /// How many parts of [localId] still have their turn.
   int openParts(String localId) => _open[localId]?.length ?? 0;
+
+  /// [resource] of [localId] stands as [end] from before: without a turn of its own, it counts
+  /// when the turn of the item's other parts ends.
+  void stands(String localId, String resource, PartEnd end) =>
+      (_ended[localId] ??= {})[resource] = end;
 
   /// [resource] of [localId] is to have its turn, also again.
   void open(String localId, String resource) {

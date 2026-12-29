@@ -13,10 +13,13 @@ import 'package:drift/drift.dart'
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:photos/backup/backup_access_request.dart';
+import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/backup_status_reader.dart';
 import 'package:photos/backup/covered_library.dart';
 import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/files_target.dart';
@@ -24,11 +27,19 @@ import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_scan.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_content.dart';
+import 'package:photos/backup/restore_attention.dart';
+import 'package:photos/backup/restore_check.dart';
 import 'package:photos/backup/run_card.dart';
+import 'package:photos/backup/run_keeper.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/staging_sweep.dart';
 import 'package:photos/backup/upload_pipeline.dart';
+import 'package:photos/backup_pill.dart';
+import 'package:photos/photos_backup_onboarding_library.dart';
+import 'package:photos/photos_backup_setup_form.dart';
+import 'package:photos/photos_backup_status.dart';
+import 'package:photos/photos_backup_status_controller.dart';
 import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart'
@@ -191,6 +202,54 @@ final class _Linker implements BackupLinker {
 
 const _noAnswer = LinkLater(unreachable: true);
 
+/// A Files id as the server makes one at [at].
+String _fileId(DateTime at, int n) {
+  final ms = at.millisecondsSinceEpoch.toRadixString(16).padLeft(12, '0');
+  return 'stube:files:file:${ms.substring(0, 8)}-${ms.substring(8)}'
+      '-7000-8000-${n.toRadixString(16).padLeft(12, '0')}';
+}
+
+final class _NoLocation implements MediaLocationReader {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _NoRequester implements BackupAccessRequester {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _NoSettings implements AppSettingsOpener {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A restored server that has none of the files asked about.
+final class _AllGone implements RestoredFiles {
+  @override
+  Future<Map<String, ServerFile>> states(List<String> ids) async => {
+    for (final id in ids) id: ServerFile.gone,
+  };
+}
+
+/// What the phone's notification or progress card was given.
+final class _CardKeeper implements RunKeeper {
+  final said = <({String words, int done, int? total})>[];
+
+  @override
+  Future<void> show({
+    required int done,
+    required int? total,
+    int bytes = 0,
+    int? bytesTotal,
+    String? words,
+    int? bar,
+  }) async => said.add((words: words!, done: done, total: total));
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   late Directory dir;
@@ -340,6 +399,25 @@ void main() {
       NativeDatabase(File('${dir.path}/ledger.sqlite')),
       _scope,
     );
+  }
+
+  /// [resource] of photo [n] failed for good before the run, the other part not yet read.
+  Future<void> failedEarlier(int n, String resource) async {
+    final taken = _t0.add(Duration(days: n));
+    await ledger.recordScan('dev-1', [
+      for (final part in ['photo', 'paired_video'])
+        ScannedResource(
+          localId: 'p$n',
+          resource: part,
+          modifiedAt: taken,
+          takenAt: taken,
+        ),
+    ]);
+    final at = AssetKey(deviceId: 'dev-1', localId: 'p$n', resource: resource);
+    for (var i = 0; i < BackupLedger.maxAttempts; i++) {
+      await ledger.markHashing(at);
+      await ledger.recordFailure(at, problem: 'read-failed');
+    }
   }
 
   Future<DateTime?> deadlineOf(String id) async {
@@ -3475,6 +3553,198 @@ void main() {
         }
       },
     );
+
+    test(
+      'an_item_whose_other_half_failed_earlier_is_not_done_in_progress',
+      () async {
+        library.assetList = [photo(2, paired: 'IMG_2.MOV'), photo(1)];
+        await failedEarlier(2, 'paired_video');
+
+        await runOnce(with_: watched());
+
+        final last = events.last;
+        expect(
+          (last.itemsDone, last.itemsFailed, last.itemsOver, last.itemsLeft),
+          (1, 1, 2, 0),
+        );
+      },
+    );
+
+    test('every_place_says_the_same_number_of_one_state', () async {
+      // p3 is a Live Photo whose video failed before, p2 a Live Photo and p1 a still.
+      library.assetList = [
+        photo(3, paired: 'IMG_3.MOV'),
+        photo(2, paired: 'IMG_2.MOV'),
+        photo(1),
+      ];
+      for (final asset in library.assetList) {
+        await ledger.recordScan('dev-1', [
+          for (final part in [
+            'photo',
+            if (asset.pairedVideoName != null) 'paired_video',
+          ])
+            ScannedResource(
+              localId: asset.localId,
+              resource: part,
+              modifiedAt: asset.modifiedAt,
+              takenAt: asset.takenAt,
+            ),
+        ]);
+      }
+      await failedEarlier(3, 'paired_video');
+      // Files made after the backup the restore below goes back to.
+      final made = _t0.add(const Duration(hours: 1));
+      linker.answers.addAll([
+        for (var i = 0; i < 10; i++)
+          Linked(fileId: _fileId(made, i), fileName: 'file-$i'),
+      ]);
+
+      // The Backup screen, the phone's report and the pill, as the ledger stands.
+      Future<PhotosBackupStatus> backupScreen() async {
+        final screen = PhotosBackupStatusController(
+          ledger: ledger,
+          deviceId: 'dev-1',
+          now: () => clock,
+        );
+        addTearDown(screen.dispose);
+        await screen.refresh();
+        return screen.status.value!;
+      }
+
+      Future<LedgerStatusSnapshot> phoneReport() =>
+          ledger.readStatus('dev-1', listLimit: 0, includeVideos: true);
+      final setupCount =
+          await PhotosBackupOnboardingLibrary(
+            access: BackupAccessFlow(
+              source: library,
+              location: _NoLocation(),
+              requester: _NoRequester(),
+            ),
+            source: library,
+            settings: _NoSettings(),
+            currentScope: () => _scope,
+          ).countItems(
+            BackupSetupCountRequest(
+              scope: _scope,
+              since: null,
+              includeVideos: true,
+            ),
+          );
+
+      // One run as the Backup screen shows it, and as the notification and lock screen do.
+      final live = PhotosBackupStatusController(
+        ledger: ledger,
+        deviceId: 'dev-1',
+        now: () => clock,
+      );
+      addTearDown(live.dispose);
+      await live.refresh();
+      final shown = <PhotosBackupProgress>[];
+      final cards = <({String words, int done, int? total})>[];
+      live.status.addListener(() {
+        final progress = live.status.value?.progress;
+        if (progress != null) shown.add(progress);
+      });
+      Future<void> watchedRun() async {
+        shown.clear();
+        cards.clear();
+        await runOnce(
+          with_: watched(
+            observer: (e) {
+              live.runObserver(e);
+              if (e.isFinal || e.itemsLeft == null) return;
+              final keeper = _CardKeeper();
+              RunCard(keeper)
+                ..show(e)
+                ..clear();
+              cards.add(keeper.said.single);
+            },
+          ),
+        );
+      }
+
+      var card = await backupScreen();
+      var report = await phoneReport();
+      expect((setupCount, report.total), (3, 3));
+      expect((card.failedCount, card.failed.length, report.failed), (1, 1, 1));
+      expect(
+        (card.waitingCount, card.waiting.length, report.queued),
+        (2, 2, 2),
+      );
+      expect(
+        summarizeBackup(card),
+        const BackupSummary(BackupPillKind.failed, count: 1),
+      );
+
+      await watchedRun();
+
+      // Left in a run is every item with something to send: the two that wait, and the failed
+      // one, whose photo has not been read.
+      expect((cards.first.words, cards.first.total), ('3 left', 3));
+      expect((cards.last.done, cards.last.total), (3, 3));
+      expect(
+        (shown.last.doneItems, shown.last.failedItems, shown.last.totalItems),
+        (2, 1, 3),
+      );
+      card = await backupScreen();
+      report = await phoneReport();
+      expect((card.failedCount, card.failed.length, report.failed), (1, 1, 1));
+      expect((card.waitingCount, report.queued, report.done), (0, 0, 2));
+
+      expect(await ledger.retryFailed('dev-1'), 1);
+      card = await backupScreen();
+      expect((card.failedCount, card.waitingCount), (0, 1));
+      await watchedRun();
+      expect((cards.first.words, cards.first.total), ('1 left', 1));
+      report = await phoneReport();
+      expect((report.done, report.total), (setupCount, setupCount));
+
+      // The server is restored; the phone still holds only the Live Photo p3.
+      final durable = Directory('${dir.path}/durable')..createSync();
+      File('${durable.path}/$backupLedgerFileName').createSync();
+      final restore = RestoreCheck.of(
+        durable,
+        ledger: ledger,
+        deviceId: 'dev-1',
+      );
+      await restore.note([RestoreMarker(id: 'r1', backupTakenAt: _t0)]);
+      final checked = await restore.run(
+        _AllGone(),
+        () async => const PhoneContents(
+          present: {'p3'},
+          covered: {'p3'},
+          includeVideos: true,
+          tickedShared: null,
+          unreadShared: {},
+        ),
+      );
+      final overdue = await readRestoreAttention(
+        durable: durable,
+        scope: _scope,
+        openLedger: (_, scope) => BackupLedger.open(
+          NativeDatabase(File('${dir.path}/ledger.sqlite')),
+          scope,
+        ),
+      );
+
+      // The restore notice: one item is sent again, two are gone. The overdue notice says
+      // the same two.
+      expect(
+        (checked.resent, checked.notOnPhone, checked.notCovered),
+        (1, 2, 0),
+      );
+      expect(overdue?.gone, 2);
+      card = await backupScreen();
+      report = await phoneReport();
+      expect((card.waitingCount, report.queued, report.total), (1, 1, 1));
+      expect(
+        summarizeBackup(card),
+        const BackupSummary(BackupPillKind.waiting, count: 1),
+      );
+      library.assetList = [photo(3, paired: 'IMG_3.MOV')];
+      await watchedRun();
+      expect((cards.first.words, cards.first.total), ('1 left', 1));
+    });
 
     test(
       'what_is_left_is_known_before_anything_is_read_and_goes_down_by_one',
