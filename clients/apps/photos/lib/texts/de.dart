@@ -201,12 +201,6 @@ class GermanPhotosTexts extends PhotosTexts {
   String get about => 'Info';
 
   @override
-  String get licences => 'Lizenzen';
-
-  @override
-  String get licencesValue => 'Open-Source-Software und Schriften';
-
-  @override
   String get server => 'Server';
 
   @override

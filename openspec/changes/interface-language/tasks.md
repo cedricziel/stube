@@ -57,7 +57,8 @@ German.
 - [x] 4.1d Start with `the account menu is in German and switches from there`. Translate the account menu of Photos.
 - [x] 4.1e Start with `the account page is in German and Home stays in English`. Translate the account page of Hub, with the backup report.
 - [ ] 4.1f Add the names of `NavEntry` to its Dart type and show them, together with the other names in the navigation of Hub.
-- [ ] 4.2 Start with `offers four languages and saves the choice` in both apps. Add **Language** to the account menu, and pass the choice to the web pages in Hub. In Photos the row is a group of its own on the new Settings page (#2792), between Account and About, so it follows that page.
+- [x] 4.2a Start with `offers four languages and saves the choice` in both apps. Add **Language** to the account page of Hub and, as a group of its own between Account and About, to the Settings page of Photos.
+- [ ] 4.2b Pass the choice to the web pages in Hub as `session.locale`.
 - [ ] 4.3 Start with `explains photo access in German`. Translate the setup of the backup, the texts for permissions on iPhone and Android, and Android's backup notification. The setup of the backup waits for the redesigned settings of the backup, which share its words.
 
 ## 5. The rest of the apps in German

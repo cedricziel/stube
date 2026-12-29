@@ -252,6 +252,9 @@ class FakeServer {
   /// The language of the account; null is a server that cannot be asked.
   String? language;
 
+  /// The bodies of the changes to the account.
+  final accountChanges = <Object?>[];
+
   /// The browser whose last request holds the `nonce` the ID token must echo.
   set browser(FakeBrowser value) => _browser = value;
   FakeBrowser? _browser;
@@ -302,6 +305,19 @@ class FakeServer {
         });
       case '/oauth/token':
         return _json(_tokens());
+      case '/api/v1/me' when request.method == 'PATCH':
+        final change = jsonDecode(request.body) as Map<String, Object?>;
+        accountChanges.add(change);
+        language = change['language'] as String?;
+        return _json({
+          'id': 'stube:identity:account:alex',
+          'username': 'alex',
+          'display_name': 'Alex',
+          'email': null,
+          'email_verified': false,
+          'instance_admin': false,
+          'language': language,
+        });
       case '/api/v1/me/session' when language != null:
         return _json({
           'kind': 'user',

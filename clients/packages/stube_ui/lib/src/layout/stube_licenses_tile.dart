@@ -7,10 +7,17 @@ import 'stube_settings_tiles.dart';
 /// The settings row that opens the licences of what [appName] is built with.
 class StubeLicensesTile extends StatelessWidget {
   /// Creates the row.
-  const StubeLicensesTile({required this.appName, super.key});
+  const StubeLicensesTile({
+    required this.appName,
+    this.icon = 'info',
+    super.key,
+  });
 
   /// The app's name, shown above the licences.
   final String appName;
+
+  /// A leading icon name from the shared set, or null where the rows around it have none.
+  final String? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -20,7 +27,7 @@ class StubeLicensesTile extends StatelessWidget {
     return StubeValueTile(
       title: says.licenses,
       value: says.licensesMeaning,
-      icon: 'info',
+      icon: icon,
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) {

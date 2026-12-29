@@ -206,12 +206,6 @@ class EnglishPhotosTexts extends PhotosTexts {
   String get about => 'About';
 
   @override
-  String get licences => 'Licences';
-
-  @override
-  String get licencesValue => 'Open source software and fonts';
-
-  @override
   String get server => 'Server';
 
   @override
