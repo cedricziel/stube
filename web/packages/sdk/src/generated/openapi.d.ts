@@ -8076,7 +8076,10 @@ export interface operations {
     };
     fileThumbnail: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `large` for at most 2048 pixels on the longer side; 512 when absent */
+                size?: string;
+            };
             header?: never;
             path: {
                 /** @description The file's UUID, not its full ID `stube:files:file:<uuid>` */
