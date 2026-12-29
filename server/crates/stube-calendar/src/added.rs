@@ -197,6 +197,34 @@ impl Added {
         Ok(held)
     }
 
+    /// One request at a time in which this person gets one, so that they stay within the
+    /// limit. It comes before the lock on the access of the household.
+    async fn one_at_a_time(self, tx: &mut HouseholdTx, account: Uuid) -> Result<(), Problem> {
+        let household = tx.household().uuid();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("{}:added:{household}:{account}", self.module))
+            .execute(tx.conn())
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
+
+    async fn room_for_one(self, tx: &mut HouseholdTx, account: Uuid) -> Result<(), Problem> {
+        let count: i64 =
+            sqlx::query_scalar(self.sql(
+                "SELECT count(*) FROM {table} WHERE household_id=$1 AND account_id=$2 AND added",
+            ))
+            .bind(tx.household().uuid())
+            .bind(account)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(failed)?;
+        if count >= LIMIT {
+            return Err(Problem::core(CoreProblem::InsufficientStorage));
+        }
+        Ok(())
+    }
+
     /// Makes one that only the caller sees. The caller of this function refuses guests.
     pub(crate) async fn create(
         self,
@@ -207,24 +235,8 @@ impl Added {
         more: Columns<'_>,
     ) -> Result<Row, Problem> {
         let (household, account) = (tx.household().uuid(), account(principal)?);
-        // One request of a person at a time, so that they stay within the limit.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("{}:added:{household}:{account}", self.module))
-            .execute(tx.conn())
-            .await
-            .map_err(failed)?;
-        let count: i64 =
-            sqlx::query_scalar(self.sql(
-                "SELECT count(*) FROM {table} WHERE household_id=$1 AND account_id=$2 AND added",
-            ))
-            .bind(household)
-            .bind(account)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(failed)?;
-        if count >= LIMIT {
-            return Err(Problem::core(CoreProblem::InsufficientStorage));
-        }
+        self.one_at_a_time(tx, account).await?;
+        self.room_for_one(tx, account).await?;
         let id = Uuid::now_v7();
         let mut insert = QueryBuilder::new("INSERT INTO ");
         insert.push(self.table);
@@ -314,6 +326,78 @@ impl Added {
         self.set_deleted(tx, id, "NULL", "deleted_at IS NOT NULL")
             .await?;
         self.unshare(ctx, tx, principal, id).await
+    }
+
+    /// Why this person may not become the owner of one that has none. Who can change it may.
+    /// Who can only see it may when nobody can change it. It asks who that is now, and not
+    /// what the caller was when the request began.
+    pub(crate) async fn take_over_refusal(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        id: Uuid,
+        account: Uuid,
+    ) -> Result<Option<CoreProblem>, Problem> {
+        let (authz, object) = (ctx.authz()?, self.object(id));
+        let has = |people: &[SubjectRef]| people.iter().any(|person| person.id == account);
+        if !has(&authz.list_subjects(tx, &object, "view").await?) {
+            return Ok(Some(CoreProblem::NotFound));
+        }
+        let editors = authz.list_subjects(tx, &object, "edit").await?;
+        Ok((!editors.is_empty() && !has(&editors)).then_some(CoreProblem::Forbidden))
+    }
+
+    /// Makes the caller the owner of one that has none. Everyone else sees and changes what
+    /// they did. A share that names the caller ends, because the owner needs none, and could
+    /// otherwise be found among the people whose access they can end.
+    pub(crate) async fn take_over(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        let account = account(principal)?;
+        self.one_at_a_time(tx, account).await?;
+        let authz = ctx.authz()?;
+        // Holds back every change of members and access, before the row is locked.
+        authz.write(tx, principal, &[], &[]).await?;
+        let owner: Option<Option<Uuid>> = sqlx::query_scalar(self.sql(
+            "SELECT account_id FROM {table}
+             WHERE household_id=$1 AND id=$2 AND added AND deleted_at IS NULL FOR UPDATE",
+        ))
+        .bind(tx.household().uuid())
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(failed)?;
+        let owner = owner.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let refusal = match self.take_over_refusal(ctx, tx, id, account).await? {
+            Some(CoreProblem::NotFound) => Some(CoreProblem::NotFound),
+            _ if owner.is_some() => Some(CoreProblem::Conflict),
+            refusal => refusal,
+        };
+        if let Some(refusal) = refusal {
+            return Err(Problem::core(refusal));
+        }
+        self.room_for_one(tx, account).await?;
+        let person = SubjectRef::new("core/account", account);
+        let key = |relation| TupleKey::new(self.object(id), relation, person.clone());
+        let owns = [TupleWrite::permanent(key("owner"))];
+        let ends = [key("viewer"), key("editor")];
+        authz.write(tx, principal, &owns, &ends).await?;
+        sqlx::query(
+            self.sql(
+                "UPDATE {table} SET account_id=$3,left_at=NULL WHERE household_id=$1 AND id=$2",
+            ),
+        )
+        .bind(tx.household().uuid())
+        .bind(id)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .map_err(failed)?;
+        Ok(())
     }
 
     /// Whether the caller may delete it. Holds back every change of members and access until

@@ -197,7 +197,8 @@ the account.
 - **WHEN** 30 days have passed or A's account is deleted
 - **THEN** "Club" is gone, "Children" stays, and a member who can change it can take it over once with `POST /calendars/{id}/take-over` or `calendar_take_over_calendar`
 - **AND** someone who can only see it gets 403 `urn:stube:problem:forbidden` while anyone can change it
-- **AND** a second take-over answers 409 `urn:stube:problem:conflict`
+- **AND** the list has `can_take_over` for who can do that now, and for nobody else
+- **AND** a second take-over answers 409 `urn:stube:problem:conflict`, as does one while A can still return
 - **AND** when A joins again after that, A has no right that the others do not have
 - **AND** when nobody can see such a calendar any more, it is deleted 30 days later, unless somebody can see it again before that
 

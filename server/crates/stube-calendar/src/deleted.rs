@@ -31,13 +31,13 @@ const RESTORE: &str = "/calendars/{id}/restore";
 
 /// Which calendar a request means: by the ID in a path, or the global one of a tool call.
 #[derive(Clone, Copy)]
-enum Named<'a> {
+pub(crate) enum Named<'a> {
     Path(Uuid),
     Tool(&'a Value),
 }
 
 impl Named<'_> {
-    fn find(self, store: &Store) -> Result<crate::Place, Problem> {
+    pub(crate) fn find(self, store: &Store) -> Result<crate::Place, Problem> {
         match self {
             Self::Path(id) => store.numbered(id),
             Self::Tool(args) => store.named(args["calendar"].as_str().unwrap_or_default()),
@@ -194,7 +194,7 @@ pub(crate) async fn question(ctx: &ModuleCtx, principal: &Principal, args: &Valu
     format!("With {events}, restorable for 30 days{only}: {words}")
 }
 
-fn calendar_id() -> Parameter {
+pub(crate) fn calendar_id() -> Parameter {
     let mut id = parameter("id", ParameterIn::Path, Required::True);
     id.description = Some("The calendar's UUIDv7, the last part of its global ID".into());
     id

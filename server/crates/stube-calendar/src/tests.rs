@@ -1385,8 +1385,6 @@ async fn someone_waits(db: &TestDb) {
 /// and in both orders the calendar has one owner or none, never two and never a deleted one.
 #[tokio::test]
 async fn late_return_makes_no_second_owner() {
-    let owners = "SELECT subject_id::text FROM core.authz_tuples
-        WHERE object_type='calendar/added' AND relation='owner'";
     for returns_first in [true, false] {
         let (db, ctx, [anna, bert], _) = exporting().await;
         let home = anna.household_id().unwrap();
@@ -1422,11 +1420,139 @@ async fn late_return_makes_no_second_owner() {
         } else {
             Vec::new()
         };
-        assert_eq!(all(&ctx, home, owners).await, left);
+        assert_eq!(all(&ctx, home, OWNERS).await, left);
         assert_eq!(all(&ctx, home, NOBODYS).await.is_empty(), returns_first);
         assert_eq!(finds(&ctx, &anna, club).await, returns_first);
         assert!(finds(&ctx, &bert, club).await);
     }
+}
+
+const OWNERS: &str = "SELECT subject_id::text FROM core.authz_tuples
+    WHERE object_type='calendar/added' AND relation='owner'";
+
+async fn takes_over(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    who: &Principal,
+    club: Uuid,
+) -> u16 {
+    match crate::ADDED.take_over(ctx, tx, who, club).await {
+        Ok(()) => 200,
+        Err(problem) => problem.status().as_u16(),
+    }
+}
+
+/// Whoever gets the household's lock first wins. She is back in time and it stays hers, or
+/// the job was first and he has it. In no order are there two owners.
+#[tokio::test]
+async fn take_over_during_a_return() {
+    for (job_ran, returns_first) in [(false, true), (true, true), (true, false)] {
+        let (db, ctx, [anna, bert], _) = exporting().await;
+        let home = anna.household_id().unwrap();
+        let scope = TxScope::for_job(home, "calendar.added");
+        let club = club(&ctx, &anna).await;
+        let_in(&ctx, &scope, club, "editor", &bert).await;
+        membership(&db, &anna, LEAVE).await;
+        crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+        days_ago(&ctx, &scope, 31).await;
+        if job_ran {
+            crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+        }
+        let mut tx = ctx.begin(&scope).await.unwrap();
+        if returns_first {
+            let mut back = db.db().instance_tx().await.unwrap();
+            sqlx::query(JOIN)
+                .bind(home)
+                .bind(anna.account_id().unwrap())
+                .execute(back.conn())
+                .await
+                .unwrap();
+            let (status, ()) = tokio::join!(takes_over(&ctx, &mut tx, &bert, club), async {
+                someone_waits(&db).await;
+                back.commit().await.unwrap();
+            });
+            assert_eq!(status, if job_ran { 200 } else { 409 });
+            tx.commit().await.unwrap();
+        } else {
+            assert_eq!(takes_over(&ctx, &mut tx, &bert, club).await, 200);
+            tokio::join!(membership(&db, &anna, JOIN), async {
+                someone_waits(&db).await;
+                tx.commit().await.unwrap();
+            });
+        }
+        // The job changes nothing about it afterwards.
+        crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+        let owner = if job_ran { &bert } else { &anna };
+        let owner = owner.account_id().unwrap().uuid().to_string();
+        assert_eq!(all(&ctx, home, OWNERS).await, std::slice::from_ref(&owner));
+        let row = "SELECT account_id::text FROM calendars WHERE added";
+        assert_eq!(all(&ctx, home, row).await, [owner]);
+        assert_eq!(finds(&ctx, &anna, club).await, !job_ran);
+        assert!(finds(&ctx, &bert, club).await);
+    }
+}
+
+/// Two people ask at the same moment, in both orders.
+#[tokio::test]
+async fn only_one_of_two_takes_it_over() {
+    for swapped in [false, true] {
+        let (db, ctx, [anna, bert], _) = exporting().await;
+        let home = anna.household_id().unwrap();
+        let carl = joined(&db, home, Role::Member).await;
+        let scope = TxScope::for_job(home, "calendar.added");
+        let club = club(&ctx, &anna).await;
+        for person in [&bert, &carl] {
+            let_in(&ctx, &scope, club, "editor", person).await;
+        }
+        membership(&db, &anna, LEAVE).await;
+        crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+        days_ago(&ctx, &scope, 31).await;
+        crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+        let (one, two) = if swapped {
+            (&carl, &bert)
+        } else {
+            (&bert, &carl)
+        };
+        let mut first = ctx.begin(&scope).await.unwrap();
+        let mut second = ctx.begin(&scope).await.unwrap();
+        assert_eq!(takes_over(&ctx, &mut first, one, club).await, 200);
+        let (late, ()) = tokio::join!(takes_over(&ctx, &mut second, two, club), async {
+            someone_waits(&db).await;
+            first.commit().await.unwrap();
+        });
+        assert_eq!(late, 409);
+        let owner = one.account_id().unwrap().uuid().to_string();
+        assert_eq!(all(&ctx, home, OWNERS).await, [owner]);
+    }
+}
+
+/// His role changes while he waits. What he was when the request began does not count.
+#[tokio::test]
+async fn take_over_asks_what_the_caller_is_now() {
+    let (db, ctx, [anna, bert], _) = exporting().await;
+    let home = anna.household_id().unwrap();
+    let scope = TxScope::for_job(home, "calendar.added");
+    let club = club(&ctx, &anna).await;
+    let_in(&ctx, &scope, club, "editor", &bert).await;
+    membership(&db, &anna, LEAVE).await;
+    crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+    days_ago(&ctx, &scope, 31).await;
+    crate::ADDED.tidy(&ctx, &scope).await.unwrap();
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    let mut change = db.db().instance_tx().await.unwrap();
+    sqlx::query(GUEST)
+        .bind(home)
+        .bind(bert.account_id().unwrap())
+        .execute(change.conn())
+        .await
+        .unwrap();
+    let (status, ()) = tokio::join!(takes_over(&ctx, &mut tx, &bert, club), async {
+        someone_waits(&db).await;
+        change.commit().await.unwrap();
+    });
+    assert_eq!(status, 404);
+    drop(tx);
+    assert_eq!(all(&ctx, home, OWNERS).await, Vec::<String>::new());
 }
 
 #[tokio::test]

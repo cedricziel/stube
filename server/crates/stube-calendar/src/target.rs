@@ -33,6 +33,7 @@ pub(crate) async fn target(
             Some(format!("To {to}: {event}"))
         }
         "delete_calendar" => Some(deleted::question(ctx, principal, args).await),
+        "take_over_calendar" => Some(crate::take_over::question(ctx, principal, args).await),
         "update_calendar" => Some(manage::changed_calendar(ctx, principal, args).await),
         "core_share" | "core_update_share" => Some(gained(ctx, principal, args).await),
         _ => None,

@@ -732,6 +732,7 @@ impl Fixture {
                     "calendar_update_calendar".to_owned(),
                     "calendar_delete_calendar".to_owned(),
                     "calendar_restore_calendar".to_owned(),
+                    "calendar_take_over_calendar".to_owned(),
                     "calendar_create_event".to_owned(),
                     "calendar_update_event".to_owned(),
                     "calendar_list_events".to_owned(),

@@ -122,7 +122,7 @@ About 430 lines. Others keep a shared calendar when its owner leaves.
 - [x] 11.2 Start with `household_export_holds_only_what_everyone_sees`. Add those calendars and the new fixed note.
 - [ ] 11.3 Start with "offers to take over a calendar without an owner". Say in the list that the owner has left.
 - [x] 11.4 Start with "says that shared calendars stay" for the same three dialogs, in `web/system` and in Hub. Add the sentences of design decision 7 for shared calendars, without a name or a number.
-- [ ] 11.5 Start with `returning_owner_owns_it_again`, `take_over_parity`, `viewer_takes_over_only_when_nobody_can_change`, `second_take_over_conflicts` and `take_over_during_a_return`, with both orders forced. Add the route and its tool with `always_confirm`.
+- [x] 11.5 Start with `returning_owner_owns_it_again`, `take_over_parity`, `viewer_takes_over_only_when_nobody_can_change`, `second_take_over_conflicts` and `take_over_during_a_return`, with both orders forced. Add the route and its tool with `always_confirm`.
 
 ## 12. See a week and a work week
 

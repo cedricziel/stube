@@ -228,7 +228,8 @@ for the household lock, so no two of these wait for each other.
 | Owner leaves or returns | household lock (trigger of the core on memberships) | – |
 | Daily job, and the events about members | household lock, calendar row | who belongs to the household, and who sees the calendar |
 | Import, not the preview | household lock, then the lock for new events of the calendar | who sees the calendar, before it takes events marked private |
-| Take over | household lock, calendar row | that it has no owner, and the caller's role |
+| Take over | the caller's lock for adding, household lock, calendar row | that it has no owner, who can change it, the caller's role at that moment, and the limit of 20 |
+| Add | the caller's lock for adding, household lock | the limit of 20 |
 
 REST looks up the object and checks `share` before it has the lock. So a share can be written
 just after a deletion. It grants nothing while the calendar is deleted, and restoring takes
@@ -276,7 +277,11 @@ others can view is left out as a whole, see decision 10.
 
 A calendar without an owner can be taken over: "Take over this calendar" makes the
 caller its owner. Anyone who can change it can do that. When nobody can change it,
-anyone who can see it can. It changes no audience. The tool asks each time. Without this
+anyone who can see it can. It changes no audience: only a share that names the new owner
+ends, because an owner in the list of people could be shut out by themselves. It counts
+for the limit of 20 of the new owner. The list says `can_take_over` for who can do it now,
+because someone who only sees a calendar cannot know whether anybody can change it. The
+tool asks each time. Without this
 such a calendar could never be renamed, shared or deleted. Household owners get no right
 of their own here, because it would show them the names of calendars they cannot see.
 
@@ -495,8 +500,8 @@ each calendar, as today.
 | `urn:stube:problem:validation` | 400 | Bad name or colour, or a default calendar where an added one is needed |
 | `urn:stube:problem:forbidden` | 403 | Missing scope, a guest who adds a calendar, a change where the caller can only see, or by someone who is not the owner |
 | `urn:stube:problem:not-found` | 404 | Unknown, foreign or deleted calendar, or one whose sharing ended |
-| `urn:stube:problem:conflict` | 409 | Take-over of a calendar that has an owner |
-| `urn:stube:problem:insufficient-storage` | 507 | 20 added calendars, or 20,000 events |
+| `urn:stube:problem:conflict` | 409 | Take-over of a calendar that has an owner, also one who left less than 30 days ago |
+| `urn:stube:problem:insufficient-storage` | 507 | 20 added calendars, also when taking one over, or 20,000 events |
 
 A default calendar that the caller can see answers 400 to renaming, deletion, take-over
 and sharing. The core already refuses a share role that a type does not declare.
@@ -519,6 +524,8 @@ and sharing. The core already refuses a share role that a type does not declare.
 
 Found while building this change:
 
+- Decision 7: `can_take_over` in the list, and what taking over does with the share and the
+  limit of the new owner.
 - Data: only an added calendar can have `deleted_at`, and the table says so.
 - Decision 5: the resolver for `calendar/added` is in group 1, because a question of the
   core and the save in Hub need it. `seen_by` and whether the caller can change a calendar

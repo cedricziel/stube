@@ -12,6 +12,7 @@ mod index;
 mod manage;
 mod occurrences;
 mod save;
+mod take_over;
 mod target;
 mod transfer;
 use calendars::{ADDED, COLLECTIONS, CalendarKind, Place};
