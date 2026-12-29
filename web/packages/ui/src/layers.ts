@@ -73,6 +73,10 @@ export const isLayerStep = (event: unknown): boolean =>
 /** Whether a layer's entry is still being removed; a history change now would be lost. */
 export const leavingLayer = (): boolean => leaving;
 
+/** Whether `entry` belongs to a layer that has closed: the next screen takes its place. */
+export const closedLayer = (entry: unknown): boolean =>
+  ((entry as { [KEY]?: number } | null)?.[KEY] ?? 0) > layers.length;
+
 /** `next`, for a `replaceState` over an entry that is a layer's: it keeps the layer's mark. */
 export function keepLayer(entry: unknown, next: object | null): object | null {
   const mark = (entry as { [KEY]?: number } | null)?.[KEY];

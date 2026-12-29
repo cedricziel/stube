@@ -37,6 +37,12 @@ describe(RULE, () => {
     ).toHaveLength(1);
   });
 
+  it("flags_the_default_of_a_label", () => {
+    expect(
+      found('<script>\n  let { label = "Loading" } = $props();\n</script>\n'),
+    ).toHaveLength(1);
+  });
+
   it("allows_values_that_nobody_reads", () => {
     expect(
       found(

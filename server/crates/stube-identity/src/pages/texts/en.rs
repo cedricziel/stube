@@ -10,7 +10,10 @@ pub(in crate::pages) const EN: Texts = Texts {
         proceed: "Continue",
         username: "Username",
         code: "Authenticator code",
-        not_found: ("Page not found", "There is nothing at this address."),
+        not_found: (
+            "This page doesn’t exist.",
+            "Check the address, or go back to Stube.",
+        ),
         not_allowed: ("Not allowed", "This page cannot be used that way."),
         sign_in: "Sign in",
         open_stube: "Open Stube",

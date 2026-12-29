@@ -370,10 +370,17 @@ async fn the_limits_count_what_is_read() {
            content_version = excluded.content_version, retry_after = NULL",
     ])
     .await;
-    let dry = json!({"name": "a".repeat(240), "dry_run": true});
-    assert_eq!(counts(&n.rename(&n.user, &list, dry)), (1, 2));
-    let dry = json!({"name": "Shoes", "dry_run": true});
-    assert_eq!(counts(&n.rename(&n.user, &list, dry)), (2, 1));
+    // A debug build reads the 16 MB slowly, and more so on a busy machine.
+    let patience = std::time::Duration::from_secs(60);
+    let path = format!("/api/files/v1/files/{}/note-rename", local(&json!(list)));
+    let dry = |name: &str| {
+        let body = json!({"name": name, "dry_run": true});
+        let done =
+            n.f.rest_within(patience, &n.user, "POST", &path, Some(body));
+        counts(&done)
+    };
+    assert_eq!(dry(&"a".repeat(240)), (1, 2));
+    assert_eq!(dry("Shoes"), (2, 1));
     n.f.stop().await;
 }
 

@@ -1259,7 +1259,7 @@ async fn sign_in_is_german_for_a_german_browser() {
             "<h1>Wiederherstellungscode verwenden</h1>",
         ),
         ("/recover/unknown", "Dieser Link funktioniert nicht"),
-        ("/nothing-here", "Seite nicht gefunden"),
+        ("/nothing-here", "Diese Seite gibt es nicht."),
     ] {
         let get = request(Method::GET, uri).body(Body::empty()).unwrap();
         let html = body(pages.clone().oneshot(in_german(get)).await.unwrap()).await;

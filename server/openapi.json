@@ -1663,6 +1663,17 @@
       "CalendarInfo": {
         "description": "A calendar that the caller can read.",
         "properties": {
+          "calendar_colour": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CalendarColour",
+                "description": "The calendar's own colour, only when the caller chose one for themselves."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "can_change": {
             "description": "Whether the caller can change its events, with the scopes that they have here.",
             "type": "boolean"

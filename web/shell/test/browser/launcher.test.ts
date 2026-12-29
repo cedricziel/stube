@@ -76,7 +76,9 @@ describe("launcher", () => {
     expect(document.activeElement).toBe(input);
     await userEvent.keyboard("{ArrowDown}");
     const active = input?.getAttribute("aria-activedescendant") ?? "";
-    expect(document.getElementById(active)?.textContent.trim()).toBe("Search");
+    expect(document.getElementById(active)?.textContent.trim()).toBe(
+      "Settings",
+    );
     await userEvent.keyboard("{ArrowUp}{ArrowUp}");
     await userEvent.keyboard("{Enter}");
     expect(onopen).toHaveBeenCalledWith(

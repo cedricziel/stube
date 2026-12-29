@@ -117,6 +117,18 @@ describe("deep links", () => {
     expect(windows.focusedEntry()?.route).toBe("/system:settings/profile");
   });
 
+  it("settings_and_admin_answer_to_their_short_addresses", async () => {
+    const { windows, go } = setup({}, [
+      ...manifestFixture.modules,
+      ...systemModules(),
+    ]);
+    await go("/app/settings");
+    expect(windows.focusedEntry()?.route).toBe("/system:settings");
+    await go("/app/admin/members");
+    expect(windows.focusedEntry()?.route).toBe("/system:admin/members");
+    expect(windows.entries()).toHaveLength(2);
+  });
+
   it("system_app_missing_from_manifest_shows_notice", async () => {
     const { windows, toasts, go } = setup();
     await go("/app/system/admin/members");

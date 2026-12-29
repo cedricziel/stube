@@ -209,6 +209,9 @@ pub(crate) struct CalendarInfo {
     name: String,
     /// The one that the caller chose for themselves, else the calendar's.
     colour: CalendarColour,
+    /// The calendar's own colour, only when the caller chose one for themselves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calendar_colour: Option<CalendarColour>,
     /// Whether the caller hides it on their screens. Nobody else sees that.
     hidden: bool,
     /// How many events are in it. A series counts once.
@@ -402,6 +405,7 @@ impl Store {
                 kind: place.kind,
                 name: self.name(place).to_owned(),
                 colour: display.map_or(CalendarColour::Grey, |display| display.colour),
+                calendar_colour: display.and_then(|display| display.calendar_colour),
                 hidden: display.is_some_and(|display| display.hidden),
                 events: count.map_or(0, |(_, count)| *count),
                 can_change: place.edits,
@@ -526,7 +530,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_calendars",
         "List calendars",
-        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. One that a person added and that has no owner any more can be taken over when can_take_over is true. The person hides those with hidden true on their screens, and calendar_set_display changes that. With deleted it lists what calendar_restore_calendar can bring back.",
+        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. One that a person added and that has no owner any more can be taken over when can_take_over is true. The person hides those with hidden true on their screens, and calendar_set_display changes that. With calendar_colour, the person chose the colour for themselves. With deleted it lists what calendar_restore_calendar can bring back.",
     )
     .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(crate::api::inline(

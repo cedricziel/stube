@@ -1637,6 +1637,7 @@ class CalendarImportReport {
 /// A calendar that the caller can read.
 class CalendarInfo {
   const CalendarInfo({
+    this.calendarColour,
     required this.canChange,
     this.canTakeOver,
     required this.colour,
@@ -1652,6 +1653,9 @@ class CalendarInfo {
   });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
+    calendarColour: json['calendar_colour'] == null
+        ? null
+        : CalendarColour.fromJson(json['calendar_colour'] as String),
     canChange: json['can_change'] as bool,
     canTakeOver: json['can_take_over'] == null
         ? null
@@ -1674,6 +1678,7 @@ class CalendarInfo {
     seenBy: CalendarSeenBy.fromJson(json['seen_by'] as String),
   );
 
+  final CalendarColour? calendarColour;
   final bool canChange;
   final bool? canTakeOver;
   final CalendarColour colour;
@@ -1687,6 +1692,7 @@ class CalendarInfo {
   final String? restorableUntil;
   final CalendarSeenBy seenBy;
   Map<String, dynamic> toJson() => {
+    if (calendarColour != null) 'calendar_colour': calendarColour!.toJson(),
     'can_change': canChange,
     if (canTakeOver != null) 'can_take_over': canTakeOver!,
     'colour': colour.toJson(),

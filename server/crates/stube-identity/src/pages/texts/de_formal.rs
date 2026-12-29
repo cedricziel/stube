@@ -5,6 +5,10 @@ use super::{Common, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(super) const DE_FORMAL: Texts = Texts {
     common: Common {
+        not_found: (
+            "Diese Seite gibt es nicht.",
+            "Prüfen Sie die Adresse oder gehen Sie zurück zu Stube.",
+        ),
         unavailable: (
             "Anmelden geht gerade nicht",
             "Stube konnte das gerade nicht abschließen. Versuchen Sie es gleich noch einmal.",

@@ -3624,6 +3624,7 @@ export interface components {
         };
         /** @description A calendar that the caller can read. */
         CalendarInfo: {
+            calendar_colour?: components["schemas"]["CalendarColour"] | null;
             /** @description Whether the caller can change its events, with the scopes that they have here. */
             can_change: boolean;
             /** @description Only for one without an owner, and only when true: the caller can become its owner. */
