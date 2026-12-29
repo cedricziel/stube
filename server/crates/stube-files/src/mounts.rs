@@ -45,7 +45,7 @@ use crate::offered::{
     spec, withheld,
 };
 use crate::root_look::read_root;
-use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
+use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, lock_nodes, resolve_name};
 
 /// The module id, which every problem type and relation belongs to.
 const MODULE: &str = crate::MODULE_ID;
@@ -1111,8 +1111,9 @@ pub async fn detach_step(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Resul
         tx.commit().await?;
         return Ok(true);
     }
+    let ids: Vec<Uuid> = rows.iter().map(|(id, ..)| *id).collect();
+    lock_nodes(&mut tx, &ids).await?;
     let authz = ctx.authz()?;
-    let mut ids = Vec::with_capacity(rows.len());
     let mut changes: BTreeMap<Uuid, Vec<(GlobalId, ChangeKind)>> = BTreeMap::new();
     for (id, kind, space) in rows {
         let kind = Kind::parse(&kind)?;
@@ -1134,7 +1135,6 @@ pub async fn detach_step(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Resul
                 .map_err(|error| Problem::internal(&error))?,
             ChangeKind::Destroyed,
         ));
-        ids.push(id);
     }
     sqlx::query(
         "DELETE FROM m_files.nodes \

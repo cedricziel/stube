@@ -189,9 +189,34 @@ pub fn record_type(module: &str) -> crate::authz::AuthzTypeDef {
         .visibility("view")
 }
 
+/// One equality filter and one ordered column, with blanks last and ID ties.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Query {
+    /// Match this field and typed value.
+    pub filter: Option<(Uuid, Value)>,
+    /// Order by this field or by row ID when absent.
+    pub sort_field: Option<Uuid>,
+    /// Reverse the primary order.
+    pub descending: bool,
+    /// Defaults to 50. Only 1 through 100 are accepted.
+    pub limit: Option<u16>,
+    /// Opaque continuation from an earlier page of the same query.
+    pub cursor: Option<String>,
+}
+
+/// A page of matching rows.
+pub type Page = crate::Page<Row>;
+
 /// Module-bound storage. Pass the gateway completion on keyed mutations.
 /// Before replaying stored JSON, open the collection and recheck current rights.
 pub trait Records: Send + Sync {
+    /// Read one bounded page, checking current access even on continuation.
+    fn query<'a>(
+        &'a self,
+        actor: &'a Principal,
+        id: Uuid,
+        query: Query,
+    ) -> BoxFuture<'a, Result<Page, Problem>>;
     /// Add a fully validated row.
     fn insert<'a>(
         &'a self,

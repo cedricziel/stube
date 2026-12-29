@@ -30,7 +30,7 @@ use uuid::Uuid;
 
 use crate::items::NodeItem;
 use crate::names::Name;
-use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved};
+use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, lock_nodes};
 
 /// A request to copy a node below a managed folder.
 #[derive(Debug, Deserialize)]
@@ -778,6 +778,8 @@ pub async fn step(
         tx.commit().await?;
         return Ok(true);
     }
+    let parents: BTreeSet<_> = rows.iter().map(|row| row.destination_parent).collect();
+    lock_nodes(&mut tx, &Vec::from_iter(parents)).await?;
     // The job may only use the scoped writes, and a WebDAV request, which copies the batches
     // itself, only the principal's.
     let author = match scope.actor() {

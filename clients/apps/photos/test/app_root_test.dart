@@ -248,6 +248,100 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets('offers four languages and saves the choice', (tester) async {
+      platform(TargetPlatform.android);
+      await real(tester, phone.seed);
+      String? language = 'en';
+      final changes = <Object?>[];
+      String segment(Map<String, Object?> claims) =>
+          base64Url.encode(utf8.encode(jsonEncode(claims))).replaceAll('=', '');
+      final client = MockClient((request) async {
+        final Map<String, Object?> body;
+        switch (request.url.path) {
+          case '/oauth/token':
+            body = {
+              'access_token':
+                  'e30.${segment({'sub': subject, 'sid': 'session-1', 'hh': 'stube:identity:household:h1'})}.sig',
+              'refresh_token': refreshToken,
+              'expires_in': 3600,
+            };
+          case '/api/v1/me/session':
+            body = {
+              'kind': 'user',
+              'account_id': subject,
+              'client_id': 'stube-app-photos',
+              'household_id': 'stube:identity:household:h1',
+              'language': language,
+              'role': 'member',
+              'scopes': ['core:read'],
+            };
+          case '/api/v1/me' when request.method == 'PATCH':
+            final change = jsonDecode(request.body) as Map<String, Object?>;
+            changes.add(change);
+            language = change['language'] as String?;
+            body = {
+              'id': subject,
+              'username': 'alex',
+              'display_name': 'Alex',
+              'email': null,
+              'email_verified': false,
+              'instance_admin': false,
+              'language': language,
+            };
+          default:
+            return http.Response('', 404);
+        }
+        return http.Response(
+          jsonEncode(body),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      Future<void> chosen(StubeLanguage? choice) => settleOrFail(
+        tester,
+        done: () =>
+            tester
+                .widget<StubeLanguageScope>(find.byType(StubeLanguageScope))
+                .chosen ==
+            choice,
+        what: 'the choice to apply',
+      );
+      await pumpApp(tester, client: client);
+      await chosen(StubeLanguage.english);
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(text('Language'));
+      await tester.pumpAndSettle();
+      for (final name in [
+        'Same as this device',
+        'English',
+        'Deutsch (du)',
+        'Deutsch (Sie)',
+      ]) {
+        expect(
+          find.descendant(of: find.byType(StubeSheet), matching: text(name)),
+          findsOneWidget,
+        );
+      }
+
+      await tester.tap(text('Deutsch (du)'));
+      await chosen(StubeLanguage.german);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Einstellungen'), findsOneWidget);
+      expect(text('Deutsch (du)'), findsOneWidget);
+
+      await tester.tap(text('Sprache'));
+      await tester.pumpAndSettle();
+      await tester.tap(text('Wie auf diesem Gerät'));
+      await chosen(null);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
+      expect(changes, [
+        {'language': 'de'},
+        {'language': null},
+      ]);
+    });
+
     testWidgets('a_saved_server_without_an_account_sees_no_welcome', (
       tester,
     ) async {
