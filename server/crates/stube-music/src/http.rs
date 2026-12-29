@@ -653,7 +653,7 @@ fn album_routes() -> [RouteSpec; 2] {
             "/albums",
             get(list_route),
             OperationBuilder::new()
-                .operation_id(Some("listAlbums"))
+                .operation_id(Some("listMusicAlbums"))
                 .tag("music")
                 .parameter(query_parameter("cursor", Type::String))
                 .parameter(query_parameter("limit", Type::Integer))
@@ -669,7 +669,7 @@ fn album_routes() -> [RouteSpec; 2] {
             "/albums/{id}",
             get(detail_route),
             OperationBuilder::new()
-                .operation_id(Some("getAlbum"))
+                .operation_id(Some("getMusicAlbum"))
                 .tag("music")
                 .parameter(id_parameter("album"))
                 .response("200", json_response("AlbumDetail"))
@@ -2247,7 +2247,10 @@ mod tests {
     #[test]
     fn album_list_and_detail_routes_are_registered() {
         let routes = super::routes();
-        for (path, operation_id) in [("/albums", "listAlbums"), ("/albums/{id}", "getAlbum")] {
+        for (path, operation_id) in [
+            ("/albums", "listMusicAlbums"),
+            ("/albums/{id}", "getMusicAlbum"),
+        ] {
             let route = routes
                 .iter()
                 .find(|route| route.method == http::Method::GET && route.path == path)

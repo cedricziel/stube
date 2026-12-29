@@ -16881,7 +16881,7 @@
     },
     "/api/music/v1/albums": {
       "get": {
-        "operationId": "listAlbums",
+        "operationId": "listMusicAlbums",
         "parameters": [
           {
             "in": "query",
@@ -16978,7 +16978,7 @@
     },
     "/api/music/v1/albums/{id}": {
       "get": {
-        "operationId": "getAlbum",
+        "operationId": "getMusicAlbum",
         "parameters": [
           {
             "description": "The album's full ID, `stube:music:album:<uuid>`; the UUID alone is not found",
