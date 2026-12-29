@@ -23,6 +23,7 @@
     events,
     incomplete,
     places,
+    chosen,
     choose,
     enter,
     open,
@@ -41,6 +42,8 @@
     incomplete: boolean;
     /** The calendars of this person, for the colour and the name. */
     places: Calendar[];
+    /** The key of the event that a link led to. */
+    chosen: string | undefined;
     choose: (day: string) => void;
     /** Shows a day of the week alone. */
     enter: (day: string) => void;
@@ -226,7 +229,9 @@
                 class:before
                 class:after
                 style={colours(place(event))}
+                class:chosen={keyOf(event) === chosen}
                 data-event={keyOf(event)}
+                aria-current={keyOf(event) === chosen ? "true" : undefined}
                 tabindex={span ? 0 : -1}
                 aria-label={words(event, day, before, after)}
                 onclick={() => {
@@ -274,7 +279,9 @@
                 class:before
                 class:after
                 style={colours(place(event))}
+                class:chosen={keyOf(event) === chosen}
                 data-event={keyOf(event)}
+                aria-current={keyOf(event) === chosen ? "true" : undefined}
                 aria-label={words(event, day, before, after)}
                 onclick={() => {
                   open(event);
@@ -415,9 +422,15 @@
   .block button {
     display: flex;
     align-items: flex-start;
+    /* What stays in view above the hours does not cover the start of a linked event. */
+    scroll-margin-top: calc(var(--head) + var(--lines) * var(--line-height));
   }
   button:hover {
     box-shadow: inset 0 0 0 1px var(--edge);
+  }
+  .chosen,
+  .chosen:hover {
+    box-shadow: inset 0 0 0 2px var(--accent);
   }
   button:focus-visible {
     position: relative;

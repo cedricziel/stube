@@ -18,10 +18,13 @@
     calendars,
     colours,
     FORM,
+    linked,
+    path as eventPath,
     read,
     request,
     signedOut,
     type Calendar,
+    type Link,
     type Opened,
     type Outcome,
   } from "./api.ts";
@@ -32,7 +35,12 @@
   import Hours from "./Hours.svelte";
   import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
-  import { calendarActions, ITEMS, type CalendarSteps } from "./item-actions.ts";
+  import {
+    calendarActions,
+    ITEMS,
+    keyOf,
+    type CalendarSteps,
+  } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
   import Month from "./Month.svelte";
   import {
@@ -40,6 +48,7 @@
     addMonths,
     byDay,
     dateFormat,
+    lastDay,
     rangeFormat,
     today as todayIn,
     week,
@@ -128,6 +137,10 @@
   let home = "/";
   let root = $state<HTMLElement>();
   let notice = $state<string>();
+  /** An event that a link names, until its day is known. */
+  let link = $state.raw<Link>();
+  /** The key of the event that the link led to. */
+  let chosen = $state<string>();
   let generation = 0;
 
   /** Everything that a person without access must not see any more. */
@@ -147,6 +160,8 @@
     restoring = false;
     opening = false;
     notice = undefined;
+    link = undefined;
+    chosen = undefined;
   }
 
   async function load(from: string, to: string) {
@@ -180,6 +195,74 @@
     };
   }
 
+  /**
+   * The day in this time zone on which a linked event is. The link has the day by the clocks of
+   * the event, which can be one day off.
+   */
+  async function locate({ id, day }: Link) {
+    if (day) {
+      const near = await load(addDays(day, -1), addDays(day, 2));
+      const rows = near.found.items.filter((item) => item.id === id);
+      const on = (row: Occurrence) => {
+        const first = row.start.slice(0, 10);
+        const last = lastDay(row);
+        return day < first ? first : day > last ? last : day;
+      };
+      const row = rows.find((row) => on(row) === day) ?? rows[0];
+      if (row) return { row, day: on(row) };
+    }
+    try {
+      const answer = await request(ctx, eventPath({ id }));
+      const { event } = (await answer.json()) as Pick<Opened, "event">;
+      const start = event?.start.date ?? event?.start.date_time?.slice(0, 10);
+      if (!day && start) return await locate({ id, day: start });
+      return { day, notice: "This event is not on that day any more." };
+    } catch (error) {
+      if (!(error instanceof ProblemError && error.status === 404)) throw error;
+      return { day, notice: "This event is not in the calendar any more." };
+    }
+  }
+
+  /**
+   * The day of a link, in the view that they used last. A work week leaves out the weekend, so
+   * a link there shows the whole week. It is not kept, as they did not choose it.
+   */
+  function visit(day: string) {
+    const last = lastView(ctx.session) ?? view;
+    const left = last === "work" && weekend(locale).includes(weekday(day));
+    view = left ? "week" : last;
+    selected = day;
+  }
+
+  /** Marks the event of a link and brings it into view. */
+  async function mark(row: Occurrence, day: string) {
+    chosen = keyOf(row);
+    hidden = hidden.filter((calendar) => calendar !== row.calendar);
+    await tick();
+    const shown = () =>
+      root?.querySelector<HTMLElement>('[data-event][aria-current="true"]');
+    if (!shown()) {
+      // It is one of those behind "+3".
+      listing = day;
+      await tick();
+    }
+    const target = shown();
+    // In the hours the middle, or the start of an event that is longer than what fits.
+    const hours = target?.closest("[data-hours]") && target.closest(".hours");
+    if (target && hours) {
+      const long = target.offsetHeight > hours.clientHeight / 2;
+      target.scrollIntoView({ block: long ? "start" : "center" });
+    }
+    target?.focus({ preventScroll: Boolean(hours) });
+  }
+
+  /** The link stands for the day no longer, so the address does not say it. */
+  function unlink() {
+    link = undefined;
+    chosen = undefined;
+    if (linked(ctx.route)) ctx.navigate("/", { replace: true });
+  }
+
   /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
@@ -191,12 +274,16 @@
     }
     today = todayIn(zone);
     const current = ++generation;
-    const wanted = range;
-    const from = days[0] ?? selected;
-    if (wanted !== loaded) found = undefined;
     problem = undefined;
     notice = undefined;
+    const followed = link;
     try {
+      const target = followed && (await locate(followed));
+      if (current !== generation) return;
+      if (target) visit(target.day ?? selected);
+      const wanted = range;
+      const from = days[0] ?? selected;
+      if (wanted !== loaded) found = undefined;
       const [mine, answer] = await Promise.all([
         calendars(ctx),
         load(from, addDays(days.at(-1) ?? from, 1)),
@@ -206,6 +293,10 @@
       found = answer.found;
       loaded = wanted;
       incomplete = answer.missing;
+      if (!target) return;
+      link = undefined;
+      notice = target.notice;
+      if (target.row) await mark(target.row, target.day);
     } catch (error) {
       if (current !== generation) return;
       const status = error instanceof ProblemError ? error.status : 0;
@@ -215,6 +306,8 @@
         return;
       }
       clear();
+      // Refresh tries the link again.
+      link = followed;
       problem =
         error instanceof ProblemError
           ? error
@@ -292,6 +385,7 @@
   function choose(day: string) {
     const before = range;
     selected = day;
+    unlink();
     if (range !== before) void refresh();
   }
 
@@ -310,6 +404,7 @@
 
   /** Shows a day of a week alone. Its button is gone then. */
   async function enter(day: string) {
+    if (day !== selected) unlink();
     selected = day;
     show("day");
     await tick();
@@ -491,9 +586,23 @@
     if (!lastView(ctx.session) && (root?.offsetWidth ?? 0) < 560) view = "day";
     // A form that was open before a reload is empty now.
     if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
-    const offRoute = ctx.onRouteChange(({ path }) => {
+    link = linked(ctx.route);
+    let address = ctx.route.path + "?" + ctx.route.query.toString();
+    const offRoute = ctx.onRouteChange((route) => {
+      const { path, query } = route;
       // Forward leads to a form that is closed.
       if (path === FORM && !form) void leaveForm();
+      const next = path === FORM ? address : path + "?" + query.toString();
+      // Back from the form of an event leads to the link, which was followed already.
+      if (next === address) return;
+      address = next;
+      chosen = undefined;
+      link = linked(route);
+      if (!link) return;
+      listing = undefined;
+      // The form asks before it lets go of what was typed. Then this is behind it.
+      if (form) home = next;
+      void refresh();
     });
     void refresh();
     return () => {
@@ -518,6 +627,7 @@
     {incomplete}
     places={places ?? []}
     hiding={hidden.length > 0}
+    {chosen}
     events={events?.get(day) ?? []}
     open={pick}
   />
@@ -733,6 +843,7 @@
             {events}
             {incomplete}
             places={places ?? []}
+            {chosen}
             {choose}
             enter={(day: string) => void enter(day)}
             open={pick}

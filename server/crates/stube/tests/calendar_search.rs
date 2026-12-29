@@ -157,7 +157,8 @@ async fn an_event_is_found_by_title_place_and_note() {
     let shown = hit(&f, &bert, "choir");
     assert_eq!(shown["type"], "calendar/event");
     assert_eq!(shown["id"], format!("stube:calendar:event:{id}"));
-    assert_eq!(shown["deep_link"], format!("/calendar/event/{id}"));
+    let address = format!("/calendar/event/{id}?day=2027-03-23");
+    assert_eq!(shown["deep_link"], address);
     assert_eq!(shown["subtitle"], day("Tue 23 Mar 2027, 10:00 · Household"));
     let line = day("Tue 23 Mar 2027, 10:00 · Private");
     assert_eq!(hit(&f, &anna, "clinic")["subtitle"], line);
@@ -259,26 +260,24 @@ async fn existing_events_are_found_after_the_upgrade() {
     let added = anna.step(&f, "POST", "", &json!({"name": "Club"})).body;
     let added = added["id"].as_str().unwrap();
     anna.create(&f, added, "Harbour club");
-    anna.finds(
-        &f,
-        "harbour",
-        &["Harbour", "Harbour clinic", "Harbour club"],
-    )
-    .await;
+    let kept = anna.step(&f, "POST", "", &json!({"name": "Team"})).body;
+    anna.create(&f, kept["id"].as_str().unwrap(), "Harbour team");
+    let mine = ["Harbour", "Harbour clinic", "Harbour club", "Harbour team"];
+    anna.finds(&f, "harbour", &mine).await;
     // As the version before left them, with a calendar that was deleted then.
     f.admin_sql(&[
         "UPDATE m_calendar.events SET revision=0",
-        "UPDATE m_calendar.calendars SET deleted_at=now() WHERE added",
+        "UPDATE m_calendar.calendars SET deleted_at=now() WHERE name='Club'",
         "DELETE FROM core.search_documents",
         "DELETE FROM core.search_pending",
     ])
     .await;
     assert_eq!(anna.found(&f, "harbour"), NOBODY);
     reindex(&f).await;
-    anna.finds(&f, "harbour", &["Harbour", "Harbour clinic"])
-        .await;
+    let left = ["Harbour", "Harbour clinic", "Harbour team"];
+    anna.finds(&f, "harbour", &left).await;
     bert.finds(&f, "harbour", &["Harbour"]).await;
-    assert_eq!(count(&f, KEPT).await, 2);
+    assert_eq!(count(&f, KEPT).await, 3);
     f.stop().await;
 }
 

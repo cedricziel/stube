@@ -107,9 +107,11 @@ Only the summary of a result reads the calendar's rules for repeating events. It
 
 ### D6. Opening a result
 
-Contacts already has a path for each contact. Calendar gets `/event/<id>?day=<day>`, which opens the month at that day with the event chosen. The ID and the day are in the address bar and never the title. Both paths read the item with the person's access. If it is gone or was never readable, the page says "This event is not in the calendar any more." in both cases.
+Contacts already has a path for each contact. Calendar gets `/event/<id>?day=<day>`, which opens that day with the event chosen, in the view that the person used last (day, week, work week or month). A work week has no weekend, so a link to a Saturday shows the whole week for that visit; the choice stays the work week. Where the hours are shown, Calendar scrolls to the event, and an event behind "+3" is chosen in the list of its day. The ID and the day are in the address bar and never the title. Both paths read the item with the person's access. If it is gone or was never readable, the page says "This event is not in the calendar any more." in both cases.
 
-The deep link of an event is `/calendar/event/<id>`, and of a contact `/contacts/contact/<global ID>`. A contact link holds the new ID and not the file name, which can contain a person's name. `GET /cards/{name}` and `contacts_get_card` accept the global ID in the place of the name and look in every book of the caller, so an assistant can read what it found too. The answer names the book and the file name, which each change asks for.
+The server names the day by the clocks of the event, as it does not know the reader's (D5). Calendar looks at that day and the ones beside it, and opens the day of the reader. An event that the person can read and that is not there any more has moved: "This event is not on that day any more." When working out the day takes too long, the link has no day, and Calendar reads the event for its first one. Choosing another day or month drops the link from the address.
+
+The deep link of an event is `/calendar/event/<id>?day=<day>`, and of a contact `/contacts/contact/<global ID>`. A contact link holds the new ID and not the file name, which can contain a person's name. `GET /cards/{name}` and `contacts_get_card` accept the global ID in the place of the name and look in every book of the caller, so an assistant can read what it found too. The answer names the book and the file name, which each change asks for.
 
 Hub opens both inside its Calendar and Contacts, through the way it opens music results. A result of an app that is turned off in the household does not appear.
 

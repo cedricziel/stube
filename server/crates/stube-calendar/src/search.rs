@@ -392,7 +392,7 @@ impl SearchSummaries for Found {
                         let day = budget
                             .take(&hit.payload)
                             .then(|| stube_ical::nearest(&hit.payload, now, &budget));
-                        shown(hit, day.flatten().map(|day| line(&day, now)))
+                        shown(hit, day.flatten().as_ref(), now)
                     })
                     .collect()
             };
@@ -402,7 +402,7 @@ impl SearchSummaries for Found {
     }
 }
 
-fn shown(hit: Hit, day: Option<String>) -> Result<ObjectSummary, Problem> {
+fn shown(hit: Hit, day: Option<&Point>, now: Timestamp) -> Result<ObjectSummary, Problem> {
     let calendar = match hit.place().kind() {
         CalendarKind::Shared => "Household".to_owned(),
         CalendarKind::Private => "Private".to_owned(),
@@ -410,14 +410,22 @@ fn shown(hit: Hit, day: Option<String>) -> Result<ObjectSummary, Problem> {
     };
     let title = Words::of(&hit.payload).map(|words| words.title);
     let title = title.filter(|title| !title.is_empty());
-    let line = day.map_or_else(|| calendar.clone(), |day| format!("{day} · {calendar}"));
+    let line = day.map_or_else(
+        || calendar.clone(),
+        |day| format!("{} · {calendar}", line(day, now)),
+    );
+    // The day by the clocks of the event. Calendar looks around it for the day of the reader.
+    let query = day.map_or_else(String::new, |day| match day {
+        Point::Day(date) => format!("?day={date}"),
+        Point::Time(clock, _) => format!("?day={}", clock.date()),
+    });
     Ok(ObjectSummary::new(
         global(hit.id)?,
         EVENT,
         title.unwrap_or_else(|| "Untitled".to_owned()),
         "calendar",
         changed(hit.etag),
-        format!("/calendar/event/{}", hit.id),
+        format!("/calendar/event/{}{query}", hit.id),
     )
     .with_subtitle(line))
 }
