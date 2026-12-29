@@ -586,7 +586,9 @@ Found while building this change:
   is out of reach, the page stays, keeps what was typed and names the calendar. Any other
   refusal clears the page, as before.
 - Decision 5: the menu of a calendar that the whole household has offers **Hide (you cannot
-  leave a household calendar)**. Leaving one that is shared by name has no button on the web.
+  leave a household calendar)**. Who has a share by name gets **Leave calendar** instead,
+  which ends that share with the core's route. The question says when they still see the
+  calendar through the household.
 
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.

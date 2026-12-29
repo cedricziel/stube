@@ -337,8 +337,78 @@ test("offers Rename and Delete only to the owner", async () => {
   expect(await offered(left, "More for Club")).toEqual(["Save as a file"]);
 });
 
+/** A share that names this person or the household, as the core lists it for them. */
+const received = (fake: Fake, subject: string, id: string) => ({
+  id: `stube:core:share:${id}`,
+  object: { id: club },
+  subject: subject === "me" ? fake.accountId : subject,
+  role: "viewer",
+});
+const HOUSE = "stube:core:household:00000000-0000-7000-8000-000000000002";
+
+test("leaves a calendar that was shared by name", async () => {
+  const fake = of(ANNA);
+  let mine = [received(fake, "me", "1")];
+  fake.core = (_, init) => {
+    if (init?.method !== "DELETE")
+      return Response.json({ items: mine, next_cursor: null });
+    mine = [];
+    fake.calendars = fake.calendars.filter((one) => one.id !== club);
+    fake.days = [];
+    return new Response(null, { status: 204 });
+  };
+  const view = fake.open();
+  await waitFor(async () => {
+    expect(await offered(view, "More for Club")).toEqual([
+      "Save as a file",
+      "Leave calendar",
+    ]);
+  });
+  await pick(view, "More for Club", "Leave calendar");
+  const dialog = await view.findByRole("dialog");
+  expect(dialog.textContent).toContain("Leave “Club”?");
+  expect(dialog.textContent).toContain(
+    "You no longer see “Club” and its events. Only Anna can share it with you again.",
+  );
+  expect(await axeViolations(view.container)).toEqual([]);
+  await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(fake.sent).toEqual([]);
+
+  await pick(view, "More for Club", "Leave calendar");
+  await fireEvent.click(view.getByRole("button", { name: "Leave calendar" }));
+  await waitFor(() => {
+    expect(view.queryByRole("checkbox", { name: "Club" })).toBeNull();
+  });
+  expect(fake.sent.map(({ path, init }) => [init.method, path])).toEqual([
+    ["DELETE", "/api/v1/shares/stube:core:share:1"],
+  ]);
+});
+
+test("says that I still see a household calendar after I leave it", async () => {
+  const fake = of(ANNA, { seen_by: "household" });
+  fake.core = () =>
+    Response.json({
+      items: [received(fake, HOUSE, "h"), received(fake, "me", "1")],
+      next_cursor: null,
+    });
+  const view = fake.open();
+  await waitFor(async () => {
+    expect(await offered(view, "More for Club")).toEqual([
+      "Save as a file",
+      "Leave calendar",
+    ]);
+  });
+  await pick(view, "More for Club", "Leave calendar");
+  expect((await view.findByRole("dialog")).textContent).toContain(
+    "This ends only the share with your name. You still see “Club”, because the whole household has it, but you may no longer be able to change it.",
+  );
+});
+
 test("a calendar of the whole household is hidden and not left", async () => {
   const fake = of(ANNA, { seen_by: "household", can_change: false });
+  // Nobody ends the share of the household but the owner.
+  fake.core = () =>
+    Response.json({ items: [received(fake, HOUSE, "h")], next_cursor: null });
   const view = fake.open();
   await pick(
     view,

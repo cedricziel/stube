@@ -8,6 +8,7 @@
     IconButton,
     itemMenu,
     listMembers,
+    sharesWithMe,
     MenuButton,
     ProblemView,
     RadioGroup,
@@ -24,7 +25,7 @@
     read,
     request,
     signedOut,
-    withNames,
+    withPeople,
     type Calendar,
     type Opened,
     type Outcome,
@@ -54,6 +55,7 @@
     weekStart,
     type Occurrence,
   } from "./month.ts";
+  import LeaveCalendar from "./LeaveCalendar.svelte";
   import Naming from "./Naming.svelte";
   import { save } from "./save.ts";
   import ShareCalendar from "./ShareCalendar.svelte";
@@ -94,7 +96,9 @@
   let listed = $state.raw<Calendar[]>();
   /** The people of the household, once a calendar is about more than this person. */
   let names = $state.raw<ReadonlyMap<string, string>>(new Map());
-  const places = $derived(listed?.map((one) => withNames(one, names)));
+  /** The shares that name this person, by calendar. */
+  let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
+  const places = $derived(listed?.map((one) => withPeople(one, names, shares)));
   const writable = $derived(places?.some(({ can_change }) => can_change));
   /** A guest has no part in the household, and adds no calendar. */
   const member = $derived(places?.some(({ kind }) => kind === "shared"));
@@ -135,6 +139,8 @@
   let naming = $state.raw<{ calendar?: Calendar }>();
   /** The calendar that they are asked about before it is deleted. */
   let deleting = $state.raw<Calendar>();
+  /** The calendar that they are asked about before they leave it. */
+  let quitting = $state.raw<Calendar>();
   /** The calendar whose people are open. */
   let sharing = $state.raw<Calendar>();
   /** The list of deleted calendars is open. */
@@ -154,6 +160,7 @@
     if (form) void leaveForm();
     listed = undefined;
     names = new Map();
+    shares = new Map();
     hidden = [];
     found = undefined;
     loaded = undefined;
@@ -164,6 +171,7 @@
     naming = undefined;
     deleting = undefined;
     sharing = undefined;
+    quitting = undefined;
     restoring = false;
     opening = false;
     notice = undefined;
@@ -209,9 +217,24 @@
     if (ids.every((id) => id === accountId || names.has(id))) return;
     try {
       const all = await listMembers(ctx.api, ctx.signal);
-      // Not after the page was cleared.
-      if (listed)
+      if (isListed())
         names = new Map(all.map(({ id, display_name }) => [id, display_name]));
+    } catch {
+      // The next refresh asks again.
+    }
+  }
+
+  /** Asked again after a wait, in which the page may have been cleared. */
+  const isListed = () => listed !== undefined;
+  /** Until the answer, leaving a calendar is not offered. */
+  async function learnShares() {
+    if (!listed?.some(({ kind, mine }) => kind === "added" && !mine)) return;
+    try {
+      const all = await sharesWithMe(ctx.api, ctx.signal);
+      // Not after the page was cleared.
+      if (!isListed()) return;
+      const mine = all.filter(({ subject }) => subject === ctx.session.accountId);
+      shares = new Map(mine.map(({ id, object }) => [object.id, id]));
     } catch {
       // The next refresh asks again.
     }
@@ -220,8 +243,8 @@
   /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
-    if (form || naming || deleting || sharing || restoring || ctx.signal.aborted)
-      return;
+    const asking = naming ?? deleting ?? sharing ?? quitting ?? restoring;
+    if (form || asking || ctx.signal.aborted) return;
     const now = deviceZone();
     if (now !== zone) {
       zone = now;
@@ -242,6 +265,7 @@
       if (current !== generation) return;
       listed = mine;
       void learnNames();
+      void learnShares();
       found = answer.found;
       loaded = wanted;
       incomplete = answer.missing;
@@ -303,6 +327,17 @@
     }
   }
 
+  async function left(result: Outcome, denied?: ProblemError) {
+    quitting = undefined;
+    if (denied) {
+      clear();
+      refuse(denied);
+    } else if (result === "done") {
+      await refresh();
+      if (!problem) ctx.toast("You left the calendar");
+    }
+  }
+
   async function restored(calendar?: Calendar, denied?: ProblemError) {
     restoring = false;
     if (denied) {
@@ -320,6 +355,7 @@
     saving,
     share: (calendar: Calendar) => (sharing = calendar),
     hide: ({ id }: Calendar) => (hidden = [...hidden, id]),
+    leave: (calendar: Calendar) => (quitting = calendar),
     rename: (calendar: Calendar) => (naming = { calendar }),
     save: (calendar: Calendar) => void saveFile(calendar),
     remove: (calendar: Calendar) => (deleting = calendar),
@@ -840,6 +876,14 @@
   {/if}
   {#if deleting}
     <DeleteCalendar {ctx} calendar={deleting} done={deleted} />
+  {/if}
+  {#if quitting?.share}
+    <LeaveCalendar
+      {ctx}
+      calendar={quitting}
+      share={quitting.share}
+      done={left}
+    />
   {/if}
   {#if sharing}
     <ShareCalendar

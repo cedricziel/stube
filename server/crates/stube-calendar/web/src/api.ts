@@ -29,6 +29,8 @@ export interface Calendar {
   whose?: string;
   /** The names of `people`, as far as they are known. */
   named?: string[];
+  /** The share that names this person, which they can end. */
+  share?: string;
   /** Only for a deleted one: until when it can come back. */
   restorable_until?: string;
 }
@@ -47,16 +49,19 @@ export function people({ people, named = [] }: Calendar) {
 /** Someone else added it and is still its owner. */
 export const ofOther = ({ owner, mine }: Calendar) =>
   owner !== undefined && !mine;
-/** Adds the names of the people in it, by their account ID. */
-export function withNames(
+/** Adds the names of the people in it, by account ID, and the share with this person, by calendar. */
+export function withPeople(
   place: Calendar,
   names: ReadonlyMap<string, string>,
+  shares: ReadonlyMap<string, string>,
 ): Calendar {
   const { owner = "", people } = place;
   const whose = ofOther(place) ? names.get(owner) : undefined;
+  const share = place.mine ? undefined : shares.get(place.id);
   return {
     ...place,
     ...(whose === undefined ? {} : { whose }),
+    ...(share === undefined ? {} : { share }),
     ...(people ? { named: people.flatMap((id) => names.get(id) ?? []) } : {}),
   };
 }
