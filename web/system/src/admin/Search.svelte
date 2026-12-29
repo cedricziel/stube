@@ -5,6 +5,9 @@
   import { call, discover, explain, sectionSignal } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { ReindexRun, SearchSettings } from "./api.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -31,9 +34,7 @@
   const rebuilding = $derived(starting || active(run));
   /** `german` → "German"; the names are PostgreSQL text search configurations. */
   const labelOf = (name: string) =>
-    name === SIMPLE
-      ? "Automatic (German, English)"
-      : name.charAt(0).toUpperCase() + name.slice(1);
+    name === SIMPLE ? t.search.automatic : t.search.nameOf(name);
   const options = $derived(
     [SIMPLE, ...languages.filter((l) => l !== SIMPLE)].map((value) => ({
       value,
@@ -67,9 +68,7 @@
       clearTimeout(timer);
       run = null;
       relanguaged = true;
-      ctx.toast(
-        `Search uses ${labelOf(value)} now. The search index is being rebuilt.`,
-      );
+      ctx.toast(t.search.changed(labelOf(value)));
     } catch (error) {
       language = confirmed;
       failure = explain(error);
@@ -126,21 +125,19 @@
   });
 </script>
 
-<h2 class="type-title">Search</h2>
+<h2 class="type-title">{t.admin.sections.search}</h2>
 <Loaded {load}>
   <div class="form">
     <div class="field">
       <Select
-        label="Search language"
+        label={t.search.language}
         {options}
         bind:value={language}
         disabled={saving || rebuilding}
         onchange={(value: string) => void changeLanguage(value)}
       />
       <p class="type-meta muted">
-        Automatic matches German and English word forms and umlauts in any
-        spelling. A language matches only its own forms. Changing it rebuilds
-        the search index.
+        {t.search.languageAdvice}
       </p>
     </div>
     {#if failure}
@@ -152,17 +149,17 @@
         loading={starting}
         onclick={() => void reindex()}
       >
-        Rebuild search index
+        {t.search.rebuild}
       </Button>
       <p class="type-meta" role="status">
         {#if rebuilding}
-          Rebuilding the search index…
+          {t.search.rebuilding}
         {:else if run?.state === "completed"}
-          The search index was rebuilt.
+          {t.search.rebuilt}
         {:else if relanguaged}
-          The search index is being rebuilt for the new language.
+          {t.search.rebuildingFor}
         {:else if run?.state === "failed"}
-          Rebuilding the search index failed. Try again later.
+          {t.search.failed}
         {/if}
       </p>
     </div>

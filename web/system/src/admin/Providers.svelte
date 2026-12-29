@@ -12,6 +12,9 @@
   } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { IdentityProvider } from "./api.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -139,7 +142,7 @@
     return submit(async () => {
       if (provider) {
         await change(provider, settings);
-        return "Provider saved.";
+        return t.providers.saved;
       }
       const body = { ...settings, slug: slug.trim(), issuer: issuer.trim() };
       try {
@@ -154,7 +157,7 @@
         retry.settle(asProblem(error));
         throw error;
       }
-      return `${body.display_name} added. Link your own account under Account security.`;
+      return t.providers.added(body.display_name);
     });
   };
 
@@ -163,7 +166,7 @@
     try {
       await call(ctx.api, "DELETE", pathOf(provider), { signal: ctx.signal });
       providers = providers.filter((p) => p.id !== provider.id);
-      ctx.toast(`${provider.display_name} was removed.`);
+      ctx.toast(t.providers.removed(provider.display_name));
     } catch (error) {
       failure = explain(error);
     }
@@ -185,15 +188,14 @@
 {#await isInstanceAdmin() then admin}
   {#if admin}
     <section>
-      <h3 class="type-heading">Sign-in providers</h3>
+      <h3 class="type-heading">{t.providers.title}</h3>
       <p class="type-meta muted">
-        People can sign in to this Stube with an account from another service,
-        once they have linked it.
+        {t.providers.intro}
       </p>
       {#if !managing}
         <div>
           <Button onclick={() => (managing = true)}>
-            Manage sign-in providers
+            {t.providers.manage}
           </Button>
         </div>
       {:else}
@@ -202,9 +204,9 @@
             <p class="error" role="alert">{failure}</p>
           {/if}
           {#if providers.length === 0}
-            <p class="type-meta">No providers yet.</p>
+            <p class="type-meta">{t.providers.none}</p>
           {:else}
-            <ul class="list" aria-label="Sign-in providers">
+            <ul class="list" aria-label={t.providers.title}>
               {#each providers as provider (provider.id)}
                 <li class="row">
                   <div class="text">
@@ -214,19 +216,19 @@
                     <span class="type-meta muted">{provider.issuer}</span>
                   </div>
                   <Switch
-                    label="Sign in with {provider.display_name}"
+                    label={t.providers.signInWith(provider.display_name)}
                     bind:checked={
                       () => provider.enabled,
                       (enabled) => void toggle(provider, enabled)
                     }
                   />
                   <Button
-                    aria-label="Edit {provider.display_name}"
+                    aria-label={t.providers.editOne(provider.display_name)}
                     onclick={() => {
                       show(provider);
                     }}
                   >
-                    Edit
+                    {t.providers.edit}
                   </Button>
                 </li>
               {/each}
@@ -238,7 +240,7 @@
                 show(null);
               }}
             >
-              Add provider
+              {t.providers.add}
             </Button>
           </div>
         </Loaded>
@@ -251,13 +253,15 @@
 
 <Dialog
   bind:open
-  title={editing ? `Edit ${editing.display_name}` : "Add a sign-in provider"}
+  title={editing
+    ? t.providers.editOne(editing.display_name)
+    : t.providers.addTitle}
   onclose={() => (secret = "")}
 >
   <form class="form" id="identity-provider" onsubmit={save}>
     <TextField
-      label="Name"
-      description="Shown on the sign-in page, such as Kanidm."
+      label={t.providers.name}
+      description={t.providers.nameAdvice}
       bind:value={name}
       pointer="/display_name"
       {problem}
@@ -265,8 +269,8 @@
     />
     {#if !editing}
       <TextField
-        label="Short name"
-        description="Part of the redirect URL. It cannot change later."
+        label={t.providers.shortName}
+        description={t.providers.shortNameAdvice}
         bind:value={slug}
         pointer="/slug"
         {problem}
@@ -278,7 +282,7 @@
     {#if editing !== null || slug.trim() !== ""}
       <div class="redirect">
         <p class="type-meta muted">
-          Register this redirect URL at the provider:
+          {t.providers.redirect}
         </p>
         <code class="type-code">{redirect}</code>
         <div>
@@ -286,20 +290,20 @@
             size="sm"
             onclick={() =>
               void copyText(ctx, redirect, {
-                copied: "Redirect URL copied.",
-                failed: "Select the redirect URL to copy it.",
+                copied: t.providers.redirectCopied,
+                failed: t.providers.redirectCopyFailed,
               })}
           >
-            Copy redirect URL
+            {t.providers.copyRedirect}
           </Button>
         </div>
       </div>
     {/if}
     {#if !editing}
       <TextField
-        label="Issuer URL"
+        label={t.providers.issuer}
         type="url"
-        description="The provider's OpenID Connect issuer."
+        description={t.providers.issuerAdvice}
         bind:value={issuer}
         pointer="/issuer"
         {problem}
@@ -307,7 +311,7 @@
       />
     {/if}
     <TextField
-      label="Client ID"
+      label={t.providers.clientId}
       bind:value={clientId}
       pointer="/client_id"
       {problem}
@@ -316,12 +320,12 @@
       required
     />
     <TextField
-      label="Client secret"
+      label={t.providers.clientSecret}
       type="password"
       autocomplete="off"
       description={editing?.has_client_secret
-        ? "Leave empty to keep the current one."
-        : "Stube stores it encrypted and never shows it again."}
+        ? t.providers.keepSecret
+        : t.providers.secretAdvice}
       bind:value={secret}
       pointer="/client_secret"
       {problem}
@@ -341,7 +345,7 @@
           confirming = provider;
         }}
       >
-        Remove provider
+        {t.providers.remove}
       </Button>
     {/if}
     <Button
@@ -349,7 +353,7 @@
         open = false;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button
       type="submit"
@@ -357,7 +361,7 @@
       variant="primary"
       loading={busy}
     >
-      {editing ? "Save" : "Add provider"}
+      {editing ? t.common.save : t.providers.add}
     </Button>
   {/snippet}
 </Dialog>
@@ -369,8 +373,8 @@
       if (!open) confirming = null;
     }
   }
-  title="Remove {confirming?.display_name ?? ''}?"
-  description="Nobody can sign in with it any more, and join rules that use it are removed too."
+  title={t.providers.removeQuestion(confirming?.display_name ?? "")}
+  description={t.providers.removeEffect}
 >
   {#snippet actions()}
     <Button
@@ -378,7 +382,7 @@
         confirming = null;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button
       variant="danger"
@@ -388,7 +392,7 @@
         if (provider) void remove(provider);
       }}
     >
-      Remove provider
+      {t.providers.remove}
     </Button>
   {/snippet}
 </Dialog>
