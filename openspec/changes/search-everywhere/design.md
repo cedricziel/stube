@@ -23,9 +23,11 @@ SearchSource::new("calendar/event", documents)
 IndexDocument::new(event_id, …).audience(calendar_id)   // stube:calendar:calendar:<id>
 ```
 
-The audience is the global ID of a collection of the same module. A source that declares an audience refuses a document without one, and a source without an audience refuses a document that has one. The core checks both, so a module cannot forget it. These two are mistakes of a module, and its tests find them. **An audience of a type that the source does not name is no error.** The item is skipped: nothing is indexed, an older document of it is removed, and the write of the person or phone succeeds. The index run goes on with the next item and does not try this one again. When the source later names the type, its raised version indexes the item. So a new type of calendar can be added before search knows it.
+The audience is the global ID of a collection of the same module. A source that declares an audience refuses a document without one, and a source without an audience refuses a document that has one. The core checks both, so a module cannot forget it. These two are mistakes of a module, and its tests find them. **An audience of a type that the source does not name is no error.** The item is skipped: nothing is indexed, an older document of it is removed, and the write of the person or phone succeeds. The write leaves a removal in the queue, up to the revision before its own, so that an index run that read the item earlier cannot bring it back. The index run goes on with the next item and does not try this one again. When the source later names the type, its raised version indexes the item. So a new type of calendar can be added before search knows it.
 
 The shared calendar is an audience like any other: an item that names no calendar in its table is indexed under the ID of the shared one.
+
+A source with an audience must have summaries. The core checks no single item of it, so the summary is the only place where the item is read again with the caller's access. Startup refuses a source without them.
 
 `core.search_documents` and `core.search_pending` get the nullable columns `audience_kind` and `audience_id`, and an index on them.
 
@@ -40,8 +42,11 @@ Alternatives:
 For each query the core asks the engine for the collections of each declared type on which the caller holds `view`. That is one bounded list for each type: a member has two default calendars, at most 20 added ones, and those shared with them. Every statement that reads documents then contains
 
 ```sql
-AND (d.audience_id IS NULL OR (d.audience_kind, d.audience_id) IN (visible collections))
+AND ((d.audience_id IS NULL AND d.kind <> ALL (sources with an audience))
+     OR (d.kind, d.audience_kind, d.audience_id) IN (visible collections))
 ```
+
+A document of a source with an audience that names no collection matches neither part, so nobody finds it.
 
 This covers matches, matches of similar titles, listing without words, matches by meaning, facets and snippets. The condition lives in one function that builds all of them, and a test reads the source and fails for a statement on `core.search_documents` in a query path without it.
 
@@ -68,7 +73,7 @@ The audience is part of the document. When an item is indexed again with another
 
 The order matters, and so do two statements. If the queue is writing the old entry at that moment, the first step waits for it. A single statement would look for the document in the state from before it waited, and would miss the one that was just written. The second statement sees it. An entry with a lower revision than the newest is dropped, so a late one cannot return.
 
-`Search::remove_audience(collection)` does the same for all documents of a collection, and leaves one tombstone for the collection. Later documents that name it are skipped until `Search::restore_audience(collection)`.
+`Search::remove_audience(collection)` does the same for all documents of a collection, and leaves one tombstone for the collection. Later documents that name it are skipped until `Search::restore_audience(collection)`. The module then indexes the items again, at the revision they have. The tombstone of a collection does not expire after `tombstone_days`, because a calendar can come back after 30 days. A lock on the collection makes a save wait for a removal that is not committed yet, and the reverse.
 
 Every removal, by item, by collection, after 30 days or with an account, also deletes what was derived from the document in the same transaction: its vectors for search by meaning and its waiting entries. A vector is tied to its document by a foreign key, so it cannot outlive it. A document that is written again without vectors loses the old ones.
 
@@ -151,4 +156,5 @@ Core: `core.search_documents` and `core.search_pending` get two columns. Calenda
 | A new query path forgets the audience | One builder for all statements, a test over the source, and a database test that puts 600 matching private events of one member beside another's single result |
 | The shared calendar's ID is missing for old households | The index run opens the collections first, which makes them for everyone at once, as opening Calendar does |
 | 20,000 events make the first index run long | It is paged and queued as for photos. Search answers from what is there. The time is measured in group 5 |
+| Search by meaning is approximate above 50,000 vectors in one space, and hidden vectors count towards that number | No source with an audience has vectors today. The first one that wants them settles this before it ships |
 | The audit shows who uses Calendar | Indexing opens no collection for one person and writes no audit row. The test that compares the audit before and after stays |

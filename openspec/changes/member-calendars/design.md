@@ -41,7 +41,9 @@ has no path to a private calendar, and nobody can share one by accident.
 
 Each request opens a collection first, through one function that checks `view` or
 `edit`, and then reads items `WHERE calendar_id = …`. Every surface uses that
-function: REST, MCP, CalDAV, import and export. Items get no authorization tuples.
+function: REST, MCP, CalDAV, import and export. Search asks the engine for the collections
+that the caller may view, and the summary of a result opens the collection through that
+function (`search-everywhere` D2). Items get no authorization tuples.
 Their audience is always that of their collection, so tuples for each item would only
 be a second copy that can go wrong.
 

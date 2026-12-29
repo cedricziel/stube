@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 
 use stube_sdk::authz::{Authz, AuthzError};
-use stube_sdk::{HouseholdTx, Principal, Problem};
+use stube_sdk::{GlobalId, HouseholdId, HouseholdTx, Principal, Problem};
+use uuid::Uuid;
 
 /// The most collections of one type a caller may view and still search them.
 const MAX_COLLECTIONS: usize = 1_000;
@@ -91,7 +92,7 @@ impl Audiences {
     }
 
     /// Whether a statement constrained to `visible` can return nothing.
-    pub(crate) fn finds_nothing(&self, visible: Option<&[uuid::Uuid]>) -> bool {
+    pub(crate) fn finds_nothing(&self, visible: Option<&[Uuid]>) -> bool {
         self.visible.is_empty() && visible.is_some_and(<[_]>::is_empty)
     }
 }
@@ -152,6 +153,95 @@ async fn visible_in(
         }
     }
     Ok(visible)
+}
+
+/// The name of the lock on a collection: shared while a transaction submits a document in it,
+/// exclusive while one removes or restores it. So no document can slip in between the removal
+/// and its commit.
+pub(crate) fn lock(household: HouseholdId, collection: &GlobalId) -> String {
+    format!("core.search-audience:{household}:{collection}")
+}
+
+/// Takes the lock on `collection`, after the shared lock on the household's queue, as a
+/// submission does.
+async fn hold(tx: &mut HouseholdTx, collection: &GlobalId) -> Result<(), sqlx::Error> {
+    let household = tx.household();
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0)), \
+                pg_advisory_xact_lock(hashtextextended($2, 0))",
+    )
+    .bind(format!("core.search-index:{household}"))
+    .bind(lock(household, collection))
+    .execute(tx.conn())
+    .await
+    .map(|_| ())
+}
+
+/// Deletes the documents of `collection`, their vectors and their waiting entries in the
+/// caller's transaction, and leaves one tombstone that keeps later ones out.
+///
+/// The waiting entries go first: deleting one that a drain has claimed waits for that drain,
+/// and the statement after it sees the document that the drain wrote.
+pub(crate) async fn remove(tx: &mut HouseholdTx, collection: &GlobalId) -> Result<(), sqlx::Error> {
+    hold(tx, collection).await?;
+    let kind = format!("{}/{}", collection.module(), collection.type_name());
+    // Revision -1 removes no document of the collection itself, should it have one.
+    sqlx::query(
+        "INSERT INTO core.search_tombstones (household_id, object_id, revision, kind, collection) \
+         VALUES ($1, $2, -1, $3, true) \
+         ON CONFLICT (household_id, object_id) DO UPDATE SET collection = true",
+    )
+    .bind(tx.household())
+    .bind(collection.uuid())
+    .bind(&kind)
+    .execute(tx.conn())
+    .await?;
+    for statement in [
+        "DELETE FROM core.search_pending \
+         WHERE household_id = $1 AND audience_id = $2 AND audience_kind = $3",
+        "DELETE FROM core.search_documents \
+         WHERE household_id = $1 AND audience_id = $2 AND audience_kind = $3",
+    ] {
+        sqlx::query(statement)
+            .bind(tx.household())
+            .bind(collection.uuid())
+            .bind(&kind)
+            .execute(tx.conn())
+            .await?;
+    }
+    Ok(())
+}
+
+/// Lets documents of `collection` in again.
+pub(crate) async fn restore(
+    tx: &mut HouseholdTx,
+    collection: &GlobalId,
+) -> Result<(), sqlx::Error> {
+    hold(tx, collection).await?;
+    sqlx::query(
+        "UPDATE core.search_tombstones SET collection = false \
+         WHERE household_id = $1 AND object_id = $2",
+    )
+    .bind(tx.household())
+    .bind(collection.uuid())
+    .execute(tx.conn())
+    .await
+    .map(|_| ())
+}
+
+/// Whether `collection` was removed and not restored.
+pub(crate) async fn is_removed(
+    tx: &mut HouseholdTx,
+    collection: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.search_tombstones \
+                        WHERE household_id = $1 AND object_id = $2 AND collection)",
+    )
+    .bind(tx.household())
+    .bind(collection)
+    .fetch_one(tx.conn())
+    .await
 }
 
 #[cfg(test)]
@@ -227,7 +317,8 @@ mod tests {
 
     /// Files that never read documents for a caller: they write the index, count its rows or
     /// check what a run has to do.
-    const NOT_A_QUERY: [&str; 6] = [
+    const NOT_A_QUERY: [&str; 7] = [
+        "audience.rs",
         "index.rs",
         "purge.rs",
         "refold.rs",
@@ -286,6 +377,6 @@ mod tests {
         // The service builds no statement on documents for a query itself: what it reads there
         // is the revision that the queue compares.
         let service = code(&std::fs::read_to_string(format!("{dir}/index.rs")).unwrap());
-        assert_eq!(service.matches("FROM core.search_documents").count(), 2);
+        assert_eq!(service.matches("FROM core.search_documents").count(), 3);
     }
 }

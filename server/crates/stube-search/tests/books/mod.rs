@@ -370,6 +370,30 @@ impl Library {
         assert_eq!(self.drain().await, JobOutcome::Done);
     }
 
+    pub(crate) async fn remove_collection(&self, collection: &GlobalId) {
+        let mut tx = self.begin().await;
+        let removed = self.search.remove_audience(&mut tx, collection).await;
+        removed.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Waits until `count` connections to this database wait for a lock.
+    pub(crate) async fn until_blocked(&self, count: i64) {
+        loop {
+            let blocked: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(self.db.db().pool())
+            .await
+            .unwrap();
+            if blocked >= count {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
     pub(crate) async fn page(&self, who: &Principal, query: &SearchQuery) -> SearchPage {
         self.search.query(who, query.clone()).await.unwrap()
     }
