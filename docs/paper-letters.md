@@ -51,6 +51,17 @@ Type a word from the letter in Search. A sender, date or amount that you saved i
 
 Clear print is read well, also from a photo with a shadow or taken at a slight angle. Handwriting, small or faint print and crumpled pages are read badly or not at all. The letter is always found by its name.
 
+## See all your paperwork
+
+Select **Paperwork** at the side of Files. On a phone, open **More** in Files. You see every letter and bill that you can open, whatever folder it is in, with its sender, date and amount.
+
+![The paperwork of 2026 on a phone, the newest letter first](images/files/paperwork-list-phone.png)
+
+- Choose a **Year** to see only the letters of that year, sorted by the date on them. Letters without a date are under **All years**.
+- Type in **Search paperwork** to find a sender, an amount or words in a letter. The list then holds the 200 best matches at most.
+- Select a name to open the letter, or the folder beside it to see the letter in its folder. There you can change its values in **Details**.
+- To take a file out of the list, open its **Details**, select **Edit** and then **Remove from paperwork**.
+
 ## Who can read it
 
 The people who can see the folder can read the letter, with its sender, date and amount. Someone who opens it through a share link sees the letter without these. So can whoever runs your server, because the server needs readable text to search it. This includes the backups.
@@ -61,7 +72,7 @@ If the person who runs the server must not read a bill, use **Private bills** in
 
 The words that are read from a straight, a shaded and a skewed photo are checked with `cargo test -p stube-files --test scan_text real_photographed -- --ignored`, inside the server image. All 31 longer words of the synthetic letter are read from each.
 
-The picture uses synthetic data. To render it again, run this from the repository root:
+The pictures use synthetic data. To render them again, run this from the repository root:
 
 ```sh
 make web

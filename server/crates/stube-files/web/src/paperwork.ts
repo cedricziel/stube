@@ -146,6 +146,26 @@ export const sameValues = (a: Paperwork | null | undefined, b: Paperwork | null 
   (a?.currency ?? null) === (b?.currency ?? null) &&
   !a === !b;
 
+/** Files that got values from this page, the latest first. */
+let noted: readonly string[] = [];
+const told = new Set<() => void>();
+const NOTED = 50;
+
+/** Search learns of new values a moment later, so a list asks for these as well. */
+export const justNoted = (): readonly string[] => noted;
+
+/** Calls `changed` after each change from this page; the answer ends it. */
+export function onNoted(changed: () => void): () => void {
+  told.add(changed);
+  return () => {
+    told.delete(changed);
+  };
+}
+function tell(id: string, has: boolean): void {
+  noted = [...(has ? [id] : []), ...noted.filter((other) => other !== id)].slice(0, NOTED);
+  for (const changed of told) changed();
+}
+
 const of = (id: string) => ({ id: pathId(id) });
 
 /** Null when the person may not see the file any more, or the server is older than this page. */
@@ -178,6 +198,7 @@ export async function savePaperwork(
     body: values,
   });
   if (values.currency) localStorage.setItem(LAST_CURRENCY, values.currency);
+  tell(id, true);
   return data;
 }
 
@@ -185,6 +206,7 @@ export async function removePaperwork(api: ApiAccess, id: string): Promise<void>
   await createApiClient<paths>(api).DELETE("/api/files/v1/nodes/{id}/paperwork", {
     params: { path: of(id) },
   });
+  tell(id, false);
 }
 
 /** Writes `values` for a letter that was just uploaded. */

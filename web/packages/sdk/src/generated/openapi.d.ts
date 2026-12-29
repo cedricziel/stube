@@ -4515,6 +4515,7 @@ export interface components {
             modified_by?: string;
             name: string;
             origin: string;
+            paperwork?: components["schemas"]["Paperwork"];
             parent?: string;
             /** Format: int64 */
             size?: number;
@@ -4529,6 +4530,10 @@ export interface components {
         FilesNodesExist: {
             exists: string[];
             gone: string[];
+        };
+        FilesNodesFound: {
+            items: components["schemas"]["FilesNode"][];
+            not_found: string[];
         };
         FilesPatchNode: {
             name?: string;
@@ -10604,8 +10609,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilesNodeIds"];
+            };
+        };
         responses: {
+            /** @description The visible ones, and the IDs of the others */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesNodesFound"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
