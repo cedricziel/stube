@@ -64,7 +64,7 @@ About 480 lines. A member can keep a contact that nobody else can find, over RES
 
 - [x] 8.1 Start with `owner_and_admin_find_no_private_contact`, which tries every route, tool, CardDAV address, list, export and error text, `shared_uid_is_free_in_a_private_book`, `audit_is_unchanged_when_a_member_starts_using_contacts` and `existing_cards_stay_shared_with_their_etags`. Add the `books` table, `book_id`, `GET /books` and its tool, and take every query through the collection.
 - [x] 8.2 Start with `create_needs_a_book`. Require `book` on creation, and send it from the form.
-- [x] 8.3 Start with `private_write_leaves_no_event_activity_or_search_document`, `household_export_leaves_private_out_with_a_fixed_note` and `account_export_holds_only_my_private_book`.
+- [x] 8.3 Start with `private_write_leaves_no_event_or_activity_and_one_search_document`, `household_export_leaves_private_out_with_a_fixed_note` and `account_export_holds_only_my_private_book`.
 
 ## 9. Both books on the phone, and safe when someone leaves
 
@@ -85,16 +85,16 @@ About 480 lines. A person decides who sees a contact, and can change their mind.
 
 About 490 lines. Unblocks the import screen; an assistant can already import small files.
 
-- [ ] 11.1 Start with `converts_other_versions_and_keeps_every_property` with `calcard-next`, `fills_a_missing_name_and_says_so`, `card_without_uid_is_imported_once` and `bounds_cards_lines_and_time`.
-- [ ] 11.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_book_is_refused_before_reading` and `standing_approval_cannot_import`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
+- [x] 11.1 Start with `converts_other_versions_and_keeps_every_property`, line by line in `stube-vcard`, `fills_a_missing_name_and_says_so`, `card_without_uid_is_imported_once` and `bounds_cards_lines_and_time`.
+- [x] 11.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_book_is_refused_before_reading` and `standing_approval_cannot_import`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
 
 ## 12. Move an address book in and out
 
 About 480 lines. A person moves their contacts in without help and can leave with everything.
 
-- [ ] 12.1 Start with "shows counts and reasons before importing", "asks what to do with different contacts" and "retries the same import".
-- [ ] 12.2 Start with `one_file_round_trips_every_card` and `foreign_book_cannot_be_saved`. Add the export route with its `ParityExemption`, the `ObjectResolver` and Save on web, and `saves_an_address_book_file` in `object_saver_test.dart` for Hub.
-- [ ] 12.3 Write the guide for moving contacts in and out.
+- [x] 12.1 Start with "shows counts and reasons before importing", "asks what to do with different contacts" and "retries the same import".
+- [x] 12.2 Start with `one_file_round_trips_every_card` and `foreign_book_cannot_be_saved`. Add the export route with its `ParityExemption`, the `ObjectResolver` and Save on web, and `saves_an_address_book_file` in `object_saver_test.dart` for Hub.
+- [x] 12.3 Write the guide for moving contacts in and out.
 
 ## 13. Show that a person can switch
 

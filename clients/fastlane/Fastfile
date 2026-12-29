@@ -1,6 +1,7 @@
 require "json"
 require "open3"
 require "tmpdir"
+require_relative "public_beta"
 require_relative "signed_entitlements"
 
 default_platform(:ios)
@@ -13,6 +14,9 @@ FLUTTER_BIN = File.join(CLIENTS_DIR, ".fvm/flutter_sdk/bin/flutter")
 APPS = {
   photos: {
     bundle_id: "dev.stube.photos",
+    title: "Stube Photos",
+    description: "Stube Photos backs up and shows your photos on your own Stube server. " \
+                 "You need an account on a Stube server to sign in.",
     workspace: File.join(CLIENTS_DIR, "apps/photos/ios/Runner.xcworkspace"),
     # The unsigned lane builds the `share` flavor, which embeds the Share extension, so a broken
     # extension fails before any signing. The signed lanes build the default scheme.
@@ -21,10 +25,67 @@ APPS = {
   },
   general: {
     bundle_id: "dev.stube.general",
+    title: "Stube Hub",
+    description: "Stube Hub opens your files, photos, music, calendar, contacts and tasks on your own " \
+                 "Stube server. You need an account on a Stube server to sign in.",
     workspace: File.join(CLIENTS_DIR, "apps/general/ios/Runner.xcworkspace"),
   },
 }.freeze
 RELEASE_VERSION_PATTERN = /\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\z/
+
+# The TestFlight options of an upload. Internal testers only, unless the lane was asked for the
+# public beta and every detail Apple's review needs is set.
+def prepare_beta_distribution(app:, version:, platform:, external:)
+  return PublicBeta::INTERNAL unless external
+
+  missing = PublicBeta.missing(ENV)
+  unless missing.empty?
+    UI.important("#{app[:title]} goes to internal testers only. Not set: #{missing.join(", ")}")
+    return PublicBeta::INTERNAL
+  end
+
+  api = Spaceship::ConnectAPI
+  api.token = api::Token.from(filepath: ENV.fetch("ASC_API_KEY_PATH"))
+  record = api::App.find(app[:bundle_id]) || UI.user_error!("No App Store Connect app for #{app[:bundle_id]}")
+  public_beta_group(record)
+
+  api.patch_beta_app_review_detail(app_id: record.id, attributes: PublicBeta.review_attributes(ENV))
+  information = { description: app[:description], feedbackEmail: ENV.fetch(PublicBeta::FEEDBACK_EMAIL).strip }
+  existing = record.get_beta_app_localizations.find { |localization| localization.locale == "en-US" }
+  if existing
+    api.patch_beta_app_localizations(localization_id: existing.id, attributes: information)
+  else
+    api.post_beta_app_localizations(app_id: record.id, attributes: information.merge(locale: "en-US"))
+  end
+
+  record.get_builds(
+    filter: PublicBeta.waiting_builds(version: version, platform: platform),
+    includes: "betaAppReviewSubmission,preReleaseVersion",
+  ).each do |build|
+    UI.important("Replacing build #{build.version} of #{version}, which waits for Apple's beta review")
+    build.expire!
+  end
+
+  PublicBeta.upload_options(title: app[:title], version: version)
+end
+
+def public_beta_group(record)
+  record.get_beta_groups.find { |group| group.name == PublicBeta::GROUP } ||
+    record.create_beta_group(group_name: PublicBeta::GROUP, public_link_enabled: true)
+end
+
+# Adds the app's join link to the file the release workflow reads.
+def record_beta_link(app)
+  file = ENV["BETA_LINKS_FILE"].to_s
+  return if file.empty?
+
+  group = public_beta_group(Spaceship::ConnectAPI::App.find(app[:bundle_id]))
+  unless group.public_link_enabled && group.public_link
+    UI.important("The public link of #{app[:title]} is turned off in App Store Connect")
+    return
+  end
+  File.write(file, "- [#{app[:title]}](#{group.public_link})\n", mode: "a")
+end
 
 platform :ios do
   lane :photos do
@@ -73,6 +134,9 @@ platform :ios do
 
       verify_signed_entitlements(app: name, ipa: ipa_path)
 
+      beta = prepare_beta_distribution(
+        app: app, version: version, platform: "ios", external: options[:external],
+      )
       upload_to_testflight(
         api_key_path: ENV.fetch("ASC_API_KEY_PATH"),
         app_identifier: app[:bundle_id],
@@ -80,11 +144,11 @@ platform :ios do
         ipa: ipa_path,
         app_version: version,
         build_number: build_number.to_s,
-        distribute_external: false,
         skip_submission: false,
         skip_waiting_for_build_processing: false,
-        submit_beta_review: false,
+        **beta,
       )
+      record_beta_link(app) if beta[:distribute_external]
     end
   end
 
@@ -258,13 +322,14 @@ platform :ios do
 end
 
 platform :mac do
-  desc "Send native Stube Hub to internal Mac testers"
+  desc "Send native Stube Hub to Mac testers, internal ones unless external:true"
   lane :hub_beta do |options|
     require "xcodeproj"
     version = options.fetch(:version)
     UI.user_error!("Expected MAJOR.MINOR.PATCH") unless version.match?(RELEASE_VERSION_PATTERN)
 
-    bundle = APPS.fetch(:general).fetch(:bundle_id)
+    app = APPS.fetch(:general)
+    bundle = app.fetch(:bundle_id)
     key = ENV.fetch("ASC_API_KEY_PATH")
     setup_ci if ENV["CI"]
     match(
@@ -325,11 +390,15 @@ platform :mac do
     sh("python3", File.join(CLIENTS_DIR, "fastlane/verify_mac.py"), pkg,
        bundle, TEAM_ID, version, number.to_s,
        SignedEntitlements.app_link_domain(File.read(File.join(mac, "Runner/Configs/AppInfo.xcconfig"))))
+    beta = prepare_beta_distribution(
+      app: app, version: version, platform: "osx", external: options[:external],
+    )
     upload_to_testflight(
       api_key_path: key, app_identifier: bundle, app_platform: "osx",
       pkg: pkg, app_version: version, build_number: number.to_s,
-      distribute_external: false, submit_beta_review: false,
       skip_waiting_for_build_processing: false,
+      **beta,
     )
+    record_beta_link(app) if beta[:distribute_external]
   end
 end

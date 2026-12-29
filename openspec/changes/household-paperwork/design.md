@@ -1,0 +1,131 @@
+# Design
+
+## Context
+
+The server reads PDFs with and without a text layer and keeps the text for each household and content, in `content_text` and `scan_text`. Files shows whether a scan was read. What is missing is the way from paper to such a PDF, and a place for what a person knows about it.
+
+## Goals / Non-Goals
+
+Goals: from paper to found in one step, on the web and in Hub. Everything works by hand and without suggestions. A letter stays an ordinary file. Non-goals are in the proposal.
+
+## Decisions
+
+### D1. Paperwork is a view in Files and not a module
+
+A letter is a file in a folder that the person chose. Files already gives it sharing, versions, trash, sync, WebDAV, download and search. A separate module would have to repeat them or ask Files for each, and modules never call each other. A letter would then have two homes. This is also how `notes-daily-use` shows notes.
+
+So there is nothing to import into and nothing to get out of. Without Stube the letters are PDFs in folders.
+
+**Add paperwork** proposes the folder `Paperwork` in the member's own Home, which only they can see, and creates it when it is first used. The person can pick any other folder that they can change. The dialog says who can see the chosen folder, in the words that the share panel uses. The last choice is kept on the device. A folder that is shared later shares its letters. The share dialog that exists says so for `Paperwork` as for every folder, and nothing more is built.
+
+### D2. Pictures become one PDF, on the device
+
+A letter has pages. Loose pictures lose their order and are not read. The page puts the chosen pictures into one PDF, in an order that the person can change, and uploads that.
+
+- A JPEG goes in as it is, without a second loss of quality. Other pictures that the browser can show are converted. A picture that it cannot show is refused by name, and the others are kept.
+- What a camera writes beside the picture is left out, because a letter that is shared must not tell where somebody lives or was. Only the segments that are needed to draw the picture stay, and the two that say how to read its colours: the colour profile and the marker for the colour transform. All other application segments and all comments go: EXIF, XMP, IPTC, maker data and small embedded pictures. So does everything after the end of the first picture, where phones append more pictures. A picture whose segments cannot be followed to its end is drawn and written anew. The turn of the picture is kept as the turn of the page. The colour profile moves from the picture into the PDF as the colours of the page, because PDF viewers read it only there.
+- The PDF's own data names no person, device or program.
+- At most 30 pages, which is what the reader reads, and 100 MiB.
+- The name is proposed as `Letter 2026-12-28.pdf` and can be changed.
+- The PDF has no text layer, so the job that reads scans takes it, and Details says whether it was read. The server needs no change.
+
+The person downloads the PDF as the original. The photos stay where they were, on the phone. The dialog says both: "The photos become one PDF without place and camera data. The photos themselves are not changed or deleted."
+
+Alternatives: the server could read pictures that are marked as paperwork. That is a second way into the reader, a second rule for what is read, and pages of one letter would stay apart. Reading all pictures would read every photo of the household. Both are rejected for now.
+
+A PDF that is picked is uploaded unchanged. A phone's own document scanner makes better pages than a photo, so the guide shows it first.
+
+Writing a PDF with one picture on each page takes about a hundred lines and no new dependency.
+
+### D3. Three values, by hand, for any file
+
+```sql
+CREATE TABLE m_files.paperwork (
+  household_id uuid, node_id uuid,
+  supplier text,            -- up to 200 characters
+  document_date date,
+  amount_minor bigint,      -- 8420 for 84.20
+  currency text,            -- 'EUR'
+  PRIMARY KEY (household_id, node_id),
+  FOREIGN KEY … REFERENCES nodes ON DELETE CASCADE)
+```
+
+A row says that the file is paperwork. Each value may be empty, so a school letter needs no amount. An amount needs a currency. The amount is a whole number of the smallest unit and never a floating point number. The digits after the point follow the currency. Zero and negative amounts are allowed, for a credit note.
+
+- To read the values a caller needs `view` on the file, to write or remove them `edit`. The bearer of a share link never gets them.
+- `PUT` replaces all three, takes `If-Match` with the file's `ETag`, as renaming does, and raises the version of the file but not of its content. So two people cannot overwrite each other unnoticed, sync does not download the file again, and clients learn of it as of a rename. A repeated request with the same `Idempotency-Key` changes nothing more.
+- A renamed, moved, shared, restored or edited file keeps its values. A copy starts without them, because it may become another letter. A permanent deletion removes them.
+- Files on a mounted disk are refused with `403` `urn:stube:problem:files:read-only`, as other changes there.
+
+The files themselves are never changed. Values inside a PDF would change the original and its checksum. See "Portability" for how the values leave Stube.
+
+### D4. Search finds the values
+
+The search document of the file gets the supplier, the date as `2026-11-03` and `03.11.2026`, and the amount as `84.20` and `84,20`, in front of its text. It gets the facet `paperwork=yes`, and `paperwork_year` when there is a date. All else, including who may find it, stays the rule for the file.
+
+**Document versions.** The document version of Files is 2 today. `notes-daily-use` group 3 raises it to the next number. This change raises none, in any group: no file has values before the update, and saving values or reading an office document gives only that file a higher revision, as reading a PDF does today. So the two changes can land in any order. Whoever has to raise the version later takes the next free number, and none is used twice.
+
+### D5. The place **Paperwork**
+
+`/files/paperwork` in the side list, beside **Notes**. It uses the search that exists, with the facet and no words, and reads the values of a page with `POST /nodes/stat`. That way there is no second place that decides what a person may see. The order is the last change first. A year filter and the search words narrow it. Sorting by amount or date would need a list of its own, and waits until somebody misses it.
+
+**Download list** writes a CSV of everything the filter shows: name, folder, supplier, date, amount, currency and link. A cell that a spreadsheet would run as a formula is written as text. The page makes it, so it holds what this person may see.
+
+### D6. Suggestions are rules, on the server, and never saved alone
+
+`GET …/paperwork` also answers `suggested`, made at that moment from the text that is already stored:
+
+- **amount:** the number after words such as "Gesamtbetrag", "zu zahlen", "Rechnungsbetrag", "total" or "amount due", else none
+- **date:** the date after "Rechnungsdatum", "Datum" or "date", else the first full date in the first part of the text, never a date in the future
+- **supplier:** a supplier that this person can already see on other paperwork and that is in the text, else the first line that has letters and is no address or date
+
+The form shows them in the fields with the word "Suggested" and keeps **Save** as the only way to store them. A field that has a saved value is never replaced. When reading is off, or the text is not there yet, the form is empty and works the same.
+
+The supplier list comes from files that the caller can view, so a suggestion never tells what somebody else has. Suggestions need `view`, as search does. They are not stored, logged or counted by value.
+
+`files-search-scans` says today that no route returns the stored text. Group 4 changes this to: no route returns the stored text, except at most three short values for the form, to people who can view the file.
+
+A model would find more. It would also need memory, be wrong in ways that are hard to see, and is not needed, because the person confirms anyway.
+
+### D7. One reader for office documents
+
+`files-open-known-types` group 5 plans `stube-document-text`, a small confined program that reads word-processor files, with spreadsheets and presentations in its group 7. **That change builds the reader first**, because showing a letter needs headings, lists and tables, and search needs only the words. This change adds no second reader.
+
+Group 5 here runs the same program with the same limits in the job that reads PDFs today, joins the words of its answer, and stores up to 256 KiB in `content_text`, with the statuses that exist. The reader has its own version number there, so a better reader reads its documents again and leaves PDFs alone.
+
+Group 5 of `files-open-known-types` depends on no other group. If the words are wanted earlier, it is moved forward, and its name, answer and limits stay as planned there.
+
+### D8. The camera in Hub
+
+Hub shows the same page. On an iPhone the system offers the camera for a picture field only if the app says why it needs it. Hub's project does not say so today, so group 1 adds the sentence "Stube uses the camera when you photograph a letter to keep it in Files." It asks at the first use. When the person declines, picking pictures and files still works. This needs a new build of the app. Until people have it, the web page inside their Hub offers pictures and files.
+
+On the web, a phone's browser offers its camera by itself.
+
+## Data, events and portability
+
+New: the table `m_files.paperwork`, with row-level security. The migration only adds it. Going back means restoring the backup made before the upgrade with the previous image; the values written since are then lost and the files are not.
+
+No new CloudEvent. Saving values sends the event for a changed file, with IDs only. Logs, events and activity hold no supplier, date or amount.
+
+On disk a letter is a PDF in its folder. The values leave Stube through **Download list** and `GET …/paperwork`. When the household export of Files is built (`files` design, `files/index.json`), it adds the three values to a file's entry.
+
+Whoever runs the server can read the letters, their text and these values, in the database and in backups. The guide says so and names **Private bills** as the other choice.
+
+## Contracts
+
+No change to `stube-sdk`, the web contract or the Dart packages.
+
+## Work next door
+
+- `files-open-known-types` shows PDFs inside Hub and the first page in lists. The paperwork list gets both without a change.
+- `notes-daily-use` adds the first place of this kind to the side list. Whoever lands second uses the same component.
+- `search-everywhere` finds paperwork as files. It needs nothing from this change.
+
+## Risks
+
+| Risk | Answer |
+| --- | --- |
+| A phone photo is darker, curved or skewed, and fewer words are read than from a scan. | Group 1 measured synthetic pages: all 31 longer words are read from a straight, a shaded and a skewed photo. Real photos of crumpled or curved paper are not measured. Details says whether words were found, and supplier, date and amount find the letter anyway |
+| A wrong suggestion is confirmed without reading | The word "Suggested" stays at each field until it is touched or saved, and the values can be corrected at any time |
+| Several people file into their own Home, and nobody finds the other's bill | The dialog says who can see the folder, and offers a shared one |
+| A letter is added twice | Both are kept. Finding duplicates is a non-goal |

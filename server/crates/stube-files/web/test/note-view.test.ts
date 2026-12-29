@@ -1,0 +1,327 @@
+import { render } from "@testing-library/svelte";
+import { fireEvent, waitFor } from "@testing-library/dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import NoteView from "../src/NoteView.svelte";
+import { pathId } from "../src/api.ts";
+import { mount } from "../src/index.ts";
+import { parseNote } from "../src/note-tree.ts";
+import { axeViolations } from "./axe.ts";
+import {
+  SPACES,
+  fileId,
+  filesContext,
+  node,
+  nodePath,
+  problem,
+} from "./fixtures.ts";
+
+const { fromMarkdown } = vi.hoisted(() => ({ fromMarkdown: vi.fn() }));
+vi.mock("mdast-util-from-markdown", async (original) => {
+  const real = await original<typeof import("mdast-util-from-markdown")>();
+  return { ...real, fromMarkdown: fromMarkdown.mockImplementation(real.fromMarkdown as () => unknown) };
+});
+
+const show = (source: string): HTMLElement => {
+  const tree = parseNote(source);
+  if (!tree) throw new Error("shown as source");
+  return render(NoteView, { tree }).container;
+};
+const all = (el: Element, selector: string): string[] =>
+  [...el.querySelectorAll(selector)].map((e) => e.textContent.trim());
+
+describe("A formatted note", () => {
+  it("headings_lists_checkboxes_and_tables_are_shown", async () => {
+    const el = show(
+      [
+        "# Pancakes",
+        "",
+        "Mix **well**, then *wait*.",
+        "Two lines",
+        "stay two lines.",
+        "",
+        "- [x] Milk",
+        "- [ ] Eggs",
+        "",
+        "3. Fry",
+        "4. Eat",
+        "",
+        "| What | How much |",
+        "| --- | ---: |",
+        "| Flour | 250 g |",
+        "",
+        "> Grandma's recipe",
+        "",
+        "```",
+        "let a = 1;",
+        "```",
+      ].join("\n"),
+    );
+    expect(all(el, "h2")).toEqual(["Pancakes"]);
+    expect(all(el, "strong, em")).toEqual(["well", "wait"]);
+    expect(el.textContent).toContain("Two lines\nstay two lines.");
+    expect(all(el, "ul > li")).toEqual(["Milk", "Eggs"]);
+    expect(
+      [...el.querySelectorAll("[role=img]")].map((box) =>
+        box.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Done", "Not done"]);
+    expect(el.querySelector("ol")?.start).toBe(3);
+    expect(all(el, "th[scope=col]")).toEqual(["What", "How much"]);
+    expect(all(el, "td")).toEqual(["Flour", "250 g"]);
+    expect(all(el, "blockquote")).toEqual(["Grandma's recipe"]);
+    expect(all(el, "pre")).toEqual(["let a = 1;"]);
+    expect(await axeViolations(el)).toEqual([]);
+  });
+
+  it("html_in_a_note_is_text", () => {
+    const html =
+      '<dialog open><button onclick="window.pwned=1">Sign in</button></dialog>';
+    const el = show(
+      `${html}\n\nInline <b style="position:fixed">bold</b> and <img src=x onerror=window.pwned=1>`,
+    );
+    expect(el.textContent).toContain(html);
+    expect(el.textContent).toContain('<b style="position:fixed">bold</b>');
+    expect(
+      el.querySelector("dialog, button, b, img, input, form, [style]"),
+    ).toBeNull();
+    expect(Reflect.get(window, "pwned")).toBeUndefined();
+  });
+
+  it.each([
+    "javascript:alert(1)",
+    "JaVaScRiPt:alert(1)",
+    "java&#10;script:alert(1)",
+    "data:text/html,hi",
+    "blob:https://stube.test/1",
+    "file:///etc/passwd",
+    "https://user:secret@example.com/",
+  ])("a_script_link_is_text: %s", (target) => {
+    const el = show(`See [the map](${target}).`);
+    expect(el.querySelector("a")).toBeNull();
+    expect(el.textContent.trim()).toBe(`See [the map](${target}).`);
+  });
+
+  it("a_link_says_where_it_goes", () => {
+    const el = show(
+      [
+        "[https://bank.example](https://evil.example/login)",
+        "[Recipe](https://food.example/pancakes)",
+        "https://plain.example/a",
+        "[https://аpple.example](https://аpple.example)",
+        "[Call](tel:+49%2030%201234)",
+        "[Write](mailto:sam@example.com?bcc=eve@example.com&body=hi)",
+      ].join("\n\n"),
+    );
+    const links = [...el.querySelectorAll("a")];
+    expect(links.map((a) => a.textContent.replace(/\s+/g, " ").trim())).toEqual([
+      "https://bank.example (evil.example)",
+      "Recipe (food.example)",
+      "https://plain.example/a",
+      "https://аpple.example (xn--pple-43d.example)",
+      "Call (+49301234)",
+      "Write (sam@example.com)",
+    ]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://evil.example/login",
+      "https://food.example/pancakes",
+      "https://plain.example/a",
+      "https://xn--pple-43d.example/",
+      "tel:+49301234",
+      "mailto:sam@example.com",
+    ]);
+    for (const a of links) {
+      expect(a.target).toBe("_blank");
+      expect(a.rel).toBe("noopener noreferrer");
+    }
+  });
+
+  it("a_link_by_reference_and_a_relative_one", () => {
+    const el = show(
+      "[Map][m], [Bad][b] and [Packing](packing.md)\n\n[m]: https://map.example\n[b]: javascript:1",
+    );
+    expect(all(el, "a")).toEqual(["Map (map.example)"]);
+    expect(el.textContent).toContain("[Bad][b] and Packing");
+  });
+
+  it("a_picture_from_the_internet_is_a_link", () => {
+    const el = show(
+      "![Beach](https://pictures.example/a.png) ![](https://x.example/b.png) ![Map](map.png)\n\n[![Icon](https://i.example/i.png)](https://home.example)",
+    );
+    expect(el.querySelector("img")).toBeNull();
+    expect(all(el, "a")).toEqual([
+      "Beach (pictures.example)",
+      "Picture (x.example)",
+      "Icon (home.example)",
+    ]);
+    expect(el.textContent).toContain("Map");
+  });
+
+  it("deep_nesting_falls_back_to_the_source", () => {
+    const quotes = (n: number) => "> ".repeat(n) + "deep";
+    expect(parseNote(quotes(90))).not.toBeNull();
+    expect(parseNote(quotes(120))).toBeNull();
+    expect(parseNote(quotes(20_000))).toBeNull();
+  });
+
+  it("a_note_with_very_many_parts_falls_back_to_the_source", () => {
+    expect(parseNote("- a\n".repeat(7000))).toBeNull();
+  });
+
+  const MOST = 1024 * 1024;
+  it.each([
+    ["emphasis that never ends", "*_".repeat(MOST / 2)],
+    ["quotes in quotes", "> ".repeat(MOST / 2)],
+    ["lists in lists", "- ".repeat(MOST / 2) + "a"],
+    ["a few lists in lists", "- ".repeat(5000) + "a"],
+    ["numbers in numbers", "1. ".repeat(5000) + "a"],
+    ["brackets", "[".repeat(MOST)],
+    ["very many items", "- [ ] a\n".repeat(MOST / 8)],
+  ])("a_hopeless_note_is_not_parsed: %s", (_name, source) => {
+    fromMarkdown.mockClear();
+    expect(parseNote(source)).toBeNull();
+    expect(fromMarkdown).not.toHaveBeenCalled();
+  });
+
+  it("a_long_line_of_dashes_is_still_a_line", () => {
+    expect(all(show(`Trip\n\n${"-".repeat(200)}\n\n${"* ".repeat(60)}`), "hr")).toHaveLength(2);
+  });
+
+  it("a_long_note_is_drawn_in_slices", async () => {
+    const rows = "| a |\n| - |\n" + "| b |\n".repeat(450);
+    const el = show("- [ ] Tent\n".repeat(500) + "\n" + rows);
+    const most = { li: 0, tr: 0 };
+    new MutationObserver((changes) => {
+      // One call for each task: what the page draws without a pause.
+      const added = changes.flatMap(({ addedNodes }) => [...addedNodes]);
+      for (const tag of ["li", "tr"] as const)
+        most[tag] = Math.max(most[tag], added.filter(({ nodeName }) => nodeName.toLowerCase() === tag).length);
+    }).observe(el, { childList: true, subtree: true });
+    expect(el.querySelectorAll("li").length).toBe(200);
+    await waitFor(() => {
+      expect([el.querySelectorAll("li").length, el.querySelectorAll("tr").length]).toEqual([500, 451]);
+    });
+    expect(most).toEqual({ li: 200, tr: 200 });
+  });
+
+  it("properties_at_the_top_are_plain_text", () => {
+    const el = show("---\ntitle: Trip\ntags: [a]\n---\n# Trip\n\n---\n\nEnd");
+    expect(all(el, "pre")).toEqual(["title: Trip\ntags: [a]"]);
+    expect(all(el, "h2")).toEqual(["Trip"]);
+    expect(el.querySelectorAll("hr")).toHaveLength(1);
+    // A line across the page at the top is no list of properties.
+    expect(all(show("---\n\nText\n\n---"), "pre")).toEqual([]);
+  });
+});
+
+const NOTE = node(fileId(81), "Pancakes.md", { media_type: "text/markdown" });
+const content = `GET /api/files/v1/files/${pathId(NOTE.id)}/content?disposition=inline`;
+const cleanup: (() => unknown)[] = [];
+
+/** jsdom has no workers: this one parses in the page, or never answers. */
+let stuck = false;
+let ended = 0;
+class PageWorker extends EventTarget {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  postMessage(text: string): void {
+    if (!stuck)
+      queueMicrotask(() =>
+        this.onmessage?.(new MessageEvent("message", { data: parseNote(text) })),
+      );
+  }
+  terminate(): void {
+    ended += 1;
+  }
+}
+beforeEach(() => {
+  stuck = false;
+  ended = 0;
+  vi.stubGlobal("Worker", PageWorker);
+});
+afterEach(async () => {
+  for (const off of cleanup.splice(0)) await off();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+function open(api: Record<string, unknown>, guest = false) {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const ctx = filesContext({
+    route: `/file/${NOTE.id}`,
+    api: { ...SPACES, [nodePath(NOTE.id)]: NOTE, ...api },
+    ...(guest
+      ? {
+          session: { kind: "link" as const },
+          intent: {
+            kind: "open" as const,
+            objects: [{ id: NOTE.id, type: "files/file" }],
+          },
+        }
+      : {}),
+  });
+  const handle = mount(el, ctx);
+  cleanup.push(() => handle.unmount());
+  return { el, ctx };
+}
+const SOURCE = "# Pancakes\n\n- [ ] Milk";
+const served = { [content]: () => new Response(SOURCE) };
+const button = (el: HTMLElement, name: string) =>
+  waitFor(() => {
+    const found = [...el.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === name,
+    );
+    if (!found) throw new Error(`no ${name}`);
+    return found;
+  });
+
+describe("A note's page", () => {
+  it("a_note_opens_formatted_and_shows_its_source", async () => {
+    const { el } = open(served);
+    await waitFor(() => {
+      expect(all(el, "h2")).toEqual(["Pancakes"]);
+    });
+    expect(await axeViolations(el)).toEqual([]);
+    fireEvent.click(await button(el, "Source"));
+    await waitFor(() => {
+      expect(el.querySelector("pre")?.textContent).toBe(SOURCE);
+    });
+    fireEvent.click(await button(el, "Formatted"));
+    await waitFor(() => {
+      expect(all(el, "h2")).toEqual(["Pancakes"]);
+    });
+  });
+
+  it("a_note_that_takes_too_long_shows_its_source", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    stuck = true;
+    const { el } = open(served);
+    await vi.waitFor(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(el.querySelector("pre")?.textContent).toBe(SOURCE);
+    });
+    expect(el.textContent).toContain("too long or too complex to format");
+    expect(ended).toBe(1);
+    expect(el.textContent).not.toContain("Formatted");
+  });
+
+  it("without_access_nothing_is_shown", async () => {
+    const { el } = open({
+      [content]: () =>
+        problem(404, "urn:stube:problem:not-found", "Not found here"),
+    });
+    await waitFor(() => {
+      expect(el.textContent).toContain("Not found here");
+    });
+    expect(el.querySelector("article, pre")).toBeNull();
+  });
+
+  it("a_guest_sees_the_source", async () => {
+    const { el } = open(served, true);
+    await waitFor(() => {
+      expect(el.querySelector("pre")?.textContent).toBe(SOURCE);
+    });
+    expect(el.querySelector("h2")).toBeNull();
+    expect(el.textContent).not.toContain("Formatted");
+  });
+});

@@ -1,0 +1,127 @@
+# Design
+
+## Context
+
+Texts are written directly in about 180 Svelte components, 16 sign-in templates and the
+Flutter apps. The web module contract already carries `session.locale`; today it is the
+browser's language and only formats dates and numbers.
+
+## Decisions
+
+### D1. One setting with four values
+
+The account stores `language`: `null` (same as the device), `en`, `de` or `de-x-formal`.
+"du" or "Sie" is not a second setting, because it means nothing in English and would need
+its own screen, field and rules. With `null`, a German device gets "du".
+
+`language` is a nullable text column on `core.accounts`. The server accepts only the tags
+it knows, and answers `validation` with status 400 and the pointer `/language` for any
+other value. The column has no `CHECK`, so a new language needs no migration.
+
+### D2. Finding the language
+
+1. Signed in: the account's `language`, if it is set.
+2. Otherwise the browser's or phone's list of languages, with RFC 4647 lookup.
+3. Otherwise English.
+
+`de-AT` and `de-DE` find `de`. Only the explicit choice finds `de-x-formal`. A tag from a
+newer server that a client does not know is shortened from the end, so it gives `de` or
+the device's language and never an error.
+
+Dates and numbers use the chosen language. If the choice is "Same as this device", they
+keep the full tag of the device, so that `de-AT` and `en-GB` keep their own formats.
+
+A sign-in page has no account yet. It uses `Accept-Language` and sends
+`Vary: Accept-Language` and the matching `lang` attribute.
+
+### D3. The compiler checks the catalogue
+
+A catalogue is code in the language of its part:
+
+| Part | Catalogue | A missing text |
+| --- | --- | --- |
+| Sign-in pages (Rust) | `struct Texts` with a `const` for each language | does not compile |
+| Web shell, system apps, modules | an object for each language; German `satisfies` the type of the English one | fails `tsc` |
+| Flutter | an abstract class with one subclass for each language | fails `dart analyze` |
+
+"Sie" holds only the texts that differ from "du": struct update syntax in Rust, spread in
+TypeScript and a subclass of the German class in Dart. A text with a number or a name is a
+function, so grammar stays in the catalogue; plurals use `Intl.PluralRules` where a plain
+condition is not enough.
+
+*Rejected:* message files with a generator (ARB and `gen-l10n`, or a web library). They
+need a separate check for missing texts, one format would not cover all three parts, and
+"Sie" would need a made-up country code in Flutter. They pay off with outside translators,
+which is a non-goal. *Also rejected:* one catalogue on the server for every client. The
+apps must work offline, and a module could not bring its own.
+
+### D4. Web
+
+The shell reads the account's language while it starts and passes it on as
+`session.locale`. A module reads that field, as it does for dates, and picks its catalogue.
+The contract does not change. German catalogues load on demand, so the first load does not
+grow for others. A change in Settings asks the open windows, as signing out does, and
+reloads the page. The share page for guests uses the browser's language.
+
+`@stube/eslint-plugin` gets the rule `no-literal-text`, turned on for each package once it
+is translated, so new English texts cannot slip in there.
+
+### D5. Apps
+
+`stube_ui`, `stube_photos` and each app have their own catalogue. The apps add
+`GlobalMaterialLocalizations.delegates` from `material_ui` for the texts of Material
+itself, with `de` as the locale for both forms.
+
+The app keeps the last known choice with the account's other local data, so it starts in
+the right language offline. After signing out it follows the device again. Hub passes the
+choice to the web pages it shows as `session.locale`.
+
+iOS and Android show their own permission questions in the phone's language, whatever the
+choice in Stube is. The apps bring the reasons in German and English.
+
+### D6. Names of modules
+
+`NavEntry` gets an optional map from language tag to name. The module list and the UI
+manifest publish it, and the client picks with the lookup from D2. A module without the
+map shows its one name everywhere. It is plain data and maps to a WIT record with a list
+of pairs. The order of the dock stays as the server sends it.
+
+The `notes-app` change also extends this type. Whoever merges second adapts.
+
+### D7. Errors
+
+RFC 9457 allows a translated `title`, but the server sends English: a client knows the
+language of its own screen, and logs and assistants need one stable text. A translated
+screen has texts for the problem types it can meet, and a general one for the others that
+also shows the server's text.
+
+## One language on a page
+
+A page or screen is in one language throughout. One that is translated only in part stays
+in English and says so in `lang`. **Continue as** is an example: with administration rights
+or tools to approve it stays in English until those texts are translated too.
+
+## Data
+
+- **Schema:** `core`, table `accounts`, column `language`. No new table, no events.
+- **Rollback:** an older server ignores the column. Dropping it loses only the choice.
+- **Portability:** the account's data export contains `language`. Nothing else is stored.
+
+## How the German reads
+
+The first translated group adds a short word list to the `stube-ui` skill, such as
+"Haushalt", "Einladung" and "Wiederherstellungscode", so that every place uses the same
+words. It settles the wording; a correction from a reader changes the list first.
+
+## Risks
+
+- **Mixed languages while the work goes on.** Settings says "Some apps are still in
+  English." until the last group removes the sentence.
+- **German texts are longer.** Each group looks at its screens at 390 px and with large
+  text.
+- **Others change the same screens now.** Groups 6 to 8 wait for the open changes in the
+  module they translate.
+
+## Spec amendments
+
+- `client-architecture/proposal.md`: the line on translations points to this change.

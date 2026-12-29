@@ -22,7 +22,9 @@ Non-goals are in the proposal.
 ### 1. A collection decides who can read. An item has no access rule of its own
 
 A collection is a calendar here and an address book in Contacts. Each household has
-one shared collection, and each member has one private collection.
+one shared collection, and each member has one private collection. These are the default
+ones. Calendars that a member adds have a type of their own, see decision 1 of
+[`several-calendars`](../several-calendars/design.md).
 
 ```rust
 AuthzTypeDef::new("calendar")
@@ -39,7 +41,9 @@ has no path to a private calendar, and nobody can share one by accident.
 
 Each request opens a collection first, through one function that checks `view` or
 `edit`, and then reads items `WHERE calendar_id = …`. Every surface uses that
-function: REST, MCP, CalDAV, import and export. Items get no authorization tuples.
+function: REST, MCP, CalDAV, import and export. Search asks the engine for the collections
+that the caller may view, and the summary of a result opens the collection through that
+function (`search-everywhere` D2). Items get no authorization tuples.
 Their audience is always that of their collection, so tuples for each item would only
 be a second copy that can go wrong.
 
@@ -82,14 +86,16 @@ deleted after 30 days.
 - Limits and their `507` count one collection.
 - `GET /calendars` lists only what the caller can read and reports no other number.
 - Calendar emits no CloudEvents and writes no activity, notification or search
-  document. A test asserts that a private write leaves none. A later search source
-  must take its audience from the collection.
+  document. A test asserts that a private write leaves none. A search source takes
+  its audience from the collection, as the one of Contacts does (`search-everywhere` D1).
 - Logs carry IDs, sizes and counts, never titles, places, notes or file contents.
 - The authorization audit, which household owners and admins can read, shows that a
   private calendar was created for a member. It is created for everyone at once or on
   joining (decision 2), so neither the row nor its time says whether that person uses
   Calendar. Opening Calendar, saving and reading add no row. Leaving and returning
   add rows only at the moment the membership changes, which the household sees anyway.
+  This holds for the default calendars. A calendar that a person adds does leave rows, see
+  decision 8 of [`several-calendars`](../several-calendars/design.md).
 
 An app password, a session or an assistant with `calendar:read` acts for its account
 and so reads that account's private calendar, as `files:read` does for a Home
@@ -116,8 +122,10 @@ others will no longer see it. Copies on their phones go away at the next refresh
 The MCP tool uses `always_confirm`, since an assistant must not publish a private
 event on a standing approval. `calendar_import_events` uses it too, on every call: the
 host does not inspect arguments, and an import into the shared calendar can include
-events marked private. The prompt shows the target calendar and whether private
-events are included. A UID that the target already holds is a `409`.
+events marked private. The prompt shows the target calendar, whether private
+events are included and whether different ones are replaced. It takes these from the
+arguments, so they are there when the preview for the numbers fails, and before the numbers,
+because the host cuts a long text. A UID that the target already holds is a `409`.
 
 A move needs `calendar:read` too, because a `409` says what the other calendar holds. The
 answer names the new ID, the new ETag and the calendar, and no content. A repeated request
@@ -134,6 +142,8 @@ On the web and in Hub, a new event has its calendar as a choice beside **Save**,
 event that is there has **Move to …** in its place, for the whole event only and after other
 changes are saved. The month shows both calendars. What a person hides is not kept, and
 saving or moving an event shows both again, so that no one loses sight of what they just made.
+Group 6 of [`several-calendars`](../several-calendars/design.md) replaces this:
+what is hidden is kept, and only the calendar that was saved to is shown again.
 
 ### 5. Leaving, guests and deletion
 
@@ -161,6 +171,9 @@ calendar with another ID. The job also makes calendars that are missing and corr
 `left_at` when an event never came. It does not run while Calendar is off, so a calendar can
 then stay longer than 30 days, still readable by nobody. Handlers and job look at who
 belongs to the household now, so a late or repeated event is harmless.
+
+Added calendars follow decisions 6 and 7 of [`several-calendars`](../several-calendars/design.md):
+others keep a shared one, and one that only its owner sees is kept for the same 30 days.
 
 Household owners do not receive the collection. This differs from Files, where the
 Home goes to the owners, and is deliberate: here the promise is that only the owner
@@ -260,7 +273,7 @@ are a test that a replacement must pass. `chrono` leaves `stube-ical`.
   `incomplete: true` with the days found, and
   the screen says so. An event is never missing in silence.
 - 20,000 events for each calendar. One import file has at most 32 MiB and 50,000
-  components.
+  events, tasks and other entries. The parts of a time zone or of an event do not count.
 
 `first_start` and `last_end` on each row let the database leave out events outside
 the range. `last_end` is null for a series without an end, and for one whose end cannot be
@@ -331,9 +344,25 @@ in the file, with the time zones they use. Line ends become CRLF. An event witho
 UID gets one derived from its bytes, so importing the file again does not duplicate
 it. A `METHOD` line is dropped. An import is one transaction: all or nothing.
 
+The order of work is: check the calendar, take one of two places for reading files, read
+the file, parse it off the request threads, then lock the calendar, compare and store.
+Someone who may not use the calendar gets their 404 before a byte is read. Access is asked
+again for the account once the file is there, because the role in the request is from its start. Without a free
+place the answer is 429 with `Retry-After`; there is no queue. A file has two minutes to
+arrive, and a silence of 15 seconds ends the request.
+
+The route ignores an `Idempotency-Key`. With one, the gateway would hold the whole file
+before the calendar is checked. A repeat is safe without it: an event is known by its UID
+and a digest of its text, compared under the lock that also guards the writing. So a
+repeated or simultaneous import adds nothing twice, and a repeated replacement writes no
+new revision. Its report says that the events are already there. The digest ignores
+`DTSTAMP`, folding and `PRODID`, which some programs change with every export.
+
 The report counts events that are new, already there and identical, and already there
 but different, and lists what is left out with the line, the title and a reason:
-tasks and journals, unreadable events, too large, over the limit. Different ones are
+tasks and journals, unreadable events, too large, a second event with the same UID, and
+other entries. It names the first 200 for each reason and counts all. Too many events for
+the calendar answer 507 with the numbers, also in the preview. Different ones are
 kept as they are in Stube unless the person chooses to replace them. When the target
 is the shared calendar, events marked private or confidential are left out unless the
 person includes them.
@@ -346,13 +375,23 @@ it answers `413` and names the web.
 - `GET /calendars/{id}/export` returns one `.ics` file with every event, which other
   calendar programs import. Identical time zones appear once. Two different
   definitions under one name that is not an IANA name are kept apart by renaming the
-  second.
+  second. An IANA zone gets one new definition that holds since the first year in which
+  an event uses it: the stored ones can begin later than another event, and a program
+  that reads only the file would show that event at the wrong time.
+- The file is read in steps of 500 events or 8 MiB, each with its own access check, so a
+  slow download holds no database connection. An event that is there the whole time is in
+  the file. One that is added, changed or moved meanwhile can be missing or be the older
+  version. When a step fails, the download ends without the last line, and an import of
+  it answers that the end is missing.
+- The route has no tool: a file with every event does not fit in an answer, and an
+  assistant reads the same events with the list and get tools (`ParityExemption`).
 - The account export contains the caller's private calendar as stored, one file for
   each event under `calendar/private/`. Someone who left since they asked gets nothing.
 - The household export contains only the shared calendar, as today, and a fixed note
   in `calendar/private.txt` that private calendars are left out and each member exports
   their own. The note
-  does not say whether any exist.
+  does not say whether any exist. For added calendars see decision 10 of
+  [`several-calendars`](../several-calendars/design.md).
 
 In Hub the file is saved with the system dialog. The page passes the calendar's
 global ID to `ctx.objects.save`, and Hub fetches the file. This needs an
@@ -427,6 +466,7 @@ what was added since the backup first.
 | `urn:stube:problem:calendar:changed-days` | 409 | The change would lose changed or left-out days |
 | `urn:stube:problem:precondition-failed` | 412 | Someone saved a newer version |
 | `urn:stube:problem:payload-too-large` | 413 | Event or import file above its limit |
+| `urn:stube:problem:rate-limited` | 429 | Two other files are being read |
 | `urn:stube:problem:insufficient-storage` | 507 | The calendar holds 20,000 events |
 
 CalDAV answers with its own status codes and XML preconditions.

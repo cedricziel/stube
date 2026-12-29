@@ -326,9 +326,14 @@ pub fn failure(problem: &Problem) -> CallToolResult {
 }
 
 /// Whether the client can act on a problem, so the call ends as a tool error that carries
-/// it (design D7). `not-ready` is a server status, but it says to try again.
+/// it (design D7). `not-ready` and `insufficient-storage` are server statuses, but they say
+/// to try again and to make room.
 pub(crate) fn is_tool_problem(problem: &Problem) -> bool {
-    !problem.status().is_server_error() || problem.type_uri() == CoreProblem::NotReady.type_uri()
+    let known = [CoreProblem::NotReady, CoreProblem::InsufficientStorage];
+    !problem.status().is_server_error()
+        || known
+            .iter()
+            .any(|known| problem.type_uri() == known.type_uri())
 }
 
 /// The JSON-RPC error a pipeline failure becomes, if it is the server's and not the
@@ -682,16 +687,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_busy_server_is_a_tool_error_and_a_fault_is_not() {
+    async fn a_busy_or_full_server_is_a_tool_error_and_a_fault_is_not() {
         let settled = |problem| settle(async { Err(PipelineError::Problem(problem)) });
 
-        let (result, verdict) = settled(Problem::core(CoreProblem::NotReady)).await;
-        let Ok(CallToolResponse::Complete(result)) = result else {
-            panic!("not a tool result: {result:?}");
-        };
-        assert_eq!(result.is_error, Some(true));
-        assert_eq!(problem_meta(&result)["type"], "urn:stube:problem:not-ready");
-        assert_eq!(verdict.unwrap().outcome, crate::audit::Outcome::ToolError);
+        for (problem, name) in [
+            (CoreProblem::NotReady, "not-ready"),
+            (CoreProblem::InsufficientStorage, "insufficient-storage"),
+        ] {
+            let (result, verdict) = settled(Problem::core(problem)).await;
+            let Ok(CallToolResponse::Complete(result)) = result else {
+                panic!("not a tool result: {result:?}");
+            };
+            assert_eq!(result.is_error, Some(true));
+            let type_uri = format!("urn:stube:problem:{name}");
+            assert_eq!(problem_meta(&result)["type"], type_uri);
+            assert_eq!(verdict.unwrap().outcome, crate::audit::Outcome::ToolError);
+        }
 
         let (result, verdict) = settled(Problem::core(CoreProblem::Internal)).await;
         assert_eq!(

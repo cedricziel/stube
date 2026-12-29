@@ -1191,10 +1191,10 @@ class _Explanation extends StatelessWidget {
         Text('Back up your photos and videos', style: text.headlineSmall),
         SizedBox(height: tokens.space4),
         Text(
-          'Stube reads your photos and videos to back them up to Stube. '
+          'Stube Photos reads your photos and videos to back them up to Stube. '
           'Your ${deviceWord()} will ask for access first. You can share only '
           'some photos and videos instead, and then only those are backed up. '
-          'Stube never changes or deletes them.',
+          'Stube Photos never changes or deletes them.',
         ),
         if (defaultTargetPlatform == TargetPlatform.android) ...<Widget>[
           SizedBox(height: tokens.space2),

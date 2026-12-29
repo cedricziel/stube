@@ -1,15 +1,18 @@
 //! A shared calendar in each participating household, and a private one for each member.
+mod added;
 mod api;
 mod calendars;
 mod dav;
 mod edit;
 mod export;
 mod fields;
+mod import;
 mod index;
 mod occurrences;
+mod save;
 mod target;
 mod transfer;
-use calendars::{COLLECTIONS, Place};
+use calendars::{ADDED, COLLECTIONS, CalendarKind, Place};
 use std::sync::{Arc, OnceLock};
 use stube_ical::{Resource, Span};
 use stube_sdk::{
@@ -23,7 +26,7 @@ mod tests;
 
 /// The household Calendar module.
 #[derive(Debug, Default)]
-pub struct Calendar(Arc<OnceLock<ModuleCtx>>);
+pub struct Calendar(Arc<OnceLock<ModuleCtx>>, import::Slots);
 
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
@@ -54,7 +57,13 @@ impl Module for Calendar {
         for r in api::routes() {
             c.add(r);
         }
+        c.add(import::route(&self.1));
+        c.add(save::route());
+        for resolver in save::Resolver::ALL {
+            c.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver));
+        }
         c.add(COLLECTIONS.authz_type());
+        c.add(ADDED.authz_type());
         COLLECTIONS.contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
@@ -91,7 +100,13 @@ impl Module for Calendar {
         action: &'a str,
         args: &'a serde_json::Value,
     ) -> stube_sdk::BoxFuture<'a, Option<String>> {
-        Box::pin(async move { target::target(self.0.get()?, call.principal(), action, args).await })
+        Box::pin(async move {
+            let (ctx, principal) = (self.0.get()?, call.principal());
+            if action == "import_events" {
+                return Some(import::question(ctx, &self.1, principal, args).await);
+            }
+            target::target(ctx, principal, action, args).await
+        })
     }
     fn migrations(&self) -> &'static [Migration] {
         &[
@@ -120,18 +135,25 @@ impl Module for Calendar {
                 name: "left_calendars",
                 sql: include_str!("../migrations/0005_left_calendars.sql"),
             },
+            Migration {
+                version: 6,
+                name: "added_calendars",
+                sql: include_str!("../migrations/0006_added_calendars.sql"),
+            },
         ]
     }
 }
 
 /// A request transaction with household membership and token scopes checked, and the
-/// calendars that the caller may use. Every query names one of them or both.
+/// calendars that the caller may use. Every query names one of them, or all of them.
 #[derive(Debug)]
 pub struct Store {
     tx: HouseholdTx,
     /// Missing for a guest.
     shared: Option<Place>,
     private: Option<Place>,
+    /// Those that a person added, the oldest first.
+    added: Vec<added::Row>,
     read: bool,
     write: bool,
 }
@@ -189,10 +211,13 @@ impl Store {
         if opened.shared.is_none() && opened.private.is_none() {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
+        let added = ADDED.open(ctx, &mut tx, p, permission).await?;
+        let place = |kind| move |id| Place::new(id, kind);
         Ok(Self {
             tx,
-            shared: opened.shared.map(Place::shared),
-            private: opened.private.map(Place::private),
+            shared: opened.shared.map(place(CalendarKind::Shared)),
+            private: opened.private.map(place(CalendarKind::Private)),
+            added,
             read,
             write,
         })
@@ -230,15 +255,16 @@ impl Store {
     /// The same for work that shows none of it to the caller. Somebody else's event is
     /// missing here.
     async fn stored(&mut self, id: Uuid) -> Result<Option<Event>, Problem> {
+        let (ids, shared) = self.columns();
         sqlx::query_as(
             "SELECT calendar_id,etag,payload FROM events
              WHERE household_id=$1 AND id=$2
-               AND (calendar_id=$3 OR ($4 AND calendar_id IS NULL))",
+               AND (calendar_id = ANY($3) OR ($4 AND calendar_id IS NULL))",
         )
         .bind(self.tx.household().uuid())
         .bind(id)
-        .bind(self.private.and_then(Place::column))
-        .bind(self.shared.is_some())
+        .bind(ids)
+        .bind(shared)
         .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)
@@ -248,11 +274,6 @@ impl Store {
     fn shared(&self) -> Result<Place, Problem> {
         self.shared
             .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
-    }
-
-    /// The calendar that a row names.
-    fn place(&self, calendar: Option<Uuid>) -> Result<Place, Problem> {
-        calendar.map_or_else(|| self.shared(), |id| Ok(Place::private(id)))
     }
 
     /// Create once or replace exactly the revision seen by the client.
@@ -306,14 +327,9 @@ impl Store {
             .execute(self.tx.conn())
             .await
         } else {
-            // Keep the entire collection enumerable by a newly connected phone.
-            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-                .bind(format!("calendar:events:{household}:{}", place.id()))
-                .execute(self.tx.conn())
-                .await
-                .map_err(database_error)?;
+            self.lock(place).await?;
             let full: bool = sqlx::query_scalar(
-                "SELECT count(*) >= 2000 AND NOT ($5 AND bool_or(id=$2 OR href=$3 OR uid=$4))
+                "SELECT count(*) >= $7 AND NOT ($5 AND bool_or(id=$2 OR href=$3 OR uid=$4))
                  FROM events WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $6",
             )
             .bind(household)
@@ -323,6 +339,7 @@ impl Store {
             // Without this, a full calendar would tell anyone which events it has.
             .bind(self.read)
             .bind(place.column())
+            .bind(import::MAX_EVENTS)
             .fetch_one(self.tx.conn())
             .await
             .map_err(database_error)?;
@@ -354,6 +371,18 @@ impl Store {
             self.collision(place, id, href, event.uid(), expected)
                 .await?,
         ))
+    }
+
+    /// Lets one request at a time add events to a calendar, so that it stays within what a
+    /// newly connected phone can list.
+    async fn lock(&mut self, place: Place) -> Result<(), Problem> {
+        let household = self.tx.household().uuid();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("calendar:events:{household}:{}", place.id()))
+            .execute(self.tx.conn())
+            .await
+            .map_err(database_error)?;
+        Ok(())
     }
 
     /// Why a write found no room. An ID that somebody else's calendar has taken gets the

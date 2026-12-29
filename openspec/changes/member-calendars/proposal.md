@@ -90,9 +90,11 @@ Later steps, each needing its own decision:
 - Free/busy lookup and finding a time.
 - Subscribing to calendar feeds.
 - "This and all following days" as a third choice when changing a series.
-- More than one private calendar for a member, colours, and sharing a private
-  calendar with chosen people.
-- Events in household search, birthdays from Contacts, week and day views.
+- Events in household search and birthdays from Contacts.
+
+More calendars for each member, colours, sharing with chosen people and day and week
+views are the change [`several-calendars`](../several-calendars/proposal.md).
+Private itself stays private and cannot be shared.
 
 Connecting a phone from inside the app is
 [#2230](https://github.com/cedricziel/stube/issues/2230).

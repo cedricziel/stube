@@ -4,6 +4,7 @@ import plistlib
 import re
 import shutil
 import subprocess
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
@@ -22,6 +23,17 @@ SIGNING_WORKFLOW = ROOT / ".github" / "workflows" / "ios-signing.yml"
 RELEASE_PLEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release-please.yml"
 RUBY = Path("/usr/bin/ruby")
 ENTITLEMENTS_HELPER = ROOT / "clients" / "fastlane" / "signed_entitlements.rb"
+PUBLIC_BETA_HELPER = ROOT / "clients" / "fastlane" / "public_beta.rb"
+REVIEW_SECRETS = [
+    "BETA_FEEDBACK_EMAIL",
+    "REVIEW_CONTACT_FIRST_NAME",
+    "REVIEW_CONTACT_LAST_NAME",
+    "REVIEW_CONTACT_PHONE",
+    "REVIEW_CONTACT_EMAIL",
+    "REVIEW_DEMO_USERNAME",
+    "REVIEW_DEMO_PASSWORD",
+    "REVIEW_NOTES",
+]
 BAD_VERSIONS = [
     "",
     "01.2.3",
@@ -49,12 +61,12 @@ def run_blocks(workflow):
     return blocks
 
 
-def run_helper(script, stdin=""):
-    """Run a Ruby snippet with the entitlements helper loaded; return parsed JSON."""
+def run_helper(script, stdin="", helper=ENTITLEMENTS_HELPER):
+    """Run a Ruby snippet with a Fastlane helper loaded; return parsed JSON."""
     ruby = shutil.which("ruby") or str(RUBY)
     if not Path(ruby).exists():
         raise unittest.SkipTest("ruby is not installed")
-    prelude = f'require "json"; require {str(ENTITLEMENTS_HELPER)!r}; '
+    prelude = f'require "json"; require {str(helper)!r}; '
     result = subprocess.run(
         [ruby, "-e", prelude + script],
         input=stdin,
@@ -159,15 +171,112 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertIn("build_number: build_number", release_lane)
         self.assertIn("upload_to_testflight(", release_lane)
 
-    def test_testflight_upload_stays_internal(self):
+    def test_testflight_upload_stays_internal_unless_external_is_asked_for(self):
         fastfile = FASTFILE.read_text()
-        release_lane = fastfile.split("lane :testflight do", 1)[1].split(
+        ios = fastfile.split("lane :testflight do", 1)[1].split(
             "private_lane :build_signed_app", 1
         )[0]
+        mac = fastfile.split("lane :hub_beta do", 1)[1]
+        prepare = fastfile.split("def prepare_beta_distribution(", 1)[1].split("\nend\n", 1)[0]
 
-        self.assertIn("distribute_external: false", release_lane)
-        self.assertIn("submit_beta_review: false", release_lane)
-        self.assertIn("skip_waiting_for_build_processing: false", release_lane)
+        for lane in (ios, mac):
+            self.assertIn("external: options[:external]", lane)
+            self.assertLess(
+                lane.index("prepare_beta_distribution("), lane.index("upload_to_testflight(")
+            )
+            self.assertIn("**beta", lane.split("upload_to_testflight(", 1)[1])
+            self.assertIn("skip_waiting_for_build_processing: false", lane)
+        first = prepare.split("\n")[1].strip()
+        self.assertEqual("return PublicBeta::INTERNAL unless external", first)
+        self.assertLess(prepare.index("PublicBeta.missing(ENV)"), prepare.index("Spaceship"))
+        self.assertNotIn("external:true", SIGNING_WORKFLOW.read_text())
+        self.assertEqual(
+            run_helper("puts JSON.generate(PublicBeta::INTERNAL)", helper=PUBLIC_BETA_HELPER),
+            {"distribute_external": False, "submit_beta_review": False},
+        )
+
+    def test_public_beta_needs_every_review_detail(self):
+        script = "puts JSON.generate(PublicBeta.missing(JSON.parse(STDIN.read)))"
+        complete = {name: "x" for name in REVIEW_SECRETS}
+
+        def missing(env):
+            return run_helper(script, json.dumps(env), PUBLIC_BETA_HELPER)
+
+        self.assertEqual([], missing(complete))
+        self.assertEqual(REVIEW_SECRETS, missing({}))
+        for name in REVIEW_SECRETS:
+            with self.subTest(name=name):
+                self.assertEqual([name], missing({**complete, name: " \n"}))
+
+    def test_public_beta_upload_options_carry_no_review_detail(self):
+        options = run_helper(
+            'puts JSON.generate(PublicBeta.upload_options(title: "Stube Hub", version: "0.1.0"))',
+            helper=PUBLIC_BETA_HELPER,
+        )
+        self.assertEqual(["Public beta"], options["groups"])
+        self.assertTrue(options["distribute_external"])
+        self.assertTrue(options["submit_beta_review"])
+        self.assertIn("Stube Hub 0.1.0", options["changelog"])
+        # Fastlane prints its options, and the logs of this repository are public.
+        self.assertEqual(
+            {"distribute_external", "submit_beta_review", "notify_external_testers", "groups", "changelog"},
+            set(options),
+        )
+
+    def test_only_a_waiting_build_of_the_same_platform_is_replaced(self):
+        filters = {
+            platform: run_helper(
+                f'puts JSON.generate(PublicBeta.waiting_builds(version: "0.1.0", platform: {platform!r}))',
+                helper=PUBLIC_BETA_HELPER,
+            )
+            for platform in ("ios", "osx")
+        }
+        self.assertEqual("IOS", filters["ios"]["preReleaseVersion.platform"])
+        self.assertEqual("MAC_OS", filters["osx"]["preReleaseVersion.platform"])
+        for value in filters.values():
+            self.assertEqual("0.1.0", value["preReleaseVersion.version"])
+        self.assertNotIn("reject_build_waiting_for_review", FASTFILE.read_text())
+
+    def test_releases_start_as_pre_releases(self):
+        config = json.loads((ROOT / "release-please-config.json").read_text())
+        self.assertIs(True, config["packages"]["."]["prerelease"])
+
+    def test_a_release_sends_all_three_builds_to_the_public_beta(self):
+        workflow = RELEASE_PLEASE_WORKFLOW.read_text()
+        job = workflow.split("\n  testflight:\n", 1)[1].split("\n  beta-links:\n", 1)[0]
+        self.assertIn('fastlane ios testflight version:"$RELEASE_VERSION" external:true', job)
+        self.assertIn('fastlane mac hub_beta version:"$RELEASE_VERSION" external:true', job)
+        for name in REVIEW_SECRETS:
+            with self.subTest(name=name):
+                self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", job)
+        self.assertIn("contents: read", job)
+        self.assertNotIn("contents: write", job)
+
+    def test_beta_links_are_added_to_the_release_once(self):
+        workflow = RELEASE_PLEASE_WORKFLOW.read_text()
+        job = workflow.split("\n  beta-links:\n", 1)[1]
+        self.assertIn("contents: write", job)
+        script = run_blocks("jobs:\n" + job)[0]
+        links = "- [Stube Hub](https://testflight.apple.com/join/abc)"
+        gh = textwrap.dedent(
+            """
+            gh() {
+              if [[ "$2" == view ]]; then cat "$NOTES"; else cat > "$NOTES.new"; mv "$NOTES.new" "$NOTES"; fi
+            }
+            """
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            notes = Path(directory) / "notes"
+            notes.write_text("## 0.1.0\n\n* a change\n")
+            env = {
+                "PATH": "/usr/bin:/bin", "NOTES": str(notes), "TAG": "stube-v0.1.0",
+                "BETA_LINKS": links, "GH_REPO": "o/r",
+            }
+            for _ in range(2):
+                subprocess.run(["bash", "-c", gh + script], env=env, check=True, capture_output=True)
+            text = notes.read_text()
+        self.assertTrue(text.startswith("## 0.1.0\n\n* a change\n"))
+        self.assertEqual(1, text.count(links))
 
     def test_release_please_runs_testflight_only_for_a_new_release(self):
         workflow = (ROOT / ".github/workflows/release-please.yml").read_text()
@@ -350,8 +459,7 @@ class FastlaneConfigTest(unittest.TestCase):
 
         for block in run_blocks(workflow):
             self.assertNotIn("${{", block)
-        self.assertNotIn("distribute_external: true", FASTFILE.read_text())
-        self.assertNotIn("submit_beta_review: true", FASTFILE.read_text())
+        self.assertNotIn("external", upload)
 
         release = RELEASE_PLEASE_WORKFLOW.read_text()
         self.assertIn('fastlane ios testflight version:"$RELEASE_VERSION"', release)

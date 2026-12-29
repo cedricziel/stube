@@ -1,0 +1,153 @@
+# Spec Delta: files-notes
+
+## ADDED Requirements
+
+### Requirement: Read a note formatted
+
+Files SHALL show a signed-in member a Markdown note of up to 1 MiB formatted, on the web and in Hub, with headings, lists, checkboxes, tables, quotes, code and links, and SHALL offer its source text. Nothing in a note SHALL run, change the page around it or load from another server.
+
+#### Scenario: Read a recipe
+
+- **WHEN** a member opens `Pancakes.md` on the web or in Hub
+- **THEN** its headings, lists and checkboxes are shown as such, and **Source** shows the text as typed
+
+#### Scenario: A misleading note
+
+- **WHEN** a note holds a link with the words `https://bank.example` that leads to `evil.example`, and HTML that draws a dialog with a sign-in button
+- **THEN** the link shows `evil.example` behind its words, and the HTML is text without any button, field or dialog
+
+#### Scenario: A note that keeps the parser busy
+
+- **WHEN** a note of 1 MiB is nested without end or holds more parts than the page can draw
+- **THEN** its source is shown within seconds, and the window can be used meanwhile
+
+#### Scenario: A harmful note
+
+- **WHEN** a note holds a script, an HTML element with a handler, a `javascript:` link and a picture from the internet
+- **THEN** nothing runs, the HTML and the link are shown as text, the picture is shown as a link and no request leaves for another server
+
+#### Scenario: Denied
+
+- **WHEN** a member without access opens the address of a note
+- **THEN** the content route answers `404` `urn:stube:problem:not-found` and nothing of the note is shown
+
+#### Scenario: A guest
+
+- **WHEN** a guest opens a note through a view link
+- **THEN** the share page shows its source text as before
+
+### Requirement: Edit and share from the note
+
+A note's page SHALL offer **Edit note** to people who may edit it and **Share** to people who may share it. Saving SHALL follow the rules for saving a note in place, also for a note shared without its folder.
+
+#### Scenario: Correct a line while reading
+
+- **WHEN** a member with edit access chooses Edit note, changes a line and saves
+- **THEN** the note's page shows the new text and the earlier one is among its versions
+
+#### Scenario: Share a list with a partner
+
+- **WHEN** the owner chooses Share, picks a household member and Can edit
+- **THEN** that member finds the note under Shared with me and can edit it, and after the access is removed both reading and saving answer `404` `urn:stube:problem:not-found`
+
+#### Scenario: Two people edit a note shared on its own
+
+- **WHEN** someone else saved the note first and the member cannot see its folder
+- **THEN** the save answers `412` `urn:stube:problem:precondition-failed`, nothing is overwritten, the draft stays and Files offers a copy in the member's own Notes folder
+
+#### Scenario: View only
+
+- **WHEN** a member may only view the note
+- **THEN** the page offers no Edit note, and a save sent anyway answers `403` `urn:stube:problem:forbidden` and changes nothing
+
+### Requirement: Tick a checkbox while reading
+
+A member who may edit a note SHALL be able to tick and clear its checkboxes on its page. The save SHALL change only that sign, only for the version that was read, and never overwrite another change or create another file.
+
+#### Scenario: In the shop
+
+- **WHEN** a member taps `Milk` in a shared list
+- **THEN** only the sign in that line changes in the file, and the other member sees it ticked when the note is read again
+
+#### Scenario: Someone added a line meanwhile
+
+- **WHEN** the save answers `412` `urn:stube:problem:precondition-failed` and the line is still there exactly once
+- **THEN** Files ticks it in the newer text, and the added line stays
+
+#### Scenario: The line is gone
+
+- **WHEN** the line was removed or appears twice in the newer text
+- **THEN** nothing is written, and Files shows the newer text and says that the note changed
+
+#### Scenario: Not allowed or offline
+
+- **WHEN** the member may only view the note, lost access, or has no connection
+- **THEN** the checkbox cannot be ticked or goes back, Files says why, and the note is unchanged
+- **AND** the save answers `403` `urn:stube:problem:forbidden` for a viewer and `404` `urn:stube:problem:not-found` without access
+
+#### Scenario: A lost answer
+
+- **WHEN** a tick was saved, its answer was lost and it is sent again with the same `Idempotency-Key`
+- **THEN** no second version is made
+
+### Requirement: Leaving a note saves it
+
+Closing the editor or leaving the app SHALL save a changed note in place and create a new note that has text, under the same checks and conflict rules as saving by hand. Text that could not be saved SHALL stay as a draft.
+
+#### Scenario: Put the phone away
+
+- **WHEN** a member edits a note and closes it without choosing Save note
+- **THEN** the change is saved as one version
+
+#### Scenario: Nothing written
+
+- **WHEN** a member opens New note and closes it, or closes an unchanged note
+- **THEN** no file and no version is made
+
+#### Scenario: Refused or offline
+
+- **WHEN** the save answers `403` `urn:stube:problem:forbidden`, `404` `urn:stube:problem:not-found` or `507` `urn:stube:problem:insufficient-storage`, or does not reach the server
+- **THEN** nothing is overwritten, the draft stays while the window is open and Files says that it is not saved
+
+#### Scenario: Leaving with text that was refused
+
+- **WHEN** that save is refused or unanswered while the member goes to another page, closes the preview or closes the window
+- **THEN** the page stays and Files asks, names the reason, and the text goes only after **Leave without saving**
+
+#### Scenario: Someone else changed it
+
+- **WHEN** another person saved the note meanwhile
+- **THEN** both texts are kept as when saving by hand, and Files says so
+
+### Requirement: Write without knowing the signs
+
+The note editor SHALL offer buttons for a heading, a list, a checkbox, bold text and a link, SHALL continue a list on Enter, and SHALL show the formatted result on request. It SHALL change no text the member did not touch.
+
+#### Scenario: Make a checklist
+
+- **WHEN** a member chooses Checkbox, types `Tent`, presses Enter and types `Stove`
+- **THEN** the note holds two checkboxes, and every other line is as it was
+
+#### Scenario: Keyboard and screen reader
+
+- **WHEN** a member uses the buttons with a keyboard or a screen reader
+- **THEN** each has a name, and the cursor returns to the text
+
+### Requirement: Move notes in and out as files
+
+A folder of Markdown notes with folders and pictures SHALL keep names, order of folders, dates and bytes when it is uploaded, and again when it is downloaded.
+
+#### Scenario: Leave another service
+
+- **WHEN** a member uploads the unpacked Markdown export of another service with folders and pictures
+- **THEN** its notes are in that folder with their dates
+
+#### Scenario: Take them out
+
+- **WHEN** the member downloads that folder as a ZIP
+- **THEN** every note and picture is byte-identical to the uploaded one, and links between them work in another Markdown app
+
+#### Scenario: A folder that is not theirs
+
+- **WHEN** a member without access uploads into the folder or downloads it
+- **THEN** the answer is `404` `urn:stube:problem:not-found`, and nothing is written or handed out

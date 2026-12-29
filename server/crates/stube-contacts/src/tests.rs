@@ -13,7 +13,7 @@ use stube_sdk::{
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     principal::{Jti, Role, Scopes},
 };
-use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
+use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer, NoSearch};
 
 const CARD: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:shop\r\nFN:Café\r\nN:Shop;;;;\r\nitem1.TEL;TYPE=WORK:+15550100\r\nX-NOTE:unchanged\r\n text\r\nEND:VCARD\r\n";
 
@@ -60,6 +60,7 @@ fn context(db: &TestDb) -> ModuleCtx {
             "contacts",
         )),
     )
+    .search(Arc::new(NoSearch))
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(NoCursors))

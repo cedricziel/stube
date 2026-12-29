@@ -181,12 +181,65 @@ test.skipIf(!contactsBuilt)("moves a contact to the private book inside Hub", as
   }
 });
 
+const none = { added: 0, unchanged: 0, kept: 0, replaced: 0, left_out: 0, filled: 0, converted: 0 };
+const VCF = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:J\u00f6rg Example\r\nEND:VCARD\r\n";
+
+test.skipIf(!contactsBuilt)("imports a file inside Hub, also after a lost answer", async () => {
+  const sent: { path: string; body: string; type: string | undefined }[] = [];
+  const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path, body, headers }) => {
+    const asset = contactsAsset(path);
+    if (asset) return asset;
+    if (path.endsWith("/books")) return both;
+    if (!bare(path).endsWith("/import")) return path.startsWith(CARDS) ? { body: { items: [row], next_cursor: null } } : undefined;
+    sent.push({ path, body, type: headers["content-type"] });
+    // A proxy gives up while the server goes on.
+    if (sent.length === 2) return { status: 504, body: { title: "Too late", status: 504 }, type: "application/problem+json" };
+    const counts = { ...none, ...(sent.length === 1 ? { added: 1 } : { unchanged: 1 }) };
+    return { body: { counts, left_out: [], filled: [], different: [] } };
+  }});
+  const browser = await chromium.launch();
+  try {
+    const { page, posted, errors } = await openFilesHost(browser, backend, { width: 360, height: 740 });
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Import contacts" }).click();
+    expect(await page.getByRole("radio", { name: "Private" }).isChecked()).toBe(true);
+    // Hub's picker on Android takes only the media types of this list.
+    expect(await page.getByLabel("Contacts file").getAttribute("accept")).toContain("text/x-vcard");
+    await page.getByLabel("Contacts file").setInputFiles({ name: "all.vcf", mimeType: "text/x-vcard", buffer: Buffer.from(VCF) });
+    await page.getByText(/1 contact will be added to Private/).waitFor({ timeout: 5000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await page.getByRole("button", { name: "Add 1 contact" }).click();
+    await page.getByText(/not added twice/).waitFor({ timeout: 5000 });
+    await page.getByRole("button", { name: "Try again" }).click();
+    await page.getByText("1 contact of this file is in Private now.").waitFor({ timeout: 5000 });
+    expect(sent.map(({ path }) => path.split("/import")[1])).toEqual(["?dry_run=true", "?", "?"]);
+    expect(new Set(sent.map(({ body }) => body))).toEqual(new Set([VCF]));
+    expect(sent[0]?.type).toBe("text/vcard");
+    await page.getByRole("button", { name: "Show contacts" }).click();
+    await page.getByRole("option", { name: /Ada Example/ }).waitFor();
+    const moves = posted.filter((call) => call.method === "navigate").map((call) => [call.args["path"], call.args["replace"] ?? false]);
+    expect(moves).toEqual([["/import", false], ["/", true]]);
+    expect(errors.filter((error) => !error.includes("504"))).toEqual([]);
+  } finally {
+    await browser.close();
+    await backend.close();
+  }
+});
+
 /** Set to a folder, it renders the pictures of the guide. */
 const shots = process.env["CONTACTS_SHOTS"];
 test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async () => {
   const people = ["Ada Example", "Alma Beispiel", "Ben Muster", "Bo Sample", "Clara Probe", "David Test", "Elif Sample"];
   const items = people.map((name, at) => ({ ...row, book: at % 3 === 1 ? own : shared, href: `${String(at)}.vcf`, name, sort_name: name, phone: `+1 202 555 010${String(at)}`, company: null }));
+  const note = (line: number, name: string, reason: string) => ({ line, name, reason });
+  const report = {
+    counts: { ...none, added: 12, kept: 2, left_out: 1 },
+    left_out: [note(214, "Gus Example", "unreadable")],
+    filled: [],
+    different: [note(1, "Ada Example", "different"), note(38, "Ben Muster", "different")],
+  };
   const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path }) => contactsAsset(path)
+    ?? (bare(path).endsWith("/import") ? { body: report } : undefined)
     ?? (path.endsWith("/books") ? both : undefined)
     ?? (bare(path) === `${CARDS}/0.vcf` ? { body: { book: shared, href: "0.vcf", revision: "one", contact } } : path.startsWith(CARDS) ? { body: { items, next_cursor: null } } : undefined) });
   const browser = await chromium.launch();
@@ -198,6 +251,13 @@ test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async (
     await page.getByRole("button", { name: "New contact" }).click();
     await page.getByLabel("First name").fill("Finn");
     await page.screenshot({ path: `${shots ?? ""}/form.png` });
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.setViewportSize({ width: 900, height: 860 });
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Import contacts" }).click();
+    await page.getByLabel("Contacts file").setInputFiles({ name: "contacts.vcf", mimeType: "text/vcard", buffer: Buffer.from(VCF) });
+    await page.getByText(/12 contacts will be added/).waitFor();
+    await page.screenshot({ path: `${shots ?? ""}/import.png`, animations: "disabled" });
   } finally {
     await browser.close();
     await backend.close();

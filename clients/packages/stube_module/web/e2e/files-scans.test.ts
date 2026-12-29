@@ -9,6 +9,21 @@ const COMPACT = { width: 390, height: 844, hasTouch: true };
 const HOME = "stube:files:folder:0190aa00-0000-7000-8000-000000000001";
 const SAVE = "/api/v1/settings/files/household";
 
+const SCAN = {
+  id: "stube:files:file:0190aa00-0000-7000-8000-000000000002",
+  kind: "file",
+  name: "Brief.pdf",
+  size: 2048,
+  media_type: "application/pdf",
+  modified_at: "2026-12-01T10:00:00Z",
+  modified_by: null,
+  version: 1,
+  origin: "managed",
+  blake3: null,
+  available: true,
+  scan_text: "partial",
+};
+
 let on = true;
 const api: Api = ({ path, method }) => {
   const { pathname } = new URL(path, "http://stube.test");
@@ -21,6 +36,9 @@ const api: Api = ({ path, method }) => {
     on = !on;
     return { body: {} };
   }
+  if (/^\/api\/files\/v1\/folders\/[^/]+\/children$/.test(pathname))
+    return { body: { items: [SCAN], next_cursor: null, state: "s1" } };
+  if (pathname === "/api/v1/activity") return { body: { orderedItems: [] } };
   return pathname.startsWith("/api/") ? { body: { items: [], next_cursor: null, state: "s1" } } : undefined;
 };
 
@@ -61,6 +79,26 @@ describe("Read scans in the real Files bundle in the host page", () => {
 
     expect(await toggle.getAttribute("aria-checked")).toBe("false");
     expect(backend.requests.filter((r) => r.method === "PATCH" && r.path === SAVE)).toHaveLength(1);
+    expect(host.errors).toEqual([]);
+  });
+
+  it("files_details_say_how_a_scan_was_read_on_a_phone", async () => {
+    const host = await openFilesHost(browser, backend, COMPACT);
+    page = host.page;
+
+    // A press held long enough opens the file's actions.
+    const name = page.getByText("Brief.pdf", { exact: true });
+    await name.waitFor();
+    await name.evaluate((el) => {
+      const { x, y } = el.getBoundingClientRect();
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: x + 5, clientY: y + 5 }));
+    });
+    await page.getByRole("dialog").getByRole("button", { name: "Details" }).tap();
+    const said = page.locator("aside[aria-label=Details]").getByText("Partly read. Search finds the words of some pages");
+    await said.waitFor();
+
+    const box = (await said.boundingBox())!;
+    expect(box.x >= 0 && box.x + box.width <= COMPACT.width).toBe(true);
     expect(host.errors).toEqual([]);
   });
 });

@@ -163,7 +163,10 @@ void main() {
     ) async {
       await open(tester, LibraryAccess.notDetermined);
 
-      expect(find.textContaining('Stube reads your photos'), findsOneWidget);
+      expect(
+        find.textContaining('Stube Photos reads your photos'),
+        findsOneWidget,
+      );
       expect(fake.requests, isEmpty);
       await tester.tap(_allow);
       await tester.pump();

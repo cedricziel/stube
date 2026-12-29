@@ -1,9 +1,11 @@
 <script lang="ts">
   import { type ModuleContext, fillRoute, matchRoute } from "@stube/sdk";
+  import { ProblemView, Spinner } from "@stube/ui";
   import { untrack } from "svelte";
+  import { toProblem } from "./api.ts";
   import App from "./App.svelte";
+  import { type Leaving, followRoutes } from "./leave.ts";
   import LinkView from "./LinkView.svelte";
-  import SaveToFiles from "./SaveToFiles.svelte";
   import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -12,14 +14,22 @@
   let route = $state(untrack(() => ctx.route));
   /** The file or folder the window showed before, once it has moved. */
   let came = $state<string>();
+  let page = $state.raw<Leaving | null>();
+  const fileOf = (path: string) => matchRoute(["/file/{id}"], path)?.params["id"];
   $effect(() =>
-    ctx.onRouteChange((next) => {
-      const shown = matchRoute(["/file/{id}", "/folder/{id}"], route.path);
-      came = shown?.params["id"] ?? link;
-      route = next;
-    }),
+    followRoutes(
+      ctx,
+      () => route,
+      (next) =>
+        fileOf(next.path) === fileOf(route.path) ? true : (page?.mayLeave() ?? true),
+      (next) => {
+        const shown = matchRoute(["/file/{id}", "/folder/{id}"], route.path);
+        came = shown?.params["id"] ?? link;
+        route = next;
+      },
+    ),
   );
-  const file = $derived(matchRoute(["/file/{id}"], route.path)?.params["id"]);
+  const file = $derived(fileOf(route.path));
 
   /** A share link opens its object (client-architecture "Link mode"); it stays the root. */
   const link = untrack(() =>
@@ -38,6 +48,7 @@
   <Viewer {ctx} id={link} />
 {:else if file}
   <Viewer
+    bind:this={page}
     {ctx}
     id={file}
     back={link && from ? fillRoute("/folder/{id}", { id: from }) : undefined}
@@ -45,7 +56,13 @@
 {:else if link}
   <LinkView {ctx} root={link} id={folder ?? link} {came} />
 {:else if saving}
-  <SaveToFiles {ctx} />
+  {#await import("./SaveToFiles.svelte")}
+    <Spinner />
+  {:then { default: SaveToFiles }}
+    <SaveToFiles {ctx} />
+  {:catch error}
+    <ProblemView problem={toProblem(error)} />
+  {/await}
 {:else}
-  <App {ctx} />
+  <App bind:this={page} {ctx} />
 {/if}

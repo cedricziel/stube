@@ -108,22 +108,22 @@ About 490 lines. A person decides who sees an event, and can change their mind.
 
 About 490 lines. Unblocks the import screen; an assistant can already import small files.
 
-- [ ] 14.1 Start with `splits_an_export_into_events_with_their_zones`, `reports_what_is_left_out_and_why` and `event_without_uid_is_imported_once`.
-- [ ] 14.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_calendar_is_refused_before_reading`, `private_events_need_consent_in_shared` and `standing_approval_cannot_import`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
+- [x] 14.1 Start with `splits_an_export_into_events_with_their_zones`, `reports_what_is_left_out_and_why` and `event_without_uid_is_imported_once`.
+- [x] 14.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_calendar_is_refused_before_reading`, `private_events_need_consent_in_shared` and `standing_approval_cannot_import`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
 
 ## 15. Import with a preview
 
 About 420 lines. A person moves their calendar in without help.
 
-- [ ] 15.1 Start with "shows counts and reasons before importing", "asks what to do with different events" and "retries the same import". Allow Calendar's file choice in Hub on Android, with a test in `clients/apps/general`.
-- [ ] 15.2 Write the guide for moving a calendar in, and check it with a synthetic export of 5,000 events.
+- [x] 15.1 Start with "shows counts and reasons before importing", "asks what to do with different events" and "retries the same import". Allow Calendar's file choice in Hub on Android, with a test in `clients/apps/general`.
+- [x] 15.2 Write the guide for moving a calendar in, and check it with a synthetic export of 5,000 events.
 
 ## 16. Save a calendar as one file
 
 About 430 lines. A person can leave with everything.
 
-- [ ] 16.1 Start with `one_file_round_trips_every_event`, `two_zones_with_one_name_keep_their_times` and `foreign_calendar_cannot_be_saved`. Add the export route with its `ParityExemption` and the `ObjectResolver`.
-- [ ] 16.2 Start with "saves the calendar" on web and `saves_a_calendar_file` in `object_saver_test.dart` for Hub.
+- [x] 16.1 Start with `one_file_round_trips_every_event`, `two_zones_with_one_name_keep_their_times` and `foreign_calendar_cannot_be_saved`. Add the export route with its `ParityExemption` and the `ObjectResolver`.
+- [x] 16.2 Start with "saves the calendar" on web and `saves_a_calendar_file` in `object_saver_test.dart` for Hub.
 
 ## 17. Refresh a large calendar quickly
 

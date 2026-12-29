@@ -26,8 +26,10 @@ Decisions 1 to 5 of [`member-calendars`](../member-calendars/design.md) apply wi
   connected phones keep `/dav/contacts/household/`, its names and ETags. The private
   book appears as `/dav/contacts/private/`.
 - Unknown, foreign and moved contacts get the same 404. UIDs, names, limits and
-  counts are for each book. Contacts emits no CloudEvents and writes no activity,
-  notification or search document, and logs no names or numbers.
+  counts are for each book. Contacts emits no CloudEvents, writes no activity or
+  notification, and logs no names or numbers. It writes one search document for each
+  contact, with the book as its audience, and search leaves out other people's before it
+  ranks, counts or cuts a page (`search-everywhere` D1 and D2).
 - Private books are created for every current member except guests at once, or on
   joining, so the authorization audit does not show who uses Contacts.
 - Moving makes a new contact with a new name and ETag. The MCP tool uses
@@ -71,26 +73,42 @@ both means converting on each request, with ETags for each version. So:
 
 - CardDAV keeps advertising 3.0 only and refuses others with
   `supported-address-data`.
-- Import reads 2.1, 3.0 and 4.0. A 3.0 card keeps its content lines. Others are
-  written as 3.0 by `calcard-next`: character sets and quoted-printable are decoded,
-  photos become inline data, `tel:` addresses become numbers. Properties that 3.0 does
-  not define, such as `GENDER`, are kept as extension lines, which RFC 2426 allows.
-  A birthday without a year uses the form phones already write in 3.0. The report
-  says how many cards were converted.
+- Import reads 2.1, 3.0 and 4.0. A 3.0 card keeps its content lines. `stube-vcard` writes
+  the others as 3.0, one line at a time. Only lines that 3.0 writes in another way change:
+  quoted-printable, character sets, bare types and escapes of 2.1, `data:` photos, `tel:`
+  addresses, quoted lists of types and `PREF=1` of 4.0. Every other line keeps its content,
+  also one that Stube does not know. Properties that 3.0 does not define, such as `GENDER`,
+  stay as extension lines, which RFC 2426 allows. A second `FN` or `N`, which only 4.0
+  allows, becomes `X-ALTERNATE-FN` or `X-ALTERNATE-N`. The report says how many cards were
+  converted.
+- A birthday without a year uses the form phones already write in 3.0.
+- Where a line is folded may change in converted cards. Line ends become CRLF in all.
+- Text is never guessed. A card with an unknown character set, or whose bytes do not fit
+  the one it names, is left out and reported. Decoded text cannot start a line or a
+  property, because its line breaks are escaped.
+
+- The import route takes no `Idempotency-Key`. A repeat is safe by content: the book is
+  locked, each card is compared by its UID and lines, and a card without a UID gets the
+  same one every time. The key would make the gateway read the file before anyone checked
+  the book. The tool keeps the key, because its text arrives with the call.
+- One import holds at most 64 MiB, and the server reads two files at a time.
+- A file can take minutes to arrive. So access is asked again from the current membership
+  before anything is stored, and not from the role that the request began with.
 
 Revisit when common phones offer 4.0 over CardDAV.
 
-A trial on December 27, 2026 converted samples of both versions with these results.
-Two values needed extra handling, which group 11 covers: the `tel:` address and the
-birthday without a year.
+**Why not `calcard-next`.** The design planned to convert with it. A trial of version 4.0.0
+on December 28, 2026 lost data: `TZ:+0030` became `Z`, a line break in a 2.1 note became
+the text `\r\n`, an unknown escape lost its backslash, and the parts of a structured `X-`
+property were joined into one text. It is also a fork of seven weeks with one maintainer.
+The converter needs `encoding_rs` for character sets, which the server already contained.
 
 ### 5. Fields are a projection. A change replaces only its lines
 
 A new helper crate `stube-vcard` reads the fields from the lines that
 `stube-content-lines`, from `member-calendars`, finds. The parser moves out of the
 module. Only stored 3.0 cards are read here, and an edit needs the exact line of each
-value, which a general parser does not give. `calcard-next` joins in group 11, where
-other versions are converted.
+value, which a general parser does not give. Group 11 adds the converter of decision 4.
 
 | Field | Property |
 | --- | --- |
@@ -158,7 +176,7 @@ same request again, one transaction, a report with line, name and reason, and ex
 contacts kept unless the person chooses to replace them. A contact without a UID gets
 one derived from its bytes. A missing `FN` or `N` is filled from the other, the
 company or the email address, and reported. A file has at most 64 MiB, 10,000 cards,
-1 MiB for each card and 5,000 lines in a card. MCP takes up to 1 MiB.
+1 MiB for each card and 5,000 content lines in a card, where a folded line such as a photo is one. MCP takes up to 1 MiB.
 
 `GET /books/{id}/export` returns the stored cards in one `.vcf`. The account export
 holds the private book as `contacts/private.vcf`. The household export holds the

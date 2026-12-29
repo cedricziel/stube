@@ -8,6 +8,7 @@
     ProblemView,
     Spinner,
   } from "@stube/ui";
+  import { untrack } from "svelte";
   import {
     type FileNode,
     fileContent,
@@ -17,13 +18,19 @@
     toProblem,
   } from "./api.ts";
   import { Formats, iconOf } from "./format.ts";
+  import type { Leaving, MayLeave } from "./leave.ts";
+  import { isNote, readNote } from "./note-read.ts";
+  import type { NotePart } from "./note-tree.ts";
   import {
     NOT_FROM_LINK,
     type Preview,
+    memberPreviewOf,
     mounted,
     previewOf,
   } from "./open.ts";
+  import { pictureOf } from "./previews.ts";
   import { saveBlob, saveUrl } from "./save.ts";
+  import SourceText from "./SourceText.svelte";
 
   let {
     ctx,
@@ -58,6 +65,8 @@
         readonly body: string | null;
         /** What a link's button says where a recording is too large to play. */
         readonly offer?: string | undefined;
+        /** A note's parts; null when only its source is shown, unset for another file. */
+        readonly note?: readonly NotePart[] | null | undefined;
       };
 
   /**
@@ -77,17 +86,31 @@
     signed && mounted(node);
   let shown = $state.raw<Shown>({ kind: "loading" });
   let downloading = $state(false);
-  let mediaFailed = $state(false);
+  /** Why a recording stopped: a lost connection may pass, an unknown format does not. */
+  let mediaFailed = $state<"lost" | "unplayable" | null>(null);
   let mediaRetry = $state(0);
+  /** A note's text as typed instead of formatted. */
+  let source = $state(false);
+  let tools = $state.raw<Leaving | null>();
+  export function mayLeave(): MayLeave {
+    return tools?.mayLeave() ?? true;
+  }
+  /** Raised to read a note again that was saved from its page. */
+  let reads = $state(0);
 
   // Each file loads afresh; leaving it cancels its requests and frees its object URL.
   $effect(() => {
     const leave = new AbortController();
     const signal = AbortSignal.any([ctx.signal, leave.signal]);
     let url: string | null = null;
-    shown = { kind: "loading" };
-    mediaFailed = false;
-    mediaRetry = 0;
+    // The editor on the page keeps its draft while the note behind it is read again.
+    const again = reads > 0 && untrack(() => shown.kind === "file" && shown.node.id === id);
+    if (!again) {
+      shown = { kind: "loading" };
+      mediaFailed = null;
+      mediaRetry = 0;
+      source = false;
+    }
     void (async () => {
       const node = await getNode(ctx.api, id, signal);
       if (node.kind === "folder") {
@@ -96,7 +119,11 @@
       }
       ctx.window.setTitle(node.name);
       let preview =
-        node.available && !withheld(node) ? previewOf(node.media_type) : null;
+        !node.available || withheld(node)
+          ? null
+          : signed
+            ? previewOf(node.media_type)
+            : memberPreviewOf(node);
       // The share page allows no frames, and a browser without a PDF viewer would leave one empty.
       if (preview === "pdf" && (signed || !navigator.pdfViewerEnabled))
         preview = null;
@@ -113,6 +140,14 @@
             ? LIMIT.played
             : LIMIT.buffered;
       let offer: string | undefined;
+      if (preview === "picture") {
+        shown = { kind: "file", node, preview, body: null };
+        const picture = await pictureOf(ctx.api, node, signal);
+        if (signal.aborted) return null;
+        if (!picture) return { kind: "file", node, preview: null, body: null } as const;
+        url = URL.createObjectURL(picture);
+        return { kind: "file", node, preview, body: url } as const;
+      }
       if (!streamed && (node.size ?? 0) > limit) {
         if (signed && played(preview))
           offer =
@@ -133,13 +168,12 @@
             : fileContentUrl(ctx.api, id, true),
         } as const;
       const response = await fileContent(ctx.api, id, true, signal);
-      if (preview === "text")
-        return {
-          kind: "file",
-          node,
-          preview,
-          body: await response.text(),
-        } as const;
+      if (preview === "text") {
+        const text = await response.text();
+        // A guest reads a note as typed.
+        const note = !signed && isNote(node) ? await readNote(text, signal) : undefined;
+        return { kind: "file", node, preview, body: text, note } as const;
+      }
       let blob = await response.blob();
       if (signal.aborted) return null;
       // What is framed is typed here, never by the file or the server.
@@ -152,8 +186,9 @@
         if (next && !signal.aborted) shown = next;
       },
       (error: unknown) => {
-        if (!signal.aborted)
-          shown = { kind: "failed", problem: toProblem(error) };
+        if (signal.aborted) return;
+        if (again) console.error(error);
+        else shown = { kind: "failed", problem: toProblem(error) };
       },
     );
     return () => {
@@ -164,6 +199,28 @@
 
   const played = (preview: Preview | null): boolean =>
     preview === "audio" || preview === "video";
+
+  /**
+   * A browser reports a format it cannot decode and a server it cannot reach with the same code, so
+   * one byte is asked for to tell them apart. A guest keeps the one message.
+   */
+  async function mediaStopped(media: HTMLMediaElement): Promise<void> {
+    const at = shown;
+    const code = media.error?.code;
+    let lost = signed || (code !== 3 && code !== 4);
+    if (!lost && code === 4)
+      try {
+        const response = await ctx.api.fetch(fileContentPath(id, true), {
+          headers: { range: "bytes=0-0" },
+          signal: ctx.signal,
+        });
+        lost = !response.ok;
+        await response.body?.cancel();
+      } catch {
+        lost = true;
+      }
+    if (shown === at) mediaFailed = lost ? "lost" : "unplayable";
+  }
 
   /** A page whose policy allows no frames refuses the PDF's: offer the download instead. */
   function onrefused(event: SecurityPolicyViolationEvent): void {
@@ -246,13 +303,32 @@
     {/if}
     <ProblemView problem={shown.problem} />
   {:else}
-    {@const { node, preview, body, offer } = shown}
+    {@const { node, preview, body, offer, note } = shown}
     {@const url = preview === "text" ? null : body}
-    <header class="bar">
+    <header class="bar" class:many={!signed && preview === "text" && isNote(node)}>
       {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
       <span class="size">{formats.size(node.size)}</span>
+      {#if note}
+        <Button
+          variant="quiet"
+          onclick={() => {
+            source = !source;
+          }}
+        >
+          {source ? "Formatted" : "Source"}
+        </Button>
+      {/if}
+      {#if !signed && preview === "text" && isNote(node)}
+        {#key node.id}
+          {#await import("./NoteTools.svelte") then { default: NoteTools }}
+            <NoteTools bind:this={tools} {ctx} {node} {formats} onsaved={() => { reads += 1; }} />
+          {:catch}
+            <!-- Reading works without them. -->
+          {/await}
+        {/key}
+      {/if}
       {#if !withheld(node) && !offer}
         <Button
           class="download"
@@ -268,19 +344,41 @@
       {#if mediaFailed && played(preview)}
         <div class="center" role="alert">
           <div>
-            <p>This preview could not be loaded. Try again or download the file.</p>
-            <Button
-              class="retry-preview"
-              onclick={() => {
-                mediaFailed = false;
-                mediaRetry += 1;
-              }}>Retry preview</Button
-            >
+            {#if mediaFailed === "unplayable"}
+              <p>This browser can't play this file. Download it to open it.</p>
+            {:else}
+              <p>This preview could not be loaded. Try again or download the file.</p>
+              <Button
+                class="retry-preview"
+                onclick={() => {
+                  mediaFailed = null;
+                  mediaRetry += 1;
+                }}>Retry preview</Button
+              >
+            {/if}
           </div>
         </div>
+      {:else if note && !source}
+        {#await import("./NoteView.svelte")}
+          <Spinner />
+        {:then { default: NoteView }}
+          <NoteView tree={note} />
+        {:catch}
+          <SourceText text={body ?? ""} />
+        {/await}
       {:else if preview === "text"}
-        <pre>{body}</pre>
-      {:else if url && preview === "image"}
+        <div class="text">
+          {#if note === null}
+            <p class="plain">This note is too long or too complex to format. This is its text as typed.</p>
+          {/if}
+          <SourceText text={body ?? ""} />
+        </div>
+      {:else if preview === "picture" && !url}
+        <div class="center waiting">
+          <Spinner />
+          <p role="status">Preparing the picture…</p>
+        </div>
+      {:else if url && (preview === "image" || preview === "picture")}
         <img src={url} alt={node.name} />
       {:else if url && preview === "audio"}
         {#key mediaRetry}
@@ -288,9 +386,7 @@
             src={url}
             controls
             preload="metadata"
-            onerror={() => {
-              mediaFailed = true;
-            }}
+            onerror={(event) => void mediaStopped(event.currentTarget as HTMLMediaElement)}
           ></audio>
         {/key}
       {:else if url && preview === "video"}
@@ -301,9 +397,7 @@
             controls
             playsinline
             preload="metadata"
-            onerror={() => {
-              mediaFailed = true;
-            }}
+            onerror={(event) => void mediaStopped(event.currentTarget as HTMLMediaElement)}
           ></video>
         {/key}
       {:else if url && preview === "pdf"}
@@ -346,6 +440,7 @@
     block-size: 100%;
     background: var(--surface);
     color: var(--ink);
+    container: viewer / inline-size;
   }
   .bar {
     display: flex;
@@ -365,6 +460,19 @@
   .size {
     color: var(--ink-muted);
   }
+  @container viewer (inline-size < 560px) {
+    /* The name keeps its line, and the buttons get one of their own. */
+    .many {
+      flex-wrap: wrap;
+      column-gap: var(--space-1);
+    }
+    .many > :global(.button) {
+      padding-inline: var(--space-2);
+    }
+    .many .name {
+      flex-basis: 50%;
+    }
+  }
   .body {
     flex: 1;
     min-block-size: 0;
@@ -374,12 +482,13 @@
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
   }
-  pre {
+  .text {
     place-self: stretch;
+  }
+  .plain {
     margin: 0;
-    padding: var(--space-3);
-    white-space: pre-wrap;
-    font: var(--type-code);
+    padding: var(--space-3) var(--space-3) 0;
+    color: var(--ink-muted);
   }
   img,
   video {
@@ -398,5 +507,8 @@
     place-items: center;
     padding: var(--space-4);
     color: var(--ink-muted);
+  }
+  .waiting {
+    align-content: center;
   }
 </style>

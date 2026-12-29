@@ -29,7 +29,7 @@ Requires: stube-brand-surfaces group 2 ("Photos Android identity (scope `app-pho
 
 Requires: stube-brand-surfaces group 3 ("General native identity (scopes `ui`, `app-photos`)").
 
-- [ ] 4.1 Add failing shell entry-point coverage in `web/shell/test/brand-assets.test.ts::entry_document_has_favicon_touch_and_png_fallback`, then emit favicon, touch icon, PNG fallback, and source SVG from the canonical mark.
+- [x] 4.1 Add failing shell entry-point coverage in `web/shell/test/brand-assets.test.ts::entry_document_has_favicon_touch_and_png_fallback`, then emit favicon, touch icon, PNG fallback, and source SVG from the canonical mark.
 - [ ] 4.2 Add failing manifest coverage in `web/shell/test/pwa.test.ts::manifest_provides_any_and_maskable_brand_icons`, then provide both purposes with token-derived colors and verify generated URLs resolve.
 - [ ] 4.3 Add startup identity tests in `web/shell/test/brand-startup.test.ts::first_frame_uses_stube_identity_in_day_and_evening`, then add canonical shell identity entry points and verify Day and Evening first-frame presentation.
 - [ ] 4.4 Run this group’s focused asset checks, `openspec validate stube-brand-surfaces --strict`, and whitespace checks before its PR is complete.

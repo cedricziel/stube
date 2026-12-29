@@ -1881,14 +1881,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       builder: (dialog) => AlertDialog(
         scrollable: true,
         title: const Text('Remove unfinished imports?'),
-        content: const Text(
-          'Photos cannot tell whether what was shared to this account was '
+        content: Text(
+          'Stube Photos cannot tell whether what was shared to this account was '
           'cleaned up when it was signed out, so it keeps those copies and adds '
           'nothing new. Removing them deletes the unfinished import copies '
-          'Photos holds on this phone for this account. Shared items that were '
-          'not added yet are lost and would need sharing again. Your originals '
-          'on the phone are not touched, and photos already in your Stube '
-          'library stay.',
+          'Stube Photos holds on this ${deviceWord()} for this account. Shared '
+          'items that were not added yet are lost and would need sharing again. '
+          'Your originals on the ${deviceWord()} are not touched, and photos '
+          'already in your Stube library stay.',
         ),
         actions: [
           TextButton(
@@ -2434,11 +2434,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       final notice =
           signOutNotice ??
           switch (recovery.status) {
-            SignOutRecoveryStatus.completed => 'Signed out on this phone. Choose an account to open or sign in again.',
-            SignOutRecoveryStatus.revocationUnconfirmed => 'Signed out on this phone, but the server could not confirm revocation. Choose an account or sign in again.',
-            SignOutRecoveryStatus.revokedSecret => 'The server ended this session, but its saved sign-out token could not be removed. Choose an account or sign in again.',
-            SignOutRecoveryStatus.record => 'The session ended, but Photos could not finish removing its account record. Choose an account or sign in again.',
-            SignOutRecoveryStatus.cache => 'The session ended, but Photos could not finish clearing its cached media. Choose an account or sign in again.',
+            SignOutRecoveryStatus.completed =>
+              'Signed out on this ${deviceWord()}. Choose an account to open or sign in again.',
+            SignOutRecoveryStatus.revocationUnconfirmed =>
+              'Signed out on this ${deviceWord()}, but Stube couldn’t confirm that the session has ended. Choose an account or sign in again.',
+            SignOutRecoveryStatus.revokedSecret =>
+              'Stube ended this session, but part of the saved sign-in couldn’t be removed from this ${deviceWord()}. Choose an account or sign in again.',
+            SignOutRecoveryStatus.record =>
+              'The session ended, but Stube Photos couldn’t finish removing the account from this ${deviceWord()}. Choose an account or sign in again.',
+            SignOutRecoveryStatus.cache => 'The session ended, but Stube Photos couldn’t finish removing the copies kept for viewing. Choose an account or sign in again.',
             SignOutRecoveryStatus.pending ||
             SignOutRecoveryStatus.interrupted => 'Sign-out may not have finished. Choose an account to open or sign in again.',
             SignOutRecoveryStatus.secret => 'The account may still be signed in. Choose it to retry sign-out or choose another account.',
@@ -4027,7 +4031,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         saved?.resume();
         if (serverConfirmedRevocation) {
           recoveryStatus = SignOutRecoveryStatus.revokedSecret;
-          recoveryNotice = 'The server ended this session, but Photos could not verify or remove its saved sign-out token. Choose an account or sign in again.';
+          recoveryNotice =
+              'Stube ended this session, but Stube Photos couldn’t check or remove part of the saved sign-in on this ${deviceWord()}. Choose an account or sign in again.';
         } else {
           final markerRestored = await rollbackAttempt();
           if (markerRestored && wasAuthenticatedThisRun) {
@@ -4048,7 +4053,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         if (leftover == SignOutLeftover.secret) {
           if (serverConfirmedRevocation) {
             recoveryStatus = SignOutRecoveryStatus.revokedSecret;
-            recoveryNotice = 'The server ended this session, but Photos could not remove its saved sign-out token. Choose an account or sign in again.';
+            recoveryNotice =
+                'Stube ended this session, but part of the saved sign-in couldn’t be removed from this ${deviceWord()}. Choose an account or sign in again.';
           } else {
             saved?.resume();
             final markerRestored = await rollbackAttempt();
@@ -4072,9 +4078,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             SignOutLeftover.secret => SignOutRecoveryStatus.secret,
           };
           recoveryNotice = switch (leftover) {
-            SignOutLeftover.revokedSecret => 'The server ended this session, but Photos could not remove its saved sign-out token. Choose an account or sign in again.',
-            SignOutLeftover.record => 'The session ended, but Photos could not finish removing its account record. Choose an account or sign in again.',
-            SignOutLeftover.cache => 'The session ended, but Photos could not finish clearing its cached media. Choose an account or sign in again.',
+            SignOutLeftover.revokedSecret =>
+              'Stube ended this session, but part of the saved sign-in couldn’t be removed from this ${deviceWord()}. Choose an account or sign in again.',
+            SignOutLeftover.record =>
+              'The session ended, but Stube Photos couldn’t finish removing the account from this ${deviceWord()}. Choose an account or sign in again.',
+            SignOutLeftover.cache => 'The session ended, but Stube Photos couldn’t finish removing the copies kept for viewing. Choose an account or sign in again.',
             SignOutLeftover.secret => '',
           };
         }
@@ -4084,8 +4092,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             ? SignOutRecoveryStatus.completed
             : SignOutRecoveryStatus.revocationUnconfirmed;
         recoveryNotice = revocationConfirmed
-            ? 'Signed out. Choose an account to open or sign in again.'
-            : 'Signed out on this phone; the server could not confirm revocation. Choose an account or sign in again.';
+            ? 'Signed out on this ${deviceWord()}. Choose an account to open or sign in again.'
+            : 'Signed out on this ${deviceWord()}, but Stube couldn’t confirm that the session has ended. Choose an account or sign in again.';
       }
       if (recoveryStatus != null) {
         var outcomeSaved = true;

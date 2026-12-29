@@ -1,5 +1,6 @@
-declare module "tesseract.js-core/tesseract-core-lstm.wasm.js" {
+declare module "tesseract.js-core/tesseract-core-lstm.js" {
   export default function Tesseract(options: {
+    wasmBinary: Uint8Array;
     print: () => void;
     printErr: () => void;
   }): Promise<{
@@ -11,6 +12,11 @@ declare module "tesseract.js-core/tesseract-core-lstm.wasm.js" {
       GetUTF8Text(): string;
     };
   }>;
+}
+
+declare module "*.wasm?url&inline" {
+  const url: string;
+  export default url;
 }
 
 declare module "*.traineddata.gz?url&inline" {

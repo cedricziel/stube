@@ -5421,6 +5421,7 @@ dependencies = [
  "stube-web-embed",
  "tokio",
  "tower",
+ "tracing",
  "utoipa",
  "uuid",
 ]
@@ -5576,6 +5577,7 @@ dependencies = [
 name = "stube-ical"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "calcard-next",
  "jiff 1.1.1",
  "stube-content-lines",
@@ -5920,8 +5922,10 @@ dependencies = [
  "sqlx",
  "stube-authz",
  "stube-db",
+ "stube-identity",
  "stube-jobs",
  "stube-sdk",
+ "stube-testkit",
  "thiserror 2.0.24",
  "time",
  "tokio",
@@ -5997,7 +6001,9 @@ name = "stube-vcard"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "encoding_rs",
  "serde",
+ "sha2 0.11.3",
  "stube-content-lines",
  "utoipa",
 ]

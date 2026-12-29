@@ -64,8 +64,11 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read
+    outputs:
+      beta_links: ${{ steps.links.outputs.links }}
     env:
       MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+      RELEASE_VERSION: ${{ needs.release-please.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,8 +115,53 @@ jobs:
           printf 'ASC_API_KEY_PATH=%s\n' "$api_file" >> "$GITHUB_ENV"
           printf 'GIT_SSH_COMMAND=ssh -i "%s" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new\n' "$key_file" >> "$GITHUB_ENV"
 
-      - name: Build and upload internal TestFlight builds
+      # Without every review detail below, the lanes send the builds to internal testers only.
+      - name: Build and upload Photos and Hub for iPhone and Mac
         working-directory: clients
         env:
-          RELEASE_VERSION: ${{ needs.release-please.outputs.version }}
-        run: bundle exec fastlane ios testflight version:"$RELEASE_VERSION"
+          BETA_FEEDBACK_EMAIL: ${{ secrets.BETA_FEEDBACK_EMAIL }}
+          REVIEW_CONTACT_FIRST_NAME: ${{ secrets.REVIEW_CONTACT_FIRST_NAME }}
+          REVIEW_CONTACT_LAST_NAME: ${{ secrets.REVIEW_CONTACT_LAST_NAME }}
+          REVIEW_CONTACT_PHONE: ${{ secrets.REVIEW_CONTACT_PHONE }}
+          REVIEW_CONTACT_EMAIL: ${{ secrets.REVIEW_CONTACT_EMAIL }}
+          REVIEW_DEMO_USERNAME: ${{ secrets.REVIEW_DEMO_USERNAME }}
+          REVIEW_DEMO_PASSWORD: ${{ secrets.REVIEW_DEMO_PASSWORD }}
+          REVIEW_NOTES: ${{ secrets.REVIEW_NOTES }}
+        run: |
+          export BETA_LINKS_FILE="$RUNNER_TEMP/beta-links.md"
+          bundle exec fastlane ios testflight version:"$RELEASE_VERSION" external:true
+          bundle exec fastlane mac hub_beta version:"$RELEASE_VERSION" external:true
+
+      # Hub for iPhone and Hub for Mac are one App Store Connect app with one link.
+      - id: links
+        if: ${{ !cancelled() }}
+        run: |
+          file="$RUNNER_TEMP/beta-links.md"
+          [[ -s "$file" ]] || exit 0
+          {
+            echo "links<<END_OF_LINKS"
+            sort -u "$file"
+            echo "END_OF_LINKS"
+          } >> "$GITHUB_OUTPUT"
+
+  beta-links:
+    needs: [release-please, testflight]
+    if: ${{ !cancelled() && needs.testflight.outputs.beta_links != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Add the TestFlight links to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+          BETA_LINKS: ${{ needs.testflight.outputs.beta_links }}
+        run: |
+          set -euo pipefail
+          notes=$(gh release view "$TAG" --json body --jq .body)
+          heading="## Try the apps on TestFlight"
+          if [[ "$notes" == *"$heading"* ]]; then exit 0; fi
+          printf '%s\n\n%s\n\n%s\n\n%s\n' "$notes" "$heading" "$BETA_LINKS" \
+            "You need an account on a Stube server. A new version opens to testers once Apple has reviewed it." |
+            gh release edit "$TAG" --notes-file -

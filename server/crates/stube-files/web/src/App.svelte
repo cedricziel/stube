@@ -71,6 +71,7 @@
     parseSearchRoute,
     searchPath,
   } from "./search.ts";
+  import { type Leaving, type MayLeave, addressOf, followRoutes } from "./leave.ts";
   import { followSpace } from "./live.ts";
   import { MARKER, claim, hold, keepOnly, nameList } from "./clipboard.ts";
   import {
@@ -102,7 +103,6 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
-  import NextcloudPreview from "./NextcloudPreview.svelte";
   import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
@@ -173,9 +173,17 @@
 
   let route = $state(untrack(() => ctx.route));
   $effect(() =>
-    ctx.onRouteChange((next) => {
-      route = next;
-    }),
+    followRoutes(
+      ctx,
+      () => route,
+      // A draft of this window stays with it; one of a previewed note goes with the preview.
+      () => preview?.mayLeave() ?? true,
+      (next) => {
+        // The address came back to a preview that stays.
+        if (previewing && addressOf(next) === addressOf(route)) return;
+        route = next;
+      },
+    ),
   );
 
   let spaces = $state<readonly Space[]>([]);
@@ -923,6 +931,19 @@
     return Promise.resolve();
   }
   let bills = $state(false);
+  /** A window that few people open, read when it is opened; undefined, with a word, when it cannot be. */
+  async function lazily<T>(label: string, read: Promise<{ default: T }>): Promise<T | undefined> {
+    try {
+      return (await read).default;
+    } catch (error) {
+      console.error(error);
+      ctx.toast(`${label} could not be opened. Check the connection and try again.`, { kind: "error" });
+      return undefined;
+    }
+  }
+  let AddPaperwork = $state.raw<(typeof import("./AddPaperwork.svelte"))["default"]>();
+  let NextcloudPreview = $state.raw<(typeof import("./NextcloudPreview.svelte"))["default"]>();
+  const inspecting = $derived(NextcloudPreview !== undefined);
   let requests = $state(false);
   let scans = $state(false);
 
@@ -1296,7 +1317,19 @@
     return true;
   }
 
-  function closePreview(): void {
+  let preview = $state.raw<Leaving | null>();
+  let editor = $state.raw<Leaving | null>();
+  /** Whether nothing unsaved goes with this window's page. */
+  export function mayLeave(): MayLeave {
+    const waiting = [editor, preview]
+      .map((held) => held?.mayLeave() ?? true)
+      .filter((may) => may !== true);
+    return waiting.length === 0 || Promise.all(waiting).then((all) => all.every(Boolean));
+  }
+
+  async function closePreview(): Promise<void> {
+    const may = preview?.mayLeave() ?? true;
+    if (may !== true && !(await may)) return;
     previewing = null;
     if (view.kind === "folder") ctx.window.setTitle(labelOf(view.folder));
     void tick().then(() => {
@@ -1315,13 +1348,14 @@
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey)
       return;
     const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("dialog[open]")) return;
     if (event.key === " ") {
       if (event.shiftKey || target?.closest(OWN_KEYS)) return;
     } else if (event.key !== "Escape" || target?.closest("input, textarea, select, [contenteditable]")) {
       return;
     }
     event.preventDefault();
-    if (!event.repeat) closePreview();
+    if (!event.repeat) void closePreview();
   }
 
   /** Whether keys go to a text field, which then keeps `/` for itself. */
@@ -1382,7 +1416,6 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
-  let inspecting = $state(false);
   // A live refresh can change the selection while the copy is running.
   let exporting = $state<{
     folder: string;
@@ -1488,6 +1521,15 @@
         pick(folderPicker);
       },
     },
+    {
+      // It has a folder of its own, so it does not depend on the one shown.
+      id: "paperwork",
+      label: "Add paperwork",
+      icon: "file-text",
+      onselect: async () => {
+        AddPaperwork = await lazily("Add paperwork", import("./AddPaperwork.svelte"));
+      },
+    },
   ]);
   /** What else a folder offers: under Upload in a wide window, under More in a narrow one. */
   const toolItems = $derived<MenuItem[]>([
@@ -1495,8 +1537,8 @@
       id: "nextcloud",
       label: "Preview Nextcloud folder",
       icon: "folder",
-      onselect: () => {
-        inspecting = true;
+      onselect: async () => {
+        NextcloudPreview = await lazily("The folder preview", import("./NextcloudPreview.svelte"));
       },
     },
     {
@@ -2040,7 +2082,7 @@
   {/if}
 </div>
 {#if note && NoteEditor}
-  <NoteEditor {ctx} bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
+  <NoteEditor bind:this={editor} {ctx} bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
 {/if}
 {#if scans}
   <ReadScans {ctx} onclose={() => { scans = false; }} />
@@ -2054,8 +2096,8 @@
     onclose={() => { requests = false; }}
   />
 {/if}
-{#if inspecting}
-  <NextcloudPreview {ctx} {formats} home={spaces.find(s => s.kind === "home")?.root} onclose={() => { inspecting = false; }} />
+{#if NextcloudPreview}
+  <NextcloudPreview {ctx} {formats} home={spaces.find(s => s.kind === "home")?.root} onclose={() => { NextcloudPreview = undefined; }} />
 {/if}
 {#if exporting}
   <FolderExport
@@ -2078,7 +2120,7 @@
       el.focus();
     }}
   >
-    <Viewer {ctx} id={previewing.id} onclose={closePreview} />
+    <Viewer bind:this={preview} {ctx} id={previewing.id} onclose={() => void closePreview()} />
   </section>
 {/if}
 </div>
@@ -2091,6 +2133,23 @@
     ondrop={(event) => { event.preventDefault(); }}
   >
     <Bills {ctx} onclose={() => { bills = false; }} />
+  </div>
+{/if}
+{#if AddPaperwork}
+  <div
+    role="presentation"
+    ondragover={(event) => { event.preventDefault(); }}
+    ondrop={(event) => { event.preventDefault(); }}
+  >
+    <AddPaperwork
+      {ctx}
+      {readSpaces}
+      {labelOf}
+      showHidden={settings.show_hidden}
+      {uploadSource}
+      onfolder={refreshFolder}
+      onclose={() => { AddPaperwork = undefined; }}
+    />
   </div>
 {/if}
 

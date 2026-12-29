@@ -1135,7 +1135,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if ((item.type_ == 'files/file' || item.type_ == 'files/folder') &&
           _hostsFiles &&
           FilesLink.parse(url, origin).$1?.id == item.id) {
-        return 'Files';
+        // The endings that Files opens as a note.
+        final note = RegExp(r'\.(md|markdown)$', caseSensitive: false);
+        return item.type_ == 'files/file' && note.hasMatch(item.title)
+            ? 'Files · Note'
+            : 'Files';
       }
       if (_hostsTasks && _tasksPath(item) != null) {
         return item.type_ == 'tasks/list' ? 'Tasks · List' : 'Tasks';

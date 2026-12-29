@@ -7,6 +7,7 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
   import type { Note, Snapshot } from "./device-draft.ts";
+  import type { MayLeave } from "./leave.ts";
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { toProblem, type FileNode } from "./api.ts";
   import {
@@ -14,7 +15,9 @@
     NOTE_LIMIT,
     readNote,
     save as saveNote,
+    saveCopy,
     type Base,
+    type Report,
   } from "./note-save.ts";
   import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
   import { previewOf } from "./open.ts";
@@ -28,6 +31,7 @@
     parent,
     label,
     uploadSource,
+    onsaved,
     discard,
   }: {
     open: boolean;
@@ -35,12 +39,19 @@
     source?: FileNode;
     /** The name of a new, blank note; it has no file anywhere until it is uploaded. */
     created?: string;
-    parent: string;
+    /** Null when the person cannot see the note's folder. */
+    parent: string | null;
     label: string;
-    uploadSource: symbol;
+    /** The window whose Uploads show a copy; without one the editor saves it itself. */
+    uploadSource?: symbol;
+    /** Called when the note has other text now, from here or from someone else. */
+    onsaved?: () => void;
     discard: () => void;
   } = $props();
 
+  /** Where a separate file goes; null for Notes in the person's Home. */
+  let folder = $state(untrack(() => parent));
+  const place = $derived(folder ? label : "Notes in your Home");
   let name = $state(untrack(() => created ?? ""));
   let text = $state("");
   let alive = true;
@@ -58,7 +69,7 @@
           (item) => item.id === pending && item.state !== "cancelled",
         )
       ) {
-        pending = undefined;
+        pending = settled = undefined;
       }
     }),
   );
@@ -68,12 +79,21 @@
   /** The version Save note replaces; without one the text can only become a new file. */
   let base = $state.raw<Base>();
   let saving = $state(false);
-  /** The text last written to the folder by Save note. */
-  let savedText: string | undefined;
+  /** The note's text as it was read or last saved. */
+  let savedText = $state<string>();
+  /** A text that needs no save here: it is queued as a copy, or the person gave it up. */
+  let settled = $state<string>();
   let notice = $state("");
   // A textarea hands back LF only; a note written with CRLF keeps it.
   let crlf = $state(false);
   const typed = $derived(crlf ? text.replace(/\r?\n/g, "\r\n") : text);
+  /** The note has changes that closing or leaving saves; a new note has none until it exists. */
+  // A function: a save that ends after the editor is gone still asks, and a derived value is stale.
+  const unsaved = (): boolean =>
+    name !== "" &&
+    (base !== undefined || source !== undefined) &&
+    typed !== savedText &&
+    typed !== settled;
   let snapshot = $state.raw<Snapshot>();
   let reading = $state(false);
   let map = $state.raw<File>();
@@ -110,7 +130,9 @@
       if (signal.aborted) return;
       await read(new File([found.bytes], item.name));
       crlf = text.includes("\r\n");
-      if (name && found.etag) base = { file: item.id, etag: found.etag, text };
+      if (!name) return;
+      savedText = typed;
+      if (found.etag) base = { file: item.id, etag: found.etag, text };
     } catch (failure) {
       if (!signal.aborted) problem = toProblem(failure);
     } finally {
@@ -148,27 +170,113 @@
     map = file;
   }
 
-  async function save(): Promise<void> {
-    const from = base;
-    if (!from || saving) return;
-    const sent = typed;
-    saving = true;
-    notice = error = "";
-    const { message, written } = await saveNote(ctx.api, {
-      base: from,
-      parent,
-      name,
-      text: sent,
+  /** The saves so far, one after another. */
+  let running = Promise.resolve();
+  function save(quiet = false): Promise<void> {
+    return (running = running.then(async () => {
+      const from = base;
+      const sent = typed;
+      if (!unsaved()) return;
+      notice = error = "";
+      const refused = !sent
+        ? "An empty note is not saved. The note keeps its earlier text."
+        : "This text can only be saved as a separate file.";
+      saving = true;
+      const report =
+        from && sent
+          ? await saveNote(ctx.api, { base: from, parent: folder, name, text: sent })
+          : { message: refused };
+      finish(report, sent, quiet);
+    }));
+  }
+
+  function copy(): Promise<void> {
+    return (running = running.then(async () => {
+      const sent = typed;
+      saving = true;
+      notice = error = "";
+      finish(await saveCopy(ctx.api, { parent: folder, name, text: sent }), sent);
+    }));
+  }
+
+  /** What stays unsaved when the person leaves, while they are asked about it. */
+  let question = $state<string>();
+  let answer: (leave: boolean) => void = () => undefined;
+  let leaving: Promise<boolean> | undefined;
+
+  /** Saves what is unsaved, and asks before text goes that could not be saved. */
+  export function mayLeave(): MayLeave {
+    if (!unsaved() && !saving) return true;
+    return (leaving ??= leave().finally(() => {
+      leaving = undefined;
+      question = undefined;
+    }));
+  }
+
+  async function leave(): Promise<boolean> {
+    const answered = new Promise<boolean>((resolve) => {
+      answer = resolve;
     });
+    const slow = setTimeout(() => {
+      question = `${name} is still being saved.`;
+    }, 1000);
+    let over = false;
+    const attempt = async (): Promise<void> => {
+      await save(true);
+      if (over) return;
+      // Words typed while an older text was saved have no refusal to tell: they are saved next.
+      if (unsaved() && !error) return attempt();
+      clearTimeout(slow);
+      if (unsaved()) question = error;
+      else answer(true);
+    };
+    void attempt();
+    const yes = await answered;
+    over = true;
+    clearTimeout(slow);
+    if (yes) settled = typed;
+    else if (unsaved()) open = true;
+    return yes;
+  }
+
+  onMount(() =>
+    ctx.window.onBeforeClose(() => {
+      const may = mayLeave();
+      if (may === true) return true;
+      // Hub goes on by itself after five seconds without an answer.
+      let late = false;
+      const wait = new Promise<boolean>((resolve) =>
+        setTimeout(() => {
+          late = true;
+          resolve(false);
+        }, 4000),
+      );
+      return Promise.race([
+        may.then((yes) => {
+          if (yes && late) ctx.window.close();
+          return yes;
+        }),
+        wait,
+      ]);
+    }),
+  );
+
+  /** With `quiet`, a failure is told by whoever asked for the save. */
+  function finish({ message, written, alone }: Report, sent: string, quiet = false): void {
     saving = false;
+    if (alone) folder = null;
+    if (written?.parent) folder = written.parent;
+    if (written || alone) onsaved?.();
     if (written) {
       base = written.base;
       name = written.name;
       savedText = sent;
       notice = message;
     } else error = message;
-    if (open && alive) return;
-    ctx.toast(written ? message : `${name}: ${message}`);
+    if ((open && alive) || (quiet && !written)) return;
+    ctx.toast(written ? message : `${name}: ${message}`, {
+      kind: written ? "success" : "error",
+    });
     if (written && typed === sent) discard();
   }
 
@@ -188,6 +296,10 @@
   }
 
   function upload(): void {
+    if (!uploadSource || !folder) {
+      void copy();
+      return;
+    }
     const file = new File([text], name, { type: "text/markdown" });
     const sent = text;
     // A new note that reached the folder leaves no draft behind, unless someone is looking at
@@ -203,20 +315,35 @@
       void follow(file, sent);
     };
     [pending] = uploads.add(
-      [{ parent, file }],
+      [{ parent: folder, file }],
       uploadSource,
       created ? completed : undefined,
     );
+    settled = typed;
     open = false;
   }
 </script>
 
+<svelte:document
+  onvisibilitychange={() => {
+    // A phone may stop the app from here on without another word.
+    if (document.visibilityState === "hidden" && unsaved()) void save(true);
+  }}
+/>
+<svelte:window
+  onbeforeunload={(event: BeforeUnloadEvent) => {
+    if (!unsaved() && !saving) return;
+    event.preventDefault();
+    void save(true);
+  }}
+/>
 <Dialog
   onclose={() => {
     confirming = false;
     if (!name && (source || !reading)) discard();
     else if (created && (!text || text === inFolder)) discard();
     else if (typed === savedText) discard();
+    else if (unsaved()) void save();
   }}
   bind:open
   title={name || (source?.name ?? "Edit offline note")}
@@ -264,19 +391,21 @@
     {#if !source || name}
       <p>
         {#if base}
-          Save note updates {name}. If someone else changed it meanwhile, nothing
-          is overwritten and your text is saved as a separate file. Save a copy
-          leaves {name} unchanged.
+          Save note updates {name}. Closing the editor or leaving does the same. If
+          someone else changed it meanwhile, nothing is overwritten and your text is
+          saved as a separate file. Save a copy leaves {name} unchanged.
         {:else if created}
-          The note is saved in {label} when you choose Create note. If the name is
+          The note is saved in {place} when you choose Create note. If the name is
           taken, both files are kept.
         {:else}
-          Only the note will upload to {label} as a separate copy.
+          Only the note will upload to {place} as a separate copy.
         {/if}
-        Unsaved edits last until you close this Files window.
+        {#if !base}
+          Unsaved edits last until you {uploadSource ? "close this Files window" : "leave this note"}.
+        {/if}
       </p>
     {/if}
-    {#if open && !reading && (!source || name)}
+    {#if parent && open && !reading && (!source || name)}
       {#await recovery then module}
         {#if module}
           {@const DraftCopy = module.default}
@@ -320,6 +449,7 @@
         <Button
           variant="danger"
           onclick={() => {
+            settled = typed;
             open = false;
             discard();
           }}
@@ -347,13 +477,13 @@
       Close
     </Button>
     {#if base}
-      <Button disabled={busy || !text || pending !== undefined} onclick={upload}>
-        Save a copy
+      <Button disabled={busy || saving || !text || pending !== undefined} onclick={upload}>
+        {folder ? "Save a copy" : "Save a copy in Notes"}
       </Button>
       <Button
         variant="primary"
         disabled={busy || saving || !text || typed === base.text}
-        onclick={save}
+        onclick={() => void save()}
       >
         Save note
       </Button>
@@ -368,6 +498,37 @@
     {/if}
   {/snippet}
 </Dialog>
+
+{#if question !== undefined}
+  <Dialog
+    bind:open={
+      () => true,
+      (open) => {
+        if (!open) answer(false);
+      }
+    }
+    title="Leave without saving?"
+    description={`${name}: ${question}`}
+  >
+    {#snippet actions()}
+      <Button
+        onclick={() => {
+          answer(false);
+        }}
+      >
+        Keep editing
+      </Button>
+      <Button
+        variant="danger"
+        onclick={() => {
+          answer(true);
+        }}
+      >
+        Leave without saving
+      </Button>
+    {/snippet}
+  </Dialog>
+{/if}
 
 <style>
   .editor {

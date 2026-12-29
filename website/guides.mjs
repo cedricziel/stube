@@ -4,6 +4,14 @@
 // stays off the site: test drills, protocol details, capture commands.
 export const groups = [
   {
+    title: "Get started",
+    guides: [
+      "invite-someone.md",
+      "join-a-household.md",
+      "app-permissions.md",
+    ],
+  },
+  {
     title: "Run your server",
     guides: [
       "operations/backup.md",
@@ -17,6 +25,7 @@ export const groups = [
     guides: [
       "general-modules.md",
       "calendar/README.md",
+      "calendar-import.md",
       "household-contacts.md",
       "household-tasks.md",
       "settings/storage.md",
@@ -28,6 +37,7 @@ export const groups = [
       "files-member-sharing.md",
       "file-requests.md",
       "files-search.md",
+      "paper-letters.md",
       "files-previews.md",
       "offline-directions.md",
       "general-links.md",

@@ -6,6 +6,7 @@
     Checkbox,
     Dialog,
     IconButton,
+    MenuButton,
     ProblemView,
     Spinner,
   } from "@stube/ui";
@@ -22,6 +23,7 @@
   } from "./api.ts";
   import Day from "./Day.svelte";
   import EventForm from "./EventForm.svelte";
+  import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
   import Month from "./Month.svelte";
   import {
@@ -34,6 +36,8 @@
     weekStart,
     type Occurrence,
   } from "./month.ts";
+  import { save } from "./save.ts";
+
   let { ctx }: { ctx: ModuleContext } = $props();
 
   const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -67,8 +71,8 @@
   let loaded = $state<string>();
   let incomplete = $state(false);
   let problem = $state.raw<ProblemError>();
-  /** The form is open, for a new event or for this one. */
-  let form = $state.raw<{ opened?: Opened }>();
+  /** The form is open, for a new event or for this one, or the import of a file. */
+  let form = $state.raw<{ opened?: Opened; importing?: boolean }>();
   /** Asked again after a wait, in which it may have opened. */
   const isOpen = () => form !== undefined;
   /** A repeating event that was chosen: one day of it, or all? */
@@ -186,6 +190,13 @@
       });
   }
 
+  let saving = $state(false);
+  async function saveFile(place: Calendar) {
+    saving = true;
+    await save(ctx, place);
+    saving = false;
+  }
+
   function choose(day: string) {
     const moved = day.slice(0, 7) !== selected.slice(0, 7);
     selected = day;
@@ -218,7 +229,7 @@
     }
   }
 
-  function openForm(what: { opened?: Opened }) {
+  function openForm(what: NonNullable<typeof form>) {
     const { path, query } = ctx.route;
     home = path + (query.size ? "?" + query.toString() : "");
     out = false;
@@ -244,7 +255,7 @@
       : `“${title}” is not on that day any more.`;
 
   /** Back to where the person came from: the event, New event, or the chosen day. */
-  function focusOn(opened: Opened | undefined) {
+  function focusOn(opened: Opened | undefined, importing = false) {
     const rows = [
       ...(root?.querySelectorAll<HTMLElement>("[data-event]") ?? []),
     ];
@@ -255,12 +266,14 @@
         ) ??
         rows.find((row) => named(row).startsWith(opened.id + " ")) ??
         root?.querySelector<HTMLElement>('[role="gridcell"] [tabindex="0"]'))
-      : root?.querySelector<HTMLElement>("[data-new] button");
+      : root?.querySelector<HTMLElement>(
+          importing ? "[data-import] button" : "[data-new] button",
+        );
     target?.focus();
   }
 
   async function closed(result: Result, about?: string | ProblemError) {
-    const opened = form?.opened;
+    const { opened, importing } = form ?? {};
     if (about instanceof ProblemError) {
       clear();
       show(about);
@@ -268,11 +281,11 @@
     }
     if (about) selected = about;
     // What a person just put somewhere is never hidden from them.
-    if (result === "saved" || result === "moved") hidden = [];
+    if (["saved", "moved", "imported"].includes(result)) hidden = [];
     await leaveForm();
     const loading = refresh();
     await tick();
-    focusOn(opened);
+    focusOn(opened, importing);
     await loading;
     await tick();
     // The row may be another one now. A person who moved on is left alone.
@@ -281,7 +294,8 @@
       focusOn(opened);
     if (problem) return;
     if (result === "gone" && opened) notice = gone(opened);
-    else if (result !== "closed") ctx.toast(`Event ${result}`);
+    else if (result !== "closed" && result !== "imported")
+      ctx.toast(`Event ${result}`);
   }
 
   onMount(() => {
@@ -317,7 +331,14 @@
   }}
 />
 <section bind:this={root} aria-label="Calendar">
-  {#if form}
+  {#if form?.importing}
+    <Import
+      {ctx}
+      places={places ?? []}
+      done={(result: Result, denied?: ProblemError) =>
+        void closed(result, denied)}
+    />
+  {:else if form}
     <EventForm
       {ctx}
       day={selected}
@@ -357,12 +378,37 @@
       </div>
       <div class="actions">
         {#if !problem}
-          <Button variant="quiet" onclick={connectPhone}>
-            Connect a phone
-          </Button>
+          <span data-import>
+            <Button
+              variant="quiet"
+              disabled={!places}
+              onclick={() => {
+                openForm({ importing: true });
+              }}
+            >
+              Import
+            </Button>
+          </span>
         {/if}
         <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
         {#if !problem}
+          <MenuButton
+            label="More actions"
+            icon="more"
+            items={[
+              {
+                id: "connect",
+                label: "Connect a phone",
+                onselect: connectPhone,
+              },
+              ...(places ?? []).map((place) => ({
+                id: place.kind,
+                label: `Save ${names[place.kind]} as a file`,
+                disabled: saving,
+                onselect: () => void saveFile(place),
+              })),
+            ]}
+          />
           <span data-new>
             <Button
               variant="primary"

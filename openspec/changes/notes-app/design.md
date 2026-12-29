@@ -1,0 +1,106 @@
+# Design
+
+## D1. Notes is a second app of Files
+
+A module has one navigation entry today, so three ways were compared.
+
+| Way | For | Against |
+| --- | --- | --- |
+| A view inside Files | nothing to build | no icon of its own, which is the request |
+| A Notes module | own switch for the household | it owns no data; modules cannot write each other's content, so saving would need a new write contract in the SDK with its own authorization, conflicts, quota and versions; a rename across notes could not share a transaction with the files |
+| **Files offers a second app** | one owner, one write path, one access check; a small SDK addition | Notes is on whenever Files is on |
+
+`ClientSurface` gains the field `apps: Vec<AppEntry>`, filled with `ClientSurface::app(entry)`. An `AppEntry` is an id, a name, an icon and the deep-link routes below `/<id>`. A third-party module can use it in the same way.
+
+- The UI manifest lists each app as an entry of `modules` with the app's id, the owner's version, `authorized` from the owner's read scope, the owner's bundle and `app_of: "<owner>"`. The shell opens it like any module: dock, launcher, windows, saved desktops and `/app/notes/…` work without a special case.
+- `GET /api/v1/household/modules` publishes `surface.apps`, so Hub learns of it there. A Hub that does not know the field shows Files as before.
+- The bundle's `mount` reads `ctx.module.id` to know which app to show. Each app is loaded on demand, so neither makes the other slower to open.
+- An app is on exactly when its owner is on. It has no scope, no settings and no data of its own.
+- Startup refuses an app id that another app or module uses or that is reserved, an unknown icon, and a route outside `/<id>`.
+
+Module contract: additive, one minor version. In WIT it is a list of a plain record of strings, like the rest of the client surface. The web contract does not change.
+
+## D2. A notebook is a marked folder
+
+`m_files.notebooks` holds `household_id`, `folder_id`, `created_by` and `created_at`, with forced row-level security. A row says that a folder is a notebook, and nothing else. The name, the place and the people are those of the folder.
+
+- `GET /notebooks` answers the marked folders that are not in the trash and that the caller may view. Sharing the folder therefore shares the notebook, and taking access away removes it.
+- Making one needs `edit` on an existing folder. A new one is a folder in the caller's Home. The caller must be a member; a view link has no notebooks.
+- Removing the mark needs `edit` and leaves every file. Moving the folder keeps it, deleting it for good removes the row.
+- A notebook inside a notebook is allowed. A note belongs to the nearest one above it.
+- Folders on mounted disks cannot become notebooks yet, because Files cannot write there.
+- A person without a notebook of their own gets the folder **Notes** in their Home the first time they open Notes. An existing folder of that name is used. The person can see who has access before writing. The app sends `POST /notebooks` for it with `ensure: true`, which answers the notebook that is already there; `GET /notebooks` never makes anything.
+
+Everyone who may view the folder sees the mark, since it says something about the folder and not about a person.
+
+Rollback: restore the backup made before the update with the previous image. Nothing in the files depends on the table.
+
+## D3. One request for the whole tree
+
+`GET /notebooks/{id}/notes` answers folders and Markdown files as one flat list with `id`, `parent`, `name`, `kind` and `modified_at`, in pages of up to 2,000. The window builds the tree from it, and **Open note** and the suggestions search in it without asking again, so they answer while typing.
+
+- Access is checked once on the notebook, because everything below a folder can be viewed by whoever may view the folder. A test compares the list, and later the tags and links, with what the same person gets for each item alone. Its notebook has a deeper note with a share of its own, a note put in the trash before the notebook was shared, a note below a trashed folder and a nested notebook.
+- **Only live items.** `view` stays true for something in the trash, so it is not enough. An item counts only when neither it nor any folder above it is in the trash, the rule of `Chain::is_live`. That holds for every list, count, link, tag, picture and suggestion, and for the rename job. A note below a trashed folder has no mark of its own, so the folders above it decide. A notebook in the trash, or inside a trashed folder, is not listed and its address answers `404`.
+- Names that start with a dot are left out, with everything below them. Those are the settings folders of other programs. They are never read, listed or changed.
+- The window follows changes with the existing `/changes` of the space.
+
+Searching in the words of notes uses the search that exists, limited to the notebook's folder.
+
+## D4. Links and tags
+
+The forms, everywhere outside code:
+
+| Written | Meaning |
+| --- | --- |
+| `[[Packing list]]` | the note with this name |
+| `[[Trips/Packing list]]` | the same, with the end of its path |
+| `[[Packing list#Shoes]]` | a heading in it |
+| `[[Packing list\|what to pack]]` | shown with other words |
+| `![[map.png]]` | the picture with this name |
+| `#garden`, `#house/roof` | a tag: letters, digits, `-`, `_` and `/`, not only digits, after a space or at the start of a line |
+
+- A name is compared as Files compares names: without regard to case, and without `.md`.
+- If several notes have the name, the one in the folder of the linking note wins, then the shortest path, then the first by path.
+- A link looks only inside its notebook, or, for a note in no notebook, in its folder. It looks only at what the reader may view. A link that finds nothing shows its words and the offer to make the note; it is the same for a missing and for a hidden note.
+- The web reader (`note-tree.ts`) and the server use the same table of cases, a JSON file both test suites read, so they cannot drift apart.
+
+## D5. The index lives in Files and follows its events
+
+`m_files.note_marks` holds one row for each distinct link and tag: `household_id`, `note_id`, `kind` (`link`, `embed` or `tag`), `key` (the compared form) and `text` (as written). `m_files.note_index` holds the content version that was read for each note. Both have forced row-level security and are deleted with the file.
+
+- It is derived from the files and can be rebuilt. It is in no export.
+- The job `files.note-index` reads a note after `file.created`, `file.updated` and `file.restored`, usually within seconds. It compares the content version, so a repeated or late event changes nothing. The same job, on a schedule, reads notes that have no current row. That covers notes from before the update.
+- It covers managed Markdown files up to 1 MiB outside dot folders, whether they are in a notebook or not, so a folder that becomes a notebook works at once.
+- The index stores the written name and not the target. The target is found when someone asks, so a new, moved or renamed note needs no second pass.
+
+**Access.** Each answer about links and tags starts from rows, resolves names among live notes (D3) the caller may view, and drops every note that is not live or that the caller may not view before anything is counted. The index may still hold rows of a note in the trash, so that a restored note needs no new reading; no answer uses them. Counts and the truncation mark are taken after that. A person who sees one note of a notebook but not the notebook gets no list, no tags, and in **Linked from** only notes shared with them. Rows are never in events, activity or logs.
+
+## D6. What a rename does
+
+Renaming in Notes, or with `files_rename_note`, renames the file. If the person may view the whole notebook of the note, the same transaction queues one job that replaces the old name in the links of the other notes in that notebook. Only the name changes: the heading, the other words and every other byte stay.
+
+If the person sees only single notes of the notebook, or the note is in no notebook, only the file is renamed. A link that others read as a nearer note of the same name, hidden from this person, would otherwise be sent to the wrong note. With this rule the job never meets a note that is hidden from the person.
+
+- The job acts for the person who renamed and checks first that they may still view the notebook. It changes only live notes (D3) that this person may edit at that moment, each through the ordinary save with the version that was read, so each change is an earlier version that can be restored and names who made it.
+- **Other people's notes.** In a shared notebook their notes change too when the person may edit them, since a shared notebook is one collection. Notes the person may only view stay as they are, and the answer says how many. When only the file is renamed, the answer says nothing about links, not even that there may be some.
+- A note that changed meanwhile is read again and tried again. A note that already has the new name is left alone, so a repeated job is harmless.
+- A link that meant another note of the same name is left alone.
+- `dry_run` answers how many notes would change, for the question before a rename that touches notes of others.
+
+A rename in Files, over WebDAV or by desktop sync changes no other file, as today. An editor on a synced copy changes its links itself, and two programs doing it would conflict.
+
+## D7. Writing
+
+Notes uses the save rules of Files (`note-save.ts`): in place for the version that was read, never over another person's change. The first line names a new note, as `notes-daily-use` D4 described; that decision moves here, with the notebook as the place. The note for today is `Daily/2026-12-29.md` in the open notebook, made when it is first written in. The date is the person's local one.
+
+Leaving a note saves it. An empty new note leaves nothing behind.
+
+## D8. Portability
+
+On disk there are only the person's folders and `.md` files. Links and tags are in the text. A notebook that leaves as a ZIP, over WebDAV, by desktop sync or in an export is byte-identical, and coming back it only needs to be chosen as a notebook again.
+
+## Risks
+
+- The list of a very large notebook is long. It is paged, and 10,000 notes are the measured target of group 3.
+- An index that is seconds behind shows a link late. The window that saved the note reads its links from the text at once.
+- Saved desktops keep their pinned apps, so for people who changed their dock Notes appears in the launcher first.

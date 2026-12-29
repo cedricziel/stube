@@ -11,13 +11,14 @@ its owner can read it.
 
 Calendar SHALL give each household one shared calendar, which every member except
 guests can read and change, and each member one private calendar, which only that
-member can read and change. Events stored before this change SHALL be in the shared
+member can read and change. These two default calendars SHALL always exist, beside any that
+members add. Events stored before this change SHALL be in the shared
 calendar with the same IDs, names and revisions.
 
 #### Scenario: Both calendars are listed
 
 - **WHEN** a member calls `GET /api/calendar/v1/calendars` or `calendar_list_calendars`
-- **THEN** both return the same two calendars with a global ID and `kind` `private` or `shared`
+- **THEN** both return the same calendars, exactly one with `kind` `private` and one with `kind` `shared` among them, each with a global ID
 
 #### Scenario: Existing events after the upgrade
 
@@ -61,7 +62,7 @@ text. This includes household owners and admins and instance admins.
 #### Scenario: Household export
 
 - **WHEN** the household owner exports the household
-- **THEN** the archive holds the shared events and a fixed note that private calendars are left out, and the note is the same whether or not any exist
+- **THEN** the archive holds the shared events, no private event and a fixed note that private calendars are left out, and the note is the same whether or not any exist
 
 #### Scenario: The product says who can read
 
@@ -71,7 +72,7 @@ text. This includes household owners and admins and instance admins.
 ### Requirement: Both calendars on the phone
 
 CalDAV SHALL show a member the collections `household` and `private` with the names
-"Household" and "Private", with one app password.
+"Household" and "Private", beside any added ones, with one app password.
 
 #### Scenario: A private event from the phone
 

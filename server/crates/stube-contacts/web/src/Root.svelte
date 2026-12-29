@@ -5,10 +5,14 @@
     Button,
     Checkbox,
     EmptyState,
+    itemMenu,
+    Menu,
     MenuButton,
     ProblemView,
     Spinner,
     TextField,
+    type MenuItem,
+    type Point,
   } from "@stube/ui";
   import {
     base,
@@ -17,6 +21,7 @@
     names,
     photoOf,
     problemOf,
+    read,
     request,
     signedOut,
     type Book,
@@ -29,13 +34,16 @@
   import ContactForm from "./ContactForm.svelte";
   import Delete from "./Delete.svelte";
   import type { Result } from "./form.ts";
+  import Import from "./Import.svelte";
   import List from "./List.svelte";
   import Move from "./Move.svelte";
+  import { saveBook } from "./save.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
   const CONTACT = "/contact/";
   const NEW = "/new";
   const EDIT = "/edit";
+  const IMPORT = "/import";
   const PAGE = 200;
   const BOOK = "stube:contacts:book:";
 
@@ -63,7 +71,7 @@
       ...selected,
     },
   );
-  /** The form is open on its own route, for a new contact or for this one. */
+  /** The form is open on its own route, for a new contact, for this one or for a file. */
   let form = $state.raw<{ card?: Card; route: string }>();
   let view = $state<{ mayLeave: () => Promise<boolean> }>();
   /** Asked again after a wait, in which it may have opened or closed. */
@@ -76,6 +84,9 @@
   let asking = $state.raw<{ card: Card; to?: Book }>();
   /** The answer was yes, and the server has not confirmed it yet. */
   let sending = $state(false);
+  /** The contact or the address book whose menu is open, and where. */
+  let asked = $state.raw<{ of: Row | Book; at: Point }>();
+  const menuId = $props.id();
   /** Puts the person on the contact after its form closed. */
   let returned = $state(false);
   /** Reads the open contact again when it changes. */
@@ -99,6 +110,7 @@
     shown = "";
     notice = "";
     asking = undefined;
+    asked = undefined;
     if (form) void leaveForm();
     selected = undefined;
   }
@@ -197,8 +209,9 @@
   /** The route says which contact is open, so that Back and a link lead there. */
   function follow(path: string) {
     // A form that was open before a reload, or that Forward leads to, is empty now.
-    if (path === NEW || (path.startsWith(CONTACT) && path.endsWith(EDIT))) {
-      const behind = path === NEW ? "/" : path.slice(0, -EDIT.length);
+    const edits = path.startsWith(CONTACT) && path.endsWith(EDIT);
+    if (path === NEW || path === IMPORT || edits) {
+      const behind = edits ? path.slice(0, -EDIT.length) : "/";
       ctx.navigate(behind, { replace: true });
       path = behind;
     }
@@ -251,15 +264,104 @@
     void refresh();
   }
 
-  async function openForm(card?: Card) {
+  async function openForm(card?: Card, empty = NEW) {
     if (!(await closeForm())) return;
     notice = "";
     home = ctx.route.path;
     out = false;
-    const route = card ? routeOf(card) + EDIT : NEW;
+    const route = card ? routeOf(card) + EDIT : empty;
     form = card ? { card, route } : { route };
     ctx.navigate(route);
   }
+
+  const isShown = (contact: Ref) =>
+    marked !== undefined && routeOf(marked) === routeOf(contact);
+
+  /** Does it with the contact as it is now. The list only knows a part of it. */
+  async function act(contact: Ref, then: (card: Card) => void) {
+    if (!(await closeForm())) return;
+    try {
+      const card = await read(ctx, contact);
+      if (!ctx.signal.aborted) then(card);
+    } catch (error) {
+      if (ctx.signal.aborted) return;
+      const refusal = problemOf(error, "Could not load this contact");
+      if (denied(error) || (refusal.status === 404 && isShown(contact)))
+        refuse(refusal);
+      else if (refusal.status === 404) {
+        notice = "This contact is not in the address book any more.";
+        void refresh();
+      } else ctx.toast(refusal.title, { kind: "error" });
+    }
+  }
+
+  /** What can be done with a contact: its page and its menu draw the same. */
+  function actionsOf(contact: Ref, card?: Card): MenuItem[] {
+    const on = (then: (card: Card) => void) => () => {
+      if (card) then(card);
+      else void act(contact, then);
+    };
+    const to = places?.find(({ id }) => id !== contact.book);
+    return [
+      { id: "edit", label: "Edit", onselect: on((card) => void openForm(card)) },
+      ...(to
+        ? [
+            {
+              id: "move",
+              label: `Move to ${names[to.kind]}`,
+              onselect: on((card) => (asking = { card, to })),
+            },
+          ]
+        : []),
+      {
+        id: "delete",
+        label: "Delete",
+        danger: true,
+        onselect: on((card) => (asking = { card })),
+      },
+    ];
+  }
+
+  function setShown(kind: Book["kind"], show: boolean) {
+    hidden = show
+      ? hidden.filter((other) => other !== kind)
+      : [...hidden, kind];
+    void refresh();
+  }
+  const saveOf = (place: Book): MenuItem => ({
+    id: "save-" + place.kind,
+    label: `Save ${names[place.kind]} as a file`,
+    onselect: () => void saveBook(ctx, place),
+  });
+
+  const menuItems = $derived.by((): MenuItem[] => {
+    const of = asked?.of;
+    if (!of) return [];
+    if ("href" in of)
+      return [
+        {
+          id: "open",
+          label: "Open",
+          hint: "Enter",
+          onselect: () => void open(of),
+        },
+        ...actionsOf(of),
+      ];
+    const off = hidden.includes(of.kind);
+    return [
+      {
+        id: "show",
+        label: off ? "Show" : "Hide",
+        onselect: () => {
+          setShown(of.kind, off);
+        },
+      },
+      saveOf(of),
+    ];
+  });
+  const menuName = $derived(
+    asked && ("href" in asked.of ? asked.of.name : names[asked.of.kind]),
+  );
 
   /**
    * The form listens for Back until it is gone from the page. The host takes the route behind it
@@ -291,7 +393,7 @@
     }
     returned = true;
     // A contact that does not match the search would not be in the list.
-    if (about && !changed) {
+    if (result === "imported" || (about && !changed)) {
       query = "";
       hidden = [];
     }
@@ -301,11 +403,17 @@
     if (result === "saved") ctx.toast("Contact saved");
     if (selected !== undefined) return;
     await tick();
-    root?.querySelector<HTMLElement>("[data-new] button")?.focus();
+    root
+      ?.querySelector<HTMLElement>(
+        changed ? "[role=listbox]" : "[data-new] button",
+      )
+      ?.focus();
   }
 
   async function answered(outcome: Outcome) {
     const to = asking?.to;
+    // A menu also asks about a contact that is not the open one, which then stays.
+    const here = asking !== undefined && isShown(asking.card);
     asking = undefined;
     if (ctx.signal.aborted || outcome.result === "cancelled") return;
     if (outcome.result === "denied") {
@@ -314,28 +422,30 @@
       return;
     }
     if (outcome.result === "changed") {
-      notice = `Someone else changed this contact in the meantime, so it was not ${to ? "moved" : "deleted"}. This is the newer version.`;
+      notice = `Someone else changed this contact in the meantime, so it was not ${to ? "moved" : "deleted"}. ${here ? "This is the newer version." : "Look at it before you try again."}`;
       void refresh();
       return;
     }
     if (!to) {
       void refresh();
-      await back();
+      if (here) await back();
       ctx.toast("Contact deleted");
       return;
     }
     if (outcome.result === "gone") {
       void refresh();
-      await back();
+      if (here) await back();
       notice = "This contact or its new address book is not there any more.";
       return;
     }
     const moved = (await outcome.answer.json()) as Ref;
     // What a person just put somewhere is never hidden from them.
     hidden = [];
-    returned = true;
-    ctx.navigate(routeOf(moved), { replace: true });
-    follow(ctx.route.path);
+    if (here) {
+      returned = true;
+      ctx.navigate(routeOf(moved), { replace: true });
+      follow(ctx.route.path);
+    }
     void refresh();
     ctx.toast(`Contact moved to ${names[to.kind]}`);
   }
@@ -433,6 +543,13 @@
                 onselect: connectPhone,
               },
               {
+                id: "import",
+                label: "Import contacts",
+                disabled: !places,
+                onselect: () => void openForm(undefined, IMPORT),
+              },
+              ...(places ?? []).map(saveOf),
+              {
                 id: "refresh",
                 label: "Refresh",
                 onselect: () => void refresh(),
@@ -452,20 +569,33 @@
           oninput={search}
         />
         {#if places && places.length > 1}
-          <div class="books" role="group" aria-label="Address books to show">
+          <div
+            class="books"
+            role="group"
+            aria-label="Address books to show"
+            use:itemMenu={{
+              items: "[data-book]",
+              ask: (item, at) => {
+                const of = places?.find(
+                  ({ kind }) => kind === item.getAttribute("data-book"),
+                );
+                if (of) asked = { of, at };
+                return of !== undefined;
+              },
+            }}
+          >
             {#each places as { id, kind } (id)}
-              <Checkbox
-                label={names[kind]}
-                bind:checked={
-                  () => !hidden.includes(kind),
-                  (show) => {
-                    hidden = show
-                      ? hidden.filter((other) => other !== kind)
-                      : [...hidden, kind];
-                    void refresh();
+              <span data-book={kind}>
+                <Checkbox
+                  label={names[kind]}
+                  bind:checked={
+                    () => !hidden.includes(kind),
+                    (show) => {
+                      setShown(kind, show);
+                    }
                   }
-                }
-              />
+                />
+              </span>
             {/each}
           </div>
         {/if}
@@ -480,6 +610,10 @@
             photo={(row: Row) => photoOf(ctx, row)}
             open={(contact: Ref, moved?: boolean) => void open(contact, moved)}
             more={() => void more()}
+            menu={(of: Row, at: Point) => {
+              asked = { of, at };
+              return true;
+            }}
           />
           <p class="hint" role="status">
             {shown
@@ -498,16 +632,28 @@
           <EmptyState
             icon="contacts"
             title="No contacts yet"
-            description="Add someone, or connect a phone."
+            description="Add someone, import a file from another address book, or connect a phone."
           >
             {#snippet actions()}
+              <Button onclick={() => void openForm(undefined, IMPORT)}>
+                Import contacts
+              </Button>
               <Button onclick={connectPhone}>Connect a phone</Button>
             {/snippet}
           </EmptyState>
         {/if}
       </div>
       <div class="person" data-beside={beside || undefined}>
-        {#if form}
+        {#if form?.route === IMPORT}
+          <Import
+            bind:this={view}
+            {ctx}
+            places={places ?? []}
+            route={IMPORT}
+            done={(result: Result, about?: ProblemError) =>
+              void closed(result, about)}
+          />
+        {:else if form}
           {#key form}
             <ContactForm
               bind:this={view}
@@ -531,13 +677,20 @@
               {returned}
               back={() => void back()}
               refused={refuse}
-              move={(card: Card, to: Book) => (asking = { card, to })}
+              move={(card: Card) =>
+                actionsOf(card, card).find(({ id }) => id === "move")}
             >
               {#snippet actions(card: Card)}
-                <Button variant="quiet" onclick={() => (asking = { card })}>
-                  Delete
-                </Button>
-                <Button onclick={() => void openForm(card)}>Edit</Button>
+                {#each actionsOf(card, card).reverse() as action (action.id)}
+                  {#if action.id !== "move"}
+                    <Button
+                      variant={action.danger ? "quiet" : "secondary"}
+                      onclick={action.onselect}
+                    >
+                      {action.label}
+                    </Button>
+                  {/if}
+                {/each}
               {/snippet}
             </Contact>
           {/key}
@@ -547,6 +700,15 @@
       </div>
     </div>
   {/if}
+  <Menu
+    id="{menuId}-item"
+    label="Actions for {menuName ?? ''}"
+    items={menuItems}
+    at={asked?.at ?? null}
+    ontoggle={(opened: boolean) => {
+      if (!opened) asked = undefined;
+    }}
+  />
   {#if asking?.to}
     <Move
       {ctx}

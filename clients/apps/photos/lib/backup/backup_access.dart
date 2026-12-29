@@ -54,8 +54,8 @@ final class BackupAccess {
       case LibraryAccess.limited:
         final scope = selectedOnly
             ? 'Allowed to read ${selectedCount == null ? 'only the' : '$selectedCount'} '
-                  'selected photos and videos; allow access to all of them to '
-                  'include everything.'
+                  'selected ${selectedCount == 1 ? 'photo or video' : 'photos and videos'}; '
+                  'allow access to all of them to include everything.'
             : 'Allowed to read all photos and videos.';
         return location
             ? '$scope Photos keep their location.'

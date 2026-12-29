@@ -17,7 +17,7 @@ abstract interface class SaveDialog {
   Future<bool> save({required String sourcePath});
 }
 
-/// Saves one Files object where the person chooses (`ctx.objects.save`).
+/// Saves one Files object, address book or calendar where the person chooses (`ctx.objects.save`).
 ///
 /// The page names an object by global id and nothing else. The saver looks it
 /// up for the household, reads its content with the account session into a
@@ -33,6 +33,8 @@ final class ObjectSaver {
     required this.resolve,
     required this.openContent,
     this.openArchive,
+    this.openContacts,
+    this.openCalendar,
     required this.dialog,
     required this.isCurrent,
   });
@@ -46,6 +48,12 @@ final class ObjectSaver {
   /// Opens a folder ZIP by module-local UUID when the host supports it.
   final Future<Stream<List<int>>> Function(String id)? openArchive;
 
+  /// Opens the .vcf file of the address book with module-local UUID `id`.
+  final Future<Stream<List<int>>> Function(String id)? openContacts;
+
+  /// Opens the .ics file of the calendar with module-local UUID `id`.
+  final Future<Stream<List<int>>> Function(String id)? openCalendar;
+
   /// Where the file goes.
   final SaveDialog dialog;
 
@@ -53,7 +61,8 @@ final class ObjectSaver {
   /// app shows.
   final bool Function() isCurrent;
 
-  /// Saves the file or folder ZIP with global id [id]; false when the person cancelled.
+  /// Saves the file, folder ZIP, address book or calendar with global id [id];
+  /// false when the person cancelled.
   ///
   /// Throws [ObjectNotFound] when the household cannot see it or its content,
   /// [ObjectNotSavable] when unsupported, and a [StateError] when the
@@ -73,15 +82,25 @@ final class ObjectSaver {
     }
     _stillCurrent();
     if (object == null) throw ObjectNotFound(id);
-    final archive = object.type == 'files/folder';
-    final open = switch (object.type) {
-      'files/file' when id.startsWith('stube:files:file:') => openContent,
-      'files/folder' when id.startsWith('stube:files:folder:') => openArchive,
-      _ => null,
+    final (open, ending) = switch (object.type) {
+      'files/file' when id.startsWith('stube:files:file:') => (openContent, ''),
+      'files/folder' when id.startsWith('stube:files:folder:') => (
+        openArchive,
+        '.zip',
+      ),
+      'contacts/book' when id.startsWith('stube:contacts:book:') => (
+        openContacts,
+        '.vcf',
+      ),
+      'calendar/calendar' when id.startsWith('stube:calendar:calendar:') => (
+        openCalendar,
+        '.ics',
+      ),
+      _ => (null, ''),
     };
     if (open == null) throw ObjectNotSavable(id);
     final stem = _safeName(object.title);
-    final name = archive ? _archiveName(stem) : stem;
+    final name = ending.isEmpty ? stem : _nameWith(stem, ending);
     final scratch = await dialog.createScratchDirectory();
     try {
       _stillCurrent();
@@ -129,16 +148,17 @@ final class ObjectSaver {
 }
 
 /// Leave room for the extension in a 255-byte cache filename.
-String _archiveName(String stem) {
+String _nameWith(String stem, String ending) {
   final bytes = utf8.encode(stem);
   var end = bytes.length;
-  if (end > 251) {
-    end = 251;
+  final room = 255 - ending.length;
+  if (end > room) {
+    end = room;
     while ((bytes[end] & 0xc0) == 0x80) {
       end--;
     }
   }
-  return '${utf8.decode(bytes.sublist(0, end))}.zip';
+  return '${utf8.decode(bytes.sublist(0, end))}$ending';
 }
 
 /// The last path segment of [title] without control characters, or `file`
@@ -150,13 +170,12 @@ String _safeName(String? title) {
 }
 
 /// The content request of one account session, in the form
-/// [ObjectSaver.openContent] takes: `GET /api/files/v1/files/{id}/content`
-/// through the session's own client, which refreshes an expired token once and
-/// ends the account when the server confirms it is revoked. Set [archive]
-/// to read a folder ZIP instead.
+/// [ObjectSaver] takes: `GET` of [path] through the session's own client, which
+/// refreshes an expired token once and ends the account when the server
+/// confirms it is revoked.
 Future<Stream<List<int>>> Function(String id) sessionContentOpener(
   AccountSession session, {
-  bool archive = false,
+  required String Function(String id) path,
   required http.Client httpClient,
   required bool Function() isCurrent,
   required Future<void> Function(AccountSession session)
@@ -175,10 +194,6 @@ Future<Stream<List<int>>> Function(String id) sessionContentOpener(
   );
   return (id) async {
     if (!current()) throw StateError('The session or household changed');
-    return client.getStream(
-      archive
-          ? '/api/files/v1/folders/$id/archive'
-          : '/api/files/v1/files/$id/content',
-    );
+    return client.getStream(path(id));
   };
 }

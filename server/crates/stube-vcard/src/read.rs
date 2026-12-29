@@ -178,7 +178,7 @@ pub(crate) fn is_plain(line: &Line<'_>) -> bool {
 }
 
 /// A phone number, also as a `tel:` address without parameters.
-fn number(line: &Line<'_>) -> Option<String> {
+pub(crate) fn number(line: &Line<'_>) -> Option<String> {
     let value = line.value()?;
     if is_plain(line) {
         return Some(unescape(value).trim().to_owned());
@@ -254,7 +254,7 @@ pub(crate) fn is_day(text: &str) -> bool {
     (1..=last).contains(&day)
 }
 
-fn cut(text: &str, most: usize) -> String {
+pub(crate) fn cut(text: &str, most: usize) -> String {
     match text.char_indices().nth(most) {
         Some((at, _)) => format!("{}…", &text[..at]),
         None => text.to_owned(),

@@ -4,11 +4,18 @@ import { Fake } from "./fake.ts";
 
 afterEach(cleanup);
 
+async function connect(view: ReturnType<Fake["open"]>) {
+  await fireEvent.click(
+    await view.findByRole("button", { name: "More actions" }),
+  );
+  await fireEvent.click(await view.findByText("Connect a phone"));
+}
+
 test("connect_a_phone_opens_settings", async () => {
   const fake = new Fake();
   const view = fake.open();
   const { ctx } = fake;
-  await fireEvent.click(await view.findByText("Connect a phone"));
+  await connect(view);
   expect(ctx.calls.openModule).toEqual([
     {
       moduleId: "system:settings",
@@ -17,7 +24,7 @@ test("connect_a_phone_opens_settings", async () => {
   ]);
   // A host that cannot open Settings says where to go instead.
   ctx.openModule = () => Promise.reject(new Error("unavailable"));
-  await fireEvent.click(view.getByText("Connect a phone"));
+  await connect(view);
   await vi.waitFor(() => {
     expect(ctx.calls.toast[0]?.message).toContain("Settings on the web");
   });
@@ -25,7 +32,7 @@ test("connect_a_phone_opens_settings", async () => {
   ctx.calls.toast.length = 0;
   ctx.openModule = () =>
     Promise.reject(new DOMException("limit", "QuotaExceededError"));
-  await fireEvent.click(view.getByText("Connect a phone"));
+  await connect(view);
   await Promise.resolve();
   expect(ctx.calls.toast).toEqual([]);
 });
@@ -33,9 +40,9 @@ test("connect_a_phone_opens_settings", async () => {
 test("connect_a_phone_needs_access", async () => {
   const fake = new Fake();
   const view = fake.open();
-  await view.findByText("Connect a phone");
+  await view.findByRole("button", { name: "More actions" });
   fake.denied = 403;
   await fireEvent.click(view.getByText("Refresh"));
   await view.findByText("Access revoked");
-  expect(view.queryByText("Connect a phone")).toBeNull();
+  expect(view.queryByRole("button", { name: "More actions" })).toBeNull();
 });

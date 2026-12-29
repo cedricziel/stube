@@ -135,6 +135,19 @@ export const crumbsOf = (
       : { label: label(node), href: href(node) },
   );
 
+const SCAN_STATUS: Readonly<Partial<Record<string, string>>> = {
+  waiting: "Waiting to be read",
+  read: "Read. Search finds its words",
+  partial: "Partly read. Search finds the words of some pages",
+  "no-words": "No words found",
+  failed: "Could not be read. Search finds it by name",
+  off: "Not read. Reading scans is off",
+};
+
+/** Whether the words on a scan were read; undefined for other files and an unknown status. */
+export const scanStatus = (node: FileNode): string | undefined =>
+  node.scan_text && SCAN_STATUS[node.scan_text];
+
 /** What a folder holds, as a row says it; empty when the server gives no count. */
 export function holds(node: FileNode, showHidden: boolean): string {
   if (!node.child_count) return "";

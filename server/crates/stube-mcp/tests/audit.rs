@@ -55,6 +55,8 @@ impl HouseholdModules for DemoOn {
     }
 }
 
+const FULL: &str = "Delete something to make room.";
+
 /// A dispatcher that answers what it was told, after `effect` ran in the call's scope.
 struct Answer {
     db: Db,
@@ -64,6 +66,8 @@ struct Answer {
     /// How many calls reached the module.
     dispatched: Arc<AtomicUsize>,
     revoked: Arc<AtomicBool>,
+    /// Whether the storage is full, which refuses the call before `reply`.
+    full: Arc<AtomicBool>,
 }
 
 impl Dispatch for Answer {
@@ -82,6 +86,10 @@ impl Dispatch for Answer {
                 return Ok(value.clone());
             }
             self.dispatched.fetch_add(1, Ordering::SeqCst);
+            if self.full.load(Ordering::SeqCst) {
+                let full = Problem::core(CoreProblem::InsufficientStorage);
+                return Err(full.with_detail(FULL));
+            }
             if self.roll_back {
                 let mut tx = ModuleTxSource::core(self.db.clone())
                     .begin(ctx.scope())
@@ -119,6 +127,7 @@ struct Harness {
     audit: Arc<Audit>,
     dispatched: Arc<AtomicUsize>,
     revoked: Arc<AtomicBool>,
+    full: Arc<AtomicBool>,
     test_db: TestDb,
     household: HouseholdId,
     account: AccountId,
@@ -158,6 +167,7 @@ impl Harness {
             &sealer,
         ));
         let revoked = Arc::new(AtomicBool::new(false));
+        let full = Arc::new(AtomicBool::new(false));
         let dispatched = Arc::new(AtomicUsize::new(0));
         let tool = ToolSpec::builder("get", "Get", "Gets a thing")
             .input_schema(json!({"type": "object", "additionalProperties": true}))
@@ -187,6 +197,7 @@ impl Harness {
                 reply,
                 roll_back,
                 revoked: Arc::clone(&revoked),
+                full: Arc::clone(&full),
                 dispatched: Arc::clone(&dispatched),
             }),
             Arc::clone(&audit),
@@ -196,6 +207,7 @@ impl Harness {
             audit,
             dispatched,
             revoked,
+            full,
             test_db,
             household,
             account: AccountId::new(),
@@ -522,6 +534,60 @@ async fn keyed_tool_replays_once() {
         .rows("SELECT sealed FROM core.idempotency_keys")
         .await;
     assert!(rows[0].get::<bool, _>("sealed"));
+}
+
+/// As over REST, a refusal for want of room is not kept as the answer to its key.
+#[tokio::test]
+async fn full_storage_is_told_and_the_same_key_works_once_there_is_room() {
+    let harness = Harness::new(Ok(json!({"id":"made"})), false).await;
+    let principal = Principal::mint(
+        PrincipalKind::Agent,
+        Jti::new("t"),
+        Scopes::from_iter(["demo:write"]),
+    )
+    .with_household_id(harness.household)
+    .with_account_id(harness.account)
+    .with_client_id(ClientId::new("agent"));
+    let create = || {
+        let arguments = r#"{"name":"Box","idempotency_key":"same"}"#;
+        harness.tool_as("demo_create", arguments, principal.clone(), None)
+    };
+
+    harness.full.store(true, Ordering::SeqCst);
+    let refused = create().await.1;
+    let result = &refused["result"];
+    assert_eq!(result["isError"], true, "{refused}");
+    let problem = &result["_meta"]["dev.stube/problem"];
+    assert_eq!(problem["type"], "urn:stube:problem:insufficient-storage");
+    assert_eq!(problem["status"], 507);
+    assert_eq!(problem["detail"], FULL);
+    assert_eq!(result["content"][0]["text"], FULL);
+
+    harness.full.store(false, Ordering::SeqCst);
+    let made = create().await.1;
+    assert_eq!(made["result"]["structuredContent"]["id"], "made", "{made}");
+    assert_eq!(create().await.1, made);
+    assert_eq!(harness.dispatched.load(Ordering::SeqCst), 2);
+}
+
+/// The detail of a fault is for the log, and never for the client.
+#[tokio::test]
+async fn fault_keeps_its_detail_from_the_client() {
+    let fault = Problem::core(CoreProblem::Internal).with_detail("relation m_demo.secret");
+    let harness = Harness::new(Err(fault), false).await;
+    let principal = Principal::mint(
+        PrincipalKind::Agent,
+        Jti::new("t"),
+        Scopes::from_iter(["demo:read"]),
+    )
+    .with_household_id(harness.household)
+    .with_account_id(harness.account)
+    .with_client_id(ClientId::new("agent"));
+
+    let (_, reply) = harness.call_as("{}", principal).await;
+
+    assert_eq!(reply["error"]["code"], -32603, "{reply}");
+    assert!(!reply.to_string().contains("m_demo"), "{reply}");
 }
 
 #[tokio::test]

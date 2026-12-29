@@ -85,12 +85,18 @@ async function openReports(size: { width: number; height: number }): Promise<voi
 const row = (name: string) => page.locator(`[data-node="${REPORT_FILES.find((f) => f.name === name)!.id}"]`);
 const listbox = () => page.locator("[role=listbox]").first();
 const scrollTop = () => listbox().evaluate((el) => el.scrollTop);
-/** Scrolls the list the way a person does, so the scroll handlers run. */
+/** Scrolls the list the way a person does, so the scroll handlers run, and waits until it has moved. */
 async function scrollList(): Promise<number> {
   await listbox().hover();
+  await listbox().evaluate((el) => {
+    (window as any).__scrolled = new Promise((resolve) => { el.addEventListener("scroll", resolve, { once: true }); });
+  });
   await page.mouse.wheel(0, 600);
-  await expect.poll(scrollTop).toBeGreaterThan(0);
-  return scrollTop();
+  // The browser scrolls after the wheel call returns, later on a busy machine.
+  await page.evaluate(() => (window as any).__scrolled.then(() => undefined));
+  const scrolled = await scrollTop();
+  expect(scrolled).toBeGreaterThan(0);
+  return scrolled;
 }
 const detailsPane = () => page.locator("aside[aria-label=Details]");
 const listRequests = (folder: string) =>

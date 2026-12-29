@@ -1,5 +1,6 @@
 "use strict";
 (() => {
+  const texts = document.currentScript.dataset;
   const button = document.getElementById("copy-codes");
   if (!button || !navigator.clipboard) return;
   const status = document.getElementById("copy-status");
@@ -8,9 +9,9 @@
     const codes = [...document.querySelectorAll(".codes code")].map((code) => code.textContent);
     try {
       await navigator.clipboard.writeText(codes.join("\n"));
-      status.textContent = "Codes copied.";
+      status.textContent = texts.copied;
     } catch {
-      status.textContent = "The codes could not be copied. Select them and copy them.";
+      status.textContent = texts.failed;
     }
   });
 })();

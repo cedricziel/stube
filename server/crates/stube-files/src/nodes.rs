@@ -252,7 +252,9 @@ pub async fn batch_stat(
             Err(problem) => return Err(problem),
         }
     }
+    crate::scan_text::describe(&mut tx, principal, &mut items).await?;
     tx.commit().await?;
+    crate::scan_text::apply_switch(ctx, &scope, &mut items).await?;
     Ok(StatBody { items, not_found })
 }
 
@@ -947,12 +949,7 @@ async fn patch_route(
 /// The node routes of `/api/files/v1`.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
-    let op = |id: &str| {
-        OperationBuilder::new()
-            .operation_id(Some(id))
-            .tag("files")
-            .build()
-    };
+    let op = |id: &str| OperationBuilder::new().operation_id(Some(id)).tag("files");
     vec![
         RouteSpec::new(
             1,
@@ -970,7 +967,13 @@ pub fn routes() -> Vec<RouteSpec> {
             Method::POST,
             "/nodes/stat",
             post(batch_stat_route),
-            op("batchStatNodes"),
+            op("batchStatNodes")
+                .description(Some(
+                    "Up to 100 files and folders by ID. A PDF without a text layer carries \
+                     `scan_text`, as in a folder listing. An ID the caller may not view is in \
+                     `not_found`, like one that does not exist.",
+                ))
+                .build(),
         ),
         RouteSpec::new(
             1,
@@ -985,7 +988,7 @@ pub fn routes() -> Vec<RouteSpec> {
             Method::GET,
             "/nodes/{id}/path",
             get(path_route),
-            op("nodePath"),
+            op("nodePath").build(),
         ),
         RouteSpec::new(
             1,
