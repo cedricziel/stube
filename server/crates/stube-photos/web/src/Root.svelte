@@ -636,6 +636,8 @@
   /** Whether the page is narrow enough (720 px) for the scrubber to be a rail beside the grid. */
   let pageWidth = $state(0);
   const compact = $derived(pageWidth > 0 && pageWidth <= 720);
+  /** Below 390 px the word Upload does not fit beside the tabs; its icon stands for it. */
+  const slim = $derived(pageWidth > 0 && pageWidth < 390);
   /** `--space-16`, which the row height is counted in. */
   let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
@@ -1732,7 +1734,7 @@
     />
   {/if}
   <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
-  <header class="topbar" class:narrow={compact}>
+  <header class="topbar" class:narrow={compact} class:slim>
     <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
     <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
     {#if compact && albumsAllowed && !onAlbums}
@@ -1772,7 +1774,10 @@
       </span>
     {/if}
     {#if canUpload}
-      <Button variant="primary" onclick={() => picker?.click()}>Upload</Button>
+      <Button variant="primary" class={slim ? "slim-upload" : ""} title="Upload" onclick={() => picker?.click()}>
+        {#if slim}<Icon name="upload" />{/if}
+        <span class:unseen={slim}>Upload</span>
+      </Button>
       <input
         bind:this={picker}
         type="file"
@@ -2071,6 +2076,12 @@
     gap: var(--space-2);
     margin-inline-start: auto;
   }
+  .buttons :global(.slim-upload) {
+    min-inline-size: var(--touch-target);
+    gap: 0;
+    padding-inline: var(--space-2);
+  }
+  span.unseen,
   h1.unseen {
     position: absolute;
     inline-size: 1px;
@@ -2103,6 +2114,10 @@
   }
   .filters :global(label) {
     padding-inline: var(--space-2);
+  }
+  /* So that all five stay on one line at 360 px, and the photos start higher. */
+  .slim .filters :global(label) {
+    padding-inline: var(--space-1);
   }
   h1 {
     margin: 0;

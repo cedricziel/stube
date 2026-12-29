@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
+  import { Button, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
   import {
     albumPath,
     ALBUMS_PATH,
@@ -596,10 +596,14 @@
 {#snippet newAlbum()}
   <Button
     variant="primary"
+    title="New album"
     onclick={() => {
       creating = true;
-    }}>New album</Button
+    }}
   >
+    <span class="plus"><Icon name="plus" /></span>
+    <span class="word">New album</span>
+  </Button>
 {/snippet}
 
 {#if route.kind !== "list"}
@@ -821,6 +825,23 @@
     gap: var(--space-2);
     margin-inline-start: auto;
     white-space: nowrap;
+  }
+  .plus {
+    display: none;
+  }
+  /* The title line of a phone under 390 px: the icon stands for the words, which stay the name. */
+  @container head (max-width: 341px) {
+    .tabbed .plus {
+      display: grid;
+    }
+    .tabbed .word {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
   /* Flush with the album titles. */
   .phones :global(.line) {
