@@ -27,6 +27,7 @@ export function openSettings(
   options: TestContextOptions & {
     appearance?: AppearanceAccess;
     account?: AccountAccess;
+    appNames?: Readonly<Record<string, string>>;
   } = {},
 ) {
   const ctx = createTestContext({
@@ -37,6 +38,7 @@ export function openSettings(
   if (options.appearance)
     Object.assign(ctx, { appearance: options.appearance });
   if (options.account) Object.assign(ctx, { account: options.account });
+  if (options.appNames) Object.assign(ctx, { appNames: options.appNames });
   const el = document.createElement("div");
   document.body.replaceChildren(el);
   const handle = mount(el, ctx);

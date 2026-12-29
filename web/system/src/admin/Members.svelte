@@ -4,11 +4,20 @@
   import { SvelteSet } from "svelte/reactivity";
   import { asProblem, call, explain, listAll } from "../api.ts";
   import Loaded from "../Loaded.svelte";
+  import { texts } from "../texts/index.ts";
   import type { Household, Member } from "./api.ts";
   import { grantable, ROLE_LABELS, type Role, roleOptions } from "./roles.ts";
 
   let { ctx, readOnly = false }: { ctx: ModuleContext; readOnly?: boolean } =
     $props();
+
+  const t = texts();
+  /** A role in words: in Settings its language, in Admin still English. */
+  const roleOf = ({ id, role }: Member) => {
+    const mine = id === ctx.session.accountId;
+    if (!readOnly) return ROLE_LABELS[role] + (mine ? " (you)" : "");
+    return mine ? t.roles.yours(t.roles[role]) : t.roles[role];
+  };
 
   const options = $derived(roleOptions(ctx.session.role));
   const manageable = (m: Member) =>
@@ -160,9 +169,7 @@
           </Button>
         {:else}
           <span class="type-meta">
-            {ROLE_LABELS[member.role]}{member.id === ctx.session.accountId
-              ? " (you)"
-              : ""}
+            {roleOf(member)}
           </span>
         {/if}
       </li>

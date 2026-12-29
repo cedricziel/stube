@@ -1,4 +1,5 @@
 import type { ModuleContext } from "@stube/sdk";
+import { appName } from "../format.ts";
 
 /** The desktop `preferences` and dock position (design D8) that Appearance changes. */
 export interface Appearance {
@@ -29,4 +30,12 @@ export interface AccountAccess {
 export interface SettingsContext extends ModuleContext {
   readonly appearance?: AppearanceAccess;
   readonly account?: AccountAccess;
+  /** The apps' names by module id, as the desktop shows them. */
+  readonly appNames?: Readonly<Record<string, string>>;
 }
+
+/** Names an app by its id as the desktop does, or in English where the desktop did not say. */
+export const appNames =
+  (ctx: ModuleContext) =>
+  (id: string): string =>
+    (ctx as SettingsContext).appNames?.[id] ?? appName(id);
