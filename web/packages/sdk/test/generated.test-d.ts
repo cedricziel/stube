@@ -1,4 +1,5 @@
-import { type ApiAccess, createApiClient } from "@stube/sdk";
+import type { ApiAccess } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
 import { describe, expectTypeOf, it } from "vitest";
 

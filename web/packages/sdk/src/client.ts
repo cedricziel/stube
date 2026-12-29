@@ -9,7 +9,8 @@ import type {
   SuccessResponseJSON,
 } from "openapi-typescript-helpers";
 import type { ApiAccess } from "./contract.ts";
-import { ProblemError } from "./problem.ts";
+// By its public name: a module bundles this file but shares the shell's `ProblemError`.
+import { ProblemError } from "@stube/sdk";
 
 /** The operation behind a path and method, as `openapi-typescript` writes it. */
 type Operation<

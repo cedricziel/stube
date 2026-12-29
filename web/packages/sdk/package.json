@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./client": "./src/client.ts",
     "./openapi": {
       "types": "./src/generated/openapi.d.ts"
     },

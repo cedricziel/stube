@@ -41,6 +41,15 @@ describe("runtime modes", () => {
     expect(built.bundle["runtime"]).toEqual({ mode: "bundled" });
   });
 
+  it("api_client_is_bundled_and_shares_the_sdk", async () => {
+    const built = await buildSource(
+      `export { createApiClient as mount } from "${ROOT}web/packages/sdk/src/client.ts";`,
+      { id: "files" },
+    );
+    const entry = built.read(built.bundle["entry"] as string);
+    expect(imports(entry)).toEqual(["@stube/sdk"]);
+  });
+
   it("rejects_shell_import", async () => {
     await expect(
       buildSource(`import "${ROOT}web/shell/src/desktop.ts";`, { id: "files" }),

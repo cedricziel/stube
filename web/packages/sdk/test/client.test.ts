@@ -1,5 +1,6 @@
 import type { paths } from "@stube/sdk/openapi";
-import { type ApiAccess, createApiClient, ProblemError } from "@stube/sdk";
+import { type ApiAccess, ProblemError } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
 import { describe, expect, it } from "vitest";
 
 const RULE = {
