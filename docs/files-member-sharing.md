@@ -39,6 +39,10 @@ Choose the account entry for the person and item you intend to change. Ask the a
 
 If the grant changed, list it again and review the new details. For an interrupted request, retry the same arguments and key. The result shows whether the account could still view or edit the item at the time of removal. A retry returns that original result. Access through parent folders, groups, household grants and guest links is unchanged.
 
+## Download from a view link
+
+Press **Download** or **Download folder**. Your browser downloads the file or the ZIP itself and shows its progress with its other downloads, so large files work too.
+
 ## Play a recording from a view link
 
 A view link opens in a browser, without an account. To play a video or a recording without loading the whole file first, the page starts a temporary helper in the browser. The helper stores no files, and the page asks the browser to remove it when you leave.

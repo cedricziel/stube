@@ -78,7 +78,7 @@ impl FolderPage {
 }
 
 /// `GET /folders/{id}/archive`.
-async fn archive_route(
+pub(crate) async fn archive_route(
     State(ctx): State<ModuleCtx>,
     principal: Principal,
     Path(id): Path<Uuid>,

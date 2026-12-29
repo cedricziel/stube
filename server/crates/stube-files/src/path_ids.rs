@@ -18,6 +18,7 @@ pub(crate) fn describe(mut route: RouteSpec) -> RouteSpec {
         Some("mounts") => {
             "The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found"
         }
+        Some("notebooks") => "The notebook folder's UUID, not its full ID",
         Some("nodes") => "The UUID of the folder or file, not its full ID",
         Some("spaces") => "The space's UUID, not a full ID",
         Some("trash") => "The UUID of the deleted folder or file, not its full ID",
