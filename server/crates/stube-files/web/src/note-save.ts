@@ -75,6 +75,8 @@ export interface Report {
     readonly name: string;
     /** The folder of a separate file, unset when the note itself was written. */
     readonly parent?: string;
+    /** The ID of that separate file. */
+    readonly copy?: string;
   };
   /** Someone else changed the note, and the person can add no file beside it. */
   readonly alone?: true;
@@ -162,7 +164,7 @@ async function beside(
   );
   // The copy exists now; failing to read its version only means the next save is a copy too.
   const base = await holding(api, copy.id, text, signal).catch(() => undefined);
-  return { base, name: copy.name, parent };
+  return { base, name: copy.name, parent, copy: copy.id };
 }
 
 async function write(

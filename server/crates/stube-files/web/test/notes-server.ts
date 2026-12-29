@@ -1,0 +1,263 @@
+/** An in-memory stand-in for the notebook and content routes, for the tests of Notes. */
+import type { ApiAccess, ModuleContext } from "@stube/sdk";
+import { createTestContext } from "@stube/sdk/testing";
+import { within } from "@testing-library/dom";
+import { mount } from "../src/index.ts";
+import { pathId } from "../src/api.ts";
+import type { Entry, Notebook } from "../src/notes/api.ts";
+import { fileId, folderId, problem } from "./fixtures.ts";
+import { fakeServer } from "./upload-server.ts";
+
+export const BOOK = folderId(1);
+export const HOME = folderId(100);
+
+interface Stored {
+  name: string;
+  parent: string;
+  text: string;
+  version: number;
+}
+
+export function notesServer() {
+  const uploading = fakeServer();
+  const blobs = new Map<string, string>();
+  const books: Notebook[] = [];
+  const folders = new Map<string, { name: string; parent: string }>();
+  const files = new Map<string, Stored>();
+  const server = {
+    books,
+    folders,
+    files,
+    /** `"<METHOD> <path>"` of every request but uploads. */
+    log: [] as string[],
+    /** Answers instead of the route. */
+    fail: undefined as
+      ((method: string, path: string) => Response | undefined) | undefined,
+    /** Pages of the flat list hold this many. */
+    page: 2000,
+    api: undefined as unknown as ApiAccess,
+  };
+  const gone = () => problem(404, "urn:stube:problem:not-found", "Not found");
+  const entries = (): Entry[] => [
+    ...[...folders].map(([id, folder]) => ({
+      id,
+      ...folder,
+      kind: "folder" as const,
+      modified_at: "2026-12-01T10:00:00Z",
+    })),
+    ...[...files].map(([id, { name, parent, version }]) => ({
+      id,
+      name,
+      parent,
+      kind: "file" as const,
+      modified_at: `2026-12-02T10:00:${String(version).padStart(2, "0")}Z`,
+    })),
+  ];
+  const within_ = (book: string): Entry[] => {
+    const all = entries();
+    const known = new Set([book]);
+    for (let size = 0; size !== known.size;) {
+      size = known.size;
+      for (const one of all) if (known.has(one.parent)) known.add(one.id);
+    }
+    return all.filter((one) => known.has(one.id) && one.id !== book);
+  };
+
+  function route(method: string, path: string, init: RequestInit): Response {
+    const headers = new Headers(init.headers);
+    const url = new URL(path, "http://stube.test");
+    if (url.pathname === "/api/files/v1/notebooks") {
+      if (method === "GET") return Response.json({ items: books });
+      const body = JSON.parse(init.body as string) as { name: string };
+      let book = books.find((one) => one.own);
+      if (!book) {
+        book = {
+          id: BOOK,
+          name: body.name,
+          own: true,
+          shared: false,
+          can_edit: true,
+        };
+        books.push(book);
+      }
+      return Response.json(book, { status: 201 });
+    }
+    if (method === "GET" && url.pathname === "/api/files/v1/spaces")
+      return Response.json({
+        items: [
+          { id: "stube:files:space:1", kind: "home", name: "Home", root: HOME },
+        ],
+      });
+    if (method === "POST" && url.pathname === "/api/files/v1/folders") {
+      const { name, parent } = JSON.parse(init.body as string) as {
+        name: string;
+        parent: string;
+      };
+      const id = folderId(500 + folders.size);
+      folders.set(id, { name, parent });
+      return Response.json(
+        { id, kind: "folder", name, parent },
+        { status: 201 },
+      );
+    }
+    const list = /^\/api\/files\/v1\/notebooks\/([\w-]+)\/notes$/.exec(
+      url.pathname,
+    );
+    if (list) {
+      const book = books.find((one) => pathId(one.id) === list[1]);
+      if (!book) return gone();
+      const all = within_(book.id);
+      const etag = `"${String(JSON.stringify(all).length)}-${all.map((e) => e.modified_at.slice(17, 19)).join("")}"`;
+      if (headers.get("if-none-match") === etag)
+        return new Response(null, { status: 304 });
+      const from = Number(url.searchParams.get("cursor") ?? 0);
+      const items = all.slice(from, from + server.page);
+      const next =
+        from + server.page < all.length ? String(from + server.page) : null;
+      return Response.json({ items, next_cursor: next }, { headers: { etag } });
+    }
+    const content = /^\/api\/files\/v1\/files\/([\w-]+)\/content$/.exec(
+      url.pathname,
+    );
+    if (content) {
+      const id = `stube:files:file:${content[1] ?? ""}`;
+      const file = files.get(id);
+      if (!file) return gone();
+      const etag = (): string => `"${String(file.version)}"`;
+      if (method === "GET")
+        return new Response(file.text, { headers: { etag: etag() } });
+      if (headers.get("if-match") !== etag())
+        return problem(
+          412,
+          "urn:stube:problem:precondition-failed",
+          "Precondition failed",
+        );
+      const { blob } = JSON.parse(init.body as string) as { blob: string };
+      file.text = blobs.get(blob) ?? "";
+      file.version += 1;
+      return Response.json(
+        { id, kind: "file", name: file.name, parent: file.parent },
+        { headers: { etag: etag() } },
+      );
+    }
+    if (method === "POST" && url.pathname === "/api/files/v1/files") {
+      const body = JSON.parse(init.body as string) as {
+        name: string;
+        parent: string;
+        blob: string;
+      };
+      const taken = [...files.values()].some(
+        (file) => file.name === body.name && file.parent === body.parent,
+      );
+      const name = taken ? body.name.replace(/(\.\w+)$/, " (1)$1") : body.name;
+      const id = fileId(500 + files.size);
+      files.set(id, {
+        name,
+        parent: body.parent,
+        text: blobs.get(body.blob) ?? "",
+        version: 1,
+      });
+      return Response.json(
+        { id, kind: "file", name, parent: body.parent },
+        { status: 201 },
+      );
+    }
+    return gone();
+  }
+
+  server.api = {
+    mediaUrl: (path) => `https://stube.test${path}`,
+    fetch: async (path, init = {}) => {
+      const method = (init.method ?? "GET").toUpperCase();
+      if (path.startsWith("/api/v1/uploads")) {
+        const response = await uploading.api.fetch(path, init);
+        if (method === "PATCH" && response.status === 201) {
+          const { blake3 } = (await response.clone().json()) as {
+            blake3: string;
+          };
+          blobs.set(blake3, await (init.body as Blob).text());
+        }
+        return response;
+      }
+      server.log.push(`${method} ${path}`);
+      return server.fail?.(method, path) ?? route(method, path, init);
+    },
+  };
+  return server;
+}
+
+export type NotesServer = ReturnType<typeof notesServer>;
+
+/** A notebook with a folder and three notes. */
+export function filled(): NotesServer {
+  const server = notesServer();
+  server.books.push({
+    id: BOOK,
+    name: "Notes",
+    own: true,
+    shared: false,
+    can_edit: true,
+  });
+  const trips = folderId(2);
+  server.folders.set(trips, { name: "Trips", parent: BOOK });
+  const add = (n: number, name: string, parent: string, text: string): void => {
+    server.files.set(fileId(n), { name, parent, text, version: 1 });
+  };
+  add(10, "Packing list.md", trips, "Shoes and a map");
+  add(11, "Garden.md", BOOK, "Beans in May");
+  add(12, "Backpack repair.md", BOOK, "New strap");
+  return server;
+}
+
+/** Mounts Notes and follows its own navigation, as a window does. */
+export function openNotes(server: NotesServer, path = "/") {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const base = createTestContext({
+    module: { id: "notes", version: "0.1.0" },
+    route: path,
+  });
+  const listeners = new Set<(route: ModuleContext["route"]) => void>();
+  const guards = new Set<() => boolean | Promise<boolean>>();
+  const navigate: ModuleContext["navigate"] = (to, opts) => {
+    base.navigate(to, opts);
+    const url = new URL(to, "http://stube.test");
+    for (const tell of listeners)
+      tell({ path: url.pathname, query: url.searchParams });
+  };
+  const ctx: ModuleContext = {
+    ...base,
+    api: server.api,
+    navigate,
+    onRouteChange: (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    window: Object.assign(
+      Object.create(base.window) as ModuleContext["window"],
+      {
+        onBeforeClose: (cb: () => boolean | Promise<boolean>) => {
+          guards.add(cb);
+          return () => guards.delete(cb);
+        },
+      },
+    ),
+  };
+  const handle = mount(el, ctx);
+  return {
+    el,
+    ctx,
+    calls: base.calls,
+    ui: within(el),
+    navigate,
+    /** Asks as the shell does before it closes the window. */
+    close: async (): Promise<boolean> =>
+      (await Promise.all([...guards].map(async (guard) => guard()))).every(
+        Boolean,
+      ),
+    unmount: () => handle.unmount(),
+  };
+}
+
+export const notePath = (note: string, book = BOOK): string =>
+  `/book/${book}/note/${note}`;

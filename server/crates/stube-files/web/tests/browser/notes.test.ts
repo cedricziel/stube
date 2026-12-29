@@ -1,0 +1,159 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import "../../../../../../web/packages/tokens/dist/tokens.css";
+import "../../../../../../web/packages/tokens/dist/typography.css";
+import { fileId, folderId } from "../../test/fixtures.ts";
+import {
+  BOOK,
+  notePath,
+  notesServer,
+  openNotes,
+} from "../../test/notes-server.ts";
+
+const TRIPS = folderId(2);
+const HOUSE = folderId(3);
+const PACKING = fileId(10);
+const PACKING_TEXT = `# Packing list
+
+For the lake house, from **Friday**.
+
+- [x] Shoes and a rain jacket
+- [x] Map and the bus tickets
+- [ ] Charger
+- [ ] Board games
+
+## Food
+
+| What | Who |
+| --- | --- |
+| Bread, cheese | Kim |
+| Coffee | Sam |
+`;
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const off of cleanup.splice(0)) await off();
+  document.body.replaceChildren();
+});
+
+/** Synthetic notes in a window of this size. */
+async function open(width: number, height: number, path = "/") {
+  await page.viewport(width, height);
+  const server = notesServer();
+  server.books.push({
+    id: BOOK,
+    name: "Notes",
+    own: true,
+    shared: false,
+    can_edit: true,
+  });
+  server.books.push({
+    id: folderId(9),
+    name: "House",
+    own: true,
+    shared: true,
+    can_edit: true,
+  });
+  server.folders.set(TRIPS, { name: "Trips", parent: BOOK });
+  server.folders.set(HOUSE, { name: "Recipes", parent: BOOK });
+  const add = (n: number, name: string, parent: string, text: string): void => {
+    server.files.set(fileId(n), { name, parent, text, version: 1 });
+  };
+  add(10, "Packing list.md", TRIPS, PACKING_TEXT);
+  add(11, "Lake house.md", TRIPS, "Key is with the neighbour.");
+  add(12, "Bread.md", HOUSE, "500 g flour");
+  add(13, "Books to read.md", BOOK, "- A novel");
+  add(14, "Garden.md", BOOK, "Beans in May");
+  add(15, "Backpack repair.md", BOOK, "New strap");
+  document.body.style.margin = "0";
+  document.body.style.blockSize = "100vh";
+  const app = openNotes(server, path);
+  app.el.style.blockSize = "100vh";
+  cleanup.push(() => app.unmount());
+  return { ...app, server };
+}
+
+/** Keeps a picture for a review: `VITE_CAPTURE=../../.shots pnpm exec vitest run <this file>`. */
+const shot = async (name: string): Promise<void> => {
+  const out: unknown = import.meta.env["VITE_CAPTURE"];
+  if (typeof out === "string")
+    await page.screenshot({ path: `${out}/notes-${name}.png` });
+};
+
+/** Nothing reaches past the window. */
+function fits(el: HTMLElement): void {
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+    window.innerWidth,
+  );
+  for (const button of el.querySelectorAll<HTMLElement>("button")) {
+    if (!button.checkVisibility()) continue;
+    const box = button.getBoundingClientRect();
+    expect(box.right, button.textContent).toBeLessThanOrEqual(
+      window.innerWidth,
+    );
+    expect(box.left, button.textContent).toBeGreaterThanOrEqual(0);
+  }
+}
+
+describe("Notes in a browser", () => {
+  it("a_wide_window_shows_folders_and_note", async () => {
+    const { el } = await open(980, 640, notePath(PACKING));
+    await expect
+      .element(page.getByText(/Shoes and a rain jacket/))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("treeitem", { name: "Lake house" }))
+      .toBeVisible();
+    fits(el);
+    await shot("wide");
+  });
+
+  it("a_phone_goes_from_folders_to_note_and_back", async () => {
+    const { el } = await open(390, 760);
+    await expect.element(page.getByRole("tree")).toBeVisible();
+    fits(el);
+    await shot("phone-list");
+    await userEvent.click(page.getByRole("treeitem", { name: "Trips" }));
+    await userEvent.click(page.getByRole("treeitem", { name: "Packing list" }));
+    await expect
+      .element(page.getByText(/Shoes and a rain jacket/))
+      .toBeVisible();
+    expect(el.querySelector('[role="tree"]')).toBeNull();
+    fits(el);
+    await shot("phone-note");
+    await userEvent.click(
+      page.getByRole("button", { name: "Back to the notes" }),
+    );
+    await expect.element(page.getByRole("tree")).toBeVisible();
+  });
+
+  it("the_keyboard_opens_a_note_by_name", async () => {
+    await open(980, 640);
+    await expect.element(page.getByRole("tree")).toBeVisible();
+    await userEvent.keyboard("{Control>}o{/Control}");
+    await userEvent.keyboard("pack");
+    await expect
+      .element(page.getByRole("option", { name: "Packing list Trips" }))
+      .toBeVisible();
+    await shot("open-note");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(page.getByText(/Shoes and a rain jacket/))
+      .toBeVisible();
+  });
+
+  it("typing_saves_on_leaving", async () => {
+    const { server } = await open(980, 640, notePath(PACKING));
+    await userEvent.click(page.getByRole("button", { name: "Edit" }));
+    await expect
+      .element(page.getByRole("textbox", { name: "Text of Packing list" }))
+      .toHaveFocus();
+    await userEvent.keyboard("New ");
+    await shot("edit");
+    await userEvent.click(page.getByRole("treeitem", { name: "Garden" }));
+    await expect.element(page.getByText("Beans in May")).toBeVisible();
+    await expect
+      .poll(() => server.files.get(PACKING)?.text)
+      .toBe(`New ${PACKING_TEXT}`);
+  });
+});

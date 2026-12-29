@@ -48,7 +48,7 @@ use std::sync::Arc;
 use stube_sdk::events::EventSubscriber;
 use stube_sdk::jobs::{JobKind, RecurringJob};
 use stube_sdk::snapshot::SnapshotSource;
-use stube_sdk::surface::ClientSurface;
+use stube_sdk::surface::{AppEntry, ClientSurface};
 use stube_sdk::{
     BoxFuture, Capability, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError,
     ObjectResolver,
@@ -175,7 +175,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.20")
+            .contract("^1.29")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -280,7 +280,8 @@ impl Module for Files {
                 .route("/files/mounts")
                 .route("/files/save")
                 .open_with("*/*", "/files/file/{id}")
-                .share_target("*/*", "/files/save"),
+                .share_target("*/*", "/files/save")
+                .app(notes_app()),
         );
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(settings::schema());
@@ -383,6 +384,14 @@ fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError>
     Ok(())
 }
 
+/// The app that opens notebooks. Its window is in the bundle of Files.
+fn notes_app() -> AppEntry {
+    AppEntry::new("notes", "Notes", "file-text")
+        .route("/notes")
+        .route("/notes/book/{book}")
+        .route("/notes/book/{book}/note/{note}")
+}
+
 fn add_notebooks(contributions: &mut Contributions) -> Result<(), ModuleError> {
     for route in notebooks::routes() {
         contributions.add(path_ids::describe(route));
@@ -472,7 +481,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.20");
+        assert_eq!(manifest.contract, "^1.29");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(
