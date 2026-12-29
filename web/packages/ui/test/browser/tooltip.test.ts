@@ -107,4 +107,16 @@ describe("Tooltip in a dialog", () => {
       if (how === "Enter") expect(info.matches(":focus-visible")).toBe(true);
     },
   );
+
+  it("tab_and_the_pointer_still_show_one", async () => {
+    const { root, info } = await open("Enter");
+    await userEvent.tab();
+    await expect.poll(() => tip(root)).toBe("Next photo");
+    await userEvent.tab({ shift: true });
+    await expect.poll(() => tip(root)).toBe("Info");
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(() => tip(root)).toBe("Next photo");
+    await userEvent.hover(info);
+    await expect.poll(() => tip(root)).toBe("Info");
+  });
 });

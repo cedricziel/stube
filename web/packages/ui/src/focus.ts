@@ -43,7 +43,9 @@ export function trapTab(root: Element, event: KeyboardEvent): void {
     event.preventDefault();
     return;
   }
-  const active = document.activeElement;
+  // An app is in a shadow root, and `document` names only the host of that.
+  const tree = root.getRootNode() as Document | ShadowRoot;
+  const active = tree.activeElement;
   if (event.shiftKey && (active === first || !root.contains(active))) {
     event.preventDefault();
     last.focus();
