@@ -4,7 +4,10 @@ use std::sync::OnceLock;
 use axum::{
     Extension,
     extract::{Path, State},
-    http::header::ETAG,
+    http::{
+        HeaderMap,
+        header::{ETAG, IF_MATCH},
+    },
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -14,7 +17,7 @@ use stube_sdk::{
     ModuleCtx, ModuleError, Principal, Problem, StoredResponse,
     http::{HouseholdPrincipal, Json},
     mcp::{ToolCallCtx, ToolReplay},
-    records::{Collection, Role},
+    records::{Collection, FieldKind, Role, SchemaChange},
 };
 use uuid::Uuid;
 
@@ -55,8 +58,7 @@ impl Module for Tables {
                 .0
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
-            let request = serde_json::from_value(json!({(action):args}))
-                .map_err(|_| Problem::core(CoreProblem::Validation))?;
+            let request = parse(action, args)?;
             execute(ctx, call.principal(), request, call.replay()).await
         })
     }
@@ -72,8 +74,34 @@ struct Title {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     List {},
-    Get { id: Uuid },
+    Get {
+        id: Uuid,
+    },
     Create(Title),
+    Rename {
+        id: Uuid,
+        revision: i64,
+        title: String,
+    },
+    AddField {
+        id: Uuid,
+        revision: i64,
+        name: String,
+        kind: FieldKind,
+    },
+    RenameField {
+        id: Uuid,
+        revision: i64,
+        field: Uuid,
+        name: String,
+    },
+}
+
+fn parse(action: &str, args: Value) -> Result<Request, Problem> {
+    serde_json::from_value(Value::Object(
+        [(action.to_owned(), args)].into_iter().collect(),
+    ))
+    .map_err(|_| Problem::core(CoreProblem::Validation))
 }
 
 async fn execute(
@@ -99,6 +127,47 @@ async fn execute(
         Request::List {} => return Ok(json!({"items": records.list(actor).await?})),
         Request::Get { id } => records.open(actor, id).await?,
         Request::Create(input) => records.create(actor, ticket, &input.title).await?,
+        Request::Rename {
+            id,
+            revision,
+            title,
+        } => {
+            records
+                .alter(actor, ticket, id, revision, SchemaChange::Rename(title))
+                .await?
+        }
+        Request::AddField {
+            id,
+            revision,
+            name,
+            kind,
+        } => {
+            records
+                .alter(
+                    actor,
+                    ticket,
+                    id,
+                    revision,
+                    SchemaChange::Add { name, kind },
+                )
+                .await?
+        }
+        Request::RenameField {
+            id,
+            revision,
+            field,
+            name,
+        } => {
+            records
+                .alter(
+                    actor,
+                    ticket,
+                    id,
+                    revision,
+                    SchemaChange::RenameField { id: field, name },
+                )
+                .await?
+        }
     };
     Ok(json!(table))
 }
@@ -124,6 +193,47 @@ async fn create(
     Json(input): Json<Title>,
 ) -> Result<Response, Problem> {
     rest(&ctx, &p, Request::Create(input), ticket, saved).await
+}
+
+// Only the path and If-Match may identify the edit target and its revision.
+async fn alter(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    (Extension(action), headers): (Extension<&'static str>, HeaderMap),
+    path: Result<
+        Path<std::collections::BTreeMap<String, Uuid>>,
+        axum::extract::rejection::PathRejection,
+    >,
+    ticket: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(mut args): Json<serde_json::Map<String, Value>>,
+) -> Result<Response, Problem> {
+    let Path(ids) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    let mut tags = headers.get_all(IF_MATCH).iter();
+    let revision = tags
+        .next()
+        .and_then(stube_sdk::ETag::parse)
+        .as_ref()
+        .map(stube_sdk::ETag::opaque)
+        .map(|s| {
+            stube_sdk::ETAG_CODINGS
+                .iter()
+                .find_map(|coding| s.strip_suffix(coding)?.strip_suffix('-'))
+                .unwrap_or(s)
+        })
+        .and_then(|s| s.parse::<i64>().ok().filter(|n| n.to_string() == s))
+        .filter(|_| tags.next().is_none())
+        .ok_or_else(|| Problem::core(CoreProblem::PreconditionFailed))?;
+    if ["id", "field", "revision"]
+        .iter()
+        .any(|key| args.contains_key(*key))
+    {
+        return Err(Problem::core(CoreProblem::Validation));
+    }
+    args.extend(ids.into_iter().map(|(key, id)| (key, json!(id))));
+    args.insert("revision".into(), json!(revision));
+    let request = parse(action, Value::Object(args))?;
+    rest(&ctx, &p, request, ticket, saved).await
 }
 
 async fn rest(

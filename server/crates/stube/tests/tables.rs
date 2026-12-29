@@ -79,7 +79,9 @@ impl<'a> Member<'a> {
             path.push('/');
             path.push_str(id.as_str().unwrap());
             let revision = params.remove("revision").unwrap();
-            headers.push(("If-Match", format!("\"{revision}\"")));
+            // A browser may receive a compressed representation of the schema.
+            let coding = if tool == "tables_rename" { "-gzip" } else { "" };
+            headers.push(("If-Match", format!("\"{revision}{coding}\"")));
         }
         let method = match tool {
             "tables_create" => "POST",
@@ -313,7 +315,11 @@ async fn missing_scope_hides_tool_and_forbids_route() {
         "tables_rename",
         &json!({"id":id,"revision":table["revision"],"title":"Changed"}),
     );
-    assert_eq!(call.body["error"]["code"], -32602);
+    assert_eq!(call.status, 403, "{}", call.text);
+    assert_eq!(call.problem(), denied.problem());
+    let challenge = &call.headers["www-authenticate"];
+    assert!(challenge.contains(r#"error="insufficient_scope""#));
+    assert!(challenge.contains(r#"scope="tables:write""#));
     assert_eq!(owner.get(id), table);
     f.stop().await;
 }
