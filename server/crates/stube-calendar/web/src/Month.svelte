@@ -6,6 +6,7 @@
     addDays,
     addMonths,
     dateFormat,
+    dayWords,
     type Occurrence,
     weeks,
   } from "./month.ts";
@@ -40,23 +41,10 @@
   let grid: HTMLTableElement;
   const month = $derived(selected.slice(0, 7));
   const rows = $derived(weeks(selected, firstDay));
-  const long = $derived(dateFormat(locale, { dateStyle: "full" }));
+  const words = $derived(dayWords(locale));
   const short = $derived(dateFormat(locale, { weekday: "short" }));
   const weekday = $derived(dateFormat(locale, { weekday: "long" }));
   const number = $derived(dateFormat(locale, { day: "numeric" }));
-
-  function announce(day: string) {
-    const count = events?.get(day)?.length ?? 0;
-    const known = `${String(count)} ${count === 1 ? "event" : "events"}`;
-    const none = incomplete ? "events may be missing" : "no events";
-    return [
-      long(day),
-      ...(day === today ? ["today"] : []),
-      ...(events
-        ? [count === 0 ? none : incomplete ? `at least ${known}` : known]
-        : []),
-    ].join(", ");
-  }
 
   /** https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/ */
   function target(key: string) {
@@ -118,7 +106,7 @@
             <button
               type="button"
               tabindex={day === selected ? 0 : -1}
-              aria-label={announce(day)}
+              aria-label={words(day, today, events, incomplete)}
               aria-current={day === today ? "date" : undefined}
               onclick={() => {
                 choose(day);

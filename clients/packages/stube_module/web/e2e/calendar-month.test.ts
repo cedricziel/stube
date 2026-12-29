@@ -105,7 +105,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
         if (path.startsWith("/api/calendar/v1/occurrences"))
           return {
             body: {
-              items: items.filter((item) => item.start >= (query.get("from") ?? "") && item.start < (query.get("to") ?? "")),
+              items: items.filter((item) => item.end > (query.get("from") ?? "") && item.start < (query.get("to") ?? "")),
               next_cursor: null,
               incomplete: false,
             },
@@ -138,18 +138,23 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       const { page, errors } = await openFilesHost(browser, backend, { width, height, timezoneId: zone });
       await page.clock.setFixedTime("2027-03-17T10:00:00+01:00");
       await page.reload();
-      await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).waitFor();
+      const wide = width > 600;
+      // The first time: a week in a wide window, a day in a narrow one.
+      await page.getByRole("button", { name: /^Football practice/ }).waitFor();
+      await page.getByText("Week", { exact: true }).click();
+      await page.getByRole("button", { name: /^Mika's birthday/ }).waitFor();
       const shoot = (name: string) =>
         page.screenshot({
-          path: `${shots}/${name}-${width > 600 ? "wide" : "phone"}-${scheme}.png`,
+          path: `${shots}/${name}-${wide ? "wide" : "phone"}-${scheme}.png`,
           animations: "disabled",
         });
-      await shoot("month");
+      await shoot("week");
       await page.getByText("Day", { exact: true }).click();
       await page.getByRole("button", { name: /^Football practice/ }).waitFor();
       await shoot("day");
       await page.getByText("Month", { exact: true }).click();
-      await page.getByRole("grid").waitFor();
+      await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).waitFor();
+      await shoot("month");
       await page.getByRole("button", { name: "More actions" }).click();
       await page.getByRole("menuitem", { name: "Save Household as a file" }).waitFor();
       await shoot("actions");

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { addMonths, byDay, weeks, weekStart } from "../src/month.ts";
+import { addMonths, byDay, weekend, weeks, weekStart } from "../src/month.ts";
 import { Fake, occurrence } from "./fake.ts";
 
 beforeEach(() => {
@@ -201,6 +201,12 @@ test("starts the week where the browser has no week data", () => {
     }
     expect(["de", "en-US", "ar-EG", "en-GB", "pt-BR"].map(weekStart)).toEqual([
       1, 0, 6, 1, 0,
+    ]);
+    expect(["de", "en-US", "ar-EG", "he-IL"].map(weekend)).toEqual([
+      [6, 0],
+      [6, 0],
+      [5, 6],
+      [5, 6],
     ]);
   }
   if (original) Object.defineProperty(proto, "getWeekInfo", original);

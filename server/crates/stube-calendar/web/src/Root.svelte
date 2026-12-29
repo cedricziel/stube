@@ -36,7 +36,11 @@
     addMonths,
     byDay,
     dateFormat,
+    rangeFormat,
     today as todayIn,
+    week,
+    weekday,
+    weekend,
     weeks,
     weekStart,
     type Occurrence,
@@ -54,15 +58,23 @@
   let today = $state(todayIn(deviceZone()));
   let selected = $state(todayIn(deviceZone()));
   // svelte-ignore state_referenced_locally
-  let view = $state<View>(lastView(ctx.session) ?? "month");
+  let view = $state<View>(lastView(ctx.session) ?? "week");
   /** The days that are shown. */
   const days = $derived(
-    view === "day" ? [selected] : weeks(selected, firstDay).flat(),
+    view === "day"
+      ? [selected]
+      : view === "month"
+        ? weeks(selected, firstDay).flat()
+        : week(selected, firstDay).filter(
+            (day) => view === "week" || !weekend(locale).includes(weekday(day)),
+          ),
   );
   const name = $derived(
     view === "day"
       ? dateFormat(locale, { dateStyle: "full" })(selected)
-      : dateFormat(locale, { month: "long", year: "numeric" })(selected),
+      : view === "month"
+        ? dateFormat(locale, { month: "long", year: "numeric" })(selected)
+        : rangeFormat(locale)(days[0] ?? selected, days.at(-1) ?? selected),
   );
 
   /** The calendars that this person can use. */
@@ -272,8 +284,19 @@
     if (range !== before) void refresh();
   }
 
+  const unit = $derived(view === "work" ? "week" : view);
   const step = (by: 1 | -1) =>
-    view === "day" ? addDays(selected, by) : addMonths(selected, by);
+    view === "month"
+      ? addMonths(selected, by)
+      : addDays(selected, view === "day" ? by : 7 * by);
+
+  /** Shows a day of a week alone. Its button is gone then. */
+  async function enter(day: string) {
+    selected = day;
+    show("day");
+    await tick();
+    root?.querySelector<HTMLElement>('[role="region"]')?.focus();
+  }
 
   function pick(event: Occurrence) {
     listing = undefined;
@@ -346,8 +369,9 @@
         ) ??
         rows.find((row) => named(row).startsWith(opened.id + " ")) ??
         root?.querySelector<HTMLElement>(
-          '[role="gridcell"] [tabindex="0"], [role="region"]',
-        ))
+          '[role="gridcell"] [tabindex="0"], [data-day][tabindex="0"]',
+        ) ??
+        root?.querySelector<HTMLElement>('[role="region"]'))
       : root?.querySelector<HTMLElement>(
           importing ? "[data-import] button" : "[data-new] button",
         );
@@ -391,6 +415,8 @@
       problem = undefined;
     }
     ctx.signal.addEventListener("abort", end);
+    // The first time. In a narrow window a week has no room for titles.
+    if (!lastView(ctx.session) && (root?.clientWidth ?? 0) < 560) view = "day";
     // A form that was open before a reload is empty now.
     if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
     const offRoute = ctx.onRouteChange(({ path }) => {
@@ -449,7 +475,7 @@
       <div class="actions">
         <IconButton
           icon="chevron-left"
-          label={`Previous ${view}`}
+          label={`Previous ${unit}`}
           onclick={() => {
             choose(step(-1));
           }}
@@ -464,7 +490,7 @@
         </Button>
         <IconButton
           icon="chevron-right"
-          label={`Next ${view}`}
+          label={`Next ${unit}`}
           onclick={() => {
             choose(step(1));
           }}
@@ -601,16 +627,20 @@
             : ""} Nothing in the calendar was changed.
         </p>
       {/if}
-      {#if view === "day"}
+      {#if view !== "month"}
         {#if opening}<Spinner label="Opening event" />{/if}
         {#if !events}<Spinner label="Loading calendar" />{/if}
         <Hours
           {days}
+          {selected}
           {today}
           {locale}
           {zone}
           {events}
+          {incomplete}
           places={places ?? []}
+          {choose}
+          enter={(day: string) => void enter(day)}
           open={pick}
           list={(day: string) => (listing = day)}
         />

@@ -2,6 +2,8 @@ import type { SessionInfo } from "@stube/sdk";
 
 export const VIEWS = [
   { value: "day", label: "Day" },
+  { value: "work", label: "Work week" },
+  { value: "week", label: "Week" },
   { value: "month", label: "Month" },
 ] as const;
 export type View = (typeof VIEWS)[number]["value"];
