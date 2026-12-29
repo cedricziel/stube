@@ -1,7 +1,9 @@
-//! Copy managed Files nodes.
+//! Copy Files nodes. A managed file's copy shares its blob; the bytes of a file on a mounted
+//! folder are read through the safe opener and stored before the transaction that uses them.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::Json;
@@ -9,6 +11,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
+use futures_util::TryStreamExt as _;
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
@@ -23,8 +26,9 @@ use stube_sdk::openapi::openapi::{
 };
 use stube_sdk::scope::Actor;
 use stube_sdk::{
-    BlobHash, ChangeKind, CoreProblem, FieldError, GlobalId, Grant, HouseholdTx, ModuleCtx,
-    Principal, Problem, RouteSpec, TxScope,
+    BlobHash, BlobMeta, ByteRange, ByteStream, ChangeKind, CoreProblem, FieldError, GlobalId,
+    Grant, HouseholdTx, ModuleCtx, Principal, PrincipalKind, Problem, PutReceipt, RouteSpec,
+    TxScope,
 };
 use uuid::Uuid;
 
@@ -76,21 +80,85 @@ impl CopyRow {
         })
     }
 
-    fn content(&self) -> Result<Option<BlobHash>, Problem> {
-        let bytes = self.blob_hash.as_deref().map(<[u8; 32]>::try_from);
-        Ok(bytes
-            .transpose()
-            .map_err(|error| Problem::internal(&error))?
-            .map(BlobHash::from_bytes))
+    fn is_external(&self) -> bool {
+        self.origin == "external"
+    }
+
+    /// Whether its bytes are on a mounted folder instead of in the blob store.
+    fn is_mounted_file(&self) -> bool {
+        self.is_external() && self.kind == Kind::File.segment()
+    }
+
+    /// The name its copy starts from. A disk may hold names that Files does not take.
+    fn copy_name(&self) -> Result<Name, Problem> {
+        Name::parse(&self.name, "/name").or_else(|invalid| {
+            if !self.is_external() {
+                return Err(invalid);
+            }
+            let name: String = self
+                .name
+                .chars()
+                .map(|c| {
+                    if matches!(c, '/' | '\\') || c.is_control() {
+                        '_'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            Name::parse(name.trim(), "/name").or_else(|_| Name::parse("_", "/name"))
+        })
     }
 }
 
+/// The bytes of a mounted file, stored for its copy and not yet referenced.
+pub(crate) struct Staged {
+    meta: BlobMeta,
+    receipt: PutReceipt,
+}
+
+impl Staged {
+    pub(crate) const fn hash(&self) -> BlobHash {
+        self.meta.hash
+    }
+}
+
+/// What is copied: a row, with the bytes read from its disk when it is a mounted file.
+#[derive(Clone, Copy)]
+struct Source<'a> {
+    row: &'a CopyRow,
+    staged: Option<&'a Staged>,
+}
+
+impl<'a> Source<'a> {
+    /// The blob and the size of its copy, and the right to that blob when it is a new one.
+    fn content(self) -> Result<Stored<'a>, Problem> {
+        if self.row.is_mounted_file() {
+            let staged = self
+                .staged
+                .ok_or_else(|| Problem::internal(&MissingBytes))?;
+            let size = i64::try_from(staged.meta.size).map_err(|e| Problem::internal(&e))?;
+            return Ok((Some(staged.meta.hash), size, Some(&staged.receipt)));
+        }
+        let bytes = self.row.blob_hash.as_deref().map(<[u8; 32]>::try_from);
+        let hash = bytes
+            .transpose()
+            .map_err(|error| Problem::internal(&error))?
+            .map(BlobHash::from_bytes);
+        Ok((hash, self.row.size, None))
+    }
+}
+
+type Stored<'a> = (Option<BlobHash>, i64, Option<&'a PutReceipt>);
+
 /// A row that was added for a copy, whose content is not attached yet.
-struct Copied {
+struct Copied<'a> {
     id: Uuid,
     kind: Kind,
     source: Uuid,
     hash: Option<BlobHash>,
+    /// The right to `hash` when it was read from a disk, and not shared with `source`.
+    receipt: Option<&'a PutReceipt>,
     name: Name,
 }
 
@@ -98,6 +166,41 @@ struct Copied {
 enum Copier<'a> {
     Person(&'a Principal),
     Job(&'a TxScope),
+}
+
+impl<'a> Copier<'a> {
+    /// The job may only use the scoped writes, and a `WebDAV` request, which copies the
+    /// batches itself, only the principal's.
+    fn of(scope: &'a TxScope) -> Self {
+        match scope.actor() {
+            Actor::Principal(principal) => Self::Person(principal),
+            _ => Self::Job(scope),
+        }
+    }
+}
+
+/// Why a background copy leaves out a mounted file.
+#[derive(Clone, Copy)]
+enum Skipped {
+    Unreadable,
+    NoRoom,
+}
+
+impl Skipped {
+    fn of(problem: &Problem) -> Option<Self> {
+        match problem.status() {
+            StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE => Some(Self::Unreadable),
+            StatusCode::INSUFFICIENT_STORAGE | StatusCode::PAYLOAD_TOO_LARGE => Some(Self::NoRoom),
+            _ => None,
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unreadable => "unreadable",
+            Self::NoRoom => "no-room",
+        }
+    }
 }
 
 impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyRow {
@@ -109,11 +212,6 @@ impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyRow {
 struct CopyBatchRow {
     source: CopyRow,
     destination_parent: Uuid,
-}
-
-struct CopyBatchContext<'a> {
-    scope: &'a TxScope,
-    space: Uuid,
 }
 
 impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyBatchRow {
@@ -140,6 +238,18 @@ impl CopyPlan {
         self.rows
             .iter()
             .any(|row| row.id == self.root_source && row.kind == Kind::File.segment())
+    }
+
+    /// The mounted file to copy, when the source is one.
+    fn mounted_file(&self) -> Option<&CopyRow> {
+        self.rows.first().filter(|row| row.is_mounted_file())
+    }
+
+    /// Whether the job copies what is in the folder: it is large, or bytes must be read
+    /// from a disk.
+    fn in_background(&self) -> bool {
+        self.rows.len() > COPY_BATCH
+            || (self.mounted_file().is_none() && self.rows.iter().any(CopyRow::is_external))
     }
 }
 
@@ -197,6 +307,25 @@ pub(crate) async fn prepare_dav_in(
     Ok(plan)
 }
 
+/// Reads the mounted file `source` for a copy into `parent`, after checking that the caller
+/// may copy it there; `None` when `source` is something else.
+pub(crate) async fn stage_dav(
+    ctx: &ModuleCtx,
+    mut tx: HouseholdTx,
+    scope: &TxScope,
+    principal: &Principal,
+    source: Uuid,
+    parent: Uuid,
+) -> Result<Option<Staged>, Problem> {
+    let row = subtree_with_limit(&mut tx, source, 1).await?.pop();
+    let Some(row) = row.filter(CopyRow::is_mounted_file) else {
+        return Ok(None);
+    };
+    allowed_chains(ctx, &mut tx, principal, source, parent).await?;
+    tx.rollback().await?;
+    stage(ctx, scope, &row).await.map(Some)
+}
+
 pub(crate) async fn check_dav_limit(tx: &mut HouseholdTx, source: Uuid) -> Result<(), Problem> {
     if subtree_with_limit(tx, source, 10_001).await?.len() > 10_000 {
         return Err(dav_copy_too_large());
@@ -218,9 +347,10 @@ pub(crate) async fn copy_dav_in(
     tx: &mut HouseholdTx,
     principal: &Principal,
     plan: CopyPlan,
+    staged: Option<&Staged>,
 ) -> Result<(Uuid, Option<CopyPayload>), Problem> {
-    if plan.rows.len() <= COPY_BATCH {
-        return Ok((copy_rows(ctx, tx, principal, plan).await?, None));
+    if !plan.in_background() {
+        return Ok((copy_rows(ctx, tx, principal, plan, staged).await?, None));
     }
     let CopyPlan {
         root_source,
@@ -253,14 +383,14 @@ pub(crate) async fn copy_dav_in(
     Ok((target, Some(payload)))
 }
 
-/// Copies a visible managed file or a folder of at most 500 nodes.
+/// Copies a visible file or folder. What is not copied in the request, a job copies.
 ///
 /// # Errors
 ///
 /// `not-found` for a missing, invisible or trashed source or destination, `forbidden` when
-/// the destination is view-only, `files:read-only` for external sources, destinations or
-/// folder descendants, `files:name-conflict` for a taken name, and validation for a bad
-/// request.
+/// the destination is view-only, `files:read-only` for a destination on a mounted folder,
+/// `files:mount-unavailable` when a mounted file cannot be read, `files:name-conflict` for
+/// a taken name, and validation for a bad request.
 async fn copy(
     ctx: &ModuleCtx,
     principal: &Principal,
@@ -270,8 +400,15 @@ async fn copy(
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let parent = crate::nodes::node_id(&request.parent)?;
-    let plan = prepare(ctx, &mut tx, principal, id, parent, &request).await?;
-    let result = if plan.rows.len() > 500 {
+    let mut plan = prepare(ctx, &mut tx, principal, id, parent, &request).await?;
+    let mut staged = None;
+    if let Some(file) = plan.mounted_file() {
+        tx.rollback().await?;
+        staged = Some(stage(ctx, &scope, file).await?);
+        tx = ctx.begin(&scope).await?;
+        plan = prepare(ctx, &mut tx, principal, id, parent, &request).await?;
+    }
+    let result = if plan.in_background() {
         let CopyPlan {
             root_source,
             destination_parent,
@@ -331,7 +468,7 @@ async fn copy(
             }),
         )
     } else {
-        let root_id = copy_rows(ctx, &mut tx, principal, plan).await?;
+        let root_id = copy_rows(ctx, &mut tx, principal, plan, staged.as_ref()).await?;
         let item = crate::nodes::item_in(ctx, &mut tx, principal, root_id).await?;
         (StatusCode::CREATED, CopyOutcome::Created(item))
     };
@@ -353,21 +490,8 @@ async fn prepare(
             "replace applies only to uploaded file content",
         )]));
     }
-    let authz = ctx.authz()?;
-    let view = AuthzView { authz, principal };
-    let source_chain = live_chain(tx, source_id, &view).await?;
-    crate::nodes::allow(authz, tx, principal, "view", source_chain.node().object()).await?;
-    if source_chain.node().parent.is_none() {
-        return Err(Problem::core(CoreProblem::Forbidden));
-    }
-    let target_chain = live_chain(tx, parent, &view).await?;
-    if target_chain.node().kind != Kind::Folder {
-        return Err(not_a_folder());
-    }
-    crate::nodes::allow(authz, tx, principal, "edit", target_chain.node().object()).await?;
-    if crate::mounts::external(tx, parent).await? {
-        return Err(crate::mounts::read_only());
-    }
+    let (source_chain, target_chain) =
+        allowed_chains(ctx, tx, principal, source_id, parent).await?;
     if source_chain.node().kind == Kind::Folder
         && target_chain
             .nodes()
@@ -381,12 +505,8 @@ async fn prepare(
         return Err(Problem::core(CoreProblem::NotFound));
     }
     let large = rows.len() > 500;
-    let has_external = if large {
-        contains_external(tx, source_id).await?
-    } else {
-        rows.iter().any(|row| row.origin == "external")
-    };
-    if has_external {
+    // A share link reads no file of a mounted folder.
+    if principal.kind() == PrincipalKind::Link && contains_external(tx, source_id).await? {
         return Err(crate::mounts::read_only());
     }
     let height = if large {
@@ -401,7 +521,10 @@ async fn prepare(
     };
     target_chain.check_room_below(height)?;
     let root_kind = Kind::parse(&rows[0].kind)?;
-    let root_name = Name::parse(request.name.as_deref().unwrap_or(&rows[0].name), "/name")?;
+    let root_name = match request.name.as_deref() {
+        Some(name) => Name::parse(name, "/name")?,
+        None => rows[0].copy_name()?,
+    };
     let Resolved::Free(root_name) = crate::tree::resolve_name(
         tx,
         parent,
@@ -430,6 +553,68 @@ async fn prepare(
     })
 }
 
+/// The source the caller may view and the folder it may change.
+async fn allowed_chains(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    source: Uuid,
+    parent: Uuid,
+) -> Result<(Chain, Chain), Problem> {
+    let authz = ctx.authz()?;
+    let view = AuthzView { authz, principal };
+    let source = live_chain(tx, source, &view).await?;
+    crate::nodes::allow(authz, tx, principal, "view", source.node().object()).await?;
+    if source.node().parent.is_none() {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let target = live_chain(tx, parent, &view).await?;
+    if target.node().kind != Kind::Folder {
+        return Err(not_a_folder());
+    }
+    crate::nodes::allow(authz, tx, principal, "edit", target.node().object()).await?;
+    if crate::mounts::external(tx, parent).await? {
+        return Err(crate::mounts::read_only());
+    }
+    Ok((source, target))
+}
+
+/// Stores the bytes of the mounted file `source`. The caller must have checked that the
+/// person may view it.
+async fn stage(ctx: &ModuleCtx, scope: &TxScope, source: &CopyRow) -> Result<Staged, Problem> {
+    let (_, body) = crate::external::open(ctx, scope, source.id)
+        .await?
+        .read(ByteRange::Full)
+        .await?;
+    let broke = Arc::new(AtomicBool::new(false));
+    let noted = Arc::clone(&broke);
+    let body = body.inspect_err(move |_| noted.store(true, Ordering::Relaxed));
+    store(ctx, scope, Box::pin(body), source.media_type.as_deref())
+        .await
+        .map_err(|problem| {
+            // The disk failed, not the blob store.
+            if broke.load(Ordering::Relaxed) {
+                crate::external::unavailable()
+            } else {
+                problem
+            }
+        })
+}
+
+async fn store(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    body: ByteStream,
+    media_type: Option<&str>,
+) -> Result<Staged, Problem> {
+    let (meta, receipt) = ctx
+        .blobs()
+        .map_err(|error| Problem::internal(&error))?
+        .put(scope, body, None, media_type)
+        .await?;
+    Ok(Staged { meta, receipt })
+}
+
 async fn live_chain(
     tx: &mut HouseholdTx,
     id: Uuid,
@@ -450,6 +635,7 @@ async fn copy_rows(
     tx: &mut HouseholdTx,
     principal: &Principal,
     plan: CopyPlan,
+    staged: Option<&Staged>,
 ) -> Result<Uuid, Problem> {
     let CopyPlan {
         root_source,
@@ -470,9 +656,10 @@ async fn copy_rows(
         let name = if row.id == root_source {
             root_name.clone()
         } else {
-            Name::parse(&row.name, "/name")?
+            row.copy_name()?
         };
-        let copy = insert_copy(ctx, tx, principal, destination_space, parent, row, name).await?;
+        let source = Source { row, staged };
+        let copy = insert_copy(ctx, tx, principal, destination_space, parent, source, name).await?;
         copies.insert(row.id, copy.id);
         inserted.push(copy);
     }
@@ -492,6 +679,10 @@ async fn copy_node(
     source: &CopyRow,
     name: &Name,
 ) -> Result<Uuid, Problem> {
+    let source = Source {
+        row: source,
+        staged: None,
+    };
     let copy = insert_copy(ctx, tx, principal, space, parent, source, name.clone()).await?;
     let id = copy.id;
     publish_copies(ctx, tx, &Copier::Person(principal), &[copy]).await?;
@@ -499,18 +690,19 @@ async fn copy_node(
 }
 
 /// Adds the copy of one row and its permission. [`publish_copies`] has to follow.
-async fn insert_copy(
+async fn insert_copy<'a>(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
     space: Uuid,
     parent: Uuid,
-    source: &CopyRow,
+    source: Source<'a>,
     name: Name,
-) -> Result<Copied, Problem> {
+) -> Result<Copied<'a>, Problem> {
+    let (hash, size, receipt) = source.content()?;
+    let source = source.row;
     let kind = Kind::parse(&source.kind)?;
     let id = Uuid::now_v7();
-    let hash = source.content()?;
     sqlx::query(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
          name_key, origin, blob_hash, media_type, size, created_by, modified_by, written_by) \
@@ -525,7 +717,7 @@ async fn insert_copy(
     .bind(name.key())
     .bind(hash.map(|blob| blob.as_bytes().to_vec()))
     .bind(&source.media_type)
-    .bind(source.size)
+    .bind(size)
     .bind(principal.account_id().map(|account| account.uuid()))
     .bind(&source.written_by)
     .execute(tx.conn())
@@ -548,6 +740,7 @@ async fn insert_copy(
         kind,
         source: source.id,
         hash,
+        receipt,
         name,
     })
 }
@@ -560,7 +753,7 @@ async fn publish_copies(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     author: &Copier<'_>,
-    copies: &[Copied],
+    copies: &[Copied<'_>],
 ) -> Result<(), Problem> {
     let contents: Vec<BlobHash> = copies.iter().filter_map(|copy| copy.hash).collect();
     let blobs = ctx.blobs().map_err(|error| Problem::internal(&error))?;
@@ -574,16 +767,23 @@ async fn publish_copies(
         let name = Some(copy.name.as_str());
         match author {
             Copier::Person(principal) => {
-                let via = Grant::Via(&source);
+                let grant = copy.receipt.map_or(Grant::Via(&source), Grant::Receipt);
                 blobs
-                    .reference(tx, principal, hash, &owner, via, name)
+                    .reference(tx, principal, hash, &owner, grant, name)
                     .await?;
             }
-            Copier::Job(scope) => {
-                blobs
-                    .reference_from_scoped(tx, scope, hash, &source, &owner, name)
-                    .await?;
-            }
+            Copier::Job(scope) => match copy.receipt {
+                Some(receipt) => {
+                    blobs
+                        .reference_scoped(tx, scope, hash, &owner, receipt, name)
+                        .await?;
+                }
+                None => {
+                    blobs
+                        .reference_from_scoped(tx, scope, hash, &source, &owner, name)
+                        .await?;
+                }
+            },
         }
     }
     let principal = match author {
@@ -702,8 +902,8 @@ async fn accept_sources(
 
     let mut after = Uuid::nil();
     loop {
-        let page: Vec<(Uuid, String, String)> = sqlx::query_as(
-            "SELECT n.id, n.kind, n.origin FROM m_files.copy_nodes p JOIN m_files.nodes n \
+        let page: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT n.id, n.kind FROM m_files.copy_nodes p JOIN m_files.nodes n \
                ON (n.household_id, n.id) = (p.household_id, p.source_id) \
               WHERE p.household_id = core.current_household() AND p.target_root = $1 \
                 AND p.target_id IS NULL AND p.source_id > $2 ORDER BY p.source_id LIMIT 500",
@@ -713,15 +913,12 @@ async fn accept_sources(
         .fetch_all(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
-        let Some((last, _, _)) = page.last() else {
+        let Some((last, _)) = page.last() else {
             return Ok(());
         };
         after = *last;
         let mut objects = Vec::with_capacity(page.len());
-        for (id, kind, origin) in page {
-            if origin != "managed" {
-                return Err(crate::mounts::read_only());
-            }
+        for (id, kind) in page {
             objects.push(ObjectRef::new(Kind::parse(&kind)?.type_name(), id));
         }
         let allowed = ctx
@@ -748,8 +945,15 @@ pub fn job_kind() -> JobKind {
     JobKind::typed(copy_job).lease(Duration::from_secs(300))
 }
 
-/// Copies one committed batch of a large folder tree. Durable source-to-target rows let
-/// the same payload resume after a worker crash.
+/// Bytes read from a disk before a batch commits, so that a stopped copy repeats little.
+const STAGE_BYTES: u64 = 1 << 30;
+
+/// What reading the mounted files of a batch gave, by source.
+type StagedBatch = BTreeMap<Uuid, Result<Staged, Skipped>>;
+
+/// Copies one committed batch of a folder tree. Durable source-to-target rows let the same
+/// payload resume after a worker crash. Files on a mounted folder are read before the
+/// transaction that writes their copies. The last batch lists what could not be copied.
 ///
 /// # Errors
 ///
@@ -760,52 +964,57 @@ pub async fn step(
     request: &CopyPayload,
 ) -> Result<bool, Problem> {
     let mut tx = ctx.begin(scope).await?;
-    let space: Uuid = sqlx::query_scalar(
-        "SELECT n.space_id FROM m_files.copy_nodes root JOIN m_files.nodes n \
-           ON (n.household_id, n.id) = (root.household_id, root.target_id) \
-          WHERE root.household_id = core.current_household() AND root.target_root = $1 \
-            AND root.target_id = $1 AND root.source_id = $2 AND n.created_by = $3 FOR UPDATE OF root",
-    )
-    .bind(request.target)
-    .bind(request.source)
-    .bind(request.requester.uuid())
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?
-    .ok_or_else(forbidden)?;
-    let rows = copy_batch(&mut tx, request).await?;
-    if rows.is_empty() {
-        tx.commit().await?;
+    let mut space = lock_target(&mut tx, request).await?;
+    let mut rows = copy_batch(&mut tx, request).await?;
+    let mut staged = StagedBatch::new();
+    if rows.iter().any(|row| row.source.is_mounted_file()) {
+        // Nothing is read for someone who may not see it any more.
+        authorize_batch(ctx, &mut tx, request, &rows).await?;
+        tx.rollback().await?;
+        staged = stage_batch(ctx, scope, &rows).await?;
+        tx = ctx.begin(scope).await?;
+        space = lock_target(&mut tx, request).await?;
+        rows = copy_batch(&mut tx, request).await?;
+        rows.retain(|row| !row.source.is_mounted_file() || staged.contains_key(&row.source.id));
+    } else if rows.is_empty() {
+        let left_out = left_out(&mut tx, request).await?;
+        tx.rollback().await?;
+        if !left_out.is_empty() {
+            list_left_out(ctx, scope, request, left_out).await?;
+        }
         return Ok(true);
     }
     let parents: BTreeSet<_> = rows.iter().map(|row| row.destination_parent).collect();
     lock_nodes(&mut tx, &Vec::from_iter(parents)).await?;
-    // The job may only use the scoped writes, and a WebDAV request, which copies the batches
-    // itself, only the principal's.
-    let author = match scope.actor() {
-        Actor::Principal(principal) => Copier::Person(principal),
-        _ => Copier::Job(scope),
-    };
-    let mut batch = CopyBatchContext { scope, space };
+    let author = Copier::of(scope);
     let mut copies = Vec::with_capacity(rows.len());
     for batch_row in &rows {
-        let name = Name::parse(&batch_row.source.name, "/name")?;
-        let parent = batch_row.destination_parent;
         let source = &batch_row.source;
-        let copy = match &author {
-            Copier::Person(principal) => {
-                insert_copy(ctx, &mut tx, principal, space, parent, source, name).await?
+        let bytes = match staged.get(&source.id) {
+            Some(Ok(bytes)) => Some(bytes),
+            Some(Err(why)) => {
+                skip(&mut tx, request, source.id, *why).await?;
+                continue;
             }
-            Copier::Job(_) => {
-                insert_copy_scoped(ctx, &mut tx, &mut batch, parent, source, name).await?
-            }
+            None => None,
         };
+        let parent = batch_row.destination_parent;
+        let mut name = source.copy_name()?;
+        if source.is_external() {
+            // Names on a disk may differ only in case, or have become equal above.
+            name = free_name(&mut tx, parent, name, Kind::parse(&source.kind)?).await?;
+        }
+        let from = Source {
+            row: source,
+            staged: bytes,
+        };
+        let copy = insert_in_batch(ctx, &mut tx, &author, space, parent, from, name).await?;
         sqlx::query(
             "UPDATE m_files.copy_nodes SET target_id = $3 WHERE household_id = core.current_household() \
              AND target_root = $1 AND source_id = $2 AND target_id IS NULL",
         )
         .bind(request.target)
-        .bind(batch_row.source.id)
+        .bind(source.id)
         .bind(copy.id)
         .execute(tx.conn())
         .await
@@ -818,6 +1027,194 @@ pub async fn step(
     authorize_batch(ctx, &mut tx, request, &rows).await?;
     tx.commit().await?;
     Ok(false)
+}
+
+/// Locks the copy that `request` fills, and returns its space.
+async fn lock_target(tx: &mut HouseholdTx, request: &CopyPayload) -> Result<Uuid, Problem> {
+    sqlx::query_scalar(
+        "SELECT n.space_id FROM m_files.copy_nodes root JOIN m_files.nodes n \
+           ON (n.household_id, n.id) = (root.household_id, root.target_id) \
+          WHERE root.household_id = core.current_household() AND root.target_root = $1 \
+            AND root.target_id = $1 AND root.source_id = $2 AND n.created_by = $3 FOR UPDATE OF root",
+    )
+    .bind(request.target)
+    .bind(request.source)
+    .bind(request.requester.uuid())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?
+    .ok_or_else(forbidden)
+}
+
+/// Reads the mounted files among `rows`, in their order, until [`STAGE_BYTES`] are read.
+async fn stage_batch(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    rows: &[CopyBatchRow],
+) -> Result<StagedBatch, Problem> {
+    let mut staged = StagedBatch::new();
+    let mut bytes = 0;
+    for row in rows.iter().map(|row| &row.source) {
+        if !row.is_mounted_file() {
+            continue;
+        }
+        let read = match stage(ctx, scope, row).await {
+            Ok(read) => Ok(read),
+            Err(problem) => Err(Skipped::of(&problem).ok_or(problem)?),
+        };
+        if let Ok(read) = &read {
+            bytes += read.meta.size;
+        }
+        staged.insert(row.id, read);
+        if bytes >= STAGE_BYTES {
+            break;
+        }
+    }
+    Ok(staged)
+}
+
+async fn free_name(
+    tx: &mut HouseholdTx,
+    parent: Uuid,
+    name: Name,
+    kind: Kind,
+) -> Result<Name, Problem> {
+    let resolved = crate::tree::resolve_name(
+        tx,
+        parent,
+        name,
+        None,
+        OnConflict::Rename,
+        kind == Kind::File,
+    )
+    .await?;
+    match resolved {
+        Resolved::Free(name) => Ok(name),
+        Resolved::Replace(_) => Err(Problem::internal(&UnexpectedReplace)),
+    }
+}
+
+/// Adds the copy of one row with the writes `author` may use. [`publish_copies`] has to
+/// follow.
+async fn insert_in_batch<'a>(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    author: &Copier<'_>,
+    space: Uuid,
+    parent: Uuid,
+    source: Source<'a>,
+    name: Name,
+) -> Result<Copied<'a>, Problem> {
+    match author {
+        Copier::Person(principal) => {
+            insert_copy(ctx, tx, principal, space, parent, source, name).await
+        }
+        Copier::Job(scope) => insert_copy_scoped(ctx, tx, scope, space, parent, source, name).await,
+    }
+}
+
+async fn skip(
+    tx: &mut HouseholdTx,
+    request: &CopyPayload,
+    source: Uuid,
+    why: Skipped,
+) -> Result<(), Problem> {
+    sqlx::query(
+        "UPDATE m_files.copy_nodes SET skipped = $3 WHERE household_id = core.current_household() \
+         AND target_root = $1 AND source_id = $2 AND target_id IS NULL",
+    )
+    .bind(request.target)
+    .bind(source)
+    .bind(why.as_str())
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(())
+}
+
+/// The path of each file the copy left out, from its top folder, and why.
+async fn left_out(
+    tx: &mut HouseholdTx,
+    request: &CopyPayload,
+) -> Result<Vec<(String, String)>, Problem> {
+    sqlx::query_as(
+        "WITH RECURSIVE up AS ( \
+           SELECT n.id AS file, c.skipped, n.parent_id, n.name AS path, 0 AS depth \
+             FROM m_files.copy_nodes c JOIN m_files.nodes n \
+               ON (n.household_id, n.id) = (c.household_id, c.source_id) \
+            WHERE c.household_id = core.current_household() AND c.target_root = $1 \
+              AND c.skipped IS NOT NULL \
+           UNION ALL \
+           SELECT up.file, up.skipped, n.parent_id, n.name || '/' || up.path, up.depth + 1 \
+             FROM up JOIN m_files.nodes n \
+               ON n.household_id = core.current_household() AND n.id = up.parent_id \
+            WHERE up.parent_id <> $2 AND up.depth < 32) \
+         SELECT path, skipped FROM up WHERE parent_id = $2 ORDER BY path",
+    )
+    .bind(request.target)
+    .bind(request.source)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))
+}
+
+/// Puts a text file into the finished copy that names what it left out.
+async fn list_left_out(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    request: &CopyPayload,
+    left_out: Vec<(String, String)>,
+) -> Result<(), Problem> {
+    let mut text = String::new();
+    for (path, why) in left_out {
+        // A name on a disk may hold a line break.
+        text.extend(path.chars().map(|c| if c.is_control() { '_' } else { c }));
+        text.push_str(if why == Skipped::NoRoom.as_str() {
+            ": not enough space\n"
+        } else {
+            ": could not be read\n"
+        });
+    }
+    let list = CopyRow {
+        // Its bytes come from no other file, but every source has an ID.
+        id: Uuid::now_v7(),
+        kind: Kind::File.segment().to_owned(),
+        parent: None,
+        name: "_stube-skipped.txt".to_owned(),
+        origin: "external".to_owned(),
+        blob_hash: None,
+        media_type: Some("text/plain".to_owned()),
+        size: 0,
+        written_by: None,
+        depth: 0,
+    };
+    let body = Box::pin(futures_util::stream::iter([Ok(text.into())]));
+    let bytes = store(ctx, scope, body, list.media_type.as_deref()).await?;
+    let mut tx = ctx.begin(scope).await?;
+    let space = lock_target(&mut tx, request).await?;
+    let listed = sqlx::query(
+        "DELETE FROM m_files.copy_nodes WHERE household_id = core.current_household() \
+         AND target_root = $1 AND skipped IS NOT NULL",
+    )
+    .bind(request.target)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if listed.rows_affected() == 0 {
+        // Another run of the job wrote the list.
+        return Ok(());
+    }
+    lock_nodes(&mut tx, &[request.target]).await?;
+    let author = Copier::of(scope);
+    let name = free_name(&mut tx, request.target, list.copy_name()?, Kind::File).await?;
+    let source = Source {
+        row: &list,
+        staged: Some(&bytes),
+    };
+    let copy = insert_in_batch(ctx, &mut tx, &author, space, request.target, source, name).await?;
+    publish_copies(ctx, &mut tx, &author, &[copy]).await?;
+    authorize_batch(ctx, &mut tx, request, &[]).await?;
+    tx.commit().await
 }
 
 async fn authorize_batch(
@@ -886,16 +1283,16 @@ async fn copy_batch(
         "WITH RECURSIVE source_tree AS ( \
            SELECT id, kind, parent_id, name, origin, blob_hash, media_type, size, written_by, \
                   0 AS depth FROM m_files.nodes \
-            WHERE household_id = core.current_household() AND id = $1 \
-              AND origin = 'managed' AND trashed_at IS NULL \
+            WHERE household_id = core.current_household() AND id = $1 AND trashed_at IS NULL \
            UNION ALL \
            SELECT child.id, child.kind, child.parent_id, child.name, child.origin, \
                   child.blob_hash, child.media_type, child.size, child.written_by, source_tree.depth + 1 \
              FROM source_tree JOIN m_files.nodes child \
                ON child.household_id = core.current_household() AND child.parent_id = source_tree.id \
-              AND child.origin = 'managed' AND child.trashed_at IS NULL \
+              AND child.trashed_at IS NULL \
              JOIN m_files.copy_nodes accepted ON accepted.household_id = child.household_id \
               AND accepted.target_root = $2 AND accepted.source_id = child.id \
+              AND accepted.skipped IS NULL \
             WHERE source_tree.kind = 'folder' AND source_tree.depth < 32) \
          SELECT source_tree.id, source_tree.kind, source_tree.parent_id, source_tree.name, \
                 source_tree.origin, source_tree.blob_hash, source_tree.media_type, \
@@ -941,17 +1338,19 @@ async fn record_copy_node(
 }
 
 /// Like [`insert_copy`], for the job.
-async fn insert_copy_scoped(
+async fn insert_copy_scoped<'a>(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    batch: &mut CopyBatchContext<'_>,
+    scope: &TxScope,
+    space: Uuid,
     parent: Uuid,
-    source: &CopyRow,
+    source: Source<'a>,
     name: Name,
-) -> Result<Copied, Problem> {
+) -> Result<Copied<'a>, Problem> {
+    let (hash, size, receipt) = source.content()?;
+    let source = source.row;
     let kind = Kind::parse(&source.kind)?;
     let id = Uuid::now_v7();
-    let hash = source.content()?;
     sqlx::query(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
          name_key, origin, blob_hash, media_type, size, written_by) \
@@ -959,13 +1358,13 @@ async fn insert_copy_scoped(
     )
     .bind(id)
     .bind(kind.segment())
-    .bind(batch.space)
+    .bind(space)
     .bind(parent)
     .bind(name.as_str())
     .bind(name.key())
     .bind(hash.map(|blob| blob.as_bytes().to_vec()))
     .bind(&source.media_type)
-    .bind(source.size)
+    .bind(size)
     .bind(&source.written_by)
     .execute(tx.conn())
     .await
@@ -976,14 +1375,13 @@ async fn insert_copy_scoped(
         "parent",
         SubjectRef::new("files/folder", parent),
     ));
-    ctx.authz()?
-        .write_scoped(tx, batch.scope, &[tuple], &[])
-        .await?;
+    ctx.authz()?.write_scoped(tx, scope, &[tuple], &[]).await?;
     Ok(Copied {
         id,
         kind,
         source: source.id,
         hash,
+        receipt,
         name,
     })
 }
@@ -1153,6 +1551,10 @@ struct MissingCopiedParent;
 #[derive(Debug, thiserror::Error)]
 #[error("copy root was not produced")]
 struct MissingCopiedRoot;
+
+#[derive(Debug, thiserror::Error)]
+#[error("a mounted file is copied without its bytes")]
+struct MissingBytes;
 
 #[cfg(test)]
 mod tests {

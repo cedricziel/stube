@@ -191,6 +191,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "note_addresses",
         sql: include_str!("../migrations/0023_note_addresses.sql"),
     },
+    Migration {
+        version: 24,
+        name: "copy_skipped",
+        sql: include_str!("../migrations/0024_copy_skipped.sql"),
+    },
 ];
 
 /// The Files module.
