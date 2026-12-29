@@ -120,7 +120,11 @@ fn decode_and_preprocess_with_pixel_limit(
             image.resize_exact(config.input, config.input, FilterType::CatmullRom)
         }
         (ResizeMode::ShortestEdge, CropMode::Center) => {
-            image.resize_to_fill(config.input, config.input, FilterType::CatmullRom)
+            let (width, height, left, top) =
+                shortest_edge_crop(source_width, source_height, config.input);
+            image
+                .resize_exact(width, height, FilterType::CatmullRom)
+                .crop_imm(left, top, config.input, config.input)
         }
         _ => return Err(ImageError::InvalidConfig),
     };
@@ -140,6 +144,23 @@ fn decode_and_preprocess_with_pixel_limit(
         source_width,
         source_height,
     })
+}
+
+/// The size after scaling the shorter edge to `input`, and the corner of the centred square.
+///
+/// The longer edge is rounded down and half a pixel of the corner goes to the even side, as in
+/// the library the models were trained with. One pixel more moves the whole picture, and the
+/// embedding with it.
+fn shortest_edge_crop(width: u32, height: u32, input: u32) -> (u32, u32, u32, u32) {
+    let short = u64::from(width.min(height).max(1));
+    let scaled =
+        |edge: u32| u32::try_from(u64::from(edge) * u64::from(input) / short).unwrap_or(u32::MAX);
+    let corner = |edge: u32| {
+        let half = (edge - input) / 2;
+        half + ((edge - input) & half & 1)
+    };
+    let (width, height) = (scaled(width), scaled(height));
+    (width, height, corner(width), corner(height))
 }
 
 fn decode_image_with_pixel_limit(
@@ -202,6 +223,23 @@ fn apply_orientation(image: DynamicImage, orientation: u16) -> DynamicImage {
 mod tests {
     use super::*;
     use image::ImageEncoder as _;
+
+    #[test]
+    fn longer_edge_is_rounded_down_and_the_crop_is_centred_as_in_training() {
+        for (size, expected) in [
+            ((640, 480), (298, 224, 37, 0)),
+            ((640, 427), (335, 224, 56, 0)),
+            ((425, 640), (224, 337, 0, 56)),
+            ((640, 458), (313, 224, 44, 0)),
+            ((100, 100), (224, 224, 0, 0)),
+        ] {
+            assert_eq!(
+                shortest_edge_crop(size.0, size.1, 224),
+                expected,
+                "{size:?}"
+            );
+        }
+    }
 
     #[test]
     fn bomb_rejected_before_decode() {
