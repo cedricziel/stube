@@ -17,13 +17,14 @@ The Mac has Xcode 27.2 and Homebrew Ruby 4.0.10. The project pins Flutter 3.50.1
 - Keep the registered App IDs and matching App Store Connect records under the confirmed team.
 - Add only missing signing profiles. Keep every existing certificate and profile intact.
 - Keep credentials out of Git, command output, and build logs.
-- Build both iOS apps when Release Please creates a new repository release and upload them for internal TestFlight testing.
+- Build both iOS apps and Hub for Mac when Release Please creates a new repository release and upload them to TestFlight.
+- Let anyone with the join link install Photos and Hub.
 
 **Non-Goals:**
 
 - Change app behavior, bundle IDs, or the configured app-link domain.
 - Add App Groups, Keychain Sharing, push notifications, extensions, or other unused capabilities.
-- Change Android signing, distribute builds to external TestFlight groups, or submit builds for App Store review.
+- Change Android signing or submit builds for App Store review.
 - Publish an app or accept new Apple agreements.
 
 ## Decisions
@@ -38,9 +39,23 @@ The alternative is one Fastlane directory per app. That duplicates Ruby dependen
 
 Expose Release Please's `release_created`, `tag_name`, and `version` outputs as job outputs. Run a macOS job only when Release Please created a release. Check out the release tag and build both apps with the release version.
 
-Use the latest TestFlight build number for each app and version, then increment it. This keeps uploads valid when a release workflow is retried after one app has uploaded. Upload each IPA with the App Store Connect API key. Wait for processing so the builds are available to internal testers. Disable external distribution and beta review. Keep the existing branch archive workflow as signing validation; it does not upload unless someone ticks the manual opt-in described below.
+Use the latest TestFlight build number for each app and version, then increment it. This keeps uploads valid when a release workflow is retried after one app has uploaded. Upload each IPA with the App Store Connect API key. Wait for processing so the builds are available to testers. "Open a release to public testers" below says who gets them. Keep the existing branch archive workflow as signing validation; it does not upload unless someone ticks the manual opt-in described below.
 
 The alternative is a separate workflow triggered by a GitHub release event. GitHub does not start workflows from events created with `GITHUB_TOKEN`, and a separate workflow would add another trigger path. A dependent job in the existing workflow can use Release Please's outputs directly.
+
+### Open a release to public testers
+
+The release workflow calls both upload lanes with `external:true`. Each lane then finds or creates the external group "Public beta" with a public link, writes the review details and the beta description to App Store Connect, and distributes the build to that group for Apple's beta review. A manual upload never passes the option and stays internal.
+
+Apple asks for a contact, a demo account and notes. They live in eight repository secrets (`clients/TESTING.md`, "Public beta on TestFlight"). With any of them missing the lane names it and uploads for internal testers only, so a release never fails for a missing review detail. The details go to the App Store Connect API directly: Fastlane prints an action's options as a table into a public log, and a wrapped line can defeat the masking of a secret.
+
+Apple reviews one build per version and platform. A retried release therefore expires its own waiting build first. Fastlane's `reject_build_waiting_for_review` does not look at the platform, so Hub for Mac would withdraw Hub for iPhone.
+
+A separate job with write access appends the join links to the GitHub release; the job that holds the signing credentials keeps read access. An existing group is left as it is, so a link that the maintainer turned off stays off.
+
+Release Please creates releases as pre-releases (`"prerelease": true`), which it does only for versions below 1.0.0. Marking a release as latest will send it to the App Store in a later change, which must also settle how 1.0.0 and later start as pre-releases.
+
+The alternative is one public group made by hand and links in the README now. The links would lead nowhere until Apple approves a build, so the README and the website follow after that.
 
 ### Allow a manual internal Photos or Hub TestFlight build from main
 
@@ -76,7 +91,7 @@ Do not create an App Group for Keychain credentials. `stube_core` stores refresh
 
 Read `MATCH_PASSWORD`, the repository-scoped SSH key, and the App Store Connect API key from the existing 1Password items. Store them as repository Actions secrets named `MATCH_PASSWORD`, `MATCH_GIT_PRIVATE_KEY_B64`, and `ASC_API_KEY_JSON`. Materialize the decoded SSH key and API JSON into mode-0600 temporary files at runtime. Do not reuse another app's deploy key or print a credential.
 
-Use the authenticated App Store Connect browser session to confirm the app records. Use the existing API key for profile management and TestFlight uploads at runtime; do not add it to the repository. The release lane uploads for internal testing and does not submit builds to App Store review.
+Use the authenticated App Store Connect browser session to confirm the app records. Use the existing API key for profile management and TestFlight uploads at runtime; do not add it to the repository. The release lane uploads to TestFlight and does not submit builds to App Store review.
 
 No database, tables, CloudEvents, REST routes, MCP tools, or app data formats change. Build products stay under ignored local `build/` directories. No migration is needed. Roll back by removing the Fastlane files and any newly added Stube-only profile files; do not delete or revoke existing certificates or profiles.
 
@@ -85,8 +100,9 @@ No database, tables, CloudEvents, REST routes, MCP tools, or app data formats ch
 - [The host Flutter or Ruby version may differ from the project pins] → Install Flutter 3.50.1 with FVM and use the pinned Ruby from `clients/.ruby-version`.
 - [A release could upload a build before signing is available] → Require the existing match password, repository-scoped key, API key, certificate, and profiles before the TestFlight lane runs.
 - [A retry could reuse an App Store Connect build number] → Query the latest build number for each app and release version before building.
-- [A release could be sent to external testers] → Disable external distribution and beta review in the TestFlight action.
+- [A release reaches the public] → That is intended, after Apple's beta review. Without the review details it stays internal, and turning the group's link off closes the beta.
+- [Apple's reviewers cannot sign in] → A password account needs an authenticator code, so the notes must cover it. A rejection leaves the internal build in place.
 - [An Apple bundle ID may be unavailable outside this team] → Let the Developer portal report the collision. Do not rename a bundle ID automatically.
-- [A manual upload could reach people outside the household] → The lane keeps `distribute_external: false` and `submit_beta_review: false`, and the request check allows only one known app, from `main`, by manual dispatch.
+- [A manual upload could reach people outside the household] → The workflow never passes `external:true`, so the lane keeps `distribute_external: false` and `submit_beta_review: false`, and the request check allows only one known app, from `main`, by manual dispatch.
 - [A mistyped version could take a version number meant for a release] → Require strict `MAJOR.MINOR.PATCH`. Uploads still go to internal testers only, and the next release build number increments from the latest one.
 - [Two uploads could pick the same build number] → Manual uploads queue by app. A manual upload and the release job can still overlap, and then App Store Connect rejects the second upload without overwriting the first. Check Actions before dispatching, or rerun the rejected upload.
