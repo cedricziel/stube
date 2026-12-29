@@ -136,10 +136,10 @@ class GermanPhotosTexts extends PhotosTexts {
       'Melde dich wieder an, um deine Fotos zu sehen';
   @override
   String get signInAgainForBackup =>
-      'Melde dich wieder an, um das Backup fortzusetzen';
+      'Melde dich wieder an, um die Sicherung fortzusetzen';
   @override
   String otherAccountForBackup(String name) =>
-      'Das war ein anderes Konto. Melde dich als $name an, um das Backup dieses Geräts fortzusetzen.';
+      'Das war ein anderes Konto. Melde dich als $name an, um die Sicherung dieses Geräts fortzusetzen.';
   @override
   String get cancelSignIn => 'Anmeldung abbrechen';
   @override
@@ -213,8 +213,11 @@ class GermanPhotosTexts extends PhotosTexts {
   String get backupProblem => 'Problem bei der Sicherung';
 
   @override
-  String backingUp(int count) =>
-      count > 0 ? '$count werden gesichert' : 'Wird gesichert';
+  String backingUp(int count) => switch (count) {
+    0 => 'Wird gesichert',
+    1 => '1 wird gesichert',
+    _ => '$count werden gesichert',
+  };
 
   @override
   String get backupNeedsYou => 'Sicherung braucht dich';
@@ -365,10 +368,10 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
       'Melden Sie sich wieder an, um Ihre Fotos zu sehen';
   @override
   String get signInAgainForBackup =>
-      'Melden Sie sich wieder an, um das Backup fortzusetzen';
+      'Melden Sie sich wieder an, um die Sicherung fortzusetzen';
   @override
   String otherAccountForBackup(String name) =>
-      'Das war ein anderes Konto. Melden Sie sich als $name an, um das Backup dieses Geräts fortzusetzen.';
+      'Das war ein anderes Konto. Melden Sie sich als $name an, um die Sicherung dieses Geräts fortzusetzen.';
   @override
   String get signOutUnchecked =>
       'Stube hat diese Sitzung beendet, aber Stube Photos konnte einen Teil der gespeicherten Anmeldung auf diesem Gerät nicht prüfen oder entfernen. Wählen Sie ein Konto oder melden Sie sich wieder an.';

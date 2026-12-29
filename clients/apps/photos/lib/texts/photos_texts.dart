@@ -162,7 +162,6 @@ abstract class PhotosTexts {
   /// The way to the backup of this device.
   String get backup;
 
-  /// The way to what was shared to the app.
   /// The way to remove copies the app can no longer add.
   String get removeUnfinishedImports;
 
