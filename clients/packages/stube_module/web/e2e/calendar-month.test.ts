@@ -110,8 +110,8 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
           return {
             body: {
               items: [
-                { id: HOUSEHOLD, kind: "shared" },
-                { id: PRIVATE, kind: "private" },
+                { id: HOUSEHOLD, kind: "shared", name: "Household", colour: "blue", events: 7 },
+                { id: PRIVATE, kind: "private", name: "Private", colour: "teal", events: 2 },
               ],
             },
           };
