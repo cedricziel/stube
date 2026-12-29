@@ -2,6 +2,7 @@
   import { Icon } from "@stube/ui";
   import { onMount, tick } from "svelte";
   import { colours, type Calendar } from "./api.ts";
+  import { keyOf } from "./item-actions.ts";
   import { bars, blocks, DAY } from "./layout.ts";
   import {
     addDays,
@@ -138,9 +139,6 @@
     scroller.querySelector<HTMLElement>('[data-day][tabindex="0"]')?.focus();
   }
 
-  const key = (event: Occurrence) =>
-    `${event.id} ${event.recurrence_id ?? ""}`;
-
   onMount(() => {
     const move = () => (now = clockMinutes(Date.now(), zone));
     move();
@@ -220,15 +218,15 @@
         </div>
       {/if}
       <div role="list" aria-label={long(day)}>
-        <div class="above">
-          {#each bars as { event, line, span, before, after } (key(event))}
+        <div class="above" data-empty={day}>
+          {#each bars as { event, line, span, before, after } (keyOf(event))}
             <div role="listitem" class="bar" style:--line={line}>
               <button
                 type="button"
                 class:before
                 class:after
                 style={colours(place(event))}
-                data-event={key(event)}
+                data-event={keyOf(event)}
                 tabindex={span ? 0 : -1}
                 aria-label={words(event, day, before, after)}
                 onclick={() => {
@@ -261,8 +259,8 @@
             </div>
           {/if}
         </div>
-        <div class="day">
-          {#each hours.blocks as { event, top, height, lane, lanes, before, after } (key(event))}
+        <div class="day" data-hours={day}>
+          {#each hours.blocks as { event, top, height, lane, lanes, before, after } (keyOf(event))}
             <div
               role="listitem"
               class="block"
@@ -276,7 +274,7 @@
                 class:before
                 class:after
                 style={colours(place(event))}
-                data-event={key(event)}
+                data-event={keyOf(event)}
                 aria-label={words(event, day, before, after)}
                 onclick={() => {
                   open(event);
