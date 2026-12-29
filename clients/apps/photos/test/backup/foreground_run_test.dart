@@ -24,6 +24,7 @@ import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_scan.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_content.dart';
+import 'package:photos/backup/run_card.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/staging_sweep.dart';
@@ -3449,6 +3450,31 @@ void main() {
         expectSane(e);
       }
     });
+
+    test(
+      'a_live_photo_is_one_item_of_the_run_and_of_the_lock_screen',
+      () async {
+        library.assetList = [photo(2, paired: 'IMG_2.MOV'), photo(1)];
+
+        final ended = await runOnce(with_: watched());
+
+        expect(ended.uploaded, 3, reason: 'three files');
+        final last = events.last;
+        expect((last.itemsTotal, last.itemsDone, last.itemsOver), (2, 2, 2));
+        for (final e in events.where((e) => e.itemsLeft != null)) {
+          expect(e.itemsLeft! + e.itemsOver, 2, reason: '$e');
+          // Never a full bar while a part of an item is still to go.
+          if (e.itemsLeft! > 0) expect(e.fraction, lessThan(1), reason: '$e');
+        }
+        expect(
+          events.where((e) => e.itemsLeft == 2).map(runCardWords),
+          everyElement('2 left'),
+        );
+        for (final e in events) {
+          expectSane(e);
+        }
+      },
+    );
 
     test(
       'what_is_left_is_known_before_anything_is_read_and_goes_down_by_one',

@@ -429,7 +429,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **THEN** the person receives one notification "Sign in to continue backup", and the backup screen shows the same message
 
 ### Requirement: Backup counts library items
-Every number backup shows or reports SHALL count one photo or video of the library once: a Live Photo and a RAW+JPEG pair are one item. An item SHALL stand as its worst part does: failed, else waiting or sent and not confirmed, else too large, else backed up. With videos off a Live Photo's unsent video SHALL NOT count against its photo.
+Every number backup shows or reports SHALL count one photo or video of the library once: a Live Photo and a RAW+JPEG pair are one item. An item SHALL stand as its worst part does: failed, else waiting or sent and not confirmed, else too large, else backed up. With videos off a Live Photo's unsent video SHALL NOT count against its photo. A run SHALL end an item's turn with its last part.
 
 #### Scenario: One half of a Live Photo failed
 - **WHEN** the video of a Live Photo failed and its photo is on Stube

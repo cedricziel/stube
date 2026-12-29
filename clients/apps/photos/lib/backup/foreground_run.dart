@@ -18,6 +18,7 @@ import 'existing_device_folders.dart'
         DeviceFolderHashesUnknown,
         DeviceFoldersProblem;
 import 'files_target.dart';
+import 'item_tally.dart';
 import 'library_scan.dart' show LibraryScanFailed;
 import 'library_source.dart';
 import 'media_store_content.dart';
@@ -492,6 +493,8 @@ final class _Session {
   // Only kept while there is an observer, and kept as counters, so a report costs the same
   // however many items the run has taken in charge.
   final _planned = <(AssetKey, AssetGeneration?), int?>{};
+  // How many planned parts each item has.
+  final _plannedItems = <String, int>{};
   var _plannedBytes = 0;
   var _plannedUnknownSizes = 0;
   final _parked = <AssetKey, _Item>{};
@@ -500,7 +503,8 @@ final class _Session {
   // queued, and those whose turn is over, however it ended. The library is listed before anything
   // is read, so what is left is known long before the pass is over.
   final _open = <AssetKey, _Item?>{};
-  final _over = <AssetKey>{};
+  // The same turns by item: what the run says of itself counts these.
+  final _tally = ItemTally();
   var _listed = false;
 
   var _uploaded = 0;
@@ -972,13 +976,15 @@ final class _Session {
           if (_observer == null) return;
           for (final key in due) {
             _open.putIfAbsent(key, () => null);
+            _tally.open(key.localId, key.resource);
           }
           _listed = true;
           _emit();
         },
         onPassed: (key, counts) {
-          _already = counts.alreadyBackedUp + counts.adopted;
-          _pass(key);
+          final already = counts.alreadyBackedUp + counts.adopted;
+          _pass(key, already > _already ? PartEnd.already : PartEnd.left);
+          _already = already;
           _emit();
         },
         onUploading: (key) async {
@@ -1382,6 +1388,7 @@ final class _Session {
     if (_planned.containsKey(id)) _unplan(item);
     final size = item.row.size;
     _planned[id] = size;
+    _plannedItems.update(item.key.localId, (n) => n + 1, ifAbsent: () => 1);
     if (size == null) {
       _plannedUnknownSizes++;
     } else {
@@ -1394,6 +1401,8 @@ final class _Session {
     final id = _identity(item);
     if (!_planned.containsKey(id)) return;
     final size = _planned.remove(id);
+    final parts = _plannedItems.update(item.key.localId, (n) => n - 1);
+    if (parts == 0) _plannedItems.remove(item.key.localId);
     if (size == null) {
       _plannedUnknownSizes--;
     } else {
@@ -1403,22 +1412,22 @@ final class _Session {
 
   void _takeTurn(_Item item) {
     if (_observer == null) return;
-    _over.remove(item.key);
     _open[item.key] = item;
+    _tally.open(item.key.localId, item.key.resource);
   }
 
   // An item that was replaced meanwhile does not end the turn of the one that replaced it.
-  void _endTurn(_Item item) {
-    if (identical(_open[item.key], item)) _close(item.key);
+  void _endTurn(_Item item, [PartEnd end = PartEnd.left]) {
+    if (identical(_open[item.key], item)) _close(item.key, end);
   }
 
-  void _pass(AssetKey key) {
-    if (_open.containsKey(key) && _open[key] == null) _close(key);
+  void _pass(AssetKey key, [PartEnd end = PartEnd.left]) {
+    if (_open.containsKey(key) && _open[key] == null) _close(key, end);
   }
 
-  void _close(AssetKey key) {
+  void _close(AssetKey key, PartEnd end) {
     _open.remove(key);
-    _over.add(key);
+    _tally.close(key.localId, key.resource, end);
   }
 
   // Whether nothing moves until the server's wait for one of the parked items ends: the
@@ -1442,10 +1451,13 @@ final class _Session {
   int get _underWayTotal =>
       _underWay.values.fold(0, (sum, bytes) => sum + bytes);
 
-  // How much of the items under way is sent, in items.
+  // How much of the items under way is sent, in items: an item's share is over its open parts,
+  // so that it is not whole while one of them is.
   double get _underWayShare => _underWay.entries.fold(0, (sum, e) {
     final size = e.key.row.size ?? 0;
-    return size <= 0 ? sum : sum + (e.value / size).clamp(0, 1);
+    if (size <= 0) return sum;
+    final parts = _tally.openParts(e.key.key.localId).clamp(1, 4);
+    return sum + (e.value / size).clamp(0, 1) / parts;
   });
 
   void _setParked(_Item item) {
@@ -1461,6 +1473,7 @@ final class _Session {
   void _emit({String? stopReason, bool last = false}) {
     final observer = _observer;
     if (observer == null) return;
+    final found = _plannedItems.length;
     final progress = RunProgress(
       runId: _runId,
       phase: last
@@ -1468,17 +1481,17 @@ final class _Session {
           : _discovered
           ? RunPhase.transferring
           : RunPhase.discovering,
-      itemsFound: _planned.length,
-      itemsTotal: _discovered ? _planned.length : null,
-      itemsDone: _uploaded,
-      itemsSkipped: _skipped,
-      itemsFailed: _failed,
-      itemsWaiting: _parked.length,
+      itemsFound: found,
+      itemsTotal: _discovered ? found : null,
+      itemsDone: _tally.ended(PartEnd.uploaded),
+      itemsSkipped: _tally.ended(PartEnd.skipped),
+      itemsFailed: _tally.ended(PartEnd.failed),
+      itemsWaiting: {for (final key in _parked.keys) key.localId}.length,
       itemsActive: _active.length,
-      itemsLeft: _listed || _producerDone ? _open.length : null,
-      itemsOver: _over.length,
+      itemsLeft: _listed || _producerDone ? _tally.left : null,
+      itemsOver: _tally.over,
       activeShare: last ? 0 : _underWayShare,
-      alreadyBackedUp: _listed ? _already : null,
+      alreadyBackedUp: _listed ? _tally.ended(PartEnd.already) : null,
       holding: last ? null : _holding ?? (_allParked ? 'server-busy' : null),
       bytesDone: _bytes,
       bytesActive: last ? 0 : _underWayTotal,
@@ -1539,7 +1552,7 @@ final class _Session {
           confirmed =
               hash != null && (given?.present.containsKey(hash) ?? false);
           _uploaded++;
-          _endTurn(item);
+          _endTurn(item, PartEnd.uploaded);
           _bytes += item.row.size ?? 0;
           if (_paused && _storage == null) {
             // The store took a file: the pause is over, unless a 507 of this run says it is
@@ -1575,7 +1588,7 @@ final class _Session {
           _stopWith('storage-full');
         case ItemSkipped():
           _skipped++;
-          _endTurn(item);
+          _endTurn(item, PartEnd.skipped);
         case ItemSignInRequired():
           _stopWith('sign-in-required');
         case ItemAccessDenied():
@@ -1584,7 +1597,7 @@ final class _Session {
           _stopWith(reason);
         case ItemFailed():
           _failed++;
-          _endTurn(item);
+          _endTurn(item, PartEnd.failed);
         case ItemRestage() || ItemStale() || ItemNotReady():
           // Not this run's work any more (replaced, released, not there).
           _unplan(item);
