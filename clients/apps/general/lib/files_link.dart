@@ -181,6 +181,15 @@ String? musicObjectPath(String id) {
   return kind == null ? null : '/$kind/$id';
 }
 
+final RegExp _contactId = RegExp(
+  r'^stube:contacts:card:'
+  r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+
+/// The path inside Contacts of a contact id, or null for anything else.
+String? contactPath(String id) =>
+    _contactId.hasMatch(id) ? '/contact/$id' : null;
+
 final RegExp _photosId = RegExp(
   r'^stube:photos:(album|asset):'
   r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',

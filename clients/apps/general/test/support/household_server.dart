@@ -741,7 +741,13 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
         accessToken: accessFor(household, account: account),
         refreshToken: refreshToken,
         expiresAt: DateTime.now().add(const Duration(hours: 1)),
-        scopes: const ['openid', 'core:read', 'files:read', 'music:read'],
+        scopes: const [
+          'openid',
+          'core:read',
+          'files:read',
+          'music:read',
+          'contacts:read',
+        ],
       ),
       account: SignedInAccount(
         subject: account,

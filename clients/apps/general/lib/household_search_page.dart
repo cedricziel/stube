@@ -151,6 +151,7 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
               'Files' => item.icon,
               'Music' => 'music',
               'Tasks' => 'list',
+              'Contacts' => 'user',
               _ => 'photos',
             },
             onTap: _opening ? null : () => unawaited(_open(item)),

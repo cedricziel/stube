@@ -28,8 +28,8 @@ Contacts are sorted by name. A title such as "Dr." does not count. Search finds 
 any of the phone numbers. A number is found with or without its spaces,
 parentheses and dashes.
 
-Search in the web **Launcher** (**Ctrl+K** or **Command+K**) finds contacts too, also by a
-nickname, a postal address or a word in the notes. It finds a number by all of its digits
+Search in the web **Launcher** (**Ctrl+K** or **Command+K**) and **Search** on Hub's Home
+[find contacts too](general-modules.md#find-a-phone-number-in-hub), also by a nickname, a postal address or a word in the notes. It finds a number by all of its digits
 or the first ones. The line under the name says **Private** or **Household**. Choose the
 result to open the contact.
 
