@@ -1062,12 +1062,17 @@ pub(crate) async fn refer(
     previous: Option<&BlobHash>,
 ) -> Result<(), Problem> {
     let owner = owner_of(id)?;
+    let displaced = previous.filter(|previous| *previous != hash);
+    if displaced.is_some() {
+        // A rename holds these already, with those of its other notes.
+        crate::history::lock_for_save(ctx, tx, &[id], [*hash]).await?;
+    }
     ctx.blobs()
         .map_err(|e| Problem::internal(&e))?
         .reference(tx, principal, hash, &owner, grant, Some(hint))
         .await
         .map_err(Problem::from)?;
-    if let Some(previous) = previous.filter(|previous| *previous != hash) {
+    if let Some(previous) = displaced {
         crate::history::retain(ctx, tx, principal, &owner, previous).await?;
         ctx.blobs()
             .map_err(|e| Problem::internal(&e))?

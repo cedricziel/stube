@@ -316,6 +316,11 @@ A reference SHALL be unique per (blob, owner): repeating it SHALL update only it
 - **WHEN** Files deletes file F, which references B and a preview blob P, and calls `release(F, None)` in the same transaction
 - **THEN** both references are gone, and both blobs are recorded as unreferenced at commit time
 
+#### Scenario: Two saves exchange their contents
+
+- **WHEN** one transaction replaces content X with Y while another replaces Y with X, and each locked both contents in one `lock` call before its first `reference`
+- **THEN** one waits for the other and both commit
+
 #### Scenario: Last two references released concurrently
 
 - **WHEN** two transactions each release a different one of the last two references to blob B, and both commit
