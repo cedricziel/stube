@@ -409,8 +409,11 @@ beside the title.
 Below 860 pixels the list is a `Dialog` behind a **Calendars** button that says how many
 are hidden. Back closes it before it leaves Calendar. An action that asks or says something
 closes it first, so that there is one dialog at a time. Below 560 pixels the first view is Day, else Week. Week at that width scrolls
-no page sideways: it shows the days as columns without titles on the blocks, and choosing
-a day opens it. Month stays as it is.
+no page sideways: it shows the days as columns without titles on the blocks. Only a bar over
+several days has room for its title. Below the hours is the list of the chosen day, as in
+Month: choosing a block chooses its day and marks the event in the list, and the list opens
+it. The date above a column still opens Day. Month has up to three dots in the colours of the
+calendars beside the number of events, and names all of them to a screen reader.
 
 Shared components do most of it: `Checkbox` gets `swatch`, `RadioGroup` with
 `variant="chips"` is the choice of the view, `Dialog`, `MenuButton`, `TextField`,
@@ -637,6 +640,10 @@ that the sharing tools serve Files only, in the pull request that changes them.
   calendar of someone else. The owner of an added one changes its colour for everyone. There
   is no way back to "the calendar's own colour" on the page, only in the API: a person picks
   that colour instead.
+- Decision 11: Week and Work week in a narrow window have the list of the chosen day. Blocks
+  without titles said nothing, and each had to be opened to know what it was.
+- Decision 12: the line of the present time is behind the events, with a dot at the left edge
+  of the day above them. It crossed out the words of an event.
 - Decision 11: **Save as a file** for Private and Household moved from **More actions** into
   their own menus. A guest, who has no list, still finds it in **More actions**.
 - Tasks: groups 6 and 13 are built together.

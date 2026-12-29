@@ -12,6 +12,9 @@
     weeks,
   } from "./month.ts";
 
+  /** So many calendars of a day have a dot. A cell of the smallest phone holds no more. */
+  const DOTS = 3;
+
   let {
     selected,
     today,
@@ -39,6 +42,7 @@
     choose: (day: string) => void;
   } = $props();
 
+  const uid = $props.id();
   let grid: HTMLTableElement;
   const month = $derived(selected.slice(0, 7));
   const rows = $derived(weeks(selected, firstDay));
@@ -97,6 +101,9 @@
       <tr>
         {#each week as day (day)}
           {@const found = events?.get(day) ?? []}
+          {@const own = places.filter(({ id }) =>
+            found.some(({ calendar }) => calendar === id),
+          )}
           <td
             role="gridcell"
             aria-selected={day === selected}
@@ -110,6 +117,7 @@
               tabindex={day === selected ? 0 : -1}
               aria-label={words(day, today, events, incomplete)}
               aria-current={day === today ? "date" : undefined}
+              aria-describedby={own.length ? `${uid}-${day}` : undefined}
               onclick={() => {
                 choose(day);
               }}
@@ -134,7 +142,15 @@
                 {/each}
                 {#if found.length > 3}<span>+{found.length - 2}</span>{/if}
               </div>
-              <span class="count" aria-hidden="true">{found.length}</span>
+              <span class="count" aria-hidden="true">
+                <span class="many">{found.length}</span>
+                {#each own.slice(0, DOTS) as place (place.id)}
+                  <span class="dot" style={colours(place)}></span>
+                {/each}
+              </span>
+              <span hidden id={`${uid}-${day}`}>
+                {own.map(({ name }) => name).join(", ")}
+              </span>
             {/if}
           </td>
         {/each}
@@ -229,6 +245,13 @@
   .count {
     display: none;
   }
+  .dot {
+    flex: none;
+    width: 5px;
+    height: 5px;
+    border-radius: var(--radius-full);
+    background: var(--edge);
+  }
   @container calendar (inline-size < 560px) {
     td {
       height: calc(var(--control-lg) + var(--space-3));
@@ -239,11 +262,16 @@
       display: none;
     }
     .count {
-      display: block;
-      width: fit-content;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      margin-top: 2px;
+    }
+    .many {
       min-width: var(--space-3);
-      margin: 2px auto 0;
-      padding-inline: var(--space-1);
+      margin-inline-end: 1px;
+      padding-inline: 2px;
       border-radius: var(--radius-full);
       background: var(--info-soft);
       color: var(--ink);

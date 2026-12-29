@@ -73,6 +73,26 @@ test("a person who comes back is left where they were until they choose Today", 
   });
 });
 
+test("the line of the present time does not cross out an event", async () => {
+  const { fake, view } = await open();
+  fake.days = [
+    occurrence("Call", "2027-03-17T13:00:00", "2027-03-17T15:00:00"),
+  ];
+  await action(view, "Refresh");
+  const call = await view.findByRole("button", { name: /^Call/ });
+  const line = view.container.querySelector<HTMLElement>(".now");
+  if (!line) throw new Error("No line");
+  // Painted before the event, and so behind it.
+  expect(getComputedStyle(line).zIndex).toBe("auto");
+  expect(
+    line.compareDocumentPosition(call) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  // Its dot is above the event and ends before the words.
+  const text = call.querySelector(".text")?.getBoundingClientRect().left ?? 0;
+  const dot = parseFloat(getComputedStyle(line, "::before").width);
+  expect(line.getBoundingClientRect().left + dot).toBeLessThanOrEqual(text + 1);
+});
+
 test("New event starts at the next full hour of today", async () => {
   const { view } = await open();
   await newEvent(view);

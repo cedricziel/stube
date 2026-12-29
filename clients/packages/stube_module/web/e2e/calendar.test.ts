@@ -256,7 +256,8 @@ test.skipIf(
     const move = berlin.page.getByRole("dialog");
     await move.getByText("The others will no longer see it.").waitFor();
     await move.getByRole("button", { name: "Move to Private" }).click();
-    await berlin.page.getByText("Private", { exact: true }).first().waitFor();
+    // Month names the calendars of each day, but only to screen readers.
+    await berlin.page.getByText("Private", { exact: true }).filter({ visible: true }).first().waitFor();
     expect(taken).toEqual({ calendar: own });
     // Hiding a calendar counts at once, and Back closes the panel before it leaves Calendar.
     await press("Calendars");

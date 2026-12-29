@@ -111,14 +111,16 @@ Events that overlap are beside each other, and events of a whole day or longer a
 the hours. **+3** means that three more events are at that time: choose it to list the whole
 day. The red line is the present time. Today opens an hour before it, and other days in the
 morning. **Today** also brings you back to the present time. Choose the date above a column to see that day alone.
-In a narrow window a week shows where events are, without their titles.
+In a narrow window a week shows where events are, and below the hours the list of the chosen
+day. Choose an event in the hours to find it in the list, and choose it there to open it.
 
 ### The month
 
 ![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events with the colour of their calendar at the edge, a lock at private ones, a list of the four events of that day with the name of each calendar beside the month, and at the left New event and the calendars with a checkbox each: Private and Chess club under Only you, Household under Shared with the household, and New calendar](month.png)
 
 Today is marked. Choose a day to list its events with their times and places. On a narrow
-screen each day shows the number of its events, and the list is below the month.
+screen each day shows the number of its events with a dot in the colour of each calendar, up
+to three, and the list is below the month.
 
 ### In every view
 
