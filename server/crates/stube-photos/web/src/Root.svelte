@@ -2084,10 +2084,9 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  /* On a phone the scrubber is a strip beside the grid, so the grid's own width leaves it out. */
-  /* The column is slim; the slider stays a touch wide, reaching into the grid's own padding. */
-  /* Over the photos, at the window's edge: it takes no column, and no taps while out of sight. It
-     stays in the page, so that the keyboard and a screen reader reach it at any time. */
+  /* Over the photos, at the window's edge: it takes no column. Only the thumb takes touches, so a swipe
+     or a tap beside it reaches the photos, and out of sight nothing does. It stays in the page, so that
+     the keyboard and a screen reader reach it at any time. */
   .rail {
     position: absolute;
     inset-block: 0;
@@ -2105,8 +2104,13 @@
   .rail:focus-within {
     opacity: 1;
   }
-  .rail.shown input,
-  .rail:focus-within input {
+  /* One rule each: a browser drops a whole rule for a selector it does not know. */
+  .rail.shown input::-webkit-slider-thumb,
+  .rail:focus-within input::-webkit-slider-thumb {
+    pointer-events: auto;
+  }
+  .rail.shown input::-moz-range-thumb,
+  .rail:focus-within input::-moz-range-thumb {
     pointer-events: auto;
   }
   :global([data-motion="reduce"]) .rail,

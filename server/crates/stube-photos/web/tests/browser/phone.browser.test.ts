@@ -220,6 +220,23 @@ describe("Photos phone grid in a real browser", () => {
     };
     const opacity = () => getComputedStyle(strip()).opacity;
     const atTheEdge = () => document.elementFromPoint(window.innerWidth - 20, window.innerHeight / 2);
+    /** The middle of the thumb, which runs from its own half below the top to its half above the bottom. */
+    const thumb = () => {
+      const box = slider().getBoundingClientRect();
+      const along = Number(slider().value) / Number(slider().max);
+      return { x: box.left + box.width / 2, y: box.top + 22 + along * (box.height - 44) };
+    };
+    const atTheThumb = () => document.elementFromPoint(thumb().x, thumb().y);
+    /** Drags the thumb from where it is to this far below the slider's top. */
+    async function dragThumb(to: number) {
+      const box = slider().getBoundingClientRect();
+      const x = box.width / 2;
+      await userEvent.dragAndDrop(slider(), slider(), {
+        sourcePosition: { x, y: thumb().y - box.top },
+        targetPosition: { x, y: to },
+        force: true,
+      });
+    }
     const timeline = () => {
       const grid = document.querySelector<HTMLElement>(".timeline");
       if (!grid) throw new Error("expected the grid");
@@ -258,10 +275,39 @@ describe("Photos phone grid in a real browser", () => {
       const label = rail()?.querySelector<HTMLElement>(".bubble");
       expect(label?.classList.contains("shown")).toBe(true);
       expect(label?.textContent).toMatch(/^[A-Z][a-z]+ 2030$/);
-      expect(atTheEdge()).toBe(slider());
+      expect(atTheThumb()).toBe(slider());
       await waitFor(() => {
         expect(opacity()).toBe("0");
       }, { timeout: 4000 });
+    });
+
+    it("only_the_thumb_takes_touches_and_the_rest_of_the_strip_reaches_the_photos", async () => {
+      await openMonths(390, 60);
+      timeline().scrollTop = 40;
+      await waitFor(() => {
+        expect(opacity()).toBe("1");
+      });
+      const box = slider().getBoundingClientRect();
+
+      // The newest month is shown, so the thumb is at the top: a swipe or a tap lower down is the grid's.
+      expect(atTheThumb()).toBe(slider());
+      for (const y of [box.top + box.height / 2, box.bottom - 30]) {
+        const hit = document.elementFromPoint(window.innerWidth - 20, y);
+        expect(hit?.closest(".rail")).toBeNull();
+        expect(hit?.closest(".timeline")).not.toBeNull();
+      }
+    });
+
+    it("dragging_the_thumb_changes_the_month", async () => {
+      await openMonths(390, 60);
+      slider().focus();
+
+      await dragThumb(slider().getBoundingClientRect().height / 2);
+
+      await waitFor(() => {
+        expect(Number(slider().value)).toBeGreaterThan(20);
+      });
+      expect(timeline().scrollTop).toBeGreaterThan(0);
     });
 
     it("focus_keeps_it_in_sight", async () => {
@@ -328,17 +374,16 @@ describe("Photos phone grid in a real browser", () => {
       const box = slider().getBoundingClientRect();
 
       expect(box.height).toBeGreaterThan(box.width);
-      // The thumb is 44 px tall and its centre runs from 22 px below the top to 22 px above the bottom, so a
-      // click 22 px above the bottom is on the last month exactly, which is the oldest. The grid shows it
-      // too: the last month is too short to scroll to the top of the grid, and the thumb still stays on it.
-      await userEvent.click(slider(), { position: { x: box.width / 2, y: box.height - 22 } });
+      // To the bottom of its run is the oldest month. The grid shows it too: the last month is too short to
+      // scroll to the top of the grid, and the thumb still stays on it.
+      await dragThumb(box.height - 22);
       await waitFor(() => {
         expect(slider().value).toBe("5");
       });
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(slider().value).toBe("5");
       // And near the top the newest.
-      await userEvent.click(slider(), { position: { x: box.width / 2, y: 4 } });
+      await dragThumb(4);
       await waitFor(() => {
         expect(slider().value).toBe("0");
       });

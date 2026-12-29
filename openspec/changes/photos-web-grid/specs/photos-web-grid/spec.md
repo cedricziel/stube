@@ -85,12 +85,17 @@ On a phone the photos SHALL use the whole width, with the same margin on both si
 
 ### Requirement: The month strip stays usable
 
-On a phone the strip SHALL take no taps while out of sight and SHALL have a touch area at least 24 px wide while in sight. The month and year SHALL stand beside its thumb while it shows. Its slider SHALL stay reachable by keyboard and screen reader, and focus SHALL show it.
+On a phone only the thumb of the strip SHALL take touches, with a touch area at least 24 px wide; a swipe or tap beside it SHALL reach the photos, and out of sight the strip SHALL take none. The month and year SHALL stand beside its thumb while it shows. Its slider SHALL stay reachable by keyboard and screen reader, and focus SHALL show it.
 
 #### Scenario: A tap at the right edge
 
-- **WHEN** the strip is out of sight and the member taps at the right edge
+- **WHEN** the member taps at the right edge away from the thumb, with the strip in sight or out of it
 - **THEN** the tap reaches the photo
+
+#### Scenario: Dragging the thumb
+
+- **WHEN** the member drags the thumb
+- **THEN** the timeline moves to another month
 
 #### Scenario: By keyboard
 
