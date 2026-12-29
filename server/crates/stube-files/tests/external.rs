@@ -186,6 +186,17 @@ async fn a_mount_without_a_recorded_root_is_unavailable() {
     unavailable(&world.read(song).await.unwrap_err());
 }
 
+/// The answer can change while the server runs, for example by a bind mount.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_overlaps_the_servers_own_is_not_opened() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    world.read(song).await.unwrap();
+    std::fs::create_dir(world.path.join(common::SERVER_FOLDER)).unwrap();
+
+    unavailable(&world.read(song).await.unwrap_err());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn another_household_opens_nothing() {
     let world = World::new().await;

@@ -5,13 +5,14 @@
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import NewCount from "./NewCount.svelte";
 
-  /** The tab bar below the content of a narrow window; a wide one has the sidebar. */
+  /** The two tabs of a narrow window, where the title would be; a wide one has the sidebar. */
   let {
     api,
     signal,
     changes,
     current,
     onselect,
+    news = $bindable(0),
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -20,6 +21,8 @@
     /** The section on screen. */
     current: "timeline" | "albums";
     onselect: (section: "timeline" | "albums") => void;
+    /** The new photos in all albums, kept by the owner while the tabs move from one title line to the other. */
+    news?: number;
   } = $props();
 
   const sections = [
@@ -27,7 +30,6 @@
     { id: "albums", label: "Albums" },
   ] as const;
 
-  let news = $state(0);
   let reads = 0;
 
   /** A failure keeps the last number; the albums screen says what is wrong. */
@@ -67,23 +69,32 @@
 </nav>
 
 <style>
-  /* A row of its own below the content, so it covers neither the grid's last row nor the scrubber. */
   .sections {
     display: flex;
     flex: none;
-    border-top: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
   }
   .section {
-    flex: 1;
-    height: var(--touch-target);
-    padding: 0 var(--space-4);
-    border: 0;
-    border-top: 2px solid transparent;
+    min-height: var(--touch-target);
+    padding: 0 var(--space-2);
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
     background: none;
     color: var(--ink-muted);
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
+    white-space: nowrap;
     cursor: pointer;
+  }
+  .section {
+    position: relative;
+  }
+  /* On the tab's corner, so that a count does not widen the tab and break the title line. */
+  .section :global(.new) {
+    position: absolute;
+    inset-block-start: calc(-1 * var(--space-1));
+    inset-inline-end: calc(-1 * var(--space-1));
   }
   .section:hover {
     color: var(--ink);
@@ -93,7 +104,8 @@
     box-shadow: var(--focus-ring);
   }
   .section[aria-current="page"] {
-    border-top-color: var(--accent);
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
     color: var(--ink);
   }
 </style>

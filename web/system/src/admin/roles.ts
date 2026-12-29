@@ -11,6 +11,12 @@ export function grantable(caller: string): Role[] {
 /** Owners and admins, the roles that may use Admin. */
 export const canAdmin = (role: string) => grantable(role).length > 0;
 
+/** `role` in the words of `labels`; one this client does not know stays as the server names it. */
+export const roleName = (
+  role: string,
+  labels: Readonly<Record<Role, string>>,
+): string => (Object.hasOwn(labels, role) ? labels[role as Role] : role);
+
 /** The roles `caller` may grant, as options named by `labels`. */
 export const roleOptions = (
   caller: string,

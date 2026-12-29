@@ -5,10 +5,14 @@
 //! overdue everyone gets `unreadable` at once, until it returns.
 
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use rustix::fs::{Dir, Mode, OFlags};
+use rustix::io::Errno;
+use stube_sdk::ModuleCtx;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -28,21 +32,37 @@ pub(crate) struct Root {
 
 type Answer = Result<Root, MountProblem>;
 
-/// Looks at the directory `path`, off the async threads.
-pub(crate) async fn read_root(path: &Path) -> Answer {
+/// Looks at the directory `path`, off the async threads. A folder that overlaps the
+/// server's own is [`MountProblem::ServerFolder`], whatever else is true of it.
+pub(crate) async fn read_root(ctx: &ModuleCtx, path: &Path) -> Answer {
     static LOOKS: Looks = Looks::new(PATIENCE);
-    LOOKS.look(path, on_disk).await
+    let ctx = ctx.clone();
+    LOOKS
+        .look(path, move |path| {
+            on_disk(path, |folder| ctx.overlaps_server_folders(folder))
+        })
+        .await
 }
 
-fn on_disk(path: &Path) -> Answer {
-    let metadata = std::fs::metadata(path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => MountProblem::Missing,
+fn on_disk(path: &Path, overlaps: impl FnOnce(&File) -> bool) -> Answer {
+    const LOOK: OFlags = OFlags::RDONLY
+        .union(OFlags::DIRECTORY)
+        .union(OFlags::CLOEXEC);
+    let folder = rustix::fs::open(path, LOOK, Mode::empty()).map_err(|error| match error {
+        Errno::NOENT | Errno::NOTDIR => MountProblem::Missing,
         _ => MountProblem::Unreadable,
     })?;
-    if !metadata.is_dir() {
-        return Err(MountProblem::Missing);
+    let folder = File::from(folder);
+    if overlaps(&folder) {
+        return Err(MountProblem::ServerFolder);
     }
-    let mut entries = std::fs::read_dir(path).map_err(|_| MountProblem::Unreadable)?;
+    let metadata = folder.metadata().map_err(|_| MountProblem::Unreadable)?;
+    let entries = Dir::read_from(&folder).map_err(|_| MountProblem::Unreadable)?;
+    let mut entries = entries.filter(|entry| {
+        entry.as_ref().map_or(true, |entry| {
+            !matches!(entry.file_name().to_bytes(), b"." | b"..")
+        })
+    });
     Ok(Root {
         identity: file_id::of(&metadata),
         empty: entries.next().is_none(),

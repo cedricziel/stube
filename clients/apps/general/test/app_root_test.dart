@@ -351,6 +351,48 @@ void main() {
     expect(phone.files(), isEmpty, reason: 'nothing is stored before a server');
   });
 
+  testWidgets("follows the phone's language", (tester) async {
+    platform(TargetPlatform.android);
+    final device = tester.platformDispatcher;
+    addTearDown(device.clearLocalesTestValue);
+    device.localesTestValue = const [Locale('de', 'AT'), Locale('en', 'GB')];
+
+    await launch(
+      tester,
+      waitFor: find.text('Mit deinem Stube verbinden'),
+      what: 'the German welcome',
+    );
+    expect(
+      find.textContaining('Die Dateien und Apps deiner Familie'),
+      findsOneWidget,
+    );
+
+    device.localesTestValue = const [Locale('en', 'GB')];
+    await tester.pumpAndSettle();
+    expect(find.text('Connect to your Stube'), findsOneWidget);
+  });
+
+  testWidgets('asks to sign in again in German', (tester) async {
+    platform(TargetPlatform.android);
+    final device = tester.platformDispatcher;
+    addTearDown(device.clearLocalesTestValue);
+    device.localesTestValue = const [Locale('de', 'DE')];
+    await real(tester, phone.seed);
+    phone.secrets.values.clear();
+
+    await launch(
+      tester,
+      waitFor: find.text('Bei https://home.example.org anmelden'),
+      what: 'the German sign-in page',
+    );
+
+    expect(
+      find.text('Melde dich noch einmal an, um weiterzumachen.'),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(FilledButton, 'Anmelden'), findsOneWidget);
+  });
+
   testWidgets('a_universal_link_is_never_also_a_flutter_route', (tester) async {
     // iOS must not turn an `/app/…` link into a route (Info.plist), and if one ever came, the
     // app has no page for it: it keeps its own page and builds no route for the link.

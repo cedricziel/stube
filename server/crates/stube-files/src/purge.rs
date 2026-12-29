@@ -27,7 +27,7 @@ use crate::events::{self, Verb};
 use crate::jobs::module_context;
 use crate::nodes::allow;
 use crate::spaces::root_of;
-use crate::tree::{AuthzView, Chain, Kind};
+use crate::tree::{AuthzView, Chain, Kind, lock_nodes};
 
 /// The job kind that deletes trashed subtrees.
 pub const PURGE_KIND: &str = "files.purge";
@@ -89,6 +89,8 @@ pub async fn delete_permanently(
         return Err(Problem::core(CoreProblem::NotFound));
     }
     allow(authz, &mut tx, principal, "delete", node.node().object()).await?;
+    let small = subtree_size(&mut tx, id).await? <= PURGE_BATCH;
+    lock_subtree(&mut tx, id, small).await?;
     // Marked in both paths: the batch selects only trashed, purging roots, so a restore
     // that could ever clear the flag can never leave a half-deleted subtree. Explicitly
     // trashed descendants are marked too, so the listing hides them at once.
@@ -109,7 +111,7 @@ pub async fn delete_permanently(
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    if subtree_size(&mut tx, id).await? <= PURGE_BATCH {
+    if small {
         while delete_batch(ctx, &mut tx, &scope, Some(id)).await? > 0 {}
         tx.commit().await?;
         return Ok(None);
@@ -150,15 +152,7 @@ pub async fn empty(
         return Err(Problem::core(CoreProblem::NotFound));
     }
     allow(authz, &mut tx, principal, "delete", chain.node().object()).await?;
-    sqlx::query(
-        "UPDATE m_files.nodes SET purging = true \
-         WHERE household_id = core.current_household() AND space_id = $1 \
-           AND trashed_at IS NOT NULL AND NOT purging",
-    )
-    .bind(space)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?;
+    mark(&mut tx, Some(space), None).await?;
     let job = enqueue(ctx, &mut tx, &PurgeRequest::default()).await?;
     tx.commit().await?;
     Ok(PurgeAccepted {
@@ -194,16 +188,7 @@ pub async fn expire(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> {
     let days = crate::settings::retention_days(ctx, scope).await?;
     let cutoff = OffsetDateTime::now_utc() - Duration::days(days);
     let mut tx = ctx.begin(scope).await?;
-    let marked = sqlx::query(
-        "UPDATE m_files.nodes SET purging = true \
-         WHERE household_id = core.current_household() \
-           AND trashed_at IS NOT NULL AND trashed_at < $1 AND NOT purging",
-    )
-    .bind(cutoff)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?
-    .rows_affected();
+    let marked = mark(&mut tx, None, Some(cutoff)).await?;
     // Enqueue while any accepted root remains, so a job that died leaves a retry.
     let purging: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM m_files.nodes \
@@ -218,6 +203,64 @@ pub async fn expire(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> {
     }
     tx.commit().await?;
     Ok(marked)
+}
+
+/// Marks the trashed items of `space`, or of every space, that were trashed before `before`
+/// `purging`; how many.
+async fn mark(
+    tx: &mut HouseholdTx,
+    space: Option<Uuid>,
+    before: Option<OffsetDateTime>,
+) -> Result<u64, Problem> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND trashed_at IS NOT NULL \
+           AND NOT purging AND ($1::uuid IS NULL OR space_id = $1) \
+           AND ($2::timestamptz IS NULL OR trashed_at < $2)",
+    )
+    .bind(space)
+    .bind(before)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    lock_nodes(tx, &ids).await?;
+    // Asked again under the locks: one may have been restored, and even trashed again.
+    sqlx::query(
+        "UPDATE m_files.nodes SET purging = true \
+         WHERE household_id = core.current_household() AND id = ANY($3) \
+           AND trashed_at IS NOT NULL AND NOT purging \
+           AND ($1::uuid IS NULL OR space_id = $1) \
+           AND ($2::timestamptz IS NULL OR trashed_at < $2)",
+    )
+    .bind(space)
+    .bind(before)
+    .bind(&ids)
+    .execute(tx.conn())
+    .await
+    .map(|marked| marked.rows_affected())
+    .map_err(|e| Problem::internal(&e))
+}
+
+/// Locks the trashed nodes of `id`'s subtree, or `all` of it.
+async fn lock_subtree(tx: &mut HouseholdTx, id: Uuid, all: bool) -> Result<(), Problem> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "WITH RECURSIVE sub AS ( \
+           SELECT id, trashed_at, 0 AS depth FROM m_files.nodes \
+            WHERE household_id = core.current_household() AND id = $1 \
+           UNION ALL \
+           SELECT n.id, n.trashed_at, s.depth + 1 FROM sub s JOIN m_files.nodes n \
+             ON n.household_id = core.current_household() AND n.parent_id = s.id \
+            WHERE s.depth < $2) \
+         SELECT id FROM sub WHERE $3 OR trashed_at IS NOT NULL",
+    )
+    .bind(id)
+    .bind(i64::try_from(crate::tree::MAX_DEPTH + 1).unwrap_or(i64::MAX))
+    .bind(all)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    lock_nodes(tx, &ids).await?;
+    Ok(())
 }
 
 /// Enqueues the purge run that deletes `request`; all-root runs deduplicate against
@@ -384,16 +427,7 @@ async fn lock_rows(
     rows: &[(Uuid, Kind, Uuid, Option<Vec<u8>>)],
 ) -> Result<bool, Problem> {
     let ids: Vec<Uuid> = rows.iter().map(|(id, ..)| *id).collect();
-    let locked: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = ANY($1) \
-         ORDER BY id FOR UPDATE",
-    )
-    .bind(&ids)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?;
-    Ok(locked.len() == ids.len())
+    Ok(lock_nodes(tx, &ids).await? == ids.len())
 }
 
 /// How many nodes `id`'s subtree holds, `id` included.

@@ -3,12 +3,11 @@
   import { Button, Dialog, Select, Switch, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
   import {
+    apiClient,
     asProblem,
-    call,
     copyText,
     discover,
     explain,
-    listAll,
     RetryKey,
   } from "../api.ts";
   import { dateTime, scopeApps } from "../format.ts";
@@ -59,7 +58,9 @@
 
   async function load(): Promise<void> {
     const [items, discovery] = await Promise.all([
-      listAll<AccessToken>(ctx.api, "/me/tokens", ctx.signal),
+      apiClient(ctx.api)
+        .GET("/api/v1/me/tokens", { signal: ctx.signal })
+        .then(({ data }) => data.items),
       discover(ctx.api, ctx.signal),
     ]);
     tokens = items;
@@ -90,16 +91,15 @@
       expires_in_days: Number(days),
     };
     try {
-      const { data } = await call<CreatedAccessToken>(
-        ctx.api,
-        "POST",
-        "/me/tokens",
-        { body, idempotencyKey: retry.for(body), signal: ctx.signal },
-      );
+      const { data } = await apiClient(ctx.api).POST("/api/v1/me/tokens", {
+        params: { header: { "Idempotency-Key": retry.for(body) } },
+        body,
+        signal: ctx.signal,
+      });
       retry.settle();
       created = data;
       const { token: _secret, ...listed } = data;
-      tokens = [...tokens, listed];
+      tokens = [...tokens, { ...listed, last_used_at: null }];
     } catch (error) {
       const problem = asProblem(error);
       retry.settle(problem);
@@ -113,12 +113,10 @@
     revoking.add(token.id);
     failure = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/me/tokens/${encodeURIComponent(token.id)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/me/tokens/{id}", {
+        params: { path: { id: token.id } },
+        signal: ctx.signal,
+      });
       tokens = tokens.filter((t) => t.id !== token.id);
       ctx.toast(t.tokens.revoked(token.name));
     } catch (error) {

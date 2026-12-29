@@ -341,7 +341,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
       role: "editor",
       etag: '"1"',
     };
-    await page.route("**/api/v1/household/members?*", (route) =>
+    await page.route("**/api/v1/household/members", (route) =>
       route.fulfill({ json: { items: [{ id: subject, display_name: "Grace", role: "member" }], next_cursor: null } }),
     );
     await page.route("**/api/v1/shares?object=*", (route) =>

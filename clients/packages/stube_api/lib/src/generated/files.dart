@@ -26,8 +26,13 @@ class FilesApi {
       );
 
   /// batchStatNodes
-  Future<void> batchStatNodes() =>
-      _client.post<void>('/api/files/v1/nodes/stat');
+  Future<FilesNodesFound> batchStatNodes({required FilesNodeIds body}) =>
+      _client.post<FilesNodesFound>(
+        '/api/files/v1/nodes/stat',
+        body: body.toJson(),
+        decode: (json) =>
+            FilesNodesFound.fromJson(json as Map<String, dynamic>),
+      );
 
   /// contactSyncPairing
   Future<void> contactSyncPairing({

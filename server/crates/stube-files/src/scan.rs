@@ -12,6 +12,8 @@ use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, State};
 use axum::routing::post;
 use http::{Method, StatusCode};
+use rustix::fs::{AtFlags, Dir, FileType, Stat, fstat, statat};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
@@ -32,6 +34,7 @@ use crate::events::{
     FILE_CREATED, FILE_DELETED, FILE_MOVED, FILE_UPDATED, FOLDER_CREATED, FOLDER_DELETED,
     FOLDER_MOVED, MOUNT_UPDATED,
 };
+use crate::external::{ExternalFs, Identity};
 use crate::file_id::{self, FileId};
 use crate::names::name_key;
 use crate::tree::{Kind, global_id};
@@ -725,7 +728,6 @@ async fn scan_attempt(
     ) {
         return Err(Problem::core(CoreProblem::NotFound));
     }
-    let root = mount_config.path.clone();
     let full = start.is_empty();
     // Every attempt walks with its own generation: rows a stopped attempt committed stay
     // matched by path (so no second `created` event), while a row whose entry vanished
@@ -742,9 +744,9 @@ async fn scan_attempt(
     } else {
         root_identity_ok(ctx, scope, mount, mount_config).await
     };
-    match usable {
-        Ok(true) => {}
-        Ok(false) => {
+    let found = match usable {
+        Ok(Some(found)) => found,
+        Ok(None) => {
             if let Err(error) = mark_unavailable(ctx, scope, mount, generation).await {
                 let _ = release(ctx, scope, mount, generation).await;
                 return Err(error);
@@ -755,14 +757,11 @@ async fn scan_attempt(
             let _ = release(ctx, scope, mount, generation).await;
             return Err(error);
         }
-    }
+    };
     // A walk that fails must not leave the attachment `scanning` for good: hand it
     // back to the schedule, which re-enqueues it once its interval elapsed (a
     // scheduled retry is deduplicated against that).
     let outcome: Result<Report, Problem> = async {
-        // The root passed its checks above; a refused start below releases the lease
-        // through the shared failure path.
-        checked_start(&root, &start, mount_config.one_filesystem)?;
         // The guard divides by the index as it was before this attempt added anything.
         let baseline: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM m_files.nodes \
@@ -774,11 +773,25 @@ async fn scan_attempt(
         .await
         .map_err(|error| Problem::internal(&error))?;
         let budget = crate::tree::MAX_DEPTH.saturating_sub(attachment.depth);
-        let (entries, counters) = walk(&root, &start, mount_config.one_filesystem, budget)?;
+        let (entries, counters) = {
+            let (ctx, spec, start) = (ctx.clone(), mount_config.clone(), start.clone());
+            tokio::task::spawn_blocking(move || {
+                // Names the mount in each line below, which know only the folder in it.
+                let _span = tracing::warn_span!("mount-scan", %mount).entered();
+                // The root that passed the checks above, and no other.
+                let root = Identity::from_stored(found);
+                let disk = ExternalFs::of_mount(&ctx, &spec.path, root, spec.one_filesystem)
+                    .map_err(|error| unreadable("", &error))?;
+                walk(&disk, &start, budget)
+            })
+            .await
+            .map_err(|error| Problem::internal(&error))??
+        };
         let mut rows = rows(ctx, scope, mount, &start).await?;
         let batch = Batch {
             mount,
             mount_gid: mount_id(mount),
+            config_id: attachment.config_id,
             space_id: attachment.space_id,
             space_path: attachment.space_path,
             generation,
@@ -1139,13 +1152,10 @@ async fn root_usable(
     mount: Uuid,
     config: &crate::config::MountConfig,
     accepted: bool,
-) -> Result<bool, Problem> {
-    let Ok(metadata) = std::fs::metadata(&config.path) else {
-        return Ok(false);
+) -> Result<Option<FileId>, Problem> {
+    let Ok(root) = crate::root_look::read_root(ctx, &config.path).await else {
+        return Ok(None);
     };
-    if !metadata.is_dir() {
-        return Ok(false);
-    }
     let mut tx = ctx.begin(scope).await?;
     let stored: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
         "SELECT root_dev, root_ino FROM m_files.mounts \
@@ -1164,27 +1174,19 @@ async fn root_usable(
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let found = file_id::of(&metadata);
+    let found = root.identity;
     if let Some((Some(dev), Some(ino))) = stored {
         if !file_id::matches((dev, ino), found) {
             tx.rollback().await?;
-            return Ok(false);
+            return Ok(None);
         }
         if (dev, ino) != found {
             record_root(&mut tx, mount, (dev, ino), found).await?;
         }
     }
     tx.commit().await?;
-    let Ok(mut entries) = std::fs::read_dir(&config.path) else {
-        // There but unreadable: the dataset is not usable.
-        return Ok(false);
-    };
-    if accepted {
-        // The admin accepted the root they found, empty or not.
-        return Ok(true);
-    }
-    let empty = entries.next().is_none();
-    Ok(!(rows > 0 && empty))
+    // The admin accepted the root they found, empty or not.
+    Ok((accepted || !root.empty || rows == 0).then_some(found))
 }
 
 /// Replaces the root's numbers `cut`, which an earlier version cut, with the exact ones.
@@ -1217,13 +1219,10 @@ async fn root_identity_ok(
     scope: &TxScope,
     mount: Uuid,
     config: &crate::config::MountConfig,
-) -> Result<bool, Problem> {
-    let Ok(metadata) = std::fs::metadata(&config.path) else {
-        return Ok(false);
+) -> Result<Option<FileId>, Problem> {
+    let Ok(root) = crate::root_look::read_root(ctx, &config.path).await else {
+        return Ok(None);
     };
-    if !metadata.is_dir() {
-        return Ok(false);
-    }
     let mut tx = ctx.begin(scope).await?;
     let stored: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
         "SELECT root_dev, root_ino FROM m_files.mounts \
@@ -1235,9 +1234,9 @@ async fn root_identity_ok(
     .map_err(|error| Problem::internal(&error))?;
     tx.commit().await?;
     let Some((Some(dev), Some(ino))) = stored else {
-        return Ok(true);
+        return Ok(Some(root.identity));
     };
-    Ok(file_id::matches((dev, ino), file_id::of(&metadata)))
+    Ok(file_id::matches((dev, ino), root.identity).then_some(root.identity))
 }
 
 /// Marks `mount` `unavailable` for this attempt, keeping every row (D14).
@@ -1375,8 +1374,8 @@ fn relative_dir(dir: &str) -> Result<String, Problem> {
 }
 
 /// The error a directory the scan cannot read answers.
-fn unreadable(path: &Path, error: &std::io::Error) -> Problem {
-    tracing::warn!(path = %path.display(), %error, "mount directory unreadable");
+fn unreadable(dir: &str, error: &dyn std::fmt::Debug) -> Problem {
+    tracing::warn!(dir, ?error, "mount directory unreadable");
     Problem::module(
         MODULE,
         "mount-unavailable",
@@ -1385,79 +1384,91 @@ fn unreadable(path: &Path, error: &std::io::Error) -> Problem {
     )
 }
 
-/// Walks `root` from `start`, never following symlinks, and returns parents before their
+/// Walks `disk` from `start`, never following symlinks, and returns parents before their
 /// children.
 fn walk(
-    root: &Path,
+    disk: &ExternalFs,
     start: &str,
-    one_filesystem: bool,
     max_depth: usize,
 ) -> Result<(Vec<Entry>, Counters), Problem> {
-    let root_dev = device(root)?;
-    let mut queue = VecDeque::from([start.to_owned()]);
+    let mut queue = VecDeque::from([(start.to_owned(), None)]);
     let mut entries = Vec::new();
     let mut counters = Counters::default();
-    while let Some(dir) = queue.pop_front() {
-        let path = if dir.is_empty() {
-            root.to_owned()
-        } else {
-            root.join(&dir)
+    let mut elsewhere = BTreeSet::new();
+    while let Some((dir, expected)) = queue.pop_front() {
+        let Some(found) = list(disk, &dir, expected, max_depth, &mut counters)? else {
+            if expected.is_none() {
+                return Err(unreadable(&dir, &"another filesystem"));
+            }
+            counters.other_filesystems += 1;
+            elsewhere.insert(dir);
+            continue;
         };
-        let listing = std::fs::read_dir(&path).map_err(|error| unreadable(&path, &error))?;
-        let mut found = Vec::new();
-        for entry in listing {
-            let entry = entry.map_err(|error| unreadable(&path, &error))?;
-            let Ok(name) = entry.file_name().into_string() else {
-                counters.invalid_names += 1;
-                continue;
-            };
-            let file_type = entry
-                .file_type()
-                .map_err(|error| unreadable(&path, &error))?;
-            if file_type.is_symlink() {
-                counters.symlinks += 1;
-                continue;
-            }
-            let metadata = entry
-                .metadata()
-                .map_err(|error| unreadable(&path, &error))?;
-            if file_type.is_dir() {
-                if one_filesystem && device_of(&metadata) != root_dev {
-                    counters.other_filesystems += 1;
-                    continue;
-                }
-                let entry = Entry::new(&dir, name, Kind::Folder, &metadata);
-                if components(&entry.rel) > max_depth {
-                    counters.too_deep += 1;
-                    continue;
-                }
-                found.push(entry);
-            } else if file_type.is_file() {
-                let entry = Entry::new(&dir, name, Kind::File, &metadata);
-                if components(&entry.rel) > max_depth {
-                    counters.too_deep += 1;
-                } else {
-                    found.push(entry);
-                }
-            } else {
-                counters.special += 1;
-            }
-        }
-        found.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in &found {
             if entry.kind == Kind::Folder {
-                queue.push_back(entry.rel.clone());
+                queue.push_back((entry.rel.clone(), Some((entry.dev, entry.ino))));
             }
         }
         entries.extend(found);
     }
+    entries.retain(|entry| !elsewhere.contains(&entry.rel));
     Ok((entries, counters))
 }
 
-/// The root's device, for the `one_filesystem` check.
-fn device(root: &Path) -> Result<u64, Problem> {
-    let metadata = std::fs::metadata(root).map_err(|error| unreadable(root, &error))?;
-    Ok(device_of(&metadata))
+/// The entries of the folder `dir`, by name; `None` when another filesystem is mounted on
+/// it. It lists the folder it opened, which must be the one its parent's listing named
+/// (`expected`): one that was swapped since, also for a link, fails the scan, which then
+/// removes nothing.
+fn list(
+    disk: &ExternalFs,
+    dir: &str,
+    expected: Option<FileId>,
+    max_depth: usize,
+    counters: &mut Counters,
+) -> Result<Option<Vec<Entry>>, Problem> {
+    let failed = |error: Errno| unreadable(dir, &error);
+    let Some(folder) = disk.folder(dir).map_err(|error| unreadable(dir, &error))? else {
+        return Ok(None);
+    };
+    let opened = file_id::of_stat(&fstat(&folder).map_err(failed)?);
+    if expected.is_some_and(|expected| expected != opened) {
+        return Err(unreadable(dir, &"replaced during the scan"));
+    }
+    let mut found = Vec::new();
+    for entry in Dir::read_from(&folder).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let name = entry.file_name();
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let Ok(text) = name.to_str() else {
+            counters.invalid_names += 1;
+            continue;
+        };
+        let stat = statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW).map_err(failed)?;
+        let kind = match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Directory => Kind::Folder,
+            FileType::RegularFile => Kind::File,
+            FileType::Symlink => {
+                counters.symlinks += 1;
+                continue;
+            }
+            _ => {
+                counters.special += 1;
+                continue;
+            }
+        };
+        let entry = Entry::new(dir, text.to_owned(), kind, &stat);
+        if kind == Kind::Folder && disk.leaves(entry.dev) {
+            counters.other_filesystems += 1;
+        } else if components(&entry.rel) > max_depth {
+            counters.too_deep += 1;
+        } else {
+            found.push(entry);
+        }
+    }
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Some(found))
 }
 
 /// The walk's skip counts.
@@ -1483,18 +1494,14 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(dir: &str, name: String, kind: Kind, metadata: &std::fs::Metadata) -> Self {
+    fn new(dir: &str, name: String, kind: Kind, stat: &Stat) -> Self {
         let rel = if dir.is_empty() {
             name.clone()
         } else {
             format!("{dir}/{name}")
         };
-        let size = if kind == Kind::File {
-            i64::try_from(metadata.len()).unwrap_or(i64::MAX)
-        } else {
-            0
-        };
-        let (dev, ino) = file_id::of(metadata);
+        let size = if kind == Kind::File { stat.st_size } else { 0 };
+        let (dev, ino) = file_id::of_stat(stat);
         Self {
             rel,
             name,
@@ -1502,7 +1509,10 @@ impl Entry {
             size,
             dev,
             ino,
-            mtime_ns: modified_ns(metadata),
+            mtime_ns: nanoseconds(
+                stat.st_mtime,
+                i64::try_from(stat.st_mtime_nsec).unwrap_or_default(),
+            ),
         }
     }
 }
@@ -1510,35 +1520,6 @@ impl Entry {
 /// The number of path components of a mount-relative path.
 fn components(rel: &str) -> usize {
     rel.split('/').count()
-}
-
-/// Rejects a start directory whose components, or any ancestor below the root, are
-/// symlinks or not directories: `read_dir` would otherwise follow one outside the mount.
-fn checked_start(root: &Path, start: &str, one_filesystem: bool) -> Result<(), Problem> {
-    if start.is_empty() {
-        return Ok(());
-    }
-    let root_dev = device(root)?;
-    let mut prefix = String::new();
-    for component in start.split('/') {
-        if !prefix.is_empty() {
-            prefix.push('/');
-        }
-        prefix.push_str(component);
-        let path = root.join(&prefix);
-        let metadata =
-            std::fs::symlink_metadata(&path).map_err(|error| unreadable(&path, &error))?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(unreadable(&path, &std::io::Error::other("not a directory")));
-        }
-        if one_filesystem && device_of(&metadata) != root_dev {
-            return Err(unreadable(
-                &path,
-                &std::io::Error::other("another filesystem"),
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// Whether the attachment `mount` has an external folder row at `path`; a file row there
@@ -1667,6 +1648,7 @@ struct View<'a> {
 struct Batch {
     mount: Uuid,
     mount_gid: String,
+    config_id: String,
     space_id: Uuid,
     space_path: String,
     generation: i64,
@@ -1727,6 +1709,13 @@ async fn write_children(
     view: &View<'_>,
     report: &mut Report,
 ) -> Result<(), Problem> {
+    // The server admin may have withdrawn the folder while the scan ran.
+    if crate::mounts::allowed_spec(ctx, scope.household(), &batch.config_id)
+        .await?
+        .is_none()
+    {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
     let mut tx = ctx.begin(scope).await?;
     if let Err(error) = fence(&mut tx, batch).await {
         tx.rollback().await?;
@@ -2378,27 +2367,15 @@ fn media_type(name: &str) -> String {
         .to_string()
 }
 
-fn device_of(metadata: &std::fs::Metadata) -> u64 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        metadata.dev()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-        0
-    }
+const fn nanoseconds(seconds: i64, rest: i64) -> i64 {
+    seconds.saturating_mul(1_000_000_000).saturating_add(rest)
 }
 
 pub(crate) fn modified_ns(metadata: &std::fs::Metadata) -> i64 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        metadata
-            .mtime()
-            .saturating_mul(1_000_000_000)
-            .saturating_add(metadata.mtime_nsec())
+        nanoseconds(metadata.mtime(), metadata.mtime_nsec())
     }
     #[cfg(not(unix))]
     {
@@ -2410,6 +2387,58 @@ pub(crate) fn modified_ns(metadata: &std::fs::Metadata) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `media/album/song.txt` on an opened mount, and `outside/secret.txt` beside it.
+    fn disk() -> (tempfile::TempDir, std::path::PathBuf, ExternalFs) {
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(top.join("media/album")).unwrap();
+        std::fs::create_dir(top.join("outside")).unwrap();
+        std::fs::write(top.join("media/album/song.txt"), b"song").unwrap();
+        std::fs::write(top.join("outside/secret.txt"), b"secret").unwrap();
+        let disk = ExternalFs::open(&top.join("media"), None, true).unwrap();
+        (dir, top, disk)
+    }
+
+    #[test]
+    fn a_folder_swapped_for_a_link_during_a_scan_lists_nothing_outside() {
+        let (_dir, top, disk) = disk();
+        let mut counters = Counters::default();
+        let found = list(&disk, "", None, 32, &mut counters).unwrap().unwrap();
+        let album = &found[0];
+        assert_eq!(album.rel, "album");
+
+        std::fs::rename(top.join("media/album"), top.join("media/old")).unwrap();
+        std::os::unix::fs::symlink(top.join("outside"), top.join("media/album")).unwrap();
+
+        let expected = Some((album.dev, album.ino));
+        assert!(list(&disk, "album", expected, 32, &mut counters).is_err());
+        assert!(list(&disk, "album", None, 32, &mut counters).is_err());
+    }
+
+    #[test]
+    fn a_folder_swapped_for_another_during_a_scan_is_not_listed() {
+        let (_dir, top, disk) = disk();
+        let mut counters = Counters::default();
+        let found = list(&disk, "", None, 32, &mut counters).unwrap().unwrap();
+        let expected = Some((found[0].dev, found[0].ino));
+
+        std::fs::rename(top.join("media/album"), top.join("media/old")).unwrap();
+        std::fs::rename(top.join("outside"), top.join("media/album")).unwrap();
+
+        assert!(list(&disk, "album", expected, 32, &mut counters).is_err());
+    }
+
+    /// The scan stays in the root it opened when another folder takes its place.
+    #[test]
+    fn a_root_swapped_during_a_scan_is_not_left() {
+        let (_dir, top, disk) = disk();
+        std::fs::rename(top.join("media"), top.join("old")).unwrap();
+        std::os::unix::fs::symlink(top.join("outside"), top.join("media")).unwrap();
+        let (entries, _) = walk(&disk, "", 32).unwrap();
+        let found: Vec<&str> = entries.iter().map(|entry| entry.rel.as_str()).collect();
+        assert_eq!(found, ["album", "album/song.txt"]);
+    }
 
     #[test]
     fn a_number_cut_by_an_earlier_version_is_no_change() {

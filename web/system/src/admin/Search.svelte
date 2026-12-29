@@ -2,9 +2,9 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Select } from "@stube/ui";
   import { onDestroy, untrack } from "svelte";
-  import { call, discover, explain, sectionSignal } from "../api.ts";
+  import { apiClient, discover, explain, sectionSignal } from "../api.ts";
   import Loaded from "../Loaded.svelte";
-  import type { ReindexRun, SearchSettings } from "./api.ts";
+  import type { ReindexRun } from "./api.ts";
   import { adminTexts } from "../texts/admin/index.ts";
 
   const t = adminTexts();
@@ -44,9 +44,7 @@
 
   async function load(): Promise<void> {
     const [{ data }, discovery] = await Promise.all([
-      call<SearchSettings>(ctx.api, "GET", "/search/settings", {
-        signal,
-      }),
+      apiClient(ctx.api).GET("/api/v1/search/settings", { signal }),
       discover(ctx.api, signal),
     ]);
     language = confirmed = data.language;
@@ -59,7 +57,7 @@
     saving = true;
     failure = null;
     try {
-      await call(ctx.api, "PUT", "/search/settings", {
+      await apiClient(ctx.api).PUT("/api/v1/search/settings", {
         body: { language: value },
         signal,
       });
@@ -82,7 +80,7 @@
     failure = null;
     relanguaged = false;
     try {
-      const reply = await call<ReindexRun>(ctx.api, "POST", "/search/reindex", {
+      const reply = await apiClient(ctx.api).POST("/api/v1/search/reindex", {
         signal,
       });
       track(reply.data);
@@ -105,11 +103,9 @@
     // A later run replaced this one while the request was on its way.
     const current = () => !signal.aborted && run?.id === id;
     try {
-      const reply = await call<ReindexRun>(
-        ctx.api,
-        "GET",
-        `/search/reindex/${encodeURIComponent(id)}`,
-        { signal },
+      const reply = await apiClient(ctx.api).GET(
+        "/api/v1/search/reindex/{id}",
+        { params: { path: { id } }, signal },
       );
       if (current()) track(reply.data);
     } catch (error) {

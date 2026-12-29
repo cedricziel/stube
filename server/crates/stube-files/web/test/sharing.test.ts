@@ -100,7 +100,7 @@ describe("Sharing", () => {
     const { el, ctx } = open(
       {
         "POST /api/v1/authz/check": { allowed: true },
-        "GET /api/v1/household/members?limit=200": {
+        "GET /api/v1/household/members": {
           items: [{ id: GRACE, display_name: "Grace", role: "member" }],
           next_cursor: null,
         },
@@ -241,7 +241,7 @@ describe("Sharing", () => {
         items: [],
         next_cursor: null,
       },
-      "GET /api/v1/household/members?limit=200": {
+      "GET /api/v1/household/members": {
         items: [{ id: GRACE, display_name: "Grace", role: "member" }],
         next_cursor: null,
       },
@@ -290,7 +290,7 @@ describe("Sharing", () => {
         items: [],
         next_cursor: null,
       },
-      "GET /api/v1/household/members?limit=200": {
+      "GET /api/v1/household/members": {
         items: [{ id: GRACE, display_name: "Grace", role: "member" }],
         next_cursor: null,
       },
@@ -349,7 +349,7 @@ describe("Sharing", () => {
         items: [],
         next_cursor: null,
       },
-      "GET /api/v1/household/members?limit=200": {
+      "GET /api/v1/household/members": {
         items: [{ id: GRACE, display_name: "Grace", role: "member" }],
         next_cursor: null,
       },

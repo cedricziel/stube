@@ -2,129 +2,72 @@
  * The core's share routes a share panel needs (authorization `sharing`), through the window's
  * `ctx.api.fetch`: who may share, who has access, links, and the household's members.
  */
-import { type ApiAccess, ProblemError } from "@stube/sdk";
+import type { ApiAccess } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
+import type { components, paths } from "@stube/sdk/openapi";
 
-/** The object a share or a link is about, as the core describes it (`ObjectDto`). */
-export interface SharedObject {
-  /** The object's global id, of any module. */
-  readonly id: string;
-  /** Its object type, such as `files/folder`. */
-  readonly type: string;
-  readonly title: string;
-  readonly icon: string;
-  readonly updated_at: string;
-  /** The client route that opens it. */
-  readonly deep_link: string;
-}
+type Schemas = components["schemas"];
 
-/** A share naming the caller, a group of theirs or their household (spec `sharing`). */
-export interface Share {
-  readonly id: string;
-  /** The version of the share; a server that lists none cannot change a share in place. */
-  readonly etag?: string;
-  /** The shared object; `object.id` is its global id. */
-  readonly object: SharedObject;
-  /** An account, group or household audience (authorization spec `sharing`). */
-  readonly subject?: string;
-  /** For a household subject: `members` leaves guests out, `everyone` includes them. */
-  readonly audience?: "members" | "everyone";
-  readonly role: string;
-  readonly expires_at: string | null;
-  readonly created_at: string;
-  /** The sharer's account id; null for the system. */
-  readonly created_by: string | null;
-}
+/** The object a share or a link is about, as the core describes it. */
+export type SharedObject = Schemas["ObjectDto"];
+/**
+ * A share naming the caller, a group of theirs or their household (spec `sharing`). For a
+ * household subject the audience `members` leaves guests out, and `everyone` includes them.
+ */
+export type Share = Schemas["ShareItem"];
+/** A share link, new or listed; its token is never listed again after creation. */
+export type ShareLink = Omit<Schemas["LinkItem"], "created_at">;
+/** A share that names the caller, a group of theirs or their household. */
+export type ReceivedShare = Share;
+/** A member of the household. */
+export type Member = Schemas["HouseholdMember"];
 
-/** A share link as listed; the token is never listed again after creation. */
-export interface ShareLink {
-  readonly id: string;
-  /** The object the link opens. */
-  readonly object: SharedObject;
-  readonly role: string;
-  readonly expires_at: string | null;
-  readonly has_password: boolean;
-  readonly created_by: string | null;
-}
+const client = (api: ApiAccess) => createApiClient<paths>(api);
 
-/** A share that names the caller, a group of theirs or their household, as `GET /api/v1/shares?subject=me` lists it. */
-export interface ReceivedShare {
-  readonly id: string;
-  /** The shared object, as the core describes it; `id` is its global id. */
-  readonly object: { readonly id: string };
-  /** An account, group or household audience. */
-  readonly subject: string;
-  readonly role: string;
-}
-
-/** A member of the household (identity `GET /api/v1/household/members`). */
-export interface Member {
-  readonly id: string;
-  readonly display_name: string;
-  readonly role: string;
-}
-
-interface Paged<T> {
-  readonly items: readonly T[];
-  readonly next_cursor: string | null;
-}
-
-async function send(
-  api: ApiAccess,
-  path: string,
-  init: Omit<RequestInit, "headers"> & {
-    readonly headers?: Readonly<Record<string, string>>;
-  },
-): Promise<Response> {
-  const response = await api.fetch(path, {
-    ...init,
-    headers: { accept: "application/json", ...init.headers },
-  });
-  if (!response.ok)
-    throw (
-      (await ProblemError.fromResponse(response)) ??
-      new ProblemError(
-        {
-          type: "about:blank",
-          title: `The server answered ${String(response.status)}`,
-        },
-        response,
-      )
-    );
-  return response;
-}
-
-const post = (
-  api: ApiAccess,
-  path: string,
-  body: unknown,
-  signal: AbortSignal,
-): Promise<Response> =>
-  send(api, path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
-
-/** Every page of a list, 200 at a time. */
+/** Every page of a list; `next` asks for the one after `cursor`. */
 async function listAll<T>(
-  api: ApiAccess,
-  path: string,
-  signal: AbortSignal,
+  next: (paging: { limit: number; cursor?: string }) => Promise<{
+    data: { items: T[]; next_cursor?: string | null };
+  }>,
 ): Promise<T[]> {
-  const join = path.includes("?") ? "&" : "?";
-  const pageUrl = (cursor: string | null): string =>
-    `${path}${join}limit=200${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
   const items: T[] = [];
-  for (let cursor: string | null = null; ;) {
-    const page = (await (
-      await send(api, pageUrl(cursor), { signal })
-    ).json()) as Paged<T>;
-    items.push(...page.items);
-    if (page.next_cursor === null) return items;
-    cursor = page.next_cursor;
+  for (let cursor: string | undefined; ;) {
+    const { data } = await next({ limit: 200, ...(cursor ? { cursor } : {}) });
+    items.push(...data.items);
+    if (!data.next_cursor) return items;
+    cursor = data.next_cursor;
   }
 }
+
+/** Which shares or links to list: about one object, about several (joined by commas), or one's own. */
+interface About {
+  readonly object?: string;
+  readonly objects?: string;
+}
+
+const listShares = (
+  api: ApiAccess,
+  about: About & { readonly subject?: "me" },
+  signal: AbortSignal,
+): Promise<Share[]> =>
+  listAll((paging) =>
+    client(api).GET("/api/v1/shares", {
+      params: { query: { ...about, ...paging } },
+      signal,
+    }),
+  );
+
+const listLinks = (
+  api: ApiAccess,
+  about: About & { readonly mine?: true },
+  signal: AbortSignal,
+): Promise<ShareLink[]> =>
+  listAll((paging) =>
+    client(api).GET("/api/v1/share-links", {
+      params: { query: { ...about, ...paging } },
+      signal,
+    }),
+  );
 
 /** Whether the caller holds `permission` on `object` (authorization `POST /api/v1/authz/check`). */
 export async function allowed(
@@ -133,63 +76,39 @@ export async function allowed(
   object: string,
   signal: AbortSignal,
 ): Promise<boolean> {
-  const response = await post(
-    api,
-    "/api/v1/authz/check",
-    { permission, object },
+  const { data } = await client(api).POST("/api/v1/authz/check", {
+    body: { permission, object },
     signal,
-  );
-  return ((await response.json()) as { allowed: boolean }).allowed;
+  });
+  return data.allowed;
 }
 
 /** Every share that names the caller, a group of theirs or their household, whoever made it. */
 export const sharesWithMe = (
   api: ApiAccess,
   signal: AbortSignal,
-): Promise<ReceivedShare[]> =>
-  listAll<ReceivedShare>(api, "/api/v1/shares?subject=me", signal);
-
-const about = <T>(
-  api: ApiAccess,
-  path: string,
-  object: string,
-  signal: AbortSignal,
-): Promise<T[]> =>
-  listAll<T>(api, `${path}?object=${encodeURIComponent(object)}`, signal);
+): Promise<ReceivedShare[]> => listShares(api, { subject: "me" }, signal);
 
 /** An object's shares, needing `share` on it. */
 export const objectShares = (
   api: ApiAccess,
   object: string,
   signal: AbortSignal,
-): Promise<Share[]> => about<Share>(api, "/api/v1/shares", object, signal);
+): Promise<Share[]> => listShares(api, { object }, signal);
 
 /** An object's live share links, needing `share` on it. */
 export const objectLinks = (
   api: ApiAccess,
   object: string,
   signal: AbortSignal,
-): Promise<ShareLink[]> =>
-  about<ShareLink>(api, "/api/v1/share-links", object, signal);
-
-const several = <T>(
-  api: ApiAccess,
-  path: string,
-  objects: readonly string[],
-  signal: AbortSignal,
-): Promise<T[]> =>
-  listAll<T>(
-    api,
-    `${path}?objects=${objects.map(encodeURIComponent).join(",")}`,
-    signal,
-  );
+): Promise<ShareLink[]> => listLinks(api, { object }, signal);
 
 /** The shares of at most 100 objects; those the caller may not share are left out. */
 export const sharesOfObjects = (
   api: ApiAccess,
   objects: readonly string[],
   signal: AbortSignal,
-): Promise<Share[]> => several<Share>(api, "/api/v1/shares", objects, signal);
+): Promise<Share[]> => listShares(api, { objects: objects.join(",") }, signal);
 
 /** The live links of at most 100 objects, with the same leave-out rule. */
 export const linksOfObjects = (
@@ -197,7 +116,7 @@ export const linksOfObjects = (
   objects: readonly string[],
   signal: AbortSignal,
 ): Promise<ShareLink[]> =>
-  several<ShareLink>(api, "/api/v1/share-links", objects, signal);
+  listLinks(api, { objects: objects.join(",") }, signal);
 
 /** Creates a link; its `url` carries the token, which no later answer shows again. */
 export async function createLink(
@@ -206,17 +125,15 @@ export async function createLink(
   role: string,
   expiresAt: string,
   signal: AbortSignal,
-): Promise<ShareLink & { readonly url: string }> {
-  const response = await post(
-    api,
-    "/api/v1/share-links",
-    { object, role, expires_at: expiresAt },
+): Promise<Schemas["CreatedLink"]> {
+  const { data } = await client(api).POST("/api/v1/share-links", {
+    body: { object, role, expires_at: expiresAt },
     signal,
-  );
-  return (await response.json()) as ShareLink & { url: string };
+  });
+  return data;
 }
 
-/** Removes a share (`/api/v1/shares/{id}`) or revokes a link (`/api/v1/share-links/{id}`). */
+/** Removes a share or revokes a link. */
 export async function unshare(
   api: ApiAccess,
   kind: "shares" | "share-links",
@@ -224,17 +141,22 @@ export async function unshare(
   signal: AbortSignal,
 ): Promise<void> {
   // Unlike a module's own paths, these take the global id; a bare UUID is answered with a 404.
-  await send(api, `/api/v1/${kind}/${id}`, {
-    method: "DELETE",
-    signal,
-  });
+  const which = { params: { path: { id } }, signal };
+  await (kind === "shares"
+    ? client(api).DELETE("/api/v1/shares/{id}", which)
+    : client(api).DELETE("/api/v1/share-links/{id}", which));
 }
 
-export const listMembers = (
+/** The household's members; the list has no pages. */
+export async function listMembers(
   api: ApiAccess,
   signal: AbortSignal,
-): Promise<Member[]> =>
-  listAll<Member>(api, "/api/v1/household/members", signal);
+): Promise<Member[]> {
+  const { data } = await client(api).GET("/api/v1/household/members", {
+    signal,
+  });
+  return data.items;
+}
 
 /**
  * Grants `role` on `object` to `subject`; a household subject names which of its people. A subject
@@ -249,10 +171,8 @@ export async function share(
   audience?: "members" | "everyone",
   expiresAt?: string | null,
 ): Promise<void> {
-  await post(
-    api,
-    "/api/v1/shares",
-    {
+  await client(api).POST("/api/v1/shares", {
+    body: {
       object,
       subject,
       role,
@@ -260,7 +180,7 @@ export async function share(
       ...(expiresAt ? { expires_at: expiresAt } : {}),
     },
     signal,
-  );
+  });
 }
 
 /**
@@ -274,21 +194,19 @@ export async function changeShare(
   role: string,
   signal: AbortSignal,
 ): Promise<Share> {
-  const response = await send(api, `/api/v1/shares/${id}`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json", "if-match": etag },
-    body: JSON.stringify({ role }),
+  const { data } = await client(api).PATCH("/api/v1/shares/{id}", {
+    params: { path: { id }, header: { "If-Match": etag } },
+    body: { role },
     signal,
   });
-  return (await response.json()) as Share;
+  return data;
 }
 
 /** Active links the caller created across objects, without any secrets. */
 export const myLinks = (
   api: ApiAccess,
   signal: AbortSignal,
-): Promise<ShareLink[]> =>
-  listAll<ShareLink>(api, "/api/v1/share-links?mine=true", signal);
+): Promise<ShareLink[]> => listLinks(api, { mine: true }, signal);
 
 /** What stays when one share goes. */
 export interface AccessKept {
