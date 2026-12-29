@@ -6,6 +6,9 @@
   import Export from "../Export.svelte";
   import Loaded from "../Loaded.svelte";
   import type { Household } from "./api.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -51,12 +54,12 @@
   }
 </script>
 
-<h2 class="type-title">Household data</h2>
+<h2 class="type-title">{t.admin.sections.data}</h2>
 {#if deleted}
   <div class="part">
-    <p class="type-body" role="status">The household {name} was deleted.</p>
+    <p class="type-body" role="status">{t.data.deleted(name)}</p>
     <p class="type-body">
-      Members lose access now. <a href="/">Go to sign-in</a>
+      {t.data.accessEnds} <a href="/">{t.data.toSignIn}</a>
     </p>
   </div>
 {:else}
@@ -65,18 +68,16 @@
       <p class="error" role="alert">{failure}</p>
     {/if}
     <section class="part">
-      <h3 class="type-heading">Export</h3>
+      <h3 class="type-heading">{t.data.export}</h3>
       <p class="type-meta muted">
-        A ZIP archive of everything the household stored, readable without
-        Stube. The download stays available for 7 days.
+        {t.data.exportAdvice}
       </p>
-      <Export {ctx} scope="household" label="Export household" />
+      <Export {ctx} scope="household" label={t.data.exportAll} />
     </section>
     <section class="part">
-      <h3 class="type-heading">Delete household</h3>
+      <h3 class="type-heading">{t.data.delete}</h3>
       <p class="type-meta muted">
-        Deletes the household and everything in it for every member. Export it
-        first if you want to keep anything.
+        {t.data.deleteEffect}
       </p>
       <div>
         <Button
@@ -87,7 +88,7 @@
             refusal = null;
           }}
         >
-          Delete household
+          {t.data.delete}
         </Button>
       </div>
     </section>
@@ -96,10 +97,10 @@
 
 <Dialog
   bind:open={deleting}
-  title="Delete {name}?"
-  description="Every member loses access at once, and all of the household's data is deleted for good."
+  title={t.data.deleteQuestion(name)}
+  description={t.data.deleteFinal}
 >
-  <TextField label="Type {name} to confirm" bind:value={typed} />
+  <TextField label={t.data.typeToConfirm(name)} bind:value={typed} />
   {#if refusal}
     <p class="error" role="alert">{refusal}</p>
   {/if}
@@ -109,7 +110,7 @@
         deleting = false;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button
       variant="danger"
@@ -117,7 +118,7 @@
       disabled={typed !== name}
       onclick={() => void deleteHousehold()}
     >
-      Delete household
+      {t.data.delete}
     </Button>
   {/snippet}
 </Dialog>

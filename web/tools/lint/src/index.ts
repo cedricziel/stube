@@ -16,6 +16,7 @@ const TRANSLATED = [
   "web/system/src",
   "web/system/src/settings",
   "web/system/src/settings/security",
+  "web/system/src/admin",
 ].flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.ts`]);
 /**
  * The catalogues, the pages that open before the desktop or without an account, and what only
@@ -31,6 +32,11 @@ const UNTRANSLATED = [
   "web/shell/src/BootFailed.svelte",
   "web/shell/src/GuestPage.svelte",
   "web/shell/src/Submission.svelte",
+  "web/system/src/admin/Backups.svelte",
+  "web/system/src/admin/MountHouseholds.svelte",
+  "web/system/src/admin/Providers.svelte",
+  "web/system/src/admin/Search.svelte",
+  "web/system/src/admin/Storage.svelte",
 ];
 const styleFiles = (dirs: string[]) =>
   dirs.flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.css`]);

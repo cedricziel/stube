@@ -55,7 +55,8 @@ describe(RULE, () => {
   it("applies_only_to_translated_packages", () => {
     const code = "<p>Nothing new.</p>\n";
     expect(found(code, "web/system/src/settings/A.svelte")).toHaveLength(1);
-    expect(found(code, "web/system/src/admin/A.svelte")).toEqual([]);
+    expect(found(code, "web/system/src/admin/A.svelte")).toHaveLength(1);
+    expect(found(code, "web/packages/sdk/src/A.svelte")).toEqual([]);
     expect(found(code, "web/shell/src/share/View.svelte")).toEqual([]);
   });
 });
