@@ -49,7 +49,7 @@ class PhotosBackupStatusController {
   final Future<int?> Function()? _sentConfirming;
 
   /// Whether the backup sends videos; asked at each read, as the settings can change it.
-  final Future<bool> Function()? _includeVideos;
+  final bool Function()? _includeVideos;
 
   /// How soon after an item of a run moved the ledger is read again.
   final Duration readEvery;
@@ -180,9 +180,7 @@ class PhotosBackupStatusController {
     final ticket = ++_reads;
     PhotosBackupStatus next;
     try {
-      final asks = _includeVideos;
-      // With nobody to ask, the ledger is read at once.
-      final videos = asks == null || await asks();
+      final videos = _includeVideos?.call() ?? true;
       final snapshot = await _ledger.readStatus(
         _deviceId,
         listLimit: listLimit,

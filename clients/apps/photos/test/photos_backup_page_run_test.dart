@@ -1577,7 +1577,6 @@ void main() {
         find.textContaining('goes on when you leave Stube Photos'),
         findsOneWidget,
       );
-      await untilShown(tester, find.byType(CustomScrollView), 'the status');
       expect(
         tester.getSize(find.byType(CustomScrollView)).height,
         greaterThan(300),
