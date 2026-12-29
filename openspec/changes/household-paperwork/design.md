@@ -112,7 +112,7 @@ On the web, a phone's browser offers its camera by itself.
 
 New: the table `m_files.paperwork`, with row-level security. The migration only adds it. Going back means restoring the backup made before the upgrade with the previous image; the values written since are then lost and the files are not.
 
-No new CloudEvent. Saving values sends the event for a changed file, which says that `paperwork` changed and not to what. Logs, events, errors and activity hold no supplier, date or amount. Besides the table and the search document, one other place holds them: the stored answer to a request with an `Idempotency-Key`, until it expires. It is given out again only to somebody who may still edit the file.
+No new CloudEvent. Saving values sends the event for a changed file, which says that `paperwork` changed and not to what. Logs, events, errors and activity hold no supplier, date or amount. Besides the table and the search document, one other place holds them: the stored answer to a REST request with an `Idempotency-Key`, for 24 hours. The answer to an assistant is stored sealed. It is given out again only to somebody who may still edit the file.
 
 On disk a letter is a PDF in its folder. The values leave Stube through **Download list** and `GET …/paperwork`. When the household export of Files is built (`files` design, `files/index.json`), it adds the three values to a file's entry.
 

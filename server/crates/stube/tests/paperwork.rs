@@ -13,6 +13,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -141,15 +142,19 @@ async fn another_member_gets_not_found() {
     f.stop().await;
 }
 
-/// The three tools, asked about file `id`.
+/// The three tools, asked about file `id`. A tool that asks first needs a key.
 fn calls(id: Uuid, etag: &str) -> [(&'static str, Value); 3] {
     [
         ("files_get_paperwork", json!({"id": gid(id)})),
         (
             "files_set_paperwork",
-            json!({"id": gid(id), "if_match": etag, "supplier": "Someone else"}),
+            json!({"id": gid(id), "if_match": etag, "supplier": "Someone else",
+                   "idempotency_key": "save"}),
         ),
-        ("files_remove_paperwork", json!({"id": gid(id)})),
+        (
+            "files_remove_paperwork",
+            json!({"id": gid(id), "idempotency_key": "remove"}),
+        ),
     ]
 }
 
@@ -301,6 +306,9 @@ async fn paperwork_rest_mcp_parity() {
     args["idempotency_key"] = json!("two");
     let stale = call("files_set_paperwork", &args);
     assert_eq!(stale.tool_problem()["status"], 412, "{}", stale.text);
+    let stale = put(&f, &owner, id, by_rest["etag"].as_str().unwrap(), &bill());
+    assert_eq!(stale.status, 412, "{}", stale.text);
+    assert_eq!(read(&f, &owner, id).body, by_tool);
 
     // Both name the field that is wrong, and neither repeats what was sent.
     let wrong = json!({"supplier": "Waterworks", "amount_minor": 77123});
@@ -308,6 +316,7 @@ async fn paperwork_rest_mcp_parity() {
     let mut args = wrong.clone();
     args["id"] = json!(gid(id));
     args["if_match"] = json!(etag);
+    args["idempotency_key"] = json!("three");
     let refused = put(&f, &owner, id, etag, &wrong);
     let tool = call("files_set_paperwork", &args);
     assert_eq!(refused.status, 400, "{}", refused.text);
@@ -328,7 +337,10 @@ async fn paperwork_rest_mcp_parity() {
         assert_eq!(items[0]["paperwork"], by_tool["paperwork"], "{items}");
     }
 
-    let removed = call("files_remove_paperwork", &json!({"id": gid(id)}));
+    let removed = call(
+        "files_remove_paperwork",
+        &json!({"id": gid(id), "idempotency_key": "four"}),
+    );
     assert!(removed.tool_problem().is_null(), "{}", removed.text);
     let after = read(&f, &owner, id).body;
     assert_eq!(after["paperwork"], Value::Null);
@@ -474,6 +486,12 @@ async fn ending_the_share_ends_the_match() {
     for word in ["Stadtwerke", "84,20", "2026-11-03"] {
         assert_eq!(find(&f, &token, word), none(), "{word}");
     }
+    // The filters count nothing either.
+    let facets = "/api/v1/search?type=files/file&query=Stadtwerke&facets=paperwork_year";
+    let counted = f.rest(&token, "GET", facets, None);
+    assert_eq!(counted.status, 200, "{}", counted.text);
+    let years = counted.body["facets"].to_string();
+    assert!(!years.contains("2026"), "{years}");
     assert_eq!(read(&f, &token, id).status, 404);
     wait_for_hit(&f, &owner, "Stadtwerke", id).await;
     f.stop().await;
@@ -520,6 +538,41 @@ impl std::io::Write for Log {
     }
 }
 
+/// The values of the test below, as they could be written somewhere.
+const SECRETS: [&str; 4] = ["Xylophonbau", "1987-05-19", "7712345", "77123.45"];
+
+/// The tables of the core and of Files with a row that holds one of `values`, as text or bytes.
+async fn tables_holding(pool: &sqlx::PgPool, values: &[&str]) -> Vec<String> {
+    let mut pattern = values.join("|");
+    for value in values {
+        // Bytes print as hex digits.
+        pattern.push('|');
+        for byte in value.bytes() {
+            write!(pattern, "{byte:02x}").unwrap();
+        }
+    }
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_schema || '.' || table_name FROM information_schema.tables \
+         WHERE table_schema IN ('core', 'm_files') AND table_type = 'BASE TABLE' ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let mut holding = Vec::new();
+    for table in tables {
+        let sql = format!("SELECT EXISTS (SELECT 1 FROM {table} t WHERE t::text ~* $1)");
+        let holds: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(&pattern)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if holds {
+            holding.push(table);
+        }
+    }
+    holding
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_log_and_events_hold_no_value() {
     let log = Log::default();
@@ -545,34 +598,31 @@ async fn the_log_and_events_hold_no_value() {
     let mut args = secret.clone();
     args["id"] = json!(gid(id));
     args["if_match"] = json!(etag);
+    args["idempotency_key"] = json!("save");
     let tool = f.mcp_call(&agent, "files_set_paperwork", &args);
     assert_eq!(tool.structured()["paperwork"], secret);
 
+    // The answer to an assistant is kept for a retry too, but sealed.
     let pool = f.admin_pool().await;
-    let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT table_schema || '.' || table_name FROM information_schema.tables \
-         WHERE table_schema IN ('core', 'm_files') AND table_type = 'BASE TABLE'",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    let mut holding = Vec::new();
-    for table in tables {
-        let sql = format!(
-            "SELECT EXISTS (SELECT 1 FROM {table} t \
-             WHERE t::text ~* $1)"
-        );
-        let holds: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-            .bind("xylophonbau|1987-05-19|7712345|77123.45")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        if holds {
-            holding.push(table);
-        }
-    }
-    holding.sort();
-    assert_eq!(holding, ["core.search_documents", "m_files.paperwork"]);
+    let own = ["core.search_documents", "m_files.paperwork"];
+    assert_eq!(tables_holding(&pool, &SECRETS).await, own);
+    // Over REST a request with a key keeps its answer readable until it expires. That is the
+    // one other place, and it shows that this looks inside bytes.
+    let headers = [
+        ("Content-Type", "application/json".to_owned()),
+        ("If-Match", read(&f, &owner, id).headers["etag"].clone()),
+        ("Idempotency-Key", "\"kept\"".to_owned()),
+    ];
+    let kept = f.rest_with_headers(
+        &owner,
+        "PUT",
+        &path(id),
+        &headers,
+        Some(&secret.to_string()),
+    );
+    assert_eq!(kept.status, 200, "{}", kept.text);
+    let with_answer = ["core.idempotency_keys", own[0], own[1]];
+    assert_eq!(tables_holding(&pool, &SECRETS).await, with_answer);
     let changed: String = sqlx::query_scalar(
         "SELECT envelope::text FROM core.events \
          WHERE type = 'dev.stube.files.file.updated' ORDER BY id DESC LIMIT 1",
