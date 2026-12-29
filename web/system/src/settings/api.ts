@@ -8,6 +8,8 @@ export interface Me {
   readonly instance_admin: boolean;
   /** A BCP 47 tag, or null to follow each device. */
   readonly language: string | null;
+  /** Whether a password signs in; absent from older servers. */
+  readonly password_sign_in?: boolean;
 }
 
 /** A browser session or refresh-token grant from `GET /api/v1/me/sessions`. */

@@ -92,6 +92,25 @@ async fn self_promotion_is_validation_error() {
     assert_eq!(empty.headers["etag"].to_str().unwrap(), current);
 }
 
+#[tokio::test]
+async fn me_says_whether_a_password_signs_in() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let bob = f.account("bob").await;
+    let home = f.household("Home").await;
+    f.member(home, bob, "member").await;
+    let me = f.principal(bob, Some((home, Role::Member)), &["openid", "core:read"]);
+    assert_eq!(api.get(&me, "/me").await.body["password_sign_in"], false);
+
+    let secret = TotpSecret::generate().unwrap();
+    let code = secret.code_at(stube_identity::clock::Clock::now_unix(f.clock.as_ref()));
+    f.passwords()
+        .set(bob, "correct horse battery", &secret, &code)
+        .await
+        .unwrap();
+    assert_eq!(api.get(&me, "/me").await.body["password_sign_in"], true);
+}
+
 async fn set_language(
     api: &common::api::Api,
     me: &Principal,

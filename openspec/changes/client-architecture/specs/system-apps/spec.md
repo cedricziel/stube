@@ -19,13 +19,6 @@ Settings, Admin and Search SHALL be mounted through the same `mount(el, ctx)` co
 
 Settings SHALL let a person edit the profile, manage passkeys, password with TOTP, recovery codes and linked identities, list and end sessions, create and revoke app passwords and personal access tokens (secrets shown once), export their data and delete the account, with step-up where the server requires it.
 
-Settings SHALL make an authenticator key only when the person chooses "Set up authenticator app", and SHALL keep none once they leave that view or save the password.
-
-#### Scenario: Authenticator key on request
-
-- **WHEN** a member opens Security, sets up an authenticator app, leaves and comes back
-- **THEN** no key or `otpauth:` link is in the page before they choose it, and none after they come back
-
 #### Scenario: Create an app password for a music app
 
 - **WHEN** a member creates an app password named "Phone music app"
@@ -40,6 +33,15 @@ Settings SHALL make an authenticator key only when the person chooses "Set up au
 
 - **WHEN** the member opens Sessions and devices
 - **THEN** the current browser's session is marked as this device
+
+### Requirement: Settings makes an authenticator key on request
+
+Settings SHALL make an authenticator key only when the person chooses "Set up a password", or "Change password" when a password already signs in, and SHALL keep none once they leave that view or save the password. It SHALL show the key with a QR code drawn in the page and a copy button; the key and link work without the picture.
+
+#### Scenario: Authenticator key on request
+
+- **WHEN** a member opens Security, chooses to set up or change the password, leaves and comes back
+- **THEN** no key or `otpauth:` link is in the page before they choose it, and none after they come back
 
 ### Requirement: Settings renders module settings from their schemas
 
