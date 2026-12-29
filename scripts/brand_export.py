@@ -325,6 +325,18 @@ def android_assets(mark: Mark, resources: Path) -> dict[Path, Image | bytes]:
     return files
 
 
+def web_assets(root: Path) -> dict[Path, Image | bytes]:
+    """The shell's favicon, PNG fallback, touch icon and source mark."""
+    mark = read_mark(root / STUBE_SOURCE)
+    public = Path("web/shell/public")
+    return {
+        public / "favicon.svg": (root / STUBE_SOURCE).read_bytes(),
+        public / "favicon.png": full_bleed(mark, 64, DAY),
+        public / "apple-touch-icon.png": full_bleed(mark, 180, DAY),
+        public / "stube-mark.svg": (root / STUBE_SOURCE).read_bytes(),
+    }
+
+
 def native_assets(root: Path) -> dict[Path, Image | bytes]:
     """Hub and Photos use the same platform slots with distinct approved marks."""
     files: dict[Path, Image | bytes] = {}
@@ -334,6 +346,7 @@ def native_assets(root: Path) -> dict[Path, Image | bytes]:
         files.update(android_assets(mark, APPS / app / "android/app/src/main/res"))
         if app == "general":
             files.update(macos_assets(mark, APPS / app / "macos/Runner/Assets.xcassets"))
+    files.update(web_assets(root))
     return files
 
 
