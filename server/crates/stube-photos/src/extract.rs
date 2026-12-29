@@ -921,14 +921,15 @@ pub(crate) mod tests {
         (ctx, Some(outcome))
     }
 
-    /// A HEIC photo of 7008 by 4672 pixels that failed to decode.
+    /// A HEIC photo of 7008 by 4672 pixels, stored as `media_type`, that failed to decode.
     async fn insert_failed_heic(
         db: &stube_db::Db,
         home: stube_sdk::HouseholdId,
+        media_type: &str,
         size: usize,
     ) -> (Uuid, GlobalId) {
         let (asset, file) =
-            insert_asset(db, home, Some("etag-v1"), "image/heic", "IMG_1.HEIC", size).await;
+            insert_asset(db, home, Some("etag-v1"), media_type, "IMG_1.HEIC", size).await;
         let mut tx = crate::test_support::begin(db, home).await;
         sqlx::query(
             "UPDATE m_photos.assets SET width = 7008, height = 4672, state = 'failed', \
@@ -951,14 +952,16 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let (asset, file) = insert_failed_heic(db, home, TILES.len()).await;
+        for media_type in ["image/heic", "application/octet-stream"] {
+            let (asset, file) = insert_failed_heic(db, home, media_type, TILES.len()).await;
 
-        let (ctx, outcome) = recover_heic(db, home, &file, TILES).await;
+            let (ctx, outcome) = recover_heic(db, home, &file, TILES).await;
 
-        assert_eq!(outcome, Some(JobOutcome::Done));
-        assert_pending_photo_thumbnail(&ctx, db, home, asset).await;
-        let (_, again) = recover_heic(db, home, &file, TILES).await;
-        assert_eq!(again, None, "a second delivery");
+            assert_eq!(outcome, Some(JobOutcome::Done), "{media_type}");
+            assert_pending_photo_thumbnail(&ctx, db, home, asset).await;
+            let (_, again) = recover_heic(db, home, &file, TILES).await;
+            assert_eq!(again, None, "a second delivery of {media_type}");
+        }
     }
 
     #[tokio::test]
@@ -971,7 +974,7 @@ pub(crate) mod tests {
         // after the file type there is none.
         let mut broken = TILES.to_vec();
         broken[28..].fill(0);
-        let (asset, file) = insert_failed_heic(db, home, broken.len()).await;
+        let (asset, file) = insert_failed_heic(db, home, "image/heic", broken.len()).await;
 
         let (_, outcome) = recover_heic(db, home, &file, &broken).await;
 

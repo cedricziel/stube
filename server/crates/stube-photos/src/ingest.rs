@@ -25,7 +25,7 @@ const PAIRING_RECOVERY_SUBSCRIBER: &str = "photos.sidecar.pairing.recovery.v1";
 const IDENTIFY_RECOVERY_SUBSCRIBER: &str = "photos.identify.recovery.v1";
 const ETAG_RECOVERY_SUBSCRIBER: &str = "photos.etag.recovery.v1";
 const HEIF_SIZE_RECOVERY_SUBSCRIBER: &str = "photos.heif.size.recovery.v1";
-const HEIC_DECODE_RECOVERY_SUBSCRIBER: &str = "photos.heic.decode.recovery.v1";
+const HEIC_DECODE_RECOVERY_SUBSCRIBER: &str = "photos.heic.decode.recovery.v2";
 const HOME_SPACE_SUBSCRIBER: &str = "photos.space.accounts.v1";
 const SPACE_HYDRATION_SUBSCRIBER: &str = "photos.space.hydration.v1";
 const SPACE_HYDRATION_RESTORE_SUBSCRIBER: &str = "photos.space.hydration.restore.v1";
@@ -208,7 +208,9 @@ impl EventHandler for HeifSizeRecovery {
 /// `decode-failed`. Large ones failed although the file decodes, because the decoder ran out
 /// of address space. Their metadata is stored already, so only the derivation runs again.
 /// The lane runs once per file snapshot and stores its place together with the job, so a
-/// photo that is broken fails once more and then rests.
+/// photo that is broken fails once more and then rests. Files may label a camera file
+/// `application/octet-stream`; its name decides then, as in ingest. The first version of
+/// this lane left those out.
 #[derive(Debug)]
 struct HeicDecodeRecovery(Arc<OnceLock<ModuleCtx>>);
 
@@ -242,7 +244,9 @@ impl EventHandler for HeicDecodeRecovery {
             let revived: Option<(Uuid, i64)> = sqlx::query_as(
                 "UPDATE m_photos.assets SET state = 'pending' \
                  WHERE household_id = $1 AND file_id = $2 AND content_version IN ($3, $4) \
-                   AND kind = 'photo' AND media_type IN ('image/heic', 'image/heif') \
+                   AND kind = 'photo' \
+                   AND (media_type IN ('image/heic', 'image/heif') \
+                     OR (media_type = 'application/octet-stream' AND file_name ~* '\\.hei[cf]$')) \
                    AND state = 'failed' AND error_code = 'decode-failed' \
                    AND trashed_at IS NULL \
                  RETURNING id, content_version",
@@ -5158,7 +5162,7 @@ pub(crate) mod tests {
     fn heic_decode_recovery_has_its_own_snapshot_backfill_lane() {
         let subscriber = heic_decode_recovery_subscriber(Arc::new(OnceLock::new()));
 
-        assert_eq!(subscriber.name, "photos.heic.decode.recovery.v1");
+        assert_eq!(subscriber.name, "photos.heic.decode.recovery.v2");
         assert!(subscriber.backfill);
         assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
     }
@@ -5187,6 +5191,41 @@ pub(crate) mod tests {
 
         assert_eq!(state_of(db, home, asset).await, "pending");
         assert_eq!(queued(&jobs), [job], "a second delivery");
+    }
+
+    #[tokio::test]
+    async fn heic_decode_recovery_knows_a_heic_without_a_type_by_its_name() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = heic_decode_recovery(true, Arc::clone(&jobs));
+        let mut again = Vec::new();
+
+        for (name, state) in [
+            ("IMG_1.HEIC", "pending"),
+            ("img_2.heif", "pending"),
+            ("x.png", "failed"),
+            ("IMG_3.HEIC.png", "failed"),
+            ("heic.jpg", "failed"),
+        ] {
+            let file = new_file();
+            let untyped = "UPDATE m_photos.assets SET media_type = 'application/octet-stream', \
+                           state = 'failed', error_code = 'decode-failed' \
+                           WHERE household_id = $1 AND id = $2";
+            let asset = seed_ready(db, home, &file, name, Some(untyped)).await;
+
+            deliver(db, recovery.as_ref(), &identify_snapshot(home, &file, name)).await;
+
+            assert_eq!(state_of(db, home, asset).await, state, "{name}");
+            if state == "pending" {
+                again.push((
+                    "photos.derive.again".to_owned(),
+                    json!({"asset": asset, "content_version": 1}),
+                ));
+            }
+        }
+        assert_eq!(queued(&jobs), again);
     }
 
     #[tokio::test]
